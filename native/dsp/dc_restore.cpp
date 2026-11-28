@@ -362,6 +362,17 @@ void DcRestore::ease_over(double s) {
   _ease = static_cast<float>(kBlock / (s * _fs));
 }
 
+void DcRestore::at_gain(double db) {
+  if (db == _gain_db) return;
+  const auto slot = [](double g) { return g >= 0 && g < kGains ? static_cast<int>(std::lround(g)) % kGains : -1; };
+  if (const int was = slot(_gain_db); was >= 0) _tau_at[was] = _tau;
+  _gain_db = db;
+  if (const int now = slot(db); now >= 0 && _tau_at[now] > 0) set_tau(_tau_at[now]);
+  for (auto &p : _probe) p.uneven = 0;  // (the measurement starts over)
+  _stretches = 0;
+  _usable = false;
+}
+
 void DcRestore::set_tau(double s) {
   _tau = std::clamp(s, kTauLoS, kTauHiS);
   _g = static_cast<float>(1 / (_tau * _fs));

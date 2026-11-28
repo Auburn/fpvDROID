@@ -32,8 +32,9 @@
 //    size. Whether the stream is clipped: a clipped carrier reads under 3/4 in sum(I^4 + Q^4) / sum((I^2 + Q^2)^2),
 //    where a carrier of one size reads 3/4 over its phases and so does noise. The limits are the largest I and Q
 //    seen (they move with the chip's gain and are not the same for I and Q).
-//  - Its own gain control (Gain on Auto) steps its gain 10 dB and more for some microseconds, thousands of times a
-//    second on some signals. FM does not mind, but that gain is ahead of the filter, and so is the mixer's own
+//  - Its own gain control (never on in the app since the gain is the app's pick, gain_control.h; KP_APP_GAIN=0 has
+//    it back) steps its gain 10 dB and more for some microseconds, thousands of times a second on some signals.
+//    FM does not mind, but that gain is ahead of the filter, and so is the mixer's own
 //    offset, which steps with it: the filter takes each such step out again over its time constant, and a stream
 //    with the filter undone has it back for as long as the gain stays where it went. On a strong signal that is a
 //    hundredth of the carrier; on a middling one it is larger than the carrier, and the picture reads the DC point
@@ -55,7 +56,8 @@
 // time constant as it is taken to be and 8 % either side of it, and the one that leaves the carrier's size most
 // even is the nearest. Over many such stretches the time constant goes where the three say the most even one is.
 // A signal that never comes near the DC point says nothing (all three leave it as even), and the time constant
-// stays. A step of the gain starts the measurement over.
+// stays. A step of the gain starts the measurement over, and what was measured at each gain is kept for it
+// (at_gain(): the radio changes the gain while the stream runs, and the measurement takes a second or two).
 #pragma once
 
 #include <complex>
@@ -93,6 +95,10 @@ public:
   // The time constant: as measured, or to start a measurement from (s).
   double tau() const { return _tau; }
   void set_tau(double s);
+  // The chip's gain is db (dB, as the receiver is given it; < 0: not known). At a change, the time constant in use
+  // is kept for the gain before, and the one kept for db, if there is one, is taken up; the measurement starts
+  // over. Like the time constant itself, kept through set().
+  void at_gain(double db);
   // Whether it is measured (it is, unless told otherwise: for a test that wants it as set).
   void measure(bool on) { _measure = on; }
   // How long the mean is eased in and out over (kEaseS, unless told otherwise: for a test with a short signal).
@@ -108,6 +114,7 @@ private:
     double uneven = 0;                     // over the stretches since the last look: that power's variance
   };
   static constexpr int kProbes = 3;
+  static constexpr int kGains = 64;  // gains kept a time constant for: 0 to 63 dB, by the whole dB
 
   void block(float *f, int m);
   bool find_steps(const float *f, int m, float own_r, float own_i, const float *pw, int steps, float lo, float hi,
@@ -116,6 +123,8 @@ private:
   void judge();
 
   double _fs = 20e6, _tau = kTauS;
+  double _gain_db = -1;     // at_gain(): the gain the time constant in use is of (< 0: not known)
+  double _tau_at[kGains] = {};  // ... and the one last in use at each other gain (0: none yet)
   bool _on = false, _measure = true;
   int _sub = 32;           // samples to a step
   float _g = 0;            // a sample's share of the time constant: 1 / (tau fs)

@@ -273,10 +273,11 @@ it, and what the mean gathered decays into the picture as bands from the left ed
 With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back, on
 each antenna's samples, wherever the chip's DC point is within 5 MHz of the carrier (always at 20 MS/s; at 40 MS/s
 without tuning beside the channel) and the signal is strong enough for it to show. Not while the chip's own gain
-control is stepping its gain, though: the mixer's offset steps with it, the chip's filter takes each such step out
-again, and with the filter undone it would be back in the picture (on a middling signal as false syncs). The
-stream is then left as it came until the gain has kept still for 20 ms. The log says what the chip's time constant
-measures as (it is measured on the signal, and differs from adapter to adapter), when the gain is stepping, and
+control is stepping its gain, though (only with `KP_APP_GAIN=0`): the mixer's offset steps with it, the chip's
+filter takes each such step out again, and with the filter undone it would be back in the picture (on a middling
+signal as false syncs). The stream is then left as it came until the gain has kept still for 20 ms. The log says
+what the chip's time constant measures as (it is measured on the signal, differs from adapter to adapter, and is
+not the same at every gain: what was measured at each gain is kept for it), when the gain is stepping, and
 when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
 that close wants the gain set by hand).
 

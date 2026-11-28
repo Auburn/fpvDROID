@@ -197,6 +197,37 @@ static void wherever_the_sync_tip_sits() {
   CHECK(all);
 }
 
+// The chip's filter is not as long at every gain (one adapter on a phone: 4.5 us at 15 dB, 7 to 7.7 us at 0 dB),
+// and the radio changes the gain while the stream runs. What was measured at a gain is kept for it: back at that
+// gain, the time constant is that one at once. A gain not seen before keeps what there is; set() forgets the
+// stream, not the adapter.
+static void a_time_constant_for_each_gain() {
+  DcRestore dc;
+  dc.set(kFs);
+  dc.at_gain(15);
+  dc.set_tau(4.5e-6);  // as if measured at 15 dB
+  dc.at_gain(0);
+  const bool kept_new = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
+  dc.set_tau(7.2e-6);  // measured at 0 dB
+  dc.at_gain(15);
+  const bool back15 = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
+  dc.at_gain(15);
+  const bool same = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
+  dc.at_gain(0);
+  const bool back0 = std::fabs(dc.tau() - 7.2e-6) < 1e-9;
+  dc.set(kFs, false);
+  dc.set(kFs);
+  dc.at_gain(15);
+  const bool after_set = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
+  const bool ok = kept_new && back15 && same && back0 && after_set;
+  CHECK(ok);
+  if (shown(ok))
+    std::printf("a time constant for each gain: a new gain keeps it %s, back at 15 dB %s, again %s, back at 0 dB %s, "
+                "after set() %s\n",
+                kept_new ? "yes" : "no", back15 ? "yes" : "no", same ? "yes" : "no", back0 ? "yes" : "no",
+                after_set ? "yes" : "no");
+}
+
 // The mean is eased in over half a second: 0.15 s into a strong signal a quarter of it is put back and the stripes
 // are mostly there still, after 0.6 s they are gone. (A signal at the edge of strong, with the mean in and out,
 // must not have the picture's brightness moving with it.)
@@ -209,15 +240,17 @@ static void the_mean_is_eased_in() {
   dc.set(kFs);
   for (size_t at = 0; at < y.size(); at += 8188) dc.run(y.data() + at, std::min<size_t>(8188, y.size() - at));
   auto left = [&](const std::vector<cf> &v, double from_s, double to_s) {
-    const size_t a = static_cast<size_t>(from_s * kFs) / kLine * kLine, b = static_cast<size_t>(to_s * kFs) / kLine * kLine;
-    const Carrier part{std::vector<float>(c.mhz.begin() + static_cast<long>(a), c.mhz.begin() + static_cast<long>(b)), {}};
-    return off(std::vector<cf>(v.begin() + static_cast<long>(a), v.begin() + static_cast<long>(b)), part, kLine).left;
+    const long a = static_cast<long>(static_cast<size_t>(from_s * kFs) / kLine * kLine);
+    const long b = static_cast<long>(static_cast<size_t>(to_s * kFs) / kLine * kLine);
+    const Carrier part{std::vector<float>(c.mhz.begin() + a, c.mhz.begin() + b), {}};
+    return off(std::vector<cf>(v.begin() + a, v.begin() + b), part, kLine).left;
   };
   const double as_it_came = left(raw, 0.6, 0.8), early = left(y, 0.1, 0.2), late = left(y, 0.6, 0.8);
   const bool ok = early > 0.5 * as_it_came && early < 0.95 * as_it_came && late < 0.2 * as_it_came;
   CHECK(ok);
   if (shown(ok))
-    std::printf("eased in: left off by %.3f MHz as it came; %.3f with the mean put back 0.1 to 0.2 s in, %.3f after 0.6 s\n",
+    std::printf("eased in: left off by %.3f MHz as it came; %.3f with the mean put back 0.1 to 0.2 s in, %.3f "
+                "after 0.6 s\n",
                 as_it_came, early, late);
 }
 
@@ -520,6 +553,7 @@ int main() {
   the_stripes_at_the_left_edge_go();
   wherever_the_sync_tip_sits();
   the_mean_is_eased_in();
+  a_time_constant_for_each_gain();
   a_gain_that_keeps_still();
   a_clipped_stream();
   steps_of_the_chips_gain();

@@ -615,6 +615,13 @@ void Radio::undo_dc_filter(const Bank &b, int64_t t_ms) {
     _dc_seen = _dc_clipped = 0;
     KP_LOGI("radio: adapter's DC filter %s", on ? "undone" : "left as it is");
   }
+  // The chip's filter is not as long at every gain: each path keeps what it measured at each one (dc_restore.h).
+  // The gain as the receiver was last given it, a few milliseconds before the chip has it (gain_control.h).
+  if (const double g = _gain.asked_db(); g != _dc_gain_db) {
+    _dc_gain_db = g;
+    for (auto &d : _dc) d.at_gain(g);
+    _dc_tau_us = _dc[kPathA].tau() * 1e6;  // (measured at that gain before: not a new measurement to log)
+  }
   if (!on) return;
   _dc[kPathA].run(_iq.data(), _iq.size());
   if (_combine.load()) {

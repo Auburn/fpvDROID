@@ -266,6 +266,7 @@ private:
   uint64_t _dc_seen = 0, _dc_clipped = 0;      // logged as too strong
   bool _dc_overload = false;
   bool _dc_stepping = false;   // the adapter's gain was stepping as of then (logged)
+  double _dc_gain_db = -1;     // the gain the stages were last told of (DcRestore::at_gain)
   // two-antenna video
   std::atomic<bool> _combine{false};
   bool _combine_was = false;  // what the last bank did (the combiner restarts on a change)
