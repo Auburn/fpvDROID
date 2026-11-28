@@ -182,6 +182,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
   combining (`combine.cpp`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
   screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
+  Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
+  of their own, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
@@ -271,7 +273,8 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
 - `KP_FILTER`: the channel filter that comes in ahead of the FM detector while the sync is noisy (the status line
   has the `sync snr` it goes by and how wide the filter is; it needs the hold).
 
-`KP_DC=0` (at once) leaves the adapter's DC filter as it is, whatever the Signal tab's Blind spot repair says. The
+`KP_DC=0` (at once) leaves the adapter's DC filter as it is, whatever the Signal tab's Blind spot repair says
+(`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The
 chip takes a running mean off its samples, 5 to 6 us long; a carrier that comes near the stream's centre loses to
 it, and what the mean gathered decays into the picture as bands from the left edge and trails after OSD letters.
 With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back, on

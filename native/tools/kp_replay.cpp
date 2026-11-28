@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -75,8 +76,8 @@ int main(int argc, char **argv) {
   size_t loop = 0;
   std::vector<std::pair<double, double>> fade, drops;  // (seconds, dB), (seconds, samples)
   bool frames = false, as20 = false, undc_fixed = false;
-  int undc = -1;  // --undc 1, --no-undc 0, neither: by the recording's .json
-  bool by_json = false;
+  std::optional<bool> undc_asked;  // --undc, --no-undc (neither: for one of the app's own recordings)
+  bool from_app = false;           // the recording's .json says the app made it: it went through the chip
   double undc_us = 0;
   std::string grid_file;
   PictureOpts pic;
@@ -102,8 +103,8 @@ int main(int argc, char **argv) {
     else if (k == "--fade") fade = pairs_of(v());
     else if (k == "--fade-every") fade_every = std::atof(v());
     else if (k == "--drop") drops = pairs_of(v());
-    else if (k == "--undc") undc = 1;
-    else if (k == "--no-undc") undc = 0;
+    else if (k == "--undc") undc_asked = true;
+    else if (k == "--no-undc") undc_asked = false;
     else if (k == "--undc-us") undc_us = std::atof(v());
     else if (k == "--undc-fixed") undc_fixed = true;
     else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2
@@ -134,7 +135,7 @@ int main(int argc, char **argv) {
     std::ifstream m(ext == ".sigmf-data" ? base + ".sigmf-meta" : base + ".json");
     if (m) {
       const std::string txt((std::istreambuf_iterator<char>(m)), {});
-      by_json = mix == 0 && txt.find(" watch\"") != std::string::npos;  // "source":"fpvDROID watch": the app's own
+      from_app = txt.find(" watch\"") != std::string::npos;  // "source":"fpvDROID watch"
       double r = json_number(txt, ext == ".sigmf-data" ? "core:sample_rate" : "sample_rate");
       if (!std::isnan(r)) fs = r;
       if (ext == ".sigmf-data") centre = json_number(txt, "core:frequency");
@@ -296,11 +297,10 @@ int main(int argc, char **argv) {
   // The adapter's DC filter undone, as the radio does it: on the stream as the chip gives it, which here is the
   // recording with whatever --cnr, --fade and --flash make of it (a weaker signal is a noisier stream, and one too
   // noisy is left as it came). Not on a recording moved by --mix: its DC point is no longer in the stream's middle.
-  DcRestore dc;
+  const bool undo_dc = undc_asked.value_or(from_app && mix == 0 && std::fabs(offset) < DcRestore::kNearHz);
+  DcRestore dc(fs);
   if (undc_us > 0) dc.set_tau(undc_us * 1e-6);
   dc.measure(!undc_fixed);
-  if (undc < 0) undc = by_json && std::fabs(offset) < DcRestore::kNearHz;
-  dc.set(fs, undc == 1);
   double t_dc = 0;
   while (done < total) {
     const size_t n = next_block(std::min<size_t>(65536, total - done));
@@ -320,7 +320,7 @@ int main(int argc, char **argv) {
       for (size_t j = i; j < std::min(n, i + 256); j++) x[j] += cf(sd * nd(rng), sd * nd(rng));
     }
     const auto tu = std::chrono::steady_clock::now();
-    dc.run(x.data(), n);
+    if (undo_dc) dc.run(x.data(), n);
     const auto ta = std::chrono::steady_clock::now();
     t_dc += std::chrono::duration<double>(ta - tu).count();
     size_t nn = n;
@@ -361,7 +361,7 @@ int main(int argc, char **argv) {
                (unsigned long long)s.filter_changes, s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
                t_decode / (done / fs) * 1e3);
-  if (undc == 1) {
+  if (undo_dc) {
     const auto d = dc.stats();
     std::fprintf(stderr, "dc filter: undone on %.1f %% of the samples (clipped then: %.1f %%), %llu steps of the gain, "
                          "time constant %.2f us (measured %u times), %.0f ms a second of IQ\n",

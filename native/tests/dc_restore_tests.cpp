@@ -46,34 +46,40 @@ struct Noise {
 };
 
 // ---------------------------------------------------------------------------------------- the signal
-// Lines of video as an FM carrier at 20 MS/s, 1000 in size: where the carrier is, in MHz from the stream's centre
-// (the chip's DC point), sample by sample. The sync tip sits `tip` MHz from the DC point, as a camera's does at
-// 20 MS/s when its channel is 2 MHz off the adapter's grid; the porch 1.3 MHz above it, a grey picture 2.4 MHz
-// above, with two bright bars a line (sharp steps, as OSD letters are).
+// Lines of video as an FM carrier, 1000 in size: where the carrier is, in MHz from the stream's centre (the chip's
+// DC point), sample by sample. The sync tip sits `tip` MHz from the DC point, as a camera's does at 20 MS/s when
+// its channel is 2 MHz off the adapter's grid; the porch 1.3 MHz above it, a grey picture 2.4 MHz above, with two
+// bright bars a line (sharp steps, as OSD letters are). At 20 MS/s, or the same signal at 40 (x20: 2).
 static constexpr double kFs = 20e6;
-static constexpr int kLine = 1271;      // samples (63.55 us)
+static constexpr int kLine = 1271;      // samples at 20 MS/s (63.55 us)
 static constexpr float kSize = 1000.f;  // of the 2047 the chip's samples go to
 
 struct Carrier {
   std::vector<float> mhz;  // where the carrier is
   std::vector<cf> x;       // the carrier
+  int x20 = 1;             // its rate, in 20 MS/s
+  double fs() const { return x20 * kFs; }
+  // which sample of its line, as counted at 20 MS/s, sample i is
+  int in_line(size_t i) const { return static_cast<int>(i % static_cast<size_t>(kLine * x20)) / x20; }
 };
 
-static Carrier video(double seconds, double tip = 0.2) {
+static Carrier video(double seconds, double tip = 0.2, int x20 = 1) {
   Carrier c;
-  const size_t n = static_cast<size_t>(seconds * kFs) / kLine * kLine;
+  c.x20 = x20;
+  const size_t per_line = static_cast<size_t>(kLine * x20);
+  const size_t n = static_cast<size_t>(seconds * c.fs()) / per_line * per_line;
   c.mhz.resize(n);
   c.x.resize(n);
   double ph = 0.3;
   for (size_t i = 0; i < n; i++) {
-    const int k = static_cast<int>(i % kLine);
-    const size_t line = i / kLine;
+    const int k = c.in_line(i);
+    const size_t line = i / per_line;
     double f = tip + 2.4 + 0.5 * std::sin(0.013 * static_cast<double>(line));  // the picture: a grey that drifts
     if (k < 94) f = tip;                                                       // sync tip, 4.7 us
     else if (k < 188) f = tip + 1.3;                                           // back porch
     else if ((k >= 500 && k < 506) || (k >= 800 && k < 812)) f = tip + 4.0;    // bright bars
     c.mhz[i] = static_cast<float>(f);
-    ph += 2 * M_PI * f * 1e6 / kFs;
+    ph += 2 * M_PI * f * 1e6 / c.fs();
     if (ph > M_PI) ph -= 2 * M_PI;
     c.x[i] = cf(static_cast<float>(kSize * std::cos(ph)), static_cast<float>(kSize * std::sin(ph)));
   }
@@ -81,7 +87,7 @@ static Carrier video(double seconds, double tip = 0.2) {
 }
 
 // ---------------------------------------------------------------------------------------- the chip
-// What the RTL8812BU makes of a stream: its mixer's offset added, its gain dropped to 0.3 for 12 us every
+// What the RTL8812BU makes of a carrier: its mixer's offset added, its gain dropped to 0.3 for 12 us every
 // `dip_every` samples (0: never; up to sample `dips_until`), a running mean of tau_us taken off (the filter is
 // behind the gain: what it holds does not jump with it); then noise, an offset of its own (the stream's DC line: a
 // real one's is 10 of the 2047, a hundredth to a twentieth of a strong carrier), and I and Q each cut off at
@@ -96,13 +102,15 @@ struct Chip {
   cf own{-30, 15};      // 3.4 % of the carrier
 };
 
-static std::vector<cf> through(const std::vector<cf> &x, const Chip &chip) {
+static std::vector<cf> through(const Carrier &c, const Chip &chip) {
+  const std::vector<cf> &x = c.x;
   std::vector<cf> y(x.size());
-  const float g = static_cast<float>(1 / (chip.tau_us * 1e-6 * kFs));
+  const float g = static_cast<float>(1 / (chip.tau_us * 1e-6 * c.fs()));
   cf mean = chip.mixer;
   Noise nz{0x9e3779b97f4a7c15ull};
+  const size_t dip_for = static_cast<size_t>(240 * c.x20);
   for (size_t i = 0; i < x.size(); i++) {
-    const bool dip = chip.dip_every && i < chip.dips_until && i % static_cast<size_t>(chip.dip_every) < 240;
+    const bool dip = chip.dip_every && i < chip.dips_until && i % static_cast<size_t>(chip.dip_every) < dip_for;
     const cf in = (dip ? 0.3f : 1.f) * (x[i] + chip.mixer);
     mean += g * (in - mean);
     cf v = in - mean + nz.normal(chip.noise_sd) + chip.own;
@@ -115,10 +123,10 @@ static std::vector<cf> through(const std::vector<cf> &x, const Chip &chip) {
 
 // ---------------------------------------------------------------------------------------- what the picture gets
 // A discriminator, as the front end's: where the carrier is from one sample to the next, MHz.
-static std::vector<float> discriminate(const std::vector<cf> &x) {
+static std::vector<float> discriminate(const std::vector<cf> &x, double fs = kFs) {
   std::vector<float> d(x.size(), 0.f);
   for (size_t i = 1; i < x.size(); i++)
-    d[i] = static_cast<float>(std::arg(x[i] * std::conj(x[i - 1])) * kFs / (2 * M_PI) / 1e6);
+    d[i] = static_cast<float>(std::arg(x[i] * std::conj(x[i - 1])) * fs / (2 * M_PI) / 1e6);
   return d;
 }
 
@@ -130,11 +138,11 @@ struct Off {
 };
 static Off off(std::vector<cf> x, const Carrier &c, size_t from, cf own = Chip{}.own) {
   for (cf &v : x) v -= own;
-  const std::vector<float> d = discriminate(x);
+  const std::vector<float> d = discriminate(x, c.fs());
   double l = 0, r = 0;
   size_t nl = 0, nr = 0;
   for (size_t i = from; i < d.size(); i++) {
-    const int k = static_cast<int>(i % kLine);
+    const int k = c.in_line(i);
     // (not across the bright bars' edges, where one sample's step is the carrier's own)
     if ((k >= 498 && k < 508) || (k >= 798 && k < 814)) continue;
     const double e = d[i] - c.mhz[i];
@@ -159,10 +167,10 @@ static constexpr size_t kSettled = static_cast<size_t>(0.08 * kFs) / kLine * kLi
 // they are gone: what is left is the stream's noise, and the right of the picture is as it was.
 static void the_stripes_at_the_left_edge_go() {
   const Carrier c = video(0.25, 0.05);
-  const std::vector<cf> y = through(c.x, Chip{});
+  const std::vector<cf> y = through(c, Chip{});
   DcRestore dc;
   dc.measure(false);
-  dc.set(kFs);
+  dc.reset(kFs);
   const std::vector<cf> z = restored(y, dc);
   const Off before = off(y, c, kSettled), after = off(z, c, kSettled);
   const DcRestore::Stats s = dc.stats();
@@ -183,10 +191,10 @@ static void wherever_the_sync_tip_sits() {
   bool all = true;
   for (double tip : {0.0, 0.05, 0.4, 0.9, -0.3}) {
     const Carrier c = video(0.2, tip);
-    const std::vector<cf> y = through(c.x, Chip{});
+    const std::vector<cf> y = through(c, Chip{});
     DcRestore dc;
     dc.measure(false);
-    dc.set(kFs);
+    dc.reset(kFs);
     const Off before = off(y, c, kSettled), after = off(restored(y, dc), c, kSettled);
     const bool ok = after.left < std::max(0.3 * before.left, 0.016) && after.right < before.right + 0.004;
     all = all && ok;
@@ -199,11 +207,11 @@ static void wherever_the_sync_tip_sits() {
 
 // The chip's filter is not as long at every gain (one adapter on a phone: 4.5 us at 15 dB, 7 to 7.7 us at 0 dB),
 // and the radio changes the gain while the stream runs. What was measured at a gain is kept for it: back at that
-// gain, the time constant is that one at once. A gain not seen before keeps what there is; set() forgets the
+// gain, the time constant is that one at once. A gain not seen before keeps what there is; reset() forgets the
 // stream, not the adapter.
 static void a_time_constant_for_each_gain() {
   DcRestore dc;
-  dc.set(kFs);
+  dc.reset(kFs);
   dc.at_gain(15);
   dc.set_tau(4.5e-6);  // as if measured at 15 dB
   dc.at_gain(0);
@@ -215,17 +223,16 @@ static void a_time_constant_for_each_gain() {
   const bool same = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
   dc.at_gain(0);
   const bool back0 = std::fabs(dc.tau() - 7.2e-6) < 1e-9;
-  dc.set(kFs, false);
-  dc.set(kFs);
+  dc.reset(kFs);
   dc.at_gain(15);
-  const bool after_set = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
-  const bool ok = kept_new && back15 && same && back0 && after_set;
+  const bool after_reset = std::fabs(dc.tau() - 4.5e-6) < 1e-9;
+  const bool ok = kept_new && back15 && same && back0 && after_reset;
   CHECK(ok);
   if (shown(ok))
     std::printf("a time constant for each gain: a new gain keeps it %s, back at 15 dB %s, again %s, back at 0 dB %s, "
-                "after set() %s\n",
+                "after reset() %s\n",
                 kept_new ? "yes" : "no", back15 ? "yes" : "no", same ? "yes" : "no", back0 ? "yes" : "no",
-                after_set ? "yes" : "no");
+                after_reset ? "yes" : "no");
 }
 
 // The mean is eased in over half a second: 0.15 s into a strong signal a quarter of it is put back and the stripes
@@ -233,11 +240,11 @@ static void a_time_constant_for_each_gain() {
 // must not have the picture's brightness moving with it.)
 static void the_mean_is_eased_in() {
   const Carrier c = video(0.8, 0.05);
-  std::vector<cf> y = through(c.x, Chip{});
+  std::vector<cf> y = through(c, Chip{});
   const std::vector<cf> raw = y;
   DcRestore dc;
   dc.measure(false);
-  dc.set(kFs);
+  dc.reset(kFs);
   for (size_t at = 0; at < y.size(); at += 8188) dc.run(y.data() + at, std::min<size_t>(8188, y.size() - at));
   auto left = [&](const std::vector<cf> &v, double from_s, double to_s) {
     const long a = static_cast<long>(static_cast<size_t>(from_s * kFs) / kLine * kLine);
@@ -267,11 +274,11 @@ static void a_gain_that_keeps_still() {
         Chip chip;
         chip.tau_us = tau_us;
         chip.noise_sd = noise;
-        const std::vector<cf> y = through(c.x, chip);
+        const std::vector<cf> y = through(c, chip);
         DcRestore dc;
         dc.set_tau(tau_us * 1e-6);
         dc.measure(false);
-        dc.set(kFs);
+        dc.reset(kFs);
         const Off before = off(y, c, kSettled), after = off(restored(y, dc), c, kSettled);
         const DcRestore::Stats s = dc.stats();
         // (with that noise the discriminator is 0.36 MHz off by itself, with and without)
@@ -292,10 +299,10 @@ static void a_clipped_stream() {
   const Carrier c = video(0.25);
   Chip chip;
   chip.limit = 0.93f * kSize;
-  const std::vector<cf> y = through(c.x, chip);
+  const std::vector<cf> y = through(c, chip);
   DcRestore dc;
   dc.measure(false);
-  dc.set(kFs);
+  dc.reset(kFs);
   const std::vector<cf> z = restored(y, dc);
   const Off before = off(y, c, kSettled), after = off(z, c, kSettled);
   const DcRestore::Stats s = dc.stats();
@@ -316,10 +323,10 @@ static void steps_of_the_chips_gain() {
   Chip chip;
   chip.dip_every = 7400;
   chip.dips_until = static_cast<size_t>(0.1 * kFs);
-  const std::vector<cf> y = through(c.x, chip);
+  const std::vector<cf> y = through(c, chip);
   DcRestore dc;
   dc.measure(false);
-  dc.set(kFs);
+  dc.reset(kFs);
   const std::vector<cf> z = restored(y, dc);
   const size_t stepping = static_cast<size_t>(0.115 * kFs), back = static_cast<size_t>(0.19 * kFs) / kLine * kLine;
   const bool untouched = std::memcmp(y.data(), z.data(), stepping * sizeof(cf)) == 0;
@@ -335,24 +342,18 @@ static void steps_of_the_chips_gain() {
                 before.right, after.right, 100.0 * s.put_back / s.seen);
 }
 
-// A weak signal (the carrier 8 dB over the noise in the stream) goes through as it came, sample for sample; and so
-// does any stream with the thing turned off.
+// A weak signal (the carrier 8 dB over the noise in the stream) goes through as it came, sample for sample.
 static void a_weak_signal_is_left_alone() {
   const Carrier c = video(0.1);
   Chip chip;
   chip.noise_sd = kSize / std::sqrt(2 * std::pow(10, 0.8));
-  const std::vector<cf> y = through(c.x, chip);
+  const std::vector<cf> y = through(c, chip);
   DcRestore dc;
-  dc.set(kFs);
+  dc.reset(kFs);
   const std::vector<cf> z = restored(y, dc);
   const DcRestore::Stats s = dc.stats();
   const bool same = std::memcmp(y.data(), z.data(), y.size() * sizeof(cf)) == 0;
   CHECK(same && s.put_back == 0 && s.seen == y.size());
-  DcRestore off_;
-  off_.set(kFs, false);
-  const std::vector<cf> strong = through(c.x, Chip{});
-  const std::vector<cf> untouched = restored(strong, off_);
-  CHECK(std::memcmp(strong.data(), untouched.data(), strong.size() * sizeof(cf)) == 0);
   if (shown(same))
     std::printf("weak: %s, put back on %llu samples of %llu\n", same ? "as it came" : "changed",
                 (unsigned long long)s.put_back, (unsigned long long)s.seen);
@@ -364,13 +365,13 @@ static void a_weak_signal_is_left_alone() {
 static void the_time_constant_is_measured() {
   if (std::getenv("KP_TEST_VERBOSE")) {
     const Carrier c = video(0.25);
-    const std::vector<cf> y = through(c.x, Chip{});
+    const std::vector<cf> y = through(c, Chip{});
     std::printf("a chip of 5.6 us, the time constant held at:");
     for (double us : {4.4, 5.0, 5.6, 6.2, 6.8, 7.6}) {
       DcRestore dc;
       dc.set_tau(us * 1e-6);
       dc.measure(false);
-      dc.set(kFs);
+      dc.reset(kFs);
       std::printf("  %.1f us: left off by %.4f MHz", us, off(restored(y, dc), c, kSettled).left);
     }
     std::printf("\n");
@@ -380,9 +381,9 @@ static void the_time_constant_is_measured() {
     const Carrier c = video(2.0);
     Chip chip;
     chip.tau_us = chip_us;
-    const std::vector<cf> y = through(c.x, chip);
+    const std::vector<cf> y = through(c, chip);
     DcRestore dc;
-    dc.set(kFs);
+    dc.reset(kFs);
     const std::vector<cf> z = restored(y, dc);
     const size_t late = static_cast<size_t>(1.7 * kFs) / kLine * kLine;
     const Off before = off(y, c, late), after = off(z, c, late);
@@ -399,8 +400,8 @@ static void the_time_constant_is_measured() {
   // tip 2.2 MHz from it, its picture 4.6)
   const Carrier far = video(1.0, 2.2);
   DcRestore dc;
-  dc.set(kFs);
-  restored(through(far.x, Chip{}), dc);
+  dc.reset(kFs);
+  restored(through(far, Chip{}), dc);
   CHECK(dc.stats().tau_us == DcRestore::kTauS * 1e6);
   // ... and with the measurement turned off
   const Carrier c = video(1.0);
@@ -408,8 +409,8 @@ static void the_time_constant_is_measured() {
   chip.tau_us = 7.2;
   DcRestore fixed;
   fixed.measure(false);
-  fixed.set(kFs);
-  restored(through(c.x, chip), fixed);
+  fixed.reset(kFs);
+  restored(through(c, chip), fixed);
   CHECK(fixed.stats().tau_us == DcRestore::kTauS * 1e6 && fixed.stats().measured == 0);
 }
 
@@ -490,10 +491,10 @@ static void a_flat_picture_stays_as_it_was() {
   const Busy b = busy(0.3);
   Chip chip;
   chip.noise_sd = 0.5;
-  const std::vector<cf> y = through(b.c.x, chip);
+  const std::vector<cf> y = through(b.c, chip);
   DcRestore dc;
   dc.measure(false);
-  dc.set(kFs);
+  dc.reset(kFs);
   const Parts before = parts(y, b, 2 * kSettled), after = parts(restored(y, dc), b, 2 * kSettled);
   const bool ok = before.stepped > 0.008 && after.stepped < 0.5 * before.stepped && after.stood < before.stood + 0.0005;
   CHECK(ok);
@@ -503,49 +504,18 @@ static void a_flat_picture_stays_as_it_was() {
                 before.stepped, after.stepped, before.stood, after.stood);
 }
 
-// At 40 MS/s as at 20: the same carrier, twice the samples (and 0.018 MHz of the stream's noise in the discriminator).
+// At 40 MS/s as at 20: the same carrier at twice the rate, through the same chip (and 0.018 MHz of the stream's
+// noise in the discriminator).
 static void at_40_ms_a_second() {
-  // every sample of the 20 MS/s carrier twice, its phase halfway in between: the same signal at twice the rate
-  const Carrier c20 = video(0.2);
-  std::vector<cf> x(2 * c20.x.size());
-  std::vector<float> mhz(x.size());
-  double ph = 0.3;
-  for (size_t i = 0; i < x.size(); i++) {
-    const double f = c20.mhz[i / 2];
-    mhz[i] = static_cast<float>(f);
-    ph += 2 * M_PI * f * 1e6 / 40e6;
-    if (ph > M_PI) ph -= 2 * M_PI;
-    x[i] = cf(static_cast<float>(kSize * std::cos(ph)), static_cast<float>(kSize * std::sin(ph)));
-  }
-  std::vector<cf> y(x.size());
-  const float g = static_cast<float>(1 / (5.6e-6 * 40e6));
-  cf mean{};
-  Noise nz{0x2545f4914f6cdd1dull};
-  for (size_t i = 0; i < x.size(); i++) {
-    mean += g * (x[i] - mean);
-    y[i] = x[i] - mean + nz.normal(2) + Chip{}.own;
-  }
+  const Carrier c = video(0.2, 0.2, 2);
+  const std::vector<cf> y = through(c, Chip{});
   DcRestore dc;
   dc.measure(false);
-  dc.set(40e6);
-  const std::vector<cf> z = restored(y, dc);
-  // how far the discriminator is off at the picture's left, as off() has it at 20 MS/s
-  auto left = [&](const std::vector<cf> &v) {
-    double s = 0;
-    size_t n = 0;
-    for (size_t i = 2 * kSettled; i < v.size(); i++) {
-      const int k = static_cast<int>(i % (2 * kLine));
-      if (k < 380 || k >= 1000) continue;
-      const cf a = v[i] - Chip{}.own, b = v[i - 1] - Chip{}.own;
-      const double d = std::arg(a * std::conj(b)) * 40e6 / (2 * M_PI) / 1e6 - mhz[i];
-      s += d * d, n++;
-    }
-    return std::sqrt(s / std::max<size_t>(n, 1));
-  };
-  const double before = left(y), after = left(z);
-  const bool ok = before > 0.03 && after < 0.7 * before;
+  dc.reset(c.fs());
+  const Off before = off(y, c, 2 * kSettled), after = off(restored(y, dc), c, 2 * kSettled);
+  const bool ok = before.left > 0.03 && after.left < 0.7 * before.left;
   CHECK(ok);
-  if (shown(ok)) std::printf("40 MS/s: left off by %.3f MHz, %.3f put back\n", before, after);
+  if (shown(ok)) std::printf("40 MS/s: left off by %.3f MHz, %.3f put back\n", before.left, after.left);
 }
 
 int main() {

@@ -66,6 +66,70 @@
 
 namespace kp {
 
+// What a DcRestore keeps of its stream, part by part (dc_restore.cpp has what is done with each).
+namespace dc {
+
+struct Seen;    // what a block's samples say as they came
+struct Circle;  // the circle the carrier runs on: its size, about the stream's own offset
+
+// The chip's mean, rebuilt.
+struct Mean {
+  float r = 0, i = 0;    // as of the last step's end
+  float dr = 0, di = 0;  // what that step's samples were short of the carrier's size or over it: into the mean
+                         // with the next step
+};
+
+// The stream's own offset (its DC line): the samples' slow mean.
+struct Own {
+  float r = 0, i = 0;
+  int n = 0;  // blocks it is the mean of so far (up to where it counts as known)
+  void follow(const Seen &s);
+  bool known() const;
+};
+
+// The carrier's size, from the samples near the diagonals, and by how even it is there whether the signal is strong.
+struct Size {
+  float a = 0;
+  int n = 0;         // blocks it is the mean of so far (up to where it counts as known)
+  float spread = 0;  // how uneven it is (sd / size)
+  bool strong = false;
+  void follow(const Seen &s);
+  bool known() const;
+};
+
+// Whether the stream is clipped, and where: a reading of the measure every so many samples.
+struct Clipping {
+  double s4 = 0, p2 = 0;       // the reading under way: the measure's two sums,
+  float tr = 0, ti = 0;        // the largest I^2 and Q^2,
+  int n = 0;                   // and how many samples it is of
+  float shape = 0;             // the measure less 3/4, smoothed over the readings
+  bool on = false;             // the stream is clipped
+  float lim_r = 0, lim_i = 0;  // the chip's limits for I and Q
+  void add(const Seen &s, int m);
+  void restart();  // the reading under way starts over
+};
+
+// One of the three the time constant is measured with.
+struct Probe {
+  float g = 0;                   // a sample's share of its time constant: 1 / (tau fs)
+  Mean mean;                     // its mean, as the mean itself is kept
+  double s1 = 0, s2 = 0, n = 0;  // this stretch: the samples' power with its mean put back, over the carrier's,
+                                 // less 1: its sum, its squares' sum, and how many samples
+  double uneven = 0;             // over the stretches since the last look: that power's variance
+};
+
+// The time constant's measurement: a stretch of the stream now and then, put back three times over.
+struct Measurement {
+  static constexpr int kProbes = 3;
+  Probe probe[kProbes];
+  int blocks = 0;       // blocks since the last stretch began
+  bool usable = false;  // the stretch under way is one to go by
+  int stretches = 0;    // usable ones since the last look
+  void restart();       // what was gathered since the last look is dropped, and the stretch under way with it
+};
+
+}  // namespace dc
+
 class DcRestore {
 public:
   static constexpr double kTauS = 5.6e-6;  // the chip's filter, until measured (one adapter at 20 MS/s: 4.6 to 6.0 us)
@@ -76,16 +140,18 @@ public:
   static constexpr double kNearHz = 5e6;
   static constexpr double kEaseS = 0.5;  // the mean is eased in, and out, over this long
 
-  // fs: the stream's rate. on false: the samples go through untouched. Forgets everything about the stream but the
-  // time constant, which is the adapter's.
-  void set(double fs, bool on = true);
+  // fs: the stream's rate.
+  explicit DcRestore(double fs = 20e6) { reset(fs); }
+  // A stream at fs begins: everything about the last one is forgotten. What is the adapter's stays (the time
+  // constant, at each gain), and what the stage was told about measuring and easing.
+  void reset(double fs);
   // n samples as the chip gave them -> as they were ahead of its DC filter, in place.
   void run(std::complex<float> *x, size_t n);
 
   struct Stats {
     double tau_us = 0;        // the time constant in use
     uint32_t measured = 0;    // how many times a measurement moved it
-    uint64_t seen = 0;        // samples since set()
+    uint64_t seen = 0;        // samples since reset()
     uint64_t put_back = 0;    // ... that had the mean put back
     uint64_t clipped = 0;     // ... and were clipped then
     uint64_t gain_steps = 0;  // steps of the chip's gain seen (while they go on, in one block in eight)
@@ -97,7 +163,7 @@ public:
   void set_tau(double s);
   // The chip's gain is db (dB, as the receiver is given it; < 0: not known). At a change, the time constant in use
   // is kept for the gain before, and the one kept for db, if there is one, is taken up; the measurement starts
-  // over. Like the time constant itself, kept through set().
+  // over. Like the time constant itself, kept through reset().
   void at_gain(double db);
   // Whether it is measured (it is, unless told otherwise: for a test that wants it as set).
   void measure(bool on) { _measure = on; }
@@ -105,59 +171,36 @@ public:
   void ease_over(double s);
 
 private:
-  // One of the three the time constant is measured with.
-  struct Probe {
-    float g = 0;                           // a sample's share of its time constant: 1 / (tau fs)
-    float lr = 0, li = 0, dr = 0, di = 0;  // its mean, as the mean itself is kept
-    double s1 = 0, s2 = 0, n = 0;          // this stretch: the samples' power with its mean put back, over the
-                                           // carrier's, less 1: its sum, its squares' sum, and how many samples
-    double uneven = 0;                     // over the stretches since the last look: that power's variance
-  };
-  static constexpr int kProbes = 3;
   static constexpr int kGains = 64;  // gains kept a time constant for: 0 to 63 dB, by the whole dB
 
   void block(float *f, int m);
-  bool find_steps(const float *f, int m, float own_r, float own_i, const float *pw, int steps, float lo, float hi,
-                  float a2);
-  void probe(const float *f, int m, float own_r, float own_i, bool usable);
+  bool find_steps(const float *f, int m, const dc::Circle &cir, const dc::Seen &s);
+  void probe(const float *f, int m, const dc::Circle &cir, bool usable);
   void judge();
 
-  double _fs = 20e6, _tau = kTauS;
-  double _gain_db = -1;     // at_gain(): the gain the time constant in use is of (< 0: not known)
+  // the adapter's, and what the stage was told: kept through reset()
+  double _tau = kTauS;
+  double _gain_db = -1;         // at_gain(): the gain the time constant in use is of (< 0: not known)
   double _tau_at[kGains] = {};  // ... and the one last in use at each other gain (0: none yet)
-  bool _on = false, _measure = true;
-  int _sub = 32;           // samples to a step
-  float _g = 0;            // a sample's share of the time constant: 1 / (tau fs)
-  float _lr = 0, _li = 0;  // the chip's mean, rebuilt: as of the last step's end
-  float _dr = 0, _di = 0;  // what that step's samples were short of the carrier's size or over it: into the
-                           // mean with the next step
-  float _a = 0;            // the carrier's size
-  int _size_n = 0;         // blocks it is the mean of so far (up to where it counts as known)
-  float _own_r = 0, _own_i = 0;  // the stream's own offset (its DC line): the samples' slow mean
-  int _own_n = 0;          // blocks it is the mean of so far (up to where it counts as known)
-  float _spread = 0;       // how uneven it is near the diagonals (sd / size)
-  bool _strong = false;
-  float _w = 0;            // how much of the mean is put back, 0..1
-  double _ease_s = kEaseS;
-  float _ease = 0;         // ... and how much more, or less, a block
-  int _idle = 0;           // on a weak signal: blocks since the last one looked at
-  // clipping
-  double _s4 = 0, _p2 = 0;
-  float _tr = 0, _ti = 0;  // the largest I^2 and Q^2 of the reading under way
-  int _nstat = 0;
-  float _clip = 0;         // the measure less 3/4, smoothed
-  bool _clipped = false;
-  float _lim_r = 0, _lim_i = 0;  // the chip's limits for I and Q
-  // steps of the chip's gain
-  float _away2 = 0;        // a carrier away from the DC point turns this much a sample at the least (sine, squared)
-  int _quiet = 0;          // blocks to go before anything is put back again
-  int _quiet_for = 0;      // ... as many as 20 ms of them, after a step
-  // the time constant's measurement
-  Probe _probe[kProbes];
-  int _blocks = 0;         // blocks since the last stretch began
-  bool _usable = false;    // the stretch under way is one to go by
-  int _stretches = 0;      // usable ones since the last look
+  bool _measure = true;
   uint32_t _measured = 0;
+  double _ease_s = kEaseS;
+  // the stream's
+  double _fs = 0;
+  int _sub = 0;    // samples to a step
+  float _g = 0;    // a sample's share of the time constant: 1 / (tau fs)
+  dc::Mean _mean;
+  dc::Own _own;
+  dc::Size _size;
+  dc::Clipping _clip;
+  dc::Measurement _measurement;
+  float _w = 0;     // how much of the mean is put back, 0..1
+  float _ease = 0;  // ... and how much more, or less, a block
+  int _idle = 0;    // on a weak signal: blocks since the last one looked at
+  // steps of the chip's gain
+  float _away2 = 0;    // a carrier away from the DC point turns this much a sample at the least (sine, squared)
+  int _quiet = 0;      // blocks to go before anything is put back again
+  int _quiet_for = 0;  // ... as many as 20 ms of them, after a step
   uint64_t _seen = 0, _put = 0, _cut = 0, _steps = 0;
 };
 

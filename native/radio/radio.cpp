@@ -29,7 +29,6 @@ constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat 
 // Off-centre tuning at 40 MS/s: how far beside the pilot the hardware centre goes (Radio::offset_centre). The
 // video swings about +-2.5 MHz around its carrier; this keeps that clear of the DC point and inside the flat band.
 constexpr double kOffsetAim40 = 6e6;
-constexpr int64_t kDcLookMs = 2000;  // the DC filter's undoing (dc_restore.h): its numbers looked at this often
 
 // A step's samples as a spectrum (Psd::db(): fftshifted, kFs wide, dB).
 std::vector<float> spectrum_db(const std::vector<cf> &x) {
@@ -309,7 +308,7 @@ void Radio::unpack(const Bank &b, Path path, std::vector<cf> &out) {
 }
 
 // Path B of the bank in hand, unpacked the first time something asks for it (combining, a recording).
-const std::vector<cf> &Radio::path_b(const Bank &b) {
+std::vector<cf> &Radio::path_b(const Bank &b) {
   if (!_iqb_fresh) {
     unpack(b, kPathB, _iqb);
     _iqb_fresh = true;
@@ -496,8 +495,7 @@ void Radio::new_front_end(const Bank &b) {
   _fe_fs = b.fs;
   _fe_shift = b.shift_hz;
   _combiner.reset(b.fs);
-  for (auto &d : _dc) d.set(b.fs, false);  // (undo_dc_filter() turns it on)
-  _dc_on = false;
+  _repair.new_stream();
 }
 
 // The stream restarted with the same settings: the decoder is kept, and re-phases onto the new stream within a
@@ -597,59 +595,10 @@ void Radio::handle_watch(Bank &b) {
   // both paths as they came in (path B unpacked only while a recording writes it)
   _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, _iq,
             [&]() -> const std::vector<cf> & { return path_b(b); });
-  undo_dc_filter(b, t);
+  // the chip's DC filter undone on each path in use, ahead of the combiner
+  _repair.bank({b.fs, b.shift_hz, _gain.asked_db()}, t, _iq, _combine.load() ? &path_b(b) : nullptr);
   combine_antennas(b, gap, t);
   demod_for_decoder(gap, b.t_sampled);
-}
-
-// The chip's DC filter undone on the samples in hand (dc_restore.h), each path's own: path A's, and path B's when
-// the two are combined. Where the DC point is near enough the carrier for its stripes to be in the picture
-// (DcRestore::kNearHz: not with off-centre tuning).
-void Radio::undo_dc_filter(const Bank &b, int64_t t_ms) {
-  const bool on = _dc_restore.load(std::memory_order_relaxed) && _dc_debug.load(std::memory_order_relaxed) &&
-                  std::fabs(b.shift_hz) < DcRestore::kNearHz;
-  if (on != _dc_on) {
-    for (auto &d : _dc) d.set(b.fs, on);
-    _dc_on = on;
-    _dc_seen = _dc_clipped = 0;
-    KP_LOGI("radio: adapter's DC filter %s", on ? "undone" : "left as it is");
-  }
-  // The chip's filter is not as long at every gain: each path keeps what it measured at each one (dc_restore.h).
-  // The gain as the receiver was last given it, a few milliseconds before the chip has it (gain_control.h).
-  if (const double g = _gain.asked_db(); g != _dc_gain_db) {
-    _dc_gain_db = g;
-    for (auto &d : _dc) d.at_gain(g);
-    _dc_tau_us = _dc[kPathA].tau() * 1e6;  // (measured at that gain before: not a new measurement to log)
-  }
-  if (!on) return;
-  _dc[kPathA].run(_iq.data(), _iq.size());
-  if (_combine.load()) {
-    path_b(b);
-    _dc[kPathB].run(_iqb.data(), _iqb.size());
-  }
-  if (t_ms - _dc_t0_ms < kDcLookMs) return;
-  // now and then, for the log: the time constant as path A measures it, and a signal too strong for the chip
-  _dc_t0_ms = t_ms;
-  const DcRestore::Stats s = _dc[kPathA].stats();
-  if (std::fabs(s.tau_us - _dc_tau_us) > 0.05 * _dc_tau_us) {
-    KP_LOGI("radio: adapter's DC filter measured at %.1f us (was taken as %.1f)", s.tau_us, _dc_tau_us);
-    _dc_tau_us = s.tau_us;
-  }
-  if (s.stepping != _dc_stepping) {
-    _dc_stepping = s.stepping;
-    KP_LOGI("radio: adapter's gain %s",
-            s.stepping ? "is stepping (its own control): its DC filter is left as it is meanwhile"
-                       : "keeps still again: its DC filter is undone");
-  }
-  const uint64_t seen = s.seen - _dc_seen, clipped = s.clipped - _dc_clipped;
-  _dc_seen = s.seen;
-  _dc_clipped = s.clipped;
-  const bool overload = _dc_overload ? clipped * 10 > seen : clipped * 2 > seen;
-  if (overload != _dc_overload) {
-    _dc_overload = overload;
-    KP_LOGI("radio: signal %s for the adapter%s", overload ? "too strong" : "no longer too strong",
-            overload ? " (its samples are clipped; made up where they are)" : "");
-  }
 }
 
 // Two-antenna video: path B lined up and turned into step with A and both weighted by their SNR, in place of A

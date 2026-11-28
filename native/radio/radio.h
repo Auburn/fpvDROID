@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "blind_spot_repair.h"
 #include "combine.h"
-#include "dc_restore.h"
 #include "decode_queue.h"
 #include "decoder_helps.h"
 #include "fallback_policy.h"
@@ -116,11 +116,12 @@ public:
   // One of the decoder's helps by its name in kDecoderHelps (decoder_helps.h), to see each by itself. Takes effect
   // with the next decoder: at the next carrier or rate watched. False: name is not one of them.
   bool set_decoder_help(std::string_view name, bool on) { return _helps.set(name, on); }
-  // The adapter's DC filter undone on the watched stream (dc_restore.h): the Signal tab's Blind spot repair, on
-  // unless a phone short of processing does without. Takes effect with the next samples.
-  void set_dc_restore(bool on) { _dc_restore.store(on, std::memory_order_relaxed); }
-  // Debug (KP_DC): false leaves the filter as it is whatever set_dc_restore() says, to see what undoing it does.
-  void set_dc_restore_debug(bool on) { _dc_debug.store(on, std::memory_order_relaxed); }
+  // The Signal tab's Blind spot repair: the adapter's DC filter undone on the watched stream
+  // (blind_spot_repair.h), on unless a phone short of processing does without. Takes effect with the next samples.
+  void set_blind_spot_repair(bool on) { _repair.set_wanted(on); }
+  // Debug (KP_DC): false leaves the filter as it is whatever set_blind_spot_repair() says, to see what undoing it
+  // does.
+  void set_blind_spot_repair_debug(bool on) { _repair.set_allowed(on); }
   // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads them), and path B
   // as PREFIX_b.cs16 (recording.h).
   void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
@@ -168,9 +169,8 @@ private:
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void watch_gain(const Bank &b, int64_t t_ms);
-  const std::vector<cf> &path_b(const Bank &b);
+  std::vector<cf> &path_b(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
-  void undo_dc_filter(const Bank &b, int64_t t_ms);
   void combine_antennas(const Bank &b, bool gap, int64_t t_ms);
   void demod_for_decoder(bool gap, double t_sampled);
 
@@ -249,16 +249,9 @@ private:
   double _fe_fs = 0, _fe_shift = 0;
   std::vector<cf> _iq, _iqb;  // the bank in hand: path A, and path B once path_b() was asked for it
   bool _iqb_fresh = false;    // _iqb is this bank's
-  // the adapter's DC filter undone: each path's stream has its own (dc_restore.h)
-  std::atomic<bool> _dc_restore{true}, _dc_debug{true};  // set_dc_restore(), set_dc_restore_debug()
-  DcRestore _dc[2];
-  bool _dc_on = false;         // as of the last bank
-  int64_t _dc_t0_ms = 0;       // its numbers were last looked at then: the time constant as last logged, the
-  double _dc_tau_us = DcRestore::kTauS * 1e6;  // samples seen and clipped as of then, and whether the signal was
-  uint64_t _dc_seen = 0, _dc_clipped = 0;      // logged as too strong
-  bool _dc_overload = false;
-  bool _dc_stepping = false;   // the adapter's gain was stepping as of then (logged)
-  double _dc_gain_db = -1;     // the gain the stages were last told of (DcRestore::at_gain)
+  // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
+  // are for any thread, the rest is this thread's (blind_spot_repair.h).
+  BlindSpotRepair _repair;
   // two-antenna video
   std::atomic<bool> _combine{false};
   bool _combine_was = false;  // what the last bank did (the combiner restarts on a change)

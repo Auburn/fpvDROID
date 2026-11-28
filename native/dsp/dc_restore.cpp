@@ -83,22 +83,43 @@ inline v4f smaller(v4f a, v4f b) {
   return r;
 }
 
-// What a block's samples say as they came: for the clipping measure (s4, p2, the largest I^2 and Q^2) and the
-// carrier near the diagonals (its power's sum and sum of squares, and how many samples), from the block's first
-// quarter; the least and the most of the steps' mean powers, each from eight of the step's samples.
-// (Both measures go by where the samples are round the circle, so they want samples that follow each other: every
-// fourth of a carrier 1.25 MHz from the DC point, where the porch is, is the same four places over and over.)
-// All of it on the samples less the stream's own offset (dr, di); and for that offset, the mean of the block's
-// samples as they came (mr, mi: of all of them, since every fourth of a carrier a quarter of the rate from the DC
-// point is one place, and its mean the carrier).
-struct Seen {
-  float s4, p2, tr, ti, ds, d2, dn, lo, hi, mr, mi;
+}  // namespace
+
+namespace dc {
+
+// The circle the carrier runs on, as of the blocks before the one in hand: its size, about the stream's own
+// offset. That offset is no part of the carrier: it is taken off the samples before anything else (and left in the
+// samples themselves).
+struct Circle {
+  float a, own_r, own_i;
 };
 
-// ... and each step's mean power, in pw (steps of `step` samples, two samples at each of four places along it; a
-// last one cut short by the block's end counts for what it has).
-inline Seen look(const float *f, int m, int step, float dr, float di, float *pw) {
-  const v4f own = {dr, di, dr, di}, diag = all(kDiag2);
+// What a block's samples say as they came: for the clipping measure (s4, p2, the largest I^2 and Q^2) and the
+// carrier near the diagonals (its power's sum and sum of squares, and how many samples), from the block's first
+// quarter; and each step's mean power (pw: steps of them).
+// (Both measures go by where the samples are round the circle, so they want samples that follow each other: every
+// fourth of a carrier 1.25 MHz from the DC point, where the porch is, is the same four places over and over.)
+// All of it on the samples less the stream's own offset; and for that offset, the mean of the block's samples as
+// they came (mr, mi: of all of them, since every fourth of a carrier a quarter of the rate from the DC point is
+// one place, and its mean the carrier).
+struct Seen {
+  float s4, p2, tr, ti, ds, d2, dn, mr, mi;
+  float pw[kMaxSteps];
+  int steps;
+};
+
+}  // namespace dc
+
+using dc::Mean;
+using dc::Seen;
+using dc::Circle;
+
+namespace {
+// A block's m samples looked at (Seen). Each step's mean power is from eight of its samples: steps of `step`
+// samples, two samples at each of four places along it; a last one cut short by the block's end counts for what
+// it has.
+inline Seen look(const float *f, int m, int step, const Circle &cir) {
+  const v4f own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, diag = all(kDiag2);
   // the first quarter, two samples to a vector (an odd one left over is not looked at); each sample's power, and
   // whether it is near a diagonal, come out twice over
   const int n = std::min(m, kMost) & ~1;
@@ -128,37 +149,37 @@ inline Seen look(const float *f, int m, int step, float dr, float di, float *pw)
   for (; j < 2 * m; j += 2) mr += f[j], mi += f[j + 1];
   mr /= static_cast<float>(m);
   mi /= static_cast<float>(m);
-  float lo = 3e38f, hi = 0;
-  int k = 0;
-  for (int at = 0; at < m; at += step, k++) {
+  Seen s{s4, p2, tr, ti, ds, d2, dn, mr, mi, {}, 0};
+  for (int at = 0; at < m; at += step) {
     v4f p{};
     int pairs = 0;
     for (int i = at; pairs < 4 && i + 2 <= m; i += step / 4, pairs++) {
       const v4f y = get(f + 2 * i) - own;
       p += y * y;
     }
+    float pw;
     if (pairs) {
-      pw[k] = sum(p) / static_cast<float>(2 * pairs);
+      pw = sum(p) / static_cast<float>(2 * pairs);
     } else {  // one sample left
-      const float r = f[2 * at] - dr, q = f[2 * at + 1] - di;
-      pw[k] = r * r + q * q;
+      const float r = f[2 * at] - cir.own_r, q = f[2 * at + 1] - cir.own_i;
+      pw = r * r + q * q;
     }
-    lo = std::min(lo, pw[k]);
-    hi = std::max(hi, pw[k]);
+    s.pw[s.steps++] = pw;
   }
-  return {s4, p2, tr, ti, ds, d2, dn, lo, hi, mr, mi};
+  return s;
 }
 
-// The mean as it is kept from one step to the next.
-struct Mean {
-  float mr, mi;  // the mean itself, as of the step's start
-  float a;       // the carrier's size
-  float or_, oi; // the stream's own offset: no part of the carrier, taken off the samples before anything else
-                 // (and left in the samples themselves)
-  float dr, di;  // what the last step's samples were short of the carrier's size or over it: not in the mean yet
+// What a block's steps hand on from one to the next: the mean, which each moves on, and the circle, which none
+// changes. (One struct by value, into every step and out of it: its seven floats stay in registers that way. A
+// mean handed on by itself, four floats, g++ packs into a vector, stores, and reads back float by float at every
+// step: the stage took 7 % longer on a PC. clang makes the same code of both.)
+struct Carried {
+  Mean mean;
+  Circle cir;
 };
 
-// A step of N samples at f (N: 32 or 64), g = 1 / (tau fs). The chip's mean moves by what the chip let through,
+// A step of N samples at f (N: 32 or 64), g = 1 / (tau fs); c: the mean as of the step's start, and what the step
+// before was short or over, which is not in it yet. The chip's mean moves by what the chip let through,
 // mean' = y / tau: at each sample it is the mean at the step's start plus g times the samples before it, and that
 // is put back (Whole: all of it; or w of it). Sample by sample: the part of the mean that turns with the carrier
 // goes back in step with the carrier, where a piece of it held over some samples would have the carrier's place of
@@ -173,9 +194,11 @@ struct Mean {
 // from the DC point is at the same four places over and over, and two that are not opposite each other would push
 // the mean one way for as long as the carrier is not quite the size it is taken to be.)
 template <int N, bool Whole>
-inline Mean step(float *f, float g, float w, Mean s) {
-  const v4f m = {s.mr, s.mi, s.mr, s.mi}, own = {s.or_, s.oi, s.or_, s.oi}, gv = all(g), wv = all(w);
-  const v4f half = all(0.5f), hv = all(0.5f / (s.a * s.a + kTiny)), least = all(-1.f);
+inline Carried step(float *f, float g, float w, Carried c) {
+  const Mean &s = c.mean;
+  const Circle &cir = c.cir;
+  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all(g), wv = all(w);
+  const v4f half = all(0.5f), hv = all(0.5f / (cir.a * cir.a + kTiny)), least = all(-1.f);
   v4f before{}, d{};  // the samples so far; what they are short or over
   for (int j = 0; j < 2 * N; j += 8) {
     const v4f f0 = get(f + j), f1 = get(f + j + 4);
@@ -190,16 +213,17 @@ inline Mean step(float *f, float g, float w, Mean s) {
     put(f + j + 4, Whole ? z1 + own : f1 + wv * mean1);
     before = mid + sum_twice(y1);
   }
-  return {s.mr + g * (before[0] + 2 * s.dr), s.mi + g * (before[1] + 2 * s.di), s.a, s.or_, s.oi,
-          d[0] + d[2], d[1] + d[3]};
+  return {{s.r + g * (before[0] + 2 * s.dr), s.i + g * (before[1] + 2 * s.di), d[0] + d[2], d[1] + d[3]}, cir};
 }
 
 // The same without touching the samples: how even the carrier would be with this mean put back (the samples'
 // power with it, over the carrier's, less 1: its sum and its squares' sum go to s1 and s2; every other sample's).
 template <int N>
-inline Mean step_try(const float *f, float g, Mean s, float &s1, float &s2) {
-  const v4f m = {s.mr, s.mi, s.mr, s.mi}, own = {s.or_, s.oi, s.or_, s.oi}, gv = all(g);
-  const v4f half = all(0.5f), one = all(1.f), hv = all(0.5f / (s.a * s.a + kTiny)), least = all(-1.f);
+inline Carried step_try(const float *f, float g, Carried c, float &s1, float &s2) {
+  const Mean &s = c.mean;
+  const Circle &cir = c.cir;
+  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all(g);
+  const v4f half = all(0.5f), one = all(1.f), hv = all(0.5f / (cir.a * cir.a + kTiny)), least = all(-1.f);
   v4f before{}, d{}, t1{}, t2{};
   for (int j = 0; j < 2 * N; j += 8) {
     const v4f y0 = get(f + j) - own, y1 = get(f + j + 4) - own;
@@ -215,8 +239,7 @@ inline Mean step_try(const float *f, float g, Mean s, float &s1, float &s2) {
   }
   s1 += t1[0] + t1[2];  // (each sample's is there twice)
   s2 += t2[0] + t2[2];
-  return {s.mr + g * (before[0] + 2 * s.dr), s.mi + g * (before[1] + 2 * s.di), s.a, s.or_, s.oi,
-          d[0] + d[2], d[1] + d[3]};
+  return {{s.r + g * (before[0] + 2 * s.dr), s.i + g * (before[1] + 2 * s.di), d[0] + d[2], d[1] + d[3]}, cir};
 }
 
 // n samples at f, less the stream's own offset (or_, oi), summed up as they go: at pp, for each sample, the ones
@@ -234,24 +257,26 @@ inline void sum_up(const float *f, int n, float or_, float oi, float *pp) {
 }
 
 // What is left of a block cut short by the end of its samples, n of them (fewer than a step): the same as step().
-inline Mean step_short(float *f, int n, float g, float w, Mean s) {
-  const float h = 0.5f / (s.a * s.a + kTiny);
+inline Carried step_short(float *f, int n, float g, float w, Carried c) {
+  const Mean &s = c.mean;
+  const Circle &cir = c.cir;
+  const float h = 0.5f / (cir.a * cir.a + kTiny);
   float pp[2 * kMostStep];
-  sum_up(f, n, s.or_, s.oi, pp);
+  sum_up(f, n, cir.own_r, cir.own_i, pp);
   float tr = 0, ti = 0, dr = 0, di = 0;
   for (int i = 0; i < n; i++) {
-    const float yr = f[2 * i] - s.or_, yi = f[2 * i + 1] - s.oi;
-    const float mr = s.mr + g * pp[2 * i], mi = s.mi + g * pp[2 * i + 1];
+    const float yr = f[2 * i] - cir.own_r, yi = f[2 * i + 1] - cir.own_i;
+    const float mr = s.r + g * pp[2 * i], mi = s.i + g * pp[2 * i + 1];
     const float r = yr + mr, q = yi + mi;
-    const float c = i & 1 ? 0.f : std::max(0.5f - h * (r * r + q * q), -1.f);
+    const float e = i & 1 ? 0.f : std::max(0.5f - h * (r * r + q * q), -1.f);
     tr += yr;
     ti += yi;
-    dr += r * c;
-    di += q * c;
+    dr += r * e;
+    di += q * e;
     f[2 * i] += w * mr;
     f[2 * i + 1] += w * mi;
   }
-  return {s.mr + g * (tr + 2 * s.dr), s.mi + g * (ti + 2 * s.di), s.a, s.or_, s.oi, dr, di};
+  return {{s.r + g * (tr + 2 * s.dr), s.i + g * (ti + 2 * s.di), dr, di}, cir};
 }
 
 // A clipped stream's samples made whole, a step's N of them, ahead of step(): a component at the chip's limit (over
@@ -259,9 +284,12 @@ inline Mean step_short(float *f, int n, float g, float w, Mean s) {
 // from the other one. The mean as step() takes it, from the samples as they are (the cut ones are short, one way
 // and then the other as the carrier turns: next to nothing in their sum). Two samples to a vector, and no branches.
 template <int N>
-inline void make_whole(float *f, float g, float nr, float ni, const Mean &s) {
-  const v4f m = {s.mr, s.mi, s.mr, s.mi}, own = {s.or_, s.oi, s.or_, s.oi}, gv = all(g), limit = {nr, ni, nr, ni};
-  const v4f size = all(s.a), a2 = all(s.a * s.a), ia2 = all(1.f / (s.a * s.a + kTiny));
+inline void make_whole(float *f, float g, float nr, float ni, const Carried &c) {
+  const Mean &s = c.mean;
+  const Circle &cir = c.cir;
+  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all(g);
+  const v4f limit = {nr, ni, nr, ni};
+  const v4f size = all(cir.a), a2 = all(cir.a * cir.a), ia2 = all(1.f / (cir.a * cir.a + kTiny));
   const v4f one = all(1.f), half = all(0.5f), eighth = all(0.125f), sixteenth = all(0.0625f);
   const v4i sign = {-2147483647 - 1, -2147483647 - 1, -2147483647 - 1, -2147483647 - 1};
   v4f before{};
@@ -283,78 +311,132 @@ inline void make_whole(float *f, float g, float nr, float ni, const Mean &s) {
 }
 
 // The same for what is left of a block cut short, n samples (fewer than a step).
-inline void make_whole_short(float *f, int n, float g, float nr, float ni, const Mean &s) {
+inline void make_whole_short(float *f, int n, float g, float nr, float ni, const Carried &c) {
+  const Mean &s = c.mean;
+  const Circle &cir = c.cir;
   float pp[2 * kMostStep];
-  sum_up(f, n, s.or_, s.oi, pp);
-  const float a2 = s.a * s.a, ia2 = 1.f / (a2 + kTiny);
+  sum_up(f, n, cir.own_r, cir.own_i, pp);
+  const float a2 = cir.a * cir.a, ia2 = 1.f / (a2 + kTiny);
   for (int i = 0; i < n; i++) {
-    const float yr = f[2 * i] - s.or_, yi = f[2 * i + 1] - s.oi;
-    const float pr = s.mr + g * pp[2 * i], pi = s.mi + g * pp[2 * i + 1];
+    const float yr = f[2 * i] - cir.own_r, yi = f[2 * i + 1] - cir.own_i;
+    const float pr = s.r + g * pp[2 * i], pi = s.i + g * pp[2 * i + 1];
     const float xr = yr + pr, xi = yi + pi;
     const float low = xr * xr + xi * xi < a2 ? 1.f : 0.f;
     const float cr = std::fabs(yr) > nr ? 1.f : 0.f, ci = std::fabs(yi) > ni ? 1.f : 0.f;
     const float tr = std::min(xi * xi * ia2, 1.f), ti = std::min(xr * xr * ia2, 1.f);
-    const float mr = s.a * (1.f - tr * (0.5f + tr * (0.125f + 0.0625f * tr)));
-    const float mi = s.a * (1.f - ti * (0.5f + ti * (0.125f + 0.0625f * ti)));
+    const float mr = cir.a * (1.f - tr * (0.5f + tr * (0.125f + 0.0625f * tr)));
+    const float mi = cir.a * (1.f - ti * (0.5f + ti * (0.125f + 0.0625f * ti)));
     f[2 * i] += low * cr * (1.f - ci) * (std::copysign(mr, yr) - pr - yr);
     f[2 * i + 1] += low * ci * (1.f - cr) * (std::copysign(mi, yi) - pi - yi);
   }
 }
 
-// The mean put back into a block's m samples and moved on with them, a step of N at a time. w0, dw: how much of
-// it, at the first step and more each step. cut: the stream is clipped (make_whole() first; nr, ni: the chip's
-// limits).
+// The mean put back into a block's m samples and moved on with them, a step of N at a time: the mean as it is
+// after them. w0, dw: how much of it, at the first step and more each step. While the stream is clipped:
+// make_whole() first, on the components within kNear of the chip's limits.
 template <int N>
-inline Mean put_back(float *f, int m, float g, float w0, float dw, bool cut, float nr, float ni, Mean s) {
+inline Mean put_back(float *f, int m, float g, float w0, float dw, const dc::Clipping &clip, const Circle &cir,
+                     Mean from) {
+  Carried c{from, cir};
+  const float nr = kNear * clip.lim_r, ni = kNear * clip.lim_i;
   int k = 0;
   for (int i = 0; i < m; i += N, k++) {
     const float w = w0 + dw * static_cast<float>(k);
     const int n = std::min(N, m - i);
-    if (cut) {
-      if (n == N) make_whole<N>(f + 2 * i, g, nr, ni, s);
-      else make_whole_short(f + 2 * i, n, g, nr, ni, s);
+    if (clip.on) {
+      if (n == N) make_whole<N>(f + 2 * i, g, nr, ni, c);
+      else make_whole_short(f + 2 * i, n, g, nr, ni, c);
     }
-    if (n < N) s = step_short(f + 2 * i, n, g, w, s);
-    else s = w == 1.f ? step<N, true>(f + 2 * i, g, w, s) : step<N, false>(f + 2 * i, g, w, s);
+    if (n < N) c = step_short(f + 2 * i, n, g, w, c);
+    else c = w == 1.f ? step<N, true>(f + 2 * i, g, w, c) : step<N, false>(f + 2 * i, g, w, c);
   }
-  return s;
+  return c.mean;
 }
 
 // ... and moved on through them without touching them (the time constant's measurement).
 template <int N>
-inline Mean try_out(const float *f, int m, float g, Mean s, float &s1, float &s2, int &used) {
+inline Mean try_out(const float *f, int m, float g, const Circle &cir, Mean from, float &s1, float &s2, int &used) {
+  Carried c{from, cir};
   for (int i = 0; i + N <= m; i += N) {
-    s = step_try<N>(f + 2 * i, g, s, s1, s2);
+    c = step_try<N>(f + 2 * i, g, c, s1, s2);
     used += N / 2;
   }
-  return s;
+  return c.mean;
 }
 }  // namespace
 
-void DcRestore::set(double fs, bool on) {
+// ---- what is kept of the stream, part by part (dc_restore.h)
+
+void dc::Own::follow(const Seen &s) {
+  const float rate = std::max(kOwnRate, 1.f / static_cast<float>(n + 1));
+  r += (s.mr - r) * rate;
+  i += (s.mi - i) * rate;
+  if (n < kOwnKnown) n++;
+}
+
+bool dc::Own::known() const { return n >= kOwnKnown; }
+
+// From the samples near the diagonals; a block with too few of them there says nothing.
+void dc::Size::follow(const Seen &s) {
+  if (s.dn < 4) return;
+  const float pwr = s.ds / s.dn;  // the mean power there
+  const float var = std::max(s.d2 / s.dn / (pwr * pwr) - 1.f, 0.f);  // its variance, over its square
+  const bool first = a <= 0;
+  // (never one block's alone, which may have a sync tip in it: the mean of what there is, then of the last 16)
+  a += (std::sqrt(pwr) - a) * std::max(kSizeRate, 1.f / static_cast<float>(n + 1));
+  if (n < kSizeKnown) n++;
+  spread += (0.5f * std::sqrt(var) - spread) * (first ? 1.f : 0.1f);  // (the size's spread is half the power's)
+  strong = strong ? spread < kStrongOff : spread < kStrongOn;
+}
+
+bool dc::Size::known() const { return n >= kSizeKnown; }
+
+// A block's m samples into the reading under way; at its end, whether the stream is clipped, and the largest I and
+// Q of the reading: the chip's limits, while it clips.
+void dc::Clipping::add(const Seen &s, int m) {
+  s4 += s.s4;
+  p2 += s.p2;
+  tr = std::max(tr, s.tr);
+  ti = std::max(ti, s.ti);
+  n += m;
+  if (n < kStat) return;
+  if (p2 > 0) shape += (static_cast<float>(s4 / p2) - 0.75f - shape) * 0.25f;
+  on = on ? shape < kClipOff : shape < kClipOn;
+  lim_r += (std::sqrt(tr) - lim_r) * (lim_r > 0 ? 0.25f : 1.f);
+  lim_i += (std::sqrt(ti) - lim_i) * (lim_i > 0 ? 0.25f : 1.f);
+  restart();
+}
+
+void dc::Clipping::restart() {
+  s4 = p2 = 0;
+  tr = ti = 0;
+  n = 0;
+}
+
+void dc::Measurement::restart() {
+  for (auto &p : probe) p.uneven = 0;
+  stretches = 0;
+  usable = false;
+}
+
+// ---- the stage
+
+void DcRestore::reset(double fs) {
   _fs = fs;
-  _on = on;
   _sub = fs * kStepS < 48 ? 32 : 64;
-  _lr = _li = _dr = _di = _a = _spread = _w = 0;
-  _quiet = 0;
   _quiet_for = static_cast<int>(kQuietS * fs / kBlock);
-  ease_over(_ease_s);
-  _size_n = 0;
   const double away = std::sin(2 * M_PI * kAwayHz / fs);
   _away2 = static_cast<float>(away * away);
-  _own_r = _own_i = 0;
-  _own_n = 0;
-  _strong = false;
-  _idle = 0;
-  _s4 = _p2 = 0;
-  _tr = _ti = _clip = _lim_r = _lim_i = 0;
-  _nstat = 0;
-  _clipped = false;
-  for (auto &p : _probe) p = Probe{};
-  set_tau(_tau);  // (a sample's share of it goes by the rate)
-  _blocks = _stretches = 0;
-  _usable = false;
+  _mean = {};
+  _own = {};
+  _size = {};
+  _clip = {};
+  _measurement = {};
+  _w = 0;
+  _idle = _quiet = 0;
   _seen = _put = _cut = _steps = 0;
+  ease_over(_ease_s);  // (a block's share of it, and a sample's share of the time constant, go by the rate)
+  set_tau(_tau);
 }
 
 void DcRestore::ease_over(double s) {
@@ -364,19 +446,20 @@ void DcRestore::ease_over(double s) {
 
 void DcRestore::at_gain(double db) {
   if (db == _gain_db) return;
-  const auto slot = [](double g) { return g >= 0 && g < kGains ? static_cast<int>(std::lround(g)) % kGains : -1; };
+  // which of _tau_at is a gain's: the whole dB nearest it (-1: the gain is not known, or past the last)
+  const auto slot = [](double g) { return g >= 0 && g < kGains - 0.5 ? static_cast<int>(std::lround(g)) : -1; };
   if (const int was = slot(_gain_db); was >= 0) _tau_at[was] = _tau;
   _gain_db = db;
   if (const int now = slot(db); now >= 0 && _tau_at[now] > 0) set_tau(_tau_at[now]);
-  for (auto &p : _probe) p.uneven = 0;  // (the measurement starts over)
-  _stretches = 0;
-  _usable = false;
+  _measurement.restart();
 }
 
 void DcRestore::set_tau(double s) {
   _tau = std::clamp(s, kTauLoS, kTauHiS);
   _g = static_cast<float>(1 / (_tau * _fs));
-  for (int k = 0; k < kProbes; k++) _probe[k].g = static_cast<float>(1 / (_tau * (1 + (k - 1) * kApart) * _fs));
+  // the three it is measured with: this one, and kApart either side of it
+  for (int k = 0; k < dc::Measurement::kProbes; k++)
+    _measurement.probe[k].g = static_cast<float>(1 / (_tau * (1 + (k - 1) * kApart) * _fs));
 }
 
 DcRestore::Stats DcRestore::stats() const {
@@ -392,16 +475,14 @@ DcRestore::Stats DcRestore::stats() const {
 }
 
 void DcRestore::run(std::complex<float> *x, size_t n) {
-  if (!_on) return;
   // (std::complex<float> is two floats, real then imaginary, by the standard)
   float *f = reinterpret_cast<float *>(x);
   for (size_t at = 0; at < n; at += kBlock) block(f + 2 * at, static_cast<int>(std::min<size_t>(kBlock, n - at)));
 }
 
 // A step of the chip's gain: a step of the mean whose samples are well under the carrier's size, or well over it,
-// while they are plainly a carrier and plainly away from the DC point. f: the block's m samples, less (own_r,
-// own_i); pw: each step's power from a few of them (look()), lo and hi the least and the most of it; a2: the
-// carrier's size, squared. True: there was one.
+// while they are plainly a carrier and plainly away from the DC point. f: the block's m samples; s: each step's
+// power from a few of them (look()). True: there was one.
 // The stream's size alone does not say it. Where the carrier comes near the DC point (a sync tip there, a dark
 // stretch) the chip's filter takes it away: the size sags to a quarter in power within two steps, and is back when
 // the carrier moves off, with what the filter gathered on top. That is the filter this undoes, 3,000 times a
@@ -410,12 +491,12 @@ void DcRestore::run(std::complex<float> *x, size_t n) {
 // what is left of a carrier at the DC point turns slowly; a carrier with the filter's leavings on top is not over
 // 2.8 times its size; and a step that straddles a sync tip's end has one half of each kind. (The chip's gain stays
 // stepped for 12 us: seven steps of the mean, of which five lie wholly inside.)
-bool DcRestore::find_steps(const float *f, int m, float own_r, float own_i, const float *pw, int steps, float lo,
-                           float hi, float a2) {
-  if (a2 <= 0 || (lo >= kStep * a2 && hi * kStep <= a2)) return false;  // nothing like one
+bool DcRestore::find_steps(const float *f, int m, const Circle &cir, const Seen &s) {
+  const float a2 = cir.a * cir.a, own_r = cir.own_r, own_i = cir.own_i;
+  if (a2 <= 0) return false;
   bool any = false;
-  for (int k = 0; k < steps; k++) {
-    if (pw[k] >= kStep * a2 && pw[k] * kStep <= a2) continue;
+  for (int k = 0; k < s.steps; k++) {
+    if (s.pw[k] >= kStep * a2 && s.pw[k] * kStep <= a2) continue;  // nothing like one
     const int at = k * _sub, half = _sub / 2;
     if (at + _sub > m) continue;  // (a block's cut-off end: too few to say)
     bool all = true, under = false, over = false;
@@ -447,45 +528,43 @@ bool DcRestore::find_steps(const float *f, int m, float own_r, float own_i, cons
 }
 
 // The time constant's measurement: a stretch of the stream every kEvery blocks, put back three times over without
-// being touched. own_r, own_i: the stream's own offset. usable: this block is one to go by (strong, not clipped,
-// the mean in full, no step of the gain).
-void DcRestore::probe(const float *f, int m, float own_r, float own_i, bool usable) {
-  const int scale = _fs < 30e6 ? 1 : 2;  // (as long in time at 40 MS/s)
-  if (_blocks == 0) {
-    for (auto &p : _probe) p.lr = _lr, p.li = _li, p.dr = _dr, p.di = _di, p.s1 = p.s2 = p.n = 0;
-    _usable = true;
+// being touched, each of the three from the mean as it is at the stretch's start. usable: this block is one to go
+// by (strong, not clipped, the mean in full, no step of the gain).
+void DcRestore::probe(const float *f, int m, const Circle &cir, bool usable) {
+  dc::Measurement &t = _measurement;
+  const int scale = _sub / 32;  // (as long in time at 40 MS/s)
+  if (t.blocks == 0) {
+    for (auto &p : t.probe) p.mean = _mean, p.s1 = p.s2 = p.n = 0;
+    t.usable = true;
   }
-  if (_blocks < kStretch * scale) {
-    _usable = _usable && usable;
-    if (_usable) {
-      for (int k = 0; k < kProbes; k++) {
-        Probe &p = _probe[k];
-        const Mean from{p.lr, p.li, _a, own_r, own_i, p.dr, p.di};
+  if (t.blocks < kStretch * scale) {
+    t.usable = t.usable && usable;
+    if (t.usable) {
+      for (auto &p : t.probe) {
         float s1 = 0, s2 = 0;
         int used = 0;
-        const Mean t = _sub == 32 ? try_out<32>(f, m, p.g, from, s1, s2, used)
-                                  : try_out<64>(f, m, p.g, from, s1, s2, used);
-        p.lr = t.mr, p.li = t.mi, p.dr = t.dr, p.di = t.di;
-        if (_blocks >= scale) p.s1 += s1, p.s2 += s2, p.n += used;
+        p.mean = _sub == 32 ? try_out<32>(f, m, p.g, cir, p.mean, s1, s2, used)
+                            : try_out<64>(f, m, p.g, cir, p.mean, s1, s2, used);
+        if (t.blocks >= scale) p.s1 += s1, p.s2 += s2, p.n += used;
       }
     }
-    if (_blocks == kStretch * scale - 1 && _usable) {
-      for (auto &p : _probe) {
+    if (t.blocks == kStretch * scale - 1 && t.usable) {
+      for (auto &p : t.probe) {
         const double mean = p.s1 / p.n;
         p.uneven += (p.s2 / p.n - mean * mean) / ((1 + mean) * (1 + mean));
       }
-      if (++_stretches >= kLook) judge();
+      if (++t.stretches >= kLook) judge();
     }
   }
-  if (++_blocks >= kEvery * scale) _blocks = 0;
+  if (++t.blocks >= kEvery * scale) t.blocks = 0;
 }
 
 // The three as a parabola over the time constant's logarithm: its lowest point is the most even one. Far from it
 // they bend too little to say where it is, but one of the outer two is plainly the more even: that way, then.
 void DcRestore::judge() {
-  const double lo = _probe[0].uneven, mid = _probe[1].uneven, hi = _probe[2].uneven;
-  for (auto &p : _probe) p.uneven = 0;
-  _stretches = 0;
+  const dc::Probe *p = _measurement.probe;
+  const double lo = p[0].uneven, mid = p[1].uneven, hi = p[2].uneven;
+  _measurement.restart();
   KP_LOGD("dc restore: uneven %.6f %.6f %.6f a stretch at %.2f us", lo / kLook, mid / kLook, hi / kLook, _tau * 1e6);
   if (!_measure || !(mid > 0)) return;
   const double curve = lo - 2 * mid + hi, least = kLeast * kLook;
@@ -499,91 +578,50 @@ void DcRestore::judge() {
 
 void DcRestore::block(float *f, int m) {
   _seen += static_cast<uint64_t>(m);
-  // a weak signal, or the chip's gain stepping: nothing kept, nothing put back
-  const bool idle = (!_strong || _quiet > 0) && _w <= 0;
+  // a weak signal, or the chip's gain stepping: nothing kept, nothing put back, and one block in kIdle looked at
+  const bool idle = (!_size.strong || _quiet > 0) && _w <= 0;
   if (idle && ++_idle < kIdle) return;
   _idle = 0;
-  float pw[kMaxSteps];
-  const int steps = (m + _sub - 1) / _sub;
   // The stream's own offset (its DC line: what the chip adds after its filter, a hundredth or two of a strong
   // carrier) is no part of the carrier: everything below is done on the samples less it. Left in, the mean would
   // settle on a share of it that goes with the carrier's size, 0.7 to 1.5 times it, and a real picture, whose
   // carrier is not one size at every brightness, would get a faint beat all over.
-  const float own_r = _own_r, own_i = _own_i;
-  const Seen s = look(f, m, _sub, own_r, own_i, pw);
-  const float rate = std::max(kOwnRate, 1.f / static_cast<float>(_own_n + 1));
-  _own_r += (s.mr - _own_r) * rate;
-  _own_i += (s.mi - _own_i) * rate;
-  if (_own_n < kOwnKnown) _own_n++;
+  const Circle cir{_size.a, _own.r, _own.i};
+  const Seen s = look(f, m, _sub, cir);
+  _own.follow(s);
   // A step of the chip's gain (dc_restore.h): from here on the stream is left as it came, until the gain has kept
   // still for kQuietS. Looked for on a strong signal only: a weak one's power goes up and down by itself.
-  bool stepped = false;
-  if (_strong && _size_n >= kSizeKnown) stepped = find_steps(f, m, own_r, own_i, pw, steps, s.lo, s.hi, _a * _a);
+  const bool stepped = _size.strong && _size.known() && find_steps(f, m, cir, s);
   if (stepped) {
     _quiet = _quiet_for;
-    // (what the time constant's measurement has gathered is the gain's before the step: it starts over)
-    for (auto &p : _probe) p.uneven = 0;
-    _stretches = 0;
-    _usable = false;
+    _measurement.restart();  // (what it has gathered is the gain's before the step)
   } else if (_quiet > 0) {
     _quiet -= std::min(_quiet, idle ? kIdle : 1);
   }
   if (idle || stepped) {
-    _lr = _li = _dr = _di = 0;
+    _mean = {};
     _w = 0;
-    _nstat = 0;  // (the clipping measure starts over when there is something to put back again)
-    _s4 = _p2 = 0;
-    _tr = _ti = 0;
+    _clip.restart();  // (the clipping measure starts over when there is something to put back again)
   } else {
-    // clipped?
-    _s4 += s.s4;
-    _p2 += s.p2;
-    _tr = std::max(_tr, s.tr);
-    _ti = std::max(_ti, s.ti);
-    _nstat += m;
-    if (_nstat >= kStat) {
-      if (_p2 > 0) _clip += (static_cast<float>(_s4 / _p2) - 0.75f - _clip) * 0.25f;
-      _clipped = _clipped ? _clip < kClipOff : _clip < kClipOn;
-      // the largest I and Q of the reading: the chip's limits, while it clips
-      _lim_r += (std::sqrt(_tr) - _lim_r) * (_lim_r > 0 ? 0.25f : 1.f);
-      _lim_i += (std::sqrt(_ti) - _lim_i) * (_lim_i > 0 ? 0.25f : 1.f);
-      _s4 = _p2 = 0;
-      _tr = _ti = 0;
-      _nstat = 0;
-    }
-    probe(f, m, own_r, own_i, _strong && !_clipped && _w >= 1);
+    _clip.add(s, m);
+    probe(f, m, cir, _size.strong && !_clip.on && _w >= 1);
 
     // The mean put back: eased in on a strong signal (once the stream's own offset and the carrier's size are
     // known), out on a weak one. Slowly (kEaseS): put back or not, the sync's level reads a little differently,
     // and on a signal at the edge of strong the picture's brightness would move with it from one picture to the
     // next. Quickly out when the signal is plainly weak, where a mean rebuilt from noise is only in the way.
-    const bool go = _strong && _size_n >= kSizeKnown && _own_n >= kOwnKnown;
-    const float ease = go ? _ease : _spread > kWeakNow ? -kEaseFast : -_ease;
+    const bool go = _size.strong && _size.known() && _own.known();
+    const float ease = go ? _ease : _size.spread > kWeakNow ? -kEaseFast : -_ease;
     const float w0 = _w, w1 = std::clamp(_w + ease, 0.f, 1.f);
-    const float dw = (w1 - w0) / static_cast<float>(steps);
-    const float nr = kNear * _lim_r, ni = kNear * _lim_i;
-    Mean mean{_lr, _li, _a, own_r, own_i, _dr, _di};
-    mean = _sub == 32 ? put_back<32>(f, m, _g, w0, dw, _clipped, nr, ni, mean)
-                      : put_back<64>(f, m, _g, w0, dw, _clipped, nr, ni, mean);
+    const float dw = (w1 - w0) / static_cast<float>(s.steps);
+    _mean = _sub == 32 ? put_back<32>(f, m, _g, w0, dw, _clip, cir, _mean)
+                       : put_back<64>(f, m, _g, w0, dw, _clip, cir, _mean);
     _put += static_cast<uint64_t>(m);
-    if (_clipped) _cut += static_cast<uint64_t>(m);
-    _lr = mean.mr, _li = mean.mi;
-    _dr = mean.dr, _di = mean.di;
+    if (_clip.on) _cut += static_cast<uint64_t>(m);
     _w = w1;
   }
-
-  // the carrier's size, and how even it is, from the samples near the diagonals (a block with a step of the gain
-  // in it has two sizes)
-  if (s.dn >= 4 && !stepped) {
-    const float pwr = s.ds / s.dn;  // the mean power there
-    const float var = std::max(s.d2 / s.dn / (pwr * pwr) - 1.f, 0.f);  // its variance, over its square
-    const bool first = _a <= 0;
-    // (never one block's alone, which may have a sync tip in it: the mean of what there is, then of the last 16)
-    _a += (std::sqrt(pwr) - _a) * std::max(kSizeRate, 1.f / static_cast<float>(_size_n + 1));
-    if (_size_n < kSizeKnown) _size_n++;
-    _spread += (0.5f * std::sqrt(var) - _spread) * (first ? 1.f : 0.1f);  // (the size's spread is half the power's)
-    _strong = _strong ? _spread < kStrongOff : _spread < kStrongOn;
-  }
+  // (a block with a step of the gain in it has two sizes)
+  if (!stepped) _size.follow(s);
 }
 
 }  // namespace kp
