@@ -97,8 +97,6 @@ struct DecoderOpts {
   // reaches it, and a weak signal's picture has fewer sparkles and less snow. (It goes by the hold's measure of
   // the sync's noise: without the hold there is no filter either.)
   bool channel_filter = true;
-  // Smooth lines keeps each pixel it makes up between the pixels straight above and below it (deinterlace.h).
-  bool smooth_clamp = true;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set

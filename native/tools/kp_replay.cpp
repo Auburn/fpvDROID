@@ -3,8 +3,7 @@
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
 //             [--as20] [--frames] [--woven] [--comb] [--luma-comb] [--adaptive] [--smooth] [--repair]
-//             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]
-//             [--no-smooth-clamp] [--grid FILE] [-v]
+//             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
 //   --comb: the 3-line colour comb. --luma-comb, --adaptive, --smooth, --repair: the picture switches of video.h
 //   (comb filter, clean OSD edges, smooth lines, sparkle repair). --as20: as the adapter delivers it at 20 MS/s.
@@ -15,8 +14,6 @@
 //   (and of levels that slide), without its vertical flywheel, without its holding of the grid through a weak
 //   signal, without its coasting through a dropout, without the front end's channel filter for a noisy one
 //   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
-//   --no-smooth-clamp: smooth lines without keeping each pixel they make up between the pixels straight above
-//   and below it (DecoderOpts::smooth_clamp).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
 //   lock, frames, held, sync snr, channel filter (MHz), --fade's ratio now (dB; 0 without), the sync depth of better
@@ -90,7 +87,6 @@ int main(int argc, char **argv) {
     else if (k == "--no-coast") dec.coast = false;
     else if (k == "--coast-s") dec.coast_s = std::atof(v());
     else if (k == "--no-filter") dec.channel_filter = false;
-    else if (k == "--no-smooth-clamp") dec.smooth_clamp = false;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -110,7 +106,7 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
                            "       [--as20] [--frames] [--woven] [--comb] [--luma-comb] [--adaptive] [--smooth] [--repair]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
-                           "       [--no-smooth-clamp] [--grid FILE] [-v]\n"
+                           "       [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n");
       return 2;
     }

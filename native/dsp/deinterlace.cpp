@@ -78,11 +78,10 @@ void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *o
     // Kept between the pixels straight above and below it, colour by colour: a direction that matched by chance
     // (in leaves, fine detail, noise) would otherwise bring in a value from across an edge, which smears texture and
     // makes fine detail jump from one field to the next; along a real edge the value is between them anyway.
-    if (clamp)
-      for (size_t i = 0; i < rowb; i++) {
-        const uint8_t lo = std::min(p[i], q[i]), hi = std::max(p[i], q[i]);
-        dst[i] = std::min(std::max(dst[i], lo), hi);
-      }
+    for (size_t i = 0; i < rowb; i++) {
+      const uint8_t lo = std::min(p[i], q[i]), hi = std::max(p[i], q[i]);
+      dst[i] = std::min(std::max(dst[i], lo), hi);
+    }
   }
 }
 
