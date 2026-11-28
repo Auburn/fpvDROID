@@ -43,6 +43,7 @@ public:
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), drawer(o.width, fs),
         burst(fs, o.hold), filt(fs, o.colour), spark(fs), hold(fs, o.coast ? o.coast_s : 0) {
     lp_sync.design(1.0e6, fs);
+    deint.clamp = o.smooth_clamp;
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
   }

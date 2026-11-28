@@ -258,6 +258,8 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
   of the hold).
 - `KP_FILTER`: the channel filter that comes in ahead of the FM detector while the sync is noisy (the status line
   has the `sync snr` it goes by and how wide the filter is; it needs the hold).
+- `KP_SMOOTH_CLAMP`: Smooth lines keeping each pixel it makes up between the pixels straight above and below it
+  (without it fine detail and noise jump about, where the search for an edge's direction takes a chance one).
 
 The screen's, at once: `KP_FRONT_BUFFER=0` keeps Vsync off from drawing straight
 into the buffer the display shows (the log says whether the phone can), so that the strips go through the

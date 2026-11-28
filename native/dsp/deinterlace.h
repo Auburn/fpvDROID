@@ -23,6 +23,9 @@ public:
   // drawn can go out in parts (PictureOpts::strips), each the same as in the whole frame.
   void smooth(const uint8_t *field, bool upper, int W, int A, uint8_t *frame, int y0, int y1);
 
+  // Each interpolated pixel kept between the pixels straight above and below it (DecoderOpts::smooth_clamp).
+  bool clamp = true;
+
 private:
   std::vector<uint16_t> _lum;  // each field row's brightness (those the lines asked for read) ...
   std::vector<int8_t> _dir;    // ... and one row's interpolation directions

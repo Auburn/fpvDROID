@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "decoder_tests.h"
+#include "deinterlace.h"
 #include "field_rhythm.h"
 #include "log.h"
 #include "rings.h"
@@ -518,6 +519,53 @@ static void levels_and_flywheel_together_and_apart() {
   }
 }
 
+// Smooth lines: a pixel made up between two field rows stays between the pixels straight above and below it, colour
+// by colour, whichever of its five directions the search took. In fine texture and in noise it takes chance ones,
+// and without this they brought values in from across an edge. A clean edge is drawn the same either way.
+static void smooth_lines_stay_between_their_neighbours() {
+  const int W = 64, A = 16;
+  const size_t rowb = static_cast<size_t>(W) * 4;
+  std::vector<uint8_t> field(rowb * A), with(rowb * 2 * A), without(with.size());
+  const auto count = [&](bool upper, int &own_differs, int &outside_with, int &outside_without) {
+    Deinterlacer on, off;
+    off.clamp = false;
+    on.smooth(field.data(), upper, W, A, with.data(), 0, 2 * A);
+    off.smooth(field.data(), upper, W, A, without.data(), 0, 2 * A);
+    own_differs = outside_with = outside_without = 0;
+    for (int y = 0; y < 2 * A; y++) {
+      const int r = y >> 1, rp = upper ? r : std::max(r - 1, 0), rq = upper ? std::min(r + 1, A - 1) : r;
+      for (size_t i = 0; i < rowb; i++) {
+        const uint8_t a = with[y * rowb + i], b = without[y * rowb + i];
+        if ((y & 1) == (upper ? 0 : 1)) {  // one of the field's own rows
+          own_differs += a != field[r * rowb + i] || b != a;
+          continue;
+        }
+        const uint8_t p = field[rp * rowb + i], q = field[rq * rowb + i], lo = std::min(p, q), hi = std::max(p, q);
+        outside_with += a < lo || a > hi;
+        outside_without += b < lo || b > hi;
+      }
+    }
+  };
+  Noise nz{0x9e3779b97f4a7c15ull};
+  for (auto &v : field) v = static_cast<uint8_t>(nz.uniform() * 256);  // texture as fine as it gets
+  for (const bool upper : {true, false}) {
+    int own_differs, outside_with, outside_without;
+    count(upper, own_differs, outside_with, outside_without);
+    CHECK(own_differs == 0);
+    CHECK(outside_with == 0);
+    CHECK(outside_without > W * A);  // (the search does take chance directions here: a clamp that did nothing would show)
+  }
+  for (int r = 0; r < A; r++)  // a clean diagonal edge, dark to bright
+    for (int x = 0; x < W; x++)
+      for (int c = 0; c < 4; c++) field[r * rowb + x * 4 + c] = x + 2 * r < 48 ? 30 : 220;
+  for (const bool upper : {true, false}) {
+    int own_differs, outside_with, outside_without;
+    count(upper, own_differs, outside_with, outside_without);
+    CHECK(own_differs == 0 && outside_with == 0 && outside_without == 0);
+    CHECK(with == without);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -536,6 +584,7 @@ int main() {
   a_field_start_found_off_is_put_right();
   a_new_rhythm_is_believed();
   levels_and_flywheel_together_and_apart();
+  smooth_lines_stay_between_their_neighbours();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
