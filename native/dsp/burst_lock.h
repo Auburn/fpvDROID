@@ -9,10 +9,10 @@
 // so the bursts of the last kLines lines, each turned back by the reference predicted for its line, are averaged,
 // and the reference follows that mean slowly. How much of the bursts' size is left in the mean (1 without noise,
 // about 0.1 with nothing but noise) says whether there is colour to be had: under kOff there is none. Above it the
-// picture's colour is drawn smoothed along the line and down the field (calm: LineInfo::calm), and its saturation
-// is turned down by the share of signal in what the colour path then gives: the burst's size, squared, against
-// that and what is left of the path's noise (kNoise of a sample's). The picture's colours stay where they are,
-// paler, and the coloured snow is as much paler.
+// picture's colour is drawn smoothed along the line and down the field (calm: LineSeparator::Line::calm), and its
+// saturation is turned down by the share of signal in what the colour path then gives: the burst's size, squared,
+// against that and what is left of the path's noise (kNoise of a sample's). The picture's colours stay where they
+// are, paler, and the coloured snow is as much paler.
 // NTSC only so far: PAL's swinging burst wants the lines' V switch from more than one line as well. PAL keeps the
 // cut (Way::cut): no colour while the sync is noisy.
 #pragma once
@@ -24,8 +24,8 @@
 
 namespace kp {
 
-// How calm a noisy signal's colour is drawn (LineDrawer::draw_colour_calm): U and V smoothed down the field and
-// along the line.
+// How calm a noisy signal's colour is drawn (LineSeparator::draw, LineDrawer::draw_colour_calm): U and V smoothed
+// down the field and along the line.
 struct Calm {
   float share = 0;  // down the field: the line's own share of what is drawn, the rest being what the lines above
                     // it had (0: not calm, the colour as it comes)
@@ -60,13 +60,15 @@ public:
   // which a burst's size is judged by. pal_v: the line's V switch (PAL). Is the line in colour? (False too when
   // its burst is not in the rings.)
   bool line(const SampleRings &R, double ls, int64_t line, float depth, bool &pal_v);
+  // The same for a burst measured elsewhere (LineSeparator::take): b, the burst against the oscillator, MHz; nv,
+  // the colour path's noise over it, a sample (mean square).
+  bool line(std::complex<float> b, float nv, int64_t line, float depth, bool &pal_v);
 
   bool on() const { return _on; }                    // colour is being decoded
   double phase() const { return _phase; }            // the reference phase after the last burst (rad) ...
   float size() const { return _size; }               // ... and the burst amplitude the colour is drawn against
-  Calm calm() const;                                 // ... and how calm it is drawn (LineInfo::calm)
+  Calm calm() const;                                 // ... and how calm it is drawn
   float err() const { return _err; }                 // the bursts' mean |phase error| against the reference (rad)
-  float last_err() const { return _e; }              // ... and the last burst's
 
 private:
   // What a line's burst is taken for.
@@ -102,7 +104,6 @@ private:
   double _phase = 0, _dphi = 0;  // the reference phase (rad) and its drift per line
   int64_t _last_line = -1;       // the line of the last burst (-1: none yet)
   float _mag = 0, _err = 1;      // the bursts' amplitude (MHz) and mean |phase error| (rad), smoothed
-  float _e = 0;
   float _size = 0;
   float _snr = 0;                // the sync's snr lately (0: not known)
   bool _on = false;

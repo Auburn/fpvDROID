@@ -36,13 +36,13 @@ interface Engine {
     /** Hardware centre beside the channel (off the chip's DC point). */
     fun setOffsetTuning(on: Boolean): Boolean
     /**
-     * The decoder's picture switches (PictureOpts in native/dsp/video.h). At once. [colourComb]: the NTSC 3-line
-     * chroma comb (fewer rainbows on fine detail, more decode CPU). [strips]: low latency, each part of the picture
-     * on screen as soon as its lines are decoded instead of a whole picture at a time (from the next field), and
-     * drawn straight into the buffer the display shows where the phone can (native/render/front_buffer.h).
+     * The decoder's picture switches (PictureOpts in native/dsp/video.h). At once. [comb]: an NTSC picture's colour
+     * told from its brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU). [strips]:
+     * low latency, each part of the picture on screen as soon as its lines are decoded instead of a whole picture
+     * at a time (from the next field), and drawn straight into the buffer the display shows where the phone can
+     * (native/render/front_buffer.h).
      */
-    fun setPicture(lumaComb: Boolean, adaptiveComb: Boolean, smoothLines: Boolean, repair: Boolean, colourComb: Boolean,
-                   strips: Boolean)
+    fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
     /**
      * How old the picture is on screen, over the last second, as JSON (native/render/latency.h, Screen::latency_json):
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
@@ -125,8 +125,7 @@ object Native : Engine {
     external override fun setGain(db: Double): Boolean
     external override fun setDiversity(on: Boolean)
     external override fun setOffsetTuning(on: Boolean): Boolean
-    external override fun setPicture(lumaComb: Boolean, adaptiveComb: Boolean, smoothLines: Boolean, repair: Boolean, colourComb: Boolean,
-                                     strips: Boolean)
+    external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
     external override fun latency(): String
     external override fun setDisplayRefresh(hz: Float)
     override fun setView(view: ViewOpts) {

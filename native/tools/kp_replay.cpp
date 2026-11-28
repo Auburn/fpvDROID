@@ -2,11 +2,11 @@
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
-//             [--as20] [--frames] [--woven] [--comb] [--luma-comb] [--adaptive] [--smooth] [--repair]
+//             [--as20] [--frames] [--woven] [--comb] [--smooth]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
-//   --comb: the 3-line colour comb. --luma-comb, --adaptive, --smooth, --repair: the picture switches of video.h
-//   (comb filter, clean OSD edges, smooth lines, sparkle repair). --as20: as the adapter delivers it at 20 MS/s.
+//   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: as the adapter
+//   delivers it at 20 MS/s.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
 //   --flash MHZ: the transmitter's frequency down by MHZ for half of every 1/7 s, as when its sync levels jump with
 //   a light flashing in the picture (an AC-coupled video input): the lock should hold through it.
@@ -95,16 +95,13 @@ int main(int argc, char **argv) {
     else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2
     else if (k == "--frames") frames = true;
     else if (k == "--woven") dec.fields = false;
-    else if (k == "--comb") pic.chroma_comb = true;
-    else if (k == "--luma-comb") pic.luma_comb = true;
-    else if (k == "--adaptive") pic.adaptive_comb = true;
-    else if (k == "--repair") pic.repair = true;
+    else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
-                           "       [--as20] [--frames] [--woven] [--comb] [--luma-comb] [--adaptive] [--smooth] [--repair]\n"
+                           "       [--as20] [--frames] [--woven] [--comb] [--smooth]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
                            "       [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n");
@@ -241,7 +238,6 @@ int main(int argc, char **argv) {
   };
   FILE *grid = grid_file.empty() ? nullptr : std::fopen(grid_file.c_str(), "w");
   std::vector<float> dbuf;
-  std::vector<uint8_t> bad;
   double t_demod = 0, t_decode = 0, flash_ph = 0;
   size_t done = 0, next_report = static_cast<size_t>(fs);
   uint64_t last_frames = 0;
@@ -297,9 +293,9 @@ int main(int argc, char **argv) {
     const auto ta = std::chrono::steady_clock::now();
     size_t nn = n;
     if (as20) nn = dec20(x.data(), n);
-    fe.demod(x.data(), nn, dbuf, bad);
+    fe.demod(x.data(), nn, dbuf);
     const auto tb = std::chrono::steady_clock::now();
-    fe.decode(dbuf, bad);
+    fe.decode(dbuf);
     t_demod += std::chrono::duration<double>(tb - ta).count();
     t_decode += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb).count();
     done += n;
@@ -333,8 +329,5 @@ int main(int argc, char **argv) {
                (unsigned long long)s.filter_changes, s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
                t_decode / (done / fs) * 1e3);
-  if (pic.repair)
-    std::fprintf(stderr, "sparkle repair: %llu clicks patched, %llu lines mended\n", (unsigned long long)s.clicks_repaired,
-                 (unsigned long long)s.lines_mended);
   return 0;
 }

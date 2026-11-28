@@ -10,21 +10,15 @@
 
 namespace kp {
 
-struct CombTap {
-  float wide, low, d;  // wide luma, its low band (adaptive comb only), the raw discriminator output
-};
-
 struct SampleRings {
   static constexpr size_t kSize = 8192;  // 6.4 lines at 20 MS/s
   static constexpr size_t mask = kSize - 1;
   uint64_t n = 0;  // samples written so far: [n - kSize, n) are held
-  std::vector<float> luma;                  // brightness, MHz of discriminator output
-  std::vector<std::complex<float>> chroma;  // colour at baseband (U/V before the burst rotation)
-  std::vector<CombTap> comb;                // luma comb: one array, so a look at the line before costs one miss
-  std::vector<float> fade;                  // adaptive comb with the 3-line chroma comb: each sample's fade
-  std::vector<uint8_t> bad;                 // sparkle repair: the front end's click marks
+  // brightness, MHz of discriminator output; with the whole-line separator, the discriminator's output as it is
+  std::vector<float> luma;
+  std::vector<std::complex<float>> chroma;  // colour at baseband (U/V before the burst rotation; the notch chain's)
 
-  SampleRings() : luma(kSize, 0), chroma(kSize), comb(kSize, CombTap{}), fade(kSize, 0), bad(kSize, 0) {}
+  SampleRings() : luma(kSize, 0), chroma(kSize) {}
 
   // Sample i has been written.
   bool written(int64_t i) const { return i < static_cast<int64_t>(n); }
