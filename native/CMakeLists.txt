@@ -10,7 +10,7 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/channel_filter.cpp
-            dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp
+            dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp
             dsp/picture_filters.cpp dsp/sparkle.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp
             dsp/sync_levels.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
@@ -121,6 +121,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME weak_signal COMMAND kp_weak_signal_tests)
+  # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
+  add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
+  target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_dc_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME dc COMMAND kp_dc_tests)
   # the Spectrum tab's band picture, from sweep steps the test makes itself (on the radio's own plan)
   add_executable(kp_spectrum_tests tests/spectrum_tests.cpp radio/sweep.cpp)
   target_include_directories(kp_spectrum_tests PRIVATE radio)
