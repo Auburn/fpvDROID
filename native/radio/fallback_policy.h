@@ -29,7 +29,8 @@ namespace kp {
 // What these rules were measured against on the phones is in patches/c2h-wedge.md ("The app's fallback").
 //
 // The lost blocks are counted at every sample rate, for late_recent(): how many the current watch has lost
-// lately, which is what tells the app that the host is not keeping up. Not the ones a stream loses in its first
+// lately. The app shows them, and takes them for the host not keeping up only while a processing thread is busy
+// as well: a link that stalls by itself loses them with the processing idle. Not the ones a stream loses in its first
 // kSettleMs: on some hosts every fresh stream loses a few blocks about 55 blocks in (a Pixel 8 Pro: three or four,
 // 11 ms after its first), which says nothing of how the host keeps up from there on.
 //

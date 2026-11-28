@@ -73,6 +73,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var noVideoFound = false       // the last scan came back empty
     private var lastDropped = 0L
     private var overloadedUntil = 0L
+    private var overloadSaid = false   // the advice as last written to the log
     /** Which refresh rate the display is asked for ([matchDisplayTo]). [word]: its name in the "refresh" debug extra. */
     private enum class RefreshAsk(val word: String) {
         FIELD("field"),   // the camera's field rate, so that frames do not beat against the refresh
@@ -571,17 +572,26 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
 
         // Is the phone keeping up? A block lost in the queue behind the USB link or before the decoder, or a thread
-        // with no time to spare, says no at once, and for 5 s after. A block the adapter's stream itself gave up on
-        // (collected too late) does not: any phone stalls for a moment now and then, a few times a minute.
-        // LATE_BLOCKS of them in the last few seconds of this watch do: the radio, which sees every block, counts
-        // those (RadioStatus.lateRecent).
+        // with no time to spare, says no at once, and for 5 s after: those are the phone's own processing.
+        // The blocks the adapter's stream itself gave up on are not, by themselves. On some phones the adapter's
+        // link stalls for a moment now and then and loses 10 to 40 blocks in one go, with the processing threads
+        // half idle (a Pixel 8 Pro at 20 MS/s: three such spells in 12 minutes, the busier thread at 60 %), and
+        // nothing the advice names would help. LATE_BLOCKS of them in the last few seconds of this watch
+        // (RadioStatus.lateRecent: the radio, which sees every block, counts those) say it only while a
+        // processing thread is BUSY too: then the phone may well be what holds the link up.
         val now = android.os.SystemClock.elapsedRealtime()
         val queued = st.queueDropped + st.decodeDropped
         val dropped = st.streamDropped + queued   // lost anywhere on the way, for the figures on the Signal tab
         val load = st.load
         if (mode == Mode.WATCH && (queued > lastDropped || load > 0.95)) overloadedUntil = now + 5000
         lastDropped = queued
-        val overloaded = mode == Mode.WATCH && (now < overloadedUntil || st.lateRecent >= LATE_BLOCKS)
+        val late = st.lateRecent >= LATE_BLOCKS && load > BUSY
+        val overloaded = mode == Mode.WATCH && (now < overloadedUntil || late)
+        if (overloaded != overloadSaid) {   // to the log, with the figures it goes by
+            overloadSaid = overloaded
+            engine.log("app: can't keep up: advice %s (busier thread %.0f%%, lost in the app's queues %d, by the adapter's stream lately %d)"
+                .format(if (overloaded) "up" else "down", load * 100, queued, st.lateRecent))
+        }
 
         val name = channelAt(watchHz / 1e6)?.name
         val where = (if (name != null) "$name · " else "") + "${(watchHz / 1e6).roundToInt()} MHz"   // finite: RadioStatus
@@ -851,8 +861,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     companion object {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
-        /** This many blocks the adapter's stream gave up on, in the radio's window (5 s): the phone is not keeping up. */
+        /**
+         * This many blocks the adapter's stream gave up on, in the radio's window (5 s), with the busier processing
+         * thread over [BUSY] of its time: the phone is not keeping up. Without the busy thread they are the link's
+         * own stalls, and only counted on the Signal tab.
+         */
         const val LATE_BLOCKS = 3
+        const val BUSY = 0.8
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Clean OSD edges, Colour comb or Diversity."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */

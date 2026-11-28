@@ -226,7 +226,8 @@ class MainActivityScenariosTest : AppHarness() {
         advance(500)
         assertEquals("", line)
         assertEquals(View.INVISIBLE, row.visibility)
-        // the phone falling behind: said over it
+        // the phone falling behind (blocks lost with a processing thread busy): said over it
+        fake.dspLoad = 0.9
         fake.lateRecent = MainActivity.LATE_BLOCKS.toLong()
         advance(500)
         assertEquals(MainActivity.OVERLOAD_ADVICE, line)

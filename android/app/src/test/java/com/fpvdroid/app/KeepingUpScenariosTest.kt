@@ -83,6 +83,7 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
     @Test
     fun lateUsbBlocksSayItOnlyWhileTheRadioCountsEnoughOfThemInThisWatch() {
         running()
+        fake.dspLoad = 0.9   // a processing thread with little to spare: lost blocks may be the phone's doing
         advance(6000)
         // one block the adapter's stream gave up on, now and then: any phone stalls for a moment
         fake.streamDropped = 1; fake.lateRecent = 1
@@ -103,5 +104,32 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         advance(500)
         assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
         assertTrue("still counted: ${statsText()}", statsText().contains(" 3 dropped"))
+    }
+
+    /**
+     * The adapter's link stalling by itself is not the phone falling behind: a spell of lost blocks with the
+     * processing threads half idle (a Pixel 8 Pro at 20 MS/s loses 10 to 40 in one go, a few times in ten minutes)
+     * is counted on the Signal tab and brings up no advice, which would name settings that have nothing to do with it.
+     */
+    @Test
+    fun lateUsbBlocksWithIdleProcessingAreOnlyCounted() {
+        running()
+        fake.dspLoad = 0.6
+        advance(6000)
+        fake.streamDropped = 38; fake.lateRecent = 38
+        advance(500)
+        assertTrue("counted: ${statsText()}", statsText().contains(" 38 dropped"))
+        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        advance(3000)
+        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+
+        // the same spell with a processing thread near its limit: said, while the radio's window holds the blocks
+        fake.dspLoad = 0.85
+        advance(500)
+        assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        fake.lateRecent = 0
+        advance(500)
+        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertEquals(State.RUNNING, link.state)
     }
 }

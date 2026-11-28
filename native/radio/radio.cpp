@@ -925,7 +925,7 @@ std::string Radio::status_json() {
   static const char *modes[] = {"idle", "scan", "watch", "test", "sweep"};
   const int64_t t = now_ms();
   // late_recent: of stream_dropped (every block the adapter's stream gave up on since open()), those of the
-  // watch now running and of its last FallbackPolicy::kWindowMs: the host is not keeping up when they add up
+  // watch now running and of its last FallbackPolicy::kWindowMs (the app reads them with the threads' load)
   const uint64_t late_recent = _mode == Mode::Watch ? _fb.late_recent(t) : 0;
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
