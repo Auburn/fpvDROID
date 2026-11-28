@@ -79,7 +79,7 @@ public:
   // Gain: fixed, in dB (CCA off, IGI pinned). < 0 = chosen here (gain_control.h: the gain the chip idles at, and
   // its least while a watched stream is clipped; the change is written to the chip while the stream runs, without
   // a restart); the chip's own gain control is never on (it steps on FM video and each step draws a black streak).
-  bool set_gain(double db);
+  bool set_gain(double db) { return _gain.set_by_hand(db); }
   // Off-centre tuning (watch only): the hardware centre on the 5 MHz grid ~6 MHz to one side of the pilot at
   // 40 MS/s, so the video never sits on the chip's DC point: its DC filter eats whatever brightness lands there
   // and rings when the picture moves off it (stripes at the left edge, ghost outlines). At 20 MS/s it changes
@@ -99,15 +99,15 @@ public:
     Combiner::Stats s;  // the last second; the time offset between the paths as of its end
   };
   ComboStatus combine_status();
-  // Debug switches (the app's "env" extra: KP_CONCEAL, KP_FAST_CPUS and the decoder's helps, kDecoderHelps in
-  // decoder_helps.h; kp_live reads the same variables once, before open()). All on by default; any may be called
-  // from any thread, open or not.
+  // Debug switches (the app's "env" extra: KP_CONCEAL, KP_FAST_CPUS, KP_APP_GAIN and the decoder's helps,
+  // kDecoderHelps in decoder_helps.h; kp_live reads the same variables once, before open()). All on by default; any
+  // may be called from any thread, open or not.
   // Torn frames hidden (FrameGate); off: every frame is shown. Takes effect at once.
   void set_conceal(bool on);
-  // KP_CHIP_GAIN: on, Gain left to the app is the chip's own gain control again, as it was before gain_control.h
-  // (to see the two side by side: its steps, the streaks they draw). Off by default. Takes effect at the next
+  // The app's own gain control (gain_control.h); off: Gain left to the app is the chip's own gain control again,
+  // as it was before (to see the two side by side: its steps, the streaks they draw). Takes effect at the next
   // watch().
-  void set_chip_gain(bool on) { _chip_gain = on; }
+  void set_app_gain(bool on) { _gain.set_enabled(on); }
   // The DSP and decode threads kept off the slowest cores (thread_placement.h); off: left to the OS. Takes
   // effect when those threads next start: at the next open().
   void set_fast_cores(bool on);
@@ -160,8 +160,7 @@ private:
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
-  void watch_gain(const Bank &b, double hz, int rate_sel, int64_t t_ms);
-  void log_size_after_gain(int64_t t_ms);
+  void watch_gain(const Bank &b, int64_t t_ms);
   const std::vector<cf> &path_b(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
   void record_bank(const Bank &b);
@@ -195,7 +194,9 @@ private:
   // not its "no more falling back", nor a fallback because 40 MS/s never streamed. Locks for itself (taken inside
   // _m where both are needed, never the reverse).
   FallbackPolicy _fb;
-  double _gain_db = -1;
+  // The adapter's gain: whose it is (set_gain(), set_app_gain()), and the app's pick for the carrier being watched.
+  // Its setters and what the status reads of it are for any thread, the rest is the DSP thread's (gain_control.h).
+  GainControl _gain;
   std::atomic<PictureOpts> _picture{PictureOpts{}};  // set_picture(); the DSP thread hands it to the decoder
   bool _offset = false;      // off-centre tuning
   bool _dead = false;        // the DSP thread exited because the receiver stopped (cleared by open())
@@ -226,7 +227,6 @@ private:
   std::atomic<bool> _started{false};  // open() has the receiver started: only then can it be found stopped
 
   std::atomic<bool> _fast_cores{true};  // set_fast_cores()
-  std::atomic<bool> _chip_gain{false};  // set_chip_gain()
   DecoderHelps _helps;  // set_decoder_help()
 
   // decode thread: watch mode runs demod on the DSP thread and the video decoder here (two cores)
@@ -242,13 +242,6 @@ private:
   std::shared_ptr<FrontEnd> _fe;
   uint32_t _fe_gen = ~0u;
   uint64_t _watch_seq = 0;  // the last bank this watch took (with _fe_gen: does the next one follow on from it?)
-  // the gain while it is left to the app (set_gain() < 0)
-  GainControl _gain;
-  double _gain_hz = 0;         // the carrier _gain has been watching
-  double _gain_logged = -1;     // the gain the stream's size was last logged for (log_size_after_gain)
-  int _size_logs = 0;
-  int64_t _size_log_ms = 0;
-  std::atomic<double> _gain_now{GainControl::kHigh};  // the gain the receiver was last given (the status reads it)
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
   size_t _snr_have = 0, _snr_need = 0;

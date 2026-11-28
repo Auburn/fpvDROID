@@ -245,7 +245,7 @@ off the chip's own recovery from the adapter's USB 3 lock-up (it frees itself wi
 line counts that as `unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
-cores, where they fall behind). `KP_CHIP_GAIN=1` hands Gain on Auto back to the chip's own gain control (from the
+cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
 next channel watched), to see it beside the app's: with it the chip takes FM video for Wi-Fi frames about once a
 line and steps its gain, and each step draws a dark streak on a middling signal
 (`native/radio/gain_control.h`). The things the decoder does to keep its picture each turn off with `=0`, to see

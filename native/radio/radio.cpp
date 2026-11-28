@@ -221,14 +221,9 @@ void Radio::tune(double hz, int rate_sel, bool watching) {
     KP_LOGI("radio: hardware centre %.0f MHz (pilot %+.1f MHz beside it)", s.centre / 1e6, (hz - s.centre) / 1e6);
   s.rate_sel = rate_sel;
   s.wide = true;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    // Left to the app: the watch's own gain (it goes down while its stream is clipped); a scan, a sweep and the
-    // test take the usual one. (set_chip_gain(): the chip's own control instead, for comparison.)
-    s.agc = _gain_db < 0 && _chip_gain.load();
-    s.gain_db = _gain_db >= 0 ? _gain_db : watching ? _gain.gain_db() : GainControl::kHigh;
-  }
-  _gain_now = s.gain_db;
+  const GainControl::Setting gain = _gain.for_tune(watching);  // by hand, or the app's pick (gain_control.h)
+  s.agc = gain.chip;
+  s.gain_db = gain.db;
   _rx->set(s);
   std::lock_guard<std::mutex> l(_m);
   _req_hz = hz;
@@ -286,13 +281,6 @@ bool Radio::set_watch_rate(int rate_sel) {
   if (_watch_rate == rate_sel) return false;
   _watch_rate = rate_sel;
   _fb.watch_rate_set();
-  return true;
-}
-
-bool Radio::set_gain(double db) {
-  std::lock_guard<std::mutex> l(_m);
-  if (_gain_db == db) return false;
-  _gain_db = db;
   return true;
 }
 
@@ -419,11 +407,11 @@ void Radio::dsp_loop() {
       _busy_s = 0;
       _load_t0_ms = t;
       if (++_status_ticks % 5 == 0 && _mode == Mode::Watch)
-        KP_LOGI("status: watch %.1f MHz, cpu demod %.0f%% decode %.0f%%, dropped stream %llu usb %llu decode %llu, "
-                "restarts %llu, unwedged %llu, %s %s%s lock %.2f fps %.0f, acq %llu lost %llu rephase %llu, "
-                "level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr %.1f, channel filter "
-                "%.0f MHz, torn frames hidden %llu",
-                _watch_hz / 1e6,
+        KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
+                "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, %s %s%s lock %.2f fps %.0f, acq %llu "
+                "lost %llu rephase %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
+                "%.1f, channel filter %.0f MHz, torn frames hidden %llu",
+                _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
                 _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
                 (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
                 (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged, _vstats.std_name,
@@ -449,12 +437,9 @@ void Radio::begin_watch() {
     rate = _fb.rate_for(_watch_rate);
     _snr_db = -1;
   }
-  if (std::fabs(hz - _gain_hz) > 1e6) {  // another carrier: nothing is known about how strong it is
-    _gain.reset();
-    _gain_hz = hz;
-  }
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
   _fb.watch_started(now_ms());
+  _gain.watch_started(hz);
   _snr_psd.reset();
   _snr_t_ms = 0;
   tune(hz, rate, true);
@@ -544,37 +529,21 @@ void Radio::fall_back(double hz) {
   tune(hz, 2, true);  // as a watch: off-centre tuning picks the centre for 20 MS/s
 }
 
-// The gain while it is left to the app: the watched stream read for clipping (GainControl), both antennas when
-// both are in use (they share the gain). A change is a tune with the same carrier and rate, which the receiver
-// writes to the chip while the stream runs (patches/README.md): nothing restarts and no samples are lost, at most
-// the line the change falls in shows it.
-void Radio::watch_gain(const Bank &b, double hz, int rate_sel, int64_t t_ms) {
+// The watched stream read for clipping (GainControl), both antennas when both are in use (they share the gain).
+// A change of the app's pick goes to the receiver as the gain alone, which it writes to the chip while the stream
+// runs (patches/README.md): nothing restarts and no samples are lost, at most the line the change falls in shows it.
+void Radio::watch_gain(const Bank &b, int64_t t_ms) {
   bool changed = _gain.watch(_iq.data(), _iq.size(), t_ms);
   if (!changed && _combine.load()) {
     const std::vector<cf> &iqb = path_b(b);
     changed = _gain.watch(iqb.data(), iqb.size(), t_ms);
   }
   if (!changed) return;
-  KP_LOGI("radio: gain to %.0f dB: the stream %s (shape %+.3f off round, size %.0f counts)", _gain.gain_db(),
-          _gain.gain_db() < GainControl::kHigh ? "is clipped" : "has room again", _gain.shape(), _gain.size());
-  tune(hz, rate_sel, true);
-}
-
-// What the chip made of a new gain, by hand or the app's own: the watched stream's size to the log three times,
-// 300 ms apart, from the first bank after the receiver was given it (_iq: path A of the bank in hand).
-void Radio::log_size_after_gain(int64_t t_ms) {
-  const double g = _gain_now.load();
-  if (g != _gain_logged) {
-    _gain_logged = g;
-    _size_logs = 3;
-    _size_log_ms = t_ms + 300;
-  }
-  if (_size_logs <= 0 || t_ms < _size_log_ms || _iq.empty()) return;
-  double p = 0;
-  for (const cf &x : _iq) p += std::norm(x);
-  KP_LOGI("radio: at %.0f dB the stream's size is %.0f counts", g, std::sqrt(p / static_cast<double>(_iq.size())));
-  _size_logs--;
-  _size_log_ms = t_ms + 300;
+  wsdr::RxSettings s = _rx->settings();
+  s.gain_db = _gain.for_tune(true).db;
+  KP_LOGI("radio: gain to %.0f dB: the stream %s (shape %+.3f off round, size %.0f counts)", s.gain_db,
+          s.gain_db < GainControl::kHigh ? "is clipped" : "has room again", _gain.shape(), _gain.size());
+  _rx->set(s);
 }
 
 void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz) {
@@ -601,12 +570,10 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz) {
 void Radio::handle_watch(Bank &b) {
   double req;
   int req_rate;
-  bool own_gain;
   {
     std::lock_guard<std::mutex> l(_m);
     req = _req_hz;
     req_rate = _req_rate;
-    own_gain = _gain_db < 0 && !_chip_gain.load();
   }
   // ignore banks from before the retune (or the rate change of a fallback)
   if (std::fabs(b.centre_hz + b.shift_hz - req) > 1e3 || b.fs != wsdr::Receiver::rate_of(req_rate)) return;
@@ -625,8 +592,7 @@ void Radio::handle_watch(Bank &b) {
   _watch_seq = b.seq;
   unpack(b, kPathA, _iq);
   _iqb_fresh = false;
-  if (own_gain) watch_gain(b, req, req_rate, t);
-  log_size_after_gain(t);
+  watch_gain(b, t);
   measure_snr(_iq, b.fs, b.shift_hz);  // path A, as without combining
   record_bank(b);                      // both paths as they came in
   combine_antennas(b, gap, t);
@@ -740,7 +706,7 @@ void Radio::end_recording() {
   if (FILE *j = std::fopen((_rec_prefix + ".json").c_str(), "w")) {
     std::fprintf(j, "{\"format\":\"cs16\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"
                  "\"source\":\"fpvDROID watch\",\"gain_db\":%.0f", _rec_fs, _rec_centre, _rec_shift,
-                 (unsigned long long)_rec_samples, _gain_now.load());
+                 (unsigned long long)_rec_samples, _gain.asked_db());
     if (with_b) std::fprintf(j, ",\"path_b\":\"%s_b.cs16\"", base.c_str());  // beside it, as Play RX writes it
     std::fprintf(j, "}\n");
     std::fclose(j);
@@ -985,7 +951,7 @@ std::string Radio::status_json() {
     << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"dead\":" << (_dead ? "true" : "false")
     << ",\"wedged\":" << (_wedged ? "true" : "false")
     << ",\"offset_tuning\":" << (_offset ? "true" : "false") << ",\"centre_hz\":" << num(rs.centre_hz)
-    << ",\"gain_db\":" << num(_gain_now.load()) << ",\"gain_auto\":" << (_gain_db < 0 ? "true" : "false");
+    << ",\"gain_db\":" << num(_gain.asked_db()) << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
   if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
   if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step.load() << ",\"scan_steps\":" << _plan_n.load();
   // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder

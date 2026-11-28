@@ -450,7 +450,7 @@ index c876980..2574ec5 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index a663615..ffd6eee 100644
+index a663615..883a9b4 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -4,9 +4,12 @@
@@ -480,7 +480,7 @@ index a663615..ffd6eee 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -53,21 +63,55 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
+@@ -53,21 +63,111 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
  }
  
  // Where the CPU program got to, for a missed first packet: its DMEM state block (magic, seq, state,
@@ -537,10 +537,66 @@ index a663615..ffd6eee 100644
 +  r.w16(0x0100, cr);
 +}
 +
++// fpvDROID: the gain changed while the stream runs (StreamCfg::live_igi). The chip does not always take a
++// register write while its program runs. MEASURED on a Pixel 8 Pro at 20 MS/s: of 14 writes of the two IGI
++// registers, 4 were not in the register when it was read back, with no error from the transfer, and the
++// stream's size agreed with what was read back every time; the stream itself never faltered. So each
++// register is read back, and written again a few banks later until it has the value: one try every
++// kEvery banks (a try is up to six control transfers, during which no bulk transfer is handed back),
++// kTries of them at most; then it is left as it is until the gain is changed again or the run restarts.
++class LiveGain {
++public:
++  // want: StreamCfg::live_igi. igi: the IGI the run starts the chip with (LaCfg::igi; < 0: not pinned, never).
++  LiveGain(const std::atomic<int> *want, int igi) : _want(igi >= 0 ? want : nullptr), _now(igi) {}
++
++  // Between two banks, before bank seq is read. True: the chip has taken a new gain. Not before the first bank:
++  // a start repeated for want of its first packet (run()) puts the chip back at the IGI the run began with.
++  bool step(Reg &r, uint32_t seq) {
++    if (!_want || seq == 0)
++      return false;
++    const int want = _want->load(std::memory_order_relaxed);
++    if (want != _asked) { // a new value: from the start
++      _asked = want;
++      _tries = 0;
++      _next = seq;
++    }
++    if (want < 0 || want == _now || _tries >= kTries || seq < _next)
++      return false;
++    const auto t_try = clk::now();
++    _tries++;
++    _next = seq + kEvery;
++    bool ok = true;
++    for (const uint16_t reg : {static_cast<uint16_t>(0x0C50), static_cast<uint16_t>(0x0E50)}) {
++      const uint32_t v = r.r32(reg);
++      if ((v & 0x7Fu) == static_cast<uint32_t>(want))
++        continue;
++      r.w32(reg, (v & ~0x7Fu) | static_cast<uint32_t>(want));
++      ok = (r.r32(reg) & 0x7Fu) == static_cast<uint32_t>(want) && ok;
++    }
++    const double ms = std::chrono::duration<double, std::milli>(clk::now() - t_try).count();
++    if (ok) {
++      std::fprintf(stderr, "stream: bank %u: gain IGI 0x%02x -> 0x%02x while streaming (try %d, %.1f ms)\n", seq,
++                   static_cast<unsigned>(_now), static_cast<unsigned>(want), _tries, ms);
++      _now = want;
++    } else if (_tries == 1 || _tries == kTries) {
++      std::fprintf(stderr, "stream: bank %u: gain IGI 0x%02x -> 0x%02x: the chip did not take it (try %d of %d, %.1f ms)\n",
++                   seq, static_cast<unsigned>(_now), static_cast<unsigned>(want), _tries, kTries, ms);
++    }
++    return ok;
++  }
++
++private:
++  static constexpr int kEvery = 8, kTries = 25;
++  const std::atomic<int> *_want;
++  int _now;                    // the IGI the chip has
++  int _asked = -1, _tries = 0; // the value being tried for, and the tries it has had
++  uint32_t _next = 0;          // the bank of the next try
++};
++
  } // namespace
  
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
-@@ -84,11 +128,33 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -84,11 +184,33 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    InOrderReader rd(_s.handle(), _s.context(), _c.depth);
    const uint32_t period5 = 512u << _c.la.rate_sel;
    const int32_t guard5 = _c.guard_us * 5;
@@ -574,7 +630,7 @@ index a663615..ffd6eee 100644
    bool seen[2] = {false, false};
    const auto t0 = clk::now();
    // The whole start sequence; repeatable (load() halts and platform-resets the CPU first).
-@@ -108,8 +174,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -108,8 +230,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      std::memcpy(trl, trl_desc, 24);
      r.sram_write(kTrailerOcp, trl, sizeof trl);
  
@@ -588,7 +644,7 @@ index a663615..ffd6eee 100644
      std::memcpy(&state[8], data_desc, 4);
      cpu.dmem_write(kStateOff, state, sizeof state);
      uint32_t rec[2][16] = {};
-@@ -124,7 +193,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -124,7 +249,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      cpu.dmem_write(kRecOff, rec, sizeof rec);
  
      rd.start();
@@ -597,7 +653,7 @@ index a663615..ffd6eee 100644
      cpu.start();
      // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
      // arm) until the host itself reads the MAC block; a read of 0x0003 or 0x0080 does not release it.
-@@ -155,12 +224,101 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -155,12 +280,62 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -648,52 +704,13 @@ index a663615..ffd6eee 100644
 +      }
 +      return mid_drop(s, "part " + std::to_string(part) + " cut short");
 +    };
-+    // fpvDROID: the gain changed while the stream runs (StreamCfg::live_igi). The chip does not always take a
-+    // register write while its program runs. MEASURED on a Pixel 8 Pro at 20 MS/s: of 14 writes of the two IGI
-+    // registers, 4 were not in the register when it was read back, with no error from the transfer, and the
-+    // stream's size agreed with what was read back every time; the stream itself never faltered. So each
-+    // register is read back, and written again a few banks later until it has the value: one try every
-+    // kLiveEvery banks (a try is up to six control transfers, during which no bulk transfer is handed back),
-+    // kLiveTries of them at most; then it is left as it is until the gain is changed again or the run restarts.
-+    constexpr int kLiveEvery = 8, kLiveTries = 25;
-+    int igi_now = _c.la.igi; // the IGI the chip has
-+    int live_want = -1, live_tries = 0;
-+    uint32_t live_next = 0;  // the bank of the next try
++    LiveGain live_gain(_c.live_igi, _c.la.igi); // fpvDROID
      for (uint32_t seq = 0;; seq++) {
        if (stop && *stop)
          break;
 -      const int b = _c.gapped ? 0 : static_cast<int>(seq & 1);
-+      if (_c.live_igi && igi_now >= 0) {
-+        const int want = _c.live_igi->load(std::memory_order_relaxed);
-+        if (want != live_want) {  // a new value: from the start
-+          live_want = want;
-+          live_tries = 0;
-+          live_next = seq;
-+        }
-+        if (want >= 0 && want != igi_now && live_tries < kLiveTries && seq >= live_next) {
-+          const auto t_try = clk::now();
-+          live_tries++;
-+          live_next = seq + kLiveEvery;
-+          bool ok = true;
-+          for (const uint16_t reg : {static_cast<uint16_t>(0x0C50), static_cast<uint16_t>(0x0E50)}) {
-+            const uint32_t v = r.r32(reg);
-+            if ((v & 0x7Fu) == static_cast<uint32_t>(want))
-+              continue;
-+            r.w32(reg, (v & ~0x7Fu) | static_cast<uint32_t>(want));
-+            ok = (r.r32(reg) & 0x7Fu) == static_cast<uint32_t>(want) && ok;
-+          }
-+          const double ms = std::chrono::duration<double, std::milli>(clk::now() - t_try).count();
-+          if (ok) {
-+            std::fprintf(stderr, "stream: bank %u: gain IGI 0x%02x -> 0x%02x while streaming (try %d, %.1f ms)\n", seq,
-+                         static_cast<unsigned>(igi_now), static_cast<unsigned>(want), live_tries, ms);
-+            igi_now = want;
-+            st.live_gains++;
-+          } else if (live_tries == 1 || live_tries == kLiveTries) {
-+            std::fprintf(stderr, "stream: bank %u: gain IGI 0x%02x -> 0x%02x: the chip did not take it (try %d of %d, %.1f ms)\n",
-+                         seq, static_cast<unsigned>(igi_now), static_cast<unsigned>(want), live_tries, kLiveTries, ms);
-+          }
-+        }
-+      }
++      if (live_gain.step(r, seq))
++        st.live_gains++;
 +      int b = _c.gapped ? 0 : static_cast<int>(seq & 1);
        int part = 0;
 +      bool late_skip = false;
@@ -701,7 +718,7 @@ index a663615..ffd6eee 100644
        BankInfo bi;
        bi.seq = seq;
        bi.bank = b;
-@@ -174,6 +332,13 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -174,6 +349,13 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
              stopped = true;
              break;
            }
@@ -715,7 +732,7 @@ index a663615..ffd6eee 100644
            const std::string why = first ? chip_state(r, cpu) : ""; // mid-stream the chip may not answer
            if (retry) {
              std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
-@@ -189,43 +354,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -189,43 +371,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
          if (d.status != LIBUSB_TRANSFER_COMPLETED)
            throw std::runtime_error("bulk-IN status " + std::to_string(d.status));
          const bool c2h = d.len >= 24 && (d.data[11] & 0x10);
@@ -918,7 +935,7 @@ index a663615..ffd6eee 100644
        // CPU-written windows: descriptors ([104,128) and the 24 bytes before chunks 1..3) and the
        // sentinel in the last sample. In live data the ADC must have overwritten all of them.
        uint8_t *tail = bank.data() + kBankBytes - 8;
-@@ -260,6 +560,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -260,6 +577,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    } catch (...) {
    }
    rd.stop();

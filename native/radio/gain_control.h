@@ -1,4 +1,4 @@
-// fpvDROID radio: the adapter's gain while the user leaves it to the app ("Auto").
+// fpvDROID radio: the adapter's gain, by hand or left to the app ("Auto").
 //
 // The chip's own gain control is made for Wi-Fi frames. With it on, the chip's frame detector takes an FM video
 // signal for the start of a frame about once a line: the gain steps (up to some 13 dB, for 12 us, and back;
@@ -29,9 +29,15 @@
 // The stream's size with no signal, for scale (Pixel 8 Pro, 20 MS/s, counts rms, with the stream's own DC line of
 // about 10 in it): 0 dB 10, 5 dB 12.5, 10 dB 20, 15 dB 29, 20 dB 57, 30 dB 128, 40 dB 393.
 //
-// The clock is the caller's, in ms of one steady clock. One thread (the DSP thread).
+// Whose the gain is, is kept here too, so that the radio only asks (for_tune) and feeds (watch):
+//   by hand           the Gain setting holds it, for a watch and for a scan alike;
+//   left to the app   the pick above for the carrier being watched; a scan, a sweep and the stream test have kHigh;
+//   the chip's own    never, but for the debug switch KP_APP_GAIN=0 (to see its steps beside the app's gain).
+//
+// The clock is the caller's, in ms of one steady clock. The Gain setting, the debug switch, automatic() and
+// asked_db() are for any thread; the rest is the DSP thread's.
 #pragma once
-#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -53,75 +59,64 @@ public:
   static constexpr float kClipSize = 250;        // ... on a stream at least this large (counts rms)
   static constexpr float kMargin = 0.5f, kMinMargin = 0.125f;
   static constexpr int kStride = 8;              // every so many samples are looked at
+  static constexpr double kSameCarrierHz = 1e6;  // a watch within this of the last one is of the same carrier
+  // How much larger the stream is at kHigh than at kLow.
+  static float high_over_low() { return static_cast<float>(std::pow(10.0, (kHigh - kLow) / 20)); }
 
-  // A new carrier: kHigh again, and nothing known about where it clips.
-  void reset() { *this = GainControl(); }
-  double gain_db() const { return _low ? kLow : kHigh; }
+  // What the receiver is given (wifi-sdr's RxSettings::agc and gain_db; this builds without its header).
+  struct Setting {
+    bool chip;  // the chip's own gain control
+    double db;  // otherwise: fixed at this
+  };
+
+  // ---- any thread
+  // The Gain setting: db >= 0 holds the adapter there; below 0 leaves the gain to the app (as at the start).
+  // True: that is a change, which the next tune takes up.
+  bool set_by_hand(double db) { return _hand_db.exchange(db) != db; }
+  // The debug switch (KP_APP_GAIN): off, a gain left to the app goes to the chip's own gain control instead, as
+  // it did before there was this. From the next tune.
+  void set_enabled(bool on) { _enabled = on; }
+  bool automatic() const { return _hand_db.load() < 0; }  // the Gain setting leaves it to the app
+  double asked_db() const { return _asked_db.load(); }    // the gain the receiver was last given (for_tune)
+
+  // ---- the DSP thread
+  // A watch of the carrier at hz begins. Another carrier than the last one watched: kHigh again, and nothing
+  // known about where it clips.
+  void watch_started(double hz);
+  // What the receiver is to be given: at a tune, and after watch() has said true. watching: for the carrier being
+  // watched; otherwise for a scan, a sweep or the stream test.
+  Setting for_tune(bool watching);
+  // n samples of the watched stream as the chip gave them (either path), taken at t_ms. True: the app's pick has
+  // changed, and the receiver is to be given for_tune(true), the gain alone. The stream is read whoever has the
+  // gain (shape(), size()); it is only ever moved while it is left to the app.
+  bool watch(const std::complex<float> *iq, size_t n, int64_t t_ms);
+  double picked_db() const { return _c.low ? kLow : kHigh; }  // the app's pick for the carrier being watched
   // The last reading: the shape less 3/4, and the stream's size (counts rms).
-  float shape() const { return _shape; }
-  float size() const { return _size; }
-
-  // n samples of the watched stream as the chip gave them (either path), taken at t_ms. True: gain_db() has
-  // changed, and the radio is to be tuned again with it.
-  bool watch(const std::complex<float> *iq, size_t n, int64_t t_ms) {
-    if (t_ms < _settle_ms) return false;
-    if (_t0 < 0) _t0 = t_ms;
-    float s4 = 0, p2 = 0, pw = 0;
-    for (size_t i = 0; i < n; i += kStride) {
-      const float a = iq[i].real() * iq[i].real(), b = iq[i].imag() * iq[i].imag();
-      s4 += a * a + b * b;
-      p2 += (a + b) * (a + b);
-      pw += a + b;
-    }
-    _s4 += s4;
-    _p2 += p2;
-    _pw += pw;
-    _n += (n + kStride - 1) / kStride;
-    if (t_ms - _t0 < kWindowMs) return false;
-    _shape = _p2 > 0 ? static_cast<float>(_s4 / _p2) - 0.75f : 0.f;
-    _size = _n ? static_cast<float>(std::sqrt(_pw / static_cast<double>(_n))) : 0.f;
-    const bool clipped = _shape < kClipped && _size > kClipSize;
-    next_window(t_ms);
-    if (!_low) {
-      _clipped_n = clipped ? _clipped_n + 1 : 0;
-      if (_clipped_n < kClippedWindows) return false;
-      if (_up_ms >= 0 && t_ms - _up_ms < kBounceMs) _margin = std::max(_margin * 0.5f, kMinMargin);
-      _clip_size = _size;
-      _low = true;
-      changed(t_ms);
-      return true;
-    }
-    static const float ratio = static_cast<float>(std::pow(10.0, (kHigh - kLow) / 20));
-    _calm_n = !clipped && _size * ratio < _margin * _clip_size ? _calm_n + 1 : 0;
-    if (_calm_n < kUpMs / kWindowMs) return false;
-    _low = false;
-    _up_ms = t_ms;
-    changed(t_ms);
-    return true;
-  }
+  float shape() const { return _c.shape; }
+  float size() const { return _c.size; }
 
 private:
-  void next_window(int64_t t_ms) {
-    _s4 = _p2 = _pw = 0;
-    _n = 0;
-    _t0 = t_ms;
-  }
-  void changed(int64_t t_ms) {
-    _settle_ms = t_ms + kSettleMs;
-    _clipped_n = _calm_n = 0;
-    next_window(-1);
-  }
+  // What is known of the carrier being watched, and the reading under way.
+  struct Carrier {
+    bool low = false;
+    double s4 = 0, p2 = 0, pw = 0;  // the reading under way
+    size_t n = 0;
+    int64_t t0 = -1;         // when it began (< 0: with the next samples)
+    int64_t settle_ms = 0;   // nothing is read before this
+    int64_t up_ms = -1;      // when the gain last went up (< 0: never)
+    int clipped_n = 0, calm_n = 0;
+    float clip_size = 0;     // the stream's size at kHigh when it was found clipped
+    float margin = kMargin;
+    float shape = 0, size = 0;
+  };
+  void next_window(int64_t t_ms);
+  void changed(int64_t t_ms);
 
-  bool _low = false;
-  double _s4 = 0, _p2 = 0, _pw = 0;  // the reading under way
-  size_t _n = 0;
-  int64_t _t0 = -1;         // when it began (< 0: with the next samples)
-  int64_t _settle_ms = 0;   // nothing is read before this
-  int64_t _up_ms = -1;      // when the gain last went up (< 0: never)
-  int _clipped_n = 0, _calm_n = 0;
-  float _clip_size = 0;     // the stream's size at kHigh when it was found clipped
-  float _margin = kMargin;
-  float _shape = 0, _size = 0;
+  std::atomic<double> _hand_db{-1};        // set_by_hand()
+  std::atomic<bool> _enabled{true};        // set_enabled()
+  std::atomic<double> _asked_db{kHigh};    // for_tune()
+  Carrier _c;
+  double _hz = 0;  // the carrier _c is of
 };
 
 }  // namespace kp
