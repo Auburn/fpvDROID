@@ -232,6 +232,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setDiversity(JNIEnv *, jclas
   if (g_radio) g_radio->set_combine(on);
 }
 
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setBlindSpotRepair(JNIEnv *, jclass, jboolean on) {
+  if (g_radio) g_radio->set_dc_restore(on);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOffsetTuning(JNIEnv *, jclass, jboolean on) {
   return g_radio && g_radio->set_offset_tuning(on);
 }
@@ -344,6 +348,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setDebugEnv(JNIEnv *env, jcl
     if (g_radio) g_radio->set_app_gain(on);
   } else if (DecoderHelps::known(k)) {  // the decoder's helps (kDecoderHelps): taken here even with no radio
     if (g_radio) g_radio->set_decoder_help(k, on);
+  } else if (k == "KP_DC") {  // "0": the adapter's DC filter left as it is, whatever the Signal tab says (dc_restore.h)
+    if (g_radio) g_radio->set_dc_restore_debug(on);
   } else if (k == "KP_FRONT_BUFFER") {  // "0": no front-buffer drawing with Vsync off (Screen::allow_front_buffer)
     if (g_screen) g_screen->allow_front_buffer(on);
   } else if (k == "KP_PRESENT_ALIGN") {  // how strips go up (Screen::set_present_align, set_present_margin_us)
