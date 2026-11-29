@@ -1,6 +1,6 @@
 // fpvDROID decoder: one line of video out of the sample rings into a row of pixels: what the notch chain
-// (picture_filters.h) made of a PAL line, or of an NTSC line with the comb filter off. (With it on an NTSC line
-// is drawn by the whole-line separator, line_separator.h.)
+// (picture_filters.h) made of it, with the comb filter off. (With it on a line is drawn by the whole-line
+// separator, line_separator.h.)
 #pragma once
 #include <complex>
 #include <cstdint>

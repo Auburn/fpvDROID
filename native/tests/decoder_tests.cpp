@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "decoder_tests.h"
@@ -561,16 +562,17 @@ static Signal colour_video(double seconds, const std::function<Yuv(double)> &pai
   });
 }
 
-// A stretch of a picture, from the place `from` to the place `to` microseconds after the hsync's edge, rows 100 to
-// 380: its mean red, green and blue; how far its green ripples along the rows (rms about each row's mean); and how
-// far its pixels are from grey (the mean of each one's red or blue against its green, whichever is further).
+// A stretch of a picture (of the standard std), from the place `from` to the place `to` microseconds after the
+// hsync's edge, rows 100 to 380: its mean red, green and blue; how far its green ripples along the rows (rms about
+// each row's mean); and how far its pixels are from grey (the mean of each one's red or blue against its green,
+// whichever is further).
 struct Stretch {
   double r = 0, g = 0, b = 0, ripple = 0, tint = 0;
 };
-static Stretch stretch(const Picture &p, double from, double to) {
+static Stretch stretch(const Picture &p, double from, double to, const VideoStd &std = kNtsc) {
   constexpr int kWidth = 720, kRow0 = 100, kRow1 = 380;
-  const auto px = [](double us) {
-    return static_cast<int>(std::lround((us - kNtsc.window.start_us) / kNtsc.window.width_us * kWidth));
+  const auto px = [&](double us) {
+    return static_cast<int>(std::lround((us - std.window.start_us) / std.window.width_us * kWidth));
   };
   const int x0 = px(from), x1 = px(to);
   const double across = x1 - x0, n = across * (kRow1 - kRow0);
@@ -703,6 +705,99 @@ static void the_comb_comes_and_goes_while_decoding() {
   CHECK(before >= 3 && on >= 4 && off >= 4);
 }
 
+// ---------------------------------------------------------------------------------------- the comb filter, PAL
+
+// A PAL picture in colour as the decoder gets it, every line alike: 64 us lines, 312.5 to a field, each field
+// beginning with five broad pulses and five equalising ones; the burst 45 degrees either side of the reference by
+// the line's V switch; and across the picture what paint(us) gives, V the other way round on every second line.
+static Signal pal_colour_video(double seconds, const std::function<Yuv(double)> &paint) {
+  constexpr double kLine = 64.0 * kUs;                     // samples
+  constexpr double kSub = 2 * M_PI * 4433618.75 / kFs;     // the subcarrier, rad a sample: 283.75 cycles a line
+  constexpr int kPerField = 625;                           // half lines
+  Signal s;
+  s.d.assign(static_cast<size_t>(seconds * kFs), kBlank);
+  const int64_t half_lines = static_cast<int64_t>(static_cast<double>(s.d.size()) / (kLine / 2)) + 2;
+  const double burst = 0.5 * (kBlank - kTip);  // half the sync depth each way
+  const auto vertical = [](int64_t g) { return g % kPerField < 10; };
+  for (int64_t g = 0; g < half_lines; g++) {
+    const double t = static_cast<double>(g) * (kLine / 2);
+    if (vertical(g)) {
+      s.put(t, t + (g % kPerField < 5 ? kLine / 2 - 4.7 * kUs : 2.3 * kUs), kTip);
+      continue;
+    }
+    if (g % 2) continue;
+    s.put(t, t + 4.7 * kUs, kTip);
+    if (vertical(g + 1) || vertical(g - 1)) continue;  // (a line the vertical interval cuts into has no picture)
+    const auto at = [&](double us) {
+      return std::min(static_cast<int64_t>(s.d.size()), static_cast<int64_t>(std::llround(t + us * kUs)));
+    };
+    const double sw = (g / 2) % 2 ? -1 : 1;  // V's sign on this line
+    for (int64_t i = at(5.6); i < at(7.85); i++)
+      s.d[i] += static_cast<float>(burst * std::cos(kSub * i - sw * M_PI / 4));
+    for (int64_t i = at(10.5); i < at(62.5); i++) {
+      const Yuv c = paint((static_cast<double>(i) - t) / kUs);
+      s.d[i] = static_cast<float>(c.y - c.u * std::cos(kSub * i) + sw * c.v * std::sin(kSub * i));
+    }
+  }
+  return s;
+}
+
+// PAL's colour comes round the other way every second line, not every line: the comb filter works with the lines
+// two above and two below, and draws each line two lines late. With it, stripes as fine as PAL's subcarrier stay
+// grey stripes (the notch chain's low-pass takes them out); flat colours come out at the colours sent, with it and
+// without; and strips add up to the same pictures.
+static void pal_goes_through_the_comb_filter_too() {
+  const Signal stripes = pal_colour_video(0.2, [](double us) {
+    return Yuv{1.5 + (us > 20 && us < 50 ? 0.8 * std::sin(2 * M_PI * 4.43361875 * us) : 0.0), 0, 0};
+  });
+  const Watched sc = watched(stripes, kComb), sn = watched(stripes, PictureOpts{});
+  CHECK(std::string(sc.st.std_name) == "PAL" && sc.st.colour && sc.st.acquisitions == 1 && sc.st.losses == 0);
+  CHECK(sc.pics.size() >= 5 && sc.pics.size() == sn.pics.size());
+  if (!sc.pics.empty() && !sn.pics.empty()) {
+    const Stretch c = stretch(sc.pics.back(), 24, 46, kPal), n = stretch(sn.pics.back(), 24, 46, kPal);
+    const bool ok = c.ripple > 24 && c.tint < 3 && n.ripple < 6;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  PAL, stripes at the subcarrier: with the comb filter ripple %.1f, from grey %.1f; with "
+                   "the notch chain %.1f, %.1f\n", c.ripple, c.tint, n.ripple, n.tint);
+  }
+  const Signal bars = pal_colour_video(0.3, [](double us) {
+    const int bar = static_cast<int>((us - kBar0) / kBarUs);
+    return us >= kBar0 && bar < 5 ? kBars[bar] : Yuv{0.4, 0, 0};
+  });
+  const double depth = kBlank - kTip, white = 2.5 * depth, burst = 0.5 * depth;
+  for (const bool on : {true, false}) {
+    const Watched w = watched(bars, on ? kComb : PictureOpts{});
+    CHECK(w.st.colour && w.st.losses == 0);
+    if (w.pics.empty()) continue;
+    for (int bar = 0; bar < 5; bar++) {
+      const double from = kBar0 + kBarUs * bar + 3, to = from + 4;
+      const Stretch m = stretch(w.pics.back(), from, to, kPal);
+      const Yuv &sent = kBars[bar];
+      const double y = (sent.y - kBlank) / white, u = 0.215 * sent.u / burst, v = 0.215 * sent.v / burst;
+      const double r = 255 * (y + 1.140 * v), g = 255 * (y - 0.395 * u - 0.581 * v), b = 255 * (y + 2.032 * u);
+      const double off = std::max({std::fabs(m.r - r), std::fabs(m.g - g), std::fabs(m.b - b)});
+      const bool ok = off < 2 && m.ripple < 2;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  PAL bar %d, comb filter %s: drawn %.0f %.0f %.0f (ripple %.1f), sent %.0f %.0f %.0f: "
+                     "off by %.1f\n", bar, on ? "on" : "off", m.r, m.g, m.b, m.ripple, r, g, b, off);
+    }
+    if (!on) continue;
+    PictureOpts strips = kComb;
+    strips.strips = true;
+    int per_frame = 0;
+    const std::vector<Picture> in_strips = frames_of(bars, strips, &per_frame);
+    // (the last picture is done in strips once its bottom rows are drawn, whole only when the next field begins: at
+    // the signal's end the strips may be one picture ahead)
+    bool same = in_strips.size() >= w.pics.size() && in_strips.size() <= w.pics.size() + 1 && w.pics.size() >= 8;
+    for (size_t i = 0; same && i < w.pics.size(); i++) same = in_strips[i].px == w.pics[i].px;
+    CHECK(same);
+    CHECK(per_frame >= 8 && per_frame <= 10);  // 288 field lines, 32 to a strip
+    if (shown(same)) std::fprintf(stderr, "  PAL in strips: %d strips a frame\n", per_frame);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -724,6 +819,7 @@ int main() {
   stripes_at_the_subcarrier_stay_brightness();
   flat_colours_come_out_as_sent();
   the_comb_comes_and_goes_while_decoding();
+  pal_goes_through_the_comb_filter_too();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
