@@ -7,9 +7,13 @@
 //             [--filter-in] [--no-filter-colour]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
-//   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: as the adapter
-//   delivers it at 20 MS/s.
+//   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: a 40 MS/s recording as
+//   the adapter delivers it at 20 MS/s: every other sample, what lies past +-10 MHz folded in (dec20 below). So the
+//   noise of --cnr and --fade, which is the 40 MS/s stream's, all lands in it, as on the adapter.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
+//   Path B of one of the app's recordings (NAME_b.cs16, recording.h) without a .json of its own: path A's, NAME.json.
+//   The carrier: where the scanner finds video, or for one of the app's recordings too weak for it, where the app
+//   watched it (the .json's shift_hz); --offset HZ to say.
 //   --flash MHZ: the transmitter's frequency down by MHZ for half of every 1/7 s, as when its sync levels jump with
 //   a light flashing in the picture (an AC-coupled video input): the lock should hold through it.
 //   --no-levels, --no-flywheel, --no-hold, --no-coast, --no-filter: without the decoder's following of such jumps
@@ -112,7 +116,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-undc") undc_asked = false;
     else if (k == "--undc-us") undc_us = std::atof(v());
     else if (k == "--undc-fixed") undc_fixed = true;
-    else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2
+    else if (k == "--as20") as20 = true;  // the adapter at 20 MS/s: every other sample (dec20)
     else if (k == "--frames") frames = true;
     else if (k == "--woven") dec.fields = false;
     else if (k == "--comb") pic.comb = true;
@@ -130,23 +134,37 @@ int main(int argc, char **argv) {
     }
   }
   if (file.empty()) return 2;
-  double centre = NAN;
+  double centre = NAN, shift = NAN;  // shift: where the app watched the carrier, off the centre (its .json)
   {
     const auto dot = file.rfind('.');
     const std::string base = file.substr(0, dot), ext = file.substr(dot);
-    std::ifstream m(ext == ".sigmf-data" ? base + ".sigmf-meta" : base + ".json");
+    const bool sigmf = ext == ".sigmf-data";
+    const std::string own = base + (sigmf ? ".sigmf-meta" : ".json");
+    std::ifstream m(own);
+    // Path B of one of the app's recordings, NAME_b.cs16, has no .json of its own: NAME.json, path A's, is the
+    // stream's, rate and centre the same for both paths. Its path_b is not held against the file's name: that is
+    // the name the phone gave it, which a recording renamed since no longer has.
+    if (!m && !sigmf && base.size() > 2 && base.compare(base.size() - 2, 2, "_b") == 0) {
+      const std::string a = base.substr(0, base.size() - 2) + ".json";
+      m.open(a);
+      if (m) std::fprintf(stderr, "path B: rate and centre from %s (path A's)\n", a.c_str());
+    }
     if (m) {
       const std::string txt((std::istreambuf_iterator<char>(m)), {});
       from_app = txt.find(" watch\"") != std::string::npos;  // "source":"fpvDROID watch"
-      double r = json_number(txt, ext == ".sigmf-data" ? "core:sample_rate" : "sample_rate");
+      double r = json_number(txt, sigmf ? "core:sample_rate" : "sample_rate");
       if (!std::isnan(r)) fs = r;
-      if (ext == ".sigmf-data") centre = json_number(txt, "core:frequency");
+      if (sigmf) centre = json_number(txt, "core:frequency");
       else if (!std::isnan(json_number(txt, "centre_hz"))) {
         centre = json_number(txt, "centre_hz");  // fpvDROID's own recordings
+        shift = json_number(txt, "shift_hz");
       } else {
         const double ch = json_number(txt, "channel") + (fs >= 40e6 ? 2 : 0);  // primary -> centre at BW40
         centre = (5000 + 5 * ch) * 1e6;
       }
+    } else {
+      std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", own.c_str(),
+                   fs / 1e6);
     }
   }
   FILE *f = std::fopen(file.c_str(), "rb");
@@ -196,33 +214,27 @@ int main(int argc, char **argv) {
     }
     std::fseek(f, pos, SEEK_SET);
   }
+  if (std::isnan(offset) && !std::isnan(shift)) {  // too weak for the scanner: where the app watched it
+    offset = shift + mix;
+    std::fprintf(stderr, "no video found; at %+.3f MHz, where the app watched it (shift_hz)\n", offset / 1e6);
+  }
   if (std::isnan(offset)) {
     std::fprintf(stderr, "no video found; pass --offset\n");
     offset = -1e6;
   }
 
   // ---- decode ----
-  // --as20: a 63-tap low-pass at 9.2 MHz (the chip's BW20 filter is ~18.4 MHz at -3 dB), then every other
-  // sample; in place
-  std::vector<float> h20(63);
-  std::vector<cf> hist20(62, cf{});
-  for (int i = 0; i < 63; i++) {
-    const double k = i - 31, w = 0.42 - 0.5 * std::cos(2 * M_PI * i / 62) + 0.08 * std::cos(4 * M_PI * i / 62);
-    h20[i] = static_cast<float>((k == 0 ? 2 * 9.2e6 / 40e6 : std::sin(2 * M_PI * 9.2e6 / 40e6 * k) / (M_PI * k)) * w);
-  }
+  // --as20: a 40 MS/s stream as the adapter gives it at 20 MS/s: every other sample, nothing cut; in place. The
+  // adapter's own 20 MS/s streams have the noise of the whole 40 MHz folded in. Halved so, a 40 MS/s recording has
+  // the noise floor of 20 MS/s ones made at the same gain minutes later: as high, and as flat right to the band edge
+  // (within 0.6 dB on path B). A filter ahead of the halving reads 1-2 dB low and falls away towards the edge. A cut
+  // at 9.2 MHz, as this was before, was 18 dB down at the edge and took up to half the size of bright colours, which
+  // the adapter keeps.
   int ph20 = 0;
   auto dec20 = [&](cf *xs, size_t n) -> size_t {
-    std::vector<cf> w(hist20);
-    w.insert(w.end(), xs, xs + n);
     size_t o = 0;
-    for (size_t i = 62; i < w.size(); i++) {
-      if ((ph20++ & 1) == 0) {
-        cf acc{};
-        for (int t = 0; t < 63; t++) acc += w[i - t] * h20[t];
-        xs[o++] = acc;
-      }
-    }
-    hist20.assign(w.end() - 62, w.end());
+    for (size_t i = 0; i < n; i++)
+      if ((ph20++ & 1) == 0) xs[o++] = xs[i];
     return o;
   };
   const double fs_dec = as20 ? fs / 2 : fs;
