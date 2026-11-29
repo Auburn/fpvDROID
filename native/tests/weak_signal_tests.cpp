@@ -588,6 +588,65 @@ static void the_colour_is_evened_out_behind_the_filter() {
   }
 }
 
+// ---------------------------------------------------------------------------------------- a signal upside down
+
+// A transmitter with inverted video sends the signal upside down: the sync at the high-frequency end. Here that is
+// the stream turned over (every sample's Q negated: every frequency becomes its negative, the noise's with it): the
+// same signal with the same noise the other way up, of which the decoder has to make the same pictures, every one,
+// to a level of any byte (a rounding: the burst's reference is half a turn round). The decoder is tuned 1 MHz under
+// the carrier, so that neither blanking nor the middle of the signal's swing is at 0 (where the two sides of 0
+// cannot be told apart):
+//  - a clean signal in colour, drawn by the line drawer (the comb filter off) and by the whole-line comb (on). The
+//    comb took its lines against blanking on the wrong side of 0, and the picture was darker by twice blanking's
+//    distance from 0: most of it black;
+//  - a noisy one, with the channel filter in, and its middle where the signal's is: at minus the upright one's. It
+//    was put on the upright one's side, off by twice the middle's distance from the carrier.
+// (The levels are kept the signal's right way up, sync_levels.h: what works in the stream has to turn them back.)
+static void a_signal_upside_down_is_the_same_picture() {
+  const auto over = [](std::vector<cf> x) {
+    for (cf &v : x) v = std::conj(v);
+    return x;
+  };
+  const double above = 1.5, tuned = above - 1.0;  // the carrier, and where the decoder is tuned (MHz over the middle)
+  {
+    const std::vector<cf> up = on_a_carrier(coloured(0.6, 1.0), 99, above), down = over(up);
+    for (const bool comb : {false, true}) {
+      PictureOpts pic;
+      pic.comb = comb;
+      const Watched u = watch(up, tuned, {}, pic), d = watch(down, -tuned, {}, pic);
+      const auto [rg, bg] = tint(d.pics, 8);
+      const bool ok = u.st.sign > 0 && d.st.sign < 0 && std::fabs(d.st.blank - 1.f) < 0.05f && u.st.colour &&
+                      d.st.colour && d.st.losses == 0 && std::hypot(rg, bg) > 10 && same_pictures(u.pics, d.pics, 0, 1);
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  upside down, comb filter %s: sign %+.0f (upright %+.0f), tip %.2f blank %.2f, %zu "
+                     "pictures (upright %zu), the same: %s\n", comb ? "on" : "off", d.st.sign, u.st.sign, d.st.tip,
+                     d.st.blank, d.pics.size(), u.pics.size(), same_pictures(u.pics, d.pics, 0, 1) ? "yes" : "no");
+    }
+  }
+  {
+    const std::vector<cf> up = on_a_carrier(moving_stripes(0.8), 6, above), down = over(up);
+    const Watched u = watch(up, tuned), d = watch(down, -tuned);
+    const bool ok = u.st.sign > 0 && d.st.sign < 0 && u.st.filter_mhz >= 7 && d.st.filter_mhz == u.st.filter_mhz &&
+                    d.st.lines_locked == u.st.lines_locked && d.st.losses == u.st.losses &&
+                    same_pictures(u.pics, d.pics, 0, 1);
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  upside down, carrier 6 dB over the noise: filter %.0f MHz (upright %.0f), lines locked "
+                   "%llu (upright %llu), %zu pictures (upright %zu), the same: %s\n", d.st.filter_mhz, u.st.filter_mhz,
+                   (unsigned long long)d.st.lines_locked, (unsigned long long)u.st.lines_locked, d.pics.size(),
+                   u.pics.size(), same_pictures(u.pics, d.pics, 0, 1) ? "yes" : "no");
+  }
+  // ... and the filter's middle by itself: 1.75 sync depths above the tip for an upright signal, at minus that
+  // for one upside down
+  for (const float sign : {+1.f, -1.f}) {
+    ChannelFilter f(kFs);
+    for (int i = 0; i < 100; i++) f.steer({false, 15, -1.f, 1.f, 2.f, sign}, 65536 / kFs);
+    f.retune();
+    CHECK(f.in_use().width == 12 && f.in_use().centre == sign * 2.5f);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   the_fold_finds_the_hsync();
@@ -604,6 +663,7 @@ int main() {
   a_noisy_signal_gets_a_channel_filter();
   the_filter_takes_of_a_colour_by_its_brightness();
   the_colour_is_evened_out_behind_the_filter();
+  a_signal_upside_down_is_the_same_picture();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

@@ -45,8 +45,9 @@ public:
   struct Sync {
     bool acquiring;    // there is no lock
     float snr;         // the sync depth over its noise (sync_noise.h; 0: not known)
-    float tip, blank;  // the levels, MHz of discriminator output
+    float tip, blank;  // the levels, MHz of discriminator output, the signal the right way up (sync_levels.h)
     float depth_ref;   // the sync depth of better times (MHz; 0: none yet)
+    float sign = 1;    // the polarity: -1 for a signal that is upside down in the stream (sync at the high end)
   };
   // After every block (`seconds` of signal): in or out, by how noisy the decoder finds the sync, and how wide and
   // where, by the levels it has. In whole MHz and quarters of one, so that it is not retuned for nothing.

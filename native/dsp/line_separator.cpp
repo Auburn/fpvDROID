@@ -202,9 +202,12 @@ std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place 
 }
 
 // The stretch in _in (from the stream's sample `first` on) onto the pixel grid, 0 at blanking and 1 at white: each
-// pixel kTaps of the stream's samples round it, by the weights for where between two samples it falls.
+// pixel kTaps of the stream's samples round it, by the weights for where between two samples it falls. (blank is
+// the signal's the right way up, as the levels are kept: sync_levels.h. In the stream an upside-down signal's, its
+// sync at the high-frequency end, is at -blank: taken against +blank its picture came out darker by twice that,
+// most of it black.)
 void LineSeparator::onto_grid(Line &l, double base, int64_t first, float sign, float blank) {
-  const float kn = sign / (2.5f * l.depth), off = blank;
+  const float kn = sign / (2.5f * l.depth), off = sign * blank;
   float *s = l.s.data();
   const float *tab = _h.data();
   const int64_t off0 = first + (kTaps / 2 - 1);  // the stream sample that is _in[0], and the taps before a point

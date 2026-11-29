@@ -83,7 +83,9 @@ public:
   }
 
   // The sync as the front end's channel filter steers by it (channel_filter.h).
-  ChannelFilter::Sync sync() const { return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref}; }
+  ChannelFilter::Sync sync() const {
+    return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign};
+  }
   // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block).
   void filtered_by(ChannelFilter::Shape f) {
     filter_used = f;

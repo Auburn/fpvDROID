@@ -31,8 +31,10 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   // shrinks by as much. Tip and depth as they are measured still lead there: each time the filter is put where
   // they say, it is that much nearer (by the part of the swing that is left), and it never runs past. (With a
   // depth from elsewhere under a shrunk tip it runs away: every step pulls the tip further.) Smoothed over
-  // kSmoothS, so that levels that jump with the picture do not have the filter chasing them.
-  const float depth = s.blank - s.tip, at = s.tip + 1.75f * depth;
+  // kSmoothS, so that levels that jump with the picture do not have the filter chasing them. (The levels are the
+  // signal's the right way up; the filter sits in the stream, where an upside-down signal's middle is at minus
+  // that. Put without the polarity it was on the wrong side of the carrier, by twice the middle's distance.)
+  const float depth = s.blank - s.tip, at = s.sign * (s.tip + 1.75f * depth);
   const float sm = _at_n++ == 0 ? 1.f : static_cast<float>(std::min(1.0, seconds / kSmoothS));
   _at += sm * (at - _at);
   _now += sm * (depth - _now);
