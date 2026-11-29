@@ -53,6 +53,13 @@ void normalised(const double *v, float *h, int n) {
   for (int i = 0; i < n; i++) h[i] = static_cast<float>(v[i] / sum);
 }
 
+// The gain of n taps at w rad a sample.
+double gain_at(const float *h, int n, double w) {
+  std::complex<double> g{};
+  for (int t = 0; t < n; t++) g += static_cast<double>(h[t]) * std::polar(1.0, -w * t);
+  return std::abs(g);
+}
+
 // An odd-length low-pass of such taps.
 void lowpass(float *h, int taps, double fc, double beta = 5.0) {
   double v[64];
@@ -110,22 +117,17 @@ void LineSeparator::set_std(const VideoStd &s) {
   _b1 = kPre + static_cast<int>(std::lround((7.4 + kLateUs - s.window.start_us) / s.window.width_us * _w));
   // The resampler: a low-pass with its edge at kEdgeMhz (the grid's Nyquist is 6.8: what lies above would fold back
   // into the picture, and an FM signal's noise is strongest there), for each of kPhases + 1 points between two
-  // samples.
+  // samples. And how much of the subcarrier it keeps, the mean over those points (flat across them): 0.92 of PAL's,
+  // its edge not far above; 0.997 of NTSC's.
   const double fc = kEdgeMhz * 1e6 / _fs, half = kTaps / 2;
   _h.resize(static_cast<size_t>(kPhases + 1) * kTaps);
+  double kept = 0;
   for (int ph = 0; ph <= kPhases; ph++) {
     double v[kTaps];
     for (int t = 0; t < kTaps; t++) v[t] = tap(t - (half - 1) - static_cast<double>(ph) / kPhases, half, fc, 6.0);
-    normalised(v, _h.data() + static_cast<size_t>(ph) * kTaps, kTaps);
-  }
-  // ... and how much of the subcarrier it keeps, the mean over those points (Burst::kept): PAL's 0.92, its edge not
-  // far above; NTSC's 0.997
-  double kept = 0;
-  for (int ph = 0; ph <= kPhases; ph++) {
-    const float *h = _h.data() + static_cast<size_t>(ph) * kTaps;
-    std::complex<double> g{};
-    for (int t = 0; t < kTaps; t++) g += static_cast<double>(h[t]) * std::polar(1.0, -_wsc * t);
-    kept += std::abs(g);
+    float *h = _h.data() + static_cast<size_t>(ph) * kTaps;
+    normalised(v, h, kTaps);
+    kept += gain_at(h, kTaps, _wsc);
   }
   _kept = static_cast<float>(kept / (kPhases + 1));
   _ec.resize(_n);
@@ -234,7 +236,7 @@ void LineSeparator::onto_grid(Line &l, double base, int64_t first) {
 }
 
 // The line's burst as the burst lock takes it: against an oscillator whose phase is 0 at sample 0 of the stream
-// (the line's own starts at ph0), in MHz.
+// (the line's own starts at ph0), in MHz, at its size in the signal (Burst): the resampler kept _kept of it.
 Burst LineSeparator::burst_of(const Line &l) const {
   float br = 0, bi = 0;
   const float *qr = l.qr.data(), *qi = l.qi.data();
@@ -244,8 +246,8 @@ Burst LineSeparator::burst_of(const Line &l) const {
   float var = 0;
   for (int x = _b0; x < _b1; x++) var += (qr[x] - br) * (qr[x] - br) + (qi[x] - bi) * (qi[x] - bi);
   const float c = static_cast<float>(std::cos(l.ph0)), sn = static_cast<float>(std::sin(l.ph0));
-  const float mhz = 2.5f * l.depth;
-  return Burst{std::complex<float>(br * c + bi * sn, bi * c - br * sn) * mhz, var / cnt * mhz * mhz, _kept};
+  const float mhz = 2.5f * l.depth / _kept;
+  return Burst{std::complex<float>(br * c + bi * sn, bi * c - br * sn) * mhz, var / cnt * mhz * mhz};
 }
 
 void LineSeparator::refer(const LineColour &c) {
@@ -257,7 +259,9 @@ void LineSeparator::refer(const LineColour &c) {
   l.ri = static_cast<float>(std::sin(a));
   l.vr = c.v_switched ? -l.ri : l.ri;  // (a line whose V is switched is mirrored back with the turn: Line)
   l.vi = c.v_switched ? -l.rr : l.rr;
-  l.k_uv = 0.215f * 2.5f * l.depth / std::max(c.size, 1e-6f);  // (the burst's size is in MHz, the line in black to white)
+  // (the burst's size is the signal's, in MHz; the line is in black to white, and its colour, as the burst was, is
+  // what the resampler kept)
+  l.k_uv = 0.215f * 2.5f * l.depth / std::max(_kept * c.size, 1e-6f);
   if (!l.col) return;
   const v4f rr = all(l.rr), ri = all(l.ri), vr = all(l.vr), vi = all(l.vi);
   float *qr = l.qr.data(), *qi = l.qi.data();

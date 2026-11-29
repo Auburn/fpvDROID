@@ -554,14 +554,15 @@ static void smooth_lines_stay_between_their_neighbours() {
 // The clean signal in colour, every line alike: a burst on the back porch, and across the picture what paint(us)
 // gives for the place us microseconds after the hsync's edge: brightness (MHz), and U and V on the subcarrier (MHz
 // each way), against the burst. NTSC's subcarrier makes 227.5 cycles a line, PAL's 283.75, with V the other way
-// round on every second line and the burst 45 degrees either side of the reference to say which. burst: the burst's
-// size, of a whole one's.
+// round on every second line and the burst 45 degrees either side of the reference to say which. burst_share: the
+// burst's size, of a whole one's.
 struct Yuv {
   double y, u, v;
 };
-static Signal colour_video(const Tv &tv, double seconds, const std::function<Yuv(double)> &paint, double burst = 1) {
+static Signal colour_video(const Tv &tv, double seconds, const std::function<Yuv(double)> &paint,
+                           double burst_share = 1) {
   const double sub = 2 * M_PI * tv.sub_hz / kFs;  // the subcarrier, rad a sample
-  burst *= 0.5 * (kBlank - kTip);  // (a whole one: half the sync depth each way)
+  const double burst = burst_share * 0.5 * (kBlank - kTip);  // (a whole one: half the sync depth each way)
   return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
     const auto at = [&](double us) {
       return std::min(static_cast<int64_t>(s.d.size()), static_cast<int64_t>(std::llround(start + us * kUs)));
@@ -706,8 +707,8 @@ static void flat_colours_come_out_as_sent() {
 // burst is left. The colour killer still takes that for a burst (more than 0.08 of the sync depth; a whole one is a
 // quarter), and the comb filter keeps the colour on as the notch chain does, at the colours sent. (The comb filter's
 // way to the burst has the resampler onto the pixel grid in it, whose edge is not far above PAL's subcarrier: it
-// measures the burst at 0.92 of its size, the picture's colour as much smaller. The killer goes by its size in the
-// signal: Burst::kept.)
+// keeps 0.92 of the burst, and of the picture's colour as much. The killer goes by the burst's size in the signal,
+// which the separator gives back: LineSeparator::burst_of.)
 static void a_third_of_the_burst_keeps_the_colour() {
   for (const Tv *tv : kBothTv) {
     const Signal s = bar_video(*tv, 0.3, 1.0 / 3);
