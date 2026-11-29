@@ -332,7 +332,7 @@ static void a_clean_signal_reads_clean() {
 // last ten judgements or so: one noisy one does not blur a clean signal's colour. NTSC only.
 static void a_moderately_noisy_signal_has_calm_colour() {
   const auto at = [](std::initializer_list<float> snrs, bool pal = false) {
-    BurstLock b(kFs, true);
+    BurstLock b(true);
     b.set_std(pal);
     for (const float snr : snrs) b.sync_snr(snr);
     return b.calm();

@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
 namespace kp {
 
@@ -20,19 +19,19 @@ void PictureFilters::set_std(const VideoStd &s) {
   _luma_notch.notch(s.fsc, _fs, 1.5);  // the subcarrier out of the picture (also the B/W herringbone)
 }
 
-void PictureFilters::run(SampleRings &R, const float *d, size_t cnt) {
-  if (_raw) {
-    // (as it is: one stretch of the ring, or two where it wraps; cnt is never more than the ring holds)
-    const size_t i = static_cast<size_t>(R.n) & R.mask, part = std::min(cnt, R.kSize - i);
-    std::memcpy(R.luma.data() + i, d, part * sizeof(float));
-    std::memcpy(R.luma.data(), d + part, (cnt - part) * sizeof(float));
-  } else {
-    filter_notch(R, d, cnt);
-  }
-  R.n += cnt;
+std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {
+  const double us = 1e-6 * _fs;
+  const int64_t i0 = static_cast<int64_t>(ls + 6.0 * us), i1 = static_cast<int64_t>(ls + 7.8 * us);
+  if (!R.has(i0, i1)) return std::nullopt;
+  cf b{};
+  for (int64_t i = i0; i < i1; i++) b += R.chroma[i & R.mask];
+  b /= static_cast<float>(i1 - i0);
+  float nv = 0;
+  for (int64_t i = i0; i < i1; i++) nv += std::norm(R.chroma[i & R.mask] - b);
+  return Burst{b, nv / static_cast<float>(i1 - i0)};
 }
 
-// The notch chain: the two sections of luma, U and V, and the notch on luma behind them.
+// The chain: the two sections of luma, U and V, and the notch on luma behind them.
 //
 // What a sample costs here, on a phone's cores above all, is less the filters' arithmetic than the number of
 // instructions around it: a sample's work is a chain of filters, and a core has only so many instructions in hand
@@ -125,7 +124,7 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
 
 }  // namespace
 
-void PictureFilters::filter_notch(SampleRings &R, const float *d, size_t cnt) {
+void PictureFilters::run(SampleRings &R, const float *d, size_t cnt) {
   NotchState st{{}, {}, _lo};
   st.a.load(0, _lp_luma);
   st.a.load(1, _cl_r1);
@@ -153,6 +152,7 @@ void PictureFilters::filter_notch(SampleRings &R, const float *d, size_t cnt) {
     idx += n;
     cnt -= n;
   }
+  R.n = idx;
   st.a.store(0, _lp_luma);
   st.b.store(0, _lp_luma2);
   st.a.store(3, _luma_notch);

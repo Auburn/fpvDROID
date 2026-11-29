@@ -671,13 +671,10 @@ static void the_comb_comes_and_goes_while_decoding() {
     const size_t bytes = static_cast<size_t>(f.width) * f.height * 4;
     if (f.finished()) got.push_back(Picture{std::vector<uint8_t>(f.data, f.data + bytes), f.times});
   }, DecoderOpts{}, PictureOpts{});
-  std::vector<float> block;
-  for (size_t at = 0; at < s.d.size(); at += 4096) {
+  feed(fe, s, [&](size_t at) {
     const double t = static_cast<double>(at) / kFs;
     fe.set_picture(t >= kOn && t < kOff ? kComb : PictureOpts{});
-    block.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + 4096));
-    fe.decode(block, kT0 + static_cast<double>(at + block.size() - 1) / kFs);
-  }
+  });
   const DecoderStats st = fe.stats();
   const std::vector<Picture> &comb = bars_comb().pics, &notch = bars_notch().pics;
   CHECK(st.acquisitions == 1 && st.losses == 0 && st.colour);

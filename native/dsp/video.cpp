@@ -33,16 +33,15 @@ namespace kp {
 // (sync_levels.h); for a weak signal the fold of the lines that holds the grid (line_hold.h), its vertical sync
 // (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
 // (field_rhythm.h); the luma and colour paths behind the pulse tracking into the sample rings (picture_filters.h,
-// rings.h), and as each line ends, its burst (burst_lock.h), the line into a row
-// (NTSC with the comb filter: the whole-line separator, line_separator.h; else line_draw.h) and, as each field
-// ends, the frame
+// rings.h), and as each line ends, its burst (burst_lock.h), the line into a row (line_draw.h; NTSC with the comb
+// filter: the whole-line separator in place of those paths, line_separator.h) and, as each field ends, the frame
 // (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the rows come in.
 class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), drawer(o.width, fs),
-        sep(fs, o.width), burst(fs, o.hold), filt(fs, o.colour), hold(fs, o.coast ? o.coast_s : 0) {
+        sep(fs, o.width), burst(o.hold), filt(fs, o.colour), hold(fs, o.coast ? o.coast_s : 0) {
     lp_sync.design(1.0e6, fs);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -149,20 +148,15 @@ private:
   SampleRings R;  // what the filters below have made of the samples so far (R.n <= n: filter_to)
   LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
   // NTSC with the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the
-  // notch chain and LineDrawer. It draws each line one line late, once the line below is in, combed with both
-  // neighbours.
-  bool whole = false;          // the lines go through it (refresh_switches)
-  uint64_t stream_epoch = 0;   // bumped where the sample stream may have jumped: lines across it don't comb
-  LineInfo line_up, line_mid;  // the two lines before the current one
+  // notch chain and LineDrawer, off the discriminator's output as it is. It draws each line one line late, once
+  // the line below is in, combed with both neighbours.
   LineSeparator sep;
-  LineSeparator::Line sep_line[3];
-  int sep_up = 0, sep_mid = 1, sep_cur = 2;  // which of them is the line above, the one to draw, the one that ended
-  int64_t sep_drawn_k = -2;                  // the last row it drew, and its field (the calm drawing runs on from it)
-  int sep_drawn_field = -1;
+  bool comb = false;          // the lines go through it (refresh_switches)
+  uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
   float med_a = 0, med_b = 0;
   Biquad lp_sync;  // the sync path: a 1 MHz low-pass, then a 3-point median (med_a, med_b)
-  PictureFilters filt;  // the luma and colour paths, which follow behind the pulse tracking (filter_to)
+  PictureFilters filt;  // the notch chain: the luma and colour paths, which follow behind the pulse tracking
   bool low = false, longrun = false;
   uint64_t low_start = 0;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
@@ -332,11 +326,13 @@ private:
     return od_at;
   }
 
-  // The luma and colour paths up to sample `to`, not included (see push_block).
+  // The luma and colour paths up to sample `to`, not included (see push_block): through the notch chain, or for
+  // the whole-line separator as they are.
   void filter_to(uint64_t to) {
     if (R.n >= to) return;
     const size_t k0 = static_cast<size_t>(R.n - piece_n0), cnt = static_cast<size_t>(to - R.n);
-    filt.run(R, piece_d + k0, cnt);
+    if (comb) R.put_raw(piece_d + k0, cnt);
+    else filt.run(R, piece_d + k0, cnt);
   }
 
   void set_std(const VideoStd &s) {
@@ -362,14 +358,13 @@ private:
   void refresh_switches() {
     pic = picture.load(std::memory_order_relaxed);
     const bool want = pic.comb && std_ != &kPal;
-    if (whole == want) return;
+    if (comb == want) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
-    // (PictureFilters::set_raw), which no line across the change may be drawn from; and the line the separator
-    // was holding back (it draws each a line late) is not drawn: its row keeps what the frame before had.
-    whole = want;
+    // (filter_to), which no line across the change may be drawn from; and the line the separator was holding back
+    // (it draws each a line late) is not drawn: its row keeps what the frame before had.
+    comb = want;
     stream_epoch++;
-    line_up = line_mid = LineInfo{};
-    filt.set_raw(whole);
+    sep.forget();
   }
 
   void count_line(bool locked) {
@@ -488,78 +483,59 @@ private:
 
   bool in_picture(int64_t k) const { return k >= 0 && k < std_->window.lines; }
 
-  // The line that has just ended (ls: its start; k: its row; locked: its hsync was found; own: the levels of its
-  // sync, where they are not the kept ones), ready to be drawn: levels measured on it, then its burst.
-  LineInfo measure(double ls, int64_t k, bool locked, const std::optional<LevelPair> &own) {
+  // A line has ended (ls: its start; locked: its hsync was found; own: the levels of its sync, where they are not
+  // the kept ones). Levels are measured on it, then its burst, and it is drawn: through the notch chain, or with
+  // the comb filter through the whole-line separator.
+  void render_line(double ls, bool locked, const std::optional<LevelPair> &own) {
+    if (cur_field < 0) return;
     LineInfo l;
     l.ls = ls;
-    l.k = k;
+    l.k = line_idx - field_line0 - std_->window.first_line;
     l.field = cur_field;
-    l.epoch = stream_epoch;
     l.own = own;
-    if (!in_picture(k)) return l;
-    if (locked && !own && !hold.holding()) levels.measure(R, ls);
+    const bool picture = in_picture(l.k);
+    if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
+    if (comb) comb_line(l, picture, locked);
+    else if (picture) notch_line(l, locked);
+  }
+
+  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
+  void notch_line(LineInfo &l, bool locked) {
+    colour(l, filt.burst(R, l.ls), locked);
+    const LevelPair lv = drawn_against(l);
+    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    row_drawn(l.k);
+  }
+
+  // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
+  // there. Then the line before it is drawn, now that this one, the line below it, is in. (picture: the line is one
+  // of the picture's. The separator is told of the others too: the line after the picture's last brings that one's
+  // row.)
+  void comb_line(LineInfo &l, bool picture, bool locked) {
+    const LineSeparator::Place at{l.field, l.k, stream_epoch};
+    if (picture) {
+      colour(l, sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked);
+      sep.refer(l.phase, l.mag, l.col, l.calm);
+    } else {
+      sep.pass(at);
+    }
+    const int64_t above = l.k - 1;
+    if (in_picture(above) && sep.draw(field_row(above))) row_drawn(above);
+  }
+
+  // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
+  // colour, and the reference its colour is drawn against.
+  void colour(LineInfo &l, const std::optional<Burst> &b, bool locked) {
     // (in colour: a line whose hsync was found, or one the hold has the start of, for a noisy signal's colour)
     const bool wanted = o.colour && (locked || (hold.holding() && burst.averaging()));
-    const float depth = levels.blank - levels.tip;
-    if (whole) {
-      // the line onto the pixel grid, and its burst from there (line_separator.h)
-      const LevelPair lv = own.value_or(LevelPair{levels.tip, levels.blank});
-      LineSeparator::Line &sl = sep_line[sep_cur];
-      const std::optional<LineSeparator::Burst> b = sep.take(sl, R, ls, levels.sign, lv.tip, lv.blank);
-      l.col = wanted && b && burst.line(b->mean, b->noise, line_idx, depth, l.pal_v);
-      sep.refer(sl, burst.phase(), burst.size(), l.col, l.col ? burst.calm() : Calm{}, lv.blank - lv.tip);
-    } else {
-      l.col = wanted && burst.line(R, ls, line_idx, depth, l.pal_v);
-    }
+    l.col = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, l.pal_v);
     l.phase = burst.phase();
     l.mag = burst.size();
     l.calm = l.col ? burst.calm() : Calm{};
-    return l;
   }
 
-  // A line has ended: it is drawn, or with the whole-line separator the one before it is.
-  void render_line(double ls, bool locked, const std::optional<LevelPair> &own) {
-    if (cur_field < 0) return;
-    const LineInfo cur = measure(ls, line_idx - field_line0 - std_->window.first_line, locked, own);
-    if (whole) {
-      whole_line(cur);
-    } else if (in_picture(cur.k)) {
-      draw_line(cur);
-      row_drawn(cur.k);
-    }
-  }
-
-  // The whole-line separator (line_separator.h): the line before cur, k - 1, is drawn, combed with the lines
-  // either side of it, k - 2 and k, that are in colour as it is, in the same field and on the same side of any jump
-  // in the stream (stream_epoch). (A neighbour whose own burst was off still counts: the reference is the lock's,
-  // smoothed over lines.)
-  void whole_line(const LineInfo &cur) {
-    const LineInfo &m = line_mid;
-    if (m.field == cur_field && m.k == cur.k - 1 && in_picture(m.k)) {
-      const auto pair = [&](const LineInfo &x, int64_t dk) {
-        return m.col && x.col && x.field == m.field && x.k == m.k + dk && x.epoch == m.epoch;
-      };
-      const bool first = !(sep_drawn_field == m.field && sep_drawn_k == m.k - 1);
-      sep.draw(field_row(m.k), pair(line_up, -1) ? &sep_line[sep_up] : nullptr, sep_line[sep_mid],
-               pair(cur, 1) ? &sep_line[sep_cur] : nullptr, first);
-      sep_drawn_field = m.field;
-      sep_drawn_k = m.k;
-      row_drawn(m.k);
-    }
-    line_up = line_mid;
-    line_mid = cur;
-    const int was_up = sep_up;
-    sep_up = sep_mid;
-    sep_mid = sep_cur;
-    sep_cur = was_up;
-  }
-
-  // The line into its row of the field being built, out of what the notch chain made of it (line_draw.h).
-  void draw_line(const LineInfo &l) {
-    const LevelPair lv = l.own.value_or(LevelPair{levels.tip, levels.blank});
-    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
-  }
+  // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones.
+  LevelPair drawn_against(const LineInfo &l) const { return l.own.value_or(LevelPair{levels.tip, levels.blank}); }
 
   // Row k of the field being built, as pixels.
   uint32_t *field_row(int64_t k) {

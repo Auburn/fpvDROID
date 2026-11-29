@@ -1,6 +1,7 @@
-// fpvDROID decoder: what the picture filters make of the discriminator output, kept for the last kSize samples.
-// The decoder draws each line about a line after it arrives (and combs it with the lines either side), so
-// everything that reads a line reads it from here, by absolute sample index: ring[i & mask].
+// fpvDROID decoder: the discriminator's output, kept for the last kSize samples: what the notch chain made of it
+// (picture_filters.h), or with the comb filter the output as it is (line_separator.h). The decoder draws each line
+// a line or so after it arrives, so everything that reads a line reads it from here, by absolute sample index:
+// ring[i & mask].
 #pragma once
 #include <complex>
 #include <cstddef>
@@ -10,15 +11,41 @@
 
 namespace kp {
 
+// cnt floats (no more than the ring holds) into a ring of mask + 1, the first of them at index `at`: one stretch,
+// or two where it wraps ...
+inline void ring_put(float *ring, size_t mask, uint64_t at, const float *src, size_t cnt) {
+  const size_t i = static_cast<size_t>(at) & mask, first = cnt < mask + 1 - i ? cnt : mask + 1 - i;
+  std::memcpy(ring + i, src, first * sizeof(float));
+  std::memcpy(ring, src + first, (cnt - first) * sizeof(float));
+}
+// ... and as many out of it again, in one piece.
+inline void ring_get(const float *ring, size_t mask, uint64_t at, float *dst, size_t cnt) {
+  const size_t i = static_cast<size_t>(at) & mask, first = cnt < mask + 1 - i ? cnt : mask + 1 - i;
+  std::memcpy(dst, ring + i, first * sizeof(float));
+  std::memcpy(dst + first, ring, (cnt - first) * sizeof(float));
+}
+
 struct SampleRings {
   static constexpr size_t kSize = 8192;  // 6.4 lines at 20 MS/s
   static constexpr size_t mask = kSize - 1;
   uint64_t n = 0;  // samples written so far: [n - kSize, n) are held
-  // brightness, MHz of discriminator output; with the whole-line separator, the discriminator's output as it is
+  // The notch chain's (PictureFilters::run): brightness, MHz of discriminator output, and colour at baseband (U/V
+  // before the burst rotation). With the comb filter (put_raw): the discriminator's output as it is in `luma`,
+  // brightness and colour still together, and nothing in `chroma`.
   std::vector<float> luma;
-  std::vector<std::complex<float>> chroma;  // colour at baseband (U/V before the burst rotation; the notch chain's)
+  std::vector<std::complex<float>> chroma;
 
   SampleRings() : luma(kSize, 0), chroma(kSize) {}
+
+  // The next cnt samples as they are; n moves on by cnt.
+  void put_raw(const float *d, size_t cnt) {
+    ring_put(luma.data(), mask, n, d, cnt);
+    n += cnt;
+  }
+  // cnt samples of `luma` from sample `from` on, in one piece.
+  void read(int64_t from, float *dst, size_t cnt) const {
+    ring_get(luma.data(), mask, static_cast<uint64_t>(from), dst, cnt);
+  }
 
   // Sample i has been written.
   bool written(int64_t i) const { return i < static_cast<int64_t>(n); }
@@ -37,12 +64,8 @@ struct SyncRing {
   static constexpr size_t kMask = 8191;
   std::vector<float> v;
   SyncRing() : v(kMask + 1, 0.f) {}
-  // cnt of them (no more than the ring holds), the first being sample `at`: one stretch, or two where it wraps
-  void put(uint64_t at, const float *m, size_t cnt) {
-    const size_t i = static_cast<size_t>(at) & kMask, first = cnt < kMask + 1 - i ? cnt : kMask + 1 - i;
-    std::memcpy(v.data() + i, m, first * sizeof(float));
-    std::memcpy(v.data(), m + first, (cnt - first) * sizeof(float));
-  }
+  // cnt of them (no more than the ring holds), the first being sample `at`
+  void put(uint64_t at, const float *m, size_t cnt) { ring_put(v.data(), kMask, at, m, cnt); }
 };
 
 // ... as the pulse tracking has them: it is behind what has been put (a piece of samples goes into the ring at

@@ -19,40 +19,29 @@
 //    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
 //    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
 //    line's, the rest what the lines above it in the field had there.
-// One comb for brightness and colour.
+// One comb for brightness and colour. It keeps the lines it works with: a line is drawn one line late, once the line
+// below it is in.
 #pragma once
-#include <complex>
 #include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "burst_lock.h"
 #include "rings.h"
+#include "sync_levels.h"
 #include "video_std.h"
 
 namespace kp {
 
 class LineSeparator {
 public:
-  // A line on the pixel grid, as take() and refer() leave it.
-  struct Line {
-    std::vector<float> s;       // the line: 0 blanking, 1 white
-    std::vector<float> qr, qi;  // its colour band at baseband: against the oscillator (take), on the burst's
-                                // reference (refer)
-    std::vector<float> yl;      // its brightness below the colour band
-    double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
-    float rr = 1, ri = 0;       // the turn from the oscillator onto the reference
-    float k_uv = 0;             // colour to U/V in black-to-white units
-    float calm = 0;             // Calm::share: the line's own share of the colour drawn (0: not calm) ...
-    int calm_half = 0;          // ... which is the mean over so many pixels either side
-    bool col = false;           // in colour
-    bool have = false;          // its samples were in the ring
-  };
-  // A line's burst, for BurstLock::line: its mean against an oscillator at the subcarrier whose phase is 0 at
-  // sample 0 of the stream, MHz; and the colour path's noise over it, a sample (mean square).
-  struct Burst {
-    std::complex<float> mean;
-    float noise;
+  // Where a line is: its field, its row in the field's picture, and which stretch of unbroken stream it is in.
+  // Two lines are combed with each other when they are next to each other in one field, with no jump of the stream
+  // between them.
+  struct Place {
+    int field = -1;
+    int64_t k = -1;
+    uint64_t epoch = 0;
   };
 
   LineSeparator(double fs, int width);
@@ -60,16 +49,22 @@ public:
   // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
   // (roll_off).
   void sync_snr(float snr) { set_luma_mhz(roll_off(snr)); }
+  // The lines kept are forgotten: none of them is drawn, or combed with.
+  void forget();
 
-  // The line that starts at ls, off the ring of the discriminator's output (R.luma, raw: PictureFilters::set_raw),
-  // against these levels; and its burst. Nothing when the line is not in the ring.
-  std::optional<Burst> take(Line &l, const SampleRings &R, double ls, float sign, float tip, float blank);
-  // ... and what the burst lock made of it: the reference phase after its burst, the burst size its colour is drawn
-  // against (MHz), whether it is in colour, how calm that is drawn; depth: the sync depth take() had (MHz).
-  void refer(Line &l, double phase, float mag, bool col, Calm calm, float depth);
-  // mid into a row of `width` RGBX pixels, combed with up and dn where they are given (lines above and below it in
-  // the field, in colour as it is). first: the row has no drawn row above it (the calm drawing starts over).
-  void draw(uint32_t *row, const Line *up, const Line &mid, const Line *dn, bool first);
+  // A line has ended, every one in its turn. One of the picture's: the line that starts at ls, off the ring of the
+  // discriminator's output (SampleRings::put_raw) onto the pixel grid, against these levels (sign: the polarity).
+  // Its burst comes back; nothing when the line is not in the ring.
+  std::optional<Burst> take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv);
+  // ... what the burst lock made of that burst: the reference phase after it, the burst size the line's colour is
+  // drawn against (MHz), whether it is in colour, how calm that is drawn.
+  void refer(double phase, float mag, bool col, Calm calm);
+  // ... or a line that is not picture: nothing of it is kept but its place.
+  void pass(Place at);
+  // The line before the one that ended last, into a row of `width` RGBX pixels: combed with the line before it and
+  // with the one that ended last, each if it is in colour as that line is and beside it (Place). False, and nothing
+  // drawn: it is not the line above the one that ended last.
+  bool draw(uint32_t *row);
 
   // From where the brightness is rolled off (MHz; 0: not at all) for a signal whose sync reads this clean. An FM
   // signal's noise is mostly in the fine detail, so the noisier the signal the less of that is kept: as much as did
@@ -77,7 +72,7 @@ public:
   // less; weak recordings read 5 to 12), up to 5 MHz at 70 (20 dB), on to the resampler's own edge at 130 (25 dB),
   // and not at all from there. (A clean real signal reads 50 to 60: about 4.5 MHz, past the luma comb's low-pass
   // still. Kept whole there, the picture was 0.2 dB further from the card and half a dB noisier from one picture to
-  // the next than the luma comb's.)
+  // the next than the luma comb's. The luma comb: the comb filter before this one.)
   static float roll_off(float snr) {
     if (snr <= 0 || snr >= 130) return 0;
     if (snr >= 70) return 5 + (kEdgeMhz - 5) * (snr - 70) / 60;
@@ -85,6 +80,22 @@ public:
   }
 
 private:
+  // A line on the pixel grid, as take() and refer() leave it.
+  struct Line {
+    Place at;
+    std::vector<float> s;       // the line: 0 blanking, 1 white
+    std::vector<float> qr, qi;  // its colour band at baseband: against the oscillator (take), on the burst's
+                                // reference (refer)
+    std::vector<float> yl;      // its brightness below the colour band
+    double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
+    float depth = 0;            // the sync depth it was taken against, MHz
+    float rr = 1, ri = 0;       // the turn from the oscillator onto the reference
+    float k_uv = 0;             // colour to U/V in black-to-white units
+    Calm calm;                  // how calm its colour is drawn (share 0: as it comes)
+    bool col = false;           // in colour
+    bool have = false;          // its samples were in the ring
+  };
+
   // The picture window (video_std.h) was set on pictures the notch chain drew, whose brightness comes out of its
   // filters this much after the signal (two sections of low-pass and the notch): a picture said to begin 8.85 us
   // after the hsync begins this much sooner in the samples. The separator's filters have no delay, so it takes
@@ -99,8 +110,21 @@ private:
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
+  static constexpr int kKept = 3;  // lines kept: the one that ended last, the one draw() draws, the one before it
 
   void set_luma_mhz(float mhz);
+  Line &next(Place at);
+  // The line that ended so many lines before the last one.
+  const Line &back(int lines) const { return _line[(_last + kKept - lines) % kKept]; }
+  // take()'s passes
+  void onto_grid(Line &l, double base, int64_t first, float sign, float blank);
+  Burst burst_of(const Line &l) const;
+  // draw()'s passes
+  void grey(uint32_t *row, const Line &l);
+  void separate(const Line *up, const Line &mid, const Line *dn);
+  void calm_colour(const Line &l, bool runs_on);
+  const float *rolled_off();
+  void paint(uint32_t *row, const float *y, float k_uv);
 
   double _fs;
   int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 4)
@@ -112,9 +136,12 @@ private:
   float _hc[kCT] = {}, _hy[kYT] = {}, _hl[kLT] = {}, _h3[kLT] = {};
   bool _roll = false;    // the brightness is rolled off ...
   float _roll_mhz = 0;   // ... from here
+  Line _line[kKept];     // the lines kept ...
+  int _last = 0;         // ... the one that ended last, and the others before it in turn (back)
   std::vector<float> _in, _pad, _mr, _mi;                // take(): the ring's stretch, a padded line, the mix
   std::vector<float> _y, _u, _v, _su, _sv, _cu, _cv;     // draw(): the row; sums; the rows above (calm)
-  bool _calm_run = false;
+  int _calm_field = -1;  // the row drawn last, if its colour was drawn calm (the row below runs on from it) ...
+  int64_t _calm_k = -2;  // ... -2: it was not
 };
 
 }  // namespace kp

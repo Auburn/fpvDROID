@@ -21,11 +21,10 @@ struct LineInfo {
   int field = -1;
   bool col = false;    // drawn in colour
   bool pal_v = false;  // PAL: this line's V is switched
-  uint64_t epoch = 0;  // which stretch of unbroken stream it is in (lines across a jump don't comb)
   double phase = 0;    // the burst's reference phase and amplitude after this line's burst
   float mag = 0;
   // A noisy signal's colour (BurstLock::calm): how calm it is drawn, U and V smoothed down the field and along the
-  // line (LineDrawer::draw_colour_calm)
+  // line
   Calm calm;
   // Its sync was at other levels than the decoder's (the signal has jumped: SyncLevels::look): it is drawn
   // against these, its own

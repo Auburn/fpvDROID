@@ -5,35 +5,9 @@
 #include <cmath>
 #include <cstring>
 
-#include "biquad.h"
+#include "pixels.h"
 
 namespace kp {
-
-namespace {
-
-// Four pixels as RGBX words (bytes R, G, B, X): the draw loops' per-pixel conversion, each of R, G and B (0..1)
-// to clamp(z * 255, 0, 255) truncated to a byte.
-typedef uint32_t v4u __attribute__((vector_size(16)));
-inline v4u byte_of(v4f z) {
-  const v4f lo = {0.f, 0.f, 0.f, 0.f}, hi = {255.f, 255.f, 255.f, 255.f};
-  z = z * 255.f;
-  z = z < lo ? lo : z;
-  z = hi < z ? hi : z;
-  return __builtin_convertvector(z, v4u);
-}
-inline v4u rgb_px(v4f r, v4f g, v4f b) { return 0xff000000u | byte_of(b) << 16 | byte_of(g) << 8 | byte_of(r); }
-inline v4u grey_px(v4f y) {
-  const v4u q = byte_of(y);
-  return 0xff000000u | q << 16 | q << 8 | q;
-}
-
-// The first cnt of a vector's four lanes to dst.
-template <typename V, typename T> inline void store_lanes(T *dst, const V &v, int cnt) {
-  if (cnt == 4) std::memcpy(dst, &v, sizeof v);
-  else std::memcpy(dst, &v, cnt * sizeof(T));
-}
-
-}  // namespace
 
 LineDrawer::LineDrawer(int width, double fs) : _w(width), _fs(fs) {}
 
@@ -132,7 +106,7 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
       u = 0.5f * (u + lu);
       v = 0.5f * (v + lv);
     }
-    const v4u px = rgb_px(y + 1.140f * v, y - 0.395f * u - 0.581f * v, y + 2.032f * u);
+    const v4u px = yuv_px(y, u, v);
     store_lanes(row + x, px, cnt);
   }
   if (pal) {
@@ -193,7 +167,7 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
       v[q] = pv[g];
     }
     const v4f y = sg * (a + (b - a) * f - sb) * yscale;
-    const v4u px = rgb_px(y + 1.140f * v, y - 0.395f * u - 0.581f * v, y + 2.032f * u);
+    const v4u px = yuv_px(y, u, v);
     store_lanes(row + x, px, cnt);
   }
 }
