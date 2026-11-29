@@ -39,8 +39,9 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   _phase = std::remainder(_phase, 2 * M_PI);
   note(li, mag, static_cast<float>(std::fabs(e)));
   _size = _mag;
-  // a burst near the expected size (~1/4 of the sync depth) and steady, in a signal whose sync is not too noisy
-  return killer(now == Way::each && _mag > 0.08f * depth && _err < 0.5f);
+  // a burst near the expected size (~1/4 of the sync depth, in the signal: Burst::kept) and steady, in a signal
+  // whose sync is not too noisy
+  return killer(now == Way::each && _mag > 0.08f * depth * burst.kept && _err < 0.5f);
 }
 
 bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) {

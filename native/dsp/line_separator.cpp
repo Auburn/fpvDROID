@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstring>
 
 #include "pixels.h"
@@ -116,6 +117,16 @@ void LineSeparator::set_std(const VideoStd &s) {
     for (int t = 0; t < kTaps; t++) v[t] = tap(t - (half - 1) - static_cast<double>(ph) / kPhases, half, fc, 6.0);
     normalised(v, _h.data() + static_cast<size_t>(ph) * kTaps, kTaps);
   }
+  // ... and how much of the subcarrier it keeps, the mean over those points (Burst::kept): PAL's 0.92, its edge not
+  // far above; NTSC's 0.997
+  double kept = 0;
+  for (int ph = 0; ph <= kPhases; ph++) {
+    const float *h = _h.data() + static_cast<size_t>(ph) * kTaps;
+    std::complex<double> g{};
+    for (int t = 0; t < kTaps; t++) g += static_cast<double>(h[t]) * std::polar(1.0, -_wsc * t);
+    kept += std::abs(g);
+  }
+  _kept = static_cast<float>(kept / (kPhases + 1));
   _ec.resize(_n);
   _es.resize(_n);
   for (int x = 0; x < _n; x++) {
@@ -228,7 +239,7 @@ Burst LineSeparator::burst_of(const Line &l) const {
   for (int x = _b0; x < _b1; x++) var += (qr[x] - br) * (qr[x] - br) + (qi[x] - bi) * (qi[x] - bi);
   const float c = static_cast<float>(std::cos(l.ph0)), sn = static_cast<float>(std::sin(l.ph0));
   const float mhz = 2.5f * l.depth;
-  return Burst{std::complex<float>(br * c + bi * sn, bi * c - br * sn) * mhz, var / cnt * mhz * mhz};
+  return Burst{std::complex<float>(br * c + bi * sn, bi * c - br * sn) * mhz, var / cnt * mhz * mhz, _kept};
 }
 
 void LineSeparator::refer(const LineColour &c) {

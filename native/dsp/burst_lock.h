@@ -27,10 +27,13 @@ namespace kp {
 // A line's burst, as whatever made the line's colour measured it (the notch chain: PictureFilters::burst; the
 // whole-line separator: LineSeparator::take): its mean against a free-running oscillator at the nominal
 // subcarrier, the same one for every line, MHz; and the colour path's noise over it, a sample (mean square: how
-// far the burst's samples lie from their mean).
+// far the burst's samples lie from their mean). The picture's colour comes through the same path and is drawn
+// against the burst's size as measured; but the colour killer judges the burst by the sync depth, so it wants the
+// size the burst had in the signal: `kept` is how much of that the path leaves (its gain at the subcarrier).
 struct Burst {
   std::complex<float> mean;
   float noise;
+  float kept = 1;
 };
 
 // How calm a noisy signal's colour is drawn (LineSeparator::draw, LineDrawer::draw_colour_calm): U and V smoothed
