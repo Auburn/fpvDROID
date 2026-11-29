@@ -17,32 +17,40 @@
 // level at 9, 1.15 to 0.79 at 10. G from the taps gives each of those figures to a hundredth.
 //
 // So the colour drawn is multiplied by gain(its brightness) / gain(blanking), gain being 1 / G: a table, made
-// again when the filter's width changes (and for the standard: its subcarrier). The line drawer does it for
-// stretches of 16 pixels at a time, each by its mean brightness (LineDrawer::size_by_brightness), which leaves
-// the test picture's colour within a hundredth of level, and a noisy one's (the filter in by itself, the carrier 5
-// to 10 dB over the noise) within a twentieth where it was up to a third off. The filter is in on a noisy signal,
-// and the colour's noise is turned up and down with the colour: at most about a third up, at the bright end of an
-// NTSC picture. It adds 6 to 9 % to the drawing of a line while the filter is in (a PC, g++ and clang).
+// again when the filter's width changes (and for the standard: its subcarrier). Both drawers (LineDrawer and
+// LineSeparator, each in its size_by_brightness) do it for stretches of kStretch pixels at a time, each by its
+// mean brightness, worked out once a line and not in the draw loops for every four pixels: there the lookups cost
+// a fifth of drawing the line, so a fifteenth, and the picture's colour comes out the same to 1 % either way. That
+// leaves the test picture's colour within a hundredth of level, and a noisy one's (the filter in by itself, the
+// carrier 5 to 10 dB over the noise) within a twentieth where it was up to a third off. The filter is in on a noisy
+// signal, and the colour's noise is turned up and down with the colour: at most about a third up, at the bright
+// end of an NTSC picture. It adds 6 to 9 % to the drawing of a line while the filter is in (a PC, g++ and clang).
 #pragma once
 #include <cmath>
 
 #include "channel_filter.h"
+#include "video_std.h"
 
 namespace kp {
 
 class FilterColour {
 public:
+  // Pixels whose colour is sized together, by their mean brightness: three times as long as the colour is fine,
+  // and a multiple of the four the drawers take at a time.
+  static constexpr int kStretch = 16;
+
   // fs: the sample rate where the channel filter sits
   explicit FilterColour(double fs);
-  // The filter that the samples now coming went through (ChannelFilter::in_use; width 0: none), and the standard's
-  // subcarrier, Hz.
-  void set(ChannelFilter::Shape filter, double fsc);
+  // The standard: its subcarrier.
+  void set_std(const VideoStd &s);
+  // The filter that the samples now coming went through (ChannelFilter::in_use; width 0: none).
+  void set_filter(ChannelFilter::Shape filter);
   // There is a filter in: the colour has something to be evened out for.
-  bool on() const { return _width > 0; }
+  bool on() const { return _filter.width > 0; }
   // 1 / G for a colour on a carrier at `mhz` (the discriminator's output there: the brightness, or blanking for
   // the burst). Kept within 1 / kMost .. kMost.
   float gain(float mhz) const {
-    const float x = std::fabs(mhz - _centre) * kPerMhz;
+    const float x = std::fabs(mhz - _filter.centre) * kPerMhz;
     return _gain[x < kN - 1 ? static_cast<int>(x) : kN - 1];  // (the same either side of the middle: H is)
   }
 
@@ -54,8 +62,10 @@ private:
   // is no colour to size: the gain stays what it was at the last place that had.
   static constexpr double kLeastCarrier = 0.1;
 
+  void make();  // the table, for the filter and subcarrier as they are
+
   double _fs, _fsc = 0;
-  float _width = 0, _centre = 0;
+  ChannelFilter::Shape _filter;
   float _gain[kN];
 };
 

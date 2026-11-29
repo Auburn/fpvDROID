@@ -515,7 +515,8 @@ static void the_filter_takes_of_a_colour_by_its_brightness() {
       f.retune();
       const ChannelFilter::Shape shape = f.in_use();
       FilterColour colour(kFs);
-      colour.set(shape, std_->fsc);
+      colour.set_std(*std_);
+      colour.set_filter(shape);
       double least = 1e9, most = 0, worst = 0;
       for (int k = 0; k <= 14; k++) {  // tip .. white, 3.5 depths above it
         const float level = tip + 0.25f * depth * static_cast<float>(k);
@@ -533,7 +534,8 @@ static void the_filter_takes_of_a_colour_by_its_brightness() {
                      100 * worst);
     }
   FilterColour none(kFs);
-  none.set({}, kNtsc.fsc);
+  none.set_std(kNtsc);
+  none.set_filter({});
   CHECK(!none.on());
 }
 

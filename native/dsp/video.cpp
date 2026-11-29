@@ -41,8 +41,9 @@ class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
-      : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), drawer(o.width, fs),
-        sep(fs, o.width), burst(o.hold), filt(fs, o.colour), filter_colour(fs), hold(fs, o.coast ? o.coast_s : 0) {
+      : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
+        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
+        hold(fs, o.coast ? o.coast_s : 0) {
     lp_sync.design(1.0e6, fs);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -86,12 +87,9 @@ public:
   ChannelFilter::Sync sync() const {
     return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign};
   }
-  // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block).
-  void filtered_by(ChannelFilter::Shape f) {
-    filter_used = f;
-    filter_colour.set(f, std_->fsc);
-    sep.filtered_by(through_filter());
-  }
+  // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block): what
+  // it took of the colour is given back, unless that is switched off (DecoderOpts::filter_colour).
+  void filtered_by(ChannelFilter::Shape f) { filter_colour.set_filter(o.filter_colour ? f : ChannelFilter::Shape{}); }
 
   // A block of discriminator output, MHz.
   // Each piece of up to kPiece samples goes through in two passes. First the sync path (a 1 MHz low-pass and a
@@ -156,6 +154,9 @@ private:
   double od_ls = 0, od_T = 0;
   uint64_t od_at = UINT64_MAX;
   SampleRings R;  // what the filters below have made of the samples so far (R.n <= n: filter_to)
+  // What the front end's channel filter took of the colour at each brightness, as the samples in hand went through
+  // it (filtered_by; filter_colour.h): both drawers give it back
+  FilterColour filter_colour;
   LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
   // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
@@ -167,13 +168,6 @@ private:
   float med_a = 0, med_b = 0;
   Biquad lp_sync;  // the sync path: a 1 MHz low-pass, then a 3-point median (med_a, med_b)
   PictureFilters filt;  // the notch chain: the luma and colour paths, which follow behind the pulse tracking
-  // The front end's channel filter as the samples in hand went through it (filtered_by), and what it took of the
-  // colour at each brightness (filter_colour.h): the lines are drawn with it (through_filter), by either drawer
-  ChannelFilter::Shape filter_used;
-  FilterColour filter_colour;
-  const FilterColour *through_filter() const {
-    return o.filter_colour && filter_colour.on() ? &filter_colour : nullptr;
-  }
   bool low = false, longrun = false;
   uint64_t low_start = 0;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
@@ -367,8 +361,7 @@ private:
     stream_epoch++;
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
-    filter_colour.set(filter_used, s.fsc);
-    sep.filtered_by(through_filter());
+    filter_colour.set_std(s);
   }
 
   // The picture switches as they now stand, for the line that begins.
@@ -519,7 +512,7 @@ private:
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel(), through_filter()});
+    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
     row_drawn(l.k);
   }
 

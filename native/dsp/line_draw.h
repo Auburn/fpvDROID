@@ -30,40 +30,40 @@ struct LineInfo {
 struct DrawParams {
   float sign, tip, blank;  // polarity; sync tip and blanking levels, MHz
   double cdel;             // chroma filter delay minus luma filter delay, samples
-  // The front end's channel filter is in, and what it took of the colour at each brightness is to be given back
-  // (filter_colour.h). Null: nothing to give back.
-  const FilterColour *filter_colour = nullptr;
 };
 
 class LineDrawer {
 public:
-  LineDrawer(int width, double fs);
+  // filter: what the front end's channel filter took of the colour at each brightness while it is in
+  // (filter_colour.h), which is given back
+  LineDrawer(int width, double fs, const FilterColour &filter);
   // Forgets the line before (PAL-D).
   void set_std(const VideoStd &s);
   // The line into row (`width` RGBX pixels): luma between the two samples either side of each pixel, chroma
   // likewise, turned onto the burst's phase and scaled, PAL-D averaged with the line before, to RGB. Pixels
   // whose samples are not in the rings (past the stream's end, or too far back) are black. With the channel
-  // filter in (DrawParams::filter_colour) the colour is sized for the brightness it lies on as well, kSizedStep
-  // pixels at a time.
+  // filter in the colour is sized for the brightness it lies on as well, FilterColour::kStretch pixels at a time.
   void draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p);
 
 private:
-  // pixels [x0, x1) of the row, from the samples at base (the picture's start) on
+  // pixels [x0, x1) of the row, from the samples at base (the picture's start) on. sized: behind the channel
+  // filter, what the colour of every four pixels is multiplied by on top of k_uv (size_by_brightness); null:
+  // nothing
   void draw_grey(uint32_t *row, const SampleRings &R, double base, float yscale, int x0, int x1, const DrawParams &p);
   void draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot, float k_uv,
-                   bool pal_v, int x0, int x1, const DrawParams &p);
+                   const float *sized, bool pal_v, int x0, int x1, const DrawParams &p);
   void draw_colour_calm(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
-                        float k_uv, Calm calm, int x0, int x1, const DrawParams &p);
-  void size_by_brightness(const SampleRings &R, double base, int x0, int x1, const DrawParams &p);
+                        float k_uv, const float *sized, Calm calm, int x0, int x1, const DrawParams &p);
+  const float *size_by_brightness(const SampleRings &R, double base, int x0, int x1, const DrawParams &p);
 
   static constexpr int kPad = 3;  // entries past the row's end in what the draw loops read per pixel (set_std)
   // draw_colour_calm: U and V at every so many pixels (a cell), each the mean over Calm::cells cells either side
   static constexpr int kCalmStep = 4;
-  // size_by_brightness: the colour's size is worked out for every so many pixels together (a multiple of four),
-  // from so many samples of brightness across them
-  static constexpr int kSizedStep = 16, kSizedTaps = 4;
+  // size_by_brightness: a stretch's brightness (FilterColour::kStretch pixels) from so many samples across it
+  static constexpr int kSizedTaps = 4;
   int _w;
   double _fs;
+  const FilterColour &_filter;
   double _a0 = 0, _aw = 0;  // the picture's start after the line's, and its width, in samples
   bool _pal = false;
   std::vector<double> _px_off;  // pixel x is _px_off[x] samples into the line's picture
