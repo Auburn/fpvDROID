@@ -18,7 +18,8 @@
 //  - to RGB. A noisy signal's colour is calmed first (BurstLock::calm). Its coloured snow is as fine as the colour
 //    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
 //    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
-//    line's, the rest what the lines above it in the field had there.
+//    line's, the rest what the lines above it in the field had there. And behind the front end's channel filter
+//    the colour is sized for the brightness it lies on (filter_colour.h).
 // PAL's subcarrier makes 283.75 cycles a line and its V is switched on every second line, so there the brightness
 // detail in the colour band has opposite signs two lines apart, not one. The comb is the same one with the lines two
 // above and two below (lag). A line whose V is switched has its colour band mirrored back first, so that every
@@ -32,6 +33,7 @@
 #include <vector>
 
 #include "burst_lock.h"
+#include "filter_colour.h"
 #include "rings.h"
 #include "sync_levels.h"
 #include "video_std.h"
@@ -54,6 +56,9 @@ public:
   // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
   // (roll_off).
   void sync_snr(float snr) { set_luma_mhz(roll_off(snr)); }
+  // The front end's channel filter is in, and what it took of the colour at each brightness is to be given back
+  // to the lines drawn from now on (filter_colour.h). Null: nothing to give back.
+  void filtered_by(const FilterColour *through) { _through = through; }
   // The lines kept are forgotten: none of them is drawn, or combed with.
   void forget();
   // How many lines apart the lines combed with each other are, and so how many lines late a line is drawn: 1 (NTSC),
@@ -96,7 +101,8 @@ private:
                                 // reference (refer)
     std::vector<float> yl;      // its brightness below the colour band
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
-    float depth = 0;            // the sync depth it was taken against, MHz
+    float depth = 0;            // the sync depth it was taken against, MHz ...
+    float blank = 0, sign = 1;  // ... the blanking level, and the polarity
     // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
     // (ri, rr), and the other way round on a PAL line whose V is switched: its colour band is mirrored back with
     // the turn, so that every line's colour is kept the same way round.
@@ -121,6 +127,7 @@ private:
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
+  static constexpr int kSizedStep = 16;  // size_by_brightness: pixels sized together (under kPost, a multiple of 4)
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
   static constexpr int kKept = 5;
 
@@ -136,6 +143,7 @@ private:
   void separate(const Line *up, const Line &mid, const Line *dn);
   void mean_with_above(bool there);
   void calm_colour(const Line &l, bool runs_on);
+  void size_by_brightness(const Line &l);
   const float *rolled_off();
   void paint(uint32_t *row, const float *y, float k_uv);
 
@@ -149,6 +157,7 @@ private:
   std::vector<float> _h;                // (kPhases + 1) x kTaps
   std::vector<float> _ec, _es;          // the subcarrier along a line: cos, sin of _wsc * _step * x
   float _hc[kCT] = {}, _hy[kYT] = {}, _hl[kLT] = {}, _h3[kLT] = {};
+  const FilterColour *_through = nullptr;  // filtered_by
   bool _roll = false;    // the brightness is rolled off ...
   float _roll_mhz = 0;   // ... from here
   Line _line[kKept];     // the lines kept ...

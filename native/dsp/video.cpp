@@ -15,6 +15,7 @@
 #include "channel_filter.h"
 #include "deinterlace.h"
 #include "field_rhythm.h"
+#include "filter_colour.h"
 #include "line_draw.h"
 #include "line_hold.h"
 #include "line_separator.h"
@@ -41,7 +42,7 @@ public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), drawer(o.width, fs),
-        sep(fs, o.width), burst(o.hold), filt(fs, o.colour), hold(fs, o.coast ? o.coast_s : 0) {
+        sep(fs, o.width), burst(o.hold), filt(fs, o.colour), filter_colour(fs), hold(fs, o.coast ? o.coast_s : 0) {
     lp_sync.design(1.0e6, fs);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -83,6 +84,12 @@ public:
 
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   ChannelFilter::Sync sync() const { return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref}; }
+  // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block).
+  void filtered_by(ChannelFilter::Shape f) {
+    filter_used = f;
+    filter_colour.set(f, std_->fsc);
+    sep.filtered_by(through_filter());
+  }
 
   // A block of discriminator output, MHz.
   // Each piece of up to kPiece samples goes through in two passes. First the sync path (a 1 MHz low-pass and a
@@ -158,6 +165,13 @@ private:
   float med_a = 0, med_b = 0;
   Biquad lp_sync;  // the sync path: a 1 MHz low-pass, then a 3-point median (med_a, med_b)
   PictureFilters filt;  // the notch chain: the luma and colour paths, which follow behind the pulse tracking
+  // The front end's channel filter as the samples in hand went through it (filtered_by), and what it took of the
+  // colour at each brightness (filter_colour.h): the lines are drawn with it (through_filter), by either drawer
+  ChannelFilter::Shape filter_used;
+  FilterColour filter_colour;
+  const FilterColour *through_filter() const {
+    return o.filter_colour && filter_colour.on() ? &filter_colour : nullptr;
+  }
   bool low = false, longrun = false;
   uint64_t low_start = 0;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
@@ -351,6 +365,8 @@ private:
     stream_epoch++;
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
+    filter_colour.set(filter_used, s.fsc);
+    sep.filtered_by(through_filter());
   }
 
   // The picture switches as they now stand, for the line that begins.
@@ -501,7 +517,7 @@ private:
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel(), through_filter()});
     row_drawn(l.k);
   }
 
@@ -804,7 +820,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   _wi.assign(kHb - 1 + kTab, 0.f);
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out);
+  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);
   set_shift(shift_hz);
 }
 
@@ -823,6 +839,9 @@ DecoderStats FrontEnd::stats() const {
 }
 
 void FrontEnd::decode(const std::vector<float> &d, double t_end) {
+  // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
+  // a moment after it, which matters to a few lines' colour when the filter changes)
+  if (_chan) _dec->filtered_by(_chan->in_use());
   _dec->push_block(d.data(), d.size(), t_end);
   if (_chan) _chan->steer(_dec->sync(), static_cast<double>(d.size()) / _fs_out);
 }

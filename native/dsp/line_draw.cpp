@@ -28,6 +28,9 @@ void LineDrawer::set_std(const VideoStd &s) {
   _calm_k = -2;
   _px_off.resize(_w + kPad);
   for (int x = 0; x < _w + kPad; x++) _px_off[x] = _aw * x / _w;
+  _sized.assign(static_cast<size_t>(_w / 4 + kSizedStep / 4 + 1), 1.f);
+  for (int q = 0; q < kSizedTaps; q++)
+    _sized_at[q] = static_cast<int>(std::lround(_aw * kSizedStep / _w * (2 * q + 1) / (2 * kSizedTaps)));
 }
 
 // Without colour: each pixel the luma between the two samples either side, then to bytes. The interpolation and
@@ -54,8 +57,9 @@ void LineDrawer::draw_grey(uint32_t *row, const SampleRings &R, double base, flo
   }
 }
 
-// In colour: as draw_grey. Chroma is interpolated like luma, turned onto the burst's phase and scaled, PAL-D
-// averaged with the line before, and converted to RGB.
+// In colour: as draw_grey. Chroma is interpolated like luma, turned onto the burst's phase and scaled (behind the
+// channel filter: as size_by_brightness has it for the pixels' stretch of the line), PAL-D averaged with the line
+// before, and converted to RGB.
 void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
                              float k_uv, bool pal_v, int x0, int x1, const DrawParams &p) {
   using cf = std::complex<float>;
@@ -74,41 +78,49 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
     std::memcpy(after_u, pu + x1, sizeof after_u);
     std::memcpy(after_v, pv + x1, sizeof after_v);
   }
-  // pixels x .. x + 3; the last four may reach past x1: the first cnt are stored
-  for (int x = x0; x < x1; x += 4) {
-    const int cnt = std::min(4, x1 - x);
-    v4f a, b, f, c0r, c0i, c1r, c1i, fc;
-    for (int q = 0; q < 4; q++) {
-      const double p = base + xo[x + q];
-      const int64_t i0 = static_cast<int64_t>(p);
-      f[q] = static_cast<float>(p - i0);
-      a[q] = lr[i0 & mask];
-      b[q] = lr[(i0 + 1) & mask];
-      const double pc = p + cdel;
-      const int64_t j0 = static_cast<int64_t>(pc);
-      fc[q] = static_cast<float>(pc - j0);
-      const cf c0 = chr[j0 & mask], c1 = chr[(j0 + 1) & mask];
-      c0r[q] = c0.real();
-      c0i[q] = c0.imag();
-      c1r[q] = c1.real();
-      c1i[q] = c1.imag();
+  // pixels x .. x + 3; the last four may reach past x1: the first cnt are stored. sized: behind the channel filter,
+  // what each four pixels' colour is multiplied by on top of k_uv (size_by_brightness); null: nothing. The loop is
+  // compiled once for each, so that the one without is the loop it was (as one loop with the question asked
+  // inside it, clang made the one without 3 % slower).
+  const auto pixels = [&](const float *const sized) __attribute__((always_inline)) {
+    for (int x = x0; x < x1; x += 4) {
+      const int cnt = std::min(4, x1 - x);
+      v4f a, b, f, c0r, c0i, c1r, c1i, fc;
+      for (int q = 0; q < 4; q++) {
+        const double at = base + xo[x + q];
+        const int64_t i0 = static_cast<int64_t>(at);
+        f[q] = static_cast<float>(at - i0);
+        a[q] = lr[i0 & mask];
+        b[q] = lr[(i0 + 1) & mask];
+        const double pc = at + cdel;
+        const int64_t j0 = static_cast<int64_t>(pc);
+        fc[q] = static_cast<float>(pc - j0);
+        const cf c0 = chr[j0 & mask], c1 = chr[(j0 + 1) & mask];
+        c0r[q] = c0.real();
+        c0i[q] = c0.imag();
+        c1r[q] = c1.real();
+        c1i[q] = c1.imag();
+      }
+      const v4f y = sg * (a + (b - a) * f - sb) * yscale;
+      const v4f cre = c0r + (c1r - c0r) * fc, cim = c0i + (c1i - c0i) * fc;
+      const float k = sized ? k_uv * sized[x / 4] : k_uv;
+      v4f u = -((cre * rr - cim * ri) * k), v = -((cre * ri + cim * rr) * k);
+      if (pal) {
+        if (pal_v) v = -v;
+        v4f lu, lv;  // the line before
+        std::memcpy(&lu, pu + x, sizeof lu);
+        std::memcpy(&lv, pv + x, sizeof lv);
+        std::memcpy(pu + x, &u, sizeof u);
+        std::memcpy(pv + x, &v, sizeof v);
+        u = 0.5f * (u + lu);
+        v = 0.5f * (v + lv);
+      }
+      const v4u px = yuv_px(y, u, v);
+      store_lanes(row + x, px, cnt);
     }
-    const v4f y = sg * (a + (b - a) * f - sb) * yscale;
-    const v4f cre = c0r + (c1r - c0r) * fc, cim = c0i + (c1i - c0i) * fc;
-    v4f u = -((cre * rr - cim * ri) * k_uv), v = -((cre * ri + cim * rr) * k_uv);
-    if (pal) {
-      if (pal_v) v = -v;
-      v4f lu, lv;  // the line before
-      std::memcpy(&lu, pu + x, sizeof lu);
-      std::memcpy(&lv, pv + x, sizeof lv);
-      std::memcpy(pu + x, &u, sizeof u);
-      std::memcpy(pv + x, &v, sizeof v);
-      u = 0.5f * (u + lu);
-      v = 0.5f * (v + lv);
-    }
-    const v4u px = yuv_px(y, u, v);
-    store_lanes(row + x, px, cnt);
-  }
+  };
+  if (p.filter_colour) pixels(_sized.data());
+  else pixels(nullptr);
   if (pal) {
     std::memcpy(pu + x1, after_u, sizeof after_u);
     std::memcpy(pv + x1, after_v, sizeof after_v);
@@ -119,7 +131,9 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
 // megahertz and more across, and another on every line; the picture's colours change slowly both ways. So U and V
 // are taken at every kCalmStep-th pixel only (a cell: far finer than the smoothing), each cell's are the mean over
 // calm.cells cells either side, and of that only the share calm.share is this line's: the rest is what the lines
-// above it in the field had there (_calm_u, _calm_v, a cell each). Luma as ever, every pixel.
+// above it in the field had there (_calm_u, _calm_v, a cell each). Luma as ever, every pixel. Behind the channel
+// filter the cells are sized for the brightness they are drawn on (size_by_brightness) after all that: what is
+// kept of them for the lines below is as the filter left it.
 void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double base, float yscale, std::complex<float> rot,
                                   float k_uv, Calm calm, int x0, int x1, const DrawParams &p) {
   using cf = std::complex<float>;
@@ -152,6 +166,19 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
     pu[g] += calm.share * ((su[b - g0] - su[a - g0]) * inv - pu[g]);
     pv[g] += calm.share * ((sv[b - g0] - sv[a - g0]) * inv - pv[g]);
   }
+  // what is drawn: the cells [g0, g1] as they are, or sized (into the sums' arrays, which are done with)
+  const float *du = pu + g0, *dv = pv + g0;
+  if (p.filter_colour) {
+    static_assert(kCalmStep == 4);  // (a cell is one entry of the sizes)
+    const float *__restrict in_u = pu + g0, *__restrict in_v = pv + g0, *__restrict by = _sized.data() + g0;
+    float *__restrict out_u = su, *__restrict out_v = sv;
+    for (int g = 0; g <= g1 - g0; g++) {
+      out_u[g] = in_u[g] * by[g];
+      out_v[g] = in_v[g] * by[g];
+    }
+    du = su;
+    dv = sv;
+  }
   const float sg = p.sign, sb = p.sign * p.blank;
   for (int x = x0; x < x1; x += 4) {
     const int cnt = std::min(4, x1 - x);
@@ -162,13 +189,35 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
       f[q] = static_cast<float>(at - i0);
       a[q] = lr[i0 & mask];
       b[q] = lr[(i0 + 1) & mask];
-      const int g = std::min((x + q) / kCalmStep, g1);
-      u[q] = pu[g];
-      v[q] = pv[g];
+      const int g = std::min((x + q) / kCalmStep, g1) - g0;
+      u[q] = du[g];
+      v[q] = dv[g];
     }
     const v4f y = sg * (a + (b - a) * f - sb) * yscale;
     const v4u px = yuv_px(y, u, v);
     store_lanes(row + x, px, cnt);
+  }
+}
+
+// Behind the channel filter (DrawParams::filter_colour): what the colour of each stretch of kSizedStep pixels of
+// [x0, x1) is to be multiplied by, on top of what the burst's size says (k_uv). Of the burst the filter let through
+// what it lets through of a colour at blanking; of the stretch's colour, what it lets through at the stretch's
+// brightness (the mean of kSizedTaps samples across it: a noisy signal's brightness is steadier so).
+// FilterColour::gain makes each whole again. Worked out here, once a line and for stretches three times as long
+// as the colour is fine, and not in the draw loops for every four pixels: there the lookups cost a fifth of
+// drawing the line, so a fifteenth (the picture's colour comes out the same to 1 % either way). An entry for every
+// four pixels, as the draw loops take them.
+void LineDrawer::size_by_brightness(const SampleRings &R, double base, int x0, int x1, const DrawParams &p) {
+  const FilterColour &through = *p.filter_colour;
+  const float k = 1 / through.gain(p.sign * p.blank);  // (the levels are the signal's the right way up: sync_levels.h)
+  const float *lr = R.luma.data();
+  const double *xo = _px_off.data();
+  for (int c = x0 / kSizedStep; c <= (x1 - 1) / kSizedStep; c++) {
+    const int64_t i = static_cast<int64_t>(base + xo[std::min(c * kSizedStep, _w - 1)]);
+    float y = 0;
+    for (int q = 0; q < kSizedTaps; q++) y += lr[(i + _sized_at[q]) & R.mask];
+    const float size = k * through.gain(y * (1.f / kSizedTaps));
+    for (int g = 0; g < kSizedStep / 4; g++) _sized[c * (kSizedStep / 4) + g] = size;
   }
 }
 
@@ -187,6 +236,7 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
   int x0 = 0, x1 = _w;
   while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
   while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
+  if (c.on && p.filter_colour && x1 > x0) size_by_brightness(R, base, x0, x1, p);
   if (c.on && c.calm.share > 0) {
     // (the first such line of a field, or after others, has no lines above it to go by)
     const bool next = l.field == _calm_field && l.k == _calm_k + 1;

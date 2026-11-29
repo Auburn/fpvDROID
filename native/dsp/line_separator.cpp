@@ -168,6 +168,8 @@ void LineSeparator::pass(Place at) { next(at); }
 std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv) {
   Line &l = next(at);
   l.depth = lv.blank - lv.tip;
+  l.blank = lv.blank;
+  l.sign = sign;
   const int n = _n;
   const double base = ls + _a0 - kPre * _step;  // the line's first sample
   const int64_t first = static_cast<int64_t>(std::floor(base)) - (kTaps / 2 - 1);
@@ -274,6 +276,7 @@ bool LineSeparator::draw(uint32_t *row) {
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
     if (calm) calm_colour(mid, runs_on);
+    if (_through) size_by_brightness(mid);
     paint(row, rolled_off(), mid.k_uv);
   }
   return true;
@@ -363,6 +366,30 @@ void LineSeparator::calm_colour(const Line &l, bool runs_on) {
     if (x + 1 == n) break;
     au += pu[kPad + x + hw + 1] - pu[kPad + x - hw];
     av += pv[kPad + x + hw + 1] - pv[kPad + x - hw];
+  }
+}
+
+// Behind the channel filter (filtered_by): the picture's colour in _u and _v sized for the brightness it lies on,
+// kSizedStep pixels at a time. Of the burst, which k_uv goes by, the filter let through what it lets through of a
+// colour at blanking; of a stretch's colour, what it lets through at the stretch's brightness: the line's below
+// the colour band, its mean over the stretch, in MHz the way the stream had it (the line is 0 at blanking and 1
+// at white, the right way up). FilterColour::gain makes each whole again. (LineDrawer::size_by_brightness is the
+// same for the lines it draws, and says why by stretches. What calm_colour keeps for the rows below is the
+// colour as the filter left it.)
+void LineSeparator::size_by_brightness(const Line &l) {
+  const float white = 2.5f * l.depth * l.sign, blank = l.blank * l.sign;
+  const float k = 1 / _through->gain(blank);
+  const float *yl = l.yl.data() + kPre;
+  float *u = _u.data() + kPre, *v = _v.data() + kPre;
+  for (int x = 0; x < _w; x += kSizedStep) {
+    v4f sum = ld(yl + x);
+    for (int i = 4; i < kSizedStep; i += 4) sum += ld(yl + x + i);
+    const float y = ((sum[0] + sum[1]) + (sum[2] + sum[3])) * (1.f / kSizedStep);
+    const v4f size = all(k * _through->gain(blank + y * white));
+    for (int i = 0; i < kSizedStep; i += 4) {
+      st(u + x + i, ld(u + x + i) * size);
+      st(v + x + i, ld(v + x + i) * size);
+    }
   }
 }
 
