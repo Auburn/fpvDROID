@@ -19,13 +19,7 @@ struct LineInfo {
   double ls = -1;      // its start (the hsync's leading edge), in samples
   int64_t k = -1;      // its row in the field's picture; outside 0 .. PictureWindow::lines - 1 it is not picture
   int field = -1;
-  bool col = false;    // drawn in colour
-  bool pal_v = false;  // PAL: this line's V is switched
-  double phase = 0;    // the burst's reference phase and amplitude after this line's burst
-  float mag = 0;
-  // A noisy signal's colour (BurstLock::calm): how calm it is drawn, U and V smoothed down the field and along the
-  // line
-  Calm calm;
+  LineColour colour;   // whether it is drawn in colour, and against what (the burst lock's reference)
   // Its sync was at other levels than the decoder's (the signal has jumped: SyncLevels::look): it is drawn
   // against these, its own
   std::optional<LevelPair> own;

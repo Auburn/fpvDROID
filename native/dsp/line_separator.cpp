@@ -151,7 +151,7 @@ void LineSeparator::forget() {
     l.at = Place{};
     l.have = l.col = false;
   }
-  _col_k = _calm_k = -2;
+  _drawn = {};
 }
 
 // The oldest of the lines kept makes room for the one that has ended, at `at`: nothing of it yet.
@@ -231,38 +231,36 @@ Burst LineSeparator::burst_of(const Line &l) const {
   return Burst{std::complex<float>(br * c + bi * sn, bi * c - br * sn) * mhz, var / cnt * mhz * mhz};
 }
 
-void LineSeparator::refer(double phase, float mag, bool col, bool pal_v, Calm calm) {
+void LineSeparator::refer(const LineColour &c) {
   Line &l = _line[_last];
-  l.col = col && l.have;
-  l.vsw = pal_v;
-  l.calm = calm;
-  const double a = -(l.ph0 + phase);
+  l.col = c.on && l.have;
+  l.calm = c.calm;
+  const double a = -(l.ph0 + c.phase);
   l.rr = static_cast<float>(std::cos(a));
   l.ri = static_cast<float>(std::sin(a));
-  l.k_uv = 0.215f * 2.5f * l.depth / std::max(mag, 1e-6f);  // (the burst's size is in MHz, the line in black to white)
+  l.vr = c.v_switched ? -l.ri : l.ri;  // (a line whose V is switched is mirrored back with the turn: Line)
+  l.vi = c.v_switched ? -l.rr : l.rr;
+  l.k_uv = 0.215f * 2.5f * l.depth / std::max(c.size, 1e-6f);  // (the burst's size is in MHz, the line in black to white)
   if (!l.col) return;
-  // (PAL: a line whose V is switched has its colour band mirrored; it is kept the unswitched way round, so that
-  // every line's colour agrees)
-  const v4f rr = all(l.rr), ri = all(l.ri), sv = all(l.vsw ? -1.f : 1.f);
+  const v4f rr = all(l.rr), ri = all(l.ri), vr = all(l.vr), vi = all(l.vi);
   float *qr = l.qr.data(), *qi = l.qi.data();
-  for (int x = 0; x < _n; x += 4) {
+  const int n = _n;
+  for (int x = 0; x < n; x += 4) {
     const v4f r = ld(qr + x), i = ld(qi + x);
     st(qr + x, r * rr - i * ri);
-    st(qi + x, sv * (r * ri + i * rr));
+    st(qi + x, r * vr + i * vi);
   }
 }
 
 bool LineSeparator::draw(uint32_t *row) {
   const Line &cur = back(0), &mid = back(_lag), &up = back(2 * _lag);
   if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
-  // (what runs on from the row above, if that was the row drawn last: PAL's mean if it was in colour too, calm
+  // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
   // colour if its colour was calm too)
-  const bool calm = mid.col && mid.calm.share > 0, same_field = mid.at.field == _drawn_field;
-  const bool above_col = mid.col && same_field && mid.at.k == _col_k + 1;
-  const bool runs_on = calm && same_field && mid.at.k == _calm_k + 1;
-  _drawn_field = mid.at.field;
-  _col_k = mid.col ? mid.at.k : -2;
-  _calm_k = calm ? mid.at.k : -2;
+  const bool calm = mid.col && mid.calm.share > 0;
+  const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
+  const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
+  _drawn = {mid.at.field, mid.at.k, mid.col, calm};
   if (!mid.have) {
     std::fill(row, row + _w, 0xff000000u);
   } else if (!mid.col) {
@@ -299,7 +297,7 @@ void LineSeparator::separate(const Line *up, const Line &mid, const Line *dn) {
   const v4f gu = all(up ? 1.f : 0.f), gd = all(dn ? 1.f : 0.f), none = all(kNone), inv = all(1.f / (kNone - kFull));
   const v4f zero = all(0.f), one = all(1.f), half = all(0.5f), two = all(2.f), tiny = all(1e-12f);
   const v4f near2 = all(kNear * kNear);
-  const v4f rr = all(mid.rr), ri = all(mid.ri), sv = all(mid.vsw ? -1.f : 1.f);
+  const v4f rr = all(mid.rr), ri = all(mid.ri), vr = all(mid.vr), vi = all(mid.vi);
   const float *ec = _ec.data(), *es = _es.data();
   float *y = _y.data() + kPad, *u = _u.data(), *v = _v.data();
   const bool calm = mid.calm.share > 0;
@@ -320,9 +318,8 @@ void LineSeparator::separate(const Line *up, const Line &mid, const Line *dn) {
     const v4f pu = wu * (ed + near2), pd = wd * (eu + near2), ws = one / vmax(pu + pd, tiny);
     const v4f nr = (pu * ur + pd * dr) * ws, ni = (pu * ui + pd * di) * ws;
     const v4f hr = cr - half * m * (cr - nr), hi = ci - half * m * (ci - ni);
-    // brightness: the line less that colour put back on the subcarrier (off the reference again first, and a
-    // switched PAL line's mirrored back)
-    const v4f hs = hi * sv, ar = hr * rr + hs * ri, ai = hs * rr - hr * ri;
+    // brightness: the line less that colour put back on the subcarrier (turned off the reference again first)
+    const v4f ar = hi * vr + hr * rr, ai = hi * vi - hr * ri;
     st(y + x, ld(s + x) - two * (ar * ld(ec + x) - ai * ld(es + x)));
     // colour, faded where neither neighbour matches (a calm line's is not: it is smoothed, calm_colour)
     const v4f g = calm ? one : m;
@@ -337,7 +334,8 @@ void LineSeparator::separate(const Line *up, const Line &mid, const Line *dn) {
 void LineSeparator::mean_with_above(bool there) {
   float *u = _u.data(), *v = _v.data(), *pu = _pu.data(), *pv = _pv.data();
   const v4f share = all(there ? 0.5f : 0.f);
-  for (int x = 0; x < _n; x += 4) {
+  const int n = _n;
+  for (int x = 0; x < n; x += 4) {
     const v4f nu = ld(u + x), nv = ld(v + x);
     st(u + x, nu + share * (ld(pu + x) - nu));
     st(v + x, nv + share * (ld(pv + x) - nv));

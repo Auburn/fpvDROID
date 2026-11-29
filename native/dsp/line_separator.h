@@ -64,9 +64,9 @@ public:
   // discriminator's output (SampleRings::put_raw) onto the pixel grid, against these levels (sign: the polarity).
   // Its burst comes back; nothing when the line is not in the ring.
   std::optional<Burst> take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv);
-  // ... what the burst lock made of that burst: the reference phase after it, the burst size the line's colour is
-  // drawn against (MHz), whether it is in colour, whether its V is switched (PAL), how calm its colour is drawn.
-  void refer(double phase, float mag, bool col, bool pal_v, Calm calm);
+  // ... what the burst lock made of that burst: whether the line is in colour, and the reference its colour is
+  // drawn against.
+  void refer(const LineColour &c);
   // ... or a line that is not picture: nothing of it is kept but its place.
   void pass(Place at);
   // The line lag() lines before the one that ended last, into a row of `width` RGBX pixels: combed with the line
@@ -93,15 +93,17 @@ private:
     Place at;
     std::vector<float> s;       // the line: 0 blanking, 1 white
     std::vector<float> qr, qi;  // its colour band at baseband: against the oscillator (take), on the burst's
-                                // reference (refer; a line's whose V is switched, mirrored back)
+                                // reference (refer)
     std::vector<float> yl;      // its brightness below the colour band
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
     float depth = 0;            // the sync depth it was taken against, MHz
-    float rr = 1, ri = 0;       // the turn from the oscillator onto the reference
+    // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
+    // (ri, rr), and the other way round on a PAL line whose V is switched: its colour band is mirrored back with
+    // the turn, so that every line's colour is kept the same way round.
+    float rr = 1, ri = 0, vr = 0, vi = 1;
     float k_uv = 0;             // colour to U/V in black-to-white units
     Calm calm;                  // how calm its colour is drawn (share 0: as it comes)
     bool col = false;           // in colour
-    bool vsw = false;           // PAL: its V is switched
     bool have = false;          // its samples were in the ring
   };
 
@@ -154,10 +156,14 @@ private:
   std::vector<float> _in, _pad, _mr, _mi;                // take(): the ring's stretch, a padded line, the mix
   std::vector<float> _y, _u, _v, _su, _sv, _cu, _cv;     // draw(): the row; sums; the rows above (calm)
   std::vector<float> _pu, _pv;                           // ... PAL: the row above's colour (mean_with_above)
-  // The row drawn last, for what runs on from it into the row below: its field, and its row if it was in colour
-  // (_col_k: PAL's mean) and if that colour was drawn calm (_calm_k). -2: it was not.
-  int _drawn_field = -1;
-  int64_t _col_k = -2, _calm_k = -2;
+  // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
+  // mean) and whether that colour was drawn calm.
+  struct Drawn {
+    int field = -1;
+    int64_t k = -1;
+    bool col = false, calm = false;
+  };
+  Drawn _drawn;
 };
 
 }  // namespace kp
