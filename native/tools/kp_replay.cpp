@@ -6,6 +6,7 @@
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
 //             [--filter-in] [--no-filter-colour]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
+//             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
 //   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: a 40 MS/s recording as
 //   the adapter delivers it at 20 MS/s: every other sample, what lies past +-10 MHz folded in (dec20 below). So the
@@ -31,6 +32,12 @@
 //   carrier-to-noise ratio that follows these points (seconds of the stream, straight lines between them; 99 and
 //   over: none), and --fade-every S: the same again every S seconds. --drop T:N,T:N,...: N samples of the recording
 //   missing at T seconds of the stream, as when the phone drops a block.
+//   --fades N: deep fades at random times, as when the quad flies through a multipath null or behind something: N a
+//   second on average while none is under way (so a few less with long ones), each 0.2 to --fade-ms ms long (3; at
+//   random between) and --fade-db dB deep (30), the signal stepping down and back up while the noise of --cnr and
+//   --fade stays where it is. So give --cnr (or --fade): without either, the recording's own noise fades with its
+//   signal and the fades do next to nothing. The same fades every run, and the noise the same with them or without.
+//   From Play RX (its kp_replay --fades).
 //   --undc, --no-undc: with or without the adapter's DC filter undone ahead of the decoder (dc_restore.h), as the
 //   radio does it for the app. Without either: undone for one of the app's own recordings (its .json says "watch"),
 //   which went through the chip, where the app would (the carrier within 5 MHz of the stream's centre); not for
@@ -130,6 +137,7 @@ int main(int argc, char **argv) {
   std::optional<bool> undc_asked;  // --undc, --no-undc (neither: for one of the app's own recordings)
   double undc_us = 0;
   std::string grid_file;
+  double fades = 0, fades_ms = 3, fades_db = 30;  // --fades, --fade-ms, --fade-db: a second, longest ms, dB deep
   PictureOpts pic;
   DecoderOpts dec;
   for (int i = 1; i < argc; i++) {
@@ -155,6 +163,9 @@ int main(int argc, char **argv) {
     else if (k == "--fade") fade = pairs_of(v());
     else if (k == "--fade-every") fade_every = std::atof(v());
     else if (k == "--drop") drops = pairs_of(v());
+    else if (k == "--fades") fades = std::atof(v());
+    else if (k == "--fade-ms") fades_ms = std::atof(v());
+    else if (k == "--fade-db") fades_db = std::atof(v());
     else if (k == "--undc") undc_asked = true;
     else if (k == "--no-undc") undc_asked = false;
     else if (k == "--undc-us") undc_us = std::atof(v());
@@ -172,6 +183,7 @@ int main(int argc, char **argv) {
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
                            "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n"
+                           "       [--fades N] [--fade-ms MS] [--fade-db DB]\n"
                            "       [--undc | --no-undc] [--undc-us US] [--undc-fixed]\n");
       return 2;
     }
@@ -282,6 +294,17 @@ int main(int argc, char **argv) {
       }
     return t < fade.front().first ? fade.front().second : fade.back().second;
   };
+  // --fades: when each begins and ends, in samples of the stream. The gaps between them are a Poisson process's,
+  // from the end of one fade to the start of the next; their own random numbers, so the noise is the same with
+  // them or without.
+  if (fades > 0 && cnr <= 0 && fade.empty())
+    std::fprintf(stderr, "--fades without --cnr or --fade: the recording's own noise fades with its signal\n");
+  std::mt19937 fade_rng(2);
+  std::exponential_distribution<double> fade_gap(fades > 0 ? fades / fs : 1);
+  std::uniform_real_distribution<double> fade_len(std::min(0.2, fades_ms) * 1e-3 * fs, fades_ms * 1e-3 * fs);
+  const float fade_gain = static_cast<float>(std::pow(10, -fades_db / 20));
+  size_t fade_next = fades > 0 ? static_cast<size_t>(fade_gap(fade_rng)) : SIZE_MAX, fade_end = 0;
+  uint64_t fades_n = 0, faded = 0;  // fades begun, samples faded
   FILE *grid = grid_file.empty() ? nullptr : std::fopen(grid_file.c_str(), "w");
   std::vector<float> dbuf;
   double t_demod = 0, t_decode = 0, flash_ph = 0;
@@ -336,6 +359,21 @@ int main(int argc, char **argv) {
         if (t7 - std::floor(t7) >= 0.5) flash_ph = std::remainder(flash_ph - 2 * M_PI * flash * 1e6 / fs, 2 * M_PI);
         x[i] *= cf(static_cast<float>(std::cos(flash_ph)), static_cast<float>(std::sin(flash_ph)));
       }
+    for (size_t i = 0; i < n && fades > 0;) {  // --fades, on the signal before the noise goes in
+      const size_t at = done + i;
+      if (at >= fade_end && at >= fade_next) {
+        fade_end = at + std::max<size_t>(1, static_cast<size_t>(fade_len(fade_rng)));
+        fade_next = fade_end + static_cast<size_t>(fade_gap(fade_rng));
+        fades_n++;
+      }
+      if (at < fade_end) {
+        const size_t e = std::min(n, i + (fade_end - at));
+        faded += e - i;
+        for (; i < e; i++) x[i] *= fade_gain;
+      } else {
+        i = std::min(n, i + (fade_next - at));
+      }
+    }
     if (noise_sd > 0)
       for (size_t i = 0; i < n; i++) x[i] += cf(noise_sd * nd(rng), noise_sd * nd(rng));
     for (size_t i = 0; i < n && !fade.empty(); i += 256) {
@@ -384,6 +422,10 @@ int main(int argc, char **argv) {
                (unsigned long long)s.level_jumps, (unsigned long long)s.fields_coasted,
                (unsigned long long)s.starts_put_right, (unsigned long long)s.holds,
                (unsigned long long)s.filter_changes, s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
+  if (fades > 0)
+    std::fprintf(stderr, "fades: %llu, %.1f a second, %.0f ms in all (%.1f %% of the time), %.0f dB deep\n",
+                 (unsigned long long)fades_n, fades_n / (done / fs), faded / fs * 1e3,
+                 100.0 * faded / std::max<size_t>(done, 1), fades_db);
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
                t_decode / (done / fs) * 1e3);
   if (undo_dc) {
