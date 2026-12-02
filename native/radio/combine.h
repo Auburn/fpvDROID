@@ -25,6 +25,14 @@
 // cross-correlation). B is turned into step with A, and each path is weighted by its amplitude / noise
 // (sqrt(S) / N), so a faded or missing antenna drops out by itself and two good ones add up (~3 dB more SNR,
 // and far fewer of the deep fades that make sparkles). Weights move smoothly from block to block.
+//
+// Select (Diversity "Best", as kepyur has it): the cleaner path alone instead of the weighted sum, for less work.
+// The same sums, but over the first kStat samples of each block only, and the stream out is one path without its
+// DC, turned by one angle. It changes over at the start of a block, when the other path's SNR (each counted up to
+// kSnrCap, so that two clean paths count alike and nothing changes between them) is kSwitch times the one in use;
+// the angle then turns by the phase between the two paths, so the carrier's phase runs on through the change and
+// the demodulator sees no step. The time offset between the paths is measured and undone as for combining, so a
+// change does not move the picture in time either. A stream starts on A, and stays on it for its first kDcSamples.
 #pragma once
 #include <complex>
 #include <cstddef>
@@ -39,6 +47,16 @@ public:
   static constexpr size_t kBlock = 1024;
   static constexpr int kMaxLag = 12;  // the largest time offset between the paths looked for, in samples
 
+  // Select: the statistics are over this many samples of each block; a change of path wants the other path's SNR
+  // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most.
+  static constexpr size_t kStat = kBlock / 8;
+  static constexpr double kSwitch = 1.41, kSnrCap = 30;
+  // Select: each path's DC is the mean of this many of those samples (64 blocks: 1.6 ms at 40 MS/s, 26 lines of
+  // video), not of one block's. Over 128 samples the carrier is far from averaging out (a picture area whose
+  // frequency sits near 0 Hz is near a mean itself), and taking that out as DC takes part of the carrier with it:
+  // on the tests' signal, both paths' SNR then read 16 dB where they are 27 and 21, and the choice wandered.
+  static constexpr size_t kDcSamples = 64 * kStat;
+
   // fs: the stream's sample rate (the paths are combined without a time offset until one has been measured).
   explicit Combiner(double fs = 40e6);
   // Start afresh: a new carrier, another sample rate, or combining switched on. The time offset last measured at
@@ -47,6 +65,10 @@ public:
   // The Radio keeps one Combiner for the process, so this lasts through a reopen of the adapter; another adapter
   // with another offset has it replaced at its first clear measurement.
   void reset(double fs);
+  // Select (true: the cleaner path alone, as above) or combine (false, the default). A change starts afresh, as
+  // reset() does at the rate in use; reset() keeps it.
+  void set_select(bool on);
+  bool select() const { return _select; }
   // The samples of the next process() do not follow on from the last one's (banks lost in between, or the stream
   // restarted): what was kept of the last ones for the delay is dropped. Everything else stays.
   void cut();
@@ -65,6 +87,10 @@ public:
     // true: measured, on this signal or on an earlier one at this sample rate (reset()); false: none measured at
     // this rate yet (lag is 0)
     bool lag_measured = false;
+    // select: snr_c_db is the path in use's, b_share the time on B; and
+    bool select = false;
+    int active = 0;          // the path in use now (0 = A, 1 = B)
+    unsigned switches = 0;   // changes of path
   };
   // averages since the last call (call ~1/s)
   Stats take_stats();
@@ -73,6 +99,7 @@ public:
 private:
   static constexpr int kLags = 2 * kMaxLag + 1;
   void block(cf *a, const cf *b, size_t n);
+  void select_block(cf *a, const cf *b, size_t n);  // block() in select mode
   void measure_lag(const cf *a, const cf *b, size_t n);
   void pick_lag();
   void remember_lag();
@@ -100,9 +127,18 @@ private:
   };
   static constexpr int kKnownRates = 4;
   KnownLag _known[kKnownRates] = {};
+  // select
+  bool _select = false;
+  int _sel = 0;          // the path in use (0 = A, 1 = B)
+  cf _turn{1, 0};        // the angle it is turned by (unit size)
+  double _ds[4] = {};    // DC: the sums of A's and B's samples (real, imaginary) since the last kDcSamples ...
+  size_t _dn = 0;        // ... over this many
+  bool _dc_settled = false;  // one whole kDcSamples has gone into the DC (before: the mean of all so far)
+  size_t _stat_blocks = 0;   // blocks since the start (the noise's average)
   // stats
   double _sa = 0, _sb = 0, _sc = 0, _share = 0, _coh = 0;
   size_t _nb = 0, _fade = 0, _resc = 0;
+  unsigned _switches = 0;
 };
 
 }  // namespace kp

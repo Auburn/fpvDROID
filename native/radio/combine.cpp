@@ -52,7 +52,9 @@ Combiner::Combiner(double fs) : _fs(fs), _lag(0) {}
 void Combiner::reset(double fs) {
   KnownLag known[kKnownRates];
   std::copy(std::begin(_known), std::end(_known), known);
+  const bool select = _select;
   *this = Combiner(fs);
+  _select = select;
   std::copy(std::begin(known), std::end(known), _known);
   for (const KnownLag &k : _known)
     if (k.fs > 0 && std::abs(k.fs - fs) < 1) {
@@ -72,6 +74,12 @@ void Combiner::remember_lag() {
   if (!slot) slot = &_known[0];
   slot->fs = _fs;
   slot->lag = _lag;
+}
+
+void Combiner::set_select(bool on) {
+  if (on == _select) return;
+  _select = on;
+  reset(_fs);
 }
 
 void Combiner::cut() { _cut = true; }
@@ -186,6 +194,10 @@ void Combiner::pick_lag() {
 
 void Combiner::block(cf *a, const cf *b, size_t n) {
   if (n == 0) return;
+  if (_select) {
+    select_block(a, b, n);
+    return;
+  }
   // The samples as plain floats (real, imaginary, real, ...), and every sum over the block in float, made double
   // once per block: this runs on every sample of both paths.
   float *x = reinterpret_cast<float *>(a);
@@ -312,10 +324,136 @@ void Combiner::block(cf *a, const cf *b, size_t n) {
   _nb++;
 }
 
+// Select: the statistics as block() takes them, but over the block's first kStat samples; then the path in use,
+// without its DC and turned, as the stream out.
+void Combiner::select_block(cf *a, const cf *b, size_t n) {
+  float *x = reinterpret_cast<float *>(a);
+  const float *y = reinterpret_cast<const float *>(b);
+  const size_t ns = std::min(n, kStat), whole = ns - ns % kLanes;
+  // DC: over kDcSamples (see there), the mean of all so far until the first of them is whole
+  {
+    float sar[kLanes] = {}, sai[kLanes] = {}, sbr[kLanes] = {}, sbi[kLanes] = {};
+    const auto add = [&](size_t i, size_t j) {
+      sar[j] += x[2 * i], sai[j] += x[2 * i + 1], sbr[j] += y[2 * i], sbi[j] += y[2 * i + 1];
+    };
+    for (size_t i = 0; i < whole; i += kLanes)
+      for (size_t j = 0; j < kLanes; j++) add(i + j, j);
+    for (size_t i = whole; i < ns; i++) add(i, 0);
+    _ds[0] += sum(sar), _ds[1] += sum(sai), _ds[2] += sum(sbr), _ds[3] += sum(sbi);
+    _dn += ns;
+    const bool whole_window = _dn >= kDcSamples;
+    if (!_dc_settled || whole_window) {
+      const float k = _dc_settled ? 0.5f : 1.f;
+      _dcar += (static_cast<float>(_ds[0] / _dn) - _dcar) * k;
+      _dcai += (static_cast<float>(_ds[1] / _dn) - _dcai) * k;
+      _dcbr += (static_cast<float>(_ds[2] / _dn) - _dcbr) * k;
+      _dcbi += (static_cast<float>(_ds[3] / _dn) - _dcbi) * k;
+    }
+    if (whole_window) {
+      _dc_settled = true;
+      std::fill(std::begin(_ds), std::end(_ds), 0.0);
+      _dn = 0;
+    }
+  }
+  const float dcar = _dcar, dcai = _dcai, dcbr = _dcbr, dcbi = _dcbi;
+  // moments and the cross-correlation
+  double m2a, m4a, m2b, m4b, cr, ci;
+  {
+    float s2a[kLanes] = {}, s4a[kLanes] = {}, s2b[kLanes] = {}, s4b[kLanes] = {}, scr[kLanes] = {}, sci[kLanes] = {};
+    const auto add = [&](size_t i, size_t j) {
+      const float xr = x[2 * i] - dcar, xi = x[2 * i + 1] - dcai;
+      const float yr = y[2 * i] - dcbr, yi = y[2 * i + 1] - dcbi;
+      const float pa = xr * xr + xi * xi, pb = yr * yr + yi * yi;
+      s2a[j] += pa;
+      s4a[j] += pa * pa;
+      s2b[j] += pb;
+      s4b[j] += pb * pb;
+      scr[j] += xr * yr + xi * yi;  // a * conj(b)
+      sci[j] += xi * yr - xr * yi;
+    };
+    for (size_t i = 0; i < whole; i += kLanes)
+      for (size_t j = 0; j < kLanes; j++) add(i + j, j);
+    for (size_t i = whole; i < ns; i++) add(i, 0);
+    m2a = sum(s2a) / ns, m4a = sum(s4a) / ns, m2b = sum(s2b) / ns, m4b = sum(s4b) / ns;
+    cr = sum(scr) / ns, ci = sum(sci) / ns;
+  }
+  const double k = _init ? 0.3 : 1.0;
+  _m2a += (m2a - _m2a) * k;
+  _m4a += (m4a - _m4a) * k;
+  _m2b += (m2b - _m2b) * k;
+  _m4b += (m4b - _m4b) * k;
+  _c += (std::complex<double>(cr, ci) - _c) * k;
+  // signal and noise of each path, as block() has them
+  const auto split = [](double m2, double m4, double &s, double &nz) {
+    s = std::sqrt(std::max(0.0, 2 * m2 * m2 - m4));
+    s = std::min(s, m2);
+    nz = std::max({m2 - s, 1e-4 * m2, 0.5});
+  };
+  double sa, na, sb, nb;
+  split(_m2a, _m4a, sa, na);
+  split(_m2b, _m4b, sb, nb);
+  // the mean of all blocks so far until there are 100, then the same ~100 blocks (2.6 ms at 40 MS/s) as block():
+  // the first blocks' DC is the least sure (see kDcSamples), and so is their noise, which then took longer than
+  // that to wear off (the first block's read 20 times the true noise on the tests' signal)
+  const double kn = 1.0 / std::min<double>(++_stat_blocks, 100);
+  _noise_a += (na - _noise_a) * kn;
+  _noise_b += (nb - _noise_b) * kn;
+  na = _noise_a;
+  nb = _noise_b;
+  _init = true;
+  const double snra = sa / na, snrb = sb / nb;
+  // the other path, when it is clearly the cleaner; the angle turned on by the phase between them (a = rot b, in
+  // phase: onto B by rot, back onto A by its opposite; with no correlation at all there is no phase, and no turn).
+  // Not before the first kDcSamples are in: until then the DC, and with it both SNRs, are not sure enough to go by.
+  const double qa = std::min(snra, kSnrCap), qb = std::min(snrb, kSnrCap);
+  if (_dc_settled && (_sel ? qa : qb) > kSwitch * (_sel ? qb : qa)) {
+    const double ca = std::abs(_c);
+    const cf rot = ca > 0 ? cf(static_cast<float>(_c.real() / ca), static_cast<float>(_c.imag() / ca)) : cf(1, 0);
+    _turn *= _sel ? std::conj(rot) : rot;
+    _turn /= std::abs(_turn);
+    _sel = !_sel;
+    _switches++;
+  }
+  // the path in use, without its DC, turned. Two samples at a time (real, imaginary, real, imaginary): A is written
+  // in place, each group read before it is written.
+  {
+    const float *p = _sel ? y : x;
+    const float dr = _sel ? dcbr : dcar, di = _sel ? dcbi : dcai, wr = _turn.real(), wi = _turn.imag();
+    const f4 dc = {dr, di, dr, di}, w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
+    size_t i = 0;
+    for (; i + 2 <= n; i += 2) {
+      const f4 s = load4(p + 2 * i) - dc;
+      store4(x + 2 * i, w * s + v * __builtin_shufflevector(s, s, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
+    }
+    for (; i < n; i++) {
+      const float pr = p[2 * i] - dr, pi = p[2 * i + 1] - di;
+      x[2 * i] = wr * pr - wi * pi;
+      x[2 * i + 1] = wr * pi + wi * pr;
+    }
+  }
+  // stats
+  const double snrc = _sel ? snrb : snra;
+  _sa += snra;
+  _sb += snrb;
+  _sc += snrc;
+  _share += _sel;
+  _coh += std::sqrt(_m2a * _m2b) > 0 ? std::abs(_c) / std::sqrt(_m2a * _m2b) : 0;
+  const double thr = std::pow(10.0, kFadeDb / 10);
+  if (snra < thr) {
+    _fade++;
+    if (snrc >= thr) _resc++;
+  }
+  _nb++;
+}
+
 Combiner::Stats Combiner::take_stats() {
   Stats s;
   s.lag = _lag;
   s.lag_measured = _lag_measured;
+  s.select = _select;
+  s.active = _sel;
+  s.switches = _switches;
+  _switches = 0;
   if (_nb == 0) return s;
   auto db = [](double v) { return static_cast<float>(10 * std::log10(std::max(v, 1e-10))); };
   s.snr_a_db = db(_sa / _nb);
