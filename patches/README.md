@@ -7,23 +7,25 @@ additions of fpvDROID's own (below), on top of Play RX's content, which is other
 
 | Patch | Applies in | What it carries |
 |---|---|---|
-| `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (a burst still ends the run); `request_usb3(..., force)`; `WSDR_URB_DEPTH` (at most 1024, as wifi-sdr's own `RxSettings::depth`) and `WSDR_FW_TABLE_OFLD` overrides, the firmware table offload on by default only on Windows. **fpvDROID's additions** are listed below |
+| `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (a burst still ends the run); `request_usb3(..., force)`; the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. **fpvDROID's additions** are listed below |
 | `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 
 The submodule follows wifi-sdr's `kepyur-base` branch (kepyur's own pin: wifi-sdr's main of 2026-12-01 and the
-web bulk-IN reader). Since the move from `kepyur-android` these come from wifi-sdr itself, no longer from the patch:
+web bulk-IN reader). What fpvDROID relies on wifi-sdr itself for, beside the patch:
 
-- **The gain changes while the stream runs** (`StreamCfg::live_igi`), for which fpvDROID's patch had its own
-  version. wifi-sdr's reads the wanted byte from a table first, so that the write lands with it, reads it back, and
-  does one transfer per bank; a transfer the chip refuses is sent again (`RxStatus::gain_retries`, in the status
-  and the log). Each bank says the gain it was taken at (`BankMeta::gain_db`, -1 while a change may be part-way
-  through it).
-- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`), and a run that posts what the kernel's usbfs
-  memory allows (64 at least) instead of failing when it runs short.
-- **A start retry cycles RXDMA_EN**, which brings back an RX DMA that stalled mid-stream (wifi-sdr's FINDINGS,
-  "RX-DMA stall"). It sits beside fpvDROID's own recovery below, which frees the C2H wedge inside the bank.
+- **The gain changed while the stream runs** (`StreamCfg::live_igi`): the wanted byte is read from a table first,
+  so that the write lands with it, then read back, one transfer per bank; a transfer the chip refuses is sent again
+  (`RxStatus::gain_retries`, in the status and the log). Each bank says the gain it was taken at
+  (`BankMeta::gain_db`, -1 while a change may be part-way through it).
+- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`, which the radio sets from the
+  `WSDR_URB_DEPTH` debug switch), and a run that posts what the kernel's usbfs memory allows (64 at least) instead
+  of failing when it runs short.
+- **A start retry cycles RXDMA_EN** (wifi-sdr's FINDINGS, "The RX-DMA stall"). That stall is the C2H wedge below
+  (the request left pending at 0x294, freed by the same REG_CR pulse), and the patch's check for it comes first: a
+  run that waits in vain with the request pending ends there and is pulsed on its way out. So here the retry
+  cycles RXDMA_EN only for a first packet missed with no request pending.
 - **The adapter re-opened in place** after the 2nd and 4th stream fault in a row. Not on Android: an adapter opened
   from a granted fd cannot be re-opened by the receiver, and the app does that itself (FallbackPolicy).
 
@@ -41,7 +43,8 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   RX DMA enables off and on when a request has been pending for `StreamCfg::unwedge_us`: 100 us on Android at
   USB 3 once a run has ended wedged on this host, off elsewhere (`WSDR_WEDGE_US` sets it from the start, 0 for
   off). The stream puts the freed packet back together, drops only the bank of a packet that came cut short,
-  and skips transfers that are none of its own.
+  and skips transfers that are none of its own. A run that ends wedged all the same is pulsed from the host on
+  its way out (`unwedge()`), and the Receiver starts it once more.
 - **A bank is late part by part:** when one of its four data packets started after the ADC came back to it, by
   the times the trailer now carries (`TrailerStamps`). Before, it was late when the whole bank ended after the
   ADC came back to its start, which dropped every bank of a host that sends a little slower.

@@ -3,9 +3,15 @@
 
 namespace kp {
 
-// Raise the calling thread's priority to `nice` (the USB stream thread must never miss a chip deadline; the DSP and
-// decode threads must keep up). Best effort: logs what the OS allowed.
-void boost_thread(const char *what, int nice = -10);
+// The nice values the radio's threads ask for:
+//  - the USB stream thread, the highest short of real time (kepyur's, since its loaded Quest 3S missed the chip's
+//    deadlines): it only copies, but while it waits for a core the chip's bulk-IN ring runs dry (256 transfers at
+//    40 MS/s are ~10 ms) and banks are dropped;
+//  - the DSP and decode threads, which must keep up.
+constexpr int kNiceStream = -19, kNiceProcessing = -10;
+
+// Raise the calling thread's priority to `nice`. Best effort: logs what the OS allowed.
+void boost_thread(const char *what, int nice);
 
 // Keep the calling processing thread off the slowest cores: all but the slowest kind, on a chip with faster ones,
 // so long as at least two are left. Left to itself, Android now and then runs a thread that is busy half the time

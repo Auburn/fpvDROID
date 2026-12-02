@@ -117,7 +117,7 @@ index 0e6f157..57ae2d4 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 5cb18c1..c959f92 100644
+index 5cb18c1..bfa5430 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,7 @@
@@ -186,14 +186,10 @@ index 5cb18c1..c959f92 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -346,6 +357,24 @@ void Receiver::worker() {
+@@ -346,6 +357,20 @@ void Receiver::worker() {
      c.la.rate_sel = cur.rate_sel;
      // >= 20 MS/s needs ~13 ms of posted URBs; the 8812CU wants ~100 ms (FINDINGS §4)
      c.depth = cur.depth > 0 ? std::min(cur.depth, 1024) : _caps.cu || cur.rate_sel <= 2 ? 256 : 64;
-+    // AnalogRX: WSDR_URB_DEPTH overrides the posted bulk-IN transfers (Windows tuning experiments). fpvDROID: at
-+    // most 1024 now, as RxSettings::depth (the kernel's usbfs memory)
-+    if (const char *d = std::getenv("WSDR_URB_DEPTH"))
-+      if (std::atoi(d) > 0) c.depth = std::min(1024, std::atoi(d));
 +    // fpvDROID: the onboard program frees a wedged C2H engine by itself after this wait (StreamCfg::unwedge_us):
 +    //  - on USB 3 only: a packet takes ~350 us on USB 2, which never wedges;
 +    //  - on Android only: that is where the wedge is met, and where this was measured;
@@ -211,7 +207,7 @@ index 5cb18c1..c959f92 100644
      c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
      c.la.no_cca = !cur.agc;
      // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
-@@ -377,6 +406,16 @@ void Receiver::worker() {
+@@ -377,6 +402,16 @@ void Receiver::worker() {
        _st.gapped = c.gapped;
        _st.state = RxState::Streaming;
      }
@@ -228,7 +224,7 @@ index 5cb18c1..c959f92 100644
      bool clean_start = false;
      // A sweep step ends once dwell_s of samples has been delivered (gapped: of wall time, as its banks
      // are separate captures).
-@@ -388,11 +427,15 @@ void Receiver::worker() {
+@@ -388,11 +423,15 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -244,7 +240,7 @@ index 5cb18c1..c959f92 100644
        {
          std::lock_guard<std::mutex> l(_m);
          _st.banks++;
-@@ -437,12 +480,26 @@ void Receiver::worker() {
+@@ -437,12 +476,26 @@ void Receiver::worker() {
      // The count and the reason change together: a status() read between them would show a new
      // restart with the old (or no) text, and the reason is the only record of why.
      RxState next = RxState::Starting;
@@ -271,7 +267,7 @@ index 5cb18c1..c959f92 100644
        why = "stream keeps failing: " + ss.error;
      }
      {
-@@ -451,6 +508,9 @@ void Receiver::worker() {
+@@ -451,6 +504,9 @@ void Receiver::worker() {
        _st.state = next;
        _st.error = why;
        _st.last_fault = why;
@@ -281,7 +277,7 @@ index 5cb18c1..c959f92 100644
      }
      if (next != RxState::Starting)
        break;
-@@ -478,7 +538,11 @@ void Receiver::worker() {
+@@ -478,7 +534,11 @@ void Receiver::worker() {
        }
        continue;
      }
@@ -445,7 +441,7 @@ index 80ea25f..7284d3e 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 47ef788..852d501 100644
+index 47ef788..7272b43 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -4,10 +4,13 @@
@@ -655,25 +651,30 @@ index 47ef788..852d501 100644
        BankInfo bi;
        bi.seq = seq;
        bi.bank = b;
-@@ -283,9 +399,14 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -283,9 +399,19 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
              stopped = true;
              break;
            }
 -          // mid-stream too: where the program stands as a stall starts (a chip that does not answer: one 1 s
 -          // EP0 timeout, and the text says so)
 -          const std::string why = chip_state(r, cpu);
-+          // fpvDROID: a wedged C2H engine is not worth another start (see c2h_wedged): say so at once, and the
-+          // Receiver gives up on the run so that its owner can open the adapter afresh
++          // fpvDROID: the C2H wedge (see c2h_wedged; wifi-sdr's FINDINGS call it the RX-DMA stall), said so at once,
++          // ahead of the start retry below, which would cycle RXDMA_EN for it in place: run() pulses the RX DMA on
++          // its way out instead (unwedge) and the Receiver starts once more; wedged again before a bank came, it
++          // gives up (RxGaveUp::Wedged) and its owner opens the adapter again
 +          if (c2h_wedged(r)) {
 +            st.wedged = true;
 +            throw std::runtime_error("C2H wedged (bank " + std::to_string(seq) + " part " + std::to_string(part) +
 +                                     ")" + chip_state(r, cpu));
 +          }
-+          const std::string why = first ? chip_state(r, cpu) : ""; // mid-stream the chip may not answer
++          // fpvDROID: the chip's state for a run's first packet only. wifi-sdr reads it mid-stream too, for the stall,
++          // whose message above has it already; for any other fault mid-stream its dozen reads would only add to the
++          // restart's hole.
++          const std::string why = first ? chip_state(r, cpu) : "";
            if (retry) {
              std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
              st.start_retries++;
-@@ -300,43 +421,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -300,43 +426,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
          if (d.status != LIBUSB_TRANSFER_COMPLETED)
            throw std::runtime_error("bulk-IN status " + std::to_string(d.status));
          const bool c2h = d.len >= 24 && (d.data[11] & 0x10);
@@ -876,7 +877,7 @@ index 47ef788..852d501 100644
        // CPU-written windows: descriptors ([104,128) and the 24 bytes before chunks 1..3) and the
        // sentinel in the last sample. In live data the ADC must have overwritten all of them.
        uint8_t *tail = bank.data() + kBankBytes - 8;
-@@ -374,6 +630,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -374,6 +635,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    } catch (...) {
    }
    rd.stop();

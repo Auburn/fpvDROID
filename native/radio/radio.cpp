@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
@@ -77,6 +78,9 @@ void Radio::open(int fd) {
   s.wide = true;
   s.agc = false;  // never the chip's own gain control (gain_control.h)
   s.gain_db = GainControl::kHigh;
+  // the debug switch WSDR_URB_DEPTH (the "env" extra): the bulk-IN transfers the stream keeps posted, in place of
+  // wifi-sdr's own number (RxSettings::depth: 0 leaves it to wifi-sdr, at most 1024)
+  if (const char *d = std::getenv("WSDR_URB_DEPTH")) s.depth = std::max(0, std::atoi(d));
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
   rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
   const auto caps = rx->caps();
@@ -153,12 +157,10 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
   // when its last sample was taken: now, less the adapter's own shipping time (the USB transfer is not counted)
   const double t_sampled =
       std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - m.end_us * 1e-6;
-  // The highest priority short of real time, as kepyur gives it: this thread only copies, and while it waits for
-  // the CPU the chip's bulk-IN ring runs dry (256 transfers at 40 MS/s are ~10 ms) and banks are dropped. -10 before.
   thread_local bool boosted = false;
   if (!boosted) {
     boosted = true;
-    boost_thread("usb stream", -19);
+    boost_thread("usb stream", kNiceStream);
   }
   std::vector<uint8_t> v;
   {
@@ -319,7 +321,7 @@ std::vector<cf> &Radio::path_b(const Bank &b) {
 }
 
 void Radio::dsp_loop() {
-  boost_thread("dsp");
+  boost_thread("dsp", kNiceProcessing);
   keep_off_slow_cores("dsp", _fast_cores);
   Bank b;
   _load_t0_ms = now_ms();
@@ -648,7 +650,7 @@ void Radio::demod_for_decoder(bool gap, double t_sampled) {
 }
 
 void Radio::decode_loop() {
-  boost_thread("decode");
+  boost_thread("decode", kNiceProcessing);
   keep_off_slow_cores("decode", _fast_cores);
   std::shared_ptr<FrontEnd> cur;
   double busy = 0;
