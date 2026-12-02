@@ -3,6 +3,7 @@ package com.fpvdroid.app
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import com.fpvdroid.app.FakeEngine.Call
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
@@ -410,6 +411,24 @@ class MainActivityScenariosTest : AppHarness() {
         pick(control("Diversity") as Segmented, 2, 3)   // Combine again
         assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
+    }
+
+    /** The Signal tab's line for the antennas: on Combine each and the two together, on Best each and the one in use, on Off none. */
+    @Test
+    fun theSignalTabSaysWhatDiversityMakesOfTheAntennas() {
+        running()
+        showTab("Signal")
+        fun antennas() = views(menu).filterIsInstance<TextView>().flatMap { it.text.lines() }.firstOrNull { it.startsWith("Antenna") }
+        fake.diversity = "combine"
+        advance(500)
+        assertEquals("Antenna A 24 dB · B 19 dB · together 26 dB", antennas())
+        fake.diversity = "best"
+        fake.activeAntenna = 1
+        advance(500)
+        assertEquals("Antenna A 24 dB · B 19 dB · using B", antennas())
+        fake.diversity = "off"
+        advance(500)
+        assertNull(antennas())
     }
 
     /** Diversity was a switch: a phone that had it saved keeps what it chose, on as Combine and off as Off. */
