@@ -3,9 +3,9 @@
 
 namespace kp {
 
-// Raise the calling thread's priority (the USB stream thread must never miss a chip deadline; the DSP and decode
-// threads must keep up). Best effort: logs what the OS allowed.
-void boost_thread(const char *what);
+// Raise the calling thread's priority to `nice` (the USB stream thread must never miss a chip deadline; the DSP and
+// decode threads must keep up). Best effort: logs what the OS allowed.
+void boost_thread(const char *what, int nice = -10);
 
 // Keep the calling processing thread off the slowest cores: all but the slowest kind, on a chip with faster ones,
 // so long as at least two are left. Left to itself, Android now and then runs a thread that is busy half the time
