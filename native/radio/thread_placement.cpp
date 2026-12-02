@@ -15,10 +15,10 @@
 
 namespace kp {
 
-void boost_thread(const char *what, int nice) {
+void boost_thread(const char *what) {
   const int tid = static_cast<int>(gettid());
-  const int rc = setpriority(PRIO_PROCESS, tid, nice);
-  KP_LOGI("radio: %s thread %d nice %d: %s", what, tid, nice, rc == 0 ? "ok" : "refused");
+  const int rc = setpriority(PRIO_PROCESS, tid, -10);
+  KP_LOGI("radio: %s thread %d nice -10: %s", what, tid, rc == 0 ? "ok" : "refused");
 }
 
 #if defined(__linux__)

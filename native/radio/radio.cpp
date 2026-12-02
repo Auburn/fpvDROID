@@ -160,7 +160,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
   thread_local bool boosted = false;
   if (!boosted) {
     boosted = true;
-    boost_thread("usb stream", kNiceStream);
+    boost_thread("usb stream");
   }
   std::vector<uint8_t> v;
   {
@@ -321,7 +321,7 @@ std::vector<cf> &Radio::path_b(const Bank &b) {
 }
 
 void Radio::dsp_loop() {
-  boost_thread("dsp", kNiceProcessing);
+  boost_thread("dsp");
   keep_off_slow_cores("dsp", _fast_cores);
   Bank b;
   _load_t0_ms = now_ms();
@@ -650,7 +650,7 @@ void Radio::demod_for_decoder(bool gap, double t_sampled) {
 }
 
 void Radio::decode_loop() {
-  boost_thread("decode", kNiceProcessing);
+  boost_thread("decode");
   keep_off_slow_cores("decode", _fast_cores);
   std::shared_ptr<FrontEnd> cur;
   double busy = 0;
