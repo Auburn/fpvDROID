@@ -66,10 +66,9 @@ std::string Radio::status_json() {
       << ",\"acquisitions\":" << _vstats.acquisitions << ",\"losses\":" << _vstats.losses
       << ",\"rephases\":" << _vstats.rephases << ",\"colour\":" << (_vstats.colour ? "true" : "false") << "}";
     const auto &d = _comb_status.s;
-    // "combine": both paths added (Diversity Combine); "diversity": which of the three; "active", "switches": in
-    // Best, the path in use (0 = A, 1 = B) and the changes of path in the last second
-    o << ",\"antennas\":{\"combine\":" << (_comb_status.mode == Diversity::Combine ? "true" : "false")
-      << ",\"diversity\":" << jstr(diversity_name(_comb_status.mode)) << ",\"active\":" << d.active
+    // "diversity": "off", "combine" or "best"; "active", "switches": in Best, the path in use (0 = A, 1 = B) and the
+    // changes of path in the last second
+    o << ",\"antennas\":{\"diversity\":" << jstr(diversity_name(_comb_status.mode)) << ",\"active\":" << d.active
       << ",\"switches\":" << d.switches << ",\"snr_a\":" << num(d.snr_a_db)
       << ",\"snr_b\":" << num(d.snr_b_db) << ",\"snr_c\":" << num(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)

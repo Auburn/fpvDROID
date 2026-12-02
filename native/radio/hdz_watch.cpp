@@ -442,8 +442,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
     << ",\"std\":\"HDZero\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
     << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db) << "}";
   // of the keys an analog watch's "antennas" has, those the decoder has a figure for
-  o << ",\"antennas\":{\"combine\":" << yes(antennas == Diversity::Combine) << ",\"diversity\":\""
-    << diversity_name(antennas) << "\",\"active\":" << std::max(0, active) << ",\"snr_a\":" << num(snr_db[0])
+  o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)
+    << ",\"snr_a\":" << num(snr_db[0])
     << ",\"snr_b\":" << num(snr_db[1]) << "}";
   o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"carrier_hz\":" << num(fe.carrier_hz)
     << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames

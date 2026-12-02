@@ -188,6 +188,7 @@ private:
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
+  void take_diversity(double fs);
   void watch_gain(const Bank &b, int64_t t_ms);
   std::vector<cf> &path_b(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
@@ -287,8 +288,8 @@ private:
   BlindSpotRepair _repair;
   // two-antenna video
   std::atomic<Diversity> _diversity{Diversity::Off};
-  Diversity _diversity_was = Diversity::Off;  // what the last bank did (the combiner restarts on a change)
-  bool both_paths() const { return _diversity.load() != Diversity::Off; }  // path B is in use
+  Diversity _bank_diversity = Diversity::Off;  // _diversity as the bank in hand took it (take_diversity)
+  bool both_paths() const { return _bank_diversity != Diversity::Off; }  // path B is in use
   Combiner _combiner;
   int64_t _comb_t0_ms = 0;
   ComboStatus _comb_status;  // under _m

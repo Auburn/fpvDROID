@@ -146,7 +146,7 @@ static void a_watch_not_yet_begun() {
   const std::string json = o.str();
   CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
   CHECK(json.find("\"snr_db\"") == std::string::npos);  // none until it locks
-  CHECK(json.find("\"antennas\":{\"combine\":false,\"diversity\":\"off\",\"active\":0") != std::string::npos);
+  CHECK(json.find("\"antennas\":{\"diversity\":\"off\",\"active\":0") != std::string::npos);
   CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
 }
 

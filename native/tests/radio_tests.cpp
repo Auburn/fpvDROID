@@ -1012,16 +1012,20 @@ static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed, const
   return t;
 }
 
-// The banks of t through the combiner, as the radio hands them over (8192 samples, ~205 us at 40 MS/s). Each
-// process() gives the measurement one slice, and 64 slices make a verdict: 64 banks are one measurement.
+// The banks of t through the combiner, as the radio hands them over (8192 samples, ~205 us at 40 MS/s), and what
+// came out. Each process() gives the measurement one slice, and 64 slices make a verdict: 64 banks are one
+// measurement.
 static constexpr size_t kBank = 8192, kVerdict = 64 * kBank;
 
-static void feed(Combiner &c, const TwoPaths &t, size_t from = 0, size_t to = SIZE_MAX) {
+static std::vector<cf> feed(Combiner &c, const TwoPaths &t, size_t from = 0, size_t to = SIZE_MAX) {
+  std::vector<cf> out;
   std::vector<cf> a(kBank);
   for (size_t at = from; at + kBank <= std::min(to, t.a.size()); at += kBank) {
     std::copy(t.a.begin() + at, t.a.begin() + at + kBank, a.begin());
     c.process(a.data(), t.b.data() + at, kBank);
+    out.insert(out.end(), a.begin(), a.end());
   }
+  return out;
 }
 
 static void combiner_starts_with_no_offset() {
@@ -1094,18 +1098,7 @@ static void combiner_first_verdict_is_not_held_to_the_start() {
   CHECK(c.take_stats().lag == -1);
 }
 
-// Best (select): the cleaner path alone. Its output, bank by bank, as the radio would hand it on.
-static std::vector<cf> feed_out(Combiner &c, const TwoPaths &t, size_t from, size_t to) {
-  std::vector<cf> out;
-  std::vector<cf> a(kBank);
-  for (size_t at = from; at + kBank <= std::min(to, t.a.size()); at += kBank) {
-    std::copy(t.a.begin() + at, t.a.begin() + at + kBank, a.begin());
-    c.process(a.data(), t.b.data() + at, kBank);
-    out.insert(out.end(), a.begin(), a.end());
-  }
-  return out;
-}
-
+// Best (select): the cleaner path alone.
 // How far each phase step of the output (the discriminator's reading) is from the transmitter's own: e[i] for the
 // step into sample i, wrapped to +-pi (e[0] = 0).
 static std::vector<double> phase_errors(const std::vector<cf> &out, const std::vector<double> &ph, size_t from) {
@@ -1134,29 +1127,26 @@ static void combiner_select_takes_the_cleaner_path() {
   std::vector<double> ph;
   const TwoPaths t = two_paths(kBanks * kBank, 0, false, 21, a, b, &ph);
   Combiner c(40e6);
-  c.set_select(true);
+  c.reset(40e6, true);
   CHECK(c.select());
-  std::vector<cf> out = feed_out(c, t, 0, 24 * kBank);  // both clean: A, as it starts
-  Combiner::Stats s = c.take_stats();
-  CHECK(s.select && s.active == 0 && s.switches == 0 && s.b_share == 0);
+  std::vector<cf> out;
+  const auto banks = [&](size_t b0, size_t b1) {  // banks [b0, b1) through, their output kept; the numbers
+    const std::vector<cf> o = feed(c, t, b0 * kBank, b1 * kBank);
+    out.insert(out.end(), o.begin(), o.end());
+    return c.take_stats();
+  };
+  Combiner::Stats s = banks(0, 24);  // both clean: A, as it starts
+  CHECK(s.active == 0 && s.switches == 0 && s.b_share == 0);
   // (27 and 21 dB as sent; the estimate reads low, as when combining: 24 and 20 there)
   CHECK(s.snr_a_db > 20 && s.snr_a_db < 30 && s.snr_b_db > 17 && s.snr_b_db < 24 && s.snr_c_db == s.snr_a_db);
-  std::vector<cf> more = feed_out(c, t, 24 * kBank, 34 * kBank);  // A fades: over to B
-  out.insert(out.end(), more.begin(), more.end());
-  s = c.take_stats();
+  s = banks(24, 34);  // A fades: over to B
   CHECK(s.active == 1 && s.switches == 1);
-  more = feed_out(c, t, 34 * kBank, 54 * kBank);  // on B alone, A gone
-  out.insert(out.end(), more.begin(), more.end());
-  s = c.take_stats();
+  s = banks(34, 54);  // on B alone, A gone
   CHECK(s.active == 1 && s.switches == 0 && s.b_share == 1 && s.snr_c_db == s.snr_b_db && s.a_fade == 1 &&
         s.rescued == 1);
-  more = feed_out(c, t, 54 * kBank, 70 * kBank);  // A back, both clean: stays on B
-  out.insert(out.end(), more.begin(), more.end());
-  s = c.take_stats();
+  s = banks(54, 70);  // A back, both clean: stays on B
   CHECK(s.active == 1 && s.switches == 0);
-  more = feed_out(c, t, 70 * kBank, kBanks * kBank);  // B fades: back to A
-  out.insert(out.end(), more.begin(), more.end());
-  s = c.take_stats();
+  s = banks(70, kBanks);  // B fades: back to A
   CHECK(s.active == 0 && s.switches == 1);
   // The phase through every change of path (they fall on the start of a block): no step there. And on B alone, the
   // picture is the transmitter's, B's noise and all.
@@ -1175,11 +1165,11 @@ static void combiner_select_lines_the_paths_up() {
   std::vector<double> ph;
   const TwoPaths t = two_paths(kVerdict + 24 * kBank, 6, false, 22, ramp(1000, 3, 64, 72), nullptr, &ph);
   Combiner c(40e6);
-  c.set_select(true);
+  c.reset(40e6, true);
   feed(c, t, 0, kVerdict);
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured && s.active == 0);
-  const std::vector<cf> out = feed_out(c, t, kVerdict, kVerdict + 24 * kBank);
+  const std::vector<cf> out = feed(c, t, kVerdict, kVerdict + 24 * kBank);
   s = c.take_stats();
   CHECK(s.active == 1 && s.switches == 1);
   const std::vector<double> e = phase_errors(out, ph, kVerdict);
@@ -1188,21 +1178,22 @@ static void combiner_select_lines_the_paths_up() {
   CHECK(std::sqrt(sq / (out.size() - 12 * kBank)) < 0.15);
 }
 
-// Select is the combiner's own setting: reset() keeps it, and a change starts afresh but keeps the offset measured.
+// Select is the combiner's own setting: a reset() that does not say keeps it, and one that does keeps the offsets
+// measured as any reset() does.
 static void combiner_select_is_kept_over_a_reset() {
   Combiner c(40e6);
+  CHECK(!c.select());
   feed(c, two_paths(kVerdict, 6, false, 6));
   CHECK(c.take_stats().lag == 6);
-  c.set_select(true);
+  c.reset(40e6, true);
   Combiner::Stats s = c.take_stats();
-  CHECK(s.select && s.lag == 6 && s.lag_measured && s.active == 0);
+  CHECK(c.select() && s.lag == 6 && s.lag_measured && s.active == 0);
   c.reset(20e6);
-  CHECK(c.select() && c.take_stats().select);
+  CHECK(c.select() && c.take_stats().lag == 0);
   c.reset(40e6);
-  CHECK(c.take_stats().lag == 6);
-  c.set_select(false);
-  s = c.take_stats();
-  CHECK(!c.select() && !s.select && s.lag == 6);
+  CHECK(c.select() && c.take_stats().lag == 6);
+  c.reset(40e6, false);
+  CHECK(!c.select() && c.take_stats().lag == 6);
 }
 
 // kp_radio_tests --time: what the combiner costs a sample, combining and in select mode.
@@ -1210,7 +1201,7 @@ static void time_combiner() {
   const TwoPaths t = two_paths(128 * kBank, 0, false, 23);
   for (const bool select : {false, true}) {
     Combiner c(40e6);
-    c.set_select(select);
+    c.reset(40e6, select);
     std::vector<cf> a(kBank);
     double best = 1e9;
     for (int round = 0; round < 5; round++) {

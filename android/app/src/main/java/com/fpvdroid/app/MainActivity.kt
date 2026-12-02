@@ -607,10 +607,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             append(" · $dropped dropped · ${st.restarts} restarts")
             if (mode == Mode.WATCH && locked) pictureDelay()?.let { append("\n").append(it) }
             st.antennas?.let { a ->
-                // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
-                if (a.combine && st.hdzero) append("\nAntenna A %.0f dB · B %.0f dB · combined".format(a.snrA, a.snrB))
-                else if (a.combine) append("\nAntenna A %.0f dB · B %.0f dB · together %.0f dB".format(a.snrA, a.snrB, a.snrC))
-                if (a.best) append("\nAntenna A %.0f dB · B %.0f dB · using %s".format(a.snrA, a.snrB, if (a.active == 1) "B" else "A"))
+                val each = "\nAntenna A %.0f dB · B %.0f dB".format(a.snrA, a.snrB)
+                when (a.diversity) {
+                    // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
+                    Diversity.COMBINE -> append(each).append(if (st.hdzero) " · combined" else " · together %.0f dB".format(a.snrC))
+                    Diversity.BEST -> append(each).append(" · using ").append(if (a.active == 1) "B" else "A")
+                    Diversity.OFF -> {}
+                }
             }
         }
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,

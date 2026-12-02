@@ -64,11 +64,11 @@ public:
   // offset does not change with the carrier, and a picture with little in it may not let it be measured again.
   // The Radio keeps one Combiner for the process, so this lasts through a reopen of the adapter; another adapter
   // with another offset has it replaced at its first clear measurement.
-  void reset(double fs);
-  // Select (true: the cleaner path alone, as above) or combine (false, the default). A change starts afresh, as
-  // reset() does at the rate in use; reset() keeps it.
-  void set_select(bool on);
-  bool select() const { return _select; }
+  // select: the cleaner path alone (as above) from here on, or combining (false, as a Combiner starts); without
+  // it, the one in use.
+  void reset(double fs, bool select);
+  void reset(double fs) { reset(fs, _kept.select); }
+  bool select() const { return _kept.select; }
   // The samples of the next process() do not follow on from the last one's (banks lost in between, or the stream
   // restarted): what was kept of the last ones for the delay is dropped. Everything else stays.
   void cut();
@@ -88,7 +88,6 @@ public:
     // this rate yet (lag is 0)
     bool lag_measured = false;
     // select: snr_c_db is the path in use's, b_share the time on B; and
-    bool select = false;
     int active = 0;          // the path in use now (0 = A, 1 = B)
     unsigned switches = 0;   // changes of path
   };
@@ -98,13 +97,28 @@ public:
 
 private:
   static constexpr int kLags = 2 * kMaxLag + 1;
-  void block(cf *a, const cf *b, size_t n);
-  void select_block(cf *a, const cf *b, size_t n);  // block() in select mode
+  // A block's moments over the samples its statistics are taken on, each path without its DC: the 2nd and 4th of
+  // A's and of B's, and the cross-correlation a * conj(b), as means.
+  struct Moments {
+    double m2a, m4a, m2b, m4b, cr, ci;
+  };
+  struct Power {
+    double sa, na, sb, nb;  // each path's signal and noise
+  };
+  void block(cf *a, const cf *b, size_t n);  // one block, in the mode in use:
+  void combine_block(cf *a, const cf *b, size_t n);
+  void select_block(cf *a, const cf *b, size_t n);
+  // what the two have in common
+  template <class Keep>
+  static Moments moments(const float *x, const float *y, size_t n, const float *dc, Keep keep);
+  Power estimate(const Moments &m, double kn);
+  std::complex<double> phase() const;
+  void tally(double snra, double snrb, double snrc, double share);
   void measure_lag(const cf *a, const cf *b, size_t n);
   void pick_lag();
   void remember_lag();
   bool _init = false;
-  float _dcar = 0, _dcai = 0, _dcbr = 0, _dcbi = 0;  // each path's DC
+  float _dc[4] = {};  // each path's DC: A's real and imaginary parts, then B's
   double _m2a = 0, _m4a = 0, _m2b = 0, _m4b = 0;
   std::complex<double> _c{};
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
@@ -120,18 +134,20 @@ private:
   double _qp = 0;              // and (power of A) * (power of B) likewise: the two paths' coherence is _q / _qp
   int _slices = 0;
   int64_t _lag_wait = 0;       // samples until the next measurement starts
-  // the offset last measured at each sample rate, kept across reset() (fs 0: an unused entry)
+  // What reset() keeps: the mode, and the offset last measured at each sample rate (fs 0: an unused entry).
   struct KnownLag {
     double fs = 0;
     int lag = 0;
   };
   static constexpr int kKnownRates = 4;
-  KnownLag _known[kKnownRates] = {};
+  struct Kept {
+    bool select = false;
+    KnownLag lags[kKnownRates] = {};
+  } _kept;
   // select
-  bool _select = false;
   int _sel = 0;          // the path in use (0 = A, 1 = B)
   cf _turn{1, 0};        // the angle it is turned by (unit size)
-  double _ds[4] = {};    // DC: the sums of A's and B's samples (real, imaginary) since the last kDcSamples ...
+  double _ds[4] = {};    // DC: the sums of A's and B's samples (as _dc) since the last kDcSamples ...
   size_t _dn = 0;        // ... over this many
   bool _dc_settled = false;  // one whole kDcSamples has gone into the DC (before: the mean of all so far)
   size_t _stat_blocks = 0;   // blocks since the start (the noise's average)
