@@ -71,6 +71,8 @@ class FakeEngine : Engine {
     var locked = false
     var videoStd = "NTSC"
     var dropped = 0L
+    /** Lost in the queues after the DSP thread ("decode_dropped"), either system's. */
+    var decodeDropped = 0L
     /** Blocks lost on the USB link itself ("stream_dropped" in the status). */
     var streamDropped = 0L
     /** How many of those the radio holds against the watch now running ("late_busy": its last 5 s, lost while busy). */
@@ -338,7 +340,7 @@ class FakeEngine : Engine {
         o.put("dropped", dropped)
         o.put("stream_dropped", streamDropped)
         o.put("late_busy", if (mode == "watch") lateBusy else 0)
-        o.put("decode_dropped", 0)
+        o.put("decode_dropped", decodeDropped)
         o.put("restarts", 0)
         o.put("dsp_load", dspLoad)
         o.put("decode_load", dspLoad)

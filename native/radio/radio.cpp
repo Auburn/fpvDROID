@@ -96,6 +96,7 @@ void Radio::open(int fd) {
     _open = true;
     _mode = Mode::Idle;
     _mode_epoch++;
+    _hdz_lost = 0;
     _req_hz = s.freq;
     _req_rate = s.rate_sel;
     _fb.adapter_opened();
@@ -708,10 +709,11 @@ void Radio::hdz_gain(double level) {
 }
 
 // The HDZero watch that was on, if one was, is over: its decoder goes, and its threads with it. Out of the status's
-// sight first: the threads take a moment to end.
+// sight first (the threads take a moment to end), with what it lost kept for the status's count.
 void Radio::end_hdz() {
   std::unique_ptr<HdzWatch> over;
   std::lock_guard<std::mutex> l(_m);
+  if (_hdz) _hdz_lost += _hdz->lost();
   over = std::move(_hdz);
 }
 

@@ -36,12 +36,15 @@ std::string Radio::status_json() {
   // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
   // host is not keeping up when they add up
   const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
+  // decode_dropped: lost since open() in the queues after the DSP thread, as the processing falls behind: blocks of
+  // demodulated video before the analog decoder, and an HDZero watch's blocks, symbol batches and frames
+  const uint64_t decode_dropped = _decq.dropped() + _hdz_lost + (_hdz ? _hdz->lost() : 0);
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
-    << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << _decq.dropped()
+    << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
     << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged << ",\"dsp_load\":" << num(_load)
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""

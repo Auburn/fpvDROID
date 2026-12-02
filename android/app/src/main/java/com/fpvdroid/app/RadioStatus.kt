@@ -79,7 +79,7 @@ class RadioStatus private constructor(s: JSONObject) {
     val restarts = s.optLong("restarts")
 
     // blocks lost on the way: ones the adapter's stream gave up on (collected too late), ones dropped in the
-    // queue behind the USB link, and ones dropped before the decoder
+    // queue behind the USB link, and ones dropped before the decoder (HDZero: in its queues after the DSP thread)
     val streamDropped = s.optLong("stream_dropped")
     val queueDropped = s.optLong("dropped")
     val decodeDropped = s.optLong("decode_dropped")

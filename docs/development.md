@@ -199,7 +199,9 @@ radio (`HdzWatch`: one watch's decoder, made with the watch's first block of sam
   three, the one in use, each one's signal over noise; in Best the idle antenna's is an estimate from the two
   levels). Then the detail under `"hdz"` (lock, carrier, clock, EVM, frames, each antenna's signal over noise,
   level, each thread's load and its queue's drops since the decoder was made) and `"link"` (packets, the flight
-  controller's name, the OSD's size). Pilots have their `"kind"` too.
+  controller's name, the OSD's size). What its queues lose is in the top-level `"decode_dropped"` too, which counts
+  both systems' losses after the DSP thread since the adapter was opened: the Signal tab's "dropped" and the "can't
+  keep up" advice go by it. Pilots have their `"kind"` too.
 
 How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,

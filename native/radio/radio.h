@@ -144,7 +144,8 @@ public:
   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",
   // "hdzero"). A watch has its "kind" too, and says of itself in the same keys whichever it is: "decode_load",
   // "snr_db", "video", "antennas". An HDZero watch fills those its own way and adds its detail under "hdz" and
-  // "link" (HdzWatch::Status::json).
+  // "link" (HdzWatch::Status::json). "decode_dropped" counts what both systems' queues after the DSP thread lost
+  // since open().
   std::string status_json();
   // The band picture over lo..hi, for the spectrum page (polled while it is shown):
   //   {"first_mhz", "bin_mhz", "db": [dB over the noise floor, null where nothing has been seen],
@@ -328,6 +329,7 @@ private:
   // the DSP thread with the watch's first bank, replaced under _m (the status reads it there).
   HdzWatch::Settings _hdz_settings;
   std::unique_ptr<HdzWatch> _hdz;
+  uint64_t _hdz_lost = 0;  // under _m: what the HDZero watches since open() lost in their queues, but the one on
   uint32_t _hdz_gen = ~0u;  // the stream its last bank was of
 };
 

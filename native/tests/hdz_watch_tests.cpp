@@ -92,6 +92,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
       }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
     st = watch.status();
+    CHECK(watch.lost() == st.dropped_fe + st.dropped_eq + st.dropped_decode);
   }  // the watch ends here, and its threads with it
   const int ended_with = frames;
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -128,6 +129,34 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
   CHECK(!st.log().empty());
 }
 
+// A watch whose pictures go somewhere slow (a screen that takes 50 ms a frame, for 60 a second): its decode queue
+// loses frames, and lost() counts them with the status's own count.
+static void a_watch_that_falls_behind(const Banks &banks) {
+  using Clock = std::chrono::steady_clock;
+  HdzWatch::Settings settings;
+  std::atomic<int> frames{0};
+  HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &) {
+    frames++;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  });
+  const auto t0 = Clock::now();
+  size_t n = 0;
+  for (int r = 0; r < 3; r++)
+    for (const auto &bank : banks) {
+      std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
+      watch.bank(bank, 0);
+    }
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  const HdzWatch::Status st = watch.status();
+  if (g_verbose)
+    std::printf("behind: %d frames shown, lost %llu (front end %llu, equalizer %llu, decode %llu)\n", frames.load(),
+                (unsigned long long)watch.lost(), (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
+                (unsigned long long)st.dropped_decode);
+  CHECK(st.dropped_decode > 0);
+  CHECK(watch.lost() == st.dropped_fe + st.dropped_eq + st.dropped_decode);
+  CHECK(frames < static_cast<int>(3 * kSeconds * 60));  // (fewer shown than sent)
+}
+
 // A watch that ends with its queues full and its threads at work ends all the same.
 static void a_watch_cut_short(const Banks &banks) {
   HdzWatch::Settings settings;
@@ -157,6 +186,7 @@ int main(int argc, char **argv) {
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);
   a_watch(banks, Diversity::Best, 4);
+  a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
   std::printf("kp_hdz_watch_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

@@ -88,6 +88,9 @@ public:
   // HdzGain::kStretchS of them is in: what the gain follows (hdz_gain.h).
   std::optional<double> bank(const std::vector<uint8_t> &words, double t_sampled);
   Status status() const;  // any thread
+  // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
+  // dropped_fe + dropped_eq + dropped_decode). Any thread.
+  uint64_t lost() const { return _fq.dropped() + _eq.dropped() + _dq.dropped(); }
 
 private:
   // 27 MS/s samples on their way to the front end, one block per bank
