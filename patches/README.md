@@ -7,10 +7,25 @@ additions of fpvDROID's own (below), on top of Play RX's content, which is other
 
 | Patch | Applies in | What it carries |
 |---|---|---|
-| `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (a burst still ends the run); `request_usb3(..., force)`; `WSDR_URB_DEPTH` and `WSDR_FW_TABLE_OFLD` overrides, the firmware table offload on by default only on Windows. **fpvDROID's additions** are listed below |
+| `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (a burst still ends the run); `request_usb3(..., force)`; `WSDR_URB_DEPTH` (at most 1024, as wifi-sdr's own `RxSettings::depth`) and `WSDR_FW_TABLE_OFLD` overrides, the firmware table offload on by default only on Windows. **fpvDROID's additions** are listed below |
 | `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
+
+The submodule follows wifi-sdr's `kepyur-base` branch (kepyur's own pin: wifi-sdr's main of 2026-12-01 and the
+web bulk-IN reader). Since the move from `kepyur-android` these come from wifi-sdr itself, no longer from the patch:
+
+- **The gain changes while the stream runs** (`StreamCfg::live_igi`), for which fpvDROID's patch had its own
+  version. wifi-sdr's reads the wanted byte from a table first, so that the write lands with it, reads it back, and
+  does one transfer per bank; a transfer the chip refuses is sent again (`RxStatus::gain_retries`, in the status
+  and the log). Each bank says the gain it was taken at (`BankMeta::gain_db`, -1 while a change may be part-way
+  through it).
+- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`), and a run that posts what the kernel's usbfs
+  memory allows (64 at least) instead of failing when it runs short.
+- **A start retry cycles RXDMA_EN**, which brings back an RX DMA that stalled mid-stream (wifi-sdr's FINDINGS,
+  "RX-DMA stall"). It sits beside fpvDROID's own recovery below, which frees the C2H wedge inside the bank.
+- **The adapter re-opened in place** after the 2nd and 4th stream fault in a row. Not on Android: an adapter opened
+  from a granted fd cannot be re-opened by the receiver, and the app does that itself (FallbackPolicy).
 
 ## fpvDROID's additions to the wifi-sdr patch
 
@@ -42,14 +57,6 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
-- **The gain changes while the stream runs.** `Receiver::set()` with nothing new but `RxSettings::gain_db` (fixed
-  gain before and after, 8812BU) no longer starts the stream again, which cost 150 ms of samples: the stream
-  writes the new IGI to both paths' registers between two banks (`StreamCfg::live_igi`), as the chip's own
-  driver moves it. The chip does not always take a register write while its program runs: on a Pixel 8 Pro at
-  20 MS/s about one write in three was not in the register when read back, with no error, and the stream's size
-  agreed with the read-back every time. So each register is read back and written again eight banks later until
-  it has the value (25 tries at most): one to three tries in every change measured, about 1 ms each, the stream
-  never faltering. fpvDROID's gain control (`native/radio/gain_control.h`) depends on it. Not run at 40 MS/s.
 
 ## Applying
 
