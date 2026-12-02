@@ -16,6 +16,7 @@
 // watch outlives it: the radio makes one with the watch's first bank, another when Diversity changes (the new
 // decoder locks within a frame or two), and lets it go with the watch.
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <complex>
 #include <cstddef>
@@ -91,6 +92,8 @@ public:
   // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
   // dropped_fe + dropped_eq + dropped_decode). Any thread.
   uint64_t lost() const { return _fq.dropped() + _eq.dropped() + _dq.dropped(); }
+  // Its busiest thread's share of its time, as last measured (Status's loads). Any thread.
+  double load() const { return std::max({_load_b.load(), _load_fe.load(), _load_eq.load(), _load_decode.load()}); }
 
 private:
   // 27 MS/s samples on their way to the front end, one block per bank

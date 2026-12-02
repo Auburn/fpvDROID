@@ -187,7 +187,8 @@ radio (`HdzWatch`: one watch's decoder, made with the watch's first block of sam
   reads under 20 dB (`native/dsp/hdz/select.h`). A change makes a new decoder (it locks in a frame or two); the
   gain stays where it was.
 - **Tuning**: always 40 MS/s, the hardware centre on the 5 MHz grid point nearest the channel (tuning beside the
-  channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback.
+  channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback. The blocks its stream loses
+  while the phone is busy are counted as an analog watch's are (`"late_busy"`), for the "can't keep up" advice.
 - **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
   (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen into each frame with the goggles' font, which
   the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)). Drawn

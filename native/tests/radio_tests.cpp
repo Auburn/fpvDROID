@@ -226,6 +226,32 @@ static void fallback_not_held_after_giving_up() {
   CHECK(!q.active());
 }
 
+// A watch that may not fall back (HDZero's): restarts, lost blocks and a receiver that gives up, past the grace, take
+// it to 20 MS/s no more than they do a later watch; its lost blocks while busy count for late_busy as any watch's.
+static void no_fallback_for_a_watch_that_may_not() {
+  FP p;
+  p.watch_started(0, /*may_fall_back=*/false);
+  const int64_t g = FP::kGraceMs;
+  for (int64_t t = g; t < g + 2000; t += 100) CHECK(!p.stream_restarted(t, k40));
+  CHECK(!poll(p, 0, g + 2000, k40, 0));
+  CHECK(!poll(p, g + 2050, g + 4000, k40, 500));
+  p.receiver_stopped(kFailing, true, k40);
+  p.receiver_stopped(kWedged, true, k40);
+  CHECK(!p.active() && !p.disabled() && p.rate_for(1) == 1);
+  CHECK(p.late_busy(g + 4000) == 500);
+  p.adapter_opened();
+  CHECK(!p.active() && p.rate_for(1) == 1);
+  // the next watch, one that may, falls back as ever: on the receiver giving up, and on evidence after its grace
+  p.watch_started(100000);
+  p.receiver_stopped(kFailing, true, k40);
+  CHECK(p.active());
+  p.watch_rate_set();
+  p.watch_started(200000);
+  CHECK(!poll(p, 200000, 200000 + g + 500, k40, 500));
+  CHECK(poll(p, 200000 + g + 550, 200000 + g + 1500, k40, 500 + FP::kDrops));
+  CHECK(p.active());
+}
+
 static void late_busy_counts_the_current_watch() {
   FP p;
   CHECK(p.late_busy(0) == 0);  // no watch
@@ -1296,6 +1322,7 @@ int main(int argc, char **argv) {
   fallback_disabled_by_a_wedge_at_20();
   fallback_when_40_never_streams();
   fallback_not_held_after_giving_up();
+  no_fallback_for_a_watch_that_may_not();
   late_busy_counts_the_current_watch();
   late_busy_leaves_out_a_streams_first_moments();
   late_busy_goes_when_the_stream_stops();

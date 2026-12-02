@@ -352,8 +352,7 @@ void Radio::dsp_loop() {
           std::lock_guard<std::mutex> m(_m);
           _dead = true;
           _wedged = wedged;
-          _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch && _watch_kind == Kind::Analog,
-                               wsdr::Receiver::rate_of(_req_rate));
+          _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch, wsdr::Receiver::rate_of(_req_rate));
           break;
         }
       }
@@ -427,7 +426,7 @@ void Radio::begin_watch() {
   }
   if (kind == Kind::Hdz) {  // always 40 MS/s, nothing of analog's fallback; its decoder comes with its first bank
     KP_LOGI("radio: watch %.3f MHz, HDZero", hz / 1e6);
-    _fb.watch_ended();
+    _fb.watch_started(now_ms(), /*may_fall_back=*/false);  // its lost blocks measured for late_busy alone
     _gain.hdz_watch_started(_gain_max);
     tune(hz, 1, true, Kind::Hdz);
     return;
@@ -513,13 +512,14 @@ bool Radio::stream_restarted(const Bank &b, int64_t t_ms) {
 }
 
 // The receiver's count of the blocks its stream gave up on, read every FallbackPolicy::kPollMs with the busier
-// processing thread's load. True: too many lately for 40 MS/s.
+// processing thread's load. True: too many lately for 40 MS/s (never in an HDZero watch: it does not fall back).
 bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
   if (!_rx || !_fb.poll_due(t_ms)) return false;
   double load;
   {
     std::lock_guard<std::mutex> l(_m);
-    load = std::max(_load, _dload);
+    // the DSP thread, or the decoding after it: the analog decode thread, or an HDZero watch's busiest thread
+    load = std::max(_load, _hdz ? _hdz->load() : _dload);
   }
   return _fb.blocks_lost(t_ms, b.fs, _rx->status().mid_drops, load);
 }
@@ -694,6 +694,7 @@ void Radio::handle_watch_hdz(Bank &b) {
               [&]() -> const std::vector<cf> & { return path_b(b); });
   }
   if (const std::optional<double> level = _hdz->bank(b.data, b.t_sampled)) hdz_gain(*level);
+  blocks_lost(b, now_ms());  // what the stream lost while the phone was busy, for late_busy
 }
 
 // The HDZero watch's level, another stretch on: the gain follows it while it is left to the app (GainControl,

@@ -432,7 +432,7 @@ HdzWatch::Status HdzWatch::status() const {
 void HdzWatch::Status::json(std::ostream &o) const {
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   const auto yes = [](bool b) { return b ? "true" : "false"; };
-  o << ",\"decode_load\":" << num(std::max({load_b, load_fe, load_eq, load_decode}));
+  o << ",\"decode_load\":" << num(std::max({load_b, load_fe, load_eq, load_decode}));  // (HdzWatch::load)
   // the decoder's reading of the antenna in use, or of the better of two combined
   if (fe.locked) o << ",\"snr_db\":" << num(std::max(fe.ant_snr_db[0], fe.ant_snr_db[1]));
   // the keys an analog watch's "video" has; locked: a picture is coming (the front end's lock is its timing alone,
