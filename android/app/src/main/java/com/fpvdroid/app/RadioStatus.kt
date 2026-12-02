@@ -21,9 +21,11 @@ class RadioStatus private constructor(s: JSONObject) {
         val fps = o.num("fps")
     }
 
-    /** The two antennas, each alone and combined (dB). */
+    /** The two antennas, each alone and combined (dB); with Diversity on Best, the one in use ([active]: 0 A, 1 B). */
     class Antennas(o: JSONObject) {
         val combine = o.optBoolean("combine")
+        val best = o.optString("diversity") == "best"
+        val active = o.optInt("active")
         val snrA = o.num("snr_a")
         val snrB = o.num("snr_b")
         val snrC = o.num("snr_c")

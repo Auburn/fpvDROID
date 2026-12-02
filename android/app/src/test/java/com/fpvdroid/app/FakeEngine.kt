@@ -267,7 +267,7 @@ class FakeEngine : Engine {
         return (gain != db).also { gain = db }
     }
 
-    @Synchronized override fun setDiversity(on: Boolean) = rec("setDiversity", on)
+    @Synchronized override fun setDiversity(mode: Int) = rec("setDiversity", mode)
 
     @Synchronized override fun setBlindSpotRepair(on: Boolean) = rec("setBlindSpotRepair", on)
 
@@ -334,7 +334,8 @@ class FakeEngine : Engine {
             put("colour", locked)
         })
         o.put("antennas", JSONObject().apply {
-            put("combine", false); put("snr_a", 0); put("snr_b", 0); put("snr_c", 0); put("b_share", 0)
+            put("combine", false); put("diversity", "off"); put("active", 0); put("switches", 0)
+            put("snr_a", 0); put("snr_b", 0); put("snr_c", 0); put("b_share", 0)
             put("a_fade", 0); put("rescued", 0); put("coherence", 0)
         })
         o.put("test", testResult ?: JSONObject.NULL)
