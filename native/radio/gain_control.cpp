@@ -5,6 +5,7 @@
 namespace kp {
 
 void GainControl::watch_started(double hz) {
+  _hdz.reset();
   if (std::fabs(hz - _hz) <= kSameCarrierHz) return;
   _c = Carrier();
   _hz = hz;
