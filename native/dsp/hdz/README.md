@@ -1,5 +1,5 @@
 > fpvDROID: this directory is kepyur's `native/dsp/hdz/` (github.com/gilankpam/kepyur, GPL-2.0, at commit 8eeb161),
-> unchanged. Its notes below are kepyur's; in fpvDROID the radio around the decoder is `native/radio/watch_hdz.cpp`,
+> unchanged. Its notes below are kepyur's; in fpvDROID the radio around the decoder is `native/radio/hdz_watch.cpp`,
 > the synthetic transmitter that the tests and `kp_gen --hdz` use is `native/tools/hdz_tx.h`, and the checks on
 > kepyur-hd's recordings (`tests/check_*.py`) are not here: those recordings are not public.
 

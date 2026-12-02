@@ -1,17 +1,21 @@
 // fpvDROID radio: the scan's plan, and the extra steps it takes for a signal that no step of the plan sees whole.
 #pragma once
 #include <array>
+#include <complex>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "pilots.h"
 #include "spectrum.h"
 
 namespace kp {
 
 // HDZero's channels, which a scan tries for HDZero once the analog plan is done: Raceband and the four more its VTX
-// offers (E1, F1, F2, F4; its unlockable L1-L8 are left out). A try is a retune to the channel and 30 ms of samples
-// through the decoder's front end (Radio::scan_hdz_step): listed if it locks, as kepyur's scan does on R1-R8.
+// offers (E1, F1, F2, F4; its unlockable L1-L8 are left out). A try is a retune to the channel and kHdzCapture of
+// samples through the decoder's front end (try_hdz): listed if it locks, as kepyur's scan does on R1-R8.
 struct HdzChannel {
   const char *name;
   double hz;
@@ -27,6 +31,19 @@ inline constexpr std::array<HdzChannel, 12> kHdzChannels{{
 constexpr double kHdzLook = 10e6;
 constexpr float kHdzMinDb = 6, kHdzShare = 0.6f;
 bool hdz_worth_trying(const std::vector<float> &db);
+// A channel to try, and what the scan saw of its middle: the median of that span, dB over the floor (0: nothing seen),
+// which its pilot is listed with.
+struct HdzTry {
+  HdzChannel ch;
+  float level_db;
+};
+// The channels worth trying after a scan whose spectrum is in `band`, in kHdzChannels' order.
+std::vector<HdzTry> hdz_tries(const BandMap &band);
+// The try itself. x: the step's capture at 40 MS/s, kHdzCapture of it, the hardware centre on centre_hz (the decoder's
+// lock-on reads ~10 ms, then tracks). Through a fresh front end: the channel's pilot when that locks, seen at now_ms.
+constexpr double kHdzCapture = 0.03;  // s
+std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<float>> &x, double centre_hz,
+                             int64_t now_ms);
 
 // The scan's retunes, kStep apart: the common analog bands first (A, B, E, F, R: 5645..5945 MHz), then the low band
 // (L: 5362..5621). The chip puts each hardware centre on its kGrid (5652 -> 5650), and a step sees +-kEdge of it.

@@ -18,6 +18,7 @@
 #include "hdz_tx.h"
 #include "osd_draw.h"
 #include "resample.h"
+#include "scan.h"
 #include "select.h"
 #include "tables.h"
 
@@ -260,6 +261,32 @@ static void the_better_antenna() {
   CHECK(keep.worst >= 0.999);
 }
 
+// The scan's try of a channel (scan.h try_hdz), on what a scan's step captures of it (kHdzCapture of 12-bit samples,
+// the hardware centre on the 5 MHz grid): the VTX's channel gives its pilot; its neighbour 6 MHz away (F4 beside R5,
+// the nearest two of HDZero's channels) and noise alone give none.
+static void the_scans_try() {
+  const auto capture = [](double offset_hz, double snr_db) {
+    hdztx::Options o;
+    o.offset_hz = offset_hz;
+    o.snr_db = snr_db;
+    hdztx::Transmitter tx(o);
+    const size_t n = static_cast<size_t>(kHdzCapture * hdztx::kFs);
+    std::vector<int16_t> iq(2 * n);
+    tx.next(iq.data(), nullptr, n);
+    std::vector<std::complex<float>> x(n);
+    for (size_t i = 0; i < n; i++) x[i] = {iq[2 * i] / 16.f, iq[2 * i + 1] / 16.f};
+    return x;
+  };
+  // a VTX on R5 (5806 MHz), in the step tuned for R5 (the grid point 5805 MHz)
+  const std::optional<Pilot> p = try_hdz({{"R5", 5806e6}, 28.f}, capture(1e6, 30), 5805e6, 1234);
+  CHECK(p && p->kind == Kind::Hdz && p->mhz == 5806 && p->name == "R5" && p->std_name == "HDZero");
+  CHECK(p && p->snr_db == 28 && p->evm_db < -20 && p->seen_ms == 1234);
+  if (g_verbose && p) std::printf("scan try: R5 evm %.1f dB\n", p->evm_db);
+  // the same VTX in the step tuned for F4 (5800 MHz): 6 MHz off the channel tried
+  CHECK(!try_hdz({{"F4", 5800e6}, 28.f}, capture(6e6, 30), 5800e6, 1234));
+  CHECK(!try_hdz({{"R5", 5806e6}, 0.f}, capture(1e6, -40), 5805e6, 1234));  // noise
+}
+
 // The OSD drawn into the picture (osd_draw.h): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
 // the picture's width, its own colours, its transparent grey left out; nothing without a font or a screen.
 static void the_osd_in_the_picture() {
@@ -308,6 +335,7 @@ int main(int argc, char **argv) {
   the_carriers();
   the_picture();
   the_osd_in_the_picture();
+  the_scans_try();
   a_clean_signal();
   an_off_clock_and_noise();
   nothing_there();

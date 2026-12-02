@@ -16,14 +16,15 @@ interface Engine {
     fun superspeed(): Boolean
     /**
      * Sweep the bands for video (analog, then HDZero on its channels where something wide is on the air); then watch
-     * [preferHz] as [preferKind] if it was found (0: the channel watched before), else the strongest.
+     * [preferHz] if it was found (0: the channel watched before), as HDZero if [hdzero] says so and it was found as
+     * that; else the strongest.
      */
-    fun scan(preferHz: Double, preferKind: Int = KIND_ANALOG)
+    fun scan(preferHz: Double, hdzero: Boolean)
     /**
-     * [fresh]: another channel (the old picture goes at once), not the same one again after a settings change. [kind]:
-     * what it is decoded as, [KIND_ANALOG] or [KIND_HDZERO].
+     * [fresh]: another channel (the old picture goes at once), not the same one again after a settings change.
+     * [hdzero]: decoded as HDZero, else as analog video.
      */
-    fun watch(hz: Double, fresh: Boolean, kind: Int = KIND_ANALOG)
+    fun watch(hz: Double, fresh: Boolean, hdzero: Boolean)
     /** Stop decoding (the adapter stays open). */
     fun idle()
     /** Sweep [loHz]..[hiHz] over and over for the spectrum page, until the next mode call. No picture meanwhile. */
@@ -44,9 +45,9 @@ interface Engine {
      * the radio draws the flight controller's characters with, into the picture (native/radio/osd_draw.h). False: it
      * did not take it.
      */
-    fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean = false
+    fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
     /** HDZero's OSD drawn into the picture (on by default, once there is a font). At once. */
-    fun setOsd(on: Boolean) {}
+    fun setOsd(on: Boolean)
     /** Hardware centre beside the channel (off the chip's DC point). */
     fun setOffsetTuning(on: Boolean): Boolean
     /**
@@ -106,10 +107,6 @@ interface Engine {
     fun log(msg: String)
 
     companion object {
-        /** What a frequency is watched as ([watch], [scan]). */
-        const val KIND_ANALOG = 0
-        const val KIND_HDZERO = 1
-
         @Volatile var standIn: Engine? = null
         fun get(): Engine = standIn ?: Native
     }
@@ -138,8 +135,8 @@ object Native : Engine {
     external override fun open(fd: Int): String
     external override fun close()
     external override fun superspeed(): Boolean
-    external override fun scan(preferHz: Double, preferKind: Int)
-    external override fun watch(hz: Double, fresh: Boolean, kind: Int)
+    external override fun scan(preferHz: Double, hdzero: Boolean)
+    external override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean)
     external override fun idle()
     external override fun sweep(loHz: Double, hiHz: Double)
     external override fun spectrum(loHz: Double, hiHz: Double): String

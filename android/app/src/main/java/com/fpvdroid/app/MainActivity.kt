@@ -339,7 +339,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (hz <= 0) return
         noVideoFound = false
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
-        engine.watch(hz, fresh, settings.kind)
+        engine.watch(hz, fresh, settings.hdzero)
         mode = Mode.WATCH
     }
 
@@ -407,7 +407,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
         found = emptyList()   // what earlier scans saw is history: this one starts from nothing
-        engine.scan(channelHz(), settings.kind)
+        engine.scan(channelHz(), settings.hdzero)
         mode = Mode.SCAN
         refresh()
     }

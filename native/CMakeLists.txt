@@ -64,9 +64,9 @@ if(FPVDROID_RADIO)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
   # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/blind_spot_repair.cpp radio/combine.cpp radio/decode_queue.cpp
-      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/pilots.cpp radio/recording.cpp
-      radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp radio/watch_hdz.cpp radio/osd_draw.cpp)
+  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_status.cpp radio/blind_spot_repair.cpp radio/combine.cpp
+      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_watch.cpp radio/osd_draw.cpp
+      radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
@@ -106,8 +106,8 @@ if(NOT ANDROID)
   enable_testing()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-                 radio/decode_queue.cpp radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp
-                 radio/recording.cpp radio/steps.cpp)
+                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/recording.cpp
+                 radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
@@ -116,7 +116,7 @@ if(NOT ANDROID)
   # after
   add_executable(kp_scan_tests tests/scan_tests.cpp radio/pilots.cpp radio/scan.cpp radio/steps.cpp)
   target_include_directories(kp_scan_tests PRIVATE radio)
-  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp)
+  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp hdz_dsp)  # hdz_dsp: the scan's try of an HDZero channel
   target_compile_options(kp_scan_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME scan COMMAND kp_scan_tests)
   # the decoder's sync tracking, on a signal the test makes itself
@@ -152,12 +152,23 @@ if(NOT ANDROID)
   target_link_libraries(kp_wifi_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_wifi_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME wifi COMMAND kp_wifi_tests)
-  # HDZero: kepyur's decoder on the synthetic transmitter (tools/hdz_tx.h): its carriers and picture, one antenna, two
-  add_executable(kp_hdz_tests tests/hdz_tests.cpp radio/osd_draw.cpp)
+  # HDZero: kepyur's decoder on the synthetic transmitter (tools/hdz_tx.h): its carriers and picture, one antenna, two;
+  # the scan's try of a channel; the OSD's drawing
+  add_executable(kp_hdz_tests tests/hdz_tests.cpp radio/osd_draw.cpp radio/scan.cpp)
   target_include_directories(kp_hdz_tests PRIVATE tools radio)
-  target_link_libraries(kp_hdz_tests PRIVATE hdz_dsp)
+  target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME hdz COMMAND kp_hdz_tests)
+  if(FPVDROID_RADIO)
+    # ... and one HDZero watch's decoder as the radio runs it (radio/hdz_watch.h): the adapter's banks in, pictures
+    # out of its threads. With the radio: it reads the adapter's words (wifi-sdr)
+    add_executable(kp_hdz_watch_tests tests/hdz_watch_tests.cpp radio/hdz_watch.cpp radio/osd_draw.cpp
+                   radio/thread_placement.cpp)
+    target_include_directories(kp_hdz_watch_tests PRIVATE tools radio)
+    target_link_libraries(kp_hdz_watch_tests PRIVATE fpvdroid_dsp hdz_dsp wsdrcore Threads::Threads)
+    target_compile_options(kp_hdz_watch_tests PRIVATE -O2 -Wall -Wextra)
+    add_test(NAME hdz_watch COMMAND kp_hdz_watch_tests)
+  endif()
   # the screen's picture delay (render/latency.h: no GL in it)
   add_executable(kp_screen_tests tests/screen_tests.cpp render/latency.cpp)
   target_include_directories(kp_screen_tests PRIVATE render)

@@ -92,14 +92,11 @@ class Settings(private val prefs: SharedPreferences) {
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
 
     /** The channel picked is [ch]; on none, the frequency [mhz] itself (a transmitter off every channel); as HDZero or not. */
-    fun choose(ch: Channel?, mhz: Double, hdz: Boolean = false) {
+    fun choose(ch: Channel?, mhz: Double, hdz: Boolean) {
         channelMhz = ch?.mhz ?: mhz.roundToInt()
         if (ch != null) band = ch.band
         hdzero = hdz
     }
-
-    /** What the chosen channel is watched as (Engine.KIND_*). */
-    val kind: Int get() = if (hdzero) Engine.KIND_HDZERO else Engine.KIND_ANALOG
 
     val aspect get() = if (wide) 16f / 9f else 4f / 3f
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */

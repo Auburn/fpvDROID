@@ -313,6 +313,19 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
+    fun theHdzeroOsdSwitchReachesTheEngine() {
+        running()
+        assertEquals("on unless it was set", true, fake.osdShown)
+        showTab("Picture")
+        click(control("HDZero OSD"))
+        assertEquals(false, fake.osdShown)
+        assertFalse(savedSettings().osd)
+        click(control("HDZero OSD"))
+        assertEquals(true, fake.osdShown)
+        assertTrue(savedSettings().osd)
+    }
+
+    @Test
     fun maxScreenHzIsKeptAndSaysTheScreensRate() {
         running()
         showTab("Picture")
@@ -684,16 +697,16 @@ class MainActivityScenariosTest : AppHarness() {
         assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
         assertTrue(savedSettings().hdzero)
         fake.clearCalls()
-        click(tile("R4"))   // a channel tile keeps the system
-        assertChanges(call("setCardLabel", "HDZero R4"), call("watch", 5769e6, true, "hdzero"))
+        click(tile("F4"))   // a channel tile keeps the system
+        assertChanges(call("setCardLabel", "HDZero F4"), call("watch", 5800e6, true, "hdzero"))
         fake.clearCalls()
         click(pill("Scan"))
-        assertChanges(call("scan", 5769e6, "hdzero"))
+        assertChanges(call("scan", 5800e6, "hdzero"))
         fake.finishScan(emptyList())
         advance(300)
         fake.clearCalls()
         pick(systemPicker(), 0, 2)
-        assertChanges(call("setCardLabel", "R4"), call("watch", 5769e6, true))
+        assertChanges(call("setCardLabel", "F4"), call("watch", 5800e6, true))
         assertFalse(savedSettings().hdzero)
     }
 

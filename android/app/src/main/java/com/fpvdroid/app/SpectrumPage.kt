@@ -109,10 +109,14 @@ internal class SpectrumPage(
             render(state)
             return
         }
-        s.choose(spot.channel, spot.mhz)
+        s.choose(spot.channel, spot.mhz, hdz = false)
         syncChannel()
         on.onTune()
     }
+
+    /** HDZero's channel a signal at [mhz] is on (its block's middle as measured: within 6 MHz), or null. */
+    private fun hdzChannel(mhz: Double): Marker? =
+        Plans.hdzero.markers.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < HDZ_SNAP_MHZ }
 
     /**
      * The chips under the graph: what is on the air, left to right as in the graph, each named where it puts it (after
@@ -120,10 +124,6 @@ internal class SpectrumPage(
      * it is in use. A busy network is on the air too, as a carrier the radio tags as the network's: it has no chip of
      * its own beside the network's, which already says that it is in use.
      */
-    /** HDZero's channel a signal at [mhz] is on (its block's middle as measured: within 6 MHz), or null. */
-    private fun hdzChannel(mhz: Double): Marker? =
-        Plans.hdzero.markers.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < HDZ_SNAP_MHZ }
-
     private fun showChips() {
         val chips = graph.onAir.filter { it.carrier.kind != SignalKind.WIFI }
             .map { it.spot.name to barsFor(it.carrier.snrDb).coerceAtLeast(1) }

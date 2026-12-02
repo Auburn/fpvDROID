@@ -325,8 +325,10 @@ private:
   std::mt19937_64 _rng;
   std::vector<float> _h;  // interpolator taps, (kPhases + 1) x kTaps
   double _sigma = 0, _step = 0;
-  std::vector<cf> _in;    // the 27 MS/s stream from sample _in0 on
-  int64_t _in0 = 0;
+  // the 27 MS/s stream from sample _in0 on: silence before its first sample, as far back as the interpolator's taps
+  // reach for the first outputs
+  std::vector<cf> _in = std::vector<cf>(kTaps / 2 - 1);
+  int64_t _in0 = -(kTaps / 2 - 1);
   std::vector<cf> _clean;  // 40 MS/s samples of the signal made ahead (path B's lead)
   uint64_t _k = 0, _k_clean = 0;  // output samples given; clean samples made
   std::complex<double> _osc{1, 0};  // the mixer at sample _k

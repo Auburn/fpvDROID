@@ -54,7 +54,10 @@ class FakeEngine : Engine {
     var isOpen = false
     var mode = "idle"
     var watchHz = 0.0
-    var watchHdz = false   // the watch is HDZero (Engine.KIND_HDZERO)
+    var watchHdz = false   // the watch is HDZero
+    /** HDZero's OSD drawn into the picture, as last set; null: never. */
+    var osdShown: Boolean? = null
+        private set
     var reqHz = 0.0
     var banks = 0L
     /** The bank counter stops (a stream that has silently stalled). */
@@ -178,19 +181,19 @@ class FakeEngine : Engine {
     @Synchronized override fun superspeed(): Boolean { rec("superspeed"); return superspeed }
 
     // (as analog, recorded as before; HDZero with "hdzero" after the rest)
-    @Synchronized override fun scan(preferHz: Double, preferKind: Int) {
-        if (preferKind == Engine.KIND_HDZERO) rec("scan", preferHz, "hdzero") else rec("scan", preferHz)
+    @Synchronized override fun scan(preferHz: Double, hdzero: Boolean) {
+        if (hdzero) rec("scan", preferHz, "hdzero") else rec("scan", preferHz)
         if (!isOpen) return
         resumeHz = if (preferHz > 0) preferHz else if (mode == "watch") watchHz else 0.0
-        resumeHdz = if (preferHz > 0) preferKind == Engine.KIND_HDZERO else watchHdz
+        resumeHdz = if (preferHz > 0) hdzero else watchHdz
         mode = "scan"
     }
 
-    @Synchronized override fun watch(hz: Double, fresh: Boolean, kind: Int) {
-        if (kind == Engine.KIND_HDZERO) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
+    @Synchronized override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean) {
+        if (hdzero) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
         if (!isOpen) return
         watchHz = hz
-        watchHdz = kind == Engine.KIND_HDZERO
+        watchHdz = hdzero
         mode = "watch"
     }
 
@@ -287,6 +290,12 @@ class FakeEngine : Engine {
 
     @Synchronized override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean) =
         rec("setPicture", comb, smoothLines, strips)
+
+    // HDZero's OSD is kept apart from the calls: the switch is sent again with every picture setting, and the font
+    // comes from a thread of its own at launch
+    @Synchronized override fun setOsd(on: Boolean) { osdShown = on }
+
+    override fun setOsdFont(argb: IntArray, w: Int, h: Int) = true
 
     @Synchronized override fun setView(view: ViewOpts) = rec("setView", view)
 

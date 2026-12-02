@@ -502,6 +502,28 @@ static void hdz_gain_follows_the_level() {
 // --------------------------------------------------------------------------------------------- GainControl
 using GC = GainControl;
 
+// An HDZero watch: the app's pick is HdzGain's, which follows the level; by hand the gain holds and the level moves
+// nothing; the next analog watch has its own pick again, with what it knew of its carrier.
+static void gain_of_an_hdzero_watch() {
+  GC g;
+  g.watch_started(5769e6);
+  CHECK(g.for_tune(true).db == GC::kHigh);
+  g.hdz_watch_started(49);
+  CHECK(g.for_tune(true).db == HdzGain::kStart && g.asked_db() == HdzGain::kStart && !g.for_tune(true).chip);
+  CHECK(!g.hdz_level(150));                              // in range: no change
+  CHECK(g.hdz_level(10) && g.for_tune(true).db == 18);   // too weak: up (HdzGain::kUp at most)
+  CHECK(!g.hdz_level(10));                               // the stretch after a change is not read
+  CHECK(g.for_tune(false).db == GC::kHigh);              // a scan step: not the watch's pick
+  g.set_by_hand(30);
+  CHECK(!g.hdz_level(10) && g.for_tune(true).db == 30);  // by hand: held, and the pick stays where it was
+  g.set_by_hand(-1);
+  CHECK(g.for_tune(true).db == 18);
+  g.hdz_watch_started(49);                               // each HDZero watch starts at kStart
+  CHECK(g.for_tune(true).db == HdzGain::kStart);
+  g.watch_started(5769e6);                               // analog again
+  CHECK(g.for_tune(true).db == GC::kHigh && !g.hdz_level(10) && g.picked_db() == GC::kHigh);
+}
+
 // A bank of an FM carrier of one size at any phase, with noise, as the chip gives it: cut off at +-limit on I
 // and on Q (0: not cut).
 static std::vector<cf> carrier(float size, float noise, float limit, unsigned seed, size_t n = 8192) {
@@ -1258,6 +1280,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   hdz_gain_follows_the_level();
+  gain_of_an_hdzero_watch();
   decoder_helps_one_row_each();
   decoder_helps_start_on();
   decoder_helps_by_name();

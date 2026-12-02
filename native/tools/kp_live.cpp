@@ -8,7 +8,7 @@
 //   instead of 40), --comb (comb filter), --smooth (lines)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
-//   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_pin)
+//   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
   for (const DecoderHelp &h : kDecoderHelps)
     if (const char *e = std::getenv(h.name)) radio.set_decoder_help(h.name, *e != '0');
   if (const char *e = std::getenv("KP_DC")) radio.set_blind_spot_repair_debug(*e != '0');
-  if (const char *e = std::getenv("KP_HDZ_PIN")) radio.set_pin(std::atoi(e));
+  if (const char *e = std::getenv("KP_HDZ_PIN")) radio.set_hdz_pin(std::atoi(e));
   try {
     radio.open(-1);
   } catch (const std::exception &e) {
@@ -89,11 +89,8 @@ int main(int argc, char **argv) {
     const std::string st = radio.status_json();
     std::fprintf(stderr, "%s\n", st.c_str());
     if (mode == "sweep") std::fprintf(stderr, "spectrum: %s\n", radio.spectrum_json(lo * 1e6, hi * 1e6).c_str());
-    if (st.find("\"kind\":\"hdzero\"") != std::string::npos && st.find("\"mode\":\"watch\"") != std::string::npos) {
-      hdz::Osd osd;
-      radio.osd(osd);
-      if (osd.cols > 0) std::fprintf(stderr, "osd: %d x %d, %llu packets\n", osd.cols, osd.rows, (unsigned long long)osd.packets);
-    } else if (diversity != Diversity::Off) {
+    // (the analog combiner's numbers: an HDZero watch has its antennas in the status, under "hdz")
+    if (diversity != Diversity::Off && st.find("\"kind\":\"hdzero\"") == std::string::npos) {
       const auto c = radio.combine_status();
       std::fprintf(stderr, "antennas: %s snr A %.1f B %.1f out %.1f dB, B share %.2f, A faded %.3f (rescued %.2f), "
                    "coherence %.2f, B ahead by %d samples (%s)", diversity_name(c.mode), c.s.snr_a_db, c.s.snr_b_db,

@@ -8,7 +8,8 @@
 // stretch of 100 ms outside kLow..kHigh moves it towards kTarget in whole dB, at most kUp up and kDown down, and the
 // stretch after a change is not read (it holds samples of both gains). Every HDZero watch starts at kStart.
 //
-// The DSP thread's alone; plain values in and out, so that it is tested without an adapter.
+// GainControl has it as the app's pick for an HDZero watch (gain_control.h: whose the gain is, is the same for both
+// systems). The DSP thread's alone; plain values in and out, so that it is tested without an adapter.
 #pragma once
 #include <algorithm>
 #include <cmath>

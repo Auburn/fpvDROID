@@ -169,19 +169,23 @@ change can be judged as it is made.
 The decoder is kepyur's (`native/dsp/hdz/`, unchanged; its own notes, with kepyur's measurements on a real VTX, a
 phone and a Quest, are `native/dsp/hdz/README.md`). It turns 40 MS/s of the channel into 960 × 720 frames: a
 resampler to 27 MS/s, OFDM symbol timing and carrier tracking, an equalizer, 16QAM decisions, then a block decoder
-(DCT coefficients to pixels). Around it, `native/radio/watch_hdz.cpp` is kepyur's radio half fitted to this radio:
+(DCT coefficients to pixels). Around it, `native/radio/hdz_watch.cpp` is kepyur's radio half as a part of this
+radio (`HdzWatch`: one watch's decoder, made with the watch's first block of samples and gone with the watch):
 
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
-  queue drops its oldest entry when it is full. The threads start with the radio and wait while nothing is watched
-  as HDZero. The status's `decode_load` is the busiest of them, and the app's "can't keep up" advice follows it.
+  queue drops its oldest entry when it is full. The threads start with an HDZero watch and end with it (an analog
+  watch has none of them). The status's `decode_load` is the busiest of them, and the app's "can't keep up" advice
+  follows it.
 - **Gain** (Auto): HDZero's OFDM must not overload the receiver, nor sit under the ADC's noise, so the gain follows
   the samples' level, 85–260 rms aiming at 150, from 12 dB at the start of each watch (`native/radio/hdz_gain.h`,
-  kepyur's measurements). It is written to the chip while the stream runs, as analog's is. Manual gain holds.
+  kepyur's measurements; `gain_control.h` has it as the app's pick for an HDZero watch). It is written to the chip
+  while the stream runs, as analog's is. Manual gain holds.
 - **Diversity**: Off is antenna A; Combine is the decoder's own, carrier by carrier with each antenna's channel
   and noise; Best is one antenna at a time through the one-antenna decoder, leaving the one in use only while it
-  reads under 20 dB (`native/dsp/hdz/select.h`). A change restarts the decoder (it re-locks in a frame or two).
+  reads under 20 dB (`native/dsp/hdz/select.h`). A change makes a new decoder (it locks in a frame or two); the
+  gain stays where it was.
 - **Tuning**: always 40 MS/s, the hardware centre on the 5 MHz grid point nearest the channel (tuning beside the
   channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback.
 - **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
@@ -190,10 +194,12 @@ resampler to 27 MS/s, OFDM symbol timing and carrier tracking, an equalizer, 16Q
   into the picture, it is wherever the picture is (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
   grid on a 1280 × 720 screen, wider than the 4:3 picture: here it is squeezed to the picture's width, and View's
   16:9 stretches it back.
-- **Status**: `"kind":"hdzero"`, a `"video"` with the analog keys (`"std":"HDZero"`, `"locked"`: a picture is coming),
-  and the detail under `"hdz"` (lock, carrier, clock, EVM, frames, each antenna's signal over noise, level, gain,
-  each thread's load and drops) and `"link"` (packets, the flight controller's name, the OSD's size). Pilots have
-  their `"kind"` too.
+- **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
+  `"video"` with the analog keys (`"std":"HDZero"`, `"locked"`: a picture is coming) and `"antennas"` (which of the
+  three, the one in use, each one's signal over noise; in Best the idle antenna's is an estimate from the two
+  levels). Then the detail under `"hdz"` (lock, carrier, clock, EVM, frames, each antenna's signal over noise,
+  level, each thread's load and its queue's drops since the decoder was made) and `"link"` (packets, the flight
+  controller's name, the OSD's size). Pilots have their `"kind"` too.
 
 How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
@@ -239,8 +245,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
-  has recognised in it (`sweep.cpp`). HDZero's watch and the scan's HDZero step (`watch_hdz.cpp`), its gain
-  (`hdz_gain.h`) and its OSD drawn into the picture (`osd_draw.cpp`).
+  has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`), its gain (`hdz_gain.h`) and its OSD drawn
+  into the picture (`osd_draw.cpp`); the scan's HDZero channels and its try of each are in `scan.cpp`. The queues
+  between the radio's threads are `thread_queue.h`; what the radio says of itself is `radio_status.cpp`.
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
   undone (on a carrier put through a model of the chip), the Spectrum tab's band
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
