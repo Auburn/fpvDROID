@@ -672,6 +672,57 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(0, fake.count("scan"))
     }
 
+    // ------------------------------------------------------------------------------------------ 11b. HDZero
+    private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
+
+    @Test
+    fun theSystemPickerWatchesTheChannelAsHdzeroAndBack() {
+        running()
+        layOut()
+        fake.clearCalls()
+        pick(systemPicker(), 1, 2)
+        assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
+        assertTrue(savedSettings().hdzero)
+        fake.clearCalls()
+        click(tile("R4"))   // a channel tile keeps the system
+        assertChanges(call("setCardLabel", "HDZero R4"), call("watch", 5769e6, true, "hdzero"))
+        fake.clearCalls()
+        click(pill("Scan"))
+        assertChanges(call("scan", 5769e6, "hdzero"))
+        fake.finishScan(emptyList())
+        advance(300)
+        fake.clearCalls()
+        pick(systemPicker(), 0, 2)
+        assertChanges(call("setCardLabel", "R4"), call("watch", 5769e6, true))
+        assertFalse(savedSettings().hdzero)
+    }
+
+    @Test
+    fun aScanThatEndsOnHdzeroAdoptsItAndAnHdzeroChipWatchesIt() {
+        running()
+        layOut()
+        click(pill("Scan"))
+        fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true),
+            FakeEngine.Pilot(5732.0, "R3", 31.0)))
+        advance(300)   // the scan asked for F2, which it did not see: the strongest, R3 (analog)
+        assertFalse(savedSettings().hdzero)
+        assertEquals(5732, savedSettings().channelMhz)
+        fake.clearCalls()
+        val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "HDZ R5" }
+        click(chip)
+        assertChanges(call("setCardLabel", "HDZero R5"), call("watch", 5806e6, true, "hdzero"))
+        assertTrue(savedSettings().hdzero)
+        assertEquals(5806, savedSettings().channelMhz)
+        // a scan from there that sees it again stays on it, as HDZero; the headline says so
+        fake.clearCalls()
+        click(pill("Scan"))
+        assertChanges(call("scan", 5806e6, "hdzero"))
+        fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true)))
+        advance(300)
+        assertTrue(savedSettings().hdzero)
+        assertTrue(headline, headline.contains("HDZero") && headline.contains("R5"))
+    }
+
     // ------------------------------------------------------------------------------------------ 12. lifecycle
     @Test
     fun stopIdlesAndStopsPollingStartWatchesAgainDestroyCloses() {

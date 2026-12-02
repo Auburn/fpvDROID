@@ -66,7 +66,7 @@ if(FPVDROID_RADIO)
   # web/CMakeLists.txt lists the same sources
   set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/blind_spot_repair.cpp radio/combine.cpp radio/decode_queue.cpp
       radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/pilots.cpp radio/recording.cpp
-      radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp radio/watch_hdz.cpp)
+      radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp radio/watch_hdz.cpp radio/osd_draw.cpp)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
@@ -153,8 +153,8 @@ if(NOT ANDROID)
   target_compile_options(kp_wifi_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME wifi COMMAND kp_wifi_tests)
   # HDZero: kepyur's decoder on the synthetic transmitter (tools/hdz_tx.h): its carriers and picture, one antenna, two
-  add_executable(kp_hdz_tests tests/hdz_tests.cpp)
-  target_include_directories(kp_hdz_tests PRIVATE tools)
+  add_executable(kp_hdz_tests tests/hdz_tests.cpp radio/osd_draw.cpp)
+  target_include_directories(kp_hdz_tests PRIVATE tools radio)
   target_link_libraries(kp_hdz_tests PRIVATE hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME hdz COMMAND kp_hdz_tests)

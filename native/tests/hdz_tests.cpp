@@ -16,6 +16,7 @@
 #include "blocks.h"
 #include "hdz.h"
 #include "hdz_tx.h"
+#include "osd_draw.h"
 #include "resample.h"
 #include "select.h"
 #include "tables.h"
@@ -259,10 +260,54 @@ static void the_better_antenna() {
   CHECK(keep.worst >= 0.999);
 }
 
+// The OSD drawn into the picture (osd_draw.h): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
+// the picture's width, its own colours, its transparent grey left out; nothing without a font or a screen.
+static void the_osd_in_the_picture() {
+  // a font of 16 x 32 glyphs: glyph g's pixels all (g, 255 - g, 7) but its left column, transparent grey
+  const int fw = 16 * 24, fh = 32 * 36;
+  std::vector<uint32_t> font(size_t(fw) * fh);
+  for (int y = 0; y < fh; y++)
+    for (int x = 0; x < fw; x++) {
+      const int g = (y / 36) * 16 + x / 24;
+      font[size_t(y) * fw + x] = x % 24 == 0 ? 0xff7f7f7fu : 0xff000000u | uint32_t(g & 0xff) << 16 | uint32_t(255 - (g & 0xff)) << 8 | 7u;
+    }
+  kp::OsdPainter p;
+  hdz::Osd osd;
+  osd.cols = 50, osd.rows = 18;
+  osd.cell[0][0] = 65;        // top left
+  osd.cell[17][49] = 256 + 3;  // bottom right, the second page
+  std::vector<uint8_t> pic(size_t(hdz::W) * hdz::H * 4, 9);
+  p.draw(osd, pic.data(), hdz::W, hdz::H);
+  CHECK(std::all_of(pic.begin(), pic.end(), [](uint8_t v) { return v == 9; }));  // no font: nothing
+  CHECK(!p.set_font(font.data(), fw, fh - 1));
+  CHECK(p.set_font(font.data(), fw, fh));
+  p.draw(osd, pic.data(), hdz::W, hdz::H);
+  const auto at = [&](int x, int y) { return &pic[(size_t(y) * hdz::W + x) * 4]; };
+  // glyph 65's cell: x from 20 x 3/4 = 15 for 18 px, y from 40 for 36
+  CHECK(at(20, 50)[0] == 65 && at(20, 50)[1] == 190 && at(20, 50)[2] == 7 && at(20, 50)[3] == 255);
+  CHECK(at(15, 50)[0] == 9);  // its left column: transparent
+  CHECK(at(14, 50)[0] == 9 && at(33, 50)[0] == 9 && at(20, 39)[0] == 9 && at(20, 76)[0] == 9);  // nothing outside it
+  // glyph 259 (the second page's 3) at column 49, row 17: x (20 + 49 x 24) x 3/4 = 897, y 40 + 17 x 36 = 652
+  CHECK(at(905, 670)[0] == 3 && at(905, 670)[1] == 252);
+  CHECK(at(897 + 18, 670)[0] == 9);
+  // 53 x 20: centred on the screen, its first cell at (4, 0) of it
+  hdz::Osd big;
+  big.cols = 53, big.rows = 20;
+  big.cell[0][0] = 1;
+  std::vector<uint8_t> pic2(size_t(hdz::W) * hdz::H * 4, 9);
+  p.draw(big, pic2.data(), hdz::W, hdz::H);
+  CHECK(pic2[(size_t(5) * hdz::W + 8) * 4] == 1);
+  // an empty screen (no OSD row yet): nothing
+  std::vector<uint8_t> pic3(size_t(hdz::W) * hdz::H * 4, 9);
+  p.draw(hdz::Osd{}, pic3.data(), hdz::W, hdz::H);
+  CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   the_carriers();
   the_picture();
+  the_osd_in_the_picture();
   a_clean_signal();
   an_off_clock_and_noise();
   nothing_there();

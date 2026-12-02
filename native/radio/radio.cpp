@@ -1022,7 +1022,7 @@ std::string Radio::status_json() {
     // "combine": both paths added (Diversity Combine); "diversity": which of the three; "active", "switches": in
     // Best, the path in use (0 = A, 1 = B) and the changes of path in the last second
     // (HDZero: the decoder's own: "active" in Best, each antenna's signal over noise; the rest is analog's)
-    const Diversity mode = hdz ? _hdz_div : _comb_status.mode;
+    const Diversity mode = hdz ? _hdz_div.load() : _comb_status.mode;
     const int active = hdz ? std::max(0, _ant_active.load()) : d.active;
     const double snr_a = hdz ? _hstat.ant_snr_db[0] : d.snr_a_db, snr_b = hdz ? _hstat.ant_snr_db[1] : d.snr_b_db;
     o << ",\"antennas\":{\"combine\":" << (mode == Diversity::Combine ? "true" : "false")

@@ -31,6 +31,7 @@
 #include "gain_control.h"
 #include "hdz.h"
 #include "hdz_gain.h"
+#include "osd_draw.h"
 #include "pilots.h"
 #include "recording.h"
 #include "resample.h"
@@ -112,6 +113,10 @@ public:
   // HDZero: the watched VTX's data link (its status, and the OSD screen). Returns a number that changes whenever the
   // screen does (and when the watch does: the screen is then empty). Any thread.
   uint32_t osd(hdz::Osd &out);
+  // HDZero's OSD, drawn into its pictures (osd_draw.h): the font (0xAARRGGBB pixels, w x h; false: too small), and
+  // whether it is drawn (on by default; without a font it is not). Any thread, at once.
+  bool set_osd_font(const uint32_t *argb, int w, int h) { return _osd_painter.set_font(argb, w, h); }
+  void set_osd_shown(bool on) { _osd_shown = on; }
   // Debug, HDZero (KP_HDZ_PIN): its front-end thread on the fastest core: 1 always, 0 never, -1 (the default) when
   // one core is faster than all the others. Takes effect within 0.1 s.
   void set_pin(int mode) { _pin = mode; }
@@ -394,6 +399,8 @@ private:
   std::atomic<uint64_t> _hddropped{0};
   std::atomic<int64_t> _last_frame_ms{-1};  // when the decoder last finished a frame; -1 before the first of a watch
   std::atomic<bool> _hdz_live{false};       // an HDZero watch is on: its frames go to the screen
+  OsdPainter _osd_painter;                  // the OSD into its frames (decode thread; the font from any)
+  std::atomic<bool> _osd_shown{true};
   double _hdload = 0;  // under _m
   float _hfps = 0;     // under _m
 
@@ -413,7 +420,8 @@ private:
   // DSP-thread state
   std::unique_ptr<hdz::Resampler> _rs;
   double _rs_shift = 0;
-  Diversity _hdz_div = Diversity::Off;  // what the watch's front end was made for
+  std::atomic<Diversity> _hdz_div{Diversity::Off};  // what the watch's front end was made for (the status reads it)
+  std::atomic<int> _hdz_ants{1};                    // ... and how many antennas it takes in
   bool _two = false;   // this watch runs both antennas through the decoder (Combine)
   bool _best = false;  // this watch runs one at a time (Best): _sel picks, from what the front end reads
   hdz::AntennaSelect _sel;

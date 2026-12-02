@@ -16,7 +16,7 @@ class RadioStatus private constructor(s: JSONObject) {
     /** The decoder's view of the picture. */
     class Video(o: JSONObject) {
         val locked = o.optBoolean("locked")
-        val std: String = o.optString("std")   // "NTSC" / "PAL"
+        val std: String = o.optString("std")   // "NTSC" / "PAL"; "HDZero"
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")
     }
@@ -47,6 +47,8 @@ class RadioStatus private constructor(s: JSONObject) {
     /** A signal a scan has seen, and how many whole seconds ago the radio last saw it. */
     class Pilot(o: JSONObject) {
         val mhz = o.num("mhz")
+        /** HDZero (on its channel); else analog. */
+        val hdz = o.optString("kind") == "hdzero"
         val name: String = o.optString("name")
         val snrDb = o.num("snr").toFloat()
         val std: String = o.optString("std")
@@ -92,6 +94,8 @@ class RadioStatus private constructor(s: JSONObject) {
 
     // the watch
     val watchHz = s.num("watch_hz")
+    /** What the watch decodes (or would, idle): HDZero, else analog. */
+    val hdzero = s.optString("kind") == "hdzero"
     val watchMsps = s.num("watch_msps")
     /** 40 MS/s kept dropping out: watching at 20. */
     val fallback = s.optBoolean("fallback")

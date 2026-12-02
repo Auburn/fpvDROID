@@ -147,6 +147,7 @@ void Radio::handle_watch_hdz(Bank &b) {
     _two = div == Diversity::Combine && _paths >= 2;
     _best = div == Diversity::Best && _paths >= 2;
     if (asked && !_two && !_best) KP_LOGW("radio: HDZero on one antenna (the adapter has one path)");
+    _hdz_ants = _two || _best ? 2 : 1;
     if (_two) _rs->remove_dc();  // both antennas' offsets out (resample.h); B's in resample_b_loop
     _sel = hdz::AntennaSelect();
     _fe_locked = false, _fe_reading = 0;
@@ -513,6 +514,7 @@ void Radio::decode_hdz_loop() {
     }
   });
   const FrameSink sink = _gate.sink();
+  hdz::Osd osd;
   double busy = 0;
   int64_t t0 = now_ms();
   uint64_t decoded = 0, decoded_at_last = 0;
@@ -543,6 +545,13 @@ void Radio::decode_hdz_loop() {
         hcv.wait(l, [&] { return !helping; });
       }
       if (_hdz_live) {  // (not a frame still on its way from a watch that has ended)
+        if (_osd_shown && _osd_painter.has_font()) {  // the OSD into the picture, as the data link has it now
+          {
+            std::lock_guard<std::mutex> l(_m);
+            osd = _osd;
+          }
+          _osd_painter.draw(osd, rgbx.data(), hdz::W, hdz::H);
+        }
         Frame f{rgbx.data(), hdz::W, hdz::H, 0, hdz::H, {}};
         if (t_sampled > 0) f.times = {t_sampled - kLastLineAgoS - kPictureS, t_sampled - kLastLineAgoS};
         sink(f);
@@ -619,7 +628,7 @@ void Radio::status_hdz(std::ostream &o) {
     << ",\"clock_ppm\":" << num(_hstat.clock_ppm) << ",\"evm_db\":" << num(_hstat.evm_db)
     << ",\"frames\":" << _hstat.frames << ",\"dropped\":" << _hstat.dropped << ",\"fps\":" << num(_hfps)
     << ",\"frame_age_ms\":" << (_last_frame_ms < 0 ? -1 : now_ms() - _last_frame_ms)
-    << ",\"ant_snr_db\":[" << num(snr[0]) << "," << num(snr[1]) << "],\"antennas\":" << (_two || _best ? 2 : 1)
+    << ",\"ant_snr_db\":[" << num(snr[0]) << "," << num(snr[1]) << "],\"antennas\":" << _hdz_ants.load()
     << ",\"active\":" << act << ",\"switches\":" << _sel_switches << ",\"level\":" << num(_level_rms)
     << ",\"level_a\":" << num(_level_a) << ",\"level_b\":" << num(_level_b) << ",\"gain_db\":" << num(_hdz_gain_db)
     << ",\"fe_load\":" << num(_fload) << ",\"eq_load\":" << num(_eload) << ",\"decode_load\":" << num(_hdload)
@@ -639,7 +648,7 @@ void Radio::log_status_hdz(const wsdr::RxStatus &rs) {
           "front end %.0f%% equalize %.0f%% decode %.0f%%, dropped usb %llu stream %llu front end %llu equalize %llu "
           "decode %llu, restarts %llu, re-pins %llu, %s carrier %.0f Hz clock %.1f ppm evm %.1f dB, frames %llu dropped "
           "%llu, fps %.0f, link packets %llu bad %llu",
-          _watch_hz / 1e6, _two || _best ? 2 : 1, _ant_active < 0 ? "" : _ant_active ? " (best: B)" : " (best: A)",
+          _watch_hz / 1e6, _hdz_ants.load(), _ant_active < 0 ? "" : _ant_active ? " (best: B)" : " (best: A)",
           _hdz_gain_db, _level_rms, _level_a, _level_b, _load * 100, _load_b * 100, _fload * 100, _eload * 100,
           _hdload * 100, (unsigned long long)_dropped.load(), (unsigned long long)rs.mid_drops,
           (unsigned long long)_fdropped.load(), (unsigned long long)_edropped.load(),

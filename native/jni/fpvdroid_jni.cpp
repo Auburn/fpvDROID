@@ -308,6 +308,19 @@ JNIEXPORT jint JNICALL Java_com_fpvdroid_app_Native_osd(JNIEnv *env, jclass, jsh
   return jint(gen & 0x7fffffff);
 }
 
+// HDZero's OSD font (the goggles' BTFL_000.bmp, as Bitmap.getPixels gives it: 0xAARRGGBB, w x h), drawn into its pictures
+// (radio/osd_draw.h). False: no radio, or too small a font.
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOsdFont(JNIEnv *env, jclass, jintArray argb, jint w, jint h) {
+  if (!g_radio || !argb || env->GetArrayLength(argb) < jsize(w) * h) return false;
+  std::vector<uint32_t> px(size_t(w) * h);
+  env->GetIntArrayRegion(argb, 0, jsize(px.size()), reinterpret_cast<jint *>(px.data()));
+  return g_radio->set_osd_font(px.data(), w, h);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOsd(JNIEnv *, jclass, jboolean on) {
+  if (g_radio) g_radio->set_osd_shown(on);
+}
+
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
   const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
   return env->NewStringUTF(s.c_str());
