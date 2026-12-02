@@ -25,6 +25,7 @@
 #include "fallback_policy.h"
 #include "frame_gate.h"
 #include "gain_control.h"
+#include "hdz_gain.h"
 #include "log.h"
 #include "recording.h"
 #include "steps.h"
@@ -474,6 +475,28 @@ static void queue_pop_gives_up_when_told_to_stop() {
   const std::atomic<bool> stop{true};
   DemodBlock b;
   CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
+}
+
+// --------------------------------------------------------------------------------------------- HdzGain
+// HDZero's gain follows the level: still inside kLow..kHigh; outside, towards kTarget in whole dB, at most kUp up and
+// kDown down, the stretch after a change not read; within the receiver's range.
+static void hdz_gain_follows_the_level() {
+  HdzGain g(49);
+  CHECK(g.gain() == HdzGain::kStart);
+  CHECK(g.update(150) == 12 && g.update(90) == 12 && g.update(250) == 12);
+  CHECK(g.update(10) == 18);   // 23.5 dB too weak: kUp at most
+  CHECK(g.update(10) == 18);   // the stretch after a change: not read
+  CHECK(g.update(10) == 24);
+  CHECK(g.update(1250) == 24);  // (not read)
+  CHECK(g.update(1250) == 6);   // overloaded: kDown at most
+  CHECK(g.update(1250) == 6);
+  CHECK(g.update(270) == 1);    // just over kHigh: towards kTarget, 5.1 dB rounded
+  HdzGain top(30);
+  for (int i = 0; i < 20; i++) top.update(5);
+  CHECK(top.gain() == 30);     // no more than the receiver has
+  for (int i = 0; i < 20; i++) top.update(2000);
+  CHECK(top.gain() == 0);
+  CHECK(HdzGain(8).gain() == 8);  // a receiver with less than kStart starts at its top
 }
 
 // --------------------------------------------------------------------------------------------- GainControl
@@ -1234,6 +1257,7 @@ int main(int argc, char **argv) {
     time_combiner();
     return 0;
   }
+  hdz_gain_follows_the_level();
   decoder_helps_one_row_each();
   decoder_helps_start_on();
   decoder_helps_by_name();

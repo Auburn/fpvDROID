@@ -1,5 +1,6 @@
 // fpvDROID radio: the scan's plan, and the extra steps it takes for a signal that no step of the plan sees whole.
 #pragma once
+#include <array>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -7,6 +8,25 @@
 #include "spectrum.h"
 
 namespace kp {
+
+// HDZero's channels, which a scan tries for HDZero once the analog plan is done: Raceband and the four more its VTX
+// offers (E1, F1, F2, F4; its unlockable L1-L8 are left out). A try is a retune to the channel and 30 ms of samples
+// through the decoder's front end (Radio::scan_hdz_step): listed if it locks, as kepyur's scan does on R1-R8.
+struct HdzChannel {
+  const char *name;
+  double hz;
+};
+inline constexpr std::array<HdzChannel, 12> kHdzChannels{{
+    {"R1", 5658e6}, {"R2", 5695e6}, {"E1", 5705e6}, {"R3", 5732e6}, {"F1", 5740e6}, {"F2", 5760e6},
+    {"R4", 5769e6}, {"F4", 5800e6}, {"R5", 5806e6}, {"R6", 5843e6}, {"R7", 5880e6}, {"R8", 5917e6},
+}};
+// Only the channels where the scan's spectrum shows something wide are tried, so that a scan of a band with no HDZero
+// in it takes no longer than it did. An HDZero VTX fills 23 MHz evenly, and the decoder needs it some 14 dB over the
+// noise: a channel is tried when at least kHdzShare of what the scan saw of its middle (+-kHdzLook) stands kHdzMinDb
+// over the floor, or when the scan saw none of it. db: BandMap::get over that span (kNone where nothing was seen).
+constexpr double kHdzLook = 10e6;
+constexpr float kHdzMinDb = 6, kHdzShare = 0.6f;
+bool hdz_worth_trying(const std::vector<float> &db);
 
 // The scan's retunes, kStep apart: the common analog bands first (A, B, E, F, R: 5645..5945 MHz), then the low band
 // (L: 5362..5621). The chip puts each hardware centre on its kGrid (5652 -> 5650), and a step sees +-kEdge of it.

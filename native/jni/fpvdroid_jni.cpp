@@ -188,14 +188,15 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_superspeed(JNIEnv *, jcl
   return g_radio && g_radio->superspeed();
 }
 
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdouble prefer_hz) {
-  if (g_radio) g_radio->scan(prefer_hz);
+// kind: what a frequency is watched as (Engine.KIND_ANALOG 0, KIND_HDZERO 1)
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdouble prefer_hz, jint prefer_kind) {
+  if (g_radio) g_radio->scan(prefer_hz, prefer_kind == 1 ? Kind::Hdz : Kind::Analog);
   if (g_screen) g_screen->clear();
 }
 
 // fresh: another channel (the old picture goes at once), not the same one again after a settings change
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_watch(JNIEnv *, jclass, jdouble hz, jboolean fresh) {
-  if (g_radio) g_radio->watch(hz);
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_watch(JNIEnv *, jclass, jdouble hz, jboolean fresh, jint kind) {
+  if (g_radio) g_radio->watch(hz, kind == 1 ? Kind::Hdz : Kind::Analog);
   if (fresh && g_screen) g_screen->clear();
 }
 
@@ -293,6 +294,20 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, 
   if (g_radio) g_radio->record(seconds, p);
 }
 
+// The watched HDZero VTX's OSD screen into out (at least 2 + 53 x 20 shorts): its columns and rows, then row by row
+// each cell's character code (+ 256 for the font's second page; 0 empty). Returns a number that changes whenever the
+// screen does (and when the watch does), -1 with no radio or too short an array.
+JNIEXPORT jint JNICALL Java_com_fpvdroid_app_Native_osd(JNIEnv *env, jclass, jshortArray out) {
+  hdz::Osd o;
+  if (!g_radio || env->GetArrayLength(out) < 2 + hdz::Osd::COLS * hdz::Osd::ROWS) return -1;
+  const uint32_t gen = g_radio->osd(o);
+  jshort v[2 + hdz::Osd::COLS * hdz::Osd::ROWS] = {jshort(o.cols), jshort(o.rows)};
+  for (int r = 0; r < o.rows; r++)
+    for (int c = 0; c < o.cols; c++) v[2 + r * o.cols + c] = jshort(o.cell[r][c]);
+  env->SetShortArrayRegion(out, 0, 2 + o.cols * o.rows, v);
+  return jint(gen & 0x7fffffff);
+}
+
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
   const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
   return env->NewStringUTF(s.c_str());
@@ -332,7 +347,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_holdPicture(JNIEnv *, jclass
 
 // Debug: a switch by name. The radio's own (KP_CONCEAL, KP_FAST_CPUS, KP_APP_GAIN and the decoder's helps in
 // decoder_helps.h) are set at once ("0" turns one off; anything else, or nothing, on), and so are the screen's:
-// KP_FRONT_BUFFER, KP_PRESENT_ALIGN, KP_PRESENT_MARGIN_US (render/screen.h). Any other is an environment variable
+// KP_FRONT_BUFFER, KP_PRESENT_ALIGN, KP_PRESENT_MARGIN_US (render/screen.h), and KP_HDZ_PIN (a number: below). Any
+// other is an environment variable
 // for wifi-sdr / devourer, in place from the next open; an empty value removes it.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setDebugEnv(JNIEnv *env, jclass, jstring key, jstring value) {
   const std::string k = jstring_of(env, key), v = jstring_of(env, value);
@@ -346,6 +362,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setDebugEnv(JNIEnv *env, jcl
     if (g_radio) g_radio->set_app_gain(on);
   } else if (DecoderHelps::known(k)) {  // the decoder's helps (kDecoderHelps): taken here even with no radio
     if (g_radio) g_radio->set_decoder_help(k, on);
+  } else if (k == "KP_HDZ_PIN") {  // HDZero's front-end thread on the fastest core: 1 always, 0 never, -1 when one is
+    if (g_radio) g_radio->set_pin(v.empty() ? -1 : std::atoi(v.c_str()));  // faster than the rest (Radio::set_pin)
   } else if (k == "KP_DC") {  // "0": the adapter's DC filter left as it is, whatever the Signal tab says
     if (g_radio) g_radio->set_blind_spot_repair_debug(on);  // (blind_spot_repair.h)
   } else if (k == "KP_FRONT_BUFFER") {  // "0": no front-buffer drawing with Vsync off (Screen::allow_front_buffer)

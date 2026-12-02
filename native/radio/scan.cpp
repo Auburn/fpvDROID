@@ -119,4 +119,11 @@ std::vector<ScanPlan::Extra> ScanPlan::step(double centre_hz, const std::vector<
   return out;
 }
 
+bool hdz_worth_trying(const std::vector<float> &db) {
+  size_t seen = 0, over = 0;
+  for (float v : db)
+    if (v > BandMap::kNone) seen++, over += v >= kHdzMinDb;
+  return seen == 0 || over >= kHdzShare * seen;
+}
+
 }  // namespace kp

@@ -32,6 +32,7 @@ int64_t now_ms() {
 namespace {
 constexpr double kFs = 40e6;
 constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition + ~300 lines)
+constexpr double kHdzCapture = 0.03;  // ... per HDZero channel tried: the decoder's lock-on reads ~10 ms, then tracks
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
 constexpr int64_t kSnrEveryMs = 500;  // live SNR while watching (~2 % of a core at 20 MS/s)
 constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat (-3 dB at ~9.2 MHz)
@@ -100,6 +101,8 @@ void Radio::open(int fd) {
     std::lock_guard<std::mutex> l(_m);
     _superspeed = caps.superspeed;
     _chip = caps.chip;
+    _gain_max = caps.gain_max;
+    _paths = caps.paths;
     _open = true;
     _mode = Mode::Idle;
     _mode_epoch++;
@@ -122,6 +125,7 @@ void Radio::open(int fd) {
   _started = false;
   _dsp = std::thread([this] { dsp_loop(); });
   _decoder = std::thread([this] { decode_loop(); });
+  start_hdz();
   _rx->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { on_bank(b, n, m); });
   _started = true;
 }
@@ -131,6 +135,7 @@ void Radio::close() {
   _qcv.notify_all();
   if (_rx) _rx->stop();
   if (_dsp.joinable()) _dsp.join();
+  stop_hdz();
   _decq.wake();
   if (_decoder.joinable()) _decoder.join();
   _decq.clear();
@@ -215,19 +220,21 @@ bool Radio::set_offset_tuning(bool on) {
   return true;
 }
 
-void Radio::tune(double hz, int rate_sel, bool watching) {
+void Radio::tune(double hz, int rate_sel, bool watching, Kind kind) {
   wsdr::RxSettings s = _rx->settings();
   s.freq = hz;
   {
     std::lock_guard<std::mutex> l(_m);
-    // recomputed on every watching tune, so a 20 MS/s fallback gets the centre for its own rate
-    s.centre = watching && _offset ? offset_centre(hz, wsdr::Receiver::rate_of(rate_sel)) : 0;
+    // recomputed on every watching tune, so a 20 MS/s fallback gets the centre for its own rate. Not for HDZero: its
+    // 23 MHz would reach past the stream's flat band
+    s.centre = watching && kind == Kind::Analog && _offset ? offset_centre(hz, wsdr::Receiver::rate_of(rate_sel)) : 0;
   }
   if (s.centre > 0)
     KP_LOGI("radio: hardware centre %.0f MHz (pilot %+.1f MHz beside it)", s.centre / 1e6, (hz - s.centre) / 1e6);
   s.rate_sel = rate_sel;
   s.wide = true;
-  const GainControl::Setting gain = _gain.for_tune(watching);  // by hand, or the app's pick (gain_control.h)
+  GainControl::Setting gain = _gain.for_tune(watching);  // by hand, or the app's pick (gain_control.h)
+  if (watching && kind == Kind::Hdz && !gain.chip && _gain.automatic()) gain.db = _hgain.gain();  // (hdz_gain.h)
   s.agc = gain.chip;
   s.gain_db = gain.db;
   _rx->set(s);
@@ -238,10 +245,11 @@ void Radio::tune(double hz, int rate_sel, bool watching) {
 
 // The four mode calls do nothing on a radio that is not open, and that is decided under the lock open() and
 // close() set _open under: a call that races a close cannot leave the closed radio in its mode.
-void Radio::scan(double prefer_hz) {
+void Radio::scan(double prefer_hz, Kind prefer_kind) {
   std::lock_guard<std::mutex> l(_m);
   if (!_open) return;
   _resume_hz = prefer_hz > 0 ? prefer_hz : _mode == Mode::Watch ? _watch_hz : 0;
+  _resume_kind = prefer_hz > 0 ? prefer_kind : _watch_kind;
   _mode = Mode::Scan;
   _mode_epoch++;
   // the status says "scan" from here on: its progress with it, not what the scan before left (the DSP thread
@@ -250,10 +258,11 @@ void Radio::scan(double prefer_hz) {
   _plan_n = ScanPlan::plan().size();
 }
 
-void Radio::watch(double hz) {
+void Radio::watch(double hz, Kind kind) {
   std::lock_guard<std::mutex> l(_m);
   if (!_open) return;
   _watch_hz = hz;
+  _watch_kind = kind;
   _mode = Mode::Watch;
   _mode_epoch++;
 }
@@ -355,7 +364,8 @@ void Radio::dsp_loop() {
           std::lock_guard<std::mutex> m(_m);
           _dead = true;
           _wedged = wedged;
-          _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch, wsdr::Receiver::rate_of(_req_rate));
+          _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch && _watch_kind == Kind::Analog,
+                               wsdr::Receiver::rate_of(_req_rate));
           break;
         }
       }
@@ -363,10 +373,12 @@ void Radio::dsp_loop() {
     }
     const auto t0 = std::chrono::steady_clock::now();
     Mode mode;
+    Kind kind;
     uint64_t epoch;
     {
       std::lock_guard<std::mutex> l(_m);
       mode = _mode;
+      kind = _watch_kind;
       epoch = _mode_epoch;
     }
     const bool fresh = epoch != _epoch_seen;
@@ -375,6 +387,7 @@ void Radio::dsp_loop() {
       // a mode change: set the radio up for it (a new watch builds a new decoder)
       _fe.reset();
       _fe_gen = ~0u;
+      reset_hdz();
       if (mode != Mode::Watch) _fb.watch_ended();
       switch (mode) {
       case Mode::Watch: begin_watch(); break;
@@ -385,7 +398,7 @@ void Radio::dsp_loop() {
       }
     }
     switch (mode) {
-    case Mode::Watch: handle_watch(b); break;
+    case Mode::Watch: kind == Kind::Hdz ? handle_watch_hdz(b) : handle_watch(b); break;
     case Mode::Scan: handle_scan(b); break;
     case Mode::Sweep: handle_sweep(b); break;
     case Mode::Test: handle_test(b); break;
@@ -401,11 +414,14 @@ void Radio::dsp_loop() {
       // the receiver's status once a second, and once for all of this: each read takes its lock
       const wsdr::RxStatus rs = _rx ? _rx->status() : wsdr::RxStatus{};
       if (_rx) note_faults(rs);
+      tick_hdz((t - _load_t0_ms) / 1000.0);
       std::lock_guard<std::mutex> l(_m);
       _load = _busy_s / ((t - _load_t0_ms) / 1000.0);
       _busy_s = 0;
       _load_t0_ms = t;
-      if (++_status_ticks % 5 == 0 && _mode == Mode::Watch)
+      if (++_status_ticks % 5 == 0 && _mode == Mode::Watch && _watch_kind == Kind::Hdz)
+        log_status_hdz(rs);
+      else if (_status_ticks % 5 == 0 && _mode == Mode::Watch)
         KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
                 "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, %s %s%s lock %.2f fps %.0f, acq %llu "
                 "lost %llu rephase %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
@@ -429,12 +445,21 @@ void Radio::dsp_loop() {
 void Radio::begin_watch() {
   double hz;
   int rate;
+  Kind kind;
   {
     std::lock_guard<std::mutex> l(_m);
     hz = _watch_hz;
+    kind = _watch_kind;
     // 40 MS/s, or 20 MS/s after a fallback. Both on a 40 MHz channel (wifi-sdr RxSettings::wide).
     rate = _fb.rate_for(_watch_rate);
     _snr_db = -1;
+  }
+  if (kind == Kind::Hdz) {  // always 40 MS/s, nothing of analog's fallback (hdz half: watch_hdz.cpp)
+    KP_LOGI("radio: watch %.3f MHz, HDZero", hz / 1e6);
+    _fb.watch_ended();
+    begin_watch_hdz();
+    tune(hz, 1, true, Kind::Hdz);
+    return;
   }
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
   _fb.watch_started(now_ms());
@@ -452,6 +477,8 @@ void Radio::begin_scan() {
     std::lock_guard<std::mutex> l(_m);
     _pilots.begin_scan();  // the status lists this scan's pilots from here on
   }
+  _scan_hdz = false;
+  _hdz_try.clear();
   KP_LOGI("radio: scan, %zu steps", plan.size());
   start_steps(std::move(plan));
 }
@@ -716,6 +743,7 @@ bool Radio::capture_step(const Bank &b) {
 }
 
 void Radio::handle_scan(Bank &b) {
+  if (_scan_hdz) return handle_scan_hdz(b);
   if (_steps.done() || !capture_step(b)) return;
   if (_steps.need() < static_cast<size_t>(kCapture * kFs)) {
     // spectrum first: a step with no candidate is done now; otherwise keep capturing for the sync check
@@ -790,13 +818,13 @@ void Radio::scan_step_done() {
     found.push_back(pl);
   }
   const bool done = _steps.done();
-  double next_watch = 0;
+  bool current;
   {
     std::lock_guard<std::mutex> l(_m);
     // A mode call made since this bank's mode was read (from another thread, while this step was analysed)
     // has the last word: the status shows its progress (a scan called again starts at 0), and the end of
     // this scan does not put a watch of its own choosing over it. The next bank takes that call up.
-    const bool current = _mode_epoch == _epoch_seen;
+    current = _mode_epoch == _epoch_seen;
     if (current) {
       _step = _steps.at();
       _plan_n = _steps.size();  // with the extra steps given so far
@@ -804,20 +832,87 @@ void Radio::scan_step_done() {
     // this step's pilots into the list, less any that is only a strong VTX's copy (pilots.h)
     for (const auto &c : _pilots.add(found, _resume_hz / 1e6))
       KP_LOGI("scan: %.1f MHz taken as a copy of %.1f MHz", c.mhz, c.of_mhz);
-    if (done && current) {
-      // after a scan: the pilot watched before, if this scan saw it, else the strongest it saw
-      next_watch = _pilots.watch_after_scan(_resume_hz / 1e6) * 1e6;
-      KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s)%s", _pilots.list().size(), _scan.given(),
-              next_watch > 0 ? ", watching" : "");
-      if (next_watch > 0) {
-        _watch_hz = next_watch;
-        _mode = Mode::Watch;
-      } else {
-        _mode = Mode::Idle;
-      }
-      _mode_epoch++;
+  }
+  // the analog plan done: HDZero's channels where it saw something wide, then the end
+  if (done && current && !start_hdz_steps()) finish_scan();
+}
+
+// Under _m: what the scan saw around hz, dB over the floor: the median of hz +- kHdzLook (0: nothing seen), and that
+// span itself (BandMap::get).
+float Radio::band_level(double hz, std::vector<float> *span) const {
+  double first = 0;
+  std::vector<float> db = _band.band().get(hz - kHdzLook, hz + kHdzLook, &first);
+  if (span) *span = db;
+  db.erase(std::remove_if(db.begin(), db.end(), [](float v) { return v <= BandMap::kNone; }), db.end());
+  if (db.empty()) return 0;
+  std::nth_element(db.begin(), db.begin() + db.size() / 2, db.end());
+  return db[db.size() / 2];
+}
+
+// The scan's last part: a step on each HDZero channel the analog plan saw something wide on (scan.h). False: none.
+bool Radio::start_hdz_steps() {
+  std::vector<double> plan;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    _hdz_try.clear();
+    for (const auto &ch : kHdzChannels) {
+      std::vector<float> span;
+      band_level(ch.hz, &span);
+      if (hdz_worth_trying(span)) _hdz_try.push_back(ch), plan.push_back(ch.hz);
+    }
+    _scan_analog_n = _steps.size();
+    if (_mode_epoch == _epoch_seen) {
+      _step = _scan_analog_n;
+      _plan_n = _scan_analog_n + plan.size();
     }
   }
+  KP_LOGI("scan: HDZero, %zu of %zu channels to try", plan.size(), kHdzChannels.size());
+  if (plan.empty()) return false;
+  _scan_hdz = true;
+  _steps.start(std::move(plan), static_cast<size_t>(kHdzCapture * kFs));
+  tune(_steps.hz(), 1);
+  return true;
+}
+
+// A bank for the HDZero channel under way: once its capture is whole, the next channel's retune, and this one's try.
+void Radio::handle_scan_hdz(Bank &b) {
+  if (_steps.done() || !capture_step(b)) return;
+  const HdzChannel ch = _hdz_try[_steps.at()];
+  const double centre = _steps.centre_hz();
+  const std::vector<cf> x = _steps.iq();
+  next_step();  // the chip settles on the next channel while this one is tried
+  float level;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    level = band_level(ch.hz, nullptr);
+  }
+  const std::vector<Pilot> found = scan_hdz_step(x, ch.name, ch.hz, ch.hz - centre, level);
+  bool current;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    current = _mode_epoch == _epoch_seen;  // (as in scan_step_done)
+    if (current) _step = _scan_analog_n + _steps.at();
+    _pilots.add(found, _resume_hz / 1e6);
+  }
+  if (_steps.done() && current) finish_scan();
+}
+
+// After a scan: the pilot watched before, if this scan saw it, else the strongest it saw; nothing seen, the one asked
+// for all the same; nothing asked for, idle. Not over a mode call made meanwhile.
+void Radio::finish_scan() {
+  std::lock_guard<std::mutex> l(_m);
+  if (_mode_epoch != _epoch_seen) return;
+  const WatchPick w = _pilots.watch_after_scan(_resume_hz / 1e6, _resume_kind);
+  KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s), %zu HDZero channel(s) tried%s", _pilots.list().size(),
+          _scan.given(), _hdz_try.size(), w.mhz > 0 ? (w.kind == Kind::Hdz ? ", watching HDZero" : ", watching") : "");
+  if (w.mhz > 0) {
+    _watch_hz = w.mhz * 1e6;
+    _watch_kind = w.kind;
+    _mode = Mode::Watch;
+  } else {
+    _mode = Mode::Idle;
+  }
+  _mode_epoch++;
 }
 
 void Radio::handle_test(Bank &b) {
@@ -883,6 +978,7 @@ std::string Radio::status_json() {
   // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
   // host is not keeping up when they add up
   const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
+  const bool hdz = _mode == Mode::Watch && _watch_kind == Kind::Hdz;
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
@@ -891,14 +987,28 @@ std::string Radio::status_json() {
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << _decq.dropped()
     << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged << ",\"dsp_load\":" << num(_load)
-    << ",\"decode_load\":" << num(_dload)
+    // (HDZero: its busiest thread after the DSP thread)
+    << ",\"decode_load\":" << num(hdz ? std::max({_fload, _eload, _hdload, _load_b}) : _dload)
+    << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
     << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"dead\":" << (_dead ? "true" : "false")
     << ",\"wedged\":" << (_wedged ? "true" : "false")
     << ",\"offset_tuning\":" << (_offset ? "true" : "false") << ",\"centre_hz\":" << num(rs.centre_hz)
-    << ",\"gain_db\":" << num(_gain.asked_db()) << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
-  if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
+    << ",\"gain_db\":" << num(hdz ? _hdz_gain_db : _gain.asked_db())
+    << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
+  // (HDZero: the decoder's reading of the antenna in use, or of the better of two combined)
+  if (hdz && _hstat.locked) o << ",\"snr_db\":" << num(std::max(_hstat.ant_snr_db[0], _hstat.ant_snr_db[1]));
+  else if (!hdz && _mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
   if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step.load() << ",\"scan_steps\":" << _plan_n.load();
+  if (hdz) {
+    // the keys an analog watch's "video" has; locked: a picture is coming (the front end's lock is its timing alone,
+    // which comes and goes on a transmitter a channel away with no frame decoded)
+    const bool pic = _hstat.locked && _hfps > 0;
+    o << ",\"video\":{\"locked\":" << (pic ? "true" : "false") << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
+      << ",\"std\":\"HDZero\",\"fps\":" << num(_hfps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
+      << ",\"colour\":true,\"evm_db\":" << num(_hstat.evm_db) << "}";
+    status_hdz(o);
+  } else
   // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder
   // holds its grid by the fold of the lines (holding; lock is then the few lines that still find theirs).
   o << ",\"video\":{\"locked\":"
@@ -911,10 +1021,14 @@ std::string Radio::status_json() {
     const auto &d = _comb_status.s;
     // "combine": both paths added (Diversity Combine); "diversity": which of the three; "active", "switches": in
     // Best, the path in use (0 = A, 1 = B) and the changes of path in the last second
-    o << ",\"antennas\":{\"combine\":" << (_comb_status.mode == Diversity::Combine ? "true" : "false")
-      << ",\"diversity\":" << jstr(diversity_name(_comb_status.mode)) << ",\"active\":" << d.active
-      << ",\"switches\":" << d.switches << ",\"snr_a\":" << num(d.snr_a_db)
-      << ",\"snr_b\":" << num(d.snr_b_db) << ",\"snr_c\":" << num(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
+    // (HDZero: the decoder's own: "active" in Best, each antenna's signal over noise; the rest is analog's)
+    const Diversity mode = hdz ? _hdz_div : _comb_status.mode;
+    const int active = hdz ? std::max(0, _ant_active.load()) : d.active;
+    const double snr_a = hdz ? _hstat.ant_snr_db[0] : d.snr_a_db, snr_b = hdz ? _hstat.ant_snr_db[1] : d.snr_b_db;
+    o << ",\"antennas\":{\"combine\":" << (mode == Diversity::Combine ? "true" : "false")
+      << ",\"diversity\":" << jstr(diversity_name(mode)) << ",\"active\":" << active
+      << ",\"switches\":" << (hdz ? 0 : d.switches) << ",\"snr_a\":" << num(snr_a)
+      << ",\"snr_b\":" << num(snr_b) << ",\"snr_c\":" << num(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
@@ -923,8 +1037,10 @@ std::string Radio::status_json() {
   const auto &pilots = _pilots.list();
   for (size_t i = 0; i < pilots.size(); i++) {
     const auto &p = pilots[i];
-    o << (i ? "," : "") << "{\"mhz\":" << num(p.mhz) << ",\"name\":" << jstr(p.name) << ",\"std\":" << jstr(p.std_name)
-      << ",\"snr\":" << num(p.snr_db) << ",\"age_s\":" << (t - p.seen_ms) / 1000 << "}";
+    o << (i ? "," : "") << "{\"mhz\":" << num(p.mhz) << ",\"kind\":\"" << kind_name(p.kind)
+      << "\",\"name\":" << jstr(p.name) << ",\"std\":" << jstr(p.std_name) << ",\"snr\":" << num(p.snr_db);
+    if (p.kind == Kind::Hdz) o << ",\"evm\":" << num(p.evm_db);
+    o << ",\"age_s\":" << (t - p.seen_ms) / 1000 << "}";
   }
   o << "]}";
   return o.str();
