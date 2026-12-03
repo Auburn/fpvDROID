@@ -26,6 +26,16 @@
 // (sqrt(S) / N), so a faded or missing antenna drops out by itself and two good ones add up (~3 dB more SNR,
 // and far fewer of the deep fades that make sparkles). Weights move smoothly from block to block.
 //
+// On a weak signal both estimates can read no signal at all for long stretches although one path carries the
+// picture: the adapter's own noise is a little heavier-tailed than Gaussian (M4 / M2^2 from 2.02 to 2.2 on the
+// antenna recordings, where Gaussian noise gives 2), which M2M4 reads as less than no signal, so a carrier below
+// about -4 to -7 dB over the whole stream reads as none. There the stream is one path alone, the one whose SNR
+// reads the higher once each path's own noise kurtosis is put in place of the 2 (weak_pick()). Falling back to A
+// alone lost a picture that only B had (the recordings ant4-232836, ant3-225940); keeping the last weights
+// stayed on the wrong path where the two take turns (ant3-225917, cap2-152510); using that corrected estimate for
+// the weights themselves was worse still: two weak paths added lose to one alone, and a dead path's noise read as
+// a little signal.
+//
 // Select (Diversity "Best", as kepyur has it): the cleaner path alone instead of the weighted sum, for less work.
 // The same sums, but over the first kStat samples of each block only, and the stream out is one path without its
 // DC, turned by one angle. It changes over at the start of a block, when the other path's SNR (each counted up to
@@ -79,7 +89,9 @@ public:
 
   struct Stats {
     float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and combined (sum), wideband, dB
-    float b_share = 0;      // B's part of the combined signal-to-noise (0 = A only, 0.5 = equal, 1 = B only)
+    // B's part of the combined signal-to-noise (0 = A only, 0.5 = equal, 1 = B only; where neither path reads a
+    // signal, the one used alone)
+    float b_share = 0;
     float a_fade = 0;       // fraction of the time A alone was below kFadeDb ...
     float rescued = 0;      // ... of which the combined stream was back above it
     float coherence = 0;    // |correlation| of A and B (1 = the same signal, 0 = no relation)
@@ -124,6 +136,15 @@ private:
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
   // the weights in effect at the end of the last block (A's is real: B is the one that is turned)
   float _wa = 1, _wbr = 0, _wbi = 0;
+  // the path used alone where neither estimate reads a signal (weak_pick())
+  struct Weak {
+    double mean[2] = {2, 2};     // each path's mean block kurtosis (M4 / M2^2) over the last ~kKurtBlocks blocks ...
+    size_t blocks[2] = {0, 0};   // ... of this many so far
+    double kurt[2] = {2, 2};     // each path's noise kurtosis as found: the highest of that mean, let down slowly
+    double reading[2] = {0, 0};  // each path's SNR with its own kurtosis taken out, smoothed
+    int path = 0;                // 0: A, 1: B
+  } _weak;
+  void weak_pick(const Moments &m, size_t n, double wa, double wb);
   // time offset between the paths
   double _fs;
   int _lag;                    // B leads A by this many samples
