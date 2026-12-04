@@ -59,7 +59,7 @@ struct NotchIn {  // a run of samples
   const float *x;
   float *lr;                // where they go: brightness ...
   std::complex<float> *cr;  // ... and colour
-  float *sync;              // ... and the sync path
+  float *lp;                // ... and the sync path's low-pass
   size_t n;
   size_t renorm;            // the sample at which the oscillator is brought back to length 1 (none: >= n)
   std::complex<float> step;
@@ -105,7 +105,7 @@ template <bool kCol> void notch_run(NotchState &st, const NotchIn &r) {
       xb[3] = r.x[t - 1];  // (the sync path's low-pass takes the sample itself)
       const v4f yb = b.run(xb);
       if (kCol) r.cr[t - 1] = cf(yb[1], yb[2]);
-      r.sync[t - 1] = yb[3];
+      r.lp[t - 1] = yb[3];
       yb_was = yb;
     }
     ya_was = ya;
@@ -138,30 +138,22 @@ inline float median3(float a, float b, float s) {
 
 }  // namespace
 
-// In pieces of up to kPiece: the sync path's low-pass into lp, behind the two before (through the notch chain, or
-// without it in a loop of its own), then the median of each three of those, a loop of straight arrays that the
-// compilers make vectors of. (On a phone's cores that is quicker than the median in the low-pass's loop.)
+// The sync path's low-pass into lp, behind the two before (through the notch chain, or without it in a loop of its
+// own), then the median of each three of those, a loop of straight arrays that the compilers make vectors of. (On a
+// phone's cores that is quicker than the median in the low-pass's loop.)
 void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw) {
-  constexpr size_t kPiece = 512;
   float lp[kPiece + 2];
   lp[0] = _sync.b, lp[1] = _sync.a;
-  while (cnt > 0) {
-    const size_t m = std::min(cnt, kPiece);
-    if (raw) {
-      Biquad ls = _sync.lp;
-      for (size_t k = 0; k < m; k++) lp[k + 2] = ls.run(d[k]);
-      _sync.lp = ls;
-      R.put_raw(d, m);
-    } else {
-      notch(R, d, m, lp + 2);
-    }
-    for (size_t k = 0; k < m; k++) sync[k] = median3(lp[k + 1], lp[k], lp[k + 2]);
-    lp[0] = lp[m], lp[1] = lp[m + 1];
-    d += m;
-    sync += m;
-    cnt -= m;
+  if (raw) {
+    Biquad ls = _sync.lp;
+    for (size_t k = 0; k < cnt; k++) lp[k + 2] = ls.run(d[k]);
+    _sync.lp = ls;
+    R.put_raw(d, cnt);
+  } else {
+    notch(R, d, cnt, lp + 2);
   }
-  _sync.b = lp[0], _sync.a = lp[1];
+  for (size_t k = 0; k < cnt; k++) sync[k] = median3(lp[k + 1], lp[k], lp[k + 2]);
+  _sync.b = lp[cnt], _sync.a = lp[cnt + 1];
 }
 
 void PictureFilters::notch(SampleRings &R, const float *d, size_t cnt, float *lp) {
@@ -185,7 +177,7 @@ void PictureFilters::notch(SampleRings &R, const float *d, size_t cnt, float *lp
     in.x = d;
     in.lr = R.luma.data() + at;
     in.cr = R.chroma.data() + at;
-    in.sync = lp;
+    in.lp = lp;
     in.n = n;
     in.renorm = static_cast<size_t>((4096 - (idx & 4095)) & 4095);
     if (col) notch_run<true>(st, in);

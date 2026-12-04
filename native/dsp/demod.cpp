@@ -99,7 +99,8 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       // multiplying: half the multiplies, but other sums.)
       if (ny > 0) {
         float *er = _er.data(), *ei = _ei.data(), *cr = _cr.data(), *ci = _ci.data();
-        for (int e = 0; e < ny + kHb / 2; e++) {  // (the odd places: the centres from kHb / 4 on, one past at the end)
+        // (the odd places: the centres from kHb / 4 on; the last may lie one past _wr's samples, in its spare)
+        for (int e = 0; e < ny + kHb / 2; e++) {
           er[e] = r[j0 + 2 * e];
           cr[e] = r[j0 + 2 * e + 1];
           ei[e] = q[j0 + 2 * e];

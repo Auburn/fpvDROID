@@ -27,8 +27,8 @@ inline void ring_get(const float *ring, size_t mask, uint64_t at, float *dst, si
 
 struct SampleRings {
   // The filters fill the rings a piece of samples ahead of the pulse tracking (w), and the decoder reads them only
-  // as far as the tracking has got (n: Decoder::filter_to). So the rings are twice what is read back: nothing
-  // written ahead lands on a sample still to be read. (From kepyur, gilankpam/kepyur 3c9f51d.)
+  // as far as the tracking has got (n: Decoder::track). So the rings are twice what is read back: nothing written
+  // ahead lands on a sample still to be read. (From kepyur, gilankpam/kepyur 3c9f51d.)
   static constexpr size_t kLook = 8191;  // how far back of n is read at most: 6.4 lines at 20 MS/s
   static constexpr size_t kSize = 2 * (kLook + 1);
   static constexpr size_t mask = kSize - 1;

@@ -95,7 +95,7 @@ public:
   // Each piece of up to kPiece samples goes through in two passes. First the filters, over the whole piece
   // (picture_filters.h): the luma and colour paths into the sample rings, and the sync path (a 1 MHz low-pass and a
   // 3-point median). Then the pulse tracking, a sample at a time (track), which reads the rings only as far as it has
-  // got itself (filter_to). So the filters run in one tight loop with the state in registers (a sample at a time
+  // got itself (R.n). So the filters run in one tight loop with the state in registers (a sample at a time
   // through everything, each filter's state goes through memory for every sample: a third of the decode thread on a
   // Pixel 8 Pro). A change to them (the standard, the comb filter) takes effect at the sample in hand all the same
   // (filters_change), so every sample gets the same arithmetic, in the same order, with the switches as they were
@@ -112,7 +112,6 @@ public:
       const size_t pn = std::min(cnt, kPiece);
       piece_d = d;
       piece_n0 = n;
-      piece_end = n + pn;
       snap = filt;
       snap_at = n;
       filt.run(R, d, pn, mb, comb);
@@ -121,7 +120,6 @@ public:
         k += quiet_run(mb + k, pn - k);
         if (k < pn) track(mb[k++]);
       }
-      filter_to(n);
       d += pn;
       cnt -= pn;
     }
@@ -136,10 +134,12 @@ private:
   const VideoStd *std_ = &kNtsc;
   SyncLevels levels;  // the polarity, the sync tip and blanking levels, the threshold the pulses are found by
   uint64_t n = 0;     // samples taken (the pulse tracking's count)
-  // push_block: the piece in hand (piece_n0: n at its first sample; piece_end: after its last)
-  static constexpr size_t kPiece = 512;
+  // push_block: the piece in hand (piece_n0: n at its first sample), as many samples as the filters take at a time.
+  // The filters write the rings a piece ahead of what is read.
+  static constexpr size_t kPiece = PictureFilters::kPiece;
+  static_assert(SampleRings::kSize >= SampleRings::kLook + 1 + kPiece);
   const float *piece_d = nullptr;
-  uint64_t piece_n0 = 0, piece_end = 0;
+  uint64_t piece_n0 = 0;
   // ... and the block: n after its last sample, and when that one was taken (0: not known)
   uint64_t blk_end = 0;
   double blk_t = 0;
@@ -147,7 +147,9 @@ private:
   bool od_valid = false;
   double od_ls = 0, od_T = 0;
   uint64_t od_at = UINT64_MAX;
-  SampleRings R;  // what the filters below have made of the samples (read as far as the tracking has got: filter_to)
+  // What the filters below have made of the samples. They are read as far as the pulse tracking has got: track()
+  // sets R.n to n before anything that reads them.
+  SampleRings R;
   // What the front end's channel filter took of the colour at each brightness, as the samples in hand went through
   // it (filtered_by; filter_colour.h): both drawers give it back
   FilterColour filter_colour;
@@ -225,14 +227,14 @@ private:
   }
 
   // The pulse tracking for the next sample (m: its sync-path value). The rings are read as far as it has got (see
-  // push_block): filter_to(n) gives them up to and including this sample before anything that uses them.
+  // push_block): R.n = n gives them up to and including this sample before anything that uses them.
   inline void track(float m) {
     const uint64_t now = n++;
     if (acquiring) {
       if (acq_n < acq.size()) {
         acq[acq_n++] = m;
       } else {
-        filter_to(n);
+        R.n = n;
         acquire();
       }
       return;
@@ -255,7 +257,7 @@ private:
         low = false;
         const double wid = (now - low_start) / fs * 1e6;
         if (wid > kHsMinUs && wid < kHsMaxUs) {
-          filter_to(n);
+          R.n = n;
           on_hsync(static_cast<double>(low_start), static_cast<double>(now - low_start));
         }
       }
@@ -267,7 +269,7 @@ private:
     // 5.1 us either side: the line freewheeled, the pulse came out as a stray one line off, and so did every
     // hsync after it, until the run of strays re-phased the grid six lines on.
     if (now > overdue_at() && !(low && (now - low_start) / fs * 1e6 < kHsMaxUs)) {
-      filter_to(n);
+      R.n = n;
       miss_run++;
       end_line(line_start + T, false);
     }
@@ -331,28 +333,29 @@ private:
     return od_at;
   }
 
-  // The rings are read up to sample `to`, not included: as far as the pulse tracking has got (see push_block; the
-  // filters have filled them further).
-  void filter_to(uint64_t to) { R.n = to; }
-
   // A change to the filters (change(): the standard, the comb filter) takes effect at the sample in hand, n, as when
   // they followed behind the pulse tracking. They have run on to the piece's end (push_block), so they are taken
   // back to n first: from their snapshot, through the same samples again (the same values into the rings, and the
   // state they leave at n). Then they are changed and run on to the piece's end again. The sync path, whose samples
   // the tracking has in hand already and which no change touches, is left as it was.
   template <typename F> void filters_change(F change) {
-    float scratch[kPiece];
+    const uint64_t end = R.w;  // the piece's end (or n, between pieces)
     const PictureFilters::SyncPath sync = filt.sync_path();
-    if (R.w > n) {
+    if (end > n) {
       filt = snap;
-      R.w = snap_at;
-      filt.run(R, piece_d + (snap_at - piece_n0), static_cast<size_t>(n - snap_at), scratch, comb);
+      refilter(snap_at, n);
     }
     change();
     snap = filt;
     snap_at = n;
-    if (piece_end > n) filt.run(R, piece_d + (n - piece_n0), static_cast<size_t>(piece_end - n), scratch, comb);
+    if (end > n) refilter(n, end);
     filt.set_sync_path(sync);
+  }
+  // ... the filters over the piece's samples [from, to) again, for the rings alone
+  void refilter(uint64_t from, uint64_t to) {
+    float unused[kPiece];
+    R.w = from;
+    filt.run(R, piece_d + (from - piece_n0), static_cast<size_t>(to - from), unused, comb);
   }
 
   void set_std(const VideoStd &s) {
@@ -822,7 +825,8 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   }
   _wr.assign(kHb + kTab, 0.f);
   _wi.assign(kHb + kTab, 0.f);
-  for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
+  if (_decimate)  // (a chunk's outputs, the halfband's reach or the channel filter's room, the four-wide overrun)
+    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);

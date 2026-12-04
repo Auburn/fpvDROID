@@ -1,10 +1,10 @@
 // fpvDROID decoder: the notch chain, the luma and colour paths a piece ahead of the pulse tracking for a line that is
 // not combed (the comb filter off; with it on the whole-line separator makes each line's brightness and colour
 // itself: line_separator.h), and the sync path's low-pass. Every sample of discriminator output (MHz) goes through
-// it into the sample rings: brightness through a 3 MHz low-pass (two sections) and a notch at the subcarrier (rings ~4 px after every
-// edge); colour mixed down by a free-running oscillator at the nominal subcarrier, whose phase belongs to the
-// absolute sample index (burst and picture share it), then a 4th-order Butterworth low-pass at 1.2 MHz (U/V
-// bandwidth) for each of U and V.
+// it into the sample rings: brightness through a 3 MHz low-pass (two sections) and a notch at the subcarrier (rings
+// ~4 px after every edge); colour mixed down by a free-running oscillator at the nominal subcarrier, whose phase
+// belongs to the absolute sample index (burst and picture share it), then a 4th-order Butterworth low-pass at 1.2 MHz
+// (U/V bandwidth) for each of U and V.
 #pragma once
 #include <complex>
 #include <cstddef>
@@ -20,11 +20,12 @@ namespace kp {
 
 class PictureFilters {
 public:
+  static constexpr size_t kPiece = 512;  // the most samples run() takes at a time (the decoder's pieces)
   PictureFilters(double fs, bool colour);
   void set_std(const VideoStd &s);
-  // The next cnt samples into the rings (R.w moves on by cnt): through the notch chain, or with raw (the comb filter,
-  // for the whole-line separator) as they are. And the sync path's value of each into sync[0..cnt): a 1 MHz
-  // low-pass, then the middle one of the last three.
+  // The next cnt (<= kPiece) samples into the rings (R.w moves on by cnt): through the notch chain, or with raw (the
+  // comb filter, for the whole-line separator) as they are. And the sync path's value of each into sync[0..cnt): a
+  // 1 MHz low-pass, then the middle one of the last three.
   // A filter that feeds back takes as long a sample as its feedback does, however little else is done: in a loop of
   // its own the sync path's low-pass cost as much as the notch chain's six sections together. So it rides in the
   // notch chain's spare lane (kepyur's, gilankpam/kepyur 3c9f51d).
