@@ -31,14 +31,6 @@ constexpr double kLagClear = 0.8;
 // Sums over a block are kept as this many partial sums side by side, one per position in a group of samples: the
 // compiler can then do a group at a time without being allowed to reorder float additions (-ffast-math).
 constexpr size_t kLanes = 8;
-// Where neither estimate reads a signal (weak_pick()): each path's noise kurtosis is the mean of its blocks' own
-// over the last ~kKurtBlocks blocks (once half that many are in), a block above kKurtBurst left out (the edge of a
-// burst of interference), and of that mean the highest yet, let down by kKurtDecay a second and kept within 2 ..
-// kKurtMax. Each path's SNR with it is smoothed by kWeakSmooth a block (~330 blocks: 17 ms at 20 MS/s).
-// Measured on the 34 two-path antenna recordings: a 100-block mean or a change of path at 2 times lost the gain on
-// cap2-152510; 400 blocks, a decay of 0.02 or smoothing of 0.01 kept it.
-constexpr size_t kKurtBlocks = 200;
-constexpr double kKurtBurst = 3, kKurtMax = 2.4, kKurtDecay = 0.005, kWeakSmooth = 0.003;
 
 // Four floats side by side (NEON on a phone, SSE on a PC), to and from memory wherever it lies.
 typedef float f4 __attribute__((vector_size(16)));
@@ -260,8 +252,7 @@ __attribute__((always_inline)) inline Combiner::Power Combiner::estimate(const M
   _m4b += (m.m4b - _m4b) * k;
   _c += (std::complex<double>(m.cr, m.ci) - _c) * k;
   const auto split = [](double m2, double m4, double &s, double &nz) {
-    s = std::sqrt(std::max(0.0, 2 * m2 * m2 - m4));
-    s = std::min(s, m2);
+    s = m2m4_signal(m2, m4);
     nz = std::max({m2 - s, 1e-4 * m2, 0.5});
   };
   Power p;
@@ -296,41 +287,6 @@ __attribute__((always_inline)) inline void Combiner::tally(double snra, double s
   _nb++;
 }
 
-// The path to use alone where neither path's estimate reads a signal (combine.h), brought up to date with this block
-// (m: its own moments, over n samples; wa, wb: the weights from the estimates, both 0 where neither reads one).
-// A carrier only lowers a path's kurtosis, so the highest of its running mean is where the path had least of one:
-// the noise's own (kKurtBlocks and the rest above). Both paths are measured alike, so where that comes out a little
-// high it does so on both, and the comparison between them holds. While a signal is read, the path in use follows the
-// weights (the one weighted the more), so that a fall-back starts from there; in one, it changes when the other
-// path's reading is kSwitch times its own (as Best's).
-void Combiner::weak_pick(const Moments &m, size_t n, double wa, double wb) {
-  const double kblk[2] = {m.m2a > 0 ? m.m4a / (m.m2a * m.m2a) : 9.0, m.m2b > 0 ? m.m4b / (m.m2b * m.m2b) : 9.0};
-  const double down = kKurtDecay * static_cast<double>(n) / _fs;
-  for (int i = 0; i < 2; i++) {
-    if (kblk[i] < kKurtBurst) {
-      _weak.blocks[i]++;
-      _weak.mean[i] += (kblk[i] - _weak.mean[i]) / static_cast<double>(std::min(_weak.blocks[i], kKurtBlocks));
-    }
-    if (_weak.blocks[i] >= kKurtBlocks / 2)
-      _weak.kurt[i] = std::clamp(std::max(_weak.kurt[i] - down, _weak.mean[i]), 2.0, kKurtMax);
-  }
-  // With noise of kurtosis k,  M2 = S + N  and  M4 = S^2 + 4 S N + k N^2,  so  (3 - k) S^2 + (2k - 4) M2 S = k M2^2 - M4
-  // (k = 2: M2M4 as estimate() has it). S reads above 0 where the kurtosis is below the noise's, not below 2.
-  const auto snr = [](double m2, double m4, double k) {
-    const double d = k - 2, rhs = k * m2 * m2 - m4;
-    if (rhs <= 0 || m2 <= 0) return 0.0;
-    const double s = std::min((-d * m2 + std::sqrt(d * d * m2 * m2 + (1 - d) * rhs)) / (1 - d), m2);
-    return s / std::max(m2 - s, 1e-4 * m2);
-  };
-  _weak.reading[0] += (snr(_m2a, _m4a, _weak.kurt[0]) - _weak.reading[0]) * kWeakSmooth;
-  _weak.reading[1] += (snr(_m2b, _m4b, _weak.kurt[1]) - _weak.reading[1]) * kWeakSmooth;
-  int &path = _weak.path;
-  if (wa + wb > 0)
-    path = wb > wa;
-  else if (_weak.reading[1 - path] > kSwitch * _weak.reading[path])
-    path = 1 - path;
-}
-
 // Combining: the statistics over the whole block, and both paths weighted by them.
 void Combiner::combine_block(cf *a, const cf *b, size_t n) {
   // The samples as plain floats (real, imaginary, real, ...), and every sum over the block in float, made double
@@ -355,8 +311,17 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
   const Power p = estimate(m, _init ? 0.01 : 1.0);  // the noise over ~5 ms
   const std::complex<double> rot = phase();         // turns B into step with A
   double wa = std::sqrt(p.sa) / p.na, wb = std::sqrt(p.sb) / p.nb;
-  weak_pick(m, n, wa, wb);
-  if (wa + wb <= 0) wa = 1 - _weak.path, wb = _weak.path;  // no signal read on either: one path alone (combine.h)
+  // Neither estimate reads a signal: one path alone, by the paths' weak readings (combine.h). The readings are
+  // kept up on every block, and the path follows the weights while there are any.
+  _weak[0].block(m.m2a, m.m4a, _m2a, _m4a, n, _fs);
+  _weak[1].block(m.m2b, m.m4b, _m2b, _m4b, n, _fs);
+  const bool read = wa + wb > 0;
+  if (read) {
+    _alone = wb > wa;
+  } else {
+    if (_weak[1 - _alone].snr() > kSwitch * _weak[_alone].snr()) _alone = 1 - _alone;
+    wa = 1 - _alone, wb = _alone;
+  }
   const double tot = wa + wb;
   const float wa_new = static_cast<float>(wa / tot);
   const float wbr_new = static_cast<float>(wb / tot * rot.real()), wbi_new = static_cast<float>(wb / tot * rot.imag());
@@ -389,7 +354,7 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
   _wbr = wbr_new;
   _wbi = wbi_new;
   const double snra = p.sa / p.na, snrb = p.sb / p.nb, snrc = snra + snrb;
-  tally(snra, snrb, snrc, snrc > 0 ? snrb / snrc : _weak.path);  // no signal read: the path used alone
+  tally(snra, snrb, snrc, read ? snrb / snrc : _alone);  // no signal read: the path used alone
 }
 
 // Select: the statistics as combining takes them, but over the block's first kStat samples only; then the path in

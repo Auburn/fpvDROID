@@ -27,14 +27,13 @@
 // and far fewer of the deep fades that make sparkles). Weights move smoothly from block to block.
 //
 // On a weak signal both estimates can read no signal at all for long stretches although one path carries the
-// picture: the adapter's own noise is a little heavier-tailed than Gaussian (M4 / M2^2 from 2.02 to 2.2 on the
-// antenna recordings, where Gaussian noise gives 2), which M2M4 reads as less than no signal, so a carrier below
-// about -4 to -7 dB over the whole stream reads as none. There the stream is one path alone, the one whose SNR
-// reads the higher once each path's own noise kurtosis is put in place of the 2 (weak_pick()). Falling back to A
-// alone lost a picture that only B had (the recordings ant4-232836, ant3-225940); keeping the last weights
-// stayed on the wrong path where the two take turns (ant3-225917, cap2-152510); using that corrected estimate for
-// the weights themselves was worse still: two weak paths added lose to one alone, and a dead path's noise read as
-// a little signal.
+// picture (m2m4.h has why). There the stream is one path alone: the one whose weak reading (WeakReading: its SNR
+// with the path's own noise kurtosis in the estimate) is the higher, changed over as Select changes path, when the
+// other's is kSwitch times that of the one in use. While a signal is read, the path in use is the one weighted
+// the more, so that a fall-back starts from there. Falling back to A alone lost a picture that only B had (the
+// recordings ant4-232836, ant3-225940); keeping the last weights stayed on the wrong path where the two take
+// turns (ant3-225917, cap2-152510); using the weak reading for the weights themselves was worse still: two weak
+// paths added lose to one alone, and a dead path's noise read as a little signal.
 //
 // Select (Diversity "Best", as kepyur has it): the cleaner path alone instead of the weighted sum, for less work.
 // The same sums, but over the first kStat samples of each block only, and the stream out is one path without its
@@ -48,6 +47,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "m2m4.h"
+
 namespace kp {
 
 using cf = std::complex<float>;
@@ -58,7 +59,8 @@ public:
   static constexpr int kMaxLag = 12;  // the largest time offset between the paths looked for, in samples
 
   // Select: the statistics are over this many samples of each block; a change of path wants the other path's SNR
-  // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most.
+  // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most. Combining's one path alone
+  // on a weak signal changes at kSwitch too, by the paths' weak readings.
   static constexpr size_t kStat = kBlock / 8;
   static constexpr double kSwitch = 1.41, kSnrCap = 30;
   // Select: each path's DC is the mean of this many of those samples (64 blocks: 1.6 ms at 40 MS/s, 26 lines of
@@ -136,15 +138,9 @@ private:
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
   // the weights in effect at the end of the last block (A's is real: B is the one that is turned)
   float _wa = 1, _wbr = 0, _wbi = 0;
-  // the path used alone where neither estimate reads a signal (weak_pick())
-  struct Weak {
-    double mean[2] = {2, 2};     // each path's mean block kurtosis (M4 / M2^2) over the last ~kKurtBlocks blocks ...
-    size_t blocks[2] = {0, 0};   // ... of this many so far
-    double kurt[2] = {2, 2};     // each path's noise kurtosis as found: the highest of that mean, let down slowly
-    double reading[2] = {0, 0};  // each path's SNR with its own kurtosis taken out, smoothed
-    int path = 0;                // 0: A, 1: B
-  } _weak;
-  void weak_pick(const Moments &m, size_t n, double wa, double wb);
+  // combining where neither estimate reads a signal
+  WeakReading _weak[2];  // each path's weak reading: A's, B's
+  int _alone = 0;        // the path used alone (0 = A, 1 = B); while a signal is read, the one weighted the more
   // time offset between the paths
   double _fs;
   int _lag;                    // B leads A by this many samples
