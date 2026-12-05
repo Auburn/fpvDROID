@@ -46,7 +46,8 @@ std::string Radio::status_json() {
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
     << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
-    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged << ",\"dsp_load\":" << num(_load)
+    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged
+    << ",\"gain_retries\":" << rs.gain_retries << ",\"dsp_load\":" << num(_load)
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
     << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"dead\":" << (_dead ? "true" : "false")
@@ -107,13 +108,14 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
     return;
   }
   KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
-          "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, %s %s%s lock %.2f fps %.0f, acq %llu "
+          "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, gain retries %u, %s %s%s lock %.2f fps %.0f, "
+          "acq %llu "
           "lost %llu rephase %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
           "%.1f, channel filter %.0f MHz, torn frames hidden %llu",
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
           _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
           (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-          (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged, _vstats.std_name,
+          (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged, rs.gain_retries, _vstats.std_name,
           _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
           (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
           (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.level_jumps,

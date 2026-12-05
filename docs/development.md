@@ -5,7 +5,7 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
 streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (fork:
-`gilankpam/wifi-sdr`, branch `kepyur-android`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
+`gilankpam/wifi-sdr`, branch `kepyur-base`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
 
@@ -122,8 +122,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
-  both antennas combined, fit two, though a missing one drops out by itself; it adds about half again to the work
-  of one of the two processing threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
+  both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
+  by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
+  threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
   --time`), and path B is still read, repaired and watched for clipping. Off: antenna A alone. A phone that had the
@@ -240,7 +241,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
-  combining (`combine.cpp`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
+  combining (`combine.cpp`; its estimate of signal and noise, and the reading it takes of a signal too weak for
+  that, `m2m4.h`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
   screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
   of their own, and what the log says of it (`blind_spot_repair.cpp`);
@@ -313,9 +315,12 @@ goggles before there is anything to watch.
 To see how long a phone's USB link holds up, `--ez soak true` streams at 40 MS/s after every open instead of
 watching; `fpvdroid.log` then has each stream fault as it happens (with what wifi-sdr itself reports) and the
 adapter's USB 3 power management at every open. `--es env WSDR_URB_DEPTH=512` passes a switch to wifi-sdr
-(several: comma-separated), in place from the next time the adapter is opened. `WSDR_WEDGE_US=0` is one: it turns
-off the chip's own recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status
-line counts that as `unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
+(several: comma-separated), in place from the next time the adapter is opened. That one is how many bulk-IN
+transfers the stream keeps posted (`RxSettings::depth`; 256 at 40 and 20 MS/s, about 10 ms at 40; at most 1024):
+more rides out longer pauses of the phone, as kepyur's 768 do on a loaded Quest 3S, and a phone whose usbfs memory
+runs short posts what fits and says so in the log. `WSDR_WEDGE_US=0` is another: it turns off the chip's own
+recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status line counts that as
+`unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
 cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the

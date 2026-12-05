@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
@@ -77,6 +78,9 @@ void Radio::open(int fd) {
   s.wide = true;
   s.agc = false;  // never the chip's own gain control (gain_control.h)
   s.gain_db = GainControl::kHigh;
+  // the debug switch WSDR_URB_DEPTH (the "env" extra): the bulk-IN transfers the stream keeps posted, in place of
+  // wifi-sdr's own number (RxSettings::depth: 0 leaves it to wifi-sdr, at most 1024)
+  if (const char *d = std::getenv("WSDR_URB_DEPTH")) s.depth = std::max(0, std::atoi(d));
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
   rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
   const auto caps = rx->caps();
