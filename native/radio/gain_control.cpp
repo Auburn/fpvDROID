@@ -40,7 +40,7 @@ bool GainControl::watch(const std::complex<float> *iq, size_t n, int64_t t_ms) {
   c.size = c.n ? static_cast<float>(std::sqrt(c.pw / static_cast<double>(c.n))) : 0.f;
   const bool clipped = c.shape < kClipped && c.size > kClipSize;
   next_window(t_ms);
-  if (!automatic() || !_enabled.load()) return false;  // by hand, or the chip's own: read, never moved
+  if (!ours()) return false;  // by hand, or the chip's own: read, never moved
   if (!c.low) {
     c.clipped_n = clipped ? c.clipped_n + 1 : 0;
     if (c.clipped_n < kClippedWindows) return false;

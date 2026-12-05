@@ -230,49 +230,6 @@ static void after_scan_by_system() {
   CHECK(w.mhz == 5843 && w.kind == Kind::Hdz);
 }
 
-// Which HDZero channels a scan tries: those whose middle the scan saw mostly kHdzMinDb over the floor, and those it saw
-// nothing of; not one over noise alone, nor one that a signal only reaches into.
-static void hdz_channels_worth_trying() {
-  const float none = BandMap::kNone;
-  CHECK(hdz_worth_trying(std::vector<float>(41, none)));
-  CHECK(hdz_worth_trying({}));
-  CHECK(!hdz_worth_trying(std::vector<float>(41, 2.f)));
-  CHECK(hdz_worth_trying(std::vector<float>(41, 14.f)));
-  std::vector<float> edge(41, 1.f);  // HDZero on the next channel reaches 10 MHz into this one's middle
-  for (int i = 21; i < 41; i++) edge[i] = 15;
-  CHECK(!hdz_worth_trying(edge));
-  std::vector<float> holes(41, 15.f);  // seen with gaps (the scan's DC points): what was seen counts
-  for (int i = 0; i < 41; i += 5) holes[i] = none;
-  CHECK(hdz_worth_trying(holes));
-  // every channel's middle fits in the steps the scan's plan takes, so the scan has seen it (kHdzChannels in band)
-  for (const auto &ch : kHdzChannels) CHECK(ch.hz > 5640e6 && ch.hz < 5950e6);
-}
-
-// The channels a scan tries, from its band picture (hdz_tries). An HDZero VTX on R4, seen by the steps around it: R4
-// is tried, with the level its middle stood at. Channels the scan saw with nothing wide on them are not; those it saw
-// nothing of are, with no level.
-static void hdz_tries_from_the_band_picture() {
-  BandMap map(5600e6, 6000e6, 0.5e6);
-  for (double centre = 5730e6; centre <= 5810e6; centre += 20e6) {
-    std::vector<float> db(1024, 0.f);
-    for (int i = 0; i < 1024; i++)
-      if (std::fabs(centre + (i - 512) * 40e6 / 1024 - 5769e6) < 11.5e6) db[i] = 20;
-    map.add(db, 40e6, centre, ScanPlan::kEdge, 1000);
-  }
-  const std::vector<HdzTry> tries = hdz_tries(map);
-  const auto tried = [&](const std::string &name) -> const HdzTry * {
-    for (const HdzTry &t : tries)
-      if (name == t.ch.name) return &t;
-    return nullptr;
-  };
-  CHECK(tried("R4") && tried("R4")->ch.hz == 5769e6 && std::fabs(tried("R4")->level_db - 20) < 3);
-  CHECK(!tried("R3") && !tried("F1") && !tried("F4") && !tried("R5"));  // seen, nothing wide in their middle
-  CHECK(tried("R1") && tried("R1")->level_db == 0);                     // past what these steps saw
-  CHECK(tried("R8") && tried("R8")->level_db == 0);
-  for (size_t i = 1; i < tries.size(); i++) CHECK(tries[i - 1].ch.hz < tries[i].ch.hz);  // in kHdzChannels' order
-  CHECK(hdz_tries(BandMap(5600e6, 6000e6, 0.5e6)).size() == kHdzChannels.size());  // nothing seen at all: every one
-}
-
 // ------------------------------------------------------------------------------- the plan and its extra steps
 // A signal on the air from lo to hi MHz, snr_db over the floor.
 struct Air {
@@ -522,8 +479,6 @@ int main() {
   after_scan_a_copy();
   pilots_of_two_systems();
   after_scan_by_system();
-  hdz_channels_worth_trying();
-  hdz_tries_from_the_band_picture();
   the_plan_and_a_new_scan();
   extra_step_centred_on_a_signal_cut_by_two();
   no_extra_step_for_a_signal_seen_whole();

@@ -121,6 +121,7 @@ private:
 
   bool two() const { return _setup.antennas == Diversity::Combine; }  // both antennas go through the decoder
   bool best() const { return _setup.antennas == Diversity::Best; }    // one at a time: _sel picks
+  bool uses_b() const { return _setup.antennas != Diversity::Off; }   // either way, antenna B's samples are read
   std::optional<double> read_level();
   void to_front_end(Block &&blk);
   void recycle(Block &blk);

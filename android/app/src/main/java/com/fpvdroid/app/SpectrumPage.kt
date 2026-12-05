@@ -98,18 +98,15 @@ internal class SpectrumPage(
         val hdz = spot.kind == SignalKind.HDZERO ||
             (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
         val ch = if (hdz) hdzChannel(spot.mhz) else null
-        if (ch != null) {
-            s.choose(Channels.nearest(ch.mhz, s.band, Channels.SAME_CHANNEL_MHZ), ch.mhz, hdz = true)
-            syncChannel()
-            on.onTune()
-            return
+        when {
+            ch != null -> s.choose(Channels.nearest(ch.mhz, s.band, Channels.SAME_CHANNEL_MHZ), ch.mhz, hdz = true)
+            spot.digital -> {
+                analogOnlyAt = SystemClock.uptimeMillis()
+                render(state)
+                return
+            }
+            else -> s.choose(spot.channel, spot.mhz, hdz = false)
         }
-        if (spot.digital) {
-            analogOnlyAt = SystemClock.uptimeMillis()
-            render(state)
-            return
-        }
-        s.choose(spot.channel, spot.mhz, hdz = false)
         syncChannel()
         on.onTune()
     }

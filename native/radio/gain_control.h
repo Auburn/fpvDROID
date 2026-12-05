@@ -94,9 +94,9 @@ public:
   // receiver's top gain max_db. What is known of the analog carrier watched last stays.
   void hdz_watch_started(double max_db) { _hdz.emplace(max_db); }
   // One stretch's level of the HDZero watch (rms: HdzGain::update). True: the app's pick has changed, as watch()
-  // says it. Like the analog pick it only moves while the gain is left to the app.
+  // says it. Like the analog pick it only moves while the gain is the app's.
   bool hdz_level(double rms) {
-    if (!_hdz || !automatic()) return false;
+    if (!_hdz || !ours()) return false;
     const double before = _hdz->gain();
     return _hdz->update(rms) != before;
   }
@@ -129,6 +129,8 @@ private:
   };
   void next_window(int64_t t_ms);
   void changed(int64_t t_ms);
+  // The gain is the app's to move: not held by hand, nor given to the chip's own gain control (set_enabled).
+  bool ours() const { return automatic() && _enabled.load(); }
 
   std::atomic<double> _hand_db{-1};        // set_by_hand()
   std::atomic<bool> _enabled{true};        // set_enabled()

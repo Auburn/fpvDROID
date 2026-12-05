@@ -528,8 +528,8 @@ static void hdz_gain_follows_the_level() {
 // --------------------------------------------------------------------------------------------- GainControl
 using GC = GainControl;
 
-// An HDZero watch: the app's pick is HdzGain's, which follows the level; by hand the gain holds and the level moves
-// nothing; the next analog watch has its own pick again, with what it knew of its carrier.
+// An HDZero watch: the app's pick is HdzGain's, which follows the level; by hand, or with the chip's own gain
+// control, the level moves nothing; the next analog watch has its own pick again, with what it knew of its carrier.
 static void gain_of_an_hdzero_watch() {
   GC g;
   g.watch_started(5769e6);
@@ -544,6 +544,10 @@ static void gain_of_an_hdzero_watch() {
   CHECK(!g.hdz_level(10) && g.for_tune(true).db == 30);  // by hand: held, and the pick stays where it was
   g.set_by_hand(-1);
   CHECK(g.for_tune(true).db == 18);
+  g.set_enabled(false);                                  // the chip's own gain control (KP_APP_GAIN=0): the same
+  CHECK(!g.hdz_level(10) && g.for_tune(true).chip && g.picked_db() == 18);
+  g.set_enabled(true);
+  CHECK(g.hdz_level(10) && g.for_tune(true).db == 24);   // the app's again: on from where it was
   g.hdz_watch_started(49);                               // each HDZero watch starts at kStart
   CHECK(g.for_tune(true).db == HdzGain::kStart);
   g.watch_started(5769e6);                               // analog again

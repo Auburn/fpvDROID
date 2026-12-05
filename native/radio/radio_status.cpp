@@ -102,8 +102,9 @@ std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
 void Radio::log_watch(const wsdr::RxStatus &rs) {
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, restarts "
-            "%llu, %s", _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
-            (unsigned long long)rs.mid_drops, (unsigned long long)rs.restarts,
+            "%llu, unwedged %llu, gain retries %u, %s", _watch_hz / 1e6, _gain.asked_db(), _load * 100,
+            (unsigned long long)_dropped.load(), (unsigned long long)rs.mid_drops, (unsigned long long)rs.restarts,
+            (unsigned long long)rs.unwedged, rs.gain_retries,
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }

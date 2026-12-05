@@ -10,6 +10,7 @@
 // dsp/hdz, its half of the radio hdz_watch.h).
 #pragma once
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -29,6 +30,7 @@
 #include "fallback_policy.h"
 #include "frame_gate.h"
 #include "gain_control.h"
+#include "hdz_scan.h"
 #include "hdz_watch.h"
 #include "pilots.h"
 #include "recording.h"
@@ -171,8 +173,11 @@ private:
     uint32_t gen;
     double fs, centre_hz, shift_hz;
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
+    // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
+    bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
   };
   enum Path { kPathA = 0, kPathB = 1 };
+  static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
   void dsp_loop();
   void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
@@ -183,7 +188,7 @@ private:
   void begin_scan();
   void begin_sweep();
   void begin_test();
-  // a watched bank, step by step (handle_watch)
+  // a watched bank of an analog watch, step by step (handle_watch)
   void handle_watch(Bank &b);
   void new_front_end(const Bank &b);
   bool stream_restarted(const Bank &b, int64_t t_ms);
@@ -191,14 +196,12 @@ private:
   void fall_back(double hz);
   void take_diversity(double fs);
   void watch_gain(const Bank &b, int64_t t_ms);
+  double write_watch_gain();
   std::vector<cf> &path_b(const Bank &b);
+  void record_bank(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
   void combine_antennas(const Bank &b, bool gap, int64_t t_ms);
   void demod_for_decoder(bool gap, double t_sampled);
-  // a watched bank of an HDZero watch, to its decoder (hdz_watch.h), which ends with the watch
-  void handle_watch_hdz(Bank &b);
-  void hdz_gain(double level);
-  void end_hdz();
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
@@ -209,14 +212,21 @@ private:
   void handle_sweep(Bank &b);
   void handle_test(Bank &b);
   void scan_step_done();
-  // after the analog plan: HDZero's channels worth trying (scan.h), each a step; then the scan ends (finish_scan)
-  bool start_hdz_steps();
-  void handle_scan_hdz(Bank &b);
   void finish_scan();
   void add_spectrum(const std::vector<float> &db, double centre_hz);
   static void unpack(const Bank &b, Path path, std::vector<cf> &out);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
+
+  // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
+  // and its gain. The scan's last part, after the analog plan: HDZero's channels worth trying (hdz_scan.h), each a
+  // step; then the scan ends (finish_scan).
+  void begin_watch_hdz(double hz);
+  void handle_watch_hdz(Bank &b);
+  void hdz_gain(double level);
+  void end_hdz();
+  bool start_hdz_steps();
+  void handle_scan_hdz(Bank &b);
 
   std::unique_ptr<wsdr::Receiver> _rx;
   std::mutex _rxm;  // _rx itself (open and close replace it; status_json reads it from another thread)
@@ -274,8 +284,8 @@ private:
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
   std::shared_ptr<FrontEnd> _fe;
-  uint32_t _fe_gen = ~0u;
-  uint64_t _watch_seq = 0;  // the last bank this watch took (with _fe_gen: does the next one follow on from it?)
+  uint32_t _watch_gen = ~0u;  // the stream the watch's last bank was of (either system's; none yet: ~0)
+  uint64_t _watch_seq = 0;  // the last bank this watch took (with _watch_gen: does the next one follow on from it?)
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
   size_t _snr_have = 0, _snr_need = 0;
@@ -330,7 +340,6 @@ private:
   HdzWatch::Settings _hdz_settings;
   std::unique_ptr<HdzWatch> _hdz;
   uint64_t _hdz_lost = 0;  // under _m: what the HDZero watches since open() lost in their queues, but the one on
-  uint32_t _hdz_gen = ~0u;  // the stream its last bank was of
 };
 
 int64_t now_ms();

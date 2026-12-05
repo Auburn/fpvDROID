@@ -184,8 +184,7 @@ HdzWatch::~HdzWatch() {
 
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
 std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
-  const bool both = two() || best();
-  unpack16(words, _iq, both ? &_iq_b : nullptr);
+  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr);
   const std::optional<double> level = read_level();
   const size_t pairs = _iq.size() / 2;
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
@@ -212,15 +211,14 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
 // would overload.
 std::optional<double> HdzWatch::read_level() {
   // every 16th sample (the chip's DC, ~2.4 of 2048, is far under HdzGain::kLow)
-  for (size_t i = 0; i + 1 < _iq.size(); i += 32) {
-    const double a = _iq[i] / 16.0, q = _iq[i + 1] / 16.0;
-    _lv_power += a * a + q * q;
-  }
-  if (two() || best())
-    for (size_t i = 0; i + 1 < _iq_b.size(); i += 32) {
-      const double a = _iq_b[i] / 16.0, q = _iq_b[i + 1] / 16.0;
-      _lv_power_b += a * a + q * q;
+  const auto add = [](const std::vector<int16_t> &iq, double &power) {
+    for (size_t i = 0; i + 1 < iq.size(); i += 32) {
+      const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
+      power += a * a + q * q;
     }
+  };
+  add(_iq, _lv_power);
+  if (uses_b()) add(_iq_b, _lv_power_b);
   _lv_samples += _iq.size() / 2;
   if (_lv_samples < HdzGain::kStretchS * kFs) return std::nullopt;
   const double n = static_cast<double>(_lv_samples) / 16;

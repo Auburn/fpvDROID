@@ -251,8 +251,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
   has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`), its gain (`hdz_gain.h`) and its OSD drawn
-  into the picture (`osd_draw.cpp`); the scan's HDZero channels and its try of each are in `scan.cpp`. The queues
-  between the radio's threads are `thread_queue.h`; what the radio says of itself is `radio_status.cpp`.
+  into the picture (`osd_draw.cpp`); the scan's HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
+  drives them (`radio_hdz.cpp`). The queues between the radio's threads are `thread_queue.h`; what the radio says of
+  itself is `radio_status.cpp`.
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
   undone (on a carrier put through a model of the chip), the Spectrum tab's band
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a

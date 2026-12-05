@@ -64,9 +64,11 @@ if(FPVDROID_RADIO)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
   # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_status.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_watch.cpp radio/osd_draw.cpp
-      radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp)
+  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/blind_spot_repair.cpp
+      radio/combine.cpp
+      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
+      radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp
+      radio/thread_placement.cpp)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
@@ -116,7 +118,7 @@ if(NOT ANDROID)
   # after
   add_executable(kp_scan_tests tests/scan_tests.cpp radio/pilots.cpp radio/scan.cpp radio/steps.cpp)
   target_include_directories(kp_scan_tests PRIVATE radio)
-  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp hdz_dsp)  # hdz_dsp: the scan's try of an HDZero channel
+  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_scan_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME scan COMMAND kp_scan_tests)
   # the decoder's sync tracking, on a signal the test makes itself
@@ -153,8 +155,8 @@ if(NOT ANDROID)
   target_compile_options(kp_wifi_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME wifi COMMAND kp_wifi_tests)
   # HDZero: kepyur's decoder on the synthetic transmitter (tools/hdz_tx.h): its carriers and picture, one antenna, two;
-  # the scan's try of a channel; the OSD's drawing
-  add_executable(kp_hdz_tests tests/hdz_tests.cpp radio/osd_draw.cpp radio/scan.cpp)
+  # the scan's HDZero part (which channels it tries, and the try); the OSD's drawing
+  add_executable(kp_hdz_tests tests/hdz_tests.cpp radio/hdz_scan.cpp radio/osd_draw.cpp)
   target_include_directories(kp_hdz_tests PRIVATE tools radio)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
