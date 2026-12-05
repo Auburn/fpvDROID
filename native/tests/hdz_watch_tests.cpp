@@ -129,15 +129,18 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
   CHECK(!st.log().empty());
 }
 
-// A watch whose pictures go somewhere slow (a screen that takes 50 ms a frame, for 60 a second): its decode queue
-// loses frames, and lost() counts them with the status's own count.
+// A watch whose pictures go nowhere (a screen that takes one and then no more): its decode queue fills and loses
+// frames, and lost() counts them with the status's own count. Whatever the computer's speed: the queue loses its
+// first frame once the decoder has made six, however long that takes it (under the thread sanitizer it makes ten a
+// second, and a screen that only took its time kept up with it).
 static void a_watch_that_falls_behind(const Banks &banks) {
   using Clock = std::chrono::steady_clock;
   HdzWatch::Settings settings;
   std::atomic<int> frames{0};
+  std::atomic<bool> stuck{true};
   HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &) {
     frames++;
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    while (stuck) std::this_thread::sleep_for(std::chrono::milliseconds(2));
   });
   const auto t0 = Clock::now();
   size_t n = 0;
@@ -146,15 +149,22 @@ static void a_watch_that_falls_behind(const Banks &banks) {
       std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
       watch.bank(bank, 0);
     }
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  // what is still on its way through the threads: until a frame is lost, for 10 s at most
+  for (int i = 0; i < 1000 && watch.status().dropped_decode == 0; i++)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  const auto sum = [](const HdzWatch::Status &s) { return s.dropped_fe + s.dropped_eq + s.dropped_decode; };
   const HdzWatch::Status st = watch.status();
+  const uint64_t lost = watch.lost();
+  const HdzWatch::Status later = watch.status();  // (frames may still be coming, and going)
+  const int shown = frames;
+  stuck = false;  // the watch ends with its decode thread free
   if (g_verbose)
-    std::printf("behind: %d frames shown, lost %llu (front end %llu, equalizer %llu, decode %llu)\n", frames.load(),
-                (unsigned long long)watch.lost(), (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
+    std::printf("behind: %d frames shown, lost %llu (front end %llu, equalizer %llu, decode %llu)\n", shown,
+                (unsigned long long)lost, (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
                 (unsigned long long)st.dropped_decode);
   CHECK(st.dropped_decode > 0);
-  CHECK(watch.lost() == st.dropped_fe + st.dropped_eq + st.dropped_decode);
-  CHECK(frames < static_cast<int>(3 * kSeconds * 60));  // (fewer shown than sent)
+  CHECK(lost >= sum(st) && lost <= sum(later));
+  CHECK(shown == 1);  // the one the screen took
 }
 
 // A watch that ends with its queues full and its threads at work ends all the same.
