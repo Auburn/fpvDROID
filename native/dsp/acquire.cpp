@@ -9,7 +9,10 @@
 
 namespace kp {
 
-std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn, float thr) {
+std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn) {
+  const std::optional<LevelPair> lv = SyncLevels::survey(buf, cnt, sgn);
+  if (!lv) return std::nullopt;
+  const float thr = 0.5f * (lv->tip + lv->blank);
   std::vector<double> edges;
   bool lo = false;
   size_t ls = 0;
@@ -30,7 +33,7 @@ std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt
     const double iv = (edges[k] - edges[k - 1]) / fs * 1e6;
     if (iv > 62.5 && iv < 65.0) good.push_back(iv);
   }
-  PulseScore s{edges.size(), static_cast<float>(good.size()) / (edges.size() - 1), 0};
+  PulseScore s{*lv, edges.size(), static_cast<float>(good.size()) / (edges.size() - 1), 0};
   if (!good.empty()) {
     std::sort(good.begin(), good.end());
     s.T_us = good[good.size() / 2];
@@ -106,8 +109,7 @@ std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cn
   return got;
 }
 
-UpsideDown::UpsideDown(double fs, double seconds)
-    : _fs(fs / kStep), _buf(static_cast<size_t>(seconds * fs / kStep), 0.f), _levels(fs / kStep, false) {}
+UpsideDown::UpsideDown(double fs) : _fs(fs / kStep), _buf(static_cast<size_t>(kAcqS * fs / kStep), 0.f) {}
 
 std::optional<UpsideDown::Scores> UpsideDown::feed(const float *m, size_t cnt, bool poor, float sign) {
   const size_t waited = static_cast<size_t>(std::min<uint64_t>(_wait, cnt));
@@ -124,9 +126,7 @@ std::optional<UpsideDown::Scores> UpsideDown::feed(const float *m, size_t cnt, b
   _wait = static_cast<uint64_t>(kEveryS * _fs * kStep);
   // as acquisition scores it (video.cpp: acquire)
   auto score = [&](float sgn) {
-    float t, b;
-    if (!_levels.survey(_buf, _buf.size(), sgn, t, b)) return 0.f;
-    const std::optional<PulseScore> ps = score_pulses(_buf, _buf.size(), _fs, sgn, 0.5f * (t + b));
+    const std::optional<PulseScore> ps = score_pulses(_buf, _buf.size(), _fs, sgn);
     return ps ? ps->score : 0.f;
   };
   const Scores s{score(sign), score(-sign)};

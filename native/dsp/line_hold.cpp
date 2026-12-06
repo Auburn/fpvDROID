@@ -43,14 +43,14 @@ void LineHold::enter() {
 
 void LineHold::acquired() {
   enter();
-  _found = 0;   // (no line has found its hsync yet)
+  _grace = 0;  // (no line counts as found before it is)
   _fold_n = 0;
 }
 
 void LineHold::jumped() {
   stale();
   _weak = false;
-  _found = ~0ull;
+  _grace = ~0ull;
   _fold_good = false;
   _unseen = 0;  // (only ever read while holding, and set again when that begins)
 }
@@ -59,7 +59,7 @@ void LineHold::restart() {
   jumped();
   _weak_ago = kNever;
   _unsure = 0;
-  _own = 0;
+  _found = 0;
 }
 
 // ---- a line ------------------------------------------------------------------------------------------------
@@ -68,9 +68,10 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
   Verdict v{l.next, l.T, std::nullopt, false};
   // Most lines find their hsync, and this one did: the grid as it is now is one to come back to, and one end of
   // the stretch of lines the line period is measured over.
-  if ((_found & 1) && !_weak && found64() >= kSure) sure(l.next, static_cast<uint64_t>(l.idx) + 1);
-  // ... and it is right (lost); the fold showing the hsync says so too, below
-  _unsure = (_own & 1) && std::popcount(_own) >= kSure ? 0 : std::min(_unsure + 1, kNever);
+  const bool found = _found & 1;
+  if (found && !_weak && found64() >= kSure) sure(l.next, static_cast<uint64_t>(l.idx) + 1);
+  // ... and, without the grace, it is right (lost); the fold showing the hsync says so too, below
+  _unsure = found && own64() >= kSure ? 0 : std::min(_unsure + 1, kNever);
   if (!l.broad) fold_line(s, l.start, l.sign);
   _weak_ago = _weak ? 0 : std::min(_weak_ago + 1, kNever);
   if (!_weak) {

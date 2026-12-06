@@ -212,6 +212,14 @@ static void a_dropout_is_coasted_through() {
                  (unsigned long long)bare.acquisitions);
 }
 
+// The pictures of v begun from t0 s on, and before t1, as when they began, without their pixels (in_place).
+static std::vector<Picture> begun(const std::vector<Picture> &v, double t0, double t1 = 1e9) {
+  std::vector<Picture> out;
+  for (const Picture &p : v)
+    if (p.times.t_first >= kT0 + t0 && p.times.t_first < kT0 + t1) out.push_back(Picture{{}, p.times});
+  return out;
+}
+
 // A block of samples missing from such a signal, as when the phone drops one: 30 lines and a part of a line. From
 // there on the signal's lines are not where the grid has them, and its fields begin 30 lines early. The fold of
 // the whole line shows where the hsync has gone, and the grid is put there; the pictures go on coming meanwhile,
@@ -238,15 +246,8 @@ static void a_block_missing_from_a_weak_signal() {
     const Watched w = watched(f, PictureOpts{}, nullptr, DecoderOpts{}, 18);
     const std::vector<Picture> &got = w.pics;
     const DecoderStats &st = w.st;
-    // (when they began, without their pixels)
-    const auto from = [](const std::vector<Picture> &v, double t0, double t1) {
-      std::vector<Picture> out;
-      for (const Picture &p : v)
-        if (p.times.t_first >= kT0 + t0 && p.times.t_first < kT0 + t1) out.push_back(Picture{{}, p.times});
-      return out;
-    };
-    const std::vector<Picture> after = from(got, 0.8, 1.6);
-    const size_t meanwhile = from(got, 0.6, 0.8).size(), due = from(whole, 0.8, 1.6).size(), placed = in_place(whole, after);
+    const std::vector<Picture> after = begun(got, 0.8, 1.6);
+    const size_t meanwhile = begun(got, 0.6, 0.8).size(), due = begun(whole, 0.8, 1.6).size(), placed = in_place(whole, after);
     const bool ok = st.losses == 0 && st.acquisitions == 1 && st.rephases >= 1 && st.rephases <= 2 && meanwhile >= 10 &&
                     after.size() + 1 >= due && placed + 1 >= after.size();
     CHECK(ok);
@@ -662,15 +663,9 @@ static void acquired_upside_down_then_upright() {
   Signal f = s;
   for (size_t i = 0; i < static_cast<size_t>(0.1 * kFs); i++) f.d[i] = -f.d[i];
   const Watched up = watch(on_a_carrier(s, 99, above), tuned), w = watch(on_a_carrier(f, 99, above), tuned);
-  const auto from = [](const std::vector<Picture> &v, double t0) {  // the pictures begun from t0 on, without pixels
-    std::vector<Picture> out;
-    for (const Picture &p : v)
-      if (p.times.t_first >= kT0 + t0) out.push_back(Picture{{}, p.times});
-    return out;
-  };
   const DecoderStats &st = w.st;
-  const std::vector<Picture> after = from(w.pics, 0.5);
-  const size_t due = from(up.pics, 0.5).size(), placed = in_place(up.pics, after);
+  const std::vector<Picture> after = begun(w.pics, 0.5);
+  const size_t due = begun(up.pics, 0.5).size(), placed = in_place(up.pics, after);
   const bool ok = st.losses == 1 && st.acquisitions == 2 && st.sign > 0 && st.colour && st.lock_recent > 0.9f &&
                   after.size() == due && placed == due && same_pictures(up.pics, w.pics, 8, 3);
   CHECK(ok);

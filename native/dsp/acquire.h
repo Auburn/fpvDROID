@@ -1,4 +1,4 @@
-// fpvDROID decoder: acquisition. What a buffer of the sync path's samples (60 ms) says of the signal, two ways:
+// fpvDROID decoder: acquisition. What a buffer of the sync path's samples (kAcqS) says of the signal, two ways:
 //  - By its pulses, the spike's way (score_pulses): with the levels from a histogram of the buffer
 //    (SyncLevels::survey), the pulses of an hsync's length between two crossings of the threshold, and how many of
 //    them come a line apart.
@@ -12,6 +12,8 @@
 //    a 63 us line that agree so by chance: once in hours of pure noise, and then the fold does not show a pulse,
 //    and the lock is given up again: LineHold::lost.)
 // Neither changes anything: the decoder does what they say (video.cpp: acquire).
+// fpvDROID: and later, while the lock is poor, whether the signal is plainly the other way up from how it was
+// acquired, by the first way's score (UpsideDown).
 #pragma once
 #include <cstddef>
 #include <optional>
@@ -22,13 +24,16 @@
 
 namespace kp {
 
+constexpr double kAcqS = 0.06;  // how long a stretch of the sync path acquisition looks at
+
 struct PulseScore {
-  size_t pulses;  // pulses of an hsync's length found
-  float score;    // the share of them that came a line after the one before
-  double T_us;    // ... and the line period by those: the one in the middle (0: none did)
+  LevelPair levels;  // the levels, from a histogram of the buffer (SyncLevels::survey)
+  size_t pulses;     // pulses of an hsync's length found against the threshold half way between them
+  float score;       // the share of them that came a line after the one before
+  double T_us;       // ... and the line period by those: the one in the middle (0: none did)
 };
-// buf[0..cnt) read with the polarity sgn against the threshold thr. Nothing: fewer than 30 such pulses.
-std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn, float thr);
+// buf[0..cnt) read with the polarity sgn. Nothing: no levels, or fewer than 30 such pulses.
+std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn);
 
 constexpr int kAcqParts = 8;
 struct FoldLock {
@@ -66,8 +71,8 @@ public:
     float own, other;  // the polarity the decoder has, and the other one (0: no pulses a line apart)
   };
 
-  // fs: the sync path's rate; seconds: how long a stretch to score
-  UpsideDown(double fs, double seconds);
+  // fs: the sync path's rate
+  explicit UpsideDown(double fs);
   // The sync path's next cnt samples. poor: the lock is poor now (nothing is collected while it is not); sign: the
   // polarity the decoder has. When a stretch is in: how it scores either way up, if the other way is plainly the
   // better one.
@@ -77,11 +82,10 @@ public:
 
 private:
   double _fs;               // of what is kept: the sync path's rate over kStep
-  std::vector<float> _buf;  // what is kept of the stretch ...
+  std::vector<float> _buf;  // what is kept of the stretch (kAcqS) ...
   size_t _n = 0;            // ... so far
   size_t _skip = 0;         // the next sample to keep is so many into the next cnt
   uint64_t _wait = 0;       // samples of the sync path still to pass over before the next stretch
-  SyncLevels _levels;       // (its own: for the histogram of survey, which would clear the decoder's)
 };
 
 }  // namespace kp
