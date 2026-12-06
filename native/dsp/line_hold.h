@@ -64,7 +64,10 @@ public:
   void jumped();
 
   // A line has ended, its own hsync found or not.
-  void count(bool found) { _found = (_found << 1) | (found ? 1u : 0u); }
+  void count(bool found) {
+    _found = (_found << 1) | (found ? 1u : 0u);
+    _own = (_own << 1) | (found ? 1u : 0u);
+  }
 
   struct Line {
     double start, next;  // where the line that has ended began, and where the one after it begins
@@ -99,13 +102,15 @@ public:
   bool lately(int lines) const { return _weak || _weak_ago < lines; }
   // Nearly every line finds its own hsync.
   bool clean() const { return !_weak && found64() >= kClean; }
-  // Holding, and the fold has not shown the hsync for as long as the lock had lasted when it last did (lines:
-  // since the acquisition; a lock a second old has earned a second of trust, one of moments found in a signal
-  // that then went has not): for kHoldS at least, and for the constructor's coast_s at most, which without
-  // coasting is no more than that (silent_s: for how long). The lock is lost.
+  // Nothing has shown the grid to be right (unsure: most lines finding their own hsync, or the fold showing it) for
+  // as long as the lock had lasted when something last did (lines: since the acquisition; a lock a second old has
+  // earned a second of trust, one of moments found in a signal that then went has not): for kHoldS at least, and
+  // for the constructor's coast_s at most, which without coasting is no more than that (silent_s: for how long).
+  // The lock is lost. Holding, that is the fold not showing the hsync; not holding, fewer than kSure of the last 64
+  // lines finding their own, with the fold not showing it where the grid is either. A re-phase ends neither.
   bool lost(double T, uint64_t lines) const {
-    const double lasted = (static_cast<double>(lines) - _unseen) * T;
-    return _unseen * T > std::clamp(lasted, kHoldS * _fs, std::max(kHoldS, _coast_s) * _fs);
+    const double lasted = (static_cast<double>(lines) - _unsure) * T;
+    return _unsure * T > std::clamp(lasted, kHoldS * _fs, std::max(kHoldS, _coast_s) * _fs);
   }
   // A dropout: holding, and the fold has shown nothing of the hsync for kCoastLines lines, so nothing of the
   // signal is left, and whatever is found in what comes in is noise. (Noise as large as the sync was deep crosses
@@ -115,7 +120,7 @@ public:
   // found neither where it had left them.) So the lines run on at their period and the fields at their rhythm,
   // and nothing moves either, until the fold shows the pulse again or the lock is given up (lost).
   bool coasting() const { return _coast_s > 0 && _weak && _unseen >= kCoastLines; }
-  double silent_s(double T) const { return _unseen * T / _fs; }
+  double silent_s(double T) const { return _unsure * T / _fs; }
   // The transmitter's line period, where a long stretch of lines has shown it (samples).
   std::optional<double> period() const { return _long_ok ? std::optional<double>(_T_long) : std::nullopt; }
   void forget_period() { _long_ok = false; }
@@ -169,6 +174,14 @@ private:
   int _weak_lines = 0;      // lines held so far
   int _weak_ago = kNever;   // lines since the fold last held
   int _unseen = 0;          // holding: lines since the fold last showed the pulse
+  // Lines since the grid was last shown to be right, in any state (lost): by most of the last 64 lines finding
+  // their own hsync (_own: as _found, but no line counts as found that did not find it, after a jump or an
+  // acquisition), or by the fold showing the hsync. Nothing else ends it: neither a re-phase, by the decoder's run of
+  // pulses or by the fold of the whole line, nor the fold taking over or letting go, which do end _unseen. (A lock
+  // whose grid had gone onto the picture's bright parts, upside down, re-phased from one to the next a few times a
+  // second and was never given up: after an acquisition on a VTX that was just powering up, 2026-12-06.)
+  int _unsure = 0;
+  uint64_t _own = 0;
   uint64_t _holds = 0;
   // the fold around where each line's hsync is due
   Fold _fold;

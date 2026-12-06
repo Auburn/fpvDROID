@@ -58,6 +58,8 @@ void LineHold::jumped() {
 void LineHold::restart() {
   jumped();
   _weak_ago = kNever;
+  _unsure = 0;
+  _own = 0;
 }
 
 // ---- a line ------------------------------------------------------------------------------------------------
@@ -67,6 +69,8 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
   // Most lines find their hsync, and this one did: the grid as it is now is one to come back to, and one end of
   // the stretch of lines the line period is measured over.
   if ((_found & 1) && !_weak && found64() >= kSure) sure(l.next, static_cast<uint64_t>(l.idx) + 1);
+  // ... and it is right (lost); the fold showing the hsync says so too, below
+  _unsure = (_own & 1) && std::popcount(_own) >= kSure ? 0 : std::min(_unsure + 1, kNever);
   if (!l.broad) fold_line(s, l.start, l.sign);
   _weak_ago = _weak ? 0 : std::min(_weak_ago + 1, kNever);
   if (!_weak) {
@@ -81,6 +85,7 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
       if (seen && found64() >= kClean && seen->pos > kRefMinUs * us && seen->pos < kRefMaxUs * us)
         _ref += std::max(0.05, 1.0 / ++_ref_n) * (seen->pos - _ref);
       _fold_good = seen && std::fabs(seen->pos - _ref) < 0.5 * us;
+      if (_fold_good) _unsure = 0;
     }
     return v;
   }
@@ -123,7 +128,7 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
     }
   }
   if (!seen) return v;
-  _unseen = 0;
+  _unseen = _unsure = 0;
   const double err = seen->pos - _ref;
   const double c = kSteer * err;
   if (std::fabs(err) < 0.5e-6 * _fs) sure(l.next + c, static_cast<uint64_t>(l.idx) + 1);

@@ -17,6 +17,7 @@
 #include <optional>
 #include <vector>
 
+#include "sync_levels.h"
 #include "video_std.h"
 
 namespace kp {
@@ -42,5 +43,45 @@ struct FoldLock {
 // known from before.
 std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cnt, double fs, float sign, int std_force,
                                         const VideoStd *std_now, std::optional<double> T_known);
+
+// fpvDROID: a signal acquired upside down. A VTX that was just powering up passed the first way with its sync at the
+// wrong end (2026-12-06: "sync high end ... score 0.44", where the same VTX had scored 0.97 the right way up); once
+// its picture was there, the grid found the picture's bright parts for pulses, re-phased from one to the next, and
+// neither found the hsync nor gave up: a grey flicker until the channel was changed. So while the lock is poor (few
+// lines find their hsync), a stretch of the sync path as long as acquisition's is scored the first way, both ways
+// up, every kEveryS: when the other way up scores kPlain or more, and better than the decoder's, the signal is
+// plainly upside down from how the decoder has it, and it is acquired again. The right way up, a clean signal scores
+// 0.95 and over (0.91 with the carrier 9 dB over the noise); a weak one held the right way up scored 0.02 to 0.14
+// the other way, and noise nothing either way. (A signal too noisy for kPlain loses its lock all the same, after half
+// a second with nothing showing the grid right: LineHold::lost.) Every kStep-th sample is kept: the sync path is a
+// 1 MHz low-pass, and steps of 0.2 us are fine enough for pulses of 3 to 6.5 us a line apart (the scores above came
+// out within 0.09 of those of every sample). On a weak recording, scored about once a second, it did not show in the
+// decoder's time; a clean lock is never poor, and never scored.
+class UpsideDown {
+public:
+  static constexpr float kPlain = 0.8f;
+  static constexpr double kEveryS = 0.5;
+  static constexpr int kStep = 4;
+  struct Scores {
+    float own, other;  // the polarity the decoder has, and the other one (0: no pulses a line apart)
+  };
+
+  // fs: the sync path's rate; seconds: how long a stretch to score
+  UpsideDown(double fs, double seconds);
+  // The sync path's next cnt samples. poor: the lock is poor now (nothing is collected while it is not); sign: the
+  // polarity the decoder has. When a stretch is in: how it scores either way up, if the other way is plainly the
+  // better one.
+  std::optional<Scores> feed(const float *m, size_t cnt, bool poor, float sign);
+  // Acquisition: nothing collected before it carries over.
+  void restart() { _n = 0; }
+
+private:
+  double _fs;               // of what is kept: the sync path's rate over kStep
+  std::vector<float> _buf;  // what is kept of the stretch ...
+  size_t _n = 0;            // ... so far
+  size_t _skip = 0;         // the next sample to keep is so many into the next cnt
+  uint64_t _wait = 0;       // samples of the sync path still to pass over before the next stretch
+  SyncLevels _levels;       // (its own: for the histogram of survey, which would clear the decoder's)
+};
 
 }  // namespace kp

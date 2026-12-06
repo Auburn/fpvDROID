@@ -106,4 +106,33 @@ std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cn
   return got;
 }
 
+UpsideDown::UpsideDown(double fs, double seconds)
+    : _fs(fs / kStep), _buf(static_cast<size_t>(seconds * fs / kStep), 0.f), _levels(fs / kStep, false) {}
+
+std::optional<UpsideDown::Scores> UpsideDown::feed(const float *m, size_t cnt, bool poor, float sign) {
+  const size_t waited = static_cast<size_t>(std::min<uint64_t>(_wait, cnt));
+  _wait -= waited;
+  if (!poor) {
+    _n = 0;
+    return std::nullopt;
+  }
+  size_t i = waited + (_n > 0 ? _skip : 0);  // (a stretch begun goes on a kStep from its last sample)
+  for (; i < cnt && _n < _buf.size(); i += kStep) _buf[_n++] = m[i];
+  _skip = i - std::min(i, cnt);
+  if (_n < _buf.size()) return std::nullopt;
+  _n = 0;
+  _wait = static_cast<uint64_t>(kEveryS * _fs * kStep);
+  // as acquisition scores it (video.cpp: acquire)
+  auto score = [&](float sgn) {
+    float t, b;
+    if (!_levels.survey(_buf, _buf.size(), sgn, t, b)) return 0.f;
+    const std::optional<PulseScore> ps = score_pulses(_buf, _buf.size(), _fs, sgn, 0.5f * (t + b));
+    return ps ? ps->score : 0.f;
+  };
+  const Scores s{score(sign), score(-sign)};
+  KP_LOGD("video: the lock is poor: it scores %.2f the way up it was acquired, %.2f the other", s.own, s.other);
+  if (s.other >= kPlain && s.other > s.own) return s;
+  return std::nullopt;
+}
+
 }  // namespace kp
