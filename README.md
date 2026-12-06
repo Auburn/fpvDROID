@@ -71,9 +71,10 @@ The app remembers your channel for next time.
   F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
 - The picture is 960 × 720 at 60 frames a second, or 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop);
   the app tells which by itself and says it on the status line. The VTX's other modes (1080p30, 720p30 and 50,
-  540p60, 16:9 540p90) are not decoded yet: their picture comes out scrambled. The flight controller's OSD is drawn
-  over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to
-  see the OSD's characters in their own proportions.
+  540p60, 16:9 540p90) are not decoded yet: the app shows no picture then, and the status line says which mode the
+  VTX is in (the VTX says so on its data link, beside the OSD; on a weak signal a frame of noise can come first). The
+  flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD
+  turns it off). Set View to 16:9 to see the OSD's characters in their own proportions.
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
   while the one in use is weak.
 - Gain on automatic follows the signal's level, as the HDZero decoder wants.

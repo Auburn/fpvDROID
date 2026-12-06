@@ -132,6 +132,8 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(json.find(std::string("\"mode\":\"") + mode.name + "\"") != std::string::npos);
   CHECK(json.find(std::string("\"diversity\":\"") + diversity_name(antennas) + "\"") != std::string::npos);
   CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":0") != std::string::npos);
+  // the transmitter sends no data link: nothing tells the frames' mode but their headers, and nothing is held back
+  CHECK(!st.undecoded && st.held == 0 && json.find("\"decoded\":true,\"held\":0,") != std::string::npos);
   CHECK(!st.log().empty());
 }
 
@@ -195,9 +197,38 @@ static void a_watch_not_yet_begun() {
   CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
 }
 
+// A VTX whose status packet names a mode the decoder does not take (dsp/hdz/mode.h, undecoded_mode): its frames are
+// held back on the equalizer thread (the synthetic transmitter has no data link: the recordings check that, by
+// hdz_replay and kp_sim), and the status says so in the same keys: no picture, and the VTX's mode, not the one its
+// headers seem to say.
+static void a_vtx_in_a_mode_not_decoded() {
+  HdzWatch::Status st;
+  st.fe.locked = true;
+  st.fe.mode = &hdz::k540p90crop;  // (a 1080p30 header reads as 540p90 crop)
+  st.fps = 45;                     // frames decoded a moment ago, before the status packet came
+  const auto json_of = [&] {
+    std::ostringstream o;
+    st.json(o);
+    return o.str();
+  };
+  std::string json = json_of();
+  CHECK(st.std_name() == "HDZero 540p90 crop" && json.find("\"video\":{\"locked\":true") != std::string::npos);
+  CHECK(json.find("\"mode\":\"540p90 crop\",\"decoded\":true") != std::string::npos);
+
+  st.undecoded = hdz::vtx_mode(0x77);
+  st.held = 12;
+  json = json_of();
+  CHECK(st.std_name() == "HDZero 1080p30");
+  CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
+  CHECK(json.find("\"std\":\"HDZero 1080p30\"") != std::string::npos);
+  CHECK(json.find(",\"hdz\":{\"locked\":true,\"mode\":\"1080p30\",\"decoded\":false,\"held\":12,") != std::string::npos);
+  CHECK(st.log().find(" locked 1080p30 (not decoded) carrier ") != std::string::npos);
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   a_watch_not_yet_begun();
+  a_vtx_in_a_mode_not_decoded();
   const Banks banks = banks_of_the_vtx();
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);

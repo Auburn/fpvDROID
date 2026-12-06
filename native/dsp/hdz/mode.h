@@ -14,6 +14,9 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+
+#include "datalink.h"
 
 namespace hdz {
 
@@ -92,5 +95,43 @@ class ModeVote {
   int agree_ = 0, other_ = 0;  // headers in a row that said mode_ (until settled); those that said another, less
                                // those that said mode_ (never below 0)
 };
+
+// The VTX's own word on its mode: the first byte of its status packet (the data link: Osd::status), as the goggles
+// read it (hdzero-goggle src/core/msp_displayport.c, camTypeDetect; the names after its video_resolution_t). The
+// decoder takes two of them. The rest are named so that a watch can say which mode it cannot show: their frames are
+// not those of kModes, but the headers alone do not tell (a 1080p30 header runs to symbol 34, and reads as 540p90
+// crop), and the picture they decode to is noise.
+struct VtxMode {
+  uint8_t code;
+  const char *name;
+  const Mode *decoded;  // the decoder's mode for it; nullptr: a mode the decoder does not take
+};
+inline constexpr VtxMode kVtxModes[] = {  // (camTypeDetect's order)
+    {0xAA, "720p60", &k720p60},
+    {0x99, "720p60", &k720p60},  // (what a VTX with a 4:3 camera sent in 720p60, 2026-12-06)
+    {0x66, "720p50", nullptr},
+    {0xCC, "720p30", nullptr},
+    {0xEE, "540p90", nullptr},      // 16:9
+    {0x55, "960x720p60", nullptr},  // (not seen on the air here)
+    {0x44, "540p90 crop", &k540p90crop},
+    {0x33, "540p60", nullptr},
+    {0x77, "1080p30", nullptr},
+    {0xBB, "1080p24", nullptr},
+};
+// The mode a status packet's first byte names; nullptr: a byte the goggles do not know.
+inline const VtxMode *vtx_mode(uint8_t code) {
+  for (const VtxMode &m : kVtxModes)
+    if (m.code == code) return &m;
+  return nullptr;
+}
+// The mode the VTX says it is in, when that is one the decoder does not take: then its frames are not shown, whatever
+// their headers seem to say, and the watch names the mode instead. nullptr otherwise (no status packet yet, a mode the
+// decoder takes, a byte the goggles do not know): the headers decide alone, as they do before the data link has a
+// packet. The status byte only ever keeps frames back; it never picks between the decoder's modes.
+inline const VtxMode *undecoded_mode(const Osd &link) {
+  if (!link.have_status) return nullptr;
+  const VtxMode *m = vtx_mode(link.status[0]);
+  return m && !m->decoded ? m : nullptr;
+}
 
 }  // namespace hdz

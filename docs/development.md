@@ -186,8 +186,15 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   a fade (540p90's long header can look like two). The status says the mode (`"std":"HDZero 540p90 crop"`,
   `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display is asked for 90 Hz. The goggles
   name the mode by the first byte of the VTX's status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60,
-  0x44 540p90 crop); the VTX's other modes (1080p30, 720p30 and 50, 540p60, the 16:9 540p90) need a recording of each
-  first.
+  0x44 540p90 crop, and seven more: `kVtxModes` in `mode.h`). The VTX's other modes (1080p30 and 24, 720p50 and 30,
+  540p60, the 16:9 540p90, 960 × 720p60) are not decoded, and their headers do not tell them apart (a 1080p30 header
+  runs to symbol 34 and reads as 540p90 crop: its frames decode as noise). So the status byte vetoes: once the data
+  link has a status packet naming one of those (`undecoded_mode`), the watch's equalizer thread holds every frame back,
+  the status names the VTX's mode instead (`"std":"HDZero 1080p30"`, `"hdz":{"mode":"1080p30","decoded":false}`,
+  "locked 1080p30 (not decoded)" in the log) and the app says it cannot show that mode yet. The byte never picks
+  between the two decoded modes, and with no status packet (none decoded yet, or a byte the goggles do not know) the
+  headers decide alone: the frames before the first packet are shown, noise and all. `hdz_replay` holds them back the
+  same way and counts them. Decoding the other modes needs a recording of each first.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each

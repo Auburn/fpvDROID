@@ -2,7 +2,7 @@
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
 // its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in either
-// of the VTX modes it takes (mode.h), and a VTX that changes mode.
+// of the VTX modes it takes (mode.h), and a VTX that changes mode; and the VTX's status byte for its mode.
 //
 //   kp_hdz_tests          every case; exits 1 if any fails
 //   kp_hdz_tests -v       ... with each run's numbers
@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <random>
 #include <string>
 #include <vector>
@@ -519,11 +520,50 @@ static void the_osd_in_the_picture() {
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
 }
 
+// The VTX's own word on its mode, the first byte of its status packet (mode.h, kVtxModes: the goggles' bytes), and
+// what a watch goes by (undecoded_mode): a status packet that names a mode the decoder does not take keeps the frames
+// off the screen; nothing else does (no packet yet, a mode the decoder takes, a byte the goggles do not know).
+static void the_vtx_says_its_mode() {
+  struct Want {
+    uint8_t code;
+    const char *name;
+    const hdz::Mode *decoded;
+  };
+  const Want want[] = {{0xAA, "720p60", &hdz::k720p60}, {0x99, "720p60", &hdz::k720p60},
+                       {0x44, "540p90 crop", &hdz::k540p90crop}, {0x66, "720p50", nullptr},
+                       {0xCC, "720p30", nullptr}, {0xEE, "540p90", nullptr}, {0x55, "960x720p60", nullptr},
+                       {0x33, "540p60", nullptr}, {0x77, "1080p30", nullptr}, {0xBB, "1080p24", nullptr}};
+  for (const Want &w : want) {
+    const hdz::VtxMode *m = hdz::vtx_mode(w.code);
+    CHECK(m && m->code == w.code && std::strcmp(m->name, w.name) == 0 && m->decoded == w.decoded);
+  }
+  int known = 0;
+  for (int c = 0; c < 256; c++) known += hdz::vtx_mode(uint8_t(c)) != nullptr;
+  CHECK(known == int(std::size(want)));  // and no other byte
+  for (const hdz::VtxMode &m : hdz::kVtxModes) CHECK(!m.decoded || std::strcmp(m.name, m.decoded->name) == 0);
+
+  hdz::Osd link;  // the data link as the front end holds it: no status packet yet
+  link.status[0] = 0x77;
+  CHECK(hdz::undecoded_mode(link) == nullptr);
+  link.have_status = true;  // a 1080p30 VTX's (rec-221735)
+  const hdz::VtxMode *u = hdz::undecoded_mode(link);
+  CHECK(u && u->code == 0x77 && std::strcmp(u->name, "1080p30") == 0);
+  for (uint8_t c : {0xAA, 0x99, 0x44, 0x00, 0x12, 0xFF}) {  // decoded, or not a mode the goggles know
+    link.status[0] = c;
+    CHECK(hdz::undecoded_mode(link) == nullptr);
+  }
+  for (uint8_t c : {0x66, 0xCC, 0xEE, 0x55, 0x33, 0xBB}) {
+    link.status[0] = c;
+    CHECK(hdz::undecoded_mode(link) == hdz::vtx_mode(c));
+  }
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   the_carriers();
   the_picture();
   the_osd_in_the_picture();
+  the_vtx_says_its_mode();
   hdz_channels_worth_trying();
   hdz_tries_from_the_band_picture();
   the_scans_try();
