@@ -177,9 +177,11 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   this one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames
   284 symbols apart instead of 426, 39 more of the header's symbols after it, the picture 45 units wide in 67 rows.
   Each frame's header says its mode (by the frame's symbol 17 a 540p90 header is still going on and a 720p60 picture
-  has begun); the frames go by the mode three headers in a row said, and one whose header says another is not
-  delivered (a fade can cut a 540p90 header short, which then reads as 720p60), so a VTX set to another mode costs
-  two frames. The status says the mode (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it,
+  has begun). A new decoder (a new watch, a change of Diversity) takes the mode of its first three headers; after
+  that another mode takes 60 more headers saying it than saying the settled one, about a second (a VTX changes mode
+  on the ground, and a fade can cut a 540p90 header short, which then reads as 720p60, now and then several in a
+  row). A frame whose header says another mode than the settled one is not delivered, and a header seen inside the
+  first 55 symbols of a frame is that frame's own, cut short by a fade (540p90's long header can look like two). The status says the mode (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it,
   and without Max screen Hz the display is asked for 90 Hz. The goggles name the mode by the first byte of the VTX's
   status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop); the VTX's other modes
   (1080p30, 720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.

@@ -364,14 +364,15 @@ static void a_clean_540p90_signal() {
 }
 
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 720p60 again, each a fresh transmitter (the
-// VTX starts its stream again). Within a few frames of each change the frames come in the new mode (each frame's
-// header says it), and no frame is delivered in the wrong mode. (The frame under way when the stream changes may
-// end before the new stream's first header and come out of both streams: the one frame a restarted stream can
-// cost, whatever the mode. It is left out.)
+// VTX starts its stream again). The fresh front end takes the first mode at once; each change takes 60 headers of
+// the new mode (about a second: FrontEnd::frame_mode_told), after which every frame comes in it; no frame is ever
+// delivered in the wrong mode. (The frame under way when the stream changes may end before the new stream's first
+// header and come out of both streams: the one frame a restarted stream can cost, whatever the mode. It is left
+// out.)
 static void a_vtx_that_changes_mode() {
   hdz::FrontEnd fe(1e6);
   struct Seg { const hdz::Mode *mode; double seconds; int frames = 0, wrong = 0; double worst = 1; bool first = true; };
-  Seg segs[] = {{&hdz::k720p60, 0.2}, {&hdz::k540p90crop, 0.25}, {&hdz::k720p60, 0.2}};
+  Seg segs[] = {{&hdz::k720p60, 0.3}, {&hdz::k540p90crop, 1.2}, {&hdz::k720p60, 1.4}};
   constexpr size_t kBank = 16384;
   std::vector<int16_t> a(2 * kBank);
   for (Seg &seg : segs) {
@@ -404,11 +405,38 @@ static void a_vtx_that_changes_mode() {
     if (g_verbose)
       std::printf("mode change, %s: %d frames of %d sent, %d in the wrong mode, worst %.4f\n", seg.mode->name,
                   seg.frames, sent_n, seg.wrong, seg.worst);
-    CHECK(seg.frames >= sent_n - 5);  // the lock again, and the mode told (the first one: the lock alone)
+    if (&seg == segs) {
+      CHECK(seg.frames >= sent_n - 5);  // the lock, and the first headers
+    } else {
+      CHECK(seg.frames >= sent_n - 66 && seg.frames <= sent_n - 55);  // 59 headers of the new mode not delivered
+    }
     CHECK(seg.wrong == 0);
     CHECK(seg.worst >= 0.999);
   }
   CHECK(fe.status().mode == &hdz::k720p60);
+}
+
+// A burst of misread headers: a VTX in 540p90 crop whose signal fades at the frames' symbols 16 and 17 ten times in a
+// row (the header itself seen, cut short after it: it reads as 720p60). Those ten frames go, the mode stays, and
+// every frame after them comes.
+static void a_burst_of_misread_headers() {
+  hdztx::Options o;
+  o.mode = &hdz::k540p90crop;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  const auto sym_s = [](int64_t f, int s) {  // when symbol s of frame f starts (every 11th frame one symbol longer)
+    return double(284 * f + f / 11 + s) * hdz::T / 27e6;
+  };
+  o.fade_a = [&](double t) {
+    for (int f = 40; f < 50; f++)
+      if (t >= sym_s(f, 16) && t < sym_s(f, 18)) return 0.001;
+    return 1.0;
+  };
+  const Run r = decode(o, 0.8, Ants::A);  // 72 frames sent
+  show("540p90 crop, ten headers misread", r);
+  CHECK(r.st.mode == &hdz::k540p90crop && r.other_mode == 0);
+  CHECK(r.frames >= 72 - 10 - 5 && r.frames <= 72 - 10);
+  CHECK(r.worst >= 0.999);
 }
 
 // The OSD drawn into the picture (osd_draw.h): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
@@ -466,6 +494,7 @@ int main(int argc, char **argv) {
   a_clean_signal();
   a_clean_540p90_signal();
   a_vtx_that_changes_mode();
+  a_burst_of_misread_headers();
   an_off_clock_and_noise();
   nothing_there();
   two_antennas_combined_through_fades();

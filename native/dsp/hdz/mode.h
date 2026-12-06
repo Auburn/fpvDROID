@@ -45,6 +45,11 @@ constexpr int MODE_AT = 17;
 inline const Mode &mode_of_header(int run) { return run >= MODE_AT - 2 ? k540p90crop : k720p60; }
 static_assert(k720p60.picture_from >= MODE_AT && k540p90crop.picture_from > MODE_AT,
               "no picture cell is taken before the frame's mode is known");
+// The longest stretch at a frame's start that holds symbols of the header's kind (540p90 crop: 3 to 54). A fade can
+// cut the run short and leave 13 more after it, which look like a header of their own: a header seen within this
+// many symbols of a frame's start is that frame's, not a new one.
+constexpr int HEADER_SPAN = k540p90crop.picture_from;
+static_assert(k720p60.picture_from <= HEADER_SPAN, "the longest header is 540p90 crop's");
 
 // What holds a picture of any mode
 constexpr int MAX_W = 960, MAX_H = 720, MAX_ROWS = 90;

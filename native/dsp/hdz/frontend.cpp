@@ -21,10 +21,11 @@ constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band 
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
 // FrontEnd::cycle_ with nothing known: any place in the mode's cycle of long frames (mode.h)
 constexpr unsigned any_cycle(const Mode &m) { return (1u << m.long_every) - 1; }
-// headers in a row that say another mode before the frames go by it (FrontEnd::frame_mode_told). A 540p90 crop
-// header reads as 720p60 when a fade cuts its run short: on rough recordings 1 in 14, so two in a row a few times
-// a minute, three hardly ever.
-constexpr int MODE_RUN = 3;
+// How the frames' mode is settled (FrontEnd::frame_mode_told). A fresh front end takes the mode of its first
+// MODE_FIRST headers in a row. After that another mode takes MODE_CHANGE more headers saying it than saying the
+// settled one, about a second's frames: a VTX changes mode on the ground, never in flight, and a 540p90 crop header
+// reads as 720p60 when a fade cuts its run short (on rough recordings 1 in 14, now and then several in a row).
+constexpr int MODE_FIRST = 3, MODE_CHANGE = 60;
 constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule without their header being seen
 constexpr int GAIN_EVERY = 4;             // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
@@ -351,7 +352,8 @@ void FrontEnd::eq_apply(EqIn::Kind k) {
   if (k == EqIn::Unlock && in_frame_) dropped_++;
   in_frame_ = false, special_run_ = 0;
   have_start_ = false, cycle_ = any_cycle(*mode_), fly_ = 0;
-  other_run_ = 0;  // (the mode itself stays: a VTX keeps its mode)
+  agree_ = 0;  // (the mode and the headers against it stay: a VTX keeps its mode, and while a new one is not yet
+              // settled no frame comes, so the sync side unlocks every NO_FRAME symbols)
   for (Seen &s : seen_) s.in = nullptr;
   gain_ok_ = false;
   dl_.reset();
@@ -704,7 +706,7 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   // those that do not fit the symbols since the last start. With one place left the next frame is started on
   // schedule when its header does not show, for FLY_MAX frames in a row at most.
   special_run_ = special ? special_run_ + 1 : 0;
-  const bool seen = special_run_ == 13 && s >= 15;
+  const bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && s - 15 < frame_start_ + HEADER_SPAN);
   const Mode &m = *mode_;
   const int le = m.long_every, cyc = m.cycle();
   const bool known = (cycle_ & (cycle_ - 1)) == 0;
@@ -760,17 +762,21 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
 }
 
 // The frame under way is of mode m, as its header says: so are its picture's cells and its end. The frames (those
-// delivered, those started on schedule through a fade, the cycle of long frames) go by m once MODE_RUN headers in a
-// row have said it: a header misread moves nothing but its own frame, which is not delivered.
+// delivered, those started on schedule through a fade, the cycle of long frames) go by the settled mode, mode_: a
+// fresh front end's is 720p60 until MODE_FIRST headers in a row say it or another; then another mode takes
+// MODE_CHANGE more headers saying it than saying mode_ (other_ counts them, never below 0). A header misread moves
+// nothing but its own frame, which is not delivered.
 void FrontEnd::frame_mode_told(const Mode &m) {
   frame_mode_ = &m;
   if (&m == mode_) {
-    other_run_ = 0;
+    other_ = std::max(0, other_ - 1);
+    if (!settled_ && ++agree_ >= MODE_FIRST) settled_ = true;
     return;
   }
-  if (++other_run_ < MODE_RUN) return;
+  agree_ = 0;
+  if (++other_ < (settled_ ? MODE_CHANGE : MODE_FIRST)) return;
   mode_ = &m, shown_mode_ = &m;
-  other_run_ = 0;
+  settled_ = true, other_ = 0;
   cycle_ = any_cycle(m);
 }
 

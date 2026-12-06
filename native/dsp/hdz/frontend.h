@@ -61,9 +61,10 @@ class FrontEnd {
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1);
   // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
   // whole picture were received while locked, and the frame's mode (mode.h), which says how the cells make a
-  // picture. Each frame's header says its mode (mode_of_header); the frames go by the mode MODE_RUN headers in a
-  // row last said, and one whose header says another is not delivered (a header a fade has cut short reads as
-  // 720p60). So a VTX set to another mode costs MODE_RUN - 1 frames.
+  // picture. Each frame's header says its mode (mode_of_header); the frames go by the settled mode, and one whose
+  // header says another is not delivered (a header a fade has cut short reads as 720p60). A fresh front end
+  // settles on its first few headers' mode; after that another takes about a second's frames (frame_mode_told), so
+  // a VTX set to another mode while it is watched shows no picture for that long.
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
   // The same after the resampler: 27 MS/s samples with the carrier at 0 Hz, as Resampler::process writes them (so
   // the resampler can run on another thread). A front end fed only this way never uses its own resampler.
@@ -161,8 +162,10 @@ class FrontEnd {
   bool in_frame_ = false;
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
-  const Mode *mode_ = &k720p60;        // the frames' mode, as MODE_RUN headers in a row last said it
-  int other_run_ = 0;                  // headers in a row that said another mode
+  const Mode *mode_ = &k720p60;        // the frames' mode (frame_mode_told)
+  bool settled_ = false;               // mode_ was told by the headers, not taken for a start
+  int agree_ = 0, other_ = 0;          // headers in a row that said mode_ (until settled); those that said another,
+                                       // less those that said mode_
   const Mode *frame_mode_ = &k720p60;  // the frame under way's
   bool frame_seen_ = false;            // its header was seen (not started on schedule)
   unsigned cycle_ = 0x7f;    // the places in the cycle of mode_->long_every frames this frame can have, a bit each
