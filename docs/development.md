@@ -180,6 +180,13 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   stream is whole, 3 symbols (0.12 ms) past its end. Measured on the app's recordings of a real VTX: those symbols'
   units parse, line up with where the frame before left off, and join its picture above them. The synthetic
   transmitter sends frames the same way.
+- **The look** (`native/dsp/hdz/blocks.cpp`): where the goggles' DVR cannot tell how their picture is made (its HEVC,
+  at QP 34-39, keeps nothing that fine: pictures put on kepyur's steps lose them all through an HEVC at that QP), the
+  block decoder does what looks best on the app's recordings: the luma's zigzag coefficients 8 to 31 on half
+  kepyur's step (2048, the step of 4 to 7; kepyur's leaves a woven ripple over ground, leaves and sky, half takes it
+  out and keeps the edges), and the colour, 8 samples a row for 16 pixels, evaluated at each pixel's place instead of
+  every value twice. Neither costs anything. Not done: a deblocking filter (on the recordings it changed nearly
+  nothing).
 - **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's other change to the decoder): kepyur's decodes 720p60 (960 × 720); this
   one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames 284
   symbols apart instead of 426, 39 more of the header's symbols after it, the picture 45 units wide in 67 rows. Each

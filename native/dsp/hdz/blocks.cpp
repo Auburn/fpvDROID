@@ -75,15 +75,21 @@ inline int group(const Bits &x, int p, int32_t *out, int first, int cnt, int v, 
   return v ? p + cnt + cnt * v : p;
 }
 
-// thumb's orthonormal 8-point DCT basis: d[k][n], and d2 with every value twice (the colour, at the luma's width);
-// at[v][u]: the zigzag place of vertical frequency v, horizontal u.
+// thumb's orthonormal 8-point DCT basis: d[k][n]; d2, the same patterns at the luma's width for the colour (its 8
+// samples a row span 16 pixels): each pixel's value at its place, sample n's centre lying between pixels 2n and 2n + 1,
+// so the colour runs smoothly across a unit (kepyur's, and thumb's, had every value twice). How the goggles widen the
+// colour their DVR cannot show (its own colour coding wipes out detail that fine), so this is the way that looks
+// best; it costs nothing (the same table, other values). at[v][u]: the zigzag place of vertical frequency v,
+// horizontal u.
 struct Dct {
   float d[8][8], d2[8][16];
   uint8_t at[8][8];
   Dct() {
-    for (int k = 0; k < 8; k++)
-      for (int n = 0; n < 8; n++)
-        d[k][n] = d2[k][2 * n] = d2[k][2 * n + 1] = float(std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0)));
+    const auto basis = [](int k, double n) { return float(std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0))); };
+    for (int k = 0; k < 8; k++) {
+      for (int n = 0; n < 8; n++) d[k][n] = basis(k, n);
+      for (int m = 0; m < 16; m++) d2[k][m] = basis(k, (m - 0.5) / 2);
+    }
     for (int k = 0; k < 64; k++) at[ZIGZAG[k].v][ZIGZAG[k].u] = uint8_t(k);
   }
 };
@@ -91,7 +97,7 @@ struct Dct {
 const Dct DCT;
 
 // thumb._idct of a block's first SENT zigzag coefficients (all it can carry) x scale, to 8 lines of WD values,
-// `stride` apart: WD = 8, or 16 with every value twice. The coefficients sit in a corner of the block: horizontal +
+// `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the block: horizontal +
 // vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the sum of its
 // coefficients' patterns, WD values), then down: line i and line 7 - i are the even vertical frequencies' sum plus
 // and minus the odd ones'. Every place of the corner is done, zero or not: about 12 (luma) and 5 (chroma)
@@ -142,6 +148,14 @@ void unit_bits(const uint8_t *cells, uint8_t luma[2][88], uint8_t chroma[2][36])
 
 namespace {
 
+// The step of the luma's zigzag coefficients 8 to 31: 2048, the step of 4 to 7, half kepyur's (tables STEPS, 4096).
+// What the VTX's step is there the goggles' DVR cannot tell: its HEVC (QP 34-39) keeps no lattice that fine, as
+// pictures put on kepyur's steps and through an HEVC at that QP show. So the decoder takes the step that looks best
+// (the app's recordings of a real VTX, 2026-12-06, at 1, 0.7 and 0.5 of kepyur's): on kepyur's the blocks carry a
+// woven ripple, across ground and leaves and in the sky between branches, which half the step takes out, while the
+// edges, branches and texture stay (they are in the lower coefficients).
+constexpr int32_t HIGH_STEP = 2048;
+
 // The coefficients a block can carry, zigzag order: 32 (luma) and 16 (chroma), 0 where not sent or not read.
 void luma(const Bits &x, int32_t out[32]) {
   std::memset(out, 0, 32 * sizeof(int32_t));
@@ -161,12 +175,12 @@ void luma(const Bits &x, int32_t out[32]) {
     const int off[4] = {0, a, 2 * a, 2 * a + b}, wd[4] = {a, a, b, b};
     for (int k = 0; a + b && k < 4; k++) {
       int s = p + 4 + off[k];
-      out[8 + k] = s + wd[k] <= 88 ? (x.at(p + k) ? -1 : 1) * x.num(s, wd[k]) * STEPS[8] : 0;
+      out[8 + k] = s + wd[k] <= 88 ? (x.at(p + k) ? -1 : 1) * x.num(s, wd[k]) * HIGH_STEP : 0;
     }
   }
-  nxt = group(x, nxt, out, 12, 4, x.num(13, 3), STEPS[12]);
-  nxt = group(x, nxt, out, 16, 8, x.num(16, 3), STEPS[16]);
-  group(x, nxt, out, 24, 8, x.num(19, 2), STEPS[24]);
+  nxt = group(x, nxt, out, 12, 4, x.num(13, 3), HIGH_STEP);
+  nxt = group(x, nxt, out, 16, 8, x.num(16, 3), HIGH_STEP);
+  group(x, nxt, out, 24, 8, x.num(19, 2), HIGH_STEP);
 }
 
 void chroma(const Bits &x, int32_t out[16]) {
