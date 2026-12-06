@@ -104,6 +104,24 @@ struct Run {
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
 };
 
+// What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
+// that far.
+struct Sent {
+  const hdztx::Transmitter &tx;
+  std::vector<std::vector<uint8_t>> frames = {};
+  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest.
+  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
+    double best = 0;
+    for (const auto &s : frames) {
+      size_t eq = 0;
+      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
+      best = std::max(best, double(eq) / double(mode.stream));
+    }
+    return best;
+  }
+};
+
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
 // each antenna's samples as the bank unpacks them, the decoder told where the channel is (decoder_offset_hz).
 static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN) {
@@ -113,16 +131,10 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
-  std::vector<std::vector<uint8_t>> sent;  // each frame's cells as sent, made as the decoder gets that far
+  Sent sent{tx};
   double sum = 0;
   const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
-    while (int(sent.size()) < tx.frames_begun()) sent.push_back(tx.cells_of(int(sent.size())));
-    double best = 0;
-    for (const auto &s : sent) {
-      size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
-      best = std::max(best, double(eq) / double(mode.stream));
-    }
+    const double best = sent.nearest(cells, n, mode);
     r.other_mode += &mode != &tx.mode();
     r.frames++;
     r.worst = std::min(r.worst, best);
@@ -364,9 +376,36 @@ static void a_clean_540p90_signal() {
   CHECK(c.frames >= 22 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k540p90crop);
 }
 
+// How the VTX's mode is settled from what its frames' headers say (mode.h ModeVote): 720p60 for a start, another
+// mode from a fresh one's first headers at once, from a settled one only by MODE_CHANGE more headers for it than
+// against, so a burst of misread headers moves nothing.
+static void the_modes_vote() {
+  const hdz::Mode &a = hdz::k720p60, &b = hdz::k540p90crop;
+  const auto tell = [](hdz::ModeVote &v, const hdz::Mode &m, int times) {  // how often that changed the mode
+    int changes = 0;
+    for (int i = 0; i < times; i++) changes += v.told(m);
+    return changes;
+  };
+  hdz::ModeVote v;
+  CHECK(&v.mode() == &a);
+  CHECK(tell(v, b, hdz::MODE_FIRST - 1) == 0 && &v.mode() == &a);
+  CHECK(v.told(b) && &v.mode() == &b);
+  // settled: ten headers misread leave it, and count for nothing once as many right ones have followed
+  CHECK(tell(v, a, 10) == 0 && tell(v, b, 10) == 0);
+  CHECK(tell(v, a, hdz::MODE_CHANGE - 1) == 0 && &v.mode() == &b);
+  CHECK(v.told(a) && &v.mode() == &a);  // the VTX was set to another mode
+  // a fresh one whose first headers say 720p60 is settled on it: as many of another mode no longer move it ...
+  hdz::ModeVote agreed;
+  CHECK(tell(agreed, a, hdz::MODE_FIRST) == 0 && tell(agreed, b, hdz::MODE_FIRST) == 0 && &agreed.mode() == &a);
+  // ... unless the lock broke among them: those were not headers in a row
+  hdz::ModeVote broken;
+  tell(broken, a, hdz::MODE_FIRST - 1), broken.stream_broken(), tell(broken, a, 1);
+  CHECK(tell(broken, b, hdz::MODE_FIRST) == 1 && &broken.mode() == &b);
+}
+
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 720p60 again, each a fresh transmitter (the
 // VTX starts its stream again). The fresh front end takes the first mode at once; each change takes 60 headers of
-// the new mode (about a second: FrontEnd::frame_mode_told), after which every frame comes in it; no frame is ever
+// the new mode (about a second: mode.h ModeVote), after which every frame comes in it; no frame is ever
 // delivered in the wrong mode. (The frame under way when the stream changes may end before the new stream's first
 // header and come out of both streams: the one frame a restarted stream can cost, whatever the mode. It is left
 // out.)
@@ -383,15 +422,9 @@ static void a_vtx_that_changes_mode() {
     o.snr_db = 35;
     o.seed = 7 + uint64_t(&seg - segs);
     hdztx::Transmitter tx(o);
-    std::vector<std::vector<uint8_t>> sent;
+    Sent sent{tx};
     const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
-      while (int(sent.size()) < tx.frames_begun()) sent.push_back(tx.cells_of(int(sent.size())));
-      double best = 0;
-      for (const auto &s : sent) {
-        size_t eq = 0;
-        for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
-        best = std::max(best, double(eq) / double(mode.stream));
-      }
+      const double best = sent.nearest(cells, n, mode);
       const bool straddles = seg.first && &seg != segs;  // (the old stream's frame under way)
       seg.first = false;
       if (straddles) return;
@@ -422,12 +455,13 @@ static void a_vtx_that_changes_mode() {
 // the 13 or more that follow look like another header). Those ten frames go, the mode stays, and every frame after
 // them comes.
 static void a_burst_of_misread_headers() {
+  const hdz::Mode &m = hdz::k540p90crop;
   hdztx::Options o;
-  o.mode = &hdz::k540p90crop;
+  o.mode = &m;
   o.offset_hz = 1e6;
   o.snr_db = 30;
-  const auto sym_s = [](int64_t f, int s) {  // when symbol s of frame f starts (every 11th frame one symbol longer)
-    return double(284 * f + f / 11 + s) * hdz::T / 27e6;
+  const auto sym_s = [&](int64_t f, int s) {  // when symbol s of frame f starts (every 11th frame one symbol longer)
+    return double(m.frame * f + f / m.long_every + s) * hdz::T / 27e6;
   };
   o.fade_a = [&](double t) {
     for (int f = 40; f < 50; f++)
@@ -493,6 +527,7 @@ int main(int argc, char **argv) {
   hdz_channels_worth_trying();
   hdz_tries_from_the_band_picture();
   the_scans_try();
+  the_modes_vote();
   a_clean_signal();
   a_clean_540p90_signal();
   a_vtx_that_changes_mode();

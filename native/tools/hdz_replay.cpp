@@ -51,7 +51,7 @@ struct Args {
 void print_status(const hdz::Status &s, double speed, FILE *to) {
   std::fprintf(to, "frames %llu locked %d carrier %.0f Hz clock %.1f ppm evm %.1f dB dropped %llu mode %s speed %.1f x "
                "real time\n", (unsigned long long)s.frames, int(s.locked), s.carrier_hz, s.clock_ppm, s.evm_db,
-               (unsigned long long)s.dropped, s.mode ? s.mode->name : "-", speed);
+               (unsigned long long)s.dropped, s.mode->name, speed);
 }
 
 void print_osd(const hdz::Osd &o, FILE *to) {
@@ -115,7 +115,7 @@ int replay(const Args &a) {
   hdz::Decoder dec({a.offset, a.avg, ants});
   hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * a.chunk), buf_b(in_b ? 2 * a.chunk : 0);
-  std::vector<uint8_t> last, drawn;  // the last frame written (repeated while none comes), and one with its OSD
+  std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
   const hdz::Mode *last_mode = nullptr;
   uint64_t pairs = 0, last_at = 0, repeats = 0;
   const auto out_frame = [&](const uint8_t *rgbx, size_t bytes) {

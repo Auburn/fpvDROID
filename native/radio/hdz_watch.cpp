@@ -448,7 +448,7 @@ void HdzWatch::Status::json(std::ostream &o) const {
   o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)
     << ",\"snr_a\":" << num(snr_db[0])
     << ",\"snr_b\":" << num(snr_db[1]) << "}";
-  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << (fe.mode ? fe.mode->name : "") << "\""
+  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << fe.mode->name << "\""
     << ",\"carrier_hz\":" << num(fe.carrier_hz)
     << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames
     << ",\"dropped\":" << fe.dropped << ",\"fps\":" << num(fps) << ",\"frame_age_ms\":" << frame_age_ms
@@ -471,7 +471,7 @@ std::string HdzWatch::Status::log() const {
                 antennas == Diversity::Off ? 1 : 2, active < 0 ? "" : active ? " (best: B)" : " (best: A)", level,
                 level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
                 (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
-                (unsigned long long)repins, fe.locked ? "locked" : "searching", fe.mode ? fe.mode->name : "",
+                (unsigned long long)repins, fe.locked ? "locked" : "searching", fe.mode->name,
                 fe.carrier_hz, fe.clock_ppm, fe.evm_db,
                 (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
                 (unsigned long long)link_bad);
