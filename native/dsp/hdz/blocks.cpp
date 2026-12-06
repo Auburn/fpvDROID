@@ -203,7 +203,7 @@ void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_
 
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
                  Profile *prof) {
-  n_cells = std::min(n_cells, mode.stream);
+  n_cells = std::min(n_cells, mode.stream());
   const int units = mode.units, w = mode.w;
   uint8_t pad[UNIT];
   int32_t coef[32];

@@ -1,8 +1,10 @@
 > fpvDROID: this directory is kepyur's `native/dsp/hdz/` (github.com/gilankpam/kepyur, GPL-2.0, at commit 8eeb161),
-> with one change: besides 720p60 it decodes the VTX's 540p90 crop (`mode.h`: the frames' headers say the VTX's
+> with two changes. Besides 720p60 it decodes the VTX's 540p90 crop (`mode.h`: the frames' headers say the VTX's
 > mode, and the frame schedule, the picture's start and size go by it; `FrontEnd::FrameFn`, `decode_frame` and
-> `Decoder::FrameFn` take or give the mode). 720p60 decodes exactly as before. Its notes below are kepyur's, of
-> 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
+> `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
+> frame's symbols before its header (720p60 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
+> stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
+> units grey. 720p60 decodes as before but for those units, each frame 3 symbols (0.12 ms) later. Its notes below are kepyur's, of 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
 > `native/tools/hdz_tx.h`, and the checks on kepyur-hd's recordings (`tests/check_*.py`) are not here: those
 > recordings are not public.

@@ -38,9 +38,13 @@ static bool g_verbose = false;
   } while (0)
 
 // The transmitter's carriers are where the decoder looks for them: no picture cell on a pilot (continual, or the
-// symbol's quarter of the scattered ones), and room in a frame's picture symbols for a whole picture, in each mode
-// (540p90 crop's odd symbols in 62 aside: a frame with four of them is 25 cells short, as the VTX's are).
+// symbol's quarter of the scattered ones), and room for a whole picture in each mode in a frame's picture symbols
+// (less its odd ones: 720p60's one, 540p90 crop's four at most) and the next frame's that bring its last cells
+// (720p60 symbol 2, 540p90 crop 0 to 2: mode.h TAIL_END). The frame's own have not: the rest goes in those.
 static void the_carriers() {
+  struct Room { const hdz::Mode *m; int picture, tail; };
+  const Room rooms[] = {{&hdz::k720p60, hdz::k720p60.frame - 19 - 1, 1},
+                        {&hdz::k540p90crop, hdz::k540p90crop.frame - hdz::k540p90crop.picture_from - 4, hdz::TAIL_END + 1}};
   const hdztx::Layout &L = hdztx::layout();
   for (int ph = 0; ph < 4; ph++) {
     int on_pilot = 0, on_scattered = 0, off_band = 0;
@@ -54,7 +58,10 @@ static void the_carriers() {
     CHECK(on_pilot == 0);
     CHECK(on_scattered == 0);
     CHECK(off_band == 0);
-    for (const hdz::Mode *m : hdz::kModes) CHECK(size_t(L.n_cell[ph]) * (m->frame - m->picture_from) >= m->stream);
+    for (const Room &r : rooms) {
+      CHECK(size_t(L.n_cell[ph]) * (r.picture + r.tail) >= r.m->stream());
+      CHECK(size_t(L.n_cell[ph]) * r.picture < r.m->stream());
+    }
   }
 }
 
@@ -72,12 +79,12 @@ static void the_picture() {
     const hdztx::Picture card = hdztx::test_card(5, m);
     std::vector<uint8_t> cells;
     hdztx::encode(card, m, cells);
-    CHECK(cells.size() == m.stream);
+    CHECK(cells.size() == m.stream());
     std::vector<uint8_t> rgbx(size_t(m.w) * m.h * 4);
     hdz::decode_frame(m, cells.data(), cells.size(), rgbx.data());
     float worst = 0;
     int sent = 0;
-    for (int y = 4; y < m.h - 8; y += 8)  // (the last row's last units are not sent)
+    for (int y = 4; y < m.h; y += 8)
       for (int x = 4; x < m.w; x += 8) {
         float want[3];
         expected_rgb(card, x, y, want);
@@ -116,7 +123,7 @@ struct Sent {
     for (const auto &s : frames) {
       size_t eq = 0;
       for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
-      best = std::max(best, double(eq) / double(mode.stream));
+      best = std::max(best, double(eq) / double(mode.stream()));
     }
     return best;
   }
