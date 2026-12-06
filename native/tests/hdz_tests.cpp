@@ -173,6 +173,7 @@ static void a_clean_signal() {
   CHECK(std::fabs(r.st.carrier_hz - 1e6) < 2e3);
   CHECK(r.st.evm_db < -25);
   CHECK(r.st.ant_snr_db[0] > 28);
+  CHECK(r.st.mode == &hdz::k720p60 && r.other_mode == 0);  // (its header goes on to symbol 18, as a real VTX's)
 }
 
 // The VTX's clock and carrier a little off, more noise, the channel on the other side of the centre.
@@ -416,9 +417,10 @@ static void a_vtx_that_changes_mode() {
   CHECK(fe.status().mode == &hdz::k720p60);
 }
 
-// A burst of misread headers: a VTX in 540p90 crop whose signal fades at the frames' symbols 16 and 17 ten times in a
-// row (the header itself seen, cut short after it: it reads as 720p60). Those ten frames go, the mode stays, and
-// every frame after them comes.
+// A burst of misread headers: a VTX in 540p90 crop whose signal fades over the frames' symbols 19 to 26 ten times in a
+// row (the header itself seen, its run of the header's kind gone where the mode is read: it reads as 720p60, and
+// the 13 or more that follow look like another header). Those ten frames go, the mode stays, and every frame after
+// them comes.
 static void a_burst_of_misread_headers() {
   hdztx::Options o;
   o.mode = &hdz::k540p90crop;
@@ -429,7 +431,7 @@ static void a_burst_of_misread_headers() {
   };
   o.fade_a = [&](double t) {
     for (int f = 40; f < 50; f++)
-      if (t >= sym_s(f, 16) && t < sym_s(f, 18)) return 0.001;
+      if (t >= sym_s(f, 19) && t < sym_s(f, 27)) return 0.001;
     return 1.0;
   };
   const Run r = decode(o, 0.8, Ants::A);  // 72 frames sent

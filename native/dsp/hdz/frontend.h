@@ -168,6 +168,8 @@ class FrontEnd {
                                        // less those that said mode_
   const Mode *frame_mode_ = &k720p60;  // the frame under way's
   bool frame_seen_ = false;            // its header was seen (not started on schedule)
+  const Mode *frame_begun_ = &k720p60; // the mode it was begun in (the settled one then)
+  int frame_header_like_ = 0;          // of its symbols MODE_FROM.. so far, those of the header's kind
   unsigned cycle_ = 0x7f;    // the places in the cycle of mode_->long_every frames this frame can have, a bit each
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
   bool frame_sched_ = false;             // this frame was started on schedule

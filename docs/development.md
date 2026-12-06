@@ -176,8 +176,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 - **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's one change to the decoder): kepyur's decodes 720p60 (960 × 720);
   this one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames
   284 symbols apart instead of 426, 39 more of the header's symbols after it, the picture 45 units wide in 67 rows.
-  Each frame's header says its mode (by the frame's symbol 17 a 540p90 header is still going on and a 720p60 picture
-  has begun). A new decoder (a new watch, a change of Diversity) takes the mode of its first three headers; after
+  Each frame's header says its mode: how many of its symbols 19 to 26 are of the header's kind (a real 720p60 VTX's
+  header goes on for 3 symbols after the 13, to symbol 18, and its picture begins at 19, overloaded or not; a 540p90
+  header goes on to 54). A new decoder (a new watch, a change of Diversity) takes the mode of its first three headers; after
   that another mode takes 60 more headers saying it than saying the settled one, about a second (a VTX changes mode
   on the ground, and a fade can cut a 540p90 header short, which then reads as 720p60, now and then several in a
   row). A frame whose header says another mode than the settled one is not delivered, and a header seen inside the

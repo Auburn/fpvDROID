@@ -38,13 +38,14 @@ inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, size_t(89 
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, size_t(66 * 45 + 18) * UNIT};
 inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop};
 
-// A frame's mode from its header, read at the frame's symbol MODE_AT: run is how many symbols of the header's kind
-// go on up to it from symbol 3. The 540p90 crop's go on to its symbol 54; by symbol 17 the picture of a 720p60 frame
-// has begun (its symbol 16 may be either).
-constexpr int MODE_AT = 17;
-inline const Mode &mode_of_header(int run) { return run >= MODE_AT - 2 ? k540p90crop : k720p60; }
-static_assert(k720p60.picture_from >= MODE_AT && k540p90crop.picture_from > MODE_AT,
-              "no picture cell is taken before the frame's mode is known");
+// A frame's mode from its header: header_like is how many of the frame's symbols MODE_FROM to MODE_TO are of the
+// header's kind. A real 720p60 VTX's header goes on for 3 symbols after the 13 (symbols 16 to 18), and its picture
+// begins at 19, whatever the signal (an overloaded one too); a 540p90 crop header goes on to symbol 54. Its picture's
+// cells are taken from symbol 17 (picture_from) before the mode is known: the header's symbols carry none, and a
+// frame whose header says another mode than the one it was begun in is not delivered (FrontEnd).
+constexpr int MODE_FROM = 19, MODE_TO = 26;
+inline const Mode &mode_of_header(int header_like) { return header_like >= 5 ? k540p90crop : k720p60; }
+static_assert(k540p90crop.picture_from > MODE_TO, "540p90 crop's header goes on past the symbols read");
 // The longest stretch at a frame's start that holds symbols of the header's kind (540p90 crop: 3 to 54). A fade can
 // cut the run short and leave 13 more after it, which look like a header of their own: a header seen within this
 // many symbols of a frame's start is that frame's, not a new one.

@@ -9,8 +9,8 @@
 // - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
-//   (the header the decoder finds the frame by), then up to the mode's first picture symbol one more (720p60) or 39
-//   more of the header's kind (540p90 crop), then the picture: its cells on each symbol's data carriers from the
+//   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
+//   to symbol 18) or 39 (540p90 crop, to 54); then the picture: its cells on each symbol's data carriers from the
 //   highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. In 540p90 crop one
 //   symbol in 62 is of the header's kind and carries no cells, as the real VTX's were seen to (mode.h); so a frame
 //   with four of them is 25 cells short of the whole picture, which is how the decoder gets it.
@@ -303,10 +303,12 @@ private:
       scattered[L.comb[n]] = true;
     }
     for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
-    // header-like (QPSK on the corners): the header, the 540p90 crop's symbols after it, and its odd symbol in 62
+    // header-like (QPSK on the corners): the header and the symbols of its kind after it, as real VTXs send them
+    // (720p60: 3, to symbol 18; 540p90 crop: 39, to 54), and the 540p90 crop's odd symbol in 62
     const bool crop90 = &m == &hdz::k540p90crop;
-    const bool in_picture = _fsym >= m.picture_from && _fsym < m.frame, odd = crop90 && in_picture && _sym % 62 == 0;
-    const bool header = (_fsym >= 3 && _fsym < (crop90 ? m.picture_from : 16)) || odd, picture = in_picture && !odd;
+    const int header_end = crop90 ? m.picture_from : 19;
+    const bool in_picture = _fsym >= header_end && _fsym < m.frame, odd = crop90 && in_picture && _sym % 62 == 0;
+    const bool header = (_fsym >= 3 && _fsym < header_end) || odd, picture = in_picture && !odd;
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
       // the header: QPSK on the 16QAM's corners, which the decoder tells from the picture's points by their size

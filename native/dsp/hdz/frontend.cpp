@@ -724,9 +724,12 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
     in_frame_ = true, have_start_ = true;
     frame_start_ = start;
     n_cells_ = 0;
-    frame_mode_ = mode_, frame_seen_ = seen;
+    frame_mode_ = frame_begun_ = mode_, frame_seen_ = seen, frame_header_like_ = 0;
   }
-  if (in_frame_ && frame_seen_ && s == frame_start_ + MODE_AT) frame_mode_told(mode_of_header(special_run_));
+  if (in_frame_ && frame_seen_ && s >= frame_start_ + MODE_FROM && s <= frame_start_ + MODE_TO) {
+    frame_header_like_ += special;
+    if (s == frame_start_ + MODE_TO) frame_mode_told(mode_of_header(frame_header_like_));
+  }
   const Mode &fm = *frame_mode_;
   if (!in_frame_ || s < frame_start_ + fm.picture_from) return false;
   frame_syms_++, frame_bad_ += err > BAD_SYM * na;
@@ -749,7 +752,9 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   }
   if (s != frame_start_ + fm.frame - 1) return false;
   in_frame_ = false;
-  if (&fm != mode_) {  // its header said another mode than the last ones did: misread, or a mode not settled yet
+  // its header said another mode than the last ones did (misread, or a mode not settled yet), or it was begun in
+  // another (its cells were taken for that one's picture)
+  if (&fm != mode_ || &fm != frame_begun_) {
     dropped_++;
     return false;
   }
