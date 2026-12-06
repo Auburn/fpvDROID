@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "datalink.h"
+#include "mode.h"
 #include "resample.h"
 
 namespace hdz {
@@ -22,6 +23,7 @@ struct Status {
   uint64_t frames, dropped;
   float ant_snr_db[2];  // per antenna: channel power over the noise on the empty carriers (0: none yet, or unlocked)
   int ants;             // 1 or 2: how many of ant_snr_db are set
+  const Mode *mode;     // the VTX's mode, as the frame headers' spacing last told it (720p60 until told otherwise)
 };
 
 // Seconds spent per stage (hdz_replay --bench).
@@ -51,14 +53,17 @@ struct EqIn {
 
 class FrontEnd {
  public:
-  using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells)>;
+  using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells, const Mode &mode)>;
   // offset_hz: where the carrier sits in the input; avg_cycles: scattered-pilot cycles (4 symbols each) the
   // channel estimate averages, centred on the symbol it equalizes. antennas: 1, or 2 for the adapter's two paths
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
   // them: same count, lined up with the first's).
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1);
   // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
-  // whole picture were received while locked.
+  // whole picture were received while locked, and the frame's mode (mode.h), which says how the cells make a
+  // picture. Each frame's header says its mode (mode_of_header); the frames go by the mode MODE_RUN headers in a
+  // row last said, and one whose header says another is not delivered (a header a fade has cut short reads as
+  // 720p60). So a VTX set to another mode costs MODE_RUN - 1 frames.
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
   // The same after the resampler: 27 MS/s samples with the carrier at 0 Hz, as Resampler::process writes them (so
   // the resampler can run on another thread). A front end fed only this way never uses its own resampler.
@@ -91,6 +96,7 @@ class FrontEnd {
     const float *h2r, *h2i, *noise;
   };
   bool equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  void frame_mode_told(const Mode &m);  // the header of the frame under way said m
   void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
   void eq_apply(EqIn::Kind k);
   void unlock();
@@ -155,7 +161,11 @@ class FrontEnd {
   bool in_frame_ = false;
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
-  unsigned cycle_ = 0x7f;    // the places in the cycle of 7 frames this frame can have, a bit each (equalize_symbol)
+  const Mode *mode_ = &k720p60;        // the frames' mode, as MODE_RUN headers in a row last said it
+  int other_run_ = 0;                  // headers in a row that said another mode
+  const Mode *frame_mode_ = &k720p60;  // the frame under way's
+  bool frame_seen_ = false;            // its header was seen (not started on schedule)
+  unsigned cycle_ = 0x7f;    // the places in the cycle of mode_->long_every frames this frame can have, a bit each
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
   bool frame_sched_ = false;             // this frame was started on schedule
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise
@@ -173,6 +183,7 @@ class FrontEnd {
   std::atomic<uint64_t> frames_{0}, dropped_{0};  // atomic: the equalizer writes, the sync side reads
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
+  std::atomic<const Mode *> shown_mode_{&k720p60};  // mode_, for status()
 };
 
 }  // namespace hdz

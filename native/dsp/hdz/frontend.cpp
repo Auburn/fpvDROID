@@ -19,9 +19,12 @@ constexpr double FS = 27e6, SP = FS / N;  // sample rate, carrier spacing
 constexpr int ACQ_SYMS = 200;             // symbols cp_start averages (ofdm.symbols)
 constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band up with the mask
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
-constexpr int LONG_EVERY = 7;             // frames are FRAME symbols apart and every 7th FRAME + 1 (60.00 Hz)
-constexpr int CYCLE = LONG_EVERY * FRAME + 1;      // symbols in 7 frames
-constexpr unsigned ANY_CYCLE = (1u << LONG_EVERY) - 1;  // FrontEnd::cycle_ with nothing known
+// FrontEnd::cycle_ with nothing known: any place in the mode's cycle of long frames (mode.h)
+constexpr unsigned any_cycle(const Mode &m) { return (1u << m.long_every) - 1; }
+// headers in a row that say another mode before the frames go by it (FrontEnd::frame_mode_told). A 540p90 crop
+// header reads as 720p60 when a fade cuts its run short: on rough recordings 1 in 14, so two in a row a few times
+// a minute, three hardly ever.
+constexpr int MODE_RUN = 3;
 constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule without their header being seen
 constexpr int GAIN_EVERY = 4;             // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
@@ -202,7 +205,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas)
       ci_(N),
       pow_bins_(N),
       seen_(look_ + 1, Seen{nullptr, 0}),
-      cells_(STREAM) {
+      cells_(MAX_STREAM) {
   if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
 }
 
@@ -238,7 +241,7 @@ void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, co
 }
 
 void FrontEnd::push_sync(const cf *y, size_t n, std::vector<EqIn> &out, const cf *y_b) {
-  static const FrameFn none = [](const uint8_t *, size_t) {};
+  static const FrameFn none = [](const uint8_t *, size_t, const Mode &) {};
   eq_out_ = &out;
   push_resampled(y, n, none, y_b);
   eq_out_ = nullptr;
@@ -347,7 +350,8 @@ void FrontEnd::eq_event(EqIn::Kind k) {
 void FrontEnd::eq_apply(EqIn::Kind k) {
   if (k == EqIn::Unlock && in_frame_) dropped_++;
   in_frame_ = false, special_run_ = 0;
-  have_start_ = false, cycle_ = ANY_CYCLE, fly_ = 0;
+  have_start_ = false, cycle_ = any_cycle(*mode_), fly_ = 0;
+  other_run_ = 0;  // (the mode itself stays: a VTX keeps its mode)
   for (Seen &s : seen_) s.in = nullptr;
   gain_ok_ = false;
   dl_.reset();
@@ -577,7 +581,7 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   const double t0 = now();
   const bool done = equalize_symbol(s, then.in->band, in.ph, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
   prof_.equalize += now() - t0;
-  if (done) on_frame(cells_.data(), n_cells_);
+  if (done) on_frame(cells_.data(), n_cells_, *frame_mode_);
 }
 
 bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
@@ -695,28 +699,34 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   // frames: ofdm.frame_starts (a run of 13 QPSK-like symbols, the frame starts 3 before it), then the picture
   // symbols' cells, thumb.picture_symbols / stream_bits
   // A fade, or an input too strong, can take a header and leave the picture symbols after it. The frames come
-  // FRAME symbols apart and every 7th FRAME + 1. cycle_ holds the places in that cycle of 7 the current frame can
-  // still have (a bit each; the long gap follows place 6): every header seen strikes those that do not fit the
-  // symbols since the last start. With one place left the next frame is started on schedule when its header does
-  // not show, for FLY_MAX frames in a row at most.
+  // m.frame symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle
+  // the current frame can still have (a bit each; the long gap follows the last place): every header seen strikes
+  // those that do not fit the symbols since the last start. With one place left the next frame is started on
+  // schedule when its header does not show, for FLY_MAX frames in a row at most.
   special_run_ = special ? special_run_ + 1 : 0;
-  const bool seen = special_run_ == 13 && s >= 15, known = (cycle_ & (cycle_ - 1)) == 0;
-  const bool due = !seen && known && fly_ < FLY_MAX && s == frame_start_ + FRAME + (cycle_ == 1 << (LONG_EVERY - 1)) + 15;
+  const bool seen = special_run_ == 13 && s >= 15;
+  const Mode &m = *mode_;
+  const int le = m.long_every, cyc = m.cycle();
+  const bool known = (cycle_ & (cycle_ - 1)) == 0;
+  const bool due = !seen && known && fly_ < FLY_MAX && s == frame_start_ + m.frame + (cycle_ == 1u << (le - 1)) + 15;
   if (seen || due) {
     const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-    const int n = int((gap * LONG_EVERY + CYCLE / 2) / CYCLE), longs = int(gap) - n * FRAME;  // frames, long gaps passed
+    const int n = int((gap * le + cyc / 2) / cyc), longs = int(gap) - n * m.frame;  // frames, long gaps passed
     unsigned next = 0;
-    for (int c = 0; c < LONG_EVERY; c++)
-      if ((cycle_ >> c & 1) && (c + n) / LONG_EVERY == longs) next |= 1u << (c + n) % LONG_EVERY;
-    cycle_ = have_start_ && gap < 64 * CYCLE && next ? next : ANY_CYCLE;
+    for (int c = 0; c < le; c++)
+      if ((cycle_ >> c & 1) && (c + n) / le == longs) next |= 1u << (c + n) % le;
+    cycle_ = have_start_ && gap < 64 * uint64_t(cyc) && next ? next : any_cycle(m);
     fly_ = due ? fly_ + 1 : 0;
     frame_sched_ = due, frame_syms_ = frame_bad_ = 0;
     if (in_frame_) dropped_++;
     in_frame_ = true, have_start_ = true;
     frame_start_ = start;
     n_cells_ = 0;
+    frame_mode_ = mode_, frame_seen_ = seen;
   }
-  if (!in_frame_ || s < frame_start_ + 17) return false;
+  if (in_frame_ && frame_seen_ && s == frame_start_ + MODE_AT) frame_mode_told(mode_of_header(special_run_));
+  const Mode &fm = *frame_mode_;
+  if (!in_frame_ || s < frame_start_ + fm.picture_from) return false;
   frame_syms_++, frame_bad_ += err > BAD_SYM * na;
   if (picture) {
     // decisions (ofdm.decide) as the four stream bits of thumb.stream_bits, XORed with the pattern, for every
@@ -731,12 +741,16 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
       }
     }
     const uint16_t *at = LAY.cell[ph];
-    const size_t n = std::min<size_t>(LAY.n_cell[ph], STREAM - n_cells_);
+    const size_t n = std::min<size_t>(LAY.n_cell[ph], fm.stream - n_cells_);
     for (size_t i = 0; i < n; i++) cells_[n_cells_ + i] = c[at[i]];
     n_cells_ += n;
   }
-  if (s != frame_start_ + FRAME - 1) return false;
+  if (s != frame_start_ + fm.frame - 1) return false;
   in_frame_ = false;
+  if (&fm != mode_) {  // its header said another mode than the last ones did: misread, or a mode not settled yet
+    dropped_++;
+    return false;
+  }
   if (frame_sched_ && 2 * frame_bad_ > frame_syms_) {  // started without a header and mostly noise (an input too strong
     dropped_++;                                         // gives whole frames of it): the last picture stays instead
     return false;
@@ -745,9 +759,25 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   return true;
 }
 
+// The frame under way is of mode m, as its header says: so are its picture's cells and its end. The frames (those
+// delivered, those started on schedule through a fade, the cycle of long frames) go by m once MODE_RUN headers in a
+// row have said it: a header misread moves nothing but its own frame, which is not delivered.
+void FrontEnd::frame_mode_told(const Mode &m) {
+  frame_mode_ = &m;
+  if (&m == mode_) {
+    other_run_ = 0;
+    return;
+  }
+  if (++other_run_ < MODE_RUN) return;
+  mode_ = &m, shown_mode_ = &m;
+  other_run_ = 0;
+  cycle_ = any_cycle(m);
+}
+
 Status FrontEnd::status() const {
   const double evm = evm_acc_;
-  Status st{locked_, offset_hz_ + cfo_ + SP, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0, frames_, dropped_, {}, ants_};
+  Status st{locked_, offset_hz_ + cfo_ + SP, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
+            frames_, dropped_, {}, ants_, shown_mode_};
   for (int x = 0; x < ants_; x++) {
     const float sg = signal_[x], n = noise_[x];
     st.ant_snr_db[x] = locked_ && sg > 0 && n > 0 ? 10 * std::log10(sg / n) : 0.0f;
