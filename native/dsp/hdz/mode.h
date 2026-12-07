@@ -24,6 +24,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 
 namespace hdz {
 
@@ -51,19 +52,16 @@ inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60};
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45};
 inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop};
 
-// What holds a picture of any mode: the most any of them has of each measure.
-template <class T>
-constexpr T largest(T Mode::*of) {
-  T most{};
-  for (const Mode *m : kModes) most = std::max(most, m->*of);
+// What holds a picture of any mode: the most any of them has of each measure (`of`: a member of Mode, or a function
+// of it).
+template <class Of>
+constexpr auto largest(Of of) {
+  auto most = std::invoke(of, *kModes[0]);
+  for (const Mode *m : kModes) most = std::max(most, std::invoke(of, *m));
   return most;
 }
 constexpr int MAX_W = largest(&Mode::w), MAX_H = largest(&Mode::h), MAX_ROWS = largest(&Mode::rows);
-constexpr size_t MAX_STREAM = [] {
-  size_t most = 0;
-  for (const Mode *m : kModes) most = std::max(most, m->stream());
-  return most;
-}();
+constexpr size_t MAX_STREAM = largest(&Mode::stream);
 
 // What a frame's header says its mode is: header_like is how many of the frame's symbols MODE_FROM to MODE_TO are of
 // the header's kind. A real 720p60 VTX's header goes on for 3 symbols after the 13 (symbols 16 to 18), and its

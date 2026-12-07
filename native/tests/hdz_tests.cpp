@@ -38,13 +38,8 @@ static bool g_verbose = false;
   } while (0)
 
 // The transmitter's carriers are where the decoder looks for them: no picture cell on a pilot (continual, or the
-// symbol's quarter of the scattered ones), and room for a whole picture in each mode in a frame's picture symbols
-// (less its odd ones: 720p60's one, 540p90 crop's four at most) and the next frame's that bring its last cells
-// (720p60 symbol 2, 540p90 crop 0 to 2: mode.h TAIL_END). The frame's own have not: the rest goes in those.
+// symbol's quarter of the scattered ones).
 static void the_carriers() {
-  struct Room { const hdz::Mode *m; int picture, tail; };
-  const Room rooms[] = {{&hdz::k720p60, hdz::k720p60.frame - 19 - 1, 1},
-                        {&hdz::k540p90crop, hdz::k540p90crop.frame - hdz::k540p90crop.picture_from - 4, hdz::TAIL_END + 1}};
   const hdztx::Layout &L = hdztx::layout();
   for (int ph = 0; ph < 4; ph++) {
     int on_pilot = 0, on_scattered = 0, off_band = 0;
@@ -58,9 +53,31 @@ static void the_carriers() {
     CHECK(on_pilot == 0);
     CHECK(on_scattered == 0);
     CHECK(off_band == 0);
-    for (const Room &r : rooms) {
-      CHECK(size_t(L.n_cell[ph]) * (r.picture + r.tail) >= r.m->stream());
-      CHECK(size_t(L.n_cell[ph]) * r.picture < r.m->stream());
+  }
+}
+
+// The transmitter's frames are laid out as a real VTX's (hdz_tx.h carries_cells): in each mode a frame's own picture
+// symbols have no room for its whole picture, and with the next frame's first symbols (720p60 symbol 2, 540p90 crop
+// 0 to 2: mode.h TAIL_END) they have. So the decoder's frames in the tests below end as they do on the air.
+static void the_frames_room() {
+  const hdztx::Layout &L = hdztx::layout();
+  for (const hdz::Mode *mp : hdz::kModes) {
+    const hdz::Mode &m = *mp;
+    // the symbols that carry cells: at a frame's start (the frame before's last), and of its own picture the fewest
+    // and the most a frame has, through every place the long frame and 540p90 crop's odd symbols (one in 62) take
+    int tail = 0, fewest = m.frame, most = 0;
+    uint64_t sym = 0;
+    for (int f = 0; f < 62 * m.long_every; f++) {
+      int first = 0, own = 0;
+      for (int s = 0; s < hdztx::frame_length(m, f); s++, sym++)
+        if (hdztx::carries_cells(m, s, sym)) (s <= hdz::TAIL_END ? first : own)++;
+      tail = first, fewest = std::min(fewest, own), most = std::max(most, own);
+    }
+    if (g_verbose)
+      std::printf("%s: a frame's own picture symbols %d to %d, the next frame's %d\n", m.name, fewest, most, tail);
+    for (int ph = 0; ph < 4; ph++) {
+      CHECK(size_t(L.n_cell[ph]) * (fewest + tail) >= m.stream());
+      CHECK(size_t(L.n_cell[ph]) * most < m.stream());
     }
   }
 }
@@ -363,7 +380,7 @@ static void the_scans_try() {
 }
 
 // A clean signal in 540p90 crop: after the lock and the frames that settle the mode, every frame comes, 90 a second,
-// cell for cell as sent (25 cells short when four odd symbols fall in it, as the VTX's frames are).
+// cell for cell as sent, its last units from the next frame's first symbols.
 static void a_clean_540p90_signal() {
   hdztx::Options o;
   o.mode = &hdz::k540p90crop;
@@ -529,6 +546,7 @@ static void the_osd_in_the_picture() {
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   the_carriers();
+  the_frames_room();
   the_picture();
   the_osd_in_the_picture();
   hdz_channels_worth_trying();

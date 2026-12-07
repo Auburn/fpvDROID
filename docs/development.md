@@ -183,12 +183,12 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 - **The look** (`native/dsp/hdz/blocks.cpp`): where the goggles' DVR cannot tell how their picture is made (its HEVC,
   at QP 34-39, keeps nothing that fine: pictures put on kepyur's steps lose them all through an HEVC at that QP), the
   block decoder does what looks best on the app's recordings: the luma's zigzag coefficients 8 to 31 on 0.7 of
-  kepyur's step (2867 for 4096; kepyur's leaves a woven ripple over ground, leaves and sky, 0.7 calms it and keeps the
-  texture, half the step was too smooth), and the colour, 8 samples a row for 16 pixels, evaluated at each pixel's place instead of
-  every value twice. Neither costs anything. Not done: a deblocking filter (on the recordings it changed nearly
-  nothing).
-- **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's other change to the decoder): kepyur's decodes 720p60 (960 × 720); this
-  one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames 284
+  kepyur's step (2867 for 4096; kepyur's leaves a woven ripple over ground, leaves and sky, 0.7 calms it and keeps
+  the texture, half the step was too smooth), and the colour, 8 samples a row for 16 pixels, evaluated at each
+  pixel's place instead of every value twice. Neither costs anything. Not done: a deblocking filter (on the
+  recordings it changed nearly nothing).
+- **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's other change to the decoder): kepyur's decodes 720p60 (960 × 720);
+  this one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames 284
   symbols apart instead of 426, 39 more of the header's symbols after it, the picture 45 units wide in 67 rows. Each
   frame's header says its mode: how many of its symbols 19 to 26 are of the header's kind (a real 720p60 VTX's header
   goes on for 3 symbols after the 13, to symbol 18, and its picture begins at 19, overloaded or not; a 540p90 header

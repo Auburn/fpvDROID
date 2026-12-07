@@ -85,7 +85,9 @@ struct Dct {
   float d[8][8], d2[8][16];
   uint8_t at[8][8];
   Dct() {
-    const auto basis = [](int k, double n) { return float(std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0))); };
+    const auto basis = [](int k, double n) {  // pattern k at sample place n
+      return float(std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0)));
+    };
     for (int k = 0; k < 8; k++) {
       for (int n = 0; n < 8; n++) d[k][n] = basis(k, n);
       for (int m = 0; m < 16; m++) d2[k][m] = basis(k, (m - 0.5) / 2);
@@ -97,10 +99,10 @@ struct Dct {
 const Dct DCT;
 
 // thumb._idct of a block's first SENT zigzag coefficients (all it can carry) x scale, to 8 lines of WD values,
-// `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the block: horizontal +
-// vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the sum of its
-// coefficients' patterns, WD values), then down: line i and line 7 - i are the even vertical frequencies' sum plus
-// and minus the odd ones'. Every place of the corner is done, zero or not: about 12 (luma) and 5 (chroma)
+// `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the
+// block: horizontal + vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the
+// sum of its coefficients' patterns, WD values), then down: line i and line 7 - i are the even vertical frequencies'
+// sum plus and minus the odd ones'. Every place of the corner is done, zero or not: about 12 (luma) and 5 (chroma)
 // coefficients are nonzero, but skipping the rest costs more in mispredicted branches than doing it.
 template <int WD, int SENT, int DIAG, int VMAX>
 inline void idct(const int32_t *coef, float scale, float *o, ptrdiff_t stride) {
@@ -221,7 +223,7 @@ void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t
   const int units = mode.units, w = mode.w;
   uint8_t pad[UNIT];
   int32_t coef[32];
-  // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (each value twice)
+  // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2)
   float Y[8][MAX_W], Cb[8][MAX_W], Cr[8][MAX_W];
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
