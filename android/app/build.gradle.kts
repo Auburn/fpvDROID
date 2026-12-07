@@ -20,8 +20,13 @@ android {
         applicationId = "com.fpvdroid.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        // a push to main that changes the version gets a draft release from CI (.github/workflows/android.yml)
+        versionName = "0.1.0"
+        // 1.2.3 -> 10203: each version's code is above the last one's, as Android needs to update the app in place
+        versionCode = versionName!!.split('.').map(String::toInt).let { (major, minor, patch) ->
+            require(minor < 100 && patch < 100) { "versionName $versionName: minor and patch must stay under 100" }
+            major * 10000 + minor * 100 + patch
+        }
         // phones are arm64; -Pabi=x86_64 builds for an emulator on a PC
         ndk { abiFilters += listOf((findProperty("abi") as String?) ?: "arm64-v8a") }
         externalNativeBuild {
@@ -44,6 +49,16 @@ android {
             version = "3.31.6"
         }
     }
+    // the project's release key, which CI signs every published APK with, so that each one installs over the last
+    // (docs/development.md, Releases). Without it a release build is signed with the local debug key.
+    System.getenv("FPVDROID_KEYSTORE")?.let { keystore ->
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("FPVDROID_KEYSTORE_PASSWORD")
+            keyAlias = "fpvdroid"
+            keyPassword = storePassword  // a PKCS12 keystore has the one password
+        }
+    }
     buildTypes {
         debug {
             // the DSP must run optimised even in debug builds
@@ -51,7 +66,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
