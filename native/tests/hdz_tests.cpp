@@ -1,7 +1,7 @@
 // kp_hdz_tests: HDZero, kepyur's decoder (dsp/hdz), on the synthetic transmitter (tools/hdz_tx.h) (ctest: "hdz").
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
-// its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in either
+// its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in each
 // of the VTX modes it takes (mode.h), and a VTX that changes mode.
 //
 //   kp_hdz_tests          every case; exits 1 if any fails
@@ -453,6 +453,45 @@ static void the_modes_vote() {
   CHECK(tell(broken, b, hdz::MODE_FIRST) == 1 && &broken.mode() == &b);
 }
 
+// What a frame says of the mode is a vote only where its frame ends (mode.h VtxMode): when the next header comes a
+// frame of that mode after its own. Frames begun at false headers in 540p90 crop's long run read as 1080p30, and their
+// next header comes a 540p90 crop frame later: they settle nothing.
+static void a_reading_votes_where_its_frame_ends() {
+  const hdz::Mode &p60 = hdz::k720p60, &crop = hdz::k540p90crop, &p30 = hdz::k1080p30;
+  // the first symbols of a frame of mode `of`, as the front end classes them, read by v: does it say v's mode?
+  const auto read = [](hdz::VtxMode &v, const hdz::Mode &of) {
+    bool agrees = true;
+    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) {
+      const bool picture = s >= hdztx::header_end(of);
+      agrees &= v.symbol(s, s >= 3 && !picture, picture);
+    }
+    return agrees;
+  };
+  // n frames of mode `of`, the next frame begun `gap` symbols after each: how often that changed v's mode
+  const auto frames = [&](hdz::VtxMode &v, const hdz::Mode &of, int n, int gap, bool header_seen = true) {
+    int changes = 0;
+    for (int i = 0; i < n; i++) read(v, of), changes += v.frame_begins(header_seen, uint64_t(gap));
+    return changes;
+  };
+  hdz::VtxMode v;
+  CHECK(&v.mode() == &p60 && !v.agreed());
+  CHECK(read(v, p60) && v.agreed());  // a frame of the mode it has
+  v.frame_begins(true, uint64_t(p60.frame));
+  CHECK(!read(v, crop) && !v.agreed());  // one of another: no picture of this mode
+  v.frame_begins(true, 0);
+  // read as 1080p30, the next header where a 540p90 crop frame ends: no votes, however many
+  CHECK(frames(v, p30, 2 * hdz::MODE_FIRST, crop.frame) == 0 && &v.mode() == &p60);
+  // nor when the next frame was begun on schedule, its header not seen
+  CHECK(frames(v, p30, 2 * hdz::MODE_FIRST, p30.frame, false) == 0 && &v.mode() == &p60);
+  // the next header where a 1080p30 frame ends, a long one too: the first MODE_FIRST of them settle the mode
+  CHECK(frames(v, p30, hdz::MODE_FIRST - 1, p30.frame) == 0 && &v.mode() == &p60);
+  CHECK(frames(v, p30, 1, p30.frame + 1) == 1 && &v.mode() == &p30);
+  CHECK(read(v, p30) && v.agreed());
+  // what a frame said waits for the next header only while the frames come one after the other
+  v.stream_broken();
+  CHECK(!v.agreed() && !v.frame_begins(true, uint64_t(p30.frame)));
+}
+
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
 // transmitter (the VTX starts its stream again). The fresh front end takes the first mode at once; each change takes
 // 60 frames of the new mode (a second or two: mode.h ModeVote), after which every frame comes in it; no frame is ever
@@ -587,6 +626,7 @@ int main(int argc, char **argv) {
   hdz_tries_from_the_band_picture();
   the_scans_try();
   the_modes_vote();
+  a_reading_votes_where_its_frame_ends();
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();

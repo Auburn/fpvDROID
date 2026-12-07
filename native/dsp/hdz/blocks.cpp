@@ -231,11 +231,24 @@ void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_
 
 namespace {
 
-// decode_rows for units of LC-cell luma blocks and CC-cell chroma halves (mode.luma, mode.chroma), in pictures at
-// most W wide. (W a constant: with the lines a mode's width apart, a variable, 720p60 took a tenth longer.)
-template <int LC, int CC, int W>
+// Whether the mode's units are of this kind: luma blocks of LC cells, chroma halves of CC (mode.luma, mode.chroma).
+template <int LC, int CC>
+constexpr bool has_units(const Mode &m) { return m.luma == LC && m.chroma == CC; }
+
+// The widest picture of the modes with such units.
+template <int LC, int CC>
+constexpr int widest() {
+  int w = 0;
+  for (const Mode *m : kModes)
+    if (has_units<LC, CC>(*m)) w = std::max(w, m->w);
+  return w;
+}
+
+// decode_rows for one kind of unit. The blocks' lengths are constants, and so is how far apart a row's lines are
+// kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
+template <int LC, int CC>
 void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof) {
-  constexpr int U = 2 * (LC + CC);
+  constexpr int U = 2 * (LC + CC), W = widest<LC, CC>();
   n_cells = std::min(n_cells, mode.stream());
   const int units = mode.units, w = mode.w;
   uint8_t pad[U];
@@ -277,17 +290,17 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
   }
 }
 
-// The two unit layouts: 62 cells (720p60, 540p90 crop: pictures up to 960 wide), 54 (1080p30: 1440)
-constexpr bool units_62(const Mode &m) { return m.luma == 22 && m.chroma == 9 && m.w <= 960; }
-constexpr bool units_54(const Mode &m) { return m.luma == 19 && m.chroma == 8 && m.w <= 1440; }
-static_assert(units_62(k720p60) && units_62(k540p90crop) && units_54(k1080p30), "decode_rows has every mode's units");
+// The two kinds of unit there are: 62 cells (720p60, 540p90 crop) and 54 (1080p30)
+static_assert(std::all_of(std::begin(kModes), std::end(kModes),
+                          [](const Mode *m) { return has_units<22, 9>(*m) || has_units<19, 8>(*m); }),
+              "decode_rows has every mode's kind of unit");
 
 }  // namespace
 
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
                  Profile *prof) {
-  if (mode.luma == 22) rows_of<22, 9, 960>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else rows_of<19, 8, 1440>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  if (has_units<22, 9>(mode)) rows_of<22, 9>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else rows_of<19, 8>(mode, cells, n_cells, rgbx, row0, row1, prof);
 }
 
 }  // namespace hdz

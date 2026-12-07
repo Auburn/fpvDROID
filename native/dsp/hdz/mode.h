@@ -5,7 +5,7 @@
 // carriers, pilots, header, cells and block coding are the same in all. The goggles name the mode from the first
 // byte of the VTX's status packet (hdzero-goggle src/core/msp_displayport.c, camTypeDetect: 0xAA or 0x99 720p60,
 // 0x44 540p90 crop, 0x77 1080p30); the decoder tells it from the symbols after the frames' headers, which needs no
-// data link (ModeReader, ModeVote).
+// data link (VtxMode: ModeReader, ModeVote).
 //
 // 540p90 crop was measured on recordings of a VTX set to it (2026-12-06, Pixel 8 Pro): frames 284 symbols apart,
 // every 11th 285 (90.00 Hz); after the 13-symbol header come 39 more of the same kind, so the picture starts at the
@@ -33,7 +33,10 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <iterator>
+#include <utility>
 
 namespace hdz {
 
@@ -63,7 +66,6 @@ inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, 22, 9};
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, 22, 9};
 inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, 19, 8};
 inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop, &k1080p30};
-constexpr int N_MODES = int(sizeof kModes / sizeof kModes[0]);
 
 // What holds a picture of any mode: the most any of them has of each measure (`of`: a member of Mode, or a function
 // of it).
@@ -75,11 +77,6 @@ constexpr auto largest(Of of) {
 }
 constexpr int MAX_W = largest(&Mode::w), MAX_H = largest(&Mode::h), MAX_ROWS = largest(&Mode::rows);
 constexpr size_t MAX_STREAM = largest(&Mode::stream);
-constexpr int MAX_UNIT = [] {
-  int most = 0;
-  for (const Mode *m : kModes) most = std::max(most, m->unit());
-  return most;
-}();
 
 // A frame's mode from the symbols after its header, read one at a time (the frame's symbol s from 0, whether it is of
 // the header's kind, whether it has picture points). A real 720p60 VTX's header goes on for 3 symbols after the 13
@@ -129,7 +126,7 @@ class ModeVote {
       return false;
     }
     agree_ = 0;
-    int &o = other_[std::find(kModes, kModes + N_MODES, &m) - kModes];
+    int &o = other_[std::find(std::begin(kModes), std::end(kModes), &m) - kModes];
     if (++o < (settled_ ? MODE_CHANGE : MODE_FIRST)) return false;
     mode_ = &m, settled_ = true;
     for (int &x : other_) x = 0;
@@ -141,10 +138,52 @@ class ModeVote {
 
  private:
   const Mode *mode_ = &k720p60;
-  bool settled_ = false;     // mode_ was told by the frames, not taken for a start
-  int agree_ = 0;            // frames in a row that said mode_ (until settled)
-  int other_[N_MODES] = {};  // per mode (kModes' order), the frames that said it less those that said mode_ (never
-                             // below 0)
+  bool settled_ = false;  // mode_ was told by the frames, not taken for a start
+  int agree_ = 0;         // frames in a row that said mode_ (until settled)
+  // per mode (kModes' order), the frames that said it less those that said mode_ (never below 0)
+  int other_[std::size(kModes)] = {};
+};
+
+// The VTX's mode as the front end follows it, frame by frame. A frame whose header was seen is read (ModeReader), and
+// what it said is a vote on the mode (ModeVote) only once the next header shows that it ended where a frame of that
+// mode ends. A frame begun at a false header (a fade cuts 540p90 crop's long run of the header's kind, and 13 more of
+// it look like a header) reads its mode from the wrong symbols, as 1080p30 when the false header is late in the run,
+// and the next header comes too soon: on the weakest 540p90 crop recording four such frames at the lock had settled
+// the mode on 1080p30.
+class VtxMode {
+ public:
+  const Mode &mode() const { return vote_.mode(); }
+  // A frame begins, `gap` symbols after the one before (0: it is the first since the stream broke): at a header seen
+  // or, its header not seen, on schedule. True when that made what the frame before said the mode.
+  bool frame_begins(bool header_seen, uint64_t gap) {
+    const Mode *said = std::exchange(said_, nullptr);
+    reader_ = {};
+    if (!header_seen || !said) return false;
+    const uint64_t frame = uint64_t(said->frame);
+    return (gap == frame || gap == frame + 1) && vote_.told(*said);
+  }
+  // That frame's symbol s (from 0), if its header was seen: of the header's kind or not, with picture points or not.
+  // False when with it the frame says another mode than mode(): its header was misread, or the VTX's new mode is not
+  // settled yet. Either way it is no picture of this mode.
+  bool symbol(int s, bool header_like, bool picture) {
+    const Mode *said = reader_.symbol(s, header_like, picture);
+    if (!said) return true;
+    said_ = said, agreed_ = said == &mode();
+    return agreed_;
+  }
+  // The last frame read said mode(). Only then may frames be started on schedule, their header not seen: a 1080p30
+  // frame is three of 540p90 crop's and two of 720p60's, so its headers fit their schedules too, and frames started
+  // on those would be its picture's middle.
+  bool agreed() const { return agreed_; }
+  // The frames stopped coming one after the other (a lock lost or found again): what the last one said waits for no
+  // header any more. The mode and the frames against it stay: a VTX keeps its mode.
+  void stream_broken() { vote_.stream_broken(), said_ = nullptr, agreed_ = false; }
+
+ private:
+  ModeVote vote_;
+  ModeReader reader_;           // of the frame under way
+  const Mode *said_ = nullptr;  // what that frame said, once it has: a vote when the next one begins
+  bool agreed_ = false;
 };
 
 }  // namespace hdz

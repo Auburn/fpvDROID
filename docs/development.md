@@ -195,19 +195,20 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   62, 22 and 9). The symbols after each frame's header say its mode (`ModeReader`): fewer than 5 of symbols 19 to 26
   of the header's kind is 720p60 (a real 720p60 VTX's header goes on for 3 symbols after the 13, to symbol 18, and its
   picture begins at 19, overloaded or not); else 4 or more of 43 to 50 with picture points is 1080p30 and fewer
-  540p90 crop (whose header goes on to 54). The frames go by the mode their readings have settled (`ModeVote`): a
-  reading counts only when the next header comes where a frame of that mode ends (a frame begun at a false header,
-  13 of 540p90's long run of the header's kind after a fade cut it, reads as 1080p30 when the false header is late in
-  the run, and the next header comes too soon). A new decoder (a new watch, a change of Diversity) takes the mode of
-  its first three frames that count; after that another mode takes 60 more frames for it than for the settled one, a
-  second or two (a VTX changes mode on the ground, and a fade can cut a 540p90 header short, which then reads as
-  720p60, now and then several in a row). A frame that says another mode than the settled one is given up, a header
-  seen inside the first 55 symbols of a frame is that frame's own, and frames are started on schedule through a fade
-  only while the last frame seen said the settled mode (a 1080p30 frame is three of 540p90's and two of 720p60's, so
-  its headers fit their schedules). The status says the mode (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the
-  Channel tab shows it, and without Max screen Hz the display is asked for the mode's rate. The goggles name the mode
-  by the first byte of the VTX's status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90
-  crop, 0x77 1080p30); the VTX's other modes (720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.
+  540p90 crop (whose header goes on to 54). The frames go by the mode their readings have settled (`VtxMode`,
+  counting with `ModeVote`): a reading counts only when the next header comes where a frame of that mode ends (a
+  frame begun at a false header, 13 of 540p90's long run of the header's kind after a fade cut it, reads as 1080p30
+  when the false header is late in the run, and the next header comes too soon). A new decoder (a new watch, a
+  change of Diversity) takes the mode of its first three frames that count; after that another mode takes 60 more
+  frames for it than for the settled one, a second or two (a VTX changes mode on the ground, and a fade can cut a
+  540p90 header short, which then reads as 720p60, now and then several in a row). A frame that says another mode
+  than the settled one is given up, a header seen inside the first 55 symbols of a frame is that frame's own, and
+  frames are started on schedule through a fade only while the last frame seen said the settled mode (a 1080p30
+  frame is three of 540p90's and two of 720p60's, so its headers fit their schedules). The status says the mode
+  (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display
+  is asked for the mode's rate. The goggles name the mode by the first byte of the VTX's status packet
+  (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30); the VTX's other modes
+  (720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
