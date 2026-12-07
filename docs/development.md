@@ -174,20 +174,26 @@ pixels). Around it, `native/radio/hdz_watch.cpp` is kepyur's radio half as a par
 watch's decoder, made with the watch's first block of samples and gone with the watch):
 
 - **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's one change to the decoder): kepyur's decodes 720p60 (960 × 720); this
-  one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames 284
-  symbols apart instead of 426, 39 more of the header's symbols after it, the picture 45 units wide in 67 rows. Each
-  frame's header says its mode: how many of its symbols 19 to 26 are of the header's kind (a real 720p60 VTX's header
-  goes on for 3 symbols after the 13, to symbol 18, and its picture begins at 19, overloaded or not; a 540p90 header
-  goes on to 54). The frames go by the mode the headers have settled (`ModeVote`): a new decoder (a new watch, a
-  change of Diversity) takes the mode of its first three headers; after that another mode takes 60 more headers saying
-  it than saying the settled one, about a second (a VTX changes mode on the ground, and a fade can cut a 540p90 header
-  short, which then reads as 720p60, now and then several in a row). A frame whose header says another mode than the
-  settled one is given up, and a header seen inside the first 55 symbols of a frame is that frame's own, cut short by
-  a fade (540p90's long header can look like two). The status says the mode (`"std":"HDZero 540p90 crop"`,
-  `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display is asked for 90 Hz. The goggles
-  name the mode by the first byte of the VTX's status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60,
-  0x44 540p90 crop); the VTX's other modes (1080p30, 720p30 and 50, 540p60, the 16:9 540p90) need a recording of each
-  first.
+  one the VTX's 540p90 crop (720 × 536 at 90 fps) and 1080p30 (1440 × 1080) too, as measured on recordings of a VTX
+  set to each. 540p90 crop: frames 284 symbols apart instead of 426, 39 more of the header's symbols after it, the
+  picture 45 units wide in 67 rows. 1080p30: frames 852 apart, the header's kind to symbol 34, the picture 90 units
+  wide in 135 rows, in smaller units (54 cells: brightness blocks of 19 and colour halves of 8, where the others have
+  62, 22 and 9). The symbols after each frame's header say its mode (`ModeReader`): fewer than 5 of symbols 19 to 26
+  of the header's kind is 720p60 (a real 720p60 VTX's header goes on for 3 symbols after the 13, to symbol 18, and its
+  picture begins at 19, overloaded or not); else 4 or more of 43 to 50 with picture points is 1080p30 and fewer
+  540p90 crop (whose header goes on to 54). The frames go by the mode their readings have settled (`ModeVote`): a
+  reading counts only when the next header comes where a frame of that mode ends (a frame begun at a false header,
+  13 of 540p90's long run of the header's kind after a fade cut it, reads as 1080p30 when the false header is late in
+  the run, and the next header comes too soon). A new decoder (a new watch, a change of Diversity) takes the mode of
+  its first three frames that count; after that another mode takes 60 more frames for it than for the settled one, a
+  second or two (a VTX changes mode on the ground, and a fade can cut a 540p90 header short, which then reads as
+  720p60, now and then several in a row). A frame that says another mode than the settled one is given up, a header
+  seen inside the first 55 symbols of a frame is that frame's own, and frames are started on schedule through a fade
+  only while the last frame seen said the settled mode (a 1080p30 frame is three of 540p90's and two of 720p60's, so
+  its headers fit their schedules). The status says the mode (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the
+  Channel tab shows it, and without Max screen Hz the display is asked for the mode's rate. The goggles name the mode
+  by the first byte of the VTX's status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90
+  crop, 0x77 1080p30); the VTX's other modes (720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
@@ -222,13 +228,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 
 How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
-pilots and frame header, and a test card sent as flat blocks; in either mode): `kp_hdz_tests` (ctest "hdz") checks
+pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz") checks
 lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, a channel 3 MHz off, Combine
-through fades, Best on an antenna that goes dark, 540p90 crop, and a VTX that changes mode; `kp_sim` plays
-`kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode 540p90`). The data link is not in the
-synthetic signal: the OSD's drawing is tested with a made-up screen. On the phone (2026-12-06) a VTX in 720p60 gave
-60 fps, and the app's recordings of one in 540p90 crop are what that mode was measured on: `hdz_replay` (kepyur's
-tool, here with the modes and `--osd-font` to draw the OSD as the app does) decodes such a recording on a PC.
+through fades, Best on an antenna that goes dark, 540p90 crop, 1080p30, and a VTX that changes mode; `kp_sim` plays
+`kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode 540p90` or `1080p30`). The data link
+is not in the synthetic signal: the OSD's drawing is tested with a made-up screen. On the phone (2026-12-06) a VTX
+in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30 are what those modes were
+measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the OSD as the app does)
+decodes such a recording on a PC.
 
 ## Web version
 
@@ -429,6 +436,7 @@ KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --frames | ffpl
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --scan   # the analog bands, then "scan: HDZero R4 5769 MHz ... -> HDZERO", and it watches R4 as HDZero
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --diversity   # both antennas, combined in the decoder (--best: the better one)
 build/desktop/kp_gen rec/hdz90 --hdz --mhz 5769 --hdz-mode 540p90   # the same VTX in 540p90 crop (720 x 536 at 90 fps)
+build/desktop/kp_gen rec/hdz30 --hdz --mhz 5769 --hdz-mode 1080p30   # and in 1080p30 (1440 x 1080)
 build/desktop/hdz_replay rec-134602.cs16 --b rec-134602_b.cs16 --offset 2e6 --osd   # one of the app's recordings (offset: its .json's shift_hz)
 build/desktop/hdz_replay rec-134602.cs16 --offset 2e6 --frames --osd-font android/app/src/main/assets/osd/BTFL_000.bmp | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
 build/desktop/kp_hdz_tests -v   # the decoder on the synthetic VTX: each case's frames, cells as sent, carrier, clock, EVM

@@ -1,23 +1,29 @@
 // The VTX's video modes the decoder takes (fpvDROID's addition to kepyur's decoder, which knew 720p60 alone).
 //
 // A mode is what its frames look like on the air: how far apart the frames start (symbols of 1056 samples at
-// 27 MS/s), where in a frame the picture begins, and the picture's size. The carriers, pilots, header, cell layout
-// and block coding are the same in both. The goggles name the mode from the first byte of the VTX's status packet
-// (hdzero-goggle src/core/msp_displayport.c, camTypeDetect: 0xAA or 0x99 720p60, 0x44 540p90 crop); the decoder
-// tells it from the frames' headers, which needs no data link (mode_of_header, ModeVote).
+// 27 MS/s), where in a frame the picture begins, the picture's size and how many cells its blocks take. The
+// carriers, pilots, header, cells and block coding are the same in all. The goggles name the mode from the first
+// byte of the VTX's status packet (hdzero-goggle src/core/msp_displayport.c, camTypeDetect: 0xAA or 0x99 720p60,
+// 0x44 540p90 crop, 0x77 1080p30); the decoder tells it from the symbols after the frames' headers, which needs no
+// data link (ModeReader, ModeVote).
 //
 // 540p90 crop was measured on recordings of a VTX set to it (2026-12-06, Pixel 8 Pro): frames 284 symbols apart,
 // every 11th 285 (90.00 Hz); after the 13-symbol header come 39 more of the same kind, so the picture starts at the
 // frame's symbol 55 (720p60: 17); inside the picture one symbol in 62 is of the header's kind too and carries no
 // cells (the front end takes cells only from symbols with picture points); 720 x 536 (4:3, 45 units of 16 pixels
 // in 67 rows of 8), the last row's last 27 units not sent.
+//
+// 1080p30 likewise (rec-221735, the same day): frames 852 symbols apart, every 4th 853 (and now and then the 3rd: the
+// VTX's frames keep the camera's time, 30.0005 Hz, which no fixed cycle of symbols matches); its header's kind runs to
+// symbol 34 (some of 20 to 34 neither kind), so the picture starts at 35; inside it about 21 symbols of the header's
+// kind, as many as the picture leaves spare, placed unevenly; 1440 x 1080 (4:3, 90 units in 135 rows) in smaller
+// units: 54 cells, two brightness blocks of 19 and the colour's halves of 8 (720p60: 62, 22 and 9). A frame's own
+// symbols carry 655,309 cells, every frame: to the last row's 76th unit's first brightness block.
 #pragma once
 #include <algorithm>
 #include <cstddef>
 
 namespace hdz {
-
-constexpr int UNIT = 62;  // cells per unit: 16 x 8 pixels, two luma blocks (22 cells each) and their colour (9 + 9)
 
 struct Mode {
   const char *name;
@@ -26,18 +32,23 @@ struct Mode {
   int picture_from;  // the frame's first picture symbol (the header is its symbols 3 to 15)
   int w, h;          // the picture, pixels
   int rows, units;   // its rows of 8 lines, and units of 16 pixels in a row
+  int luma, chroma;  // a unit's cells: two luma blocks of `luma` (8 x 8 pixels each), then its colour's two halves
+                     // (Cb, Cr) of `chroma`
   size_t stream;     // cells of picture in a frame (the last row's last units are not sent)
 
-  int cycle() const { return long_every * frame + 1; }  // symbols in long_every frames
+  constexpr int unit() const { return 2 * (luma + chroma); }       // cells
+  constexpr int cycle() const { return long_every * frame + 1; }  // symbols in long_every frames
   // The symbols the picture's cells take (as the screen's latency counts them: render/latency.h).
-  int picture_symbols() const { return frame - picture_from - 3; }
+  constexpr int picture_symbols() const { return frame - picture_from - 3; }
   // Frames a second: 27 MS/s / (N + CP) symbols a second.
-  double fps() const { return 27e6 / 1056 * long_every / cycle(); }
+  constexpr double fps() const { return 27e6 / 1056 * long_every / cycle(); }
 };
 
-inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, size_t(89 * 60 + 50) * UNIT};
-inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, size_t(66 * 45 + 18) * UNIT};
-inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop};
+inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, 22, 9, size_t(89 * 60 + 50) * 62};
+inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, 22, 9, size_t(66 * 45 + 18) * 62};
+inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, 19, 8, size_t(134 * 90 + 75) * 54 + 19};
+inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop, &k1080p30};
+constexpr int N_MODES = int(sizeof kModes / sizeof kModes[0]);
 
 // What holds a picture of any mode: the most any of them has of each measure.
 template <class T>
@@ -48,49 +59,76 @@ constexpr T largest(T Mode::*of) {
 }
 constexpr int MAX_W = largest(&Mode::w), MAX_H = largest(&Mode::h), MAX_ROWS = largest(&Mode::rows);
 constexpr size_t MAX_STREAM = largest(&Mode::stream);
+constexpr int MAX_UNIT = [] {
+  int most = 0;
+  for (const Mode *m : kModes) most = std::max(most, m->unit());
+  return most;
+}();
 
-// What a frame's header says its mode is: header_like is how many of the frame's symbols MODE_FROM to MODE_TO are of
-// the header's kind. A real 720p60 VTX's header goes on for 3 symbols after the 13 (symbols 16 to 18), and its
-// picture begins at 19, whatever the signal (an overloaded one too); a 540p90 crop header goes on to symbol 54.
-constexpr int MODE_FROM = 19, MODE_TO = 26;
-inline const Mode &mode_of_header(int header_like) { return header_like >= 5 ? k540p90crop : k720p60; }
-static_assert(k540p90crop.picture_from > MODE_TO, "540p90 crop's header goes on past the symbols read");
+// A frame's mode from the symbols after its header, read one at a time (the frame's symbol s from 0, whether it is of
+// the header's kind, whether it has picture points). A real 720p60 VTX's header goes on for 3 symbols after the 13
+// (symbols 16 to 18) and its picture begins at 19, whatever the signal (an overloaded one too); 1080p30's goes on to
+// 34 and 540p90 crop's to 54. So: fewer than 5 of symbols 19 to 26 of the header's kind is 720p60, told at 26; else
+// 4 or more of 43 to 50 with picture points is 1080p30 (of the frames recorded: 7 or 8 every time) and fewer 540p90
+// crop (0 nearly every time: counting the header's kind there instead misread one 540p90 frame in 20, a weak one's
+// header symbols being of neither kind), told at 50.
+class ModeReader {
+ public:
+  static constexpr int SHORT_FROM = 19, SHORT_TO = 26, LONG_FROM = 43, LONG_TO = 50;
+  // The frame's mode once symbol s tells it (once a frame), else null.
+  const Mode *symbol(int s, bool header_like, bool picture) {
+    if (s >= SHORT_FROM && s <= SHORT_TO) header_like_ += header_like;
+    if (s == SHORT_TO && header_like_ < 5) return &k720p60;
+    if (s >= LONG_FROM && s <= LONG_TO) picture_ += picture;
+    if (s == LONG_TO && header_like_ >= 5) return picture_ >= 4 ? &k1080p30 : &k540p90crop;
+    return nullptr;
+  }
+
+ private:
+  int header_like_ = 0, picture_ = 0;
+};
+static_assert(k540p90crop.picture_from > ModeReader::LONG_TO, "540p90 crop's header goes on past the symbols read");
+static_assert(k1080p30.picture_from < ModeReader::LONG_FROM, "1080p30's picture has begun by the symbols read");
 // The longest stretch at a frame's start that holds symbols of the header's kind (540p90 crop: 3 to 54). A fade can
 // cut the run short and leave 13 more after it, which look like a header of their own: a header seen within this
 // many symbols of a frame's start is that frame's, not a new one.
 constexpr int HEADER_SPAN = k540p90crop.picture_from;
-static_assert(k720p60.picture_from <= HEADER_SPAN, "the longest header is 540p90 crop's");
+static_assert(k720p60.picture_from <= HEADER_SPAN && k1080p30.picture_from <= HEADER_SPAN,
+              "the longest header is 540p90 crop's");
 
-// The VTX's mode, settled from what its frames' headers say, one header at a time. No single header is believed: a
-// VTX changes mode on the ground, never in flight, and a 540p90 crop header reads as 720p60 when a fade cuts its run
-// short (on rough recordings 1 in 14, now and then several in a row). The mode is 720p60 for a start, until
-// MODE_FIRST headers in a row say it or another. After that another mode takes MODE_CHANGE more headers saying it
-// than saying the settled one: about a second's frames.
+// The VTX's mode, settled from what its frames say, one frame at a time. No single frame is believed: a VTX changes
+// mode on the ground, never in flight, and a 540p90 crop header reads as 720p60 when a fade cuts its run short (on
+// rough recordings 1 in 14, now and then several in a row). The mode is 720p60 for a start, until MODE_FIRST frames
+// in a row say it or another. After that another mode takes MODE_CHANGE more frames saying it than saying the settled
+// one: about a second's frames (two at 1080p30). Each other mode is counted apart.
 constexpr int MODE_FIRST = 3, MODE_CHANGE = 60;
 class ModeVote {
  public:
   const Mode &mode() const { return *mode_; }
-  // A header said m. True when that made m the mode.
+  // A frame said m. True when that made m the mode.
   bool told(const Mode &m) {
     if (&m == mode_) {
-      other_ = std::max(0, other_ - 1);
+      for (int &o : other_) o = std::max(0, o - 1);
       if (!settled_ && ++agree_ >= MODE_FIRST) settled_ = true;
       return false;
     }
     agree_ = 0;
-    if (++other_ < (settled_ ? MODE_CHANGE : MODE_FIRST)) return false;
-    mode_ = &m, settled_ = true, other_ = 0;
+    int &o = other_[std::find(kModes, kModes + N_MODES, &m) - kModes];
+    if (++o < (settled_ ? MODE_CHANGE : MODE_FIRST)) return false;
+    mode_ = &m, settled_ = true;
+    for (int &x : other_) x = 0;
     return true;
   }
-  // The frames stopped coming one after the other (a lock lost or found again): headers "in a row" start anew. The
-  // mode and the headers against it stay: a VTX keeps its mode.
+  // The frames stopped coming one after the other (a lock lost or found again): frames "in a row" start anew. The
+  // mode and the frames against it stay: a VTX keeps its mode.
   void stream_broken() { agree_ = 0; }
 
  private:
   const Mode *mode_ = &k720p60;
-  bool settled_ = false;       // mode_ was told by the headers, not taken for a start
-  int agree_ = 0, other_ = 0;  // headers in a row that said mode_ (until settled); those that said another, less
-                               // those that said mode_ (never below 0)
+  bool settled_ = false;     // mode_ was told by the frames, not taken for a start
+  int agree_ = 0;            // frames in a row that said mode_ (until settled)
+  int other_[N_MODES] = {};  // per mode (kModes' order), the frames that said it less those that said mode_ (never
+                             // below 0)
 };
 
 }  // namespace hdz

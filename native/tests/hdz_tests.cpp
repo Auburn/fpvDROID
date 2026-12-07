@@ -350,9 +350,11 @@ static void the_scans_try() {
   // the same VTX in the step tuned for F4 (5800 MHz): 6 MHz off the channel tried
   CHECK(!try_hdz({{"F4", 5800e6}, 28.f}, capture(6e6, 30), 5800e6, 1234));
   CHECK(!try_hdz({{"R5", 5806e6}, 0.f}, capture(1e6, -40), 5805e6, 1234));  // noise
-  // a VTX in 540p90 crop is found the same way (the lock is the carriers', whatever the frames)
+  // a VTX in 540p90 crop or 1080p30 is found the same way (the lock is the carriers', whatever the frames)
   const std::optional<Pilot> p90 = try_hdz({{"R5", 5806e6}, 28.f}, capture(1e6, 30, hdz::k540p90crop), 5805e6, 1234);
   CHECK(p90 && p90->kind == Kind::Hdz && p90->mhz == 5806);
+  const std::optional<Pilot> p30 = try_hdz({{"R5", 5806e6}, 28.f}, capture(1e6, 30, hdz::k1080p30), 5805e6, 1234);
+  CHECK(p30 && p30->kind == Kind::Hdz && p30->mhz == 5806);
 }
 
 // A clean signal in 540p90 crop: after the lock and the frames that settle the mode, every frame comes, 90 a second,
@@ -376,11 +378,31 @@ static void a_clean_540p90_signal() {
   CHECK(c.frames >= 22 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k540p90crop);
 }
 
-// How the VTX's mode is settled from what its frames' headers say (mode.h ModeVote): 720p60 for a start, another
-// mode from a fresh one's first headers at once, from a settled one only by MODE_CHANGE more headers for it than
-// against, so a burst of misread headers moves nothing.
+// A clean signal in 1080p30: likewise, 30 frames a second of 655,309 cells in units of 54, every one whole (its 20
+// odd symbols leave the picture room).
+static void a_clean_1080p30_signal() {
+  hdztx::Options o;
+  o.mode = &hdz::k1080p30;
+  o.offset_hz = 1e6;
+  o.snr_db = 35;
+  const Run r = decode(o, 0.6, Ants::A);
+  show("1080p30, clean", r);
+  CHECK(r.frames >= 13);  // 18 sent in 0.6 s
+  CHECK(r.worst >= 0.999);
+  CHECK(r.other_mode == 0);
+  CHECK(r.st.locked && r.st.mode == &hdz::k1080p30);
+  CHECK(r.st.evm_db < -24);
+  o.clock_ppm = 25, o.snr_db = 25;
+  const Run c = decode(o, 0.6, Ants::Combine);
+  show("1080p30, two antennas, 25 ppm", c);
+  CHECK(c.frames >= 13 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k1080p30);
+}
+
+// How the VTX's mode is settled from what its frames say (mode.h ModeVote): 720p60 for a start, another mode from a
+// fresh one's first frames at once, from a settled one only by MODE_CHANGE more frames for it than against, so a
+// burst of misread frames moves nothing; each other mode counted apart.
 static void the_modes_vote() {
-  const hdz::Mode &a = hdz::k720p60, &b = hdz::k540p90crop;
+  const hdz::Mode &a = hdz::k720p60, &b = hdz::k540p90crop, &c = hdz::k1080p30;
   const auto tell = [](hdz::ModeVote &v, const hdz::Mode &m, int times) {  // how often that changed the mode
     int changes = 0;
     for (int i = 0; i < times; i++) changes += v.told(m);
@@ -393,6 +415,7 @@ static void the_modes_vote() {
   // settled: ten headers misread leave it, and count for nothing once as many right ones have followed
   CHECK(tell(v, a, 10) == 0 && tell(v, b, 10) == 0);
   CHECK(tell(v, a, hdz::MODE_CHANGE - 1) == 0 && &v.mode() == &b);
+  CHECK(tell(v, c, hdz::MODE_CHANGE - 1) == 0 && &v.mode() == &b);  // (two others, each short of a change)
   CHECK(v.told(a) && &v.mode() == &a);  // the VTX was set to another mode
   // a fresh one whose first headers say 720p60 is settled on it: as many of another mode no longer move it ...
   hdz::ModeVote agreed;
@@ -403,16 +426,16 @@ static void the_modes_vote() {
   CHECK(tell(broken, b, hdz::MODE_FIRST) == 1 && &broken.mode() == &b);
 }
 
-// A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 720p60 again, each a fresh transmitter (the
-// VTX starts its stream again). The fresh front end takes the first mode at once; each change takes 60 headers of
-// the new mode (about a second: mode.h ModeVote), after which every frame comes in it; no frame is ever
+// A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
+// transmitter (the VTX starts its stream again). The fresh front end takes the first mode at once; each change takes
+// 60 frames of the new mode (a second or two: mode.h ModeVote), after which every frame comes in it; no frame is ever
 // delivered in the wrong mode. (The frame under way when the stream changes may end before the new stream's first
 // header and come out of both streams: the one frame a restarted stream can cost, whatever the mode. It is left
 // out.)
 static void a_vtx_that_changes_mode() {
   hdz::FrontEnd fe(1e6);
   struct Seg { const hdz::Mode *mode; double seconds; int frames = 0, wrong = 0; double worst = 1; bool first = true; };
-  Seg segs[] = {{&hdz::k720p60, 0.3}, {&hdz::k540p90crop, 1.2}, {&hdz::k720p60, 1.4}};
+  Seg segs[] = {{&hdz::k720p60, 0.3}, {&hdz::k540p90crop, 1.2}, {&hdz::k1080p30, 2.5}, {&hdz::k720p60, 1.4}};
   constexpr size_t kBank = 16384;
   std::vector<int16_t> a(2 * kBank);
   for (Seg &seg : segs) {
@@ -442,7 +465,9 @@ static void a_vtx_that_changes_mode() {
     if (&seg == segs) {
       CHECK(seg.frames >= sent_n - 5);  // the lock, and the first headers
     } else {
-      CHECK(seg.frames >= sent_n - 66 && seg.frames <= sent_n - 55);  // 59 headers of the new mode not delivered
+      // 60 frames of the new mode not delivered, and a few more at 1080p30, whose 60 take 2 s: the lock goes every
+      // 0.5 s without a picture (FrontEnd::NO_FRAME), and the first frame after it has no header before it to vote
+      CHECK(seg.frames >= sent_n - 70 && seg.frames <= sent_n - 55);
     }
     CHECK(seg.wrong == 0);
     CHECK(seg.worst >= 0.999);
@@ -453,26 +478,32 @@ static void a_vtx_that_changes_mode() {
 // A burst of misread headers: a VTX in 540p90 crop whose signal fades over the frames' symbols 19 to 26 ten times in a
 // row (the header itself seen, its run of the header's kind gone where the mode is read: it reads as 720p60, and
 // the 13 or more that follow look like another header). Those ten frames go, the mode stays, and every frame after
-// them comes.
+// them comes. The same in 1080p30, whose run goes on to symbol 34. (A fade over 43 to 50, where 1080p30's picture
+// tells it from 540p90 crop, is in its picture: noise has picture points, so the frame reads as 1080p30 and comes
+// with the fade's damage in it, as any frame faded in its picture does.)
 static void a_burst_of_misread_headers() {
-  const hdz::Mode &m = hdz::k540p90crop;
-  hdztx::Options o;
-  o.mode = &m;
-  o.offset_hz = 1e6;
-  o.snr_db = 30;
-  const auto sym_s = [&](int64_t f, int s) {  // when symbol s of frame f starts (every 11th frame one symbol longer)
-    return double(m.frame * f + f / m.long_every + s) * hdz::T / 27e6;
-  };
-  o.fade_a = [&](double t) {
-    for (int f = 40; f < 50; f++)
-      if (t >= sym_s(f, 19) && t < sym_s(f, 27)) return 0.001;
-    return 1.0;
-  };
-  const Run r = decode(o, 0.8, Ants::A);  // 72 frames sent
-  show("540p90 crop, ten headers misread", r);
-  CHECK(r.st.mode == &hdz::k540p90crop && r.other_mode == 0);
-  CHECK(r.frames >= 72 - 10 - 5 && r.frames <= 72 - 10);
-  CHECK(r.worst >= 0.999);
+  struct Case { const hdz::Mode *m; int first; double seconds; };  // ten frames from `first` faded
+  for (const Case &k : {Case{&hdz::k540p90crop, 40, 0.8}, Case{&hdz::k1080p30, 8, 1.0}}) {
+    const hdz::Mode &m = *k.m;
+    hdztx::Options o;
+    o.mode = &m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    const auto sym_s = [&](int64_t f, int s) {  // when symbol s of frame f starts (every long_every-th one longer)
+      return double(m.frame * f + f / m.long_every + s) * hdz::T / 27e6;
+    };
+    o.fade_a = [&](double t) {
+      for (int f = k.first; f < k.first + 10; f++)
+        if (t >= sym_s(f, 19) && t < sym_s(f, 27)) return 0.001;
+      return 1.0;
+    };
+    const Run r = decode(o, k.seconds, Ants::A);
+    const int sent = int(k.seconds * m.fps());  // 72, 30
+    show((std::string(m.name) + ", ten headers misread").c_str(), r);
+    CHECK(r.st.mode == &m && r.other_mode == 0);
+    CHECK(r.frames >= sent - 10 - 5 && r.frames <= sent - 10);
+    CHECK(r.worst >= 0.999);
+  }
 }
 
 // The OSD drawn into the picture (osd_draw.h): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
@@ -530,6 +561,7 @@ int main(int argc, char **argv) {
   the_modes_vote();
   a_clean_signal();
   a_clean_540p90_signal();
+  a_clean_1080p30_signal();
   a_vtx_that_changes_mode();
   a_burst_of_misread_headers();
   an_off_clock_and_noise();

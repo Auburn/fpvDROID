@@ -346,8 +346,8 @@ void FrontEnd::eq_event(EqIn::Kind k) {
 void FrontEnd::eq_apply(EqIn::Kind k) {
   if (k == EqIn::Unlock && in_frame_) dropped_++;
   in_frame_ = false, special_run_ = 0;
-  have_start_ = false, cycle_ = any_cycle(vote_.mode()), fly_ = 0;
-  vote_.stream_broken();  // (the mode stays, and the headers against it: while a new mode is not yet settled no
+  have_start_ = false, cycle_ = any_cycle(vote_.mode()), fly_ = 0, said_ = nullptr, sched_ok_ = false;
+  vote_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
                           // frame comes, so the sync side unlocks every NO_FRAME symbols)
   for (Seen &s : seen_) s.in = nullptr;
   gain_ok_ = false;
@@ -699,13 +699,16 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   // m.frame symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle
   // the current frame can still have (a bit each; the long gap follows the last place): every header seen strikes
   // those that do not fit the symbols since the last start. With one place left the next frame is started on
-  // schedule when its header does not show, for FLY_MAX frames in a row at most.
+  // schedule when its header does not show, for FLY_MAX frames in a row at most, and only while the last frame whose
+  // header was seen said the mode (sched_ok_): a 1080p30 frame is three of 540p90 crop's and two of 720p60's, so its
+  // headers fit their cycles too, and frames started on their schedule would be its picture's middle.
   special_run_ = special ? special_run_ + 1 : 0;
   const bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && s - 15 < frame_start_ + HEADER_SPAN);
   const Mode &m = vote_.mode();
   const int le = m.long_every, cyc = m.cycle();
   const bool known = (cycle_ & (cycle_ - 1)) == 0;
-  const bool due = !seen && known && fly_ < FLY_MAX && s == frame_start_ + m.frame + (cycle_ == 1u << (le - 1)) + 15;
+  const bool due = !seen && known && sched_ok_ && fly_ < FLY_MAX &&
+                   s == frame_start_ + m.frame + (cycle_ == 1u << (le - 1)) + 15;
   if (seen || due) {
     const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
     const int n = int((gap * le + cyc / 2) / cyc), longs = int(gap) - n * m.frame;  // frames, long gaps passed
@@ -713,26 +716,30 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
     for (int c = 0; c < le; c++)
       if ((cycle_ >> c & 1) && (c + n) / le == longs) next |= 1u << (c + n) % le;
     cycle_ = have_start_ && gap < 64 * uint64_t(cyc) && next ? next : any_cycle(m);
+    // the frame before said its mode: a vote on the VTX's if this header came where a frame of that mode ends
+    if (const Mode *v = said_; seen && v && have_start_ && gap - uint64_t(v->frame) <= 1 && vote_.told(*v))
+      cycle_ = any_cycle(*v), shown_mode_ = v;
+    said_ = nullptr;
     fly_ = due ? fly_ + 1 : 0;
     frame_sched_ = due, frame_syms_ = frame_bad_ = 0;
     if (in_frame_) dropped_++;
     in_frame_ = true, have_start_ = true;
     frame_start_ = start;
     n_cells_ = 0;
-    frame_header_like_ = 0;
+    frame_reader_ = {};
   }
-  // A frame whose header was seen says its mode by its symbol MODE_TO (mode.h), a vote on the VTX's. One that says
-  // another mode than m is given up there: its header was misread, or the VTX's new mode is not settled yet (the
-  // frame under way when it settles was laid out by the old one)
-  if (in_frame_ && !frame_sched_ && s >= frame_start_ + MODE_FROM && s <= frame_start_ + MODE_TO) {
-    frame_header_like_ += special;
-    if (s == frame_start_ + MODE_TO) {
-      const Mode &said = mode_of_header(frame_header_like_);
-      if (&said != &m) in_frame_ = false, dropped_++;
-      if (vote_.told(said)) cycle_ = any_cycle(said), shown_mode_ = &said;
+  // A frame whose header was seen says its mode by its symbol 26 or 50 (mode.h ModeReader). One that says another mode
+  // is given up there: misread, or the VTX's new mode not settled yet. What it said is a vote once the
+  // next header shows that it ended where a frame of that mode ends: a frame begun at a false header (a fade cuts
+  // 540p90 crop's long run of the header's kind, and 13 more of it look like a header) reads its mode from the wrong
+  // symbols, as 1080p30 when the false header is late in the run, and the next header comes too soon.
+  const Mode &fm = vote_.mode();  // (a vote at this frame's header can have changed it: the frame is laid out by it)
+  if (in_frame_ && !frame_sched_ && s <= frame_start_ + ModeReader::LONG_TO)
+    if (const Mode *said = frame_reader_.symbol(int(s - frame_start_), special, picture)) {
+      said_ = said, sched_ok_ = said == &fm;
+      if (said != &fm) in_frame_ = false, dropped_++;
     }
-  }
-  if (!in_frame_ || s < frame_start_ + m.picture_from) return false;
+  if (!in_frame_ || s < frame_start_ + fm.picture_from) return false;
   frame_syms_++, frame_bad_ += err > BAD_SYM * na;
   if (picture) {
     // decisions (ofdm.decide) as the four stream bits of thumb.stream_bits, XORed with the pattern, for every
@@ -747,11 +754,11 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
       }
     }
     const uint16_t *at = LAY.cell[ph];
-    const size_t n = std::min<size_t>(LAY.n_cell[ph], m.stream - n_cells_);
+    const size_t n = std::min<size_t>(LAY.n_cell[ph], fm.stream - n_cells_);
     for (size_t i = 0; i < n; i++) cells_[n_cells_ + i] = c[at[i]];
     n_cells_ += n;
   }
-  if (s != frame_start_ + m.frame - 1) return false;
+  if (s != frame_start_ + fm.frame - 1) return false;
   in_frame_ = false;
   if (frame_sched_ && 2 * frame_bad_ > frame_syms_) {  // started without a header and mostly noise (an input too strong
     dropped_++;                                         // gives whole frames of it): the last picture stays instead

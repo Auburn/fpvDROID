@@ -10,15 +10,16 @@
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
 //   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
-//   to symbol 18) or 39 (540p90 crop, to 54); then the picture: its cells on each symbol's data carriers from the
-//   highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. In 540p90 crop one
-//   symbol in 62 is of the header's kind and carries no cells, as the real VTX's were seen to (mode.h); so a frame
-//   with four of them is 25 cells short of the whole picture, which is how the decoder gets it.
+//   to symbol 18), 19 (1080p30, to 34) or 39 (540p90 crop, to 54); then the picture: its cells on each symbol's data
+//   carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. In
+//   540p90 crop one symbol in 62 is of the header's kind and carries no cells, as the real VTX's were seen to
+//   (mode.h); so a frame with four of them is 25 cells short of the whole picture, which is how the decoder gets it.
+//   In 1080p30, 20 of them, one in 41 from symbol 40 (the real VTX's 21 are uneven).
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
 // Not sent: the data link (the VTX's status and the OSD, on carriers -9..-11: random points here, which the decoder
-// finds no packets in), the 540p narrow mode, and the VTX's other picture modes (1080p30 and the like).
+// finds no packets in), the 540p narrow mode, and the VTX's other picture modes (720p30 and the like).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -93,6 +94,7 @@ inline void put(uint8_t *bits, int at, int width, uint32_t v) {
 }
 // A luma block's 88 stream bits: code 40 (LUMA_TAB {8, 0}: an 8-bit mean, ripples 0 bits wide), nothing in the
 // groups, the mean's sign and size. Its value in the picture: 128 +- size x 2/3 (DC_STEP x 8 x 128 / 24576 x 1/8).
+// (1080p30's blocks of 76 and 32 bits are these bits' first 76 and 32: the rest are 0.)
 inline void luma_bits(float y, uint8_t bits[88]) {
   std::fill(bits, bits + 88, 0);
   put(bits, 0, 6, 40);
@@ -109,25 +111,31 @@ inline void chroma_bits(float c, uint8_t bits[36]) {
 }  // namespace detail
 
 // The picture as its frame's stream of cells (m.stream, 4 bits each), as the decoder's block parse reads them:
-// units of 62 cells, two luma blocks of 22 then the colour's two halves of 9 (blocks.h unit_bits).
+// units of m.unit() cells, two luma blocks of m.luma then the colour's two halves of m.chroma (720p60: 62, 22, 9),
+// each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits). The stream ends where
+// m.stream does, inside the last unit sent if that is where it ends (1080p30).
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
   cells.assign(m.stream, 0);
+  std::vector<uint8_t> unit(size_t(m.unit()));
   uint8_t lb[88], cb[36];
+  // block of n cells from its bits: cell c = sign bits 2c, 2c + 1 and inner/outer bits 2n + 2c, 2n + 2c + 1
+  const auto put_block = [](const uint8_t *bits, int n, uint8_t *to) {
+    for (int c = 0; c < n; c++)
+      to[c] = uint8_t(bits[2 * c] | bits[2 * c + 1] << 1 | bits[2 * n + 2 * c] << 2 | bits[2 * n + 2 * c + 1] << 3);
+  };
   for (int r = 0; r < m.rows; r++)
     for (int u = 0; u < m.units; u++) {
-      const size_t at = (size_t(r) * m.units + u) * hdz::UNIT;
-      if (at + hdz::UNIT > m.stream) return;  // the last row's last units are not sent
-      uint8_t *unit = &cells[at];
+      const size_t at = (size_t(r) * m.units + u) * m.unit();
+      if (at >= m.stream) return;  // the last row's last units are not sent
       for (int j = 0; j < 2; j++) {
         detail::luma_bits(p.y[r][2 * u + j], lb);
-        for (int c = 0; c < 22; c++)
-          unit[22 * j + c] = uint8_t(lb[2 * c] | lb[2 * c + 1] << 1 | lb[44 + 2 * c] << 2 | lb[45 + 2 * c] << 3);
+        put_block(lb, m.luma, &unit[size_t(m.luma) * j]);
       }
       for (int h = 0; h < 2; h++) {
         detail::chroma_bits(h ? p.cr[r][u] : p.cb[r][u], cb);
-        for (int c = 0; c < 9; c++)
-          unit[44 + 9 * h + c] = uint8_t(cb[2 * c] | cb[2 * c + 1] << 1 | cb[18 + 2 * c] << 2 | cb[19 + 2 * c] << 3);
+        put_block(cb, m.chroma, &unit[size_t(2 * m.luma + m.chroma * h)]);
       }
+      std::copy_n(unit.begin(), std::min(unit.size(), m.stream - at), cells.begin() + std::ptrdiff_t(at));
     }
 }
 
@@ -304,10 +312,12 @@ private:
     }
     for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
     // header-like (QPSK on the corners): the header and the symbols of its kind after it, as real VTXs send them
-    // (720p60: 3, to symbol 18; 540p90 crop: 39, to 54), and the 540p90 crop's odd symbol in 62
-    const bool crop90 = &m == &hdz::k540p90crop;
-    const int header_end = crop90 ? m.picture_from : 19;
-    const bool in_picture = _fsym >= header_end && _fsym < m.frame, odd = crop90 && in_picture && _sym % 62 == 0;
+    // (720p60: 3, to symbol 18; 1080p30: 19, to 34; 540p90 crop: 39, to 54), and those inside the picture (540p90
+    // crop: one in 62; 1080p30: one in 41 from symbol 40, 20 in all, which leaves the picture room)
+    const bool crop90 = &m == &hdz::k540p90crop, p1080 = &m == &hdz::k1080p30;
+    const int header_end = &m == &hdz::k720p60 ? 19 : m.picture_from;
+    const bool in_picture = _fsym >= header_end && _fsym < m.frame;
+    const bool odd = in_picture && ((crop90 && _sym % 62 == 0) || (p1080 && _fsym >= 40 && (_fsym - 40) % 41 == 0));
     const bool header = (_fsym >= 3 && _fsym < header_end) || odd, picture = in_picture && !odd;
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
