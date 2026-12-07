@@ -6,8 +6,8 @@
 > stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
 > units grey; each frame comes 3 symbols (0.12 ms) later. And where the goggles' DVR cannot tell how their picture is
 > made (its HEVC keeps nothing that fine), the block decoder takes what looks best on the app's recordings
-> (`blocks.cpp`): the luma's zigzag coefficients 8 to 31 on half kepyur's step (2048, the step of 4 to 7: kepyur's
-> leaves a woven ripple over the picture), and the colour evaluated at each pixel's place across its 16 pixels
+> (`blocks.cpp`): the luma's zigzag coefficients 8 to 31 on 0.7 of kepyur's step (2867 for 4096: kepyur's leaves a
+> woven ripple over the picture, half the step is too smooth), and the colour evaluated at each pixel's place across its 16 pixels
 > instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's pictures would
 > not hold); the picture streams are the same but for the last units. Its notes below are kepyur's, of 720p60;
 > `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is

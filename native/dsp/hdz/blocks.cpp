@@ -148,13 +148,13 @@ void unit_bits(const uint8_t *cells, uint8_t luma[2][88], uint8_t chroma[2][36])
 
 namespace {
 
-// The step of the luma's zigzag coefficients 8 to 31: 2048, the step of 4 to 7, half kepyur's (tables STEPS, 4096).
-// What the VTX's step is there the goggles' DVR cannot tell: its HEVC (QP 34-39) keeps no lattice that fine, as
-// pictures put on kepyur's steps and through an HEVC at that QP show. So the decoder takes the step that looks best
-// (the app's recordings of a real VTX, 2026-12-06, at 1, 0.7 and 0.5 of kepyur's): on kepyur's the blocks carry a
-// woven ripple, across ground and leaves and in the sky between branches, which half the step takes out, while the
-// edges, branches and texture stay (they are in the lower coefficients).
-constexpr int32_t HIGH_STEP = 2048;
+// The step of the luma's zigzag coefficients 8 to 31: 2867, 0.7 of kepyur's (tables STEPS, 4096). What the VTX's
+// step is there the goggles' DVR cannot tell: its HEVC (QP 34-39) keeps no lattice that fine, as pictures put on
+// kepyur's steps and through an HEVC at that QP show. So the decoder takes the step that looks best (the app's
+// recordings of a real VTX, 2026-12-06, compared at 1, 0.7 and 0.5 of kepyur's): on kepyur's the blocks carry a woven
+// ripple, across ground and leaves and in the sky between branches; 0.7 calms it and keeps the texture, 0.5 is too
+// smooth. Edges and branches stay either way (they are in the lower coefficients).
+constexpr int32_t HIGH_STEP = 2867;
 
 // The coefficients a block can carry, zigzag order: 32 (luma) and 16 (chroma), 0 where not sent or not read.
 void luma(const Bits &x, int32_t out[32]) {
