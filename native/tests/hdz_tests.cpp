@@ -258,8 +258,8 @@ static void nothing_there() {
 }
 
 // Two antennas through fades: each fades out (40 dB down for 40 ms, 5 ms in and out) while the other holds. Antenna A
-// alone loses the frames of its fades and the re-lock after each; combined, carrier by carrier, nothing after the first
-// lock is lost.
+// alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
+// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -281,7 +281,28 @@ static void two_antennas_combined_through_fades() {
   CHECK(c.worst >= 0.999);
   CHECK(c.st.ants == 2);
   CHECK(a.frames <= c.frames - 4);
-  CHECK(a.worst < 0.9);  // (A alone holds through some of a fade, and gives the frames it spoils)
+  CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
+}
+
+// A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
+// headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
+// frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
+// after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
+// none under 0.5.
+static void a_weak_signal() {
+  for (const hdz::Mode *m : hdz::kModes) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 8;
+    const double secs = m == &hdz::k1080p30 ? 1.0 : 0.5;
+    const Run r = decode(o, secs, Ants::A);
+    const int sent = int(secs * m->fps());
+    show((std::string(m->name) + ", 8 dB").c_str(), r);
+    CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode)
+    CHECK(r.worst >= 0.5 && r.mean >= 0.52);
+    CHECK(r.other_mode == 0 && r.st.mode == m);
+  }
 }
 
 // The better of two antennas at a time (select.h): an antenna that goes dark is left for the other, which then gives
@@ -693,6 +714,7 @@ int main(int argc, char **argv) {
   a_vtx_that_changes_mode();
   a_burst_of_misread_headers();
   an_off_clock_and_noise();
+  a_weak_signal();
   nothing_there();
   two_antennas_combined_through_fades();
   the_better_antenna();

@@ -220,6 +220,30 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   byte counts as decoded when `kModes` has a mode of the name the goggles give it, so a mode added to the decoder is
   shown from then on with nothing to change in `kStatusModes` (a `static_assert` keeps the decoder's names the
   goggles'). Decoding the other modes needs a recording of each first.
+- **Weak signal** (kepyur's 66ecb98, adapted to the modes, `FrontEnd::equalize_symbol` and `start_frame`): kepyur's
+  decoder told a frame's header symbols (QPSK-like, none of their cells on the inner points) from its picture
+  symbols (16QAM, a quarter there) by a fixed line, which noise carries both kinds over: from about 14 dB of signal
+  over noise no header was found any more, though the lock held to 6 dB, and from 10 dB the symbols of the header's
+  kind inside the picture passed for picture and moved the rest of the frame's cells by a symbol. Now the line
+  follows the noise (halfway between where picture symbols are, the median of the last 128 symbols, and where the
+  others then are: kepyur's window is 64, too short for 540p90 crop's 52 header symbols in a row, whose frames then
+  stopped from 10 dB), a frame whose symbols are mostly noise alone is not given (the picture before stays),
+  and a header off the frames' rhythm (a fade's end) starts nothing unless the next one agrees. Two changes to
+  kepyur's: the rhythm rule waits for two headers whole frames apart (a lock's first header is often seen a symbol
+  late, a real VTX's header running on past the 13 symbols that find it, and kepyur's rule then passed over the next
+  real headers and gave the late one's frame of slipped cells), and a symbol between the old fixed line and the
+  noise's is taken for picture unless it is louder than the two symbols each side of it, as the header's kind are
+  (QPSK on the 16QAM's corners, 2 dB): in a fast fade the equalizer's scale lags and picture symbols fell under the
+  noise's line, cutting frames short. On the synthetic transmitter every frame after the lock comes, in each mode, to
+  6 dB (at 8 dB with ~54 % of the cells right, as the noise allows; kepyur's gave 38 of 60 frames in 720p60, 15 of 90
+  in 540p90 crop and 12 of 30 in 1080p30, with 15 to 30 % of their cells right). On the phone's
+  recordings (8 s each of R5 720p60, three of R8 540p90 crop in flight with fast fades, two of 1080p30; as recorded
+  and with noise added at 14 and 8 dB; each frame judged by its picture against those around it) the good frames went
+  from 1431 to 2790 and the garbage ones (a fade's slipped cells, mostly in the bottom of the picture) from 207 to 549.
+  `hdz_replay --snr DB` adds the noise. Tried and left: the fixed line for the cells (more good frames, but 1080p30's
+  header-kind symbols at 14 dB slipped its cells), a lower cap on the noise's line (headers lost), dropping a frame
+  whose stream ended short (most of those are good above the slip), the gate on the equalizer's own power of the
+  symbols before (weaker in fades).
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each

@@ -155,6 +155,14 @@ class FrontEnd {
   // the equalizer's side from here on (under push_sync, equalize's thread), with eq_ and pow_avg_ above
   // frames
   int special_run_ = 0;
+  // The last symbols' share of cells on the inner points, and their median (equalize_symbol). A window longer than
+  // kepyur's 64: 540p90 crop's header has 52 symbols of its kind in a row, and the median must be a picture symbol's.
+  static constexpr int INNER_WIN = 128;
+  float inner_[INNER_WIN] = {}, inner_mid_ = 0;
+  struct BandPow {
+    uint64_t sym;
+    float p;
+  } band_pow_[64] = {};  // each symbol's power as it came, by sym (equalize_in; look_ + 3 of them at least)
   struct Seen {
     const EqIn *in;  // null: none (since a lock, an unlock or a gap)
     uint64_t sym;
@@ -168,8 +176,16 @@ class FrontEnd {
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it
   unsigned cycle_ = 0x7f;    // the places in the cycle of the mode's long_every frames this frame can have, a bit each
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
+  // frame_start_ is on the frames' rhythm: whole frames after the start before it (or after a header off the rhythm
+  // that the next one agreed with). Only then is a header off it passed over (start_frame): a lock's first header is
+  // often seen a symbol or more late (a real VTX's header runs on past the 13 that find it), and the frames after it
+  // must not be judged by it.
+  bool rhythm_ = false;
+  bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
+  uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
   bool frame_sched_ = false;             // this frame was started on schedule
-  int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise
+  int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
+  int frame_noise_ = 0;                  // ... and those that are noise alone (INNER_NOISE)
   uint64_t last_start_ = 0;
   bool seen_start_ = false;
   struct Gain {  // one antenna's channel as channel_gain leaves it, kept between the symbols that share it

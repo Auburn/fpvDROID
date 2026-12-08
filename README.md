@@ -81,6 +81,8 @@ The app remembers your channel for next time.
   the status line says which mode the VTX is in. The flight controller's OSD is drawn over the picture as the HDZero
   goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to see the OSD's characters in
   their own proportions.
+- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
+  decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
   while the one in use is weak.
 - Gain on automatic follows the signal's level, as the HDZero decoder wants.
