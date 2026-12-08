@@ -264,8 +264,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fitRail(railHeight)
         fitPreview(railHeight)
         // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
-        val rows = tileRows.count { it.visibility != View.GONE }.coerceAtLeast(2)
-        val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 2) * dpi(TILE_GAP_DP)) / rows)
+        val rows = tileRows.count { it.visibility == View.VISIBLE }
+        val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows)
             .coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(84f))
         for (r in tileRows) r.layoutParams.height = tileHeight
         super.onMeasure(w, h)
@@ -507,7 +507,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         head.addView(caption(context, "Band"))
         head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(10f) })
         // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
-        // band picker offers HDZero's two bands, Plans.hdzeroBands, and the tiles their channels)
+        // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
         systemPicker = Segmented(context, listOf("Analog", "HDZero"), if (s.hdzero) 1 else 0) { i ->
             s.hdzero = i == 1
             syncChannel()
@@ -520,8 +520,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             syncChannel()
         }
         p.addView(bandPicker, LinearLayout.LayoutParams(-1, dpi(38f)).apply { topMargin = dpi(8f) })
-        hdzBandPicker = Segmented(context, Plans.hdzeroBands, Plans.hdzeroBand(s.band)) { i ->
-            s.band = Plans.bandForHdzero(i, s.band)
+        hdzBandPicker = Segmented(context, HdzBand.entries.map { it.title }, HdzBand.of(s.band).ordinal) { i ->
+            s.band = HdzBand.entries[i].pickedOn(s.band)
             syncChannel()
         }.apply { label = "HDZero band" }
         p.addView(hdzBandPicker, LinearLayout.LayoutParams(-1, dpi(38f)).apply { topMargin = dpi(8f) })
@@ -562,14 +562,14 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * chose a channel). With HDZero the band picker is HDZero's, and the tiles are its band's channels.
      */
     fun syncChannel() {
-        val hdzBand = Plans.hdzeroBand(s.band)
+        val hdzBand = HdzBand.of(s.band)
         bandPicker.select(bandIndex())
-        hdzBandPicker.select(hdzBand)
+        hdzBandPicker.select(hdzBand.ordinal)
         bandPicker.visibility = if (s.hdzero) View.GONE else View.VISIBLE
         hdzBandPicker.visibility = if (s.hdzero) View.VISIBLE else View.GONE
         systemPicker.select(if (s.hdzero) 1 else 0)
-        bandName.text = if (s.hdzero) "HDZero ${Plans.hdzeroBands[hdzBand]}" else Channels.bands[bandIndex()].second
-        val list = if (s.hdzero) Plans.hdzeroBandChannels[hdzBand] else Channels.of(s.band)
+        bandName.text = if (s.hdzero) "HDZero ${hdzBand.title}" else Channels.bands[bandIndex()].second
+        val list = if (s.hdzero) hdzBand.channels else Channels.of(s.band)
         for ((i, tile) in tiles.withIndex()) {
             val ch = list.getOrNull(i)
             tile.channel = ch
@@ -800,10 +800,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** The margin above and below the menu, against the one at its sides. */
         const val VERTICAL_MARGIN = 0.65f
         /**
-         * Height (dp) of everything on the channel page but its two rows of tiles: its padding (16 + 16), the header
-         * (32), the band picker (8 + 38), the rows' gaps (12 + 8) and the scan row (14 + 40).
+         * Height (dp) of everything on the channel page but its rows of tiles and the TILE_GAP_DP between them: its
+         * padding (16 + 16), the header (32), the band picker (8 + 38), the gap above the tiles (12) and the scan row
+         * (14 + 40).
          */
-        const val CHANNEL_PAGE_REST = 184f
+        const val CHANNEL_PAGE_REST = 176f
         /** The channel tiles: so many to a row, so far apart (dp), and no lower than this (dp) in a third row. */
         const val TILES_PER_ROW = 4
         const val TILE_GAP_DP = 8f
@@ -845,9 +846,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             foundShown = st.found
             foundRow.removeAllViews()
             for (f in st.found.sortedByDescending { it.snrDb }) {
-                // a signal further than that from any channel is shown, saved and tuned by its own frequency. HDZero's
-                // by its own channel's name: R7, not F8, at 5880 MHz
-                val ch = Channels.nearest(f.mhz, if (f.hdz) 'R' else s.band, Channels.SAME_CHANNEL_MHZ)
+                // a signal further than that from any channel is shown, saved and tuned by its own frequency; HDZero
+                // found is on one of HDZero's own channels (R7, not F8)
+                val ch = if (f.hdz) HdzBand.channelAt(f.mhz, Channels.SAME_CHANNEL_MHZ)
+                    else Channels.nearest(f.mhz, s.band, Channels.SAME_CHANNEL_MHZ)
                 val name = ch?.name ?: "${f.mhz.roundToInt()}"
                 val chip = FoundChip(context, if (f.hdz) "HDZ $name" else name, barsFor(f.snrDb).coerceAtLeast(1))
                 chip.setOnClickListener {

@@ -39,7 +39,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
   (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
   ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
-  of the analog ones, as its goggles do (`Plans.hdzeroBandChannels`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
+  of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
   of tiles, lower on a short screen), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
   Raceband on any other), and back on Analog the tab shows the analog band of the channel picked. A channel off
   HDZero's (A1, say) stays watched as HDZero when System switches, with no tile lit. The channel is remembered for

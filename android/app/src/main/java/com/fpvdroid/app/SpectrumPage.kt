@@ -5,7 +5,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import kotlin.math.abs
 
 /**
  * The menu's Spectrum tab, in [page]: whose channels are marked along the top (an analog band, a DJI model or
@@ -53,9 +52,9 @@ internal class SpectrumPage(
             sync()
         }.apply { label = "DJI" }
         head.addView(dji, LinearLayout.LayoutParams(dpi(186f), dpi(34f)))
-        // HDZero's band, as its goggles name it: the band's own, as the Channel tab has it (Plans.hdzeroBand)
-        hdzBand = Segmented(ctx, Plans.hdzeroBands, Plans.hdzeroBand(s.band)) { i ->
-            replan { s.band = Plans.bandForHdzero(i, s.band) }
+        // HDZero's band, as its goggles name it: the one the band is in, as on the Channel tab (HdzBand)
+        hdzBand = Segmented(ctx, HdzBand.entries.map { it.title }, HdzBand.of(s.band).ordinal) { i ->
+            replan { s.band = HdzBand.entries[i].pickedOn(s.band) }
             syncChannel()
         }.apply { label = "HDZero band" }
         head.addView(hdzBand, LinearLayout.LayoutParams(dpi(196f), dpi(34f)))
@@ -82,7 +81,7 @@ internal class SpectrumPage(
         system.select(s.spectrumSystem.ordinal)
         band.select(Channels.indexOf(s.band))
         dji.select(s.djiModel)
-        hdzBand.select(Plans.hdzeroBand(s.band))
+        hdzBand.select(HdzBand.of(s.band).ordinal)
         band.visibility = if (s.spectrumSystem == ChannelSystem.ANALOG) View.VISIBLE else View.GONE
         dji.visibility = if (s.spectrumSystem == ChannelSystem.DJI) View.VISIBLE else View.GONE
         hdzBand.visibility = if (s.spectrumSystem == ChannelSystem.HDZERO) View.VISIBLE else View.GONE
@@ -106,9 +105,10 @@ internal class SpectrumPage(
     private fun pick(spot: Spot) {
         val hdz = spot.kind == SignalKind.HDZERO ||
             (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
-        val ch = if (hdz) hdzChannel(spot.mhz) else null
+        // HDZero's channel the signal is on: its block's middle as a sweep measures it, within HDZ_SNAP_MHZ
+        val ch = if (hdz) HdzBand.channelAt(spot.mhz, HDZ_SNAP_MHZ) else null
         when {
-            ch != null -> s.choose(Channels.nearest(ch.mhz, s.band, Channels.SAME_CHANNEL_MHZ), ch.mhz, hdz = true)
+            ch != null -> s.choose(ch, ch.mhz.toDouble(), hdz = true)
             spot.digital -> {
                 analogOnlyAt = SystemClock.uptimeMillis()
                 render(state)
@@ -119,10 +119,6 @@ internal class SpectrumPage(
         syncChannel()
         on.onTune()
     }
-
-    /** HDZero's channel a signal at [mhz] is on, in either band (its block's middle as measured: within 6 MHz), or null. */
-    private fun hdzChannel(mhz: Double): Marker? =
-        Plans.hdzeroChannels.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < HDZ_SNAP_MHZ }
 
     /**
      * The chips under the graph: what is on the air, left to right as in the graph, each named where it puts it (after

@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "hdz_scan.h"
 #include "pilots.h"
 #include "scan.h"
+#include "spectrum.h"
 #include "steps.h"
 
 using namespace kp;

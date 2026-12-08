@@ -273,12 +273,13 @@ class SpectrumScenariosTest : AppHarness() {
      * HDZero's channels are marked in the two bands its goggles pick between: Raceband (R1-R8, E1, F1, F2, F4) over the
      * span of every band but L, its Lowband (L1-L8) over the low band's. Its band is the band's own: on the low band
      * the Lowband is marked, and Raceband moves the sweep off it (to R). One of HDZero's channels picked with them
-     * marked is watched as HDZero, on that channel.
+     * marked is watched as HDZero, on that channel (R7 at 5880 MHz, not F8).
      */
     @Test
     fun hdzeroChannelsAreMarkedInItsTwoBandsAndChoosingOneWatchesItAsHdzero() {
         val l5 = Carrier(5510.4, 17.0, 22f)   // HDZero L5
         val f4 = Carrier(5800.2, 17.0, 24f)   // HDZero F4
+        val r7 = Carrier(5880.3, 17.0, 23f)   // HDZero R7, where F8 is too
         fun onTheAir(c: Carrier) {            // what the sweep of the span shown finds (the fake gives all it holds)
             fake.carriers.clear()
             fake.carriers += c
@@ -295,7 +296,7 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(listOf("L5"), used())
         assertEquals(0.0, graph.chosenMhz, 0.0)   // the analog channel watched is not marked on HDZero's plan
 
-        pick(segmented("HDZero band"), 0, Plans.hdzeroBands.size)   // Raceband
+        pick(segmented("HDZero band"), 0, HdzBand.entries.size)   // Raceband
         assertEquals(sweep(main), fake.last("sweep"))
         assertEquals('R', savedSettings().band)
         onTheAir(f4)
@@ -311,11 +312,23 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(5800, savedSettings().channelMhz)
         assertTrue(savedSettings().hdzero)
 
-        // from F the Lowband is the low band; and one of its channels picked is watched as HDZero likewise
+        // R7 shares 5880 MHz with F8: picked on the band F, HDZero's channel there is its own, R7 (as a scan's chip has it)
         showTab("Channel")
         showTab("Spectrum")
         assertEquals("HDZero Raceband", graph.plan.title)
-        pick(segmented("HDZero band"), 1, Plans.hdzeroBands.size)
+        onTheAir(r7)
+        advance(300)
+        assertEquals(listOf("R7"), used())
+        fake.clearCalls()
+        click(usedChip("R7"))
+        assertEquals(call("watch", 5880e6, true, "hdzero"), fake.last("watch"))
+        assertEquals('R', savedSettings().band)
+        assertEquals(5880, savedSettings().channelMhz)
+
+        // from R the Lowband is the low band; and one of its channels picked is watched as HDZero likewise
+        showTab("Channel")
+        showTab("Spectrum")
+        pick(segmented("HDZero band"), 1, HdzBand.entries.size)
         assertEquals(sweep(low), fake.last("sweep"))
         assertEquals('L', savedSettings().band)
         onTheAir(l5)
