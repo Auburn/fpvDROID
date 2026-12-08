@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * An HDZero VTX in a mode the decoder does not take (1080p30, 720p50 and the rest): the radio learns it from the VTX's
+ * An HDZero VTX in a mode the decoder does not take (1080p24, 720p50 and the rest): the radio learns it from the VTX's
  * own status packet, holds the frames back and names the mode (native/radio/hdz_watch.cpp; which modes:
  * native/dsp/hdz/mode.h). The status line says so, instead of looking for a picture that will not come. Against the
  * fake native side. (How an HDZero picture names its mode: MainActivityScenariosTest.)
@@ -27,13 +27,13 @@ class HdzeroModeScenariosTest : MenuScenarioSteps() {
         advance(500)
         assertEquals("Looking for a picture…", detail)
 
-        // the front end locks; the data link says 1080p30
+        // the front end locks; the data link says 1080p24
         fake.locked = true
-        fake.hdzUndecoded = "1080p30"
+        fake.hdzUndecoded = "1080p24"
         advance(500)
-        val advice = MainActivity.undecodedModeAdvice("1080p30")
+        val advice = MainActivity.undecodedModeAdvice("1080p24")
         assertEquals(advice, detail)
-        assertTrue(advice, advice.contains("1080p30") && advice.contains("can't show"))
+        assertTrue(advice, advice.contains("1080p24") && advice.contains("can't show"))
         assertTrue("no picture: the headline stays ($headline)", headline.contains("HDZero") && headline.contains("F2"))
         assertTrue("again on the Signal tab: ${statsText()}", statsText().startsWith("$advice\n"))
 

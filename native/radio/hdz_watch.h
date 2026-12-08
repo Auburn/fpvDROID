@@ -62,7 +62,7 @@ public:
     hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames, the VTX's mode
     // The VTX's mode where its status packet names one the decoder does not take (dsp/hdz/mode.h, undecoded_mode):
     // then no frame is shown, and this mode is named in place of fe.mode. nullptr otherwise.
-    const hdz::VtxMode *undecoded = nullptr;
+    const hdz::StatusMode *undecoded = nullptr;
     uint64_t held = 0;       // frames not shown for that, since the watch was made
     float snr_db[2] = {};    // each antenna's signal over noise (0: none). Best: the idle one's is an estimate
     int active = -1;         // Best: the antenna receiving (0 = A, 1 = B); -1: not Best
@@ -81,7 +81,7 @@ public:
     // own detail: "hdz" (the decoder, its threads, "mode", "decoded": false while undecoded) and "link" (the data
     // link). Each begins with a comma.
     void json(std::ostream &o) const;
-    // "720p60", "540p90 crop" (dsp/hdz/mode.h), or undecoded's ("1080p30")
+    // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
     const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
     // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (mode_name)
     std::string std_name() const { return std::string("HDZero ") + mode_name(); }

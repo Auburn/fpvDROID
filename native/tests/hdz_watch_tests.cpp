@@ -38,7 +38,8 @@ static bool g_verbose = false;
   } while (0)
 
 constexpr size_t kBank = wsdr::Stream8822b::kBankSamples;
-constexpr double kSeconds = 0.3, kOffsetHz = 1e6;  // of the transmitter: 18 frames (27 at 90 fps); R4 on 5770 MHz
+// of the transmitter: 18 frames (27 at 90 fps, 9 at 30); R4 on 5770 MHz
+constexpr double kSeconds = 0.3, kOffsetHz = 1e6;
 
 using Banks = std::vector<std::vector<uint8_t>>;
 
@@ -204,7 +205,7 @@ static void a_watch_not_yet_begun() {
 static void a_vtx_in_a_mode_not_decoded() {
   HdzWatch::Status st;
   st.fe.locked = true;
-  st.fe.mode = &hdz::k540p90crop;  // (a 1080p30 header reads as 540p90 crop)
+  st.fe.mode = &hdz::k540p90crop;  // (what the frames of a mode not decoded read as: one of the decoder's)
   st.fps = 45;                     // frames decoded a moment ago, before the status packet came
   const auto json_of = [&] {
     std::ostringstream o;
@@ -215,14 +216,14 @@ static void a_vtx_in_a_mode_not_decoded() {
   CHECK(st.std_name() == "HDZero 540p90 crop" && json.find("\"video\":{\"locked\":true") != std::string::npos);
   CHECK(json.find("\"mode\":\"540p90 crop\",\"decoded\":true") != std::string::npos);
 
-  st.undecoded = hdz::vtx_mode(0x77);
+  st.undecoded = hdz::status_mode(0xBB);
   st.held = 12;
   json = json_of();
-  CHECK(st.std_name() == "HDZero 1080p30");
+  CHECK(st.std_name() == "HDZero 1080p24");
   CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
-  CHECK(json.find("\"std\":\"HDZero 1080p30\"") != std::string::npos);
-  CHECK(json.find(",\"hdz\":{\"locked\":true,\"mode\":\"1080p30\",\"decoded\":false,\"held\":12,") != std::string::npos);
-  CHECK(st.log().find(" locked 1080p30 (not decoded) carrier ") != std::string::npos);
+  CHECK(json.find("\"std\":\"HDZero 1080p24\"") != std::string::npos);
+  CHECK(json.find(",\"hdz\":{\"locked\":true,\"mode\":\"1080p24\",\"decoded\":false,\"held\":12,") != std::string::npos);
+  CHECK(st.log().find(" locked 1080p24 (not decoded) carrier ") != std::string::npos);
 }
 
 int main(int argc, char **argv) {
@@ -234,6 +235,10 @@ int main(int argc, char **argv) {
   a_watch(banks, Diversity::Combine, 4);
   a_watch(banks, Diversity::Best, 4);
   a_watch(banks_of_the_vtx(hdz::k540p90crop), Diversity::Combine, 4, hdz::k540p90crop);
+  // (1080p30 with one antenna. With two combined the front end cannot keep the adapter's pace under the thread
+  // sanitizer, and its pictures are too long to lose: 9 to 18 of the 36 came, where a third is asked for. The decoder
+  // with two antennas in 1080p30 is in kp_hdz_tests.)
+  a_watch(banks_of_the_vtx(hdz::k1080p30), Diversity::Off, 4, hdz::k1080p30);
   a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
   std::printf("kp_hdz_watch_tests: %d checks, %d failed\n", g_checks, g_failed);

@@ -2,7 +2,8 @@
 
 fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
 Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps mode) with the pilot's OSD.
+the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps and 1080p30 modes) with the
+pilot's OSD.
 
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
 processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
@@ -28,12 +29,17 @@ cannot decode them.
 
 ## Install
 
-Download [`fpvdroid-main.apk`](https://github.com/Auburn/fpvDROID/releases/download/main-latest/fpvdroid-main.apk)
-from the [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest) and open it on the
-phone. That release is rebuilt on every change to `main`, so the link always gives the newest build.
+Download [`fpvdroid.apk`](https://github.com/Auburn/fpvDROID/releases/latest/download/fpvdroid.apk) from the
+[latest release](https://github.com/Auburn/fpvDROID/releases/latest) and open it on the phone. A newer release
+installs over it and keeps your settings.
 
-It is a debug build signed with the build server's key. If a fpvDROID you built yourself is on the phone,
-uninstall it first. An older kepyur build is a separate app and stays installed until you remove it.
+For changes that are not in a release yet, the [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest)
+has `fpvdroid-main.apk`, rebuilt on every change to `main`. It is signed with the same key as the releases, so you
+can move between the two and keep your settings.
+
+APKs from before version 0.1.0 were each signed with a different key. If one of those is on the phone, or a
+fpvDROID you built yourself, uninstall it first (its settings go with it). An older kepyur build is a separate app
+and stays installed until you remove it.
 
 ## Watching
 
@@ -69,10 +75,11 @@ The app remembers your channel for next time.
 
 - Set System on the Channel tab to HDZero to watch an HDZero VTX on that channel: Raceband R1–R8, E1, F1, F2 and
   F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
-- The picture is 960 × 720 at 60 frames a second, or 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop);
-  the app tells which by itself and says it on the status line. The VTX's other modes (1080p30, 720p30 and 50,
-  540p60, 16:9 540p90) are not decoded yet: the app shows no picture then, and the status line says which mode the
-  VTX is in (the VTX says so on its data link, beside the OSD; on a weak signal a frame of noise can come first). The
+- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop), or
+  1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and says it on the status line. The VTX's
+  other modes (720p30 and 50, 540p60, 16:9 540p90, 1080p24) are not decoded yet: the app shows no picture then, and
+  the status line says which mode the VTX is in (the VTX says so on its data link, beside the OSD; on a weak signal
+  a frame of noise can come first). The
   flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD
   turns it off). Set View to 16:9 to see the OSD's characters in their own proportions.
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one

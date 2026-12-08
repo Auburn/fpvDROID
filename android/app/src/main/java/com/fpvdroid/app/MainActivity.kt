@@ -595,7 +595,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, android.os.SystemClock.elapsedRealtime())
         val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab
 
-        // HDZero: the VTX's mode where the VTX says it is one the decoder does not take ("1080p30")
+        // HDZero: the VTX's mode where the VTX says it is one the decoder does not take ("1080p24")
         val undecoded = st.hdz?.takeIf { st.hdzero && !it.decoded }?.mode
         val name = channelAt(watchHz / 1e6)?.name
         val where = (if (st.hdzero) "HDZero " else "") + (if (name != null) "$name · " else "") +
@@ -678,7 +678,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
         // (HDZero's, from the VTX's mode: native/dsp/hdz/mode.h)
-        val field = when (std) { "PAL" -> 50f; "NTSC" -> 59.94f; "HDZero 720p60" -> 60f; "HDZero 540p90 crop" -> 90f; else -> 0f }
+        val field = when (std) {
+            "PAL" -> 50f; "NTSC" -> 59.94f
+            "HDZero 720p60" -> 60f; "HDZero 540p90 crop" -> 90f; "HDZero 1080p30" -> 30f
+            else -> 0f
+        }
         if (ask == RefreshAsk.FIELD && field == 0f) return   // no picture yet whose rate to match
         val key = ask to if (ask == RefreshAsk.FIELD) std else ""
         if (key == asked) return
@@ -883,8 +887,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         /** Said while [KeepingUp] has the phone falling behind. */
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
         const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."
-        /** The VTX is in an HDZero [mode] ("1080p30") the decoder does not take (dsp/hdz/mode.h: the ones it does). */
-        fun undecodedModeAdvice(mode: String) = "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60 or 540p90 crop."
+        /** The VTX is in an HDZero [mode] ("1080p24") the decoder does not take (dsp/hdz/mode.h: the ones it does). */
+        fun undecodedModeAdvice(mode: String) = "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60, 540p90 crop or 1080p30."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

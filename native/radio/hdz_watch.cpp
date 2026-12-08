@@ -22,12 +22,12 @@ using Clock = std::chrono::steady_clock;
 
 constexpr double kFs = 40e6;   // HDZero is only ever watched at 40 MS/s
 constexpr int kAvgCycles = 8;  // scattered-pilot cycles the front end's channel estimate averages
-// When a frame's lines were taken, from the bank whose symbols completed it: its last picture symbol came a few
-// symbols before the frame's end, and the equalizer waits for half its channel window after that (FrontEnd look_);
-// its first, the picture's symbols before that (Mode::picture_symbols: 406 in 720p60). For the screen's latency
-// (render/latency.h).
+// When a frame's lines were taken, from the bank whose symbols completed it: its last line in the symbol that
+// completed its stream (the next frame's symbol 2: mode.h TAIL_END), which the equalizer takes half its channel
+// window later (FrontEnd look_); its first, the picture's symbols before that (Mode::picture_symbols: 411 in
+// 720p60). For the screen's latency (render/latency.h).
 constexpr double kSymS = double(hdz::T) / 27e6;
-constexpr double kLastLineAgoS = (4 * kAvgCycles / 2 - 1 + 3) * kSymS;
+constexpr double kLastLineAgoS = (4 * kAvgCycles / 2 - 1) * kSymS;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
 double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -339,7 +339,7 @@ void HdzWatch::equalize_loop() {
   const void *link_fe = nullptr;
   std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
   double t_sampled = 0;                      // the batch in hand's
-  const hdz::VtxMode *undecoded = nullptr;   // hdz::undecoded_mode of the data link in _osd
+  const hdz::StatusMode *undecoded = nullptr;  // hdz::undecoded_mode of the data link in _osd
   // one frame's picture stream, to the decode thread. The decoder is behind: its oldest frame goes. None while the
   // VTX says it is in a mode the decoder does not take: its frames are not of the mode their headers seem to say
   const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
@@ -364,7 +364,7 @@ void HdzWatch::equalize_loop() {
           std::lock_guard<std::mutex> l(_sm);
           _osd = o, link_packets = o.packets, link_fe = b.fe.get();
         }
-        if (const hdz::VtxMode *u = hdz::undecoded_mode(o); u != undecoded) {
+        if (const hdz::StatusMode *u = hdz::undecoded_mode(o); u != undecoded) {
           if (u) KP_LOGW("radio: HDZero: the VTX says it is in %s, which fpvDROID does not decode: no picture", u->name);
           else KP_LOGI("radio: HDZero: frames shown again (the data link no longer says %s)", undecoded->name);
           undecoded = u;

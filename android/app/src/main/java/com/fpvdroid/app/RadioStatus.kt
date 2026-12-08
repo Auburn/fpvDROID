@@ -16,14 +16,15 @@ class RadioStatus private constructor(s: JSONObject) {
     /** The decoder's view of the picture. */
     class Video(o: JSONObject) {
         val locked = o.optBoolean("locked")
-        val std: String = o.optString("std")   // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" (the VTX's mode: [Hdz])
+        // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" / "HDZero 1080p30" (the VTX's mode: [Hdz])
+        val std: String = o.optString("std")
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")
     }
 
     /** An HDZero watch's decoder (native/radio/hdz_watch.cpp, "hdz"), of which the app reads the VTX's mode. */
     class Hdz(o: JSONObject) {
-        /** "720p60", "540p90 crop"; or, where [decoded] is false, the one the VTX says it is in ("1080p30"). */
+        /** "720p60", "540p90 crop", "1080p30"; or, where [decoded] is false, the one the VTX says it is in ("1080p24"). */
         val mode: String = o.optString("mode")
         /** false: the VTX says it is in a [mode] the decoder does not take, and no picture comes. */
         val decoded = o.optBoolean("decoded", true)
