@@ -244,15 +244,15 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   grid on a 1280 × 720 screen, wider than the 4:3 picture: here it is squeezed to the picture's width, and View's
   16:9 stretches it back.
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
-  `"video"` with the analog keys (`"std"`: "HDZero " and the mode, `"rate"`: its frames a second to the hundredth,
-  60, 90 or 30, where an analog watch's is its standard's fields a second, 59.94 or 50, and either is what the
-  display is asked for without Max screen Hz; `"locked"`: a picture is coming) and `"antennas"`
-  (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an estimate from
-  the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each antenna's signal
-  over noise, level, each thread's load and its queue's drops since the decoder was made) and `"link"` (packets, the
-  flight controller's name, the OSD's size). What its queues lose is in the top-level `"decode_dropped"` too, which
-  counts both systems' losses after the DSP thread since the adapter was opened: the Signal tab's "dropped" and the
-  "can't keep up" advice go by it. Pilots have their `"kind"` too.
+  `"video"` with the analog keys (`"std"`: "HDZero " and the mode; `"rate"`: the mode's frames a second, 59.9991,
+  90 or 30.0008, where an analog watch's is its standard's fields a second, 59.94 or 50, and either, to the
+  hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming) and
+  `"antennas"` (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an
+  estimate from the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each
+  antenna's signal over noise, level, each thread's load and its queue's drops since the decoder was made) and
+  `"link"` (packets, the flight controller's name, the OSD's size). What its queues lose is in the top-level
+  `"decode_dropped"` too, which counts both systems' losses after the DSP thread since the adapter was opened: the
+  Signal tab's "dropped" and the "can't keep up" advice go by it. Pilots have their `"kind"` too.
 
 How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,

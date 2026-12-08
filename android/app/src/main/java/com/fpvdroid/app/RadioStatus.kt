@@ -18,7 +18,7 @@ class RadioStatus private constructor(s: JSONObject) {
         val locked = o.optBoolean("locked")
         // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" / "HDZero 1080p30" (the VTX's mode)
         val std: String = o.optString("std")
-        // its fields (analog) or frames (HDZero) a second, as a display's modes name them: 59.94, 50; 60, 90, 30
+        // that standard's fields (analog) or that mode's frames (HDZero) a second: 59.94, 59.9991 (0: none)
         val rate = o.num("rate")
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")

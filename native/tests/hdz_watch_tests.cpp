@@ -200,16 +200,17 @@ static void a_watch_not_yet_begun() {
   CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
 }
 
-// The status says each mode's rate as a display's modes name it: what the app asks the display for.
+// The status says each mode's frames a second beside its name (the app asks the display for them, to the hundredth).
 static void the_status_says_each_modes_rate() {
-  const std::pair<const hdz::Mode *, const char *> rates[] = {
-      {&hdz::k720p60, "60"}, {&hdz::k540p90crop, "90"}, {&hdz::k1080p30, "30"}};
-  for (const auto &[mode, rate] : rates) {
+  for (const hdz::Mode *mode : hdz::kModes) {
     HdzWatch::Status st;
     st.fe.mode = mode;
     std::ostringstream o;
     st.json(o);
-    CHECK(o.str().find("\"std\":\"" + st.std_name() + "\",\"rate\":" + rate + ",") != std::string::npos);
+    const std::string json = o.str(), key = "\"std\":\"" + st.std_name() + "\",\"rate\":";
+    const size_t at = json.find(key);
+    const double rate = at == std::string::npos ? -1 : std::strtod(json.c_str() + at + key.size(), nullptr);
+    CHECK(std::abs(rate - mode->fps()) < 1e-3);
   }
 }
 

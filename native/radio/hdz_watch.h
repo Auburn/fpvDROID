@@ -19,7 +19,6 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
-#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -85,9 +84,9 @@ public:
     const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
     // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (mode_name)
     std::string std_name() const { return std::string("HDZero ") + mode_name(); }
-    // The mode's frames a second to the hundredth, as a display's modes name them: what the display is asked for.
-    // Mode::fps is 59.9997, 90.0000 and 30.0008; this 60, 90 and 30. 0 for undecoded's, of which no frame is shown.
-    double rate() const { return undecoded ? 0 : std::round(fe.mode->fps() * 100) / 100; }
+    // The picture's frames a second: the mode's (Mode::fps: 59.9991, 90, 30.0008); 0 for undecoded's, of which no
+    // frame is shown
+    double rate() const { return undecoded ? 0 : fe.mode->fps(); }
     std::string log() const;  // the same for the log, in a line
   };
 

@@ -59,7 +59,7 @@ class FakeEngine : Engine {
     var watchHz = 0.0
     var watchHdz = false   // the watch is HDZero
     /** What an HDZero watch says it is: its VTX's mode. */
-    var hdzStd = Std("HDZero 720p60", 60.0)
+    var hdzStd = Std("HDZero 720p60", 59.9991)
     /**
      * HDZero: the mode the VTX says it is in ("1080p24"), where that is one the decoder does not take (its frames are
      * held back: no picture, whatever [locked] says); null: none such.

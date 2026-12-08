@@ -19,7 +19,7 @@ struct VideoStd {
   double fsc;       // colour subcarrier, Hz
   PictureWindow window;
   const char *name;
-  double field_hz;  // fields a second as a display's modes name them: what the display is asked for (status "rate")
+  constexpr double field_hz() const { return 1e6 / (T_us * (field_lines + 0.5)); }  // fields a second
 };
 
 // Across, the window is BT.601's line (720 samples at 13.5 MHz, from `lead` samples after the hsync: 122 for 525
@@ -45,7 +45,8 @@ constexpr PictureWindow bt601_window(int lead, int first_line, int lines) {
 // PAL keeps the standard's lines, 22-309 (line 310 is equalizing pulses in one of its two fields; the OSD's
 // text ran on lines 26-251). Being wider and no taller, it shows a PAL camera's 4:3 picture (52-53.3 us wide)
 // 1.4-3.9 % narrow. That is unmeasured, because the PAL recordings have no camera.
-inline constexpr VideoStd kNtsc{63.5556, 262, 315e6 / 88, bt601_window(122, 18, 242), "NTSC", 59.94};
-inline constexpr VideoStd kPal{64.0, 312, 4.43361875e6, bt601_window(132, 22, 288), "PAL", 50};
+inline constexpr VideoStd kNtsc{63.5556, 262, 315e6 / 88, bt601_window(122, 18, 242), "NTSC"};
+inline constexpr VideoStd kPal{64.0, 312, 4.43361875e6, bt601_window(132, 22, 288), "PAL"};
+static_assert(kNtsc.field_hz() > 59.9395 && kNtsc.field_hz() < 59.9405 && kPal.field_hz() == 50);
 
 }  // namespace kp

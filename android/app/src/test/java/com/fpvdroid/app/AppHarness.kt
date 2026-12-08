@@ -4,16 +4,12 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.SurfaceTexture
 import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -29,7 +25,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
-import org.robolectric.shadows.ShadowSurfaceView
 import org.robolectric.shadows.ShadowUsbManager
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -52,22 +47,6 @@ class RecordingUsbManager : ShadowUsbManager() {
     companion object {
         val requests = CopyOnWriteArrayList<Pair<UsbDevice, PendingIntent>>()
     }
-}
-
-/**
- * Robolectric's SurfaceView shadow, with a Surface. Its own holder has none, so the app gives up before it asks the
- * display for a refresh rate; with this one it asks (Robolectric lets Surface.setFrameRate through), and says so in
- * the log.
- */
-@Implements(SurfaceView::class)
-class SurfaceViewWithSurface : ShadowSurfaceView() {
-    private val valid = Surface(SurfaceTexture(0))
-    private val withSurface: SurfaceHolder = object : SurfaceHolder by getFakeSurfaceHolder() {
-        override fun getSurface(): Surface = valid
-    }
-
-    @Implementation
-    override fun getHolder(): SurfaceHolder = withSurface
 }
 
 /**
