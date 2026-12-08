@@ -339,14 +339,8 @@ void HdzWatch::equalize_loop() {
   const void *link_fe = nullptr;
   std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
   double t_sampled = 0;                      // the batch in hand's
-  const hdz::StatusMode *undecoded = nullptr;  // hdz::undecoded_mode of the data link in _osd
-  // one frame's picture stream, to the decode thread. The decoder is behind: its oldest frame goes. None while the
-  // VTX says it is in a mode the decoder does not take: its frames are not of the mode their headers seem to say
+  // one frame's picture stream, to the decode thread. The decoder is behind: its oldest frame goes
   const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
-    if (undecoded) {
-      _held++;
-      return;
-    }
     Cells f{_cpool.take(), &mode, t_sampled};
     f.cells.assign(cells, cells + n);
     _dq.push(std::move(f), [this](Cells &lost, Cells &) { _cpool.give(std::move(lost.cells)); });
@@ -360,15 +354,8 @@ void HdzWatch::equalize_loop() {
       t_sampled = b.t_sampled;
       b.fe->equalize(std::move(b.syms), on_cells, done);  // (it keeps the batch a few rounds: hdz::EqIn)
       if (const hdz::Osd &o = b.fe->osd(); o.packets != link_packets || b.fe.get() != link_fe) {
-        {
-          std::lock_guard<std::mutex> l(_sm);
-          _osd = o, link_packets = o.packets, link_fe = b.fe.get();
-        }
-        if (const hdz::StatusMode *u = hdz::undecoded_mode(o); u != undecoded) {
-          if (u) KP_LOGW("radio: HDZero: the VTX says it is in %s, which fpvDROID does not decode: no picture", u->name);
-          else KP_LOGI("radio: HDZero: frames shown again (the data link no longer says %s)", undecoded->name);
-          undecoded = u;
-        }
+        std::lock_guard<std::mutex> l(_sm);
+        _osd = o, link_packets = o.packets, link_fe = b.fe.get();
       }
       load.add(since_s(ta));
       b.fe.reset();
@@ -438,7 +425,6 @@ HdzWatch::Status HdzWatch::status() const {
     s.snr_db[s.active] = static_cast<float>(r), s.snr_db[!s.active] = static_cast<float>(idle);
   }
   s.undecoded = hdz::undecoded_mode(_osd);
-  s.held = _held;
   s.link_packets = _osd.packets, s.link_bad = _osd.bad;
   s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
   // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)
@@ -454,8 +440,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
   // the decoder's reading of the antenna in use, or of the better of two combined
   if (fe.locked) o << ",\"snr_db\":" << num(std::max(fe.ant_snr_db[0], fe.ant_snr_db[1]));
   // the keys an analog watch's "video" has; locked: a picture is coming (the front end's lock is its timing alone,
-  // which comes and goes on a transmitter a channel away with no frame decoded, and a VTX in a mode the decoder does
-  // not take sends frames that are not shown)
+  // which comes and goes on a transmitter a channel away with no frame decoded, and of a VTX in a mode the decoder
+  // does not take the front end gives no frame)
   const bool pic = fe.locked && fps > 0 && !undecoded;
   o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
     << ",\"std\":\"" << std_name() << "\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
@@ -465,7 +451,7 @@ void HdzWatch::Status::json(std::ostream &o) const {
     << ",\"snr_a\":" << num(snr_db[0])
     << ",\"snr_b\":" << num(snr_db[1]) << "}";
   o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << mode_name() << "\",\"decoded\":"
-    << yes(!undecoded) << ",\"held\":" << held << ",\"carrier_hz\":" << num(fe.carrier_hz)
+    << yes(!undecoded) << ",\"held\":" << fe.held << ",\"carrier_hz\":" << num(fe.carrier_hz)
     << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames
     << ",\"dropped\":" << fe.dropped << ",\"fps\":" << num(fps) << ",\"frame_age_ms\":" << frame_age_ms
     << ",\"ant_snr_db\":[" << num(snr_db[0]) << "," << num(snr_db[1]) << "],\"antennas\":"

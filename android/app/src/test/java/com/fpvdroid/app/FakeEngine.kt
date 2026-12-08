@@ -369,7 +369,7 @@ class FakeEngine : Engine {
         })
         // (of an HDZero watch's own keys, what the app reads)
         if (mode == "watch" && watchHdz) o.put("hdz", JSONObject().apply {
-            put("locked", locked); put("mode", undecoded ?: hdzStd.removePrefix("HDZero ")); put("decoded", undecoded == null)
+            put("mode", undecoded ?: hdzStd.removePrefix("HDZero ")); put("decoded", undecoded == null)
         })
         o.put("antennas", JSONObject().apply {
             put("diversity", diversity); put("active", activeAntenna); put("switches", 0)

@@ -6,8 +6,7 @@
 //   antenna B thread   with Combine: antenna B's delay and resampler; the DSP thread waits for it when its queue is
 //                      full (both resamplers must see the same banks)
 //   front-end thread   finds and corrects each symbol (FrontEnd::push_sync), kept on the fastest core where one is
-//   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD);
-//                      no frame goes on while the VTX's status packet names a mode the decoder does not take
+//   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD)
 //   decode thread      the picture stream to an RGBX frame of the VTX's mode (960 x 720, or 720 x 536 at 90 fps:
 //                      dsp/hdz/mode.h), with a helper that takes every other row, and the OSD drawn into it
 //                      (osd_draw.h)
@@ -61,9 +60,9 @@ public:
     Diversity antennas = Diversity::Off;
     hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames, the VTX's mode
     // The VTX's mode where its status packet names one the decoder does not take (dsp/hdz/mode.h, undecoded_mode):
-    // then no frame is shown, and this mode is named in place of fe.mode. nullptr otherwise.
+    // then the front end gives no frame (fe.held counts them), and this mode is named in place of fe.mode. nullptr
+    // otherwise.
     const hdz::StatusMode *undecoded = nullptr;
-    uint64_t held = 0;       // frames not shown for that, since the watch was made
     float snr_db[2] = {};    // each antenna's signal over noise (0: none). Best: the idle one's is an estimate
     int active = -1;         // Best: the antenna receiving (0 = A, 1 = B); -1: not Best
     uint64_t switches = 0;   // Best: its changes of antenna
@@ -168,7 +167,7 @@ private:
   std::atomic<bool> _fe_locked{false};  // the front-end thread, after every block: its lock, and the antenna in
   std::atomic<float> _fe_reading{0};    // use's signal over noise, dB (what Best's selector goes by)
   std::atomic<int> _active{-1};         // Status::active
-  std::atomic<uint64_t> _switches{0}, _repins{0}, _held{0};
+  std::atomic<uint64_t> _switches{0}, _repins{0};
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};
