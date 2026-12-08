@@ -519,7 +519,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             if (s.channelMhz > 0) on.onTune()
         }.apply { label = "System" }
         head.addView(systemPicker, BandPickers.systemParams(head, systems.size))
-        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(10f); marginEnd = dpi(12f) })
+        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
         bands = BandPickers(head, s) { band ->
             s.band = band
             syncChannel()
