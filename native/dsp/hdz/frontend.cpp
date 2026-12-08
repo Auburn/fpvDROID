@@ -265,7 +265,7 @@ void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, co
 }
 
 void FrontEnd::push_sync(const cf *y, size_t n, std::vector<EqIn> &out, const cf *y_b) {
-  static const FrameFn none = [](const uint8_t *, size_t, const Mode &) {};
+  static const FrameFn none = [](const uint8_t *, size_t, const Mode &, int, int) {};
   eq_out_ = &out;
   push_resampled(y, n, none, y_b);
   eq_out_ = nullptr;
@@ -612,12 +612,15 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = now();
-  const bool done = equalize_symbol(s, then.in->band, in.ph, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  const int rows = equalize_symbol(s, then.in->band, in.ph, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
   prof_.equalize += now() - t0;
-  if (!done) return;
-  // the frame is whole: given on, unless the VTX itself says it is in a mode the decoder does not take
-  if (undecoded_mode(dl_.osd())) frames_held_++;
-  else on_frame(cells_.data(), n_cells_, vtx_mode_.mode());
+  if (!rows) return;
+  // a strip, or the frame whole (its last rows): given on, unless the VTX itself says it is in a mode the decoder does
+  // not take
+  const Mode &m = vtx_mode_.mode();
+  const int row0 = std::exchange(row_out_, rows);
+  if (!undecoded_mode(dl_.osd())) on_frame(cells_.data(), n_cells_, m, row0, rows);
+  else if (rows == m.rows) frames_held_++;
 }
 
 // Begins the frame that starts 15 symbols before s, if one does: s ends its header (ofdm.frame_starts: a run of 13
@@ -669,9 +672,10 @@ void FrontEnd::start_frame(uint64_t s, bool special) {
   in_frame_ = true, have_start_ = true;
   frame_start_ = start;
   n_cells_ = 0;
+  row_out_ = strip_syms_ = strip_noise_ = 0;
 }
 
-bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
+int FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
   // the channel's gains once per pilot cycle (GAIN_EVERY): the window's sums gain and lose one pilot in 8 per comb
   // carrier over a cycle, and working the gains out was over half the equalizer's time
   const bool fresh = !gain_ok_ || s % GAIN_EVERY == 0;
@@ -799,8 +803,9 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), special, picture))
     in_frame_ = false, dropped_++;
   const Mode &m = vtx_mode_.mode();
-  if (!in_frame_ || s < frame_start_ + m.picture_from) return false;
+  if (!in_frame_ || s < frame_start_ + m.picture_from) return 0;
   frame_syms_++, frame_bad_ += err > BAD_SYM * na, frame_noise_ += share > INNER_NOISE;
+  strip_syms_++, strip_noise_ += share > INNER_NOISE;
   // A symbol between the fixed line (INNER_MIN) and the one that follows the noise is either a picture symbol whose
   // cells a fade has pushed outwards (the scale lags the signal: the equalizer's power is a running mean of 64
   // symbols; on the phone's recordings of a VTX in flight such symbols cut the frames' streams short and slipped the
@@ -841,16 +846,27 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.
-  if (n_cells_ < m.stream() && s != frame_start_ + m.frame + TAIL_END + 1) return false;
+  if (n_cells_ < m.stream() && s != frame_start_ + m.frame + TAIL_END + 1) {
+    // Strips (set_strips): the rows whose cells are all here, once there are enough of them. Not of a frame started
+    // without a header (whether that one is a picture is known at its end only), nor before the frame has said its
+    // mode (ModeReader: a frame that says another is given up there). A strip whose symbols were mostly noise alone is
+    // passed over: the picture before stays in its rows (kepyur's, 66ecb98).
+    const int rows = int(n_cells_ / (size_t(m.units) * m.unit()));
+    if (strip_rows_ <= 0 || frame_sched_ || s <= frame_start_ + ModeReader::LONG_TO || rows - row_out_ < strip_rows_) return 0;
+    const bool noise = 2 * strip_noise_ > strip_syms_;
+    strip_syms_ = strip_noise_ = 0;
+    if (noise) row_out_ = rows;
+    return noise ? 0 : rows;
+  }
   in_frame_ = false;
   // started without a header and mostly noise (an input too strong gives whole frames of it), or noise alone with a
   // header (the signal went after it): the last picture stays instead
   if ((frame_sched_ && 2 * frame_bad_ > frame_syms_) || 2 * frame_noise_ > frame_syms_) {
     dropped_++;
-    return false;
+    return 0;
   }
   frames_++;
-  return true;
+  return m.rows;
 }
 
 Status FrontEnd::status() const {

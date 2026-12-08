@@ -54,7 +54,9 @@ struct EqIn {
 
 class FrontEnd {
  public:
-  using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells, const Mode &mode)>;
+  // cells: the frame's picture stream from its start, n_cells of it; its picture rows row0 <= r < row1 (8 lines each,
+  // mode.rows in all) are new and final. A whole frame at once (0, mode.rows), or in strips (set_strips).
+  using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells, const Mode &mode, int row0, int row1)>;
   // offset_hz: where the carrier sits in the input; avg_cycles: scattered-pilot cycles (4 symbols each) the
   // channel estimate averages, centred on the symbol it equalizes. antennas: 1, or 2 for the adapter's two paths
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
@@ -79,6 +81,10 @@ class FrontEnd {
   // A front end fed by push_sync is only ever fed that way; status() belongs to push_sync's thread.
   void push_sync(const std::complex<float> *y, size_t n, std::vector<EqIn> &out, const std::complex<float> *y_b = nullptr);
   int antennas() const { return ants_; }
+  // Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what is
+  // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
+  // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
+  void set_strips(int rows) { strip_rows_ = rows; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -94,12 +100,13 @@ class FrontEnd {
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
-  // true when it completed a frame. sec: the second antenna's band and sums and both antennas' noise, or null
+  // The frame's picture rows that are final with this symbol: up to that one (mode.rows: it completed the frame), or
+  // 0 for none new. sec: the second antenna's band and sums and both antennas' noise, or null
   struct SecondIn {
     const cf *band;
     const float *h2r, *h2i, *noise;
   };
-  bool equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  int equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
   void start_frame(uint64_t s, bool special);  // a frame begins, at its header or on schedule
   void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
   void eq_apply(EqIn::Kind k);
@@ -193,6 +200,9 @@ class FrontEnd {
   } gain_[2];
   std::vector<uint8_t> cells_;
   size_t n_cells_ = 0;
+  int strip_rows_ = 0;                    // set_strips
+  int row_out_ = 0;                       // rows of the frame under way given out already
+  int strip_syms_ = 0, strip_noise_ = 0;  // its picture symbols since, and those that are noise alone (INNER_NOISE)
   DataLink dl_;
 
   // status

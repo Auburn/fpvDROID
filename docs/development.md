@@ -113,7 +113,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
   mode. **Vsync** (off by default) shows each picture whole, once its field has ended; off, each part of the
-  picture goes up as soon as its lines are decoded, a strip of 32 lines at a time. Where the phone's graphics
+  picture goes up as soon as its lines are decoded, a strip of 32 lines at a time (HDZero: 10 picture rows, 80
+  lines, [HDZero](#hdzero)). Where the phone's graphics
   allow it, each strip is drawn straight into the buffer the display is showing, past the compositor: on a Pixel
   8 Pro at 120 Hz the top line is then drawn 5 ms after the adapter took it, where the compositor shows it after
   34 ms (the app's own readout), for a quarter of a core more. On other phones the strips go to the compositor
@@ -244,6 +245,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   header-kind symbols at 14 dB slipped its cells), a lower cap on the noise's line (headers lost), dropping a frame
   whose stream ended short (most of those are good above the slip), the gate on the equalizer's own power of the
   symbols before (weaker in fades).
+- **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
+  the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
+  equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
+  their own cells and draws the OSD into its lines only; a strip that finds the one before it still queued for a decoder
+  that is behind joins it, so the decode queue holds at most 4 frames either way. A frame started on schedule (its
+  header not seen) comes whole, one given up after some of its strips leaves those on the screen, and a strip whose
+  symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
+  the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each

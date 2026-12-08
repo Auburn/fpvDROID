@@ -161,7 +161,7 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   Run r;
   Sent sent{tx};
   double sum = 0;
-  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
     const double best = sent.nearest(cells, n, mode);
     r.other_mode += &mode != &tx.mode();
     r.frames++;
@@ -251,7 +251,7 @@ static void nothing_there() {
   std::vector<int16_t> x(2 * 16384);
   for (int bank = 0; bank < 400; bank++) {
     for (auto &v : x) v = int16_t(std::lround(nd(rng)) * 16);
-    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &) { frames++; });
+    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &, int, int) { frames++; });
   }
   CHECK(frames == 0);
   CHECK(!fe.status().locked);
@@ -448,6 +448,64 @@ static void a_clean_1080p30_signal() {
   CHECK(c.frames >= 13 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k1080p30);
 }
 
+// Low latency (FrontEnd::set_strips): a frame's rows in strips, each as soon as its cells are in, down the picture
+// without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell, in each mode; and
+// so they are with the strips switched on and off anywhere in a frame (as the setting can be).
+static void strips_add_up() {
+  constexpr int kRows = 10;
+  for (const hdz::Mode *m : hdz::kModes) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd whole(1e6), strips(1e6), switched(1e6);
+    strips.set_strips(kRows);
+    std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
+    struct Join {  // a frame put together from its strips
+      std::vector<uint8_t> cells;
+      int next_row = 0, parts = 0, gaps = 0, short_strips = 0;
+    } join[2];
+    const auto on_whole = [&](const uint8_t *cells, size_t n, const hdz::Mode &, int row0, int row1) {
+      CHECK(row0 == 0 && row1 == m->rows);
+      frames[0].emplace_back(cells, cells + n);
+    };
+    const auto joining = [&](int k) {
+      return [&, k](const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
+        Join &j = join[k];
+        const size_t row = size_t(mode.units) * mode.unit(), from = std::min(n, row0 * row), to = std::min(n, row1 * row);
+        j.cells.resize(mode.stream());
+        std::copy(cells + from, cells + to, j.cells.begin() + from);
+        j.parts++;
+        j.gaps += row0 != j.next_row;
+        j.short_strips += row1 < mode.rows && row1 - row0 != kRows;
+        j.next_row = row1 == mode.rows ? 0 : row1;
+        if (row1 == mode.rows) frames[1 + k].emplace_back(j.cells.begin(), j.cells.begin() + n);
+      };
+    };
+    const hdz::FrontEnd::FrameFn on_strips = joining(0), on_switched = joining(1);
+    std::mt19937 rng(5);
+    constexpr size_t kChunk = 4096;  // (a chunk at a time: the switch can fall anywhere in a frame)
+    std::vector<int16_t> a(2 * kChunk);
+    const double seconds = m == &hdz::k1080p30 ? 0.6 : 0.3;
+    for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kChunk) {
+      tx.next(a.data(), nullptr, kChunk);
+      whole.push(a.data(), kChunk, on_whole);
+      strips.push(a.data(), kChunk, on_strips);
+      switched.set_strips(rng() % 3 ? kRows : 0);
+      switched.push(a.data(), kChunk, on_switched);
+    }
+    if (g_verbose)
+      std::printf("strips, %s: %zu frames whole, %zu from %d strips, %zu from %d with the strips switched\n", m->name,
+                  frames[0].size(), frames[1].size(), join[0].parts, frames[2].size(), join[1].parts);
+    CHECK(frames[0].size() >= 13);  // (13 frames of 1080p30 in 0.6 s, 18 of 720p60 in 0.3 s, 27 of 540p90 crop)
+    CHECK(frames[1] == frames[0]);
+    CHECK(frames[2] == frames[0]);
+    CHECK(join[0].parts >= int(frames[0].size()) * (m->rows / kRows));
+    CHECK(join[0].gaps == 0 && join[0].short_strips == 0 && join[1].gaps == 0);
+  }
+}
+
 // How the VTX's mode is settled from what its frames say (mode.h ModeVote): 720p60 for a start, another mode from a
 // fresh one's first frames at once, from a settled one only by MODE_CHANGE more frames for it than against, so a
 // burst of misread frames moves nothing; each other mode counted apart.
@@ -535,7 +593,7 @@ static void a_vtx_that_changes_mode() {
     o.seed = 7 + uint64_t(&seg - segs);
     hdztx::Transmitter tx(o);
     Sent sent{tx};
-    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
       const double best = sent.nearest(cells, n, mode);
       const bool straddles = seg.first && &seg != segs;  // (the old stream's frame under way)
       seg.first = false;
@@ -710,6 +768,7 @@ int main(int argc, char **argv) {
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
+  strips_add_up();
   a_vtx_that_says_a_mode_not_decoded();
   a_vtx_that_changes_mode();
   a_burst_of_misread_headers();
