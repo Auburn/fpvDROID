@@ -283,6 +283,7 @@ void HdzWatch::frontend_loop() {
   CorePin pin(_setup.fast_cores);
   pin.keep(_set.pin);
   std::shared_ptr<hdz::FrontEnd> fe;  // shared with the batches the equalizer thread still holds
+  hdz::Status st{};                   // fe's, after its last block (as made: no front end)
   Load load(_load_fe);
   auto t_prev = Clock::now(), t_look = t_prev;  // t_look: the thread's core and the status, every 0.1 s
   bool deep = false;  // the queue is half full and that was logged
@@ -305,10 +306,9 @@ void HdzWatch::frontend_loop() {
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
-      {  // for Best's selector on the DSP thread: is the antenna in use weak?
-        const hdz::Status st = fe->status();
-        _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
-      }
+      st = fe->status();
+      // for Best's selector on the DSP thread: is the antenna in use weak?
+      _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
       load.add(since_s(ta));
       if (syms.empty()) {
         _epool.give(std::move(syms));
@@ -322,20 +322,15 @@ void HdzWatch::frontend_loop() {
       recycle(blk);
     } else if (fe) {  // no samples for a while (the stream stalled): the old front end and its status go
       fe.reset();
+      st = {};
       _fe_locked = false, _fe_reading = 0;
-      std::lock_guard<std::mutex> l(_sm);
-      _stat = {};
     }
     if (since_s(t_look) >= 0.1) {
       t_look = Clock::now();
       if (pin.keep(_set.pin) && _repins++ == 0)
         KP_LOGW("radio: HDZero front end thread moved off cpu%d by Android: put back (counted in the status)", pin.core());
-      // the front end's status as of now (the app asks four times a second: once a second, its lock and frames were
-      // up to a second old)
-      if (fe) {
-        std::lock_guard<std::mutex> l(_sm);
-        _stat = fe->status();
-      }
+      std::lock_guard<std::mutex> l(_sm);
+      _stat = st;  // (the app asks for the status four times a second)
     }
     load.second();
   }

@@ -17,7 +17,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -74,39 +73,49 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status =
   return out;
 }
 
+// What a play gave: the watch's level readings (how many, and the last), and how long its banks waited for it, s.
+struct Played {
+  int levels = 0;
+  double level = 0, waited_s = 0;
+};
+
 // The banks into a watch, `rounds` times over (the stream jumps where they start again, as a restarted stream does,
-// and the decoder locks again), at the adapter's pace. on_level: each level reading the watch gives.
+// and the decoder locks again), at the adapter's pace.
 //
 // A bank waits while the watch is behind: 64 blocks (13 ms) for its front end or batches for its equalizer, or, with
-// wait_for_decoder, anything for its decoder (a strip that waits there takes in the next: fewer, larger strips). It then
-// loses none to a full queue, where a front end slower than the adapter loses a block each time its queue is full,
-// and with it the frame under way (under the address sanitizer: 15 % of the blocks lost, half the frames). After a
-// wait the pace is the adapter's again. A watch that keeps up seldom waits (built plain:
-// a few banks a watch, while the decoder finishes the frame before, 4 ms at most). Returns how long the banks waited,
-// s.
-static double play(HdzWatch &watch, const Banks &banks, int rounds, const std::function<void(double)> &on_level = {},
-                   bool wait_for_decoder = true) {
+// wait_for_decoder, anything for its decoder (a strip that waits there takes in the next: fewer, larger strips). It
+// then loses none to a full queue, where a front end slower than the adapter loses a block each time its queue is
+// full, and with it the frame under way (under the address sanitizer: 15 % of the blocks lost, half the frames).
+// After a wait the pace is the adapter's again. A watch that keeps up seldom waits (built plain: a few banks a watch,
+// while the decoder finishes the frame before, 4 ms at most). A wait of 2 s is a play's last: a watch that stands
+// still fails the checks, it does not hang them.
+static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_for_decoder = true) {
   using Clock = std::chrono::steady_clock;
   const auto behind = [&] {
     const HdzWatch::Queued q = watch.queued();
     return q.blocks >= 64 || q.batches >= 64 || (wait_for_decoder && q.frames > 0);
   };
+  Played played;
   const auto t0 = Clock::now();
   Clock::duration waited{};
+  bool waits = true;  // until a wait of 2 s was not enough
   size_t n = 0;
   for (int r = 0; r < rounds; r++)
     for (const auto &bank : banks) {
       std::this_thread::sleep_until(t0 + waited + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
-      if (behind()) {  // (for 2 s at most: a watch that stands still fails the checks, it does not hang them)
+      if (waits && behind()) {
         const auto tw = Clock::now();
-        while (behind() && Clock::now() - tw < std::chrono::seconds(2))
+        do {
           std::this_thread::sleep_for(std::chrono::microseconds(200));
+          waits = Clock::now() - tw < std::chrono::seconds(2);
+        } while (waits && behind());
         waited += Clock::now() - tw;
       }
       const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-      if (const std::optional<double> lv = watch.bank(bank, now); lv && on_level) on_level(*lv);
+      if (const std::optional<double> lv = watch.bank(bank, now)) played.levels++, played.level = *lv;
     }
-  return std::chrono::duration<double>(waited).count();
+  played.waited_s = std::chrono::duration<double>(waited).count();
+  return played;
 }
 
 // A watch of the banks, `rounds` times over, at the adapter's pace: its pictures, its level readings, what it says
@@ -114,10 +123,8 @@ static double play(HdzWatch &watch, const Banks &banks, int rounds, const std::f
 static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hdz::Mode &mode = hdz::k720p60) {
   HdzWatch::Settings settings;
   std::atomic<int> frames{0}, wrong{0};
-  int levels = 0;
-  double level = 0;
+  Played played;
   HdzWatch::Status st;
-  double waited = 0;
   {
     HdzWatch watch({kOffsetHz, antennas, true, mode.band}, settings, [&](const Frame &f) {
       // a whole picture of the test card, of the mode's size: its first bar is 75 % grey
@@ -126,7 +133,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
       frames++;
       if (!card) wrong++;
     });
-    waited = play(watch, banks, rounds, [&](double lv) { levels++, level = lv; });
+    played = play(watch, banks, rounds);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
     st = watch.status();
     CHECK(watch.lost() == st.dropped_fe + st.dropped_eq + st.dropped_decode);
@@ -139,20 +146,21 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
     std::printf("%s, %s: %d frames of %d sent (%d wrong), %d level readings (last %.0f), front end %s frames %llu, "
                 "fps %.0f, snr %.1f / %.1f dB, active %d, loads b %.2f fe %.2f eq %.2f decode %.2f, dropped %llu %llu "
                 "%llu, banks waited %.0f ms\n",
-                mode.name, diversity_name(antennas), frames.load(), sent, wrong.load(), levels, level,
+                mode.name, diversity_name(antennas), frames.load(), sent, wrong.load(), played.levels, played.level,
                 st.fe.locked ? "locked" : "unlocked", (unsigned long long)st.fe.frames, st.fps, st.snr_db[0],
                 st.snr_db[1], st.active, st.load_b, st.load_fe, st.load_eq, st.load_decode,
                 (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
-                (unsigned long long)st.dropped_decode, waited * 1e3);
+                (unsigned long long)st.dropped_decode, played.waited_s * 1e3);
   CHECK(frames >= sent / 3);
   CHECK(wrong == 0);
-  CHECK(levels >= static_cast<int>(rounds * kSeconds * 10) - 1);  // one every 100 ms
-  CHECK(level > 120 && level < 180);                               // the transmitter's 150, the stronger antenna's
+  CHECK(played.levels >= static_cast<int>(rounds * kSeconds * 10) - 1);  // one every 100 ms
+  CHECK(played.level > 120 && played.level < 180);  // the transmitter's 150, the stronger antenna's
   // what it says of itself (the front end's part is renewed every 0.1 s)
   CHECK(st.antennas == antennas);
   CHECK(st.fe.mode == &mode && st.std_name() == std::string("HDZero ") + mode.name);
   CHECK(st.fe.frames >= static_cast<uint64_t>(sent / 3) && st.fps > 0);  // (fps: by the clock, whatever the pace)
-  CHECK(st.level == level && st.level_a > 120 && (antennas == Diversity::Off ? st.level_b == 0 : st.level_b > 90));
+  CHECK(st.level == played.level && st.level_a > 120 &&
+        (antennas == Diversity::Off ? st.level_b == 0 : st.level_b > 90));
   CHECK(st.active == (antennas == Diversity::Best ? 0 : -1));  // A is the stronger
   if (st.fe.locked) {  // (not while it is locking again after a jump)
     CHECK(st.snr_db[0] > 20);
@@ -204,7 +212,7 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
         next_y = f.finished() ? 0 : f.y1;
         if (f.finished()) g.pictures.push_back(hash(f.data, size_t(f.width) * f.height * 4));
       });
-      g.waited = play(watch, banks, 2);
+      g.waited = play(watch, banks, 2).waited_s;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
       g.lost = watch.lost();
     }
@@ -258,7 +266,7 @@ static void a_watch_that_falls_behind(const Banks &banks) {
     frames++;
     while (stuck) std::this_thread::sleep_for(std::chrono::milliseconds(2));
   });
-  play(watch, banks, 3, {}, false);  // (its decoder stands still: the banks do not wait for it)
+  play(watch, banks, 3, false);  // (its decoder stands still: the banks do not wait for it)
   // what is still on its way through the threads: until a frame is lost, for 10 s at most
   for (int i = 0; i < 1000 && watch.status().dropped_decode == 0; i++)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
