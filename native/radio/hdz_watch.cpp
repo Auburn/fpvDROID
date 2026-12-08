@@ -471,6 +471,7 @@ HdzWatch::Status HdzWatch::status() const {
     s.snr_db[s.active] = static_cast<float>(r), s.snr_db[!s.active] = static_cast<float>(idle);
   }
   s.undecoded = hdz::undecoded_mode(_osd);
+  s.aspect = hdz::picture_aspect(*_stat.mode, _osd);
   s.link_packets = _osd.packets, s.link_bad = _osd.bad;
   s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
   // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)
@@ -492,7 +493,10 @@ void HdzWatch::Status::json(std::ostream &o) const {
   o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
     << ",\"std\":\"" << std_name() << "\",\"rate\":" << rate() << ",\"fps\":" << num(fps)
     << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
-    << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db) << "}";
+    << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db);
+  // the shape to show it at (an analog watch has none: the app's setting gives that)
+  if (pic && aspect) o << ",\"aspect\":\"" << aspect << "\"";
+  o << "}";
   // of the keys an analog watch's "antennas" has, those the decoder has a figure for
   o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)
     << ",\"snr_a\":" << num(snr_db[0])
@@ -513,6 +517,7 @@ void HdzWatch::Status::json(std::ostream &o) const {
 
 std::string HdzWatch::Status::log() const {
   char s[512];
+  const std::string shape = fe.locked && aspect ? std::string(" ") + aspect : "";  // "locked 1080p30 16:9"
   std::snprintf(s, sizeof s,
                 "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
                 "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s%s carrier %.0f Hz clock %.1f "
@@ -521,7 +526,7 @@ std::string HdzWatch::Status::log() const {
                 level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
                 (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
                 (unsigned long long)repins, fe.locked ? "locked" : "searching", mode_name(),
-                undecoded ? " (not decoded)" : "",
+                undecoded ? " (not decoded)" : shape.c_str(),
                 fe.carrier_hz, fe.clock_ppm, fe.evm_db,
                 (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
                 (unsigned long long)link_bad);

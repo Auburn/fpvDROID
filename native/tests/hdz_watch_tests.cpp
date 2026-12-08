@@ -47,11 +47,12 @@ using Banks = std::vector<std::vector<uint8_t>>;
 
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
-// link says it is in (hdztx::Options::status; -1: no data link).
-static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1) {
+// link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
+static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
+  o.ratio = ratio;
   o.offset_hz = kOffsetHz;
   o.snr_db = 30;
   o.b_gain = 0.8;
@@ -334,12 +335,69 @@ static void a_watch_of_a_vtx_in_a_mode_not_decoded() {
   CHECK(json.find("\"mode\":\"1080p24\",\"decoded\":false,\"held\":") != std::string::npos);
 }
 
+// The shape to show the picture at, in "video" while one is coming (dsp/hdz/mode.h picture_aspect). Here the keys, of
+// a status made by hand; below, watches.
+static void the_status_says_the_pictures_shape() {
+  HdzWatch::Status st;
+  st.fe.locked = true;
+  st.fe.mode = &hdz::k1080p30;
+  st.fps = 30;
+  st.aspect = "16:9";
+  const auto json_of = [&] {
+    std::ostringstream o;
+    st.json(o);
+    return o.str();
+  };
+  CHECK(json_of().find(",\"evm_db\":0,\"aspect\":\"16:9\"},\"antennas\":{") != std::string::npos);
+  CHECK(st.log().find(" locked 1080p30 16:9 carrier ") != std::string::npos);
+  st.aspect = nullptr;  // not known yet
+  CHECK(json_of().find("\"aspect\"") == std::string::npos);
+  st.aspect = "4:3";
+  st.fe.locked = false;  // no picture: no shape
+  CHECK(json_of().find("\"aspect\"") == std::string::npos && st.log().find(" 4:3") == std::string::npos);
+  st.fe.locked = true;
+  st.undecoded = hdz::status_mode(0xBB);
+  CHECK(json_of().find("\"aspect\"") == std::string::npos);
+}
+
+// ... and of watches: in 720p60 the camera's shape as the VTX's data link gives it, none without one; in 1080p30 16:9
+// whatever the VTX gives (as the goggles show it).
+static void a_watch_says_the_pictures_shape() {
+  struct Case {
+    const hdz::Mode *mode;
+    int status, ratio;
+    const char *aspect;
+  };
+  for (const Case &c : {Case{&hdz::k720p60, 0x99, 0x55, "16:9"}, Case{&hdz::k720p60, 0x99, 0xAA, "4:3"},
+                        Case{&hdz::k720p60, -1, 0xAA, nullptr}, Case{&hdz::k1080p30, 0x77, 0xAA, "16:9"}}) {
+    const Banks banks = banks_of_the_vtx(*c.mode, c.status, c.ratio);
+    HdzWatch::Settings settings;
+    HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [](const Frame &) {});
+    play(watch, banks, 4);  // (the front end's part of the status is renewed once a second)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const HdzWatch::Status st = watch.status();
+    std::ostringstream o;
+    st.json(o);
+    const std::string json = o.str();
+    if (g_verbose)
+      std::printf("%s, status %d ratio %d: aspect %s, locked %d, link packets %llu\n", c.mode->name, c.status,
+                  c.ratio, st.aspect ? st.aspect : "none", int(st.fe.locked), (unsigned long long)st.link_packets);
+    CHECK(st.fe.mode == c.mode && (c.status < 0 || st.link_packets > 0));
+    CHECK(c.aspect ? st.aspect && std::strcmp(st.aspect, c.aspect) == 0 : !st.aspect);
+    if (st.fe.locked && st.fps > 0)  // (not while it is locking again after a jump)
+      CHECK(c.aspect ? json.find(std::string(",\"aspect\":\"") + c.aspect + "\"}") != std::string::npos
+                     : json.find("\"aspect\"") == std::string::npos);
+  }
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   a_watch_not_yet_begun();
   the_status_says_each_modes_rate();
   a_vtx_in_a_mode_not_decoded();
   a_watch_of_a_vtx_in_a_mode_not_decoded();
+  the_status_says_the_pictures_shape();
+  a_watch_says_the_pictures_shape();
   const Banks banks = banks_of_the_vtx();
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);

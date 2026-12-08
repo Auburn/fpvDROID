@@ -22,6 +22,15 @@ class RadioStatus private constructor(s: JSONObject) {
         val rate = o.num("rate")
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")
+        /**
+         * The shape to show the picture at, where the radio knows it: an HDZero VTX's (16/9 or 4/3, as the goggles
+         * would show it: native/dsp/hdz/mode.h picture_aspect). null: not known, or analog (its View setting gives it).
+         */
+        val aspect: Float? = when (o.optString("aspect")) {
+            "16:9" -> 16f / 9f
+            "4:3" -> 4f / 3f
+            else -> null
+        }
     }
 
     /** The two antennas, each alone and in the stream out (dB), as [diversity] has them; on Best, [active] is the one in use (0 A, 1 B). */

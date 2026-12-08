@@ -13,8 +13,9 @@
 // 960x720p60 960 x 720; every 540 format 720 x 536; 1080p30 1920 x 1080, 1440 wide on the air) and, in register 0x21,
 // half a unit's cells: 0x1F = 62 (720p60, 540p90 crop, 540p60), 0x1B = 54 (1080p30), 0x1C = 56 (960x720p60),
 // 0x21 = 66 (540p90), 0x25 = 74 (720p50). 540p90 and 540p90 crop differ in that register alone. The camera's aspect
-// ratio is not a format: the status packet's byte 15 says it (0xAA 4:3, 0x55 16:9), and a 16:9 camera sends 720p60
-// or 1080p30 in the same format as a 4:3 one, squeezed to the width the goggles stretch it back from.
+// ratio is not a format: the status packet says it (its byte 15, Osd::status[11]: 0xAA 4:3, 0x55 16:9), and a 16:9
+// camera sends 720p60 or 1080p30 in the same format as a 4:3 one, squeezed to the width the goggles stretch it back
+// from (Aspect, picture_aspect).
 //
 // 540p90 crop was measured on recordings of a VTX set to it (2026-12-06, Pixel 8 Pro): frames 284 symbols apart,
 // every 11th 285 (90.00 Hz); after the 13-symbol header come 39 more of the same kind, so the picture starts at the
@@ -251,21 +252,29 @@ class VtxMode {
 // the decoder takes is one of kModes by the same name. The others are named so that a watch can say which mode it
 // cannot show: their frames are not those of kModes, but the symbols after the headers alone do not tell (before the
 // decoder took 1080p30, its frames read as 540p90 crop), and the picture they decode to is noise.
+//
+// What shape the goggles show the mode's picture at (src/core/app_state.c, src/driver/screen-goggle.c, set_ratio): in
+// 720p60 and 960x720p60 the camera's, as the status packet gives it (msp_displayport.c vtxCamRatioDetect); in 1080p30
+// always 16:9 and in the 540 modes always 4:3, whatever it gives. The VTX's firmware agrees with them for the cameras
+// it knows (camera.c): a RunCam Micro V2 or V3 sends 1080p30 only when set to 16:9, and the 540 modes come only from
+// the Nano 90, which is 4:3; the phone's recordings say 0x55 in 1080p30 and 0xAA in 720p60 and 540p90 crop.
+enum class Aspect : uint8_t { Camera, Standard, Wide };  // the camera's, 4:3, 16:9
 struct StatusMode {
   uint8_t code;
   const char *name;
+  Aspect aspect;
 };
 inline constexpr StatusMode kStatusModes[] = {  // (camTypeDetect's order)
-    {0xAA, "720p60"},
-    {0x99, "720p60"},  // (what a VTX with a 4:3 camera sent in 720p60, 2026-12-06)
-    {0x66, "720p50"},
-    {0xCC, "720p30"},
-    {0xEE, "540p90"},      // 16:9
-    {0x55, "960x720p60"},  // (not seen on the air here)
-    {0x44, "540p90 crop"},
-    {0x33, "540p60"},
-    {0x77, "1080p30"},
-    {0xBB, "1080p24"},
+    {0xAA, "720p60", Aspect::Camera},
+    {0x99, "720p60", Aspect::Camera},  // (what the VTX's firmware sends now: seen on the air 2026-12-06)
+    {0x66, "720p50", Aspect::Camera},
+    {0xCC, "720p30", Aspect::Camera},
+    {0xEE, "540p90", Aspect::Standard},
+    {0x55, "960x720p60", Aspect::Camera},  // (not seen on the air here)
+    {0x44, "540p90 crop", Aspect::Standard},
+    {0x33, "540p60", Aspect::Standard},
+    {0x77, "1080p30", Aspect::Wide},
+    {0xBB, "1080p24", Aspect::Wide},
 };
 // Whether the decoder takes the mode the goggles call `name`: a mode added to kModes is taken from then on, with
 // nothing to change here ...
@@ -302,6 +311,19 @@ inline const Mode *told_mode(const Osd &link, int msps) {
   for (const Mode *m : kModes)
     if (std::string_view(m->name) == said->name && m->msps == msps) return m;
   return nullptr;
+}
+// The shape the goggles would show a picture of the decoder's mode m at, as the data link last had the VTX's status
+// (StatusMode::aspect): "4:3" or "16:9"; nullptr while it is not known (in a mode shown at the camera's shape, before
+// a status packet, or one whose ratio byte the goggles do not know: they keep the one they had).
+inline const char *picture_aspect(const Mode &m, const Osd &link) {
+  Aspect a = Aspect::Camera;
+  for (const StatusMode &s : kStatusModes)
+    if (std::string_view(s.name) == m.name) a = s.aspect;
+  if (a == Aspect::Camera && link.have_status) {
+    if (link.status[11] == 0xAA) a = Aspect::Standard;
+    if (link.status[11] == 0x55) a = Aspect::Wide;
+  }
+  return a == Aspect::Standard ? "4:3" : a == Aspect::Wide ? "16:9" : nullptr;
 }
 
 }  // namespace hdz
