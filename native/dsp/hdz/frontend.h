@@ -12,6 +12,7 @@
 #include "datalink.h"
 #include "mode.h"
 #include "resample.h"
+#include "symbol_kind.h"
 
 namespace hdz {
 
@@ -54,8 +55,9 @@ struct EqIn {
 
 class FrontEnd {
  public:
-  // cells: the frame's picture stream from its start, n_cells of it; its picture rows row0 <= r < row1 (8 lines each,
-  // mode.rows in all) are new and final. A whole frame at once (0, mode.rows), or in strips (set_strips).
+  // A frame's picture rows row0 <= r < row1 (8 lines each, mode.rows in all), new and final: their cells, from row0's
+  // first (mode.row_cells() a row; fewer than the rows have only where a fade cut the frame's stream short, at its
+  // end). A whole frame at once (rows 0 to mode.rows: its picture stream), or in strips (set_strips).
   using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells, const Mode &mode, int row0, int row1)>;
   // offset_hz: where the carrier sits in the input; avg_cycles: scattered-pilot cycles (4 symbols each) the
   // channel estimate averages, centred on the symbol it equalizes. antennas: 1, or 2 for the adapter's two paths
@@ -100,14 +102,28 @@ class FrontEnd {
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
-  // The frame's picture rows that are final with this symbol: up to that one (mode.rows: it completed the frame), or
-  // 0 for none new. sec: the second antenna's band and sums and both antennas' noise, or null
+  // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
+  // noise, or null
   struct SecondIn {
     const cf *band;
     const float *h2r, *h2i, *noise;
   };
-  int equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
-  void start_frame(uint64_t s, bool special);  // a frame begins, at its header or on schedule
+  struct Equalized {
+    float scale[2];  // what eq_'s carriers below and above the centre are still to be multiplied by (its sign: the
+                     // half's 180 degrees)
+    float inner;     // of the cells every pilot phase carries: the share on the 16QAM's inner points ...
+    float err;       // ... and their squared error to the nearest point, summed
+  };
+  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
+  // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:
+  // from <= r < to (to == mode.rows: it completed the frame), or none (from == to).
+  struct Rows {
+    int from = 0, to = 0;
+  };
+  Rows frame_symbol(uint64_t s, int ph, const Equalized &e);
+  void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
+  void take_cells(int ph, const float *scale);
   void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
   void eq_apply(EqIn::Kind k);
   void unlock();
@@ -161,15 +177,8 @@ class FrontEnd {
 
   // the equalizer's side from here on (under push_sync, equalize's thread), with eq_ and pow_avg_ above
   // frames
-  int special_run_ = 0;
-  // The last symbols' share of cells on the inner points, and their median (equalize_symbol). A window longer than
-  // kepyur's 64: 540p90 crop's header has 52 symbols of its kind in a row, and the median must be a picture symbol's.
-  static constexpr int INNER_WIN = 128;
-  float inner_[INNER_WIN] = {}, inner_mid_ = 0;
-  struct BandPow {
-    uint64_t sym;
-    float p;
-  } band_pow_[64] = {};  // each symbol's power as it came, by sym (equalize_in; look_ + 3 of them at least)
+  SymbolKinds kinds_;    // which symbols are picture symbols, which of the header's kind
+  int special_run_ = 0;  // symbols of the header's kind in a row
   struct Seen {
     const EqIn *in;  // null: none (since a lock, an unlock or a gap)
     uint64_t sym;
@@ -192,7 +201,7 @@ class FrontEnd {
   uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
   bool frame_sched_ = false;             // this frame was started on schedule
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
-  int frame_noise_ = 0;                  // ... and those that are noise alone (INNER_NOISE)
+  int frame_noise_ = 0;                  // ... and those that are noise alone (SymbolKinds::noise_alone)
   uint64_t last_start_ = 0;
   bool seen_start_ = false;
   struct Gain {  // one antenna's channel as channel_gain leaves it, kept between the symbols that share it
@@ -201,8 +210,8 @@ class FrontEnd {
   std::vector<uint8_t> cells_;
   size_t n_cells_ = 0;
   int strip_rows_ = 0;                    // set_strips
-  int row_out_ = 0;                       // rows of the frame under way given out already
-  int strip_syms_ = 0, strip_noise_ = 0;  // its picture symbols since, and those that are noise alone (INNER_NOISE)
+  int row_out_ = 0;                       // rows of the frame under way given out already, or passed over
+  int strip_syms_ = 0, strip_noise_ = 0;  // its picture symbols since, and those of them that are noise alone
   DataLink dl_;
 
   // status

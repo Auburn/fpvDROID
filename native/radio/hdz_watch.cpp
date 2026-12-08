@@ -121,20 +121,20 @@ public:
     _cv.notify_all();
     _helper.join();
   }
-  // `rows` picture rows of a frame, from their own cells (cells[0]: the first row's first) into the picture from the
+  // `count` picture rows of a frame, from their own cells (cells[0]: the first row's first) into the picture from the
   // first row's first line (rows do not depend on each other: blocks.h decode_rows). Back when every row is done.
-  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int rows) {
+  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int count) {
     _next = 0;
-    _end = rows;
+    _end = count;
     _rgbx = rgbx;
     _mode = &mode;
-    if (rows <= kHdzStripRows) return this->rows(cells);
+    if (count <= kHdzStripRows) return rows(cells);
     {
       std::lock_guard<std::mutex> l(_m);
       _job = &cells;
     }
     _cv.notify_all();
-    this->rows(cells);
+    rows(cells);
     std::unique_lock<std::mutex> l(_m);
     _job = nullptr;  // if the helper never woke, this thread did every row
     _cv.wait(l, [&] { return !_helping; });
@@ -343,25 +343,26 @@ void HdzWatch::equalize_loop() {
   const void *link_fe = nullptr;
   std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
   double t_sampled = 0;                      // the batch in hand's
-  // a frame's picture rows row0 <= r < row1, to the decode thread: their own cells, and when their lines were taken
-  // (their share of the frame's picture symbols up to the symbol that completed them). The decoder is behind: a strip
-  // joins the one before it while that is still queued, and when the queue is full its oldest entry goes.
+  // The decoder is behind: a strip joins the one before it while that is still queued (its rows follow that one's),
+  // and when the queue is full its oldest entry goes.
+  const auto join = [this](Cells &ahead, Cells &next) {
+    if (ahead.mode != next.mode || ahead.row1 != next.row0) return false;
+    ahead.cells.insert(ahead.cells.end(), next.cells.begin(), next.cells.end());
+    ahead.row1 = next.row1, ahead.times.t_last = next.times.t_last;
+    _cpool.give(std::move(next.cells));
+    return true;
+  };
+  const auto lost = [this](Cells &oldest, Cells &) { _cpool.give(std::move(oldest.cells)); };
+  // a frame's picture rows row0 <= r < row1, to the decode thread: their cells, and when their lines were taken (their
+  // share of the frame's picture symbols up to the symbol that completed them)
   const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
-    const size_t row = size_t(mode.units) * mode.unit(), from = std::min(n, row0 * row), to = std::min(n, row1 * row);
     Cells f{_cpool.take(), &mode, row0, row1, {}};
-    f.cells.assign(cells + from, cells + to);  // (not the cells in hand of the row after: a strip may join this one)
+    f.cells.assign(cells, cells + n);
     if (t_sampled > 0) {
       const double last = t_sampled - kLastLineAgoS;
       f.times = {last - mode.picture_symbols() * kSymS * (row1 - row0) / mode.rows, last};
     }
-    const auto join = [](Cells &ahead, Cells &v) {
-      if (ahead.mode != v.mode || ahead.row1 != v.row0 || ahead.row1 >= ahead.mode->rows) return false;
-      ahead.cells.insert(ahead.cells.end(), v.cells.begin(), v.cells.end());
-      ahead.row1 = v.row1, ahead.times.t_last = v.times.t_last;
-      return true;
-    };
-    if (_dq.push_merging(std::move(f), join, [this](Cells &lost, Cells &) { _cpool.give(std::move(lost.cells)); }))
-      _cpool.give(std::move(f.cells));
+    _dq.push_merging(std::move(f), join, lost);
   };
   Batch b;
   while (!_stop) {

@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -49,7 +50,8 @@ namespace {
 
 struct Args {
   const char *rec = nullptr, *b = nullptr, *osd_font = nullptr;  // b: the second antenna's recording
-  double offset = -1.98e6, start = 0, seconds = 1e30, snr = 99;  // snr: dB of white noise to add (99: none)
+  double offset = -1.98e6, start = 0, seconds = 1e30;
+  std::optional<double> snr;  // --snr
   int avg = 8;
   size_t chunk = 65536;
   bool frames = false, bench = false, osd = false, select = false;
@@ -147,15 +149,15 @@ int replay(const Args &a) {
       double p = 0, mi = 0, mq = 0;
       for (size_t i = 0; i < n; i++) mi += x[2 * i], mq += x[2 * i + 1], p += double(x[2 * i]) * x[2 * i] + double(x[2 * i + 1]) * x[2 * i + 1];
       p = p / double(n) - (mi / double(n)) * (mi / double(n)) - (mq / double(n)) * (mq / double(n));
-      noise_sd = float(std::sqrt(p / std::pow(10, a.snr / 10) * 40e6 / 23e6 / 2));
+      noise_sd = float(std::sqrt(p / std::pow(10, *a.snr / 10) * 40e6 / 23e6 / 2));
     }
     for (size_t i = 0; i < 2 * n; i++) x[i] = int16_t(std::lrint(std::clamp(x[i] + noise_sd * gauss(rng), -32768.f, 32767.f)));
   };
   while (left && (got = std::fread(buf.data(), 4, std::min<uint64_t>(left, a.chunk), in)) > 0) {
-    if (a.snr < 99) add_noise(buf.data(), got);
+    if (a.snr) add_noise(buf.data(), got);
     if (in_b) {
       const size_t got_b = std::fread(buf_b.data(), 4, got, in_b);
-      if (a.snr < 99) add_noise(buf_b.data(), got_b);
+      if (a.snr) add_noise(buf_b.data(), got_b);
       if (got_b < got) {
         std::fprintf(stderr, "hdz_replay: %s is shorter than %s: stopped after %.3f s\n", a.b, a.rec, double(pairs + got_b) / 40e6);
         left = got = got_b;  // this last piece, then stop

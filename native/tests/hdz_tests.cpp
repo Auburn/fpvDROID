@@ -448,9 +448,9 @@ static void a_clean_1080p30_signal() {
   CHECK(c.frames >= 13 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k1080p30);
 }
 
-// Low latency (FrontEnd::set_strips): a frame's rows in strips, each as soon as its cells are in, down the picture
-// without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell, in each mode; and
-// so they are with the strips switched on and off anywhere in a frame (as the setting can be).
+// Low latency (FrontEnd::set_strips): a frame's rows in strips, each with its own rows' cells as soon as those are in,
+// down the picture without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell,
+// in each mode; and so they are with the strips switched on and off anywhere in a frame (as the setting can be).
 static void strips_add_up() {
   constexpr int kRows = 10;
   for (const hdz::Mode *m : hdz::kModes) {
@@ -464,7 +464,7 @@ static void strips_add_up() {
     std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
     struct Join {  // a frame put together from its strips
       std::vector<uint8_t> cells;
-      int next_row = 0, parts = 0, gaps = 0, short_strips = 0;
+      int next_row = 0, parts = 0, gaps = 0, short_strips = 0, odd_cells = 0;
     } join[2];
     const auto on_whole = [&](const uint8_t *cells, size_t n, const hdz::Mode &, int row0, int row1) {
       CHECK(row0 == 0 && row1 == m->rows);
@@ -473,14 +473,13 @@ static void strips_add_up() {
     const auto joining = [&](int k) {
       return [&, k](const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
         Join &j = join[k];
-        const size_t row = size_t(mode.units) * mode.unit(), from = std::min(n, row0 * row), to = std::min(n, row1 * row);
-        j.cells.resize(mode.stream());
-        std::copy(cells + from, cells + to, j.cells.begin() + from);
+        j.cells.insert(j.cells.end(), cells, cells + n);
         j.parts++;
         j.gaps += row0 != j.next_row;
         j.short_strips += row1 < mode.rows && row1 - row0 != kRows;
+        j.odd_cells += row1 < mode.rows && n != (row1 - row0) * mode.row_cells();  // (a strip's cells are its rows')
         j.next_row = row1 == mode.rows ? 0 : row1;
-        if (row1 == mode.rows) frames[1 + k].emplace_back(j.cells.begin(), j.cells.begin() + n);
+        if (row1 == mode.rows) frames[1 + k].push_back(std::move(j.cells)), j.cells.clear();
       };
     };
     const hdz::FrontEnd::FrameFn on_strips = joining(0), on_switched = joining(1);
@@ -503,6 +502,7 @@ static void strips_add_up() {
     CHECK(frames[2] == frames[0]);
     CHECK(join[0].parts >= int(frames[0].size()) * (m->rows / kRows));
     CHECK(join[0].gaps == 0 && join[0].short_strips == 0 && join[1].gaps == 0);
+    CHECK(join[0].odd_cells == 0 && join[1].odd_cells == 0);
   }
 }
 
@@ -542,10 +542,7 @@ static void a_reading_votes_where_its_frame_ends() {
   // the first symbols of a frame of mode `of`, as the front end classes them, read by v: does it say v's mode?
   const auto read = [](hdz::VtxMode &v, const hdz::Mode &of) {
     bool agrees = true;
-    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) {
-      const bool picture = s >= hdztx::header_end(of);
-      agrees &= v.symbol(s, s >= 3 && !picture, picture);
-    }
+    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) agrees &= v.symbol(s, s >= hdztx::header_end(of));
     return agrees;
   };
   // n frames of mode `of`, the next frame begun `gap` symbols after each: how often that changed v's mode
@@ -571,6 +568,39 @@ static void a_reading_votes_where_its_frame_ends() {
   // what a frame said waits for the next header only while the frames come one after the other
   v.stream_broken();
   CHECK(!v.agreed() && !v.frame_begins(true, uint64_t(p30.frame)));
+}
+
+// How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
+// noise, by the median of the last symbols' shares of cells on the inner points: at 8 dB the header's kind have 0.141
+// there, over the fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the
+// median. And a symbol under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the
+// symbols around it, as the header's kind are.
+static void the_kinds_of_symbol() {
+  constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
+  hdz::SymbolKinds k(kLook);
+  uint64_t s = 0;
+  const auto pictures = [&](int n, float share) {  // n symbols with that share: how many are picture symbols
+    int got = 0;
+    for (int i = 0; i < n; i++) got += k.picture(s++, share);
+    return got;
+  };
+  CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
+  CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
+  CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
+  CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
+  // symbols as they come, each asked about kLook later (as the front end equalizes them): all as loud as each other
+  // but the 50th
+  bool first = true, quiet = false, under_fixed = true, loud = true;
+  for (uint64_t sym = 0; sym <= 60 + kLook; sym++) {
+    k.came(sym, sym == 50 ? 1.2f : 1.0f);
+    if (sym == 1 + kLook) first = k.faded_picture(1, 0.15f);  // (not known: nothing came two before it)
+    if (sym == 40 + kLook) quiet = k.faded_picture(40, 0.15f), under_fixed = k.faded_picture(40, 0.05f);
+    if (sym == 50 + kLook) loud = k.faded_picture(50, 0.15f);
+  }
+  CHECK(quiet && !under_fixed && !loud && !first);
+  CHECK(k.faded_picture(60, 0.15f));
+  k.reset();  // a new run of symbols: none of those came in it
+  CHECK(!k.faded_picture(60, 0.15f));
 }
 
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
@@ -765,6 +795,7 @@ int main(int argc, char **argv) {
   the_scans_try();
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
+  the_kinds_of_symbol();
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();

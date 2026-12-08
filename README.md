@@ -83,7 +83,8 @@ The app remembers your channel for next time.
   their own proportions.
 - On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
   decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
-- With Vsync off the picture is drawn in strips as it is decoded, as analog's is, for a picture about 10 ms sooner.
+- With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
+  picture about 10 ms sooner (not measured with this app yet).
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
   while the one in use is weak.
 - Gain on automatic follows the signal's level, as the HDZero decoder wants.

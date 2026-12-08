@@ -221,7 +221,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   byte counts as decoded when `kModes` has a mode of the name the goggles give it, so a mode added to the decoder is
   shown from then on with nothing to change in `kStatusModes` (a `static_assert` keeps the decoder's names the
   goggles'). Decoding the other modes needs a recording of each first.
-- **Weak signal** (kepyur's 66ecb98, adapted to the modes, `FrontEnd::equalize_symbol` and `start_frame`): kepyur's
+- **Weak signal** (kepyur's 66ecb98, adapted to the modes: what kind a symbol is, `native/dsp/hdz/symbol_kind.h`, and
+  what the frames make of it, `FrontEnd::frame_symbol` and `start_frame`): kepyur's
   decoder told a frame's header symbols (QPSK-like, none of their cells on the inner points) from its picture
   symbols (16QAM, a quarter there) by a fixed line, which noise carries both kinds over: from about 14 dB of signal
   over noise no header was found any more, though the lock held to 6 dB, and from 10 dB the symbols of the header's
