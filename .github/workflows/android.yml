@@ -1,6 +1,6 @@
 # On every push to main: build the release APK, signed with the project's key (the FPVDROID_KEYSTORE and
-# FPVDROID_KEYSTORE_PASSWORD secrets, docs/development.md: Releases), and publish it as the rolling "main" pre-release
-# (tag main-latest, replaced each time).
+# FPVDROID_KEYSTORE_PASSWORD secrets, docs/development.md: Releases) and checked against that key's certificate, and
+# publish it as the rolling "main" pre-release (tag main-latest, replaced each time).
 # When versionName in android/app/build.gradle.kts names a version that has no release yet, also open a draft release
 # for it (vX.Y.Z at this commit) with the APK and the changes since the last version. Publishing it is left to a person:
 # the tag is made then.
@@ -22,6 +22,10 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      APK_DIR: android/app/build/outputs/apk/release
+      # the release key's certificate (docs/development.md: Releases)
+      RELEASE_CERT_SHA256: 0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,11 +69,22 @@ jobs:
           FPVDROID_KEYSTORE_PASSWORD: ${{ secrets.FPVDROID_KEYSTORE_PASSWORD }}
         run: nix-shell --run "scripts/build-android.sh release"
 
+      # an APK signed with any other key would install over none of the ones before it: nothing goes out unless it
+      # carries the release key's certificate
+      - name: Check the signing key
+        run: |
+          certs=$(nix-shell --run '"$ANDROID_HOME"/build-tools/35.0.1/apksigner verify --print-certs "$APK_DIR/app-release.apk"')
+          echo "$certs"
+          if ! grep -qx "Signer #1 certificate SHA-256 digest: $RELEASE_CERT_SHA256" <<< "$certs"; then
+            echo "::error::The APK is not signed with the release key (certificate SHA-256 $RELEASE_CERT_SHA256)"
+            exit 1
+          fi
+
       - name: Publish the main build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk fpvdroid-main.apk
+          cp "$APK_DIR/app-release.apk" fpvdroid-main.apk
           short=$(git rev-parse --short HEAD)
           {
             echo "APK built from \`main\` at ${short}:"
@@ -87,15 +102,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ver=$(sed -nE 's/^ *versionName = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' android/app/build.gradle.kts)
-          if [ -z "$ver" ]; then
-            echo "::error::No versionName = \"X.Y.Z\" in android/app/build.gradle.kts"
-            exit 1
-          fi
+          # the version the APK was built with (versionName, X.Y.Z: build.gradle.kts checks that)
+          ver=$(jq -er '.elements[0].versionName' "$APK_DIR/output-metadata.json")
           tag=v$ver
-          # a published release has its tag; a draft has none yet, so look through the releases as well
-          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null ||
-             gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[].tag_name' | grep -x "$tag" > /dev/null; then
+          # finds a draft too, which has no tag until it is published
+          if gh release view "$tag" > /dev/null 2>&1; then
             echo "$tag has a release already"
             exit 0
           fi
@@ -111,6 +122,6 @@ jobs:
             echo
             echo "Install: download \`fpvdroid.apk\` and open it on the phone."
           } > notes.md
-          cp fpvdroid-main.apk fpvdroid.apk
+          cp "$APK_DIR/app-release.apk" fpvdroid.apk
           gh release create "$tag" fpvdroid.apk --draft --target "$GITHUB_SHA" --title "fpvDROID $ver" \
             --notes-file notes.md

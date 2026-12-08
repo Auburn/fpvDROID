@@ -341,8 +341,8 @@ installs over the one before and the app keeps its settings. The key lives in tw
 `FPVDROID_KEYSTORE` (the PKCS12 keystore in base64) and `FPVDROID_KEYSTORE_PASSWORD`; the build fails without
 them. Keep a copy of the keystore and its password somewhere safe (a password manager): with a new key, every
 phone has to uninstall the app, and lose its settings, before the next APK installs. Its certificate (`CN=fpvDROID`)
-has the SHA-256 `0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, which
-`apksigner verify --print-certs` shows for every APK CI publishes. The key was made once, outside the checkout:
+has the SHA-256 `0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no APK
+signed with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
 
 ```sh
 keytool -genkeypair -keystore fpvdroid-release.p12 -storetype PKCS12 -alias fpvdroid \
@@ -358,6 +358,7 @@ FPVDROID_KEYSTORE=/path/to/fpvdroid-release.p12 FPVDROID_KEYSTORE_PASSWORD=... s
 ```
 
 Without `FPVDROID_KEYSTORE`, `scripts/build-android.sh release` signs with the local debug key.
+`$ANDROID_HOME/build-tools/35.0.1/apksigner verify --print-certs APK` shows which key signed an APK.
 
 ## On the phone
 
