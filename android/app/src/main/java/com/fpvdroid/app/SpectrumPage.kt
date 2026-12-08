@@ -9,7 +9,7 @@ import kotlin.math.abs
 
 /**
  * The menu's Spectrum tab, in [page]: whose channels are marked along the top (an analog band, a DJI model or
- * HDZero), the graph ([SpectrumView]) under it, and at the foot Sweep and a chip for each thing on the air and each
+ * HDZero's band), the graph ([SpectrumView]) under it, and at the foot Sweep and a chip for each thing on the air and each
  * Wi-Fi network. Like the rest of the menu it changes [Settings] itself and tells the [MenuView.Listener] what it did;
  * it knows nothing of the radio. [syncChannel]: the menu's own, for a change the Channel tab shows too (the band, the
  * channel).
@@ -24,6 +24,7 @@ internal class SpectrumPage(
     private val system: Segmented
     private val band: Segmented
     private val dji: Segmented
+    private val hdzBand: Segmented
     private val graph = SpectrumView(ctx).apply { onPick = { pick(it) } }
     private val sweepButton = PillButton(ctx, "Sweep").apply { setOnClickListener { on.onSweep(true) } }
     private val sweepText = label(ctx, "", 12.5f, Skin.TEXT_2)
@@ -52,6 +53,12 @@ internal class SpectrumPage(
             sync()
         }.apply { label = "DJI" }
         head.addView(dji, LinearLayout.LayoutParams(dpi(186f), dpi(34f)))
+        // HDZero's band, as its goggles name it: the band's own, as the Channel tab has it (Plans.hdzeroBand)
+        hdzBand = Segmented(ctx, Plans.hdzeroBands, Plans.hdzeroBand(s.band)) { i ->
+            replan { s.band = Plans.bandForHdzero(i, s.band) }
+            syncChannel()
+        }.apply { label = "HDZero band" }
+        head.addView(hdzBand, LinearLayout.LayoutParams(dpi(196f), dpi(34f)))
         page.addView(head)
         // the graph takes whatever height the card has left (the page fills the card: MenuView.scrolling)
         page.addView(graph, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dpi(10f) })
@@ -75,8 +82,10 @@ internal class SpectrumPage(
         system.select(s.spectrumSystem.ordinal)
         band.select(Channels.indexOf(s.band))
         dji.select(s.djiModel)
+        hdzBand.select(Plans.hdzeroBand(s.band))
         band.visibility = if (s.spectrumSystem == ChannelSystem.ANALOG) View.VISIBLE else View.GONE
         dji.visibility = if (s.spectrumSystem == ChannelSystem.DJI) View.VISIBLE else View.GONE
+        hdzBand.visibility = if (s.spectrumSystem == ChannelSystem.HDZERO) View.VISIBLE else View.GONE
         graph.plan = plan
         graph.band = s.band
         graph.chosenMhz = if (plan.analog) s.channelMhz.toDouble() else 0.0
@@ -111,9 +120,9 @@ internal class SpectrumPage(
         on.onTune()
     }
 
-    /** HDZero's channel a signal at [mhz] is on (its block's middle as measured: within 6 MHz), or null. */
+    /** HDZero's channel a signal at [mhz] is on, in either band (its block's middle as measured: within 6 MHz), or null. */
     private fun hdzChannel(mhz: Double): Marker? =
-        Plans.hdzero.markers.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < HDZ_SNAP_MHZ }
+        Plans.hdzeroChannels.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < HDZ_SNAP_MHZ }
 
     /**
      * The chips under the graph: what is on the air, left to right as in the graph, each named where it puts it (after

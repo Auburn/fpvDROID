@@ -93,14 +93,34 @@ object Plans {
     val djiModels = djiByModel.keys.toList()
     val dji = djiByModel.values.toList()
 
-    /** HDZero: Raceband and four more. (Its unlockable L1-L8 are the analog lowband's channels: the L band shows them.) */
-    val hdzero = digital("HDZero", (Channels.of('R') + Channels.of('E')[0] + Channels.of('F')[0] + Channels.of('F')[1] +
-        Channels.of('F')[3]).sortedBy { it.mhz }.map { Marker(it.name, it.mhz.toDouble()) })
+    /**
+     * HDZero's two bands, the only channels its VTX offers, as its goggles pick between them ("HDZero Band") and name
+     * them: Raceband, which is R1-R8 and four more (E1, F1, F2, F4), and the Lowband, L1-L8 (the analog Lowband's
+     * channels), which its VTX sends on once unlocked. [hdzeroBandChannels]: each one's channels in the goggles'
+     * order. Which one is shown follows [Settings.band] ([hdzeroBand]), as the span swept does for analog.
+     */
+    val hdzeroBands = listOf("Raceband", "Lowband")
+    val hdzeroBandChannels: List<List<Channel>> = listOf(
+        Channels.of('R') + Channels.of('E')[0] + Channels.of('F')[0] + Channels.of('F')[1] + Channels.of('F')[3],
+        Channels.of('L'))
+
+    /** Which of HDZero's bands [band] is in: its Lowband on the low band, else Raceband. */
+    fun hdzeroBand(band: Char) = if (band == 'L') 1 else 0
+
+    /** The band to be on once HDZero's band [i] is picked on [band]: L for its Lowband; for Raceband R from L, else [band]. */
+    fun bandForHdzero(i: Int, band: Char) = if (i == 1) 'L' else if (band == 'L') 'R' else band
+
+    /** HDZero's bands as the Spectrum tab marks them, each over the span its analog channels are swept in. */
+    val hdzero = digital("HDZero Raceband", hdzeroBandChannels[0].sortedBy { it.mhz }.map { Marker(it.name, it.mhz.toDouble()) })
+    val hdzeroLow = Plan("HDZero Lowband", hdzeroBandChannels[1].map { Marker(it.name, it.mhz.toDouble()) }, analog = false,
+        span = LOW_SPAN)
+    /** Every HDZero channel, both bands'. */
+    val hdzeroChannels = hdzero.markers + hdzeroLow.markers
 
     /** The plan the Spectrum tab shows. */
     fun of(s: Settings): Plan = when (s.spectrumSystem) {
         ChannelSystem.ANALOG -> analog(s.band)
         ChannelSystem.DJI -> dji[s.djiModel.coerceIn(dji.indices)]
-        ChannelSystem.HDZERO -> hdzero
+        ChannelSystem.HDZERO -> if (hdzeroBand(s.band) == 1) hdzeroLow else hdzero
     }
 }

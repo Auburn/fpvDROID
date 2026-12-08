@@ -155,8 +155,8 @@ bool may_be_digital(const WideRegion &r) {
 
 bool is_dji_frame(double frame_s) { return std::fabs(frame_s - kDjiFrame) <= kDjiFrameTol; }
 
-// HDZero's channels: Raceband, E1, F1, F2 and F4, and its unlockable L1-L8 (the analog low band's), as the app's
-// Plans.hdzero has them.
+// HDZero's channels: Raceband, E1, F1, F2 and F4, and its unlockable L1-L8 (the analog low band's), as the radio's
+// kHdzChannels (hdz_scan.h) and the app's Plans.hdzero and Plans.hdzeroLow have them.
 bool on_hdzero_channel(double hz) {
   static const std::vector<double> mhz = [] {
     std::vector<double> v;

@@ -1,6 +1,7 @@
 // A stand-in for wsdr::Receiver that plays a recording back as a live, tunable 8812BU (kp_sim only).
 // The recording's VTX stays at its real frequency: tuning elsewhere moves it in the band, and a step far
-// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16, 40 MS/s, centre 5770 MHz).
+// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16, 40 MS/s; centred where its .json's
+// centre_hz says, as kp_gen and the app write it, else on 5770 MHz).
 // RxSettings::centre is honoured like the chip does (the hardware centre moves beside the pilot, shift_hz = freq -
 // centre, and the recording moves with the centre). Path B is a second antenna for the combiner as the 8812BU
 // delivers one: the same signal turned by 90 degrees at half amplitude, with noise of its own, and as many ns ahead
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -50,6 +52,21 @@ struct Sim {
   double lead_b = 0;              // KP_SIM_LEAD_NS: path B ahead of path A, seconds
 };
 Sim *g_sim = nullptr;
+
+// The centre a recording was made on: NAME.json's "centre_hz" (kp_gen's and the app's), else 5770 MHz.
+double recording_centre(std::string file) {
+  if (file.size() > 5 && file.compare(file.size() - 5, 5, ".cs16") == 0) file.resize(file.size() - 5);
+  FILE *j = std::fopen((file + ".json").c_str(), "rb");
+  if (!j) return 5770e6;
+  std::string txt;
+  char buf[4096];
+  for (size_t n; (n = std::fread(buf, 1, sizeof buf, j)) > 0;) txt.append(buf, n);
+  std::fclose(j);
+  const size_t key = txt.find("\"centre_hz\"");
+  const size_t colon = key == std::string::npos ? key : txt.find(':', key);
+  const double c = colon == std::string::npos ? 0 : std::strtod(txt.c_str() + colon + 1, nullptr);
+  return c > 1e9 ? c : 5770e6;
+}
 }  // namespace
 
 Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
@@ -73,6 +90,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   g_sim->rec.resize(bytes / 2);
   if (std::fread(g_sim->rec.data(), 2, g_sim->rec.size(), fp) != g_sim->rec.size()) throw std::runtime_error("short read");
   std::fclose(fp);
+  g_sim->rec_centre = recording_centre(f);
   if (const char *d = std::getenv("KP_SIM_DROP_EVERY")) g_sim->drop_every = static_cast<unsigned>(std::atoi(d));
   if (const char *d = std::getenv("KP_SIM_RESTART_EVERY_MS"))
     g_sim->restart_every_ms = static_cast<unsigned>(std::atoi(d));
