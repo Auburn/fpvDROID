@@ -133,8 +133,8 @@ inline void chroma_bits(float c, uint8_t bits[40]) {
 }  // namespace detail
 
 // The picture as its frame's stream of cells (m.stream(), 4 bits each), as the decoder's block parse reads them:
-// units of m.unit() cells, two luma blocks of m.luma then the colour's two halves of m.chroma (720p60: 62, 22, 9),
-// each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits).
+// units of m.unit.cells() cells, two luma blocks of m.unit.luma then the colour's two halves of m.unit.chroma (720p60:
+// 62, 22, 9), each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits).
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
   cells.assign(m.stream(), 0);
   uint8_t lb[92], cb[40];
@@ -145,14 +145,14 @@ inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &c
   };
   for (int r = 0; r < m.rows; r++)
     for (int u = 0; u < m.units; u++) {
-      uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit()];
+      uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit.cells()];
       for (int j = 0; j < 2; j++) {
         detail::luma_bits(p.y[r][2 * u + j], lb);
-        put_block(lb, m.luma, unit + m.luma * j);
+        put_block(lb, m.unit.luma, unit + m.unit.luma * j);
       }
       for (int h = 0; h < 2; h++) {
         detail::chroma_bits(h ? p.cr[r][u] : p.cb[r][u], cb);
-        put_block(cb, m.chroma, unit + 2 * m.luma + m.chroma * h);
+        put_block(cb, m.unit.chroma, unit + 2 * m.unit.luma + m.unit.chroma * h);
       }
     }
 }
@@ -328,7 +328,7 @@ public:
       }
       for (int t = 0; t < kTaps; t++) _h[size_t(ph) * kTaps + t] /= float(sum);
     }
-    const double fs_ofdm = _o.mode->msps * 1e6, band = 889 * fs_ofdm / N;  // Hz the carriers take
+    const double fs_ofdm = hdz::msps(_o.mode->band) * 1e6, band = 889 * fs_ofdm / N;  // Hz the carriers take
     _sigma = _o.level * std::sqrt(kFs / band / std::pow(10, _o.snr_db / 10) / 2);  // per component
     _step = fs_ofdm / kFs * (1 - _o.clock_ppm * 1e-6);
   }

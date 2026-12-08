@@ -95,7 +95,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   double level = 0;
   HdzWatch::Status st;
   {
-    HdzWatch watch({kOffsetHz, antennas, true, mode.msps}, settings, [&](const Frame &f) {
+    HdzWatch watch({kOffsetHz, antennas, true, mode.band}, settings, [&](const Frame &f) {
       // a whole picture of the test card, of the mode's size: its first bar is 75 % grey
       const bool card = f.width == mode.w && f.height == mode.h && f.y0 == 0 && f.y1 == mode.h &&
                         std::abs(f.data[(100 * mode.w + 60) * 4] - 191) <= 8 && f.times.t_first < f.times.t_last;
@@ -143,7 +143,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(json.find(std::string("\"mode\":\"") + mode.name + "\"") != std::string::npos);
   CHECK(json.find(std::string("\"diversity\":\"") + diversity_name(antennas) + "\"") != std::string::npos);
   CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":") != std::string::npos);
-  CHECK(st.band == mode.msps);
+  CHECK(st.band == mode.band);
   // nothing is held back: these banks have no data link, or one that names the mode their frames are in
   CHECK(!st.undecoded && st.fe.held == 0 && json.find("\"decoded\":true,\"held\":0,") != std::string::npos);
   CHECK(!st.log().empty());
@@ -201,17 +201,17 @@ static void a_watch_in_the_wrong_band() {
   HdzWatch::Settings settings;
   int frames = 0;
   {
-    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::kWideMsps}, settings, [&](const Frame &) { frames++; });
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Wide}, settings, [&](const Frame &) { frames++; });
     play(watch, banks, 2);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    CHECK(watch.band() == hdz::kNarrowMsps);
+    CHECK(watch.band() == hdz::Band::Narrow);
     CHECK(!watch.status().fe.locked);
   }
   CHECK(frames == 0);
   {
-    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::kNarrowMsps}, settings, [&](const Frame &) {});
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Narrow}, settings, [&](const Frame &) {});
     play(watch, banks, 2);
-    CHECK(watch.band() == hdz::kNarrowMsps);
+    CHECK(watch.band() == hdz::Band::Narrow);
   }
 }
 

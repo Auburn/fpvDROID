@@ -21,9 +21,9 @@ void Radio::begin_watch_hdz(double hz) {
   {
     std::lock_guard<std::mutex> l(_m);
     for (const Pilot &p : _pilots.list())
-      if (p.kind == Kind::Hdz && std::fabs(p.mhz - hz / 1e6) < Pilots::kSameMhz) _hdz_msps = p.msps;
+      if (p.kind == Kind::Hdz && std::fabs(p.mhz - hz / 1e6) < Pilots::kSameMhz) _hdz_band = p.band;
   }
-  KP_LOGI("radio: watch %.3f MHz, HDZero%s", hz / 1e6, _hdz_msps == hdz::kNarrowMsps ? " (narrow band)" : "");
+  KP_LOGI("radio: watch %.3f MHz, HDZero%s", hz / 1e6, _hdz_band == hdz::Band::Narrow ? " (narrow band)" : "");
   _fb.watch_started(now_ms(), /*may_fall_back=*/false);
   _gain.hdz_watch_started(_gain_max);
   tune(hz, 1, true, Kind::Hdz);
@@ -39,15 +39,15 @@ void Radio::handle_watch_hdz(Bank &b) {
   }
   if (!b.tuned_to(req, kFs)) return;
   const Diversity asked = _diversity.load(), div = _paths >= 2 ? asked : Diversity::Off;
-  if (!_hdz || _hdz->setup().shift_hz != b.shift_hz || _hdz->setup().antennas != div || _hdz->setup().msps != _hdz_msps) {
+  if (!_hdz || _hdz->setup().shift_hz != b.shift_hz || _hdz->setup().antennas != div || _hdz->setup().band != _hdz_band) {
     end_hdz();
     if (div != asked) KP_LOGW("radio: HDZero on one antenna (the adapter has one path)");
     KP_LOGI("radio: HDZero, carrier at %+.3f MHz of the centre %.1f MHz, %s%s", b.shift_hz / 1e6, b.centre_hz / 1e6,
             div == Diversity::Combine ? "two antennas, combined"
             : div == Diversity::Best  ? "two antennas, the better one at a time"
                                       : "one antenna",
-            _hdz_msps == hdz::kNarrowMsps ? ", narrow band" : "");
-    auto made = std::make_unique<HdzWatch>(HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_msps},
+            _hdz_band == hdz::Band::Narrow ? ", narrow band" : "");
+    auto made = std::make_unique<HdzWatch>(HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band},
                                            _hdz_settings, _gate.sink());
     std::lock_guard<std::mutex> l(_m);
     _hdz = std::move(made);
@@ -61,9 +61,9 @@ void Radio::handle_watch_hdz(Bank &b) {
     record_bank(b);
   }
   if (const std::optional<double> level = _hdz->bank(b.data, b.t_sampled)) hdz_gain(*level);
-  if (const int band = _hdz->band(); band != _hdz->setup().msps) {  // the VTX is in the other band: made again for it
-    KP_LOGI("radio: HDZero in the %s band", band == hdz::kNarrowMsps ? "narrow" : "wide");
-    _hdz_msps = band;
+  if (const hdz::Band band = _hdz->band(); band != _hdz->setup().band) {  // the VTX is in the other band: made again
+    KP_LOGI("radio: HDZero in the %s band", hdz::band_name(band));
+    _hdz_band = band;
   }
   blocks_lost(b, now_ms());  // what the stream lost while the phone was busy, for late_busy
 }

@@ -56,7 +56,7 @@ struct Args {
   double offset = -1.98e6, start = 0, seconds = 1e30;
   std::optional<double> snr;  // --snr
   int avg = 8;
-  int band = 0;  // --band: 27 or 17; 0: as the recording shows
+  std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
   bool frames = false, bench = false, osd = false, select = false;
 };
@@ -108,18 +108,19 @@ bool load_bmp(const char *path, std::vector<uint32_t> &px, int &w, int &h) {
   return true;
 }
 
-// The band to decode in: --band's, or the one the recording's first kPairs (from --start) show (27 if neither).
-int band_of_recording(const Args &a) {
-  if (a.band) return a.band == hdz::kNarrowMsps ? hdz::kNarrowMsps : hdz::kWideMsps;
+// The band to decode in: --band's, or the one the recording's first kPairs (from --start) show (the wide if neither).
+hdz::Band band_of_recording(const Args &a) {
+  if (a.band) return *a.band;
   FILE *f = std::fopen(a.rec, "rb");
   if (!f) die("cannot open ", a.rec);
   std::vector<int16_t> iq(2 * hdz::BandProbe::kPairs);
   if (a.start > 0) std::fseek(f, long(a.start * 40e6) * 4, SEEK_SET);
   const size_t got = std::fread(iq.data(), 4, hdz::BandProbe::kPairs, f);
   std::fclose(f);
-  const int shown = hdz::band_shown(got, [&](size_t i) { return std::complex<float>(iq[2 * i], iq[2 * i + 1]); });
-  if (shown == hdz::kNarrowMsps) std::fprintf(stderr, "hdz_replay: the narrow band (17 MS/s)\n");
-  return shown ? shown : hdz::kWideMsps;
+  const auto at = [&](size_t i) { return std::complex<float>(iq[2 * i], iq[2 * i + 1]); };
+  const hdz::Band shown = hdz::band_shown(got, at).value_or(hdz::Band::Wide);
+  if (shown == hdz::Band::Narrow) std::fprintf(stderr, "hdz_replay: the narrow band (17 MS/s)\n");
+  return shown;
 }
 
 int replay(const Args &a) {
@@ -272,7 +273,12 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--seconds")) a.seconds = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--avg")) a.avg = std::atoi(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--snr")) a.snr = std::atof(argv[++i]);
-      else if (more && !std::strcmp(argv[i], "--band")) a.band = std::atoi(argv[++i]);
+      else if (more && !std::strcmp(argv[i], "--band")) {
+        const int msps = std::atoi(argv[++i]);
+        if (msps == hdz::msps(hdz::Band::Wide)) a.band = hdz::Band::Wide;
+        else if (msps == hdz::msps(hdz::Band::Narrow)) a.band = hdz::Band::Narrow;
+        else die("--band: 27 or 17, not ", argv[i]);
+      }
       else if (more && !std::strcmp(argv[i], "--chunk")) a.chunk = size_t(std::max(1L, std::atol(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--osd-font")) a.osd_font = argv[++i];
       else if (!std::strcmp(argv[i], "--frames")) a.frames = true;

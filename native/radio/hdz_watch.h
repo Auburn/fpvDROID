@@ -64,12 +64,12 @@ public:
     double shift_hz;     // where the carrier is in the stream, from its centre
     Diversity antennas;  // Off: A alone. Combine: both through the decoder. Best: one at a time (dsp/hdz/select.h)
     bool fast_cores;     // its threads kept off the slowest cores (thread_placement.h)
-    int msps = hdz::kWideMsps;  // the band: 27 (MS/s, every mode but one) or 17 (the narrow, 540p60)
+    hdz::Band band = hdz::Band::Wide;  // the wide (every mode but one) or the narrow (540p60)
   };
   // The watch as the status and the log show it. As made: a watch before its first bank.
   struct Status {
     Diversity antennas = Diversity::Off;
-    int band = hdz::kWideMsps;  // Setup::msps: the band watched (27 MS/s, or 17 the narrow band's)
+    hdz::Band band = hdz::Band::Wide;  // Setup::band: the band watched
     hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames, the VTX's mode
     // The VTX's mode where its status packet names one the decoder does not take (dsp/hdz/mode.h, undecoded_mode):
     // then the front end gives no frame (fe.held counts them), and this mode is named in place of fe.mode. nullptr
@@ -93,8 +93,8 @@ public:
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
     // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(), "rate" rate(), and
     // while a picture is coming and its shape is known, "aspect"; "antennas"), then its own detail: "hdz" (the
-    // decoder, its threads, "mode", "decoded": false while undecoded, "band": 27 or 17) and "link" (the data link).
-    // Each begins with a comma.
+    // decoder, its threads, "mode", "decoded": false while undecoded, "band": 27 or 17, its MS/s) and "link" (the
+    // data link). Each begins with a comma.
     void json(std::ostream &o) const;
     // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
     const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
@@ -124,9 +124,9 @@ public:
   // Its busiest thread's share of its time, as last measured (Status's loads). Any thread.
   double load() const { return std::max({_load_b.load(), _load_fe.load(), _load_eq.load(), _load_decode.load()}); }
   // The band its samples show while its front end has no lock (dsp/hdz/band.h BandProbe: two stretches of 3.3 ms in a
-  // row, a quarter of a second apart): another than Setup::msps means the VTX is in the other band, and the watch must
-  // be made again for it. Setup::msps until then. Any thread.
-  int band() const { return _band; }
+  // row, a quarter of a second apart): another than Setup::band means the VTX is in the other band, and the watch must
+  // be made again for it. Setup::band until then. Any thread.
+  hdz::Band band() const { return _band; }
 
 private:
   // 27 MS/s samples on their way to the front end, one block per bank
@@ -158,7 +158,6 @@ private:
   bool best() const { return _setup.antennas == Diversity::Best; }    // one at a time: _sel picks
   bool uses_b() const { return _setup.antennas != Diversity::Off; }   // either way, antenna B's samples are read
   std::optional<double> read_level();
-  void probe_band();
   void to_front_end(Block &&blk);
   void recycle(Block &blk);
   void resample_b_loop();
@@ -175,10 +174,8 @@ private:
   hdz::Resampler _rs;
   hdz::AntennaSelect _sel;
   std::vector<int16_t> _iq, _iq_b;        // the bank as int16 I, Q (the 12-bit value x 16), each antenna
-  hdz::BandProbe _probe;
-  std::vector<int16_t> _probe_a, _probe_b;  // the stretch it looks at next, each antenna
-  size_t _probe_wait = 0;                   // samples to let by before the next stretch
-  std::atomic<int> _band;                   // band()
+  hdz::BandProbe _probe;                  // while the front end has no lock: the band its samples show
+  std::atomic<hdz::Band> _band;           // band()
   double _lv_power = 0, _lv_power_b = 0;  // sum of I^2 + Q^2 over the stretch so far, each antenna
   size_t _lv_samples = 0;
 

@@ -58,11 +58,25 @@
 #include <string_view>
 #include <utility>
 
+#include "band.h"
 #include "datalink.h"
 
 namespace hdz {
 
 constexpr int TAIL_END = 2;  // the next frame's symbol that brings a frame's last cells
+
+// A kind of unit (16 x 8 pixels): its cells, two luma blocks of `luma` (8 x 8 pixels each), then its colour's two
+// halves (Cb, Cr) of `chroma`; and the stream bits each block's parse reads, 4 a cell, or more, read as zeros
+// (blocks.cpp).
+struct Unit {
+  int luma, chroma;
+  int luma_bits = 4 * luma, chroma_bits = 4 * chroma;
+  constexpr int cells() const { return 2 * (luma + chroma); }
+  constexpr bool operator==(const Unit &) const = default;
+};
+// The kinds there are (the VTX's encoder register 0x21 is half a unit's cells): 62 cells (720p60, 540p90 crop,
+// 540p60), 54 (1080p30), 56 (960x720p60: its blocks read as 720p60's are, kepyur's) and 66 (540p90).
+inline constexpr Unit kUnit62{22, 9}, kUnit54{19, 8}, kUnit56{20, 8, 88, 36}, kUnit66{23, 10};
 
 struct Mode {
   const char *name;
@@ -71,45 +85,40 @@ struct Mode {
   int picture_from;  // the frame's first picture symbol (the header is its symbols 3 to 15)
   int w, h;          // the picture, pixels
   int rows, units;   // its rows of 8 lines, and units of 16 pixels in a row
-  int luma, chroma;  // a unit's cells: two luma blocks of `luma` (8 x 8 pixels each), then its colour's two halves
-                     // (Cb, Cr) of `chroma`
-  int luma_bits, chroma_bits;  // the stream bits a block's parse reads: 4 a cell, or more, read as zeros (blocks.cpp)
-  int msps = 27;               // the OFDM's sample rate: 27 MS/s, or 17 in the narrow band (540p60)
-  bool read = true;            // its frames are told by the symbols after their headers (ModeReader); else by the
-                               // VTX's status byte alone (VtxMode::told)
+  Unit unit;         // a unit's blocks
+  Band band = Band::Wide;  // its OFDM's sample rate: 27 MS/s, or 17 in the narrow band (540p60)
 
-  constexpr int unit() const { return 2 * (luma + chroma); }                 // cells
-  constexpr size_t row_cells() const { return size_t(units) * unit(); }    // cells of a picture row
-  constexpr size_t stream() const { return size_t(rows) * row_cells(); }  // cells of a frame's picture
-  constexpr int cycle() const { return long_every * frame + 1; }              // symbols in long_every frames
+  constexpr size_t row_cells() const { return size_t(units) * unit.cells(); }  // cells of a picture row
+  constexpr size_t stream() const { return size_t(rows) * row_cells(); }       // cells of a frame's picture
+  constexpr int cycle() const { return long_every * frame + 1; }               // symbols in long_every frames
   // The symbols from the first that carries the picture's cells to the one that brings its last, the next frame's
   // symbol TAIL_END (as the screen's latency counts them: render/latency.h).
   constexpr int picture_symbols() const { return frame + TAIL_END - picture_from; }
   // Frames a second: msps / (N + CP) symbols a second.
-  constexpr double fps() const { return msps * 1e6 / 1056 * long_every / cycle(); }
-  constexpr double symbol_s() const { return 1056 / (msps * 1e6); }  // a symbol's time
+  constexpr double fps() const { return msps(band) * 1e6 / 1056 * long_every / cycle(); }
+  constexpr double symbol_s() const { return 1056 / (msps(band) * 1e6); }  // a symbol's time
 };
 
-inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, 22, 9, 88, 36};
-inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, 22, 9, 88, 36};
-inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, 19, 8, 76, 32};
-inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, 960, 720, 90, 60, 20, 8, 88, 36, 27, false};
-inline constexpr Mode k540p90{"540p90", 284, 11, 19, 720, 536, 67, 45, 23, 10, 92, 40, 27, false};
-inline constexpr Mode k540p60{"540p60", 268, 3, 19, 720, 536, 67, 45, 22, 9, 88, 36, 17, false};
+inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, kUnit62};
+inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, kUnit62};
+inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, kUnit54};
+inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, 960, 720, 90, 60, kUnit56};
+inline constexpr Mode k540p90{"540p90", 284, 11, 19, 720, 536, 67, 45, kUnit66};
+inline constexpr Mode k540p60{"540p60", 268, 3, 19, 720, 536, 67, 45, kUnit62, Band::Narrow};
 inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop, &k1080p30, &k960x720p60, &k540p90, &k540p60};
-// How many of the decoder's modes a front end of msps's rate sees, and that one when it is one (the narrow band's
-// 540p60: then nothing is to be told), else nullptr. (A count of values: GCC's sanitizer builds take no comparison of
-// these objects' addresses as a constant.)
-constexpr int modes_of(int msps) {
+// How many of the decoder's modes a front end of a band sees, and that one when it is one (the narrow band's 540p60:
+// then nothing is to be told), else nullptr. (A count of values: GCC's sanitizer builds take no comparison of these
+// objects' addresses as a constant.)
+constexpr int modes_of(Band band) {
   int n = 0;
-  for (const Mode *m : kModes) n += m->msps == msps;
+  for (const Mode *m : kModes) n += m->band == band;
   return n;
 }
-static_assert(modes_of(17) == 1 && k540p60.msps == 17, "540p60 alone is narrow");
-inline const Mode *only_mode(int msps) {
-  if (modes_of(msps) != 1) return nullptr;
+static_assert(modes_of(Band::Narrow) == 1 && k540p60.band == Band::Narrow, "540p60 alone is narrow");
+inline const Mode *only_mode(Band band) {
+  if (modes_of(band) != 1) return nullptr;
   for (const Mode *m : kModes)
-    if (m->msps == msps) return m;
+    if (m->band == band) return m;
   return nullptr;
 }
 
@@ -141,6 +150,10 @@ class ModeReader {
     if (s == LONG_TO && header_like_ >= 5) return picture_ >= 4 ? &k1080p30 : &k540p90crop;
     return nullptr;
   }
+  // Whether the symbols after its headers tell the mode m: one of the three above, whose headers were measured. The
+  // others share their frames' timing with one of those and are told by the VTX's status byte alone (VtxMode::told),
+  // and where their headers end was not measured (PictureStart).
+  static bool tells(const Mode &m) { return &m == &k720p60 || &m == &k1080p30 || &m == &k540p90crop; }
 
  private:
   int header_like_ = 0, picture_ = 0;
@@ -197,14 +210,14 @@ class ModeVote {
 // the mode on 1080p30.
 class VtxMode {
  public:
-  // msps: the front end's rate, whose modes it can see. A narrow front end's one mode is its mode from the start.
-  explicit VtxMode(int msps = 27) : told_(only_mode(msps)) {}
+  // band: the front end's, whose modes it can see. A narrow front end's one mode is its mode from the start.
+  explicit VtxMode(Band band = Band::Wide) : told_(only_mode(band)) {}
   const Mode &mode() const { return told_ ? *told_ : vote_.mode(); }
   // The VTX's status packet names m, one of the front end's modes (told_mode): from then on the frames go by m, and
   // their readings only veto a frame (one of a mode the symbols tell, read as another), and vote no more. It stays
-  // through lost locks, as a VTX keeps its mode, until the status names another. True when that changed the mode.
+  // through lost locks, as a VTX keeps its mode, until the status names another. True when that changed the mode (a
+  // mode said again leaves the frame under way's reading standing).
   bool told(const Mode &m) {
-    if (&m == &mode() && told_) return false;  // (said again: the frame under way's reading stands)
     const bool other = &m != &mode();
     told_ = &m;
     if (other) said_ = nullptr;
@@ -225,7 +238,8 @@ class VtxMode {
   bool symbol(int s, bool picture) {
     const Mode *said = reader_.symbol(s, picture);
     if (!said) return true;
-    said_ = said, agreed_ = said == &mode() || (told_ && !told_->read);  // (what the symbols cannot tell, they leave)
+    // (a told mode the symbols cannot tell, they leave as it is)
+    said_ = said, agreed_ = said == &mode() || (told_ && !ModeReader::tells(*told_));
     return agreed_;
   }
   // The frame under way has said its mode (by its symbol 26 or 50). One begun without its header is not read, and
@@ -246,6 +260,56 @@ class VtxMode {
   const Mode *said_ = nullptr;  // what that frame said, once it has: a vote when the next one begins
   bool agreed_ = false;
 };
+
+// Where the frames' pictures begin, as the front end takes their cells, and whether the frame under way's has begun:
+// at its first three symbols in a row over the line (symbol_kind.h) from the mode's picture_from. A mode the symbols
+// after its header tell (ModeReader::tells) has its picture_from measured. One they do not was not measured: its
+// picture is taken from its picture_from (symbol 19) until five frames' pictures have begun, then from the median of
+// where the last 15 began (one symbol earlier took the header's last symbol in now and then). (On the synthetic
+// transmitter at 8 dB, without it, 960x720p60's 39 symbols of the header's kind after its header, which the
+// transmitter sends as 540p90 crop's are sent, gave a frame here and there whose cells were moved: the noise had taken
+// one of them for a picture symbol.)
+class PictureStart {
+ public:
+  explicit PictureStart(const Mode &m) { mode(m); }
+  // The frames go by m from now on: what was learned of another mode goes.
+  void mode(const Mode &m) {
+    measured_ = from_ = m.picture_from;
+    learn_ = !ModeReader::tells(m), n_ = 0;
+  }
+  void frame_begins() { run_ = 0; }  // a frame begins: its picture has not
+  // The frame's symbol s (from the mode's picture_from on): over the line or not. A frame begun on schedule (`header`
+  // false) may be a symbol off: where its picture begins is not learned from.
+  void symbol(int s, bool picture, bool header) {
+    if (run_ >= 3) return;
+    run_ = picture ? run_ + 1 : 0;
+    if (run_ == 3 && header && learn_) began(s - 2);
+  }
+  bool begun() const { return run_ >= 3; }  // the frame's picture has begun
+  int from() const { return from_; }        // the first symbol of a frame its cells are taken from
+
+ private:
+  // (once a frame: kept out of the front end's per-symbol code, whose loops come out longer on arm64 with it inlined)
+  [[gnu::noinline]] void began(int at) {
+    began_[n_++ % KEPT] = int16_t(at);
+    if (n_ < 5) return;
+    int16_t w[KEPT];
+    const unsigned n = std::min(n_, KEPT);
+    std::copy(began_, began_ + n, w);
+    std::nth_element(w, w + n / 2, w + n);
+    from_ = std::max(measured_, int(w[n / 2]));
+  }
+
+  static constexpr unsigned KEPT = 15;  // the frames' beginnings the median is taken over
+  // (in this order: 48 bytes, 4-aligned, which keeps FrontEnd's equalizer arrays after it at the offsets its per-carrier
+  // loops compile and were timed at: an 8-byte move made two of them longer on arm64)
+  int16_t began_[KEPT] = {};     // where the last frames' pictures began
+  bool learn_ = false;           // from_ is learned (a mode the symbols do not tell)
+  int measured_ = 0, from_ = 0;  // the mode's picture_from, and where its pictures are taken from
+  int run_ = 0;                  // the frame's symbols over the line in a row from its picture_from, up to 3
+  unsigned n_ = 0;               // frames whose picture's beginning was noted
+};
+static_assert(sizeof(PictureStart) == 48 && alignof(PictureStart) == 4, "FrontEnd's arrays keep their places");
 
 // The VTX's own word on its mode: the first byte of its status packet (the data link: Osd::status), as the goggles
 // read it (hdzero-goggle src/core/msp_displayport.c, camTypeDetect; the names after its video_resolution_t). A mode
@@ -302,14 +366,14 @@ inline const StatusMode *undecoded_mode(const Osd &link) {
   return m && !decoder_takes(m->name) ? m : nullptr;
 }
 // The decoder's mode the VTX says it is in, once two status packets in a row have said it, if it is of a front end of
-// msps's rate (VtxMode::told); nullptr otherwise. The byte is how 960x720p60 and 540p90 are told from 720p60 and
-// 540p90 crop, whose frames' timing they share; until it comes the frames decide among the modes they tell.
-inline const Mode *told_mode(const Osd &link, int msps) {
+// the band (VtxMode::told); nullptr otherwise. The byte is how 960x720p60 and 540p90 are told from 720p60 and 540p90
+// crop, whose frames' timing they share; until it comes the frames decide among the modes they tell.
+inline const Mode *told_mode(const Osd &link, Band band) {
   if (!link.have_status || link.status_repeats < 2) return nullptr;
   const StatusMode *said = status_mode(link.status[0]);
   if (!said) return nullptr;
   for (const Mode *m : kModes)
-    if (std::string_view(m->name) == said->name && m->msps == msps) return m;
+    if (std::string_view(m->name) == said->name && m->band == band) return m;
   return nullptr;
 }
 // The shape the goggles would show a picture of the decoder's mode m at, as the data link last had the VTX's status
