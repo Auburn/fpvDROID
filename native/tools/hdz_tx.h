@@ -29,7 +29,8 @@
 //   first byte names its mode and whose byte 15 its camera's shape (StatusLink, below). Without it those carriers
 //   hold random points, which the decoder finds no packets in.
 // Not sent: the OSD's packets on the data link, and the VTX's modes the decoder does not take (720p50 and the like).
-// The modes the decoder tells by the status byte alone (dsp/hdz/mode.h Mode::read) need Options::status (vtx_byte).
+// The modes the decoder tells by the status byte alone (dsp/hdz/mode.h: those ModeReader::tells is false for) need
+// Options::status (vtx_byte).
 #pragma once
 #include <algorithm>
 #include <bit>
