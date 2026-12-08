@@ -379,6 +379,41 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals("not again while it is the same", emptyList<Call>(), fake.calls("setDisplayRefresh"))
     }
 
+    /**
+     * Without Max screen Hz the display is asked for the picture's own rate, as the radio's status says it ("rate"):
+     * the analog standard's fields a second, the VTX's mode's frames. Nothing is asked without a picture.
+     */
+    @Test
+    @Config(shadows = [SurfaceViewWithSurface::class])
+    fun withoutMaxScreenHzTheDisplayIsAskedForThePicturesRate() {
+        val asked = { fake.calls("log").map { it.args[0] as String }.filter { it.startsWith("display: asked") } }
+        running()
+        showTab("Picture")
+        click(control("Max screen Hz"))
+        fake.clearCalls()
+        advance(500)
+        assertEquals("no picture, no rate", emptyList<String>(), asked())
+        fake.locked = true
+        advance(500)
+        fake.videoStd = FakeEngine.Std("PAL", 50.0)
+        advance(500)
+        fake.watchHdz = true
+        advance(500)
+        for (m in listOf(FakeEngine.Std("HDZero 540p90 crop", 90.0), FakeEngine.Std("HDZero 1080p30", 30.0))) {
+            fake.hdzStd = m
+            advance(500)
+        }
+        fake.locked = false
+        advance(500)
+        assertEquals(listOf(
+            "display: asked for 59.94 Hz (NTSC picture)",
+            "display: asked for 50.0 Hz (PAL picture)",
+            "display: asked for 60.0 Hz (HDZero 720p60 picture)",
+            "display: asked for 90.0 Hz (HDZero 540p90 crop picture)",
+            "display: asked for 30.0 Hz (HDZero 1080p30 picture)",
+        ), asked())
+    }
+
     @Test
     fun signalSettingsReachTheEngine() {
         running()
@@ -722,7 +757,7 @@ class MainActivityScenariosTest : AppHarness() {
         fake.locked = true
         advance(500)
         assertTrue(detail, detail.startsWith("HDZero 720p60 ·"))
-        fake.hdzStd = "HDZero 540p90 crop"
+        fake.hdzStd = FakeEngine.Std("HDZero 540p90 crop", 90.0)
         advance(500)
         assertTrue(detail, detail.startsWith("HDZero 540p90 crop ·"))
     }

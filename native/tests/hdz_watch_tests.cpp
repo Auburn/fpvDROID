@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "hdz_tx.h"
@@ -196,9 +197,23 @@ static void a_watch_not_yet_begun() {
   CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
 }
 
+// The status says each mode's rate as a display's modes name it: what the app asks the display for.
+static void the_status_says_each_modes_rate() {
+  const std::pair<const hdz::Mode *, const char *> rates[] = {
+      {&hdz::k720p60, "60"}, {&hdz::k540p90crop, "90"}, {&hdz::k1080p30, "30"}};
+  for (const auto &[mode, rate] : rates) {
+    HdzWatch::Status st;
+    st.fe.mode = mode;
+    std::ostringstream o;
+    st.json(o);
+    CHECK(o.str().find("\"std\":\"" + st.std_name() + "\",\"rate\":" + rate + ",") != std::string::npos);
+  }
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   a_watch_not_yet_begun();
+  the_status_says_each_modes_rate();
   const Banks banks = banks_of_the_vtx();
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);

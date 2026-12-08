@@ -29,6 +29,9 @@ class FakeEngine : Engine {
 
     data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC", val hdz: Boolean = false)
 
+    /** A picture's standard as the status says it: its name ("std") and its fields or frames a second ("rate"). */
+    data class Std(val name: String, val rate: Double)
+
     private val log = ArrayList<Call>()
 
     // ------------------------------------------------------------------------------------- scripting
@@ -55,8 +58,8 @@ class FakeEngine : Engine {
     var mode = "idle"
     var watchHz = 0.0
     var watchHdz = false   // the watch is HDZero
-    /** What an HDZero watch says it is ("std"): its VTX's mode. */
-    var hdzStd = "HDZero 720p60"
+    /** What an HDZero watch says it is: its VTX's mode. */
+    var hdzStd = Std("HDZero 720p60", 60.0)
     /** HDZero's OSD drawn into the picture, as last set; null: never. */
     var osdShown: Boolean? = null
         private set
@@ -71,7 +74,7 @@ class FakeEngine : Engine {
     var rxState: String? = null
     var rxError = ""
     var locked = false
-    var videoStd = "NTSC"
+    var videoStd = Std("NTSC", 59.94)
     var dropped = 0L
     /** Lost in the queues after the DSP thread ("decode_dropped"), either system's. */
     var decodeDropped = 0L
@@ -356,7 +359,8 @@ class FakeEngine : Engine {
         if (mode == "scan") { o.put("scan_step", 3); o.put("scan_steps", 29) }
         o.put("video", JSONObject().apply {
             put("locked", locked); put("lock", if (locked) 0.95 else 0.0)
-            put("std", if (!locked) "" else if (watchHdz) hdzStd else videoStd)
+            val std = if (!locked) Std("", 0.0) else if (watchHdz) hdzStd else videoStd
+            put("std", std.name); put("rate", std.rate)
             put("fps", if (locked) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
             put("colour", locked)
         })

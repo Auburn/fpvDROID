@@ -80,7 +80,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         NONE("none"),     // none of its own: whatever the display runs at
     }
     private var asked: Pair<RefreshAsk, String>? = null   // what the display was last asked for, and for which picture
-    private var displayStd = ""            // the camera's standard the display was last asked to fit ("" none yet)
+    private var displayFor: RadioStatus.Video? = null   // the picture the display was last asked to fit (null: none yet)
     /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplayTo] would ask for. */
     private var refreshOverride: RefreshAsk? = null
     private var toldRefresh = 0f           // the display's refresh rate as last told to the engine ([tellRefresh])
@@ -120,7 +120,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         loadOsdFont()
         engine.setBackdrop(true, true)
         buildUi()
-        matchDisplayTo(displayStd)   // Max screen Hz holds the display's fastest mode with or without a picture
+        matchDisplayTo(displayFor)   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
         handleIntent(intent)
         link.start()
@@ -179,7 +179,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             refreshOverride = RefreshAsk.entries.firstOrNull { ask -> ask.word == it }
             engine.log("debug: display refresh ${refreshOverride?.word ?: "as the settings say"}")
             asked = null
-            if (::video.isInitialized) matchDisplayTo(displayStd)
+            if (::video.isInitialized) matchDisplayTo(displayFor)
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
@@ -261,7 +261,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
         engine.setOsd(settings.osd)
         // Max screen Hz asks the display for another refresh rate
-        if (::video.isInitialized) matchDisplayTo(displayStd)
+        if (::video.isInitialized) matchDisplayTo(displayFor)
     }
 
     /**
@@ -588,7 +588,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             st.test?.let { if (it.done) { testResults.add(it.json); nextTest() } }
         }
         if (mode == Mode.WATCH && locked) {
-            matchDisplayTo(v?.std ?: "")
+            matchDisplayTo(v)
             noVideoFound = false   // there is a picture after all: what the scan missed no longer matters
         }
 
@@ -666,17 +666,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * not beat against the refresh. That only works on a display with such a mode: a panel with only 60 and 120 Hz
      * asked for 59.94 goes to 60, which neither matches nor is fast.
      */
-    private fun matchDisplayTo(std: String) {
-        displayStd = std
+    private fun matchDisplayTo(picture: RadioStatus.Video?) {
+        displayFor = picture
         val ask = refreshOverride ?: if (settings.maxScreenHz) RefreshAsk.MAX else RefreshAsk.FIELD
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
-        // (HDZero's, from the VTX's mode: native/dsp/hdz/mode.h)
-        val field = when (std) {
-            "PAL" -> 50f; "NTSC" -> 59.94f
-            "HDZero 720p60" -> 60f; "HDZero 540p90 crop" -> 90f; "HDZero 1080p30" -> 30f
-            else -> 0f
-        }
+        val std = picture?.std ?: ""
+        val field = (picture?.rate ?: 0.0).toFloat()   // as the radio names it: 59.94, 50; HDZero's 60, 90, 30
         if (ask == RefreshAsk.FIELD && field == 0f) return   // no picture yet whose rate to match
         val key = ask to if (ask == RefreshAsk.FIELD) std else ""
         if (key == asked) return
@@ -783,7 +779,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 asked = null
                 surfaceOwner = surfaceToken
                 engine.setSurface(h.surface)
-                matchDisplayTo(displayStd)   // a new Surface has no rate of its own yet
+                matchDisplayTo(displayFor)   // a new Surface has no rate of its own yet
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) = engine.redraw()
             override fun surfaceDestroyed(h: SurfaceHolder) {

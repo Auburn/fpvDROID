@@ -207,7 +207,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   frames are started on schedule through a fade only while the last frame seen said the settled mode (a 1080p30
   frame is three of 540p90's and two of 720p60's, so its headers fit their schedules). The status says the mode
   (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display
-  is asked for the mode's rate. The goggles name the mode by the first byte of the VTX's status packet
+  is asked for the mode's rate (the status's `"rate"`: 90). The goggles name the mode by the first byte of the VTX's status packet
   (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30); the VTX's other modes
   (720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
@@ -234,7 +234,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   grid on a 1280 × 720 screen, wider than the 4:3 picture: here it is squeezed to the picture's width, and View's
   16:9 stretches it back.
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
-  `"video"` with the analog keys (`"std"`: "HDZero " and the mode, `"locked"`: a picture is coming) and `"antennas"`
+  `"video"` with the analog keys (`"std"`: "HDZero " and the mode, `"rate"`: its frames a second to the hundredth,
+  60, 90 or 30, where an analog watch's is its standard's fields a second, 59.94 or 50, and either is what the
+  display is asked for without Max screen Hz; `"locked"`: a picture is coming) and `"antennas"`
   (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an estimate from
   the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each antenna's signal
   over noise, level, each thread's load and its queue's drops since the decoder was made) and `"link"` (packets, the

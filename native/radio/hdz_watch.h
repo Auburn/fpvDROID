@@ -19,6 +19,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -72,11 +73,15 @@ public:
     std::string fc;          // the flight controller's name as the VTX sends it ("BTFL"; none without one)
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
-    // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(); "antennas"), then its
-    // own detail: "hdz" (the decoder, its threads, "mode") and "link" (the data link). Each begins with a comma.
+    // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(), "rate" rate();
+    // "antennas"), then its own detail: "hdz" (the decoder, its threads, "mode") and "link" (the data link). Each
+    // begins with a comma.
     void json(std::ostream &o) const;
     // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (dsp/hdz/mode.h)
     std::string std_name() const { return std::string("HDZero ") + fe.mode->name; }
+    // The mode's frames a second to the hundredth, as a display's modes name them: what the display is asked for.
+    // Mode::fps is 59.9997, 90.0000 and 30.0008; this 60, 90 and 30.
+    double rate() const { return std::round(fe.mode->fps() * 100) / 100; }
     std::string log() const;  // the same for the log, in a line
   };
 
