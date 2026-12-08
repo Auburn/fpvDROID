@@ -25,9 +25,8 @@ constexpr int kAvgCycles = 8;  // scattered-pilot cycles the front end's channel
 // When a frame's lines were taken, from the bank whose symbols completed it: its last line in the symbol that
 // completed its stream (the next frame's symbol 2: mode.h TAIL_END), which the equalizer takes half its channel
 // window later (FrontEnd look_); its first, the picture's symbols before that (Mode::picture_symbols: 411 in
-// 720p60). For the screen's latency (render/latency.h).
-constexpr double kSymS = double(hdz::T) / 27e6;
-constexpr double kLastLineAgoS = (4 * kAvgCycles / 2 - 1) * kSymS;
+// 720p60). For the screen's latency (render/latency.h). In symbols of the mode (Mode::symbol_s).
+constexpr int kLastLineAgo = 4 * kAvgCycles / 2 - 1;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
 double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -174,7 +173,7 @@ private:
 }  // namespace
 
 HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames)
-    : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz) {
+    : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz, setup.msps), _band(setup.msps) {
   if (two()) _rs.remove_dc();  // both antennas' offsets out (resample.h); B's in resample_b_loop
   if (best()) _active = 0;
   if (two()) _threads.emplace_back([this] { resample_b_loop(); });
@@ -189,6 +188,28 @@ HdzWatch::~HdzWatch() {
   for (auto &t : _threads) t.join();
 }
 
+// While the front end has no lock: the band the samples show, from a stretch of kPairs of them every quarter of a
+// second (dsp/hdz/band.h). A front end locks only to its own band's symbols, so a watch of the other band never locks:
+// band() tells the radio to make the watch again for the band shown.
+void HdzWatch::probe_band() {
+  const size_t pairs = _iq.size() / 2;
+  if (_fe_locked) {
+    _probe_a.clear(), _probe_b.clear(), _probe_wait = 0;
+    return;
+  }
+  if (_probe_wait > 0) {
+    _probe_wait -= std::min(_probe_wait, pairs);
+    return;
+  }
+  const size_t n = std::min(hdz::BandProbe::kPairs - _probe_a.size() / 2, pairs);
+  _probe_a.insert(_probe_a.end(), _iq.begin(), _iq.begin() + 2 * n);
+  if (uses_b()) _probe_b.insert(_probe_b.end(), _iq_b.begin(), _iq_b.begin() + 2 * n);
+  if (_probe_a.size() / 2 < hdz::BandProbe::kPairs) return;
+  _band = _probe.check(_band, _probe_a.data(), uses_b() ? _probe_b.data() : nullptr);
+  _probe_a.clear(), _probe_b.clear();
+  _probe_wait = static_cast<size_t>(0.25 * kFs);
+}
+
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
 std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
   unpack16(words, _iq, uses_b() ? &_iq_b : nullptr);
@@ -199,10 +220,11 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
     _active = _sel.active();
     _switches = _sel.switches();
   }
+  probe_band();
   Block blk;
   blk.t_sampled = t_sampled;
   blk.y = _ypool.take();
-  blk.y.resize(pairs * hdz::Resampler::UP / hdz::Resampler::DOWN + 2);
+  blk.y.resize(_rs.capacity(pairs));
   blk.y.resize(_rs.process(_iq.data(), pairs, blk.y.data()));
   if (two()) {  // on to antenna B's resampler (resample_b_loop), which queues it for the front end
     blk.iq_b = std::move(_iq_b);
@@ -253,7 +275,7 @@ void HdzWatch::recycle(Block &blk) {
 void HdzWatch::resample_b_loop() {
   boost_thread("hdz antenna b");
   keep_off_slow_cores("hdz antenna b", _setup.fast_cores);
-  hdz::Resampler rs(_setup.shift_hz);
+  hdz::Resampler rs(_setup.shift_hz, _setup.msps);
   rs.remove_dc();
   hdz::AntennaPrep prep;
   Load load(_load_b);
@@ -264,7 +286,7 @@ void HdzWatch::resample_b_loop() {
       const size_t pairs = blk.iq_b.size() / 2;
       prep.process(blk.iq_b.data(), pairs);
       blk.y_b = _ypool.take();
-      blk.y_b.resize(pairs * hdz::Resampler::UP / hdz::Resampler::DOWN + 2);
+      blk.y_b.resize(rs.capacity(pairs));
       rs.process(blk.iq_b.data(), pairs, blk.y_b.data());
       blk.y_b.resize(blk.y.size());  // (the same count by construction; the front end reads this many of both)
       _bpool.give(std::move(blk.iq_b));
@@ -298,7 +320,7 @@ void HdzWatch::frontend_loop() {
                 "ms, dropped %llu", gap * 1e3, depth, kFrontEndQueue, load.busy_s() * 1e3, load.span_s() * 1e3,
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
-      if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2);
+      if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.msps);
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
@@ -359,8 +381,8 @@ void HdzWatch::equalize_loop() {
     Cells f{_cpool.take(), &mode, row0, row1, {}};
     f.cells.assign(cells, cells + n);
     if (t_sampled > 0) {
-      const double last = t_sampled - kLastLineAgoS;
-      f.times = {last - mode.picture_symbols() * kSymS * (row1 - row0) / mode.rows, last};
+      const double last = t_sampled - kLastLineAgo * mode.symbol_s();
+      f.times = {last - mode.picture_symbols() * mode.symbol_s() * (row1 - row0) / mode.rows, last};
     }
     _dq.push_merging(std::move(f), join, lost);
   };
@@ -428,6 +450,7 @@ void HdzWatch::decode_loop() {
 HdzWatch::Status HdzWatch::status() const {
   Status s;
   s.antennas = _setup.antennas;
+  s.band = _setup.msps;
   s.active = _active;
   s.switches = _switches;
   s.fps = _fps;
@@ -475,7 +498,7 @@ void HdzWatch::Status::json(std::ostream &o) const {
     << ",\"snr_a\":" << num(snr_db[0])
     << ",\"snr_b\":" << num(snr_db[1]) << "}";
   o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << mode_name() << "\",\"decoded\":"
-    << yes(!undecoded) << ",\"held\":" << fe.held << ",\"carrier_hz\":" << num(fe.carrier_hz)
+    << yes(!undecoded) << ",\"held\":" << fe.held << ",\"band\":" << band << ",\"carrier_hz\":" << num(fe.carrier_hz)
     << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames
     << ",\"dropped\":" << fe.dropped << ",\"fps\":" << num(fps) << ",\"frame_age_ms\":" << frame_age_ms
     << ",\"ant_snr_db\":[" << num(snr_db[0]) << "," << num(snr_db[1]) << "],\"antennas\":"

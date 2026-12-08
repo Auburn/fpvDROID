@@ -63,7 +63,9 @@ class FrontEnd {
   // channel estimate averages, centred on the symbol it equalizes. antennas: 1, or 2 for the adapter's two paths
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
   // them: same count, lined up with the first's).
-  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1);
+  // msps: the band, 27 (MS/s: the wide band, every mode but one) or 17 (the narrow: 540p60), as band.h tells it.
+  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, int msps = 27);
+  int msps() const { return msps_; }
   // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
@@ -123,22 +125,25 @@ class FrontEnd {
   };
   Rows frame_symbol(uint64_t s, int ph, const Equalized &e);
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
+  void picture_begins(int at);                 // a frame's picture began at its symbol `at`
   void take_cells(int ph, const float *scale);
   void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
   void eq_apply(EqIn::Kind k);
   void unlock();
 
-  static constexpr uint64_t RING = 1 << 19;  // 27 MS/s samples kept: 19 ms, more than the 200 symbols acquire reads
+  static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
   static constexpr uint64_t NO_FRAME = 12800;  // symbols (0.5 s, 30 frames) locked without a picture: unlock
 
+  const int msps_;               // the band's OFDM rate, MS/s
+  const double fs_, sp_;         // its sample rate and carrier spacing, Hz
   const double offset_hz_;
   const int avg_;                // symbols in the channel window (4 x avg_cycles)
   const int ants_;               // antennas: per-antenna state below is [antenna]
   const int look_;               // symbols between one's band and its equalizing: those after it in the window
   Resampler rs_, rs_b_;
   std::vector<cf> rs_out_, rs_out_b_, ring_[2];
-  uint64_t ny_ = 0;              // 27 MS/s samples received
+  uint64_t ny_ = 0;              // samples received (after the resampler)
   uint64_t acq_from_ = 0;        // where the next acquisition attempt reads from
 
   // tracking
@@ -190,6 +195,11 @@ class FrontEnd {
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it
+  // where the frames' pictures began (picture_begins), the last 15, and their median: where a mode whose
+  // header's length was not measured is taken from (its Mode::picture_from until five have begun)
+  int16_t began_[15] = {};
+  size_t began_n_ = 0;
+  int picture_from_;
   unsigned cycle_ = 0x7f;    // the places in the cycle of the mode's long_every frames this frame can have, a bit each
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
   // frame_start_ is on the frames' rhythm: whole frames after the start before it (or after a header off the rhythm
@@ -202,6 +212,8 @@ class FrontEnd {
   bool frame_sched_ = false;             // this frame was started on schedule
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
   int frame_noise_ = 0;                  // ... and those that are noise alone (SymbolKinds::noise_alone)
+  int picture_run_ = 0;                  // its symbols over the line in a row from its picture's start, up to 3
+  uint64_t told_packets_ = 0;            // the data link's packets when the VTX's status was last looked at
   uint64_t last_start_ = 0;
   bool seen_start_ = false;
   struct Gain {  // one antenna's channel as channel_gain leaves it, kept between the symbols that share it
@@ -219,7 +231,7 @@ class FrontEnd {
   std::atomic<uint64_t> frames_{0}, dropped_{0}, frames_held_{0};  // atomic: the equalizer writes, the sync side reads
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
-  std::atomic<const Mode *> shown_mode_{&k720p60};  // vtx_mode_'s, for status()
+  std::atomic<const Mode *> shown_mode_;  // vtx_mode_'s, for status()
 };
 
 }  // namespace hdz

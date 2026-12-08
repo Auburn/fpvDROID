@@ -18,6 +18,7 @@ struct Pilot {
   float snr_db = 0;      // analog: its hump over the floor; HDZero: its band over the floor (the scan's spectrum)
   float lock = 0;        // analog: the sync check's locked fraction
   float evm_db = 0;      // HDZero: the decoder's constellation error at the scan's lock test (more negative: cleaner)
+  int msps = 27;         // HDZero: its band, 27 (MS/s) or 17 (the narrow band's 540p60: dsp/hdz/band.h)
   int64_t seen_ms = 0;   // steady-clock ms of its last sighting (the status's age_s)
 };
 
