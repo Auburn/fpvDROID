@@ -48,8 +48,8 @@ inline uint64_t gather8(const uint8_t *cells) {
 
 // The stream bits of a block of N cells (luma 22, chroma 9; 1080p30: 19 and 8), as unit_bits orders them: the sign
 // bits cell by cell, then the inner/outer bits the same way. Eight cells at a time; the last eight overlap the ones
-// before. NB: how many the parse reads, zeros past the cells' 4 N (Mode::luma_bits, chroma_bits: 960x720p60's
-// blocks of 20 and 8 cells are read as 88 and 36 bits, as 720p60's of 22 and 9: kepyur's bd401c4).
+// before. NB: how many the parse reads, zeros past the cells' 4 N (mode.h Unit: 960x720p60's blocks of 20 and 8
+// cells are read as 88 and 36 bits, as 720p60's of 22 and 9: kepyur's bd401c4).
 template <int N, int NB = 4 * N>
 inline Bits block_bits(const uint8_t *cells) {
   static_assert(NB >= 4 * N && NB < 128, "positions stay under 128");
@@ -233,27 +233,20 @@ void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_
 
 namespace {
 
-// Whether the mode's units are of this kind: luma blocks of LC cells read as LB bits, chroma halves of CC read as CB
-// (mode.luma, chroma, luma_bits, chroma_bits).
-template <int LC, int CC, int LB, int CB>
-constexpr bool has_units(const Mode &m) {
-  return m.luma == LC && m.chroma == CC && m.luma_bits == LB && m.chroma_bits == CB;
-}
-
-// The widest picture of the modes with such units.
-template <int LC, int CC, int LB, int CB>
+// The widest picture of the modes with units of kind K.
+template <Unit K>
 constexpr int widest() {
   int w = 0;
   for (const Mode *m : kModes)
-    if (has_units<LC, CC, LB, CB>(*m)) w = std::max(w, m->w);
+    if (m->unit == K) w = std::max(w, m->w);
   return w;
 }
 
-// decode_rows for one kind of unit. The blocks' lengths are constants, and so is how far apart a row's lines are
-// kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
-template <int LC, int CC, int LB, int CB>
+// decode_rows for one kind of unit (mode.h Unit). The blocks' lengths are constants, and so is how far apart a row's
+// lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
+template <Unit K>
 void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof) {
-  constexpr int U = 2 * (LC + CC), W = widest<LC, CC, LB, CB>();
+  constexpr int LC = K.luma, CC = K.chroma, LB = K.luma_bits, CB = K.chroma_bits, U = K.cells(), W = widest<K>();
   n_cells = std::min(n_cells, mode.stream());
   const int units = mode.units, w = mode.w;
   uint8_t pad[U];
@@ -295,11 +288,9 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
   }
 }
 
-// The kinds of unit there are: 62 cells (720p60, 540p90 crop, 540p60), 54 (1080p30), 56 (960x720p60) and 66 (540p90)
 static_assert(std::all_of(std::begin(kModes), std::end(kModes),
                           [](const Mode *m) {
-                            return has_units<22, 9, 88, 36>(*m) || has_units<19, 8, 76, 32>(*m) ||
-                                   has_units<20, 8, 88, 36>(*m) || has_units<23, 10, 92, 40>(*m);
+                            return m->unit == kUnit62 || m->unit == kUnit54 || m->unit == kUnit56 || m->unit == kUnit66;
                           }),
               "decode_rows has every mode's kind of unit");
 
@@ -307,10 +298,10 @@ static_assert(std::all_of(std::begin(kModes), std::end(kModes),
 
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
                  Profile *prof) {
-  if (has_units<22, 9, 88, 36>(mode)) rows_of<22, 9, 88, 36>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else if (has_units<19, 8, 76, 32>(mode)) rows_of<19, 8, 76, 32>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else if (has_units<20, 8, 88, 36>(mode)) rows_of<20, 8, 88, 36>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else rows_of<23, 10, 92, 40>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  if (mode.unit == kUnit62) rows_of<kUnit62>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else if (mode.unit == kUnit54) rows_of<kUnit54>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else if (mode.unit == kUnit56) rows_of<kUnit56>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else rows_of<kUnit66>(mode, cells, n_cells, rgbx, row0, row1, prof);
 }
 
 }  // namespace hdz

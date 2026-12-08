@@ -230,14 +230,16 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   the frames decide among the three they tell, and a 960x720p60 or 540p90 VTX's frames, which read as none of them,
   are given up. Where these three modes' headers end was not measured: their picture is taken from symbol 19 on (the
   front end passes over the header's kind, as inside every picture) until five frames' pictures have begun, three
-  symbols over the line in a row, and from the median of where they began after that (on the synthetic transmitter
-  at 8 dB, the header's last symbols, taken for picture now and then, slipped a frame here and there before). The
+  symbols over the line in a row, and from the median of where they began after that (`PictureStart` in `mode.h`; on
+  the synthetic transmitter at 8 dB, the header's last symbols, taken for picture now and then, slipped a frame here
+  and there before). The
   loudness check of the weak-signal section starts where a frame's picture has begun in every mode (it was the mode's
   first picture symbol plus 3: the same frames on the phone's recordings). The narrow band (`band.h`, kepyur's
   detect.h): the cyclic prefix's correlation at each band's symbol period tells it from 3.3 ms of samples before any
   lock. The scan's try tells it first and runs its front end in that band (the pilot keeps it for the watch), and a
   watch whose front end has no lock looks every quarter second and is made again in the other band once two looks in
-  a row show it (`HdzWatch::band`; the status's `"hdz":{"band":17}`). A narrow watch resamples to 17 MS/s from the
+  a row show it (`BandProbe`, `HdzWatch::band`; the status's
+  `"hdz":{"band":17}`). A narrow watch resamples to 17 MS/s from the
   same 40 (kepyur's resampler; its 20 MS/s input, a lighter stream, is not used here). Not run on a real VTX in any
   of the three here. The VTX's other modes (1080p24, 720p50 and 30) are not decoded, and the symbols after their
   headers do not tell them apart (before 1080p30 was decoded its frames read as 540p90 crop, and came out as noise).

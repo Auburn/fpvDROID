@@ -158,7 +158,7 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
   hdz::FrontEnd fe(std::isnan(decoder_offset_hz) ? o.offset_hz : decoder_offset_hz, 8, ants == Ants::Combine ? 2 : 1,
-                   o.mode->msps);
+                   o.mode->band);
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
@@ -307,7 +307,7 @@ static void a_weak_signal() {
     const int sent = int(secs * m->fps());
     show((std::string(m->name) + ", 8 dB").c_str(), r);
     CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode or the status packets)
-    const size_t warm = m->read ? 0 : std::min<size_t>(6, r.each.size());
+    const size_t warm = hdz::ModeReader::tells(*m) ? 0 : std::min<size_t>(6, r.each.size());
     const double worst = r.each.size() > warm ? *std::min_element(r.each.begin() + long(warm), r.each.end()) : 0;
     CHECK(worst >= 0.5 && r.mean >= 0.5);
     CHECK(r.other_mode == 0 && r.st.mode == m);
@@ -476,7 +476,7 @@ static void strips_add_up() {
     o.snr_db = 30;
     o.status = hdztx::vtx_byte(*m);  // (the modes the frames do not tell)
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd whole(1e6, 8, 1, m->msps), strips(1e6, 8, 1, m->msps), switched(1e6, 8, 1, m->msps);
+    hdz::FrontEnd whole(1e6, 8, 1, m->band), strips(1e6, 8, 1, m->band), switched(1e6, 8, 1, m->band);
     strips.set_strips(kRows);
     std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
     struct Join {  // a frame put together from its strips
@@ -782,18 +782,18 @@ static void the_vtx_says_its_mode() {
   }
   // told: two packets in a row, the mode of the front end's band (the narrow band's 540p60 to a narrow front end alone)
   link.status_repeats = 1, link.status[0] = 0x55;
-  CHECK(hdz::told_mode(link, 27) == nullptr);
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr);
   link.status_repeats = 2;
-  CHECK(hdz::told_mode(link, 27) == &hdz::k960x720p60 && hdz::told_mode(link, 17) == nullptr);
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == &hdz::k960x720p60 && hdz::told_mode(link, hdz::Band::Narrow) == nullptr);
   link.status[0] = 0xAA;
-  CHECK(hdz::told_mode(link, 27) == &hdz::k720p60);
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == &hdz::k720p60);
   link.status[0] = 0x33;
-  CHECK(hdz::told_mode(link, 27) == nullptr && hdz::told_mode(link, 17) == &hdz::k540p60);
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr && hdz::told_mode(link, hdz::Band::Narrow) == &hdz::k540p60);
   link.status[0] = 0x66;
-  CHECK(hdz::told_mode(link, 27) == nullptr);  // (not decoded: undecoded_mode's)
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr);  // (not decoded: undecoded_mode's)
   for (const hdz::Mode *m : hdz::kModes) {  // the transmitter's bytes, as the VTX's firmware sends them
     link.status[0] = uint8_t(hdztx::vtx_byte(*m));
-    CHECK(hdz::told_mode(link, m->msps) == m);
+    CHECK(hdz::told_mode(link, m->band) == m);
   }
 }
 
@@ -815,7 +815,7 @@ static void the_modes_the_status_tells() {
     CHECK(r.frames >= sent - 8);  // (the lock, and the first status packets)
     CHECK(r.worst >= 0.999 && r.other_mode == 0 && r.st.mode == m);
     CHECK(r.link.have_status && r.link.status[0] == hdztx::vtx_byte(*m));
-    if (m->msps == hdz::kNarrowMsps) continue;
+    if (m->band == hdz::Band::Narrow) continue;
     o.status = -1;  // no data link: the frames alone
     const Run alone = decode(o, secs);
     show((std::string(m->name) + ", no data link").c_str(), alone);
@@ -839,23 +839,34 @@ static void the_band_told() {
       o.snr_db = snr;
       hdztx::Transmitter tx(o);
       tx.next(a.data(), nullptr, kPairs);
-      const double wide = hdz::prefix_score(kPairs, hdz::kWideMsps, at), narrow = hdz::prefix_score(kPairs, hdz::kNarrowMsps, at);
+      const double wide = hdz::prefix_score(kPairs, hdz::Band::Wide, at), narrow = hdz::prefix_score(kPairs, hdz::Band::Narrow, at);
       if (g_verbose) std::printf("band: %s at %.0f dB, scores wide %.3f narrow %.3f\n", m->name, snr, wide, narrow);
-      CHECK(hdz::band_shown(kPairs, at) == m->msps);
+      CHECK(hdz::band_shown(kPairs, at) == m->band);
       hdz::BandProbe probe;  // a watch of the other band: moved after the second stretch
-      const int other = m->msps == hdz::kWideMsps ? hdz::kNarrowMsps : hdz::kWideMsps;
+      const hdz::Band other = hdz::other(m->band);
       CHECK(probe.check(other, a.data()) == other);
-      CHECK(probe.check(other, a.data()) == m->msps);
-      CHECK(probe.check(m->msps, a.data()) == m->msps);  // and a watch of its own band stays
+      CHECK(probe.check(other, a.data()) == m->band);
+      CHECK(probe.check(m->band, a.data()) == m->band);  // and a watch of its own band stays
+      // the same as a watch hands it its banks (8192 pairs each, these samples over and over): a stretch, a quarter of
+      // a second let by, the second stretch
+      hdz::BandProbe watch;
+      hdz::Band watched = other;
+      size_t pushed = 0;
+      while (watched == other && pushed < 2 * kPairs + 2 * hdz::BandProbe::kEvery) {
+        watched = watch.push(watched, &a[2 * (pushed % kPairs)], nullptr, 8192);
+        pushed += 8192;
+      }
+      CHECK(watched == m->band && pushed > kPairs + hdz::BandProbe::kEvery &&
+            pushed <= 2 * kPairs + hdz::BandProbe::kEvery + 8192);
     }
   std::mt19937 rng(7);
   std::normal_distribution<double> nd(0, 40);
   for (auto &v : a) v = int16_t(std::lround(nd(rng)) * 16);
-  CHECK(hdz::band_shown(kPairs, at) == 0);
+  CHECK(!hdz::band_shown(kPairs, at));
   for (size_t i = 0; i < kPairs; i++)  // a tone 2 MHz off, over the noise
     a[2 * i] = int16_t(a[2 * i] + 3000 * std::cos(2 * M_PI * 2e6 / 40e6 * double(i))),
     a[2 * i + 1] = int16_t(a[2 * i + 1] + 3000 * std::sin(2 * M_PI * 2e6 / 40e6 * double(i)));
-  CHECK(hdz::band_shown(kPairs, at) == 0);
+  CHECK(!hdz::band_shown(kPairs, at));
 }
 
 // ... and the decoder on a VTX that says so (the transmitter's data link: its status packet, whatever its frames

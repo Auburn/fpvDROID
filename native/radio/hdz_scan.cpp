@@ -45,12 +45,12 @@ std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<flo
   // the band first (a front end locks only to its own band's symbols): what the capture's first 3.3 ms show, the wide
   // band if they show neither
   const size_t probe = std::min(x.size(), hdz::BandProbe::kPairs);
-  const int shown = hdz::band_shown(probe, [&](size_t i) { return x[i]; }), msps = shown ? shown : hdz::kWideMsps;
-  hdz::FrontEnd fe(shift_hz, 8, 1, msps);
+  const hdz::Band band = hdz::band_shown(probe, [&](size_t i) { return x[i]; }).value_or(hdz::Band::Wide);
+  hdz::FrontEnd fe(shift_hz, 8, 1, band);
   fe.push(iq.data(), x.size(), [](const uint8_t *, size_t, const hdz::Mode &, int, int) {});
   const hdz::Status st = fe.status();
   KP_LOGI("scan: HDZero %s %.0f MHz (carrier %+.2f MHz of the centre%s) -> %s evm %.1f dB", t.ch.name, t.ch.hz / 1e6,
-          shift_hz / 1e6, msps == hdz::kNarrowMsps ? ", narrow band" : "", st.locked ? "HDZERO" : "no lock", st.evm_db);
+          shift_hz / 1e6, band == hdz::Band::Narrow ? ", narrow band" : "", st.locked ? "HDZERO" : "no lock", st.evm_db);
   if (!st.locked) return std::nullopt;
   Pilot pl;
   pl.kind = Kind::Hdz;
@@ -60,7 +60,7 @@ std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<flo
   pl.snr_db = t.level_db;
   pl.evm_db = static_cast<float>(st.evm_db);
   pl.seen_ms = now_ms;
-  pl.msps = msps;
+  pl.band = band;
   return pl;
 }
 
