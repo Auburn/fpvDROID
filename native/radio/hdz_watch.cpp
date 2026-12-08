@@ -281,7 +281,7 @@ void HdzWatch::frontend_loop() {
   pin.keep(_set.pin);
   std::shared_ptr<hdz::FrontEnd> fe;  // shared with the batches the equalizer thread still holds
   Load load(_load_fe);
-  auto t_prev = Clock::now(), t_pin = t_prev;
+  auto t_prev = Clock::now(), t_look = t_prev;  // t_look: the thread's core and the status, every 0.1 s
   bool deep = false;  // the queue is half full and that was logged
   Block blk;
   while (!_stop) {
@@ -323,15 +323,18 @@ void HdzWatch::frontend_loop() {
       std::lock_guard<std::mutex> l(_sm);
       _stat = {};
     }
-    if (since_s(t_pin) >= 0.1) {
-      t_pin = Clock::now();
+    if (since_s(t_look) >= 0.1) {
+      t_look = Clock::now();
       if (pin.keep(_set.pin) && _repins++ == 0)
         KP_LOGW("radio: HDZero front end thread moved off cpu%d by Android: put back (counted in the status)", pin.core());
+      // the front end's status as of now (the app asks four times a second: once a second, its lock and frames were
+      // up to a second old)
+      if (fe) {
+        std::lock_guard<std::mutex> l(_sm);
+        _stat = fe->status();
+      }
     }
-    if (load.second() > 0 && fe) {
-      std::lock_guard<std::mutex> l(_sm);
-      _stat = fe->status();
-    }
+    load.second();
   }
 }
 
