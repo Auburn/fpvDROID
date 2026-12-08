@@ -100,10 +100,12 @@ class Settings(private val prefs: SharedPreferences) {
     }
 
     /**
-     * The picture's shape: on an HDZero channel the one its VTX last said ([hdzWide]: a 16:9 camera squeezes its
-     * picture into the frame a 4:3 one fills, and the VTX tells which it has), else the analog camera's, as set.
+     * The picture is shown at 16:9: on an HDZero channel as its VTX last said ([hdzWide]: a 16:9 camera squeezes its
+     * picture into the frame a 4:3 one fills, and the VTX tells which it has), else as set for the analog camera.
      */
-    val aspect get() = if (if (hdzero) hdzWide else wide) 16f / 9f else 4f / 3f
+    private val widePicture get() = if (hdzero) hdzWide else wide
+    /** The picture's shape. */
+    val aspect get() = if (widePicture) 16f / 9f else 4f / 3f
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */
     val view: ViewOpts get() {
         if (!goggles) return ViewOpts(aspect, fit, scale)

@@ -23,12 +23,13 @@ class RadioStatus private constructor(s: JSONObject) {
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")
         /**
-         * The shape to show the picture at, where the radio knows it: an HDZero VTX's (16/9 or 4/3, as the goggles
-         * would show it: native/dsp/hdz/mode.h picture_aspect). null: not known, or analog (its View setting gives it).
+         * The picture is to be shown at 16:9 (false: at 4:3), where the radio knows its shape: an HDZero VTX's, as the
+         * goggles would show it ("aspect": native/dsp/hdz/mode.h picture_aspect). null: not known, or analog (its View
+         * setting gives it).
          */
-        val aspect: Float? = when (o.optString("aspect")) {
-            "16:9" -> 16f / 9f
-            "4:3" -> 4f / 3f
+        val wide: Boolean? = when (o.optString("aspect")) {
+            "16:9" -> true
+            "4:3" -> false
             else -> null
         }
     }

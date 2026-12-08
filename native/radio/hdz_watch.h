@@ -75,8 +75,8 @@ public:
     // then the front end gives no frame (fe.held counts them), and this mode is named in place of fe.mode. nullptr
     // otherwise.
     const hdz::StatusMode *undecoded = nullptr;
-    // The shape the goggles would show the picture at, "4:3" or "16:9" (dsp/hdz/mode.h picture_aspect: the mode's, or
-    // in 720p60 and 960x720p60 the camera's as the VTX's status packet gives it); nullptr while not known.
+    // The shape the goggles would show the mode's picture at, "4:3" or "16:9" (dsp/hdz/mode.h picture_aspect);
+    // nullptr while not known.
     const char *aspect = nullptr;
     float snr_db[2] = {};    // each antenna's signal over noise (0: none). Best: the idle one's is an estimate
     int active = -1;         // Best: the antenna receiving (0 = A, 1 = B); -1: not Best
@@ -96,6 +96,10 @@ public:
     // decoder, its threads, "mode", "decoded": false while undecoded, "band": 27 or 17, its MS/s) and "link" (the
     // data link). Each begins with a comma.
     void json(std::ostream &o) const;
+    // A picture is coming: what "video" calls locked, and when the picture's shape is said. (The front end's lock is
+    // its timing alone, which comes and goes on a transmitter a channel away with no frame decoded, and of a VTX in a
+    // mode the decoder does not take the front end gives no frame.)
+    bool picture() const { return fe.locked && fps > 0 && !undecoded; }
     // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
     const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
     // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (mode_name)

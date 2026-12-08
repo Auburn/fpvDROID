@@ -277,16 +277,17 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         return engine.setOffsetTuning(settings.offsetTune) || rate || gain
     }
 
+    /**
+     * The engine has the view the settings make ([Settings.view]): given when it is another than the last. So this is
+     * also asked at every status ([refresh]), for what changes the view from outside the View tab: an HDZero VTX said
+     * its shape, or the channel's system changed.
+     */
     private fun applyView() {
         val view = settings.view
+        if (view == viewGiven) return
         engine.setView(view)
         if (view.aspect != viewGiven?.aspect && ::menu.isInitialized) menu.requestLayout()   // the preview takes its shape
         viewGiven = view
-    }
-
-    /** The view given again where the settings now make it another: an HDZero VTX said its shape, or the system changed. */
-    private fun syncView() {
-        if (settings.view != viewGiven) applyView()
     }
 
     /** The picture fills the screen ([MenuView.pictureFull]), or sits in the menu's preview over the black backdrop. */
@@ -531,7 +532,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (!::menu.isInitialized) return
         val running = link.state == UsbLink.State.RUNNING
         val st = if (running) radioState() else linkState()
-        syncView()   // the picture's shape, as the status just said it, on the system picked
+        applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
     }
@@ -603,11 +604,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             displayFor = v
             matchDisplay()
             noVideoFound = false   // there is a picture after all: what the scan missed no longer matters
+            // an HDZero VTX says what shape its picture is: kept for its next watch too, and the view follows (refresh)
+            v?.wide?.let { if (it != settings.hdzWide) settings.hdzWide = it }
         }
-        // an HDZero VTX says what shape its camera's picture is: kept for its next watch too, and the view follows
-        // (refresh: syncView)
-        val hdzShape = v?.aspect?.takeIf { mode == Mode.WATCH && locked && st.hdzero }
-        if (hdzShape != null && (hdzShape > 1.5f) != settings.hdzWide) settings.hdzWide = hdzShape > 1.5f
 
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, android.os.SystemClock.elapsedRealtime())
         val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab

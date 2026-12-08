@@ -467,10 +467,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
   o << ",\"decode_load\":" << num(std::max({load_b, load_fe, load_eq, load_decode}));  // (HdzWatch::load)
   // the decoder's reading of the antenna in use, or of the better of two combined
   if (fe.locked) o << ",\"snr_db\":" << num(std::max(fe.ant_snr_db[0], fe.ant_snr_db[1]));
-  // the keys an analog watch's "video" has; locked: a picture is coming (the front end's lock is its timing alone,
-  // which comes and goes on a transmitter a channel away with no frame decoded, and of a VTX in a mode the decoder
-  // does not take the front end gives no frame)
-  const bool pic = fe.locked && fps > 0 && !undecoded;
+  // the keys an analog watch's "video" has; locked: a picture is coming
+  const bool pic = picture();
   o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
     << ",\"std\":\"" << std_name() << "\",\"rate\":" << rate() << ",\"fps\":" << num(fps)
     << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
@@ -498,7 +496,7 @@ void HdzWatch::Status::json(std::ostream &o) const {
 
 std::string HdzWatch::Status::log() const {
   char s[512];
-  const std::string shape = fe.locked && aspect ? std::string(" ") + aspect : "";  // "locked 1080p30 16:9"
+  const std::string shape = picture() && aspect ? std::string(" ") + aspect : "";  // "locked 1080p30 16:9"
   std::snprintf(s, sizeof s,
                 "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
                 "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s%s carrier %.0f Hz clock %.1f "
