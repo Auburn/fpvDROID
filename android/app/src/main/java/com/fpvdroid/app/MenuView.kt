@@ -503,9 +503,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ channel
     private fun buildChannelPage(): View {
         val p = page()
+        // one row, laid out as the Spectrum tab's (SpectrumPage): the system on the left, the band on the right, the
+        // pickers as wide (a segment as wide as there) and as high
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(caption(context, "Band"))
-        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(10f) })
         // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
         // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
         systemPicker = Segmented(context, listOf("Analog", "HDZero"), if (s.hdzero) 1 else 0) { i ->
@@ -513,18 +513,21 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             syncChannel()
             if (s.channelMhz > 0) on.onTune()
         }.apply { label = "System" }
-        head.addView(systemPicker, LinearLayout.LayoutParams(dpi(176f), dpi(32f)))
-        p.addView(head)
+        head.addView(systemPicker, LinearLayout.LayoutParams(dpi(144f), dpi(34f)))
+        // an analog band's long name, beside its letters (HDZero's picker spells its bands out itself)
+        bandName.apply { gravity = Gravity.END; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(10f); marginEnd = dpi(12f) })
         bandPicker = Segmented(context, Channels.bands.map { it.first.toString() }, bandIndex()) { i ->
             s.band = Channels.bands[i].first
             syncChannel()
-        }
-        p.addView(bandPicker, LinearLayout.LayoutParams(-1, dpi(38f)).apply { topMargin = dpi(8f) })
+        }.apply { label = "Band" }
+        head.addView(bandPicker, LinearLayout.LayoutParams(dpi(228f), dpi(34f)))
         hdzBandPicker = Segmented(context, HdzBand.entries.map { it.title }, HdzBand.of(s.band).ordinal) { i ->
             s.band = HdzBand.entries[i].pickedOn(s.band)
             syncChannel()
         }.apply { label = "HDZero band" }
-        p.addView(hdzBandPicker, LinearLayout.LayoutParams(-1, dpi(38f)).apply { topMargin = dpi(8f) })
+        head.addView(hdzBandPicker, LinearLayout.LayoutParams(dpi(196f), dpi(34f)))
+        p.addView(head)
         for (r in 0 until tiles.size / TILES_PER_ROW) {
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             tileRows += line
@@ -568,7 +571,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         bandPicker.visibility = if (s.hdzero) View.GONE else View.VISIBLE
         hdzBandPicker.visibility = if (s.hdzero) View.VISIBLE else View.GONE
         systemPicker.select(if (s.hdzero) 1 else 0)
-        bandName.text = if (s.hdzero) "HDZero ${hdzBand.title}" else Channels.bands[bandIndex()].second
+        bandName.text = if (s.hdzero) "" else Channels.bands[bandIndex()].second
         val list = if (s.hdzero) hdzBand.channels else Channels.of(s.band)
         for ((i, tile) in tiles.withIndex()) {
             val ch = list.getOrNull(i)
@@ -801,10 +804,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val VERTICAL_MARGIN = 0.65f
         /**
          * Height (dp) of everything on the channel page but its rows of tiles and the TILE_GAP_DP between them: its
-         * padding (16 + 16), the header (32), the band picker (8 + 38), the gap above the tiles (12) and the scan row
+         * padding (16 + 16), the row of the system and band pickers (34), the gap above the tiles (12) and the scan row
          * (14 + 40).
          */
-        const val CHANNEL_PAGE_REST = 176f
+        const val CHANNEL_PAGE_REST = 132f
         /** The channel tiles: so many to a row, so far apart (dp), and no lower than this (dp) in a third row. */
         const val TILES_PER_ROW = 4
         const val TILE_GAP_DP = 8f
