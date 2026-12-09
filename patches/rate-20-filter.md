@@ -21,13 +21,18 @@ second half with a test build that could switch the fix off, so fix, no fix and 
 
 | VTX from the centre | without the fix | with the fix |
 |---|---|---|
-| 12.4 MHz | 1 to 3 dB down | 17 dB down (its carrier 25 dB) |
+| 12.4 MHz | 1 to 3 dB down | 17 dB down (its carrier 23 dB) |
 | 17.4 MHz | 3 to 6 dB down | not taken |
 | 22.4 MHz | 25 to 31 dB down | not taken |
 
-With the fix the filter is flat to about 9.5 MHz, 5 dB down at 10.4, 8.5 dB at 11.4 and 25 dB at 12.4, with
-nothing seen from 13 MHz on (read off the VTX's own spectrum at the 12.4 MHz step: what still comes through there
-is the part of its spectrum under 11.5 MHz).
+The filter itself, as the 12.4 MHz step shows it: the recording with the fix over the one without, per 0.5 MHz,
+where the VTX stands 20 dB or more over the noise (what lies past 10 MHz lands 20 MHz lower in the stream):
+
+| MHz from the centre | 8.75 | 9.25 | 9.75 | 10.25 | 10.75 | 11.25 | 11.75 | 12.36 (the carrier) | 12.75 |
+|---|---|---|---|---|---|---|---|---|---|
+| dB | -0.1 | -0.3 | -1.4 | -3.2 | -5.6 | -7.9 | -12.5 | -23 | -27 |
+
+From 13 MHz on, what is left of the VTX is under the noise (without the fix it stood 14 to 18 dB over it).
 
 **Noise on an empty channel** (5860 MHz, dB re 1 count² per MHz, where a watched signal sits: 3 MHz under the
 centre to 7 MHz over it):
@@ -63,10 +68,30 @@ The fix moves the 20 MS/s curve by 2 dB. The picture's noise (a still picture's 
 three ways on the strong signal as recorded (5.3, 5.5 and 5.3 levels rms: fix, no fix, 40 MS/s), and at 12 dB it is
 13.4, 16.1 and 12.5.
 
+## Off the air: the filter's model
+
+`kp_replay --as20` makes the adapter's 20 MS/s stream out of a 40 MS/s recording. It took every other sample, as the
+adapter did; it now has a model of the filter first (a 35-tap low-pass, -6 dB at 10.85 MHz: within 0.3 dB of the
+table above as far as 10.75 MHz, within 1.5 dB beyond). The two held against the adapter: the weak antenna's 40 MS/s recording of each round, its carrier moved to
+where the 20 MS/s stream has it, lines that found their hsync:
+
+| | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| the adapter without the fix | 64 % | 58 % | 58 % |
+| every other sample | 53 % | 65 % | 65 % |
+| the adapter with the fix | 78 % | 81 % | 83 % |
+| the filter's model, then every other sample | 82 % | 91 % | 85 % |
+
+**Colour**, which the VTX on air did not send: kp_gen's colour bars (PAL and NTSC, 6, 8 and 10 MHz of deviation,
+no noise) through the model, against the 40 MS/s picture of the same signal. Past the stream's edge the filter cuts
+a signal's far sidebands, which every other sample folded back in whole. With the carrier up to 3 MHz from the
+stream's centre nothing shows of it: every bar's colour is within 2 % of the 40 MS/s picture's and its brightness
+within 2 levels of 255. At 20 MS/s the centre is at most 2.5 MHz from the carrier (`Radio::offset_centre`). Further
+out the brightest colours fade: at 4 MHz yellow keeps 85 to 100 % of its colour, at 5 MHz 69 to 91 %.
+
 ## Not covered
 
-- Colour: the VTX sent none. The filter now ends the stream's band about 9.5 MHz from the centre, where a signal's
-  far sidebands used to fold back in; at 20 MS/s the centre is up to 2.5 MHz from the carrier (`Radio::offset_centre`).
+- Colour on air: the VTX sent none (the bars above are a model's).
 - 40 MS/s (unchanged: the channel's own filter, as before), the 8812CU (devourer's filter is left, as before),
   other phones, other VTXs.
 - Why 40 MS/s still does better at the weakest steps. The chip's DC point lies inside the signal at 20 MS/s

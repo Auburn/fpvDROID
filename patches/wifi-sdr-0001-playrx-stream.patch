@@ -117,7 +117,7 @@ index 0e6f157..57ae2d4 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 5cb18c1..bf16a39 100644
+index 5cb18c1..57c588c 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,7 @@
@@ -209,10 +209,10 @@ index 5cb18c1..bf16a39 100644
 -    // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
 -    c.la.dfir = !_caps.cu && full_width(cur, false) ? width : 0;
 +    // fpvDROID: the 8812BU's RX DFIR is written at every rate: the channel's own set where the rate carries the
-+    // whole width, the BW20 set (+-10 MHz) below it. A 40 MHz channel at 20 MS/s used to be left with devourer's
-+    // DFIR, and that has followed the channel width since devourer #497: the 40 MHz band reached the 20 MS/s
-+    // tap, and what lay 10 to 20 MHz from the centre folded into the stream (on air, 2026-12-08: a carrier 12 to
-+    // 18 MHz off the centre came through 2 to 6 dB down, and the noise per MHz was 2.5 dB up).
++    // whole width, the BW20 set (+-10 MHz) below it. Left to devourer it follows the channel's width (devourer
++    // #497), and a 20 MS/s stream runs on a 40 MHz channel: the tap would be every other sample of the 40 MHz
++    // band, with what lies 10 to 20 MHz from the centre folded into the stream (measured on air: fpvDROID's
++    // patches/rate-20-filter.md).
 +    // 0 leaves devourer's DFIR (8822C: per width)
 +    c.la.dfir = _caps.cu ? 0 : full_width(cur, false) ? width : 20;
      if (!_caps.cu)
@@ -302,10 +302,10 @@ index 5cb18c1..bf16a39 100644
  }
  
 diff --git a/src/receiver.h b/src/receiver.h
-index 6e206ed..a726a70 100644
+index 6e206ed..3b11dc4 100644
 --- a/src/receiver.h
 +++ b/src/receiver.h
-@@ -40,6 +40,9 @@ namespace wsdr {
+@@ -40,11 +40,14 @@ namespace wsdr {
  
  struct RxSettings {
    double freq = 5180e6; // requested centre
@@ -315,6 +315,12 @@ index 6e206ed..a726a70 100644
    int rate_sel = 5;     // fs = 80 MHz >> rate_sel: 5 = 2.5, 4 = 5, 3 = 10, 2 = 20, 1 = 40 MS/s; 0 = 80 MS/s
                          // (8812BU, gapped only: 80 MHz width + vendor BW80 RX DFIR, ~77 MHz at -6 dB)
    bool wide = true;     // at 40 MS/s: 40 MHz channel width (8812BU: + vendor BW40 RX DFIR; 8822C: devourer's
+                         // BW40 set opens its filter, flat to +-17 MHz, measured). 8812BU at 20 MS/s: also a
+-                        // 40 MHz channel, with devourer's BW20 DFIR (+-10 MHz): at 20 MHz width the OFDM
++                        // 40 MHz channel, with the BW20 RX DFIR (+-10 MHz): at 20 MHz width the OFDM
+                         // CCA/AGC freezes the LA in 120-sample runs (~7000/s with a strong analog FPV signal;
+                         // 0 at 40 MHz width or with CCA off, measured)
+   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
 @@ -72,7 +75,8 @@ enum class RxState { Closed, Opening, Starting, Streaming, Lost, Error };
  const char *rx_state_name(RxState s);
  
