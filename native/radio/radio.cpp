@@ -23,6 +23,19 @@ int64_t now_ms() {
 
 namespace {
 constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition + ~300 lines)
+// The bulk-IN transfers a watch at 40 MS/s on USB 3 keeps posted (wsdr::RxSettings::depth), where wifi-sdr posts
+// 256. The stream thread is kept from the processor many times a second on a phone, for milliseconds at a time
+// (MEASURED on a Pixel 8 Pro, 2026-12-02: 50 to 150 times a second, 3 to 17 ms), and meanwhile the adapter fills
+// what is posted: 256 transfers hold 10.5 ms of a 40 MS/s stream, 768 hold 31.5. With nothing left to fill, the
+// chip's packet engine wedges or the bank is late, and banks are lost. MEASURED on 2026-12-08, HDZero watches of a
+// minute by turns: the Pixel 8 Pro, not throttled, lost 18 banks a minute on average with 768 (0 to 80, no new
+// start) against 183 with 256 (108 to 261, 6 new starts in 9 minutes); once it throttled, thousands either way. An
+// LG G7 lost 2 to 39 with 768 and 0 to 14 with 256, no new start. What it costs: a bank that waited comes that much
+// later, where before it did not come at all (on the Pixel 1 to 2 % of the banks more than 10 ms late, against
+// 0.1 to 0.4 %, the latest 41 ms); and posting them takes 29 ms against 10 at every start of the stream, which is why
+// a scan's and a sweep's steps, each a new start, keep wifi-sdr's number, as does 20 MS/s (256 hold 21 ms there, and
+// nothing is lost).
+constexpr int kWatchDepth40 = 768;
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
 constexpr int64_t kSnrEveryMs = 500;  // live SNR while watching (~2 % of a core at 20 MS/s)
 constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat (-3 dB at ~9.2 MHz)
@@ -216,16 +229,21 @@ bool Radio::set_offset_tuning(bool on) {
 void Radio::tune(double hz, int rate_sel, bool watching, Kind kind) {
   wsdr::RxSettings s = _rx->settings();
   s.freq = hz;
+  int posted = 0;  // (0: wifi-sdr's own number)
   {
     std::lock_guard<std::mutex> l(_m);
     // recomputed on every watching tune, so a 20 MS/s fallback gets the centre for its own rate. Not for HDZero: its
     // 23 MHz would reach past the stream's flat band
     s.centre = watching && kind == Kind::Analog && _offset ? offset_centre(hz, wsdr::Receiver::rate_of(rate_sel)) : 0;
+    if (watching && rate_sel == 1 && _superspeed) posted = kWatchDepth40;
   }
+  // (the debug switch says it for every tune: see open())
+  if (const char *d = std::getenv("WSDR_URB_DEPTH")) posted = std::max(0, std::atoi(d));
   if (s.centre > 0)
     KP_LOGI("radio: hardware centre %.0f MHz (pilot %+.1f MHz beside it)", s.centre / 1e6, (hz - s.centre) / 1e6);
   s.rate_sel = rate_sel;
   s.wide = true;
+  s.depth = posted;
   const GainControl::Setting gain = _gain.for_tune(watching);  // by hand, or the app's pick (gain_control.h)
   s.agc = gain.chip;
   s.gain_db = gain.db;
