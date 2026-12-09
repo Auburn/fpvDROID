@@ -55,7 +55,8 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   the Receiver; `WSDR_GUARD_US` sets it instead, at every rate). While a bank is still going out after the ADC is
   back at its first byte, the ADC's samples there are lost, and the bank's first samples come out two banks
   later as what was there before. On an LG G7 that was 1.9 % of all samples, and 0.04 % with the 4 us; a Pixel
-  8 Pro has none either way. Other rates keep the 20 us.
+  8 Pro has none either way. Other rates keep the 20 us, and so does 40 MS/s gapped, where the capture is
+  stopped while its bank goes out.
 - **Banks that came with such samples are counted** in `RxStatus::stale` (the stream has always found them, by
   a descriptor of the revolution before left in the bank). The app's status line in the log has the count.
 - **Why a receiver gave up** is in `RxStatus::gave_up` (`RxGaveUp::Wedged`: open the adapter again;

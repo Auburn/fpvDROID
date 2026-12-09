@@ -296,9 +296,10 @@ were whole, so the guard is not shown to be the cause, but 2 us was not taken. A
 throttled (Thermal Status 1, 38.4 C) and lost thousands of banks a minute at every guard.
 
 So the Receiver sets 4 us at 40 MS/s and leaves 20 us at the slower rates, where a bank has twice the time and
-more (`WSDR_GUARD_US` sets it at every rate). It counts the stale banks in `RxStatus::stale`, which the app's
-status line shows. Not measured: the picture with a transmitter on, another adapter, and 40 MS/s gapped (which
-the app never asks for).
+more, and at 40 MS/s gapped (which the app never asks for): there the capture is stopped while its bank goes
+out, so a shorter guard has nothing to save. `WSDR_GUARD_US` sets it at every rate, gapped or not. The Receiver
+counts the stale banks in `RxStatus::stale`, which the app's status line shows. Not measured: the picture with
+a transmitter on, and another adapter.
 
 ## USB errors and run-to-run variation on the Pixel 8 Pro
 

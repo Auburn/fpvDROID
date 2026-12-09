@@ -117,7 +117,7 @@ index 0e6f157..57ae2d4 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 5cb18c1..e270d66 100644
+index 5cb18c1..a419cc1 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,7 @@
@@ -186,7 +186,7 @@ index 5cb18c1..e270d66 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -346,6 +357,34 @@ void Receiver::worker() {
+@@ -346,6 +357,20 @@ void Receiver::worker() {
      c.la.rate_sel = cur.rate_sel;
      // >= 20 MS/s needs ~13 ms of posted URBs; the 8812CU wants ~100 ms (FINDINGS §4)
      c.depth = cur.depth > 0 ? std::min(cur.depth, 1024) : _caps.cu || cur.rate_sel <= 2 ? 256 : 64;
@@ -204,24 +204,32 @@ index 5cb18c1..e270d66 100644
 +    // fpvDROID: WSDR_SKIP=0 has the onboard program ship late banks too (StreamCfg::skip_late)
 +    if (const char *e = std::getenv("WSDR_SKIP"))
 +      c.skip_late = std::atoi(e) != 0;
+     c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
+     c.la.no_cca = !cur.agc;
+     // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
+@@ -353,6 +378,21 @@ void Receiver::worker() {
+     if (!_caps.cu)
+       c.la.dma_type = kDmaBothPaths8822b;
+     c.gapped = cur.rate_sel < _caps.min_rate_sel;
 +    // fpvDROID: at 40 MS/s the onboard program starts on a bank 4 us after the ADC has left it, not 20
 +    // (StreamCfg::guard_us). The ADC is back at the bank's first byte one period after it left, 204.8 us, and
 +    // for as long as a packet of the bank is still going out then, the ADC's samples do not reach the buffer:
 +    // the bank's first samples come out two banks later as what was there before (BankInfo::stale). A Pixel
 +    // 8 Pro has a bank out in time either way. An LG G7 sends a little slower: with the 20 us its last packet
 +    // was still going out, by up to 19 us, in nearly every other bank, and 1.9 % of all samples were 0.4 ms
-+    // old. With 4 us: 0.04 %. Slower rates leave a bank twice the time and more and keep the 20 us. Gapped
-+    // 40 MS/s (the 8812CU's, and the 8812BU's on USB 2) gets the 4 us as well, not measured: there a wait too
-+    // short would stop the LA before the bank is full, and show in the same count. The measurements are in
-+    // fpvDROID's patches/c2h-wedge.md. WSDR_GUARD_US sets the wait instead, at every rate.
-+    if (cur.rate_sel == 1) // 40 MS/s
++    // old. With 4 us: 0.04 %. Slower rates leave a bank twice the time and more and keep the 20 us. So does
++    // gapped 40 MS/s (the 8812CU's, and the 8812BU's on USB 2): the LA is stopped while its bank goes out, so
++    // a shorter wait has nothing to save there, and one too short would stop the LA before the bank is full.
++    // The measurements are in fpvDROID's patches/c2h-wedge.md. WSDR_GUARD_US sets the wait instead, at every
++    // rate, gapped or not.
++    if (cur.rate_sel == 1 && !c.gapped) // 40 MS/s, continuous
 +      c.guard_us = 4;
 +    if (const char *e = std::getenv("WSDR_GUARD_US"))
 +      c.guard_us = std::max(0, std::atoi(e));
-     c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
-     c.la.no_cca = !cur.agc;
-     // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
-@@ -377,6 +416,16 @@ void Receiver::worker() {
+     c.live_igi = live_gain(cur, step >= 0) ? &_live_igi : nullptr;
+     c.gain_retries = &_gain_retries;
+     BankMeta meta;
+@@ -377,6 +417,16 @@ void Receiver::worker() {
        _st.gapped = c.gapped;
        _st.state = RxState::Streaming;
      }
@@ -238,7 +246,7 @@ index 5cb18c1..e270d66 100644
      bool clean_start = false;
      // A sweep step ends once dwell_s of samples has been delivered (gapped: of wall time, as its banks
      // are separate captures).
-@@ -388,14 +437,19 @@ void Receiver::worker() {
+@@ -388,14 +438,19 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -258,7 +266,7 @@ index 5cb18c1..e270d66 100644
          // A frequency change inside the same step needs no restart (set() leaves _cfg alone), so the
          // shift follows _set; after a hardware change (_cfg moved on) this run keeps its own frequency.
          meta.shift_hz = (step < 0 && _cfg == cfg ? _set.freq : cur.freq) - centre;
-@@ -437,12 +491,26 @@ void Receiver::worker() {
+@@ -437,12 +492,26 @@ void Receiver::worker() {
      // The count and the reason change together: a status() read between them would show a new
      // restart with the old (or no) text, and the reason is the only record of why.
      RxState next = RxState::Starting;
@@ -285,7 +293,7 @@ index 5cb18c1..e270d66 100644
        why = "stream keeps failing: " + ss.error;
      }
      {
-@@ -451,6 +519,9 @@ void Receiver::worker() {
+@@ -451,6 +520,9 @@ void Receiver::worker() {
        _st.state = next;
        _st.error = why;
        _st.last_fault = why;
@@ -295,7 +303,7 @@ index 5cb18c1..e270d66 100644
      }
      if (next != RxState::Starting)
        break;
-@@ -478,7 +549,11 @@ void Receiver::worker() {
+@@ -478,7 +550,11 @@ void Receiver::worker() {
        }
        continue;
      }
@@ -465,7 +473,7 @@ index 80ea25f..7284d3e 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 47ef788..3763b6f 100644
+index 47ef788..2fd491a 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -4,10 +4,13 @@
@@ -575,11 +583,11 @@ index 47ef788..3763b6f 100644
 +  const auto adc_back5 = [&](size_t at) {
 +    return static_cast<int32_t>(period5) - guard5 + static_cast<int32_t>(at * period5 / kBankBytes);
 +  };
-+  // fpvDROID: how late a bank may start before the onboard program skips it: 36 us at 40 MS/s, ~225 us at 20 MS/s
-+  // (0: never; so in gapped mode, where every round starts afresh). A bank that starts later has parts going out
-+  // after the ADC is back in it, and the chip often sends such a part short; a pause leaves several banks in a row
-+  // late, and the short banks end the run on the burst rule. Skipped at once, it costs one bank and the next is on
-+  // time. The measurements are in fpvDROID's patches/c2h-wedge.md.
++  // fpvDROID: how late a bank may start before the onboard program skips it: with the guards the Receiver sets, 36 us
++  // at 40 MS/s and ~225 us at 20 MS/s (0: never; so in gapped mode, where every round starts afresh). A bank that
++  // starts later has parts going out after the ADC is back in it, and the chip often sends such a part short; a pause
++  // leaves several banks in a row late, and the short banks end the run on the burst rule. Skipped at once, it costs
++  // one bank and the next is on time. The measurements are in fpvDROID's patches/c2h-wedge.md.
 +  const uint32_t skip5 =
 +      _c.skip_late && !_c.gapped ? static_cast<uint32_t>(std::max(1, adc_back5(0) - kBankSend5)) : 0;
  
@@ -917,19 +925,10 @@ index 47ef788..3763b6f 100644
    if (rx)
      rx->restore();
 diff --git a/src/stream88xx.h b/src/stream88xx.h
-index 3fa9e4e..f2c2ab5 100644
+index 3fa9e4e..c1addbd 100644
 --- a/src/stream88xx.h
 +++ b/src/stream88xx.h
-@@ -30,13 +30,28 @@ struct StreamCfg {
-   LaRingCfg la;            // la.rate_sel picks the rate (80 MHz >> rate_sel; LaRingCfg default 2)
-   bool synthetic = false;  // host-filled banks, LA left stopped: transport/framing self-test
-   int depth = 32;          // bulk-IN transfers kept queued
--  int guard_us = 20;       // ship a bank this long after the ADC is due to finish it (< 0: test only)
-+  int guard_us = 20;       // ship a bank this long after the ADC is due to finish it (< 0: test only);
-+                           // fpvDROID: the Receiver sets 4 at 40 MS/s
-   bool gapped = false;     // capture one bank, stop, ship, re-arm (banks not contiguous)
-   unsigned pkt_timeout_ms = 200;
-   // 8822B, continuous, la.igi >= 0: the stream follows this IGI while it runs, no restart (FINDINGS
+@@ -37,6 +37,20 @@ struct StreamCfg {
    // "Gain changes while streaming"). Stream8822c ignores it.
    const std::atomic<int> *live_igi = nullptr;
    std::atomic<unsigned> *gain_retries = nullptr; // counts the transfers of it the chip refused (each is sent again)
@@ -950,7 +949,7 @@ index 3fa9e4e..f2c2ab5 100644
  };
  
  struct BankInfo {
-@@ -53,23 +68,46 @@ struct BankInfo {
+@@ -53,23 +67,46 @@ struct BankInfo {
  
  struct StreamStats {
    uint64_t banks = 0;
