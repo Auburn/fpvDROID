@@ -117,7 +117,7 @@ index 0e6f157..57ae2d4 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 5cb18c1..bfa5430 100644
+index 5cb18c1..bf16a39 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,7 @@
@@ -186,7 +186,7 @@ index 5cb18c1..bfa5430 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -346,6 +357,20 @@ void Receiver::worker() {
+@@ -346,10 +357,29 @@ void Receiver::worker() {
      c.la.rate_sel = cur.rate_sel;
      // >= 20 MS/s needs ~13 ms of posted URBs; the 8812CU wants ~100 ms (FINDINGS §4)
      c.depth = cur.depth > 0 ? std::min(cur.depth, 1024) : _caps.cu || cur.rate_sel <= 2 ? 256 : 64;
@@ -206,8 +206,19 @@ index 5cb18c1..bfa5430 100644
 +      c.skip_late = std::atoi(e) != 0;
      c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
      c.la.no_cca = !cur.agc;
-     // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
-@@ -377,6 +402,16 @@ void Receiver::worker() {
+-    // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
+-    c.la.dfir = !_caps.cu && full_width(cur, false) ? width : 0;
++    // fpvDROID: the 8812BU's RX DFIR is written at every rate: the channel's own set where the rate carries the
++    // whole width, the BW20 set (+-10 MHz) below it. A 40 MHz channel at 20 MS/s used to be left with devourer's
++    // DFIR, and that has followed the channel width since devourer #497: the 40 MHz band reached the 20 MS/s
++    // tap, and what lay 10 to 20 MHz from the centre folded into the stream (on air, 2026-12-08: a carrier 12 to
++    // 18 MHz off the centre came through 2 to 6 dB down, and the noise per MHz was 2.5 dB up).
++    // 0 leaves devourer's DFIR (8822C: per width)
++    c.la.dfir = _caps.cu ? 0 : full_width(cur, false) ? width : 20;
+     if (!_caps.cu)
+       c.la.dma_type = kDmaBothPaths8822b;
+     c.gapped = cur.rate_sel < _caps.min_rate_sel;
+@@ -377,6 +407,16 @@ void Receiver::worker() {
        _st.gapped = c.gapped;
        _st.state = RxState::Streaming;
      }
@@ -224,7 +235,7 @@ index 5cb18c1..bfa5430 100644
      bool clean_start = false;
      // A sweep step ends once dwell_s of samples has been delivered (gapped: of wall time, as its banks
      // are separate captures).
-@@ -388,11 +423,15 @@ void Receiver::worker() {
+@@ -388,11 +428,15 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -240,7 +251,7 @@ index 5cb18c1..bfa5430 100644
        {
          std::lock_guard<std::mutex> l(_m);
          _st.banks++;
-@@ -437,12 +476,26 @@ void Receiver::worker() {
+@@ -437,12 +481,26 @@ void Receiver::worker() {
      // The count and the reason change together: a status() read between them would show a new
      // restart with the old (or no) text, and the reason is the only record of why.
      RxState next = RxState::Starting;
@@ -267,7 +278,7 @@ index 5cb18c1..bfa5430 100644
        why = "stream keeps failing: " + ss.error;
      }
      {
-@@ -451,6 +504,9 @@ void Receiver::worker() {
+@@ -451,6 +509,9 @@ void Receiver::worker() {
        _st.state = next;
        _st.error = why;
        _st.last_fault = why;
@@ -277,7 +288,7 @@ index 5cb18c1..bfa5430 100644
      }
      if (next != RxState::Starting)
        break;
-@@ -478,7 +534,11 @@ void Receiver::worker() {
+@@ -478,7 +539,11 @@ void Receiver::worker() {
        }
        continue;
      }
