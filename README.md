@@ -8,7 +8,7 @@ pilot's OSD.
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with its own menu, a spectrum analyser, a goggles mode
 and more HDZero modes. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
 
-![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/cc0854fc-a584-41cc-8557-2596b854e0a5)
+![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/12f6ec39-aa7e-4cf1-b296-7af7aaf47928)
 
 ## What you need
 
@@ -54,7 +54,7 @@ and stays installed until you remove it.
 To get the menu back, press Back, or tap the picture and then the MENU button that shows for three seconds.
 The app remembers your channel for next time.
 
-![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/28cd3f45-ae23-4ec9-ac07-b7fb460637e5)
+![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/99bc9308-f722-4517-8e93-835b44e3eaa4)
 
 ## Features
 
@@ -99,7 +99,7 @@ The app remembers your channel for next time.
 
 ### View
 
-![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/1ad18927-f2cb-4136-98bc-c92292cdff04)
+![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/271eca40-abcb-48d1-b227-01e407a1060c)
 
 - Aspect ratio: an analog camera's, 4:3 or 16:9 for a widescreen one. HDZero takes the VTX's.
 - Scaling: fit the whole picture with black bars, stretch it to the screen, or crop it to fill the screen.
@@ -110,7 +110,7 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 
 ### Picture
 
-![The Picture tab](https://github.com/user-attachments/assets/c7535d96-0799-4dd8-b872-f7562868b1b9)
+![The Picture tab](https://github.com/user-attachments/assets/26a2fcf5-d05a-4bcb-aae9-d4200a8b6b19)
 
 | Setting | What it does | Default |
 |---|---|---|
@@ -141,7 +141,7 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 
 ### Signal
 
-![The Signal tab with diversity on](https://github.com/user-attachments/assets/6f0a17e9-bf18-470c-b22b-f7a6ea7efb9b)
+![The Signal tab, with Diversity on Combine](https://github.com/user-attachments/assets/0b162e6a-8b9e-4702-8bb0-486e0bf9b335)
 
 - Sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. The app switches to 20 by
   itself when 40 keeps dropping out.
