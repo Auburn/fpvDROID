@@ -486,7 +486,7 @@ index 80ea25f..7284d3e 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 47ef788..9254b23 100644
+index 47ef788..32782bb 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -4,10 +4,13 @@
@@ -503,7 +503,7 @@ index 47ef788..9254b23 100644
  
  #include "bulkin88xx.h"
  #include "c2h88xx.h"
-@@ -32,6 +35,18 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -32,6 +35,28 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -519,10 +519,20 @@ index 47ef788..9254b23 100644
 +// ticks less ~1 M, not a wrap (a wrap leaves the int32 differences right). Taken as lateness it ended the run, the 5th
 +// failed start in a row, so the receiver gave up; here that also holds a 40 MS/s watch at 20 for the session.
 +constexpr int32_t kStampSane5 = 5 * 1000000; // 1 s
++
++// Whether the stamps run() goes by are times: when each data packet started and when the last had gone.
++bool stamps_sane(const TrailerStamps &ts) {
++  for (const uint32_t t5 : {ts.start5, ts.taken5[0], ts.taken5[1], ts.taken5[2], ts.end5}) {
++    const int32_t since_due5 = static_cast<int32_t>(t5 - ts.target5);
++    if (since_due5 < -kStampSane5 || since_due5 > kStampSane5)
++      return false;
++  }
++  return true;
++}
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -58,21 +73,55 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
+@@ -58,21 +83,55 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
  }
  
  // Where the CPU program got to, for a missed first packet: its DMEM state block (magic, seq, state,
@@ -582,7 +592,7 @@ index 47ef788..9254b23 100644
  } // namespace
  
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
-@@ -89,11 +138,35 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -89,11 +148,35 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    InOrderReader rd(_s.handle(), _s.context(), _c.depth);
    const uint32_t period5 = 512u << _c.la.rate_sel;
    const int32_t guard5 = _c.guard_us * 5;
@@ -618,7 +628,7 @@ index 47ef788..9254b23 100644
    bool seen[2] = {false, false};
    const auto t0 = clk::now();
    // Live gain. While the streamer runs the chip executes most register writes with the data of the last
-@@ -210,8 +283,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -210,8 +293,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      std::memcpy(trl, trl_desc, 24);
      r.sram_write(kTrailerOcp, trl, sizeof trl);
  
@@ -632,7 +642,7 @@ index 47ef788..9254b23 100644
      std::memcpy(&state[8], data_desc, 4);
      cpu.dmem_write(kStateOff, state, sizeof state);
      uint32_t rec[2][16] = {};
-@@ -233,7 +309,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -233,7 +319,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
  
      rd.start();
      st.depth = static_cast<unsigned>(rd.depth());
@@ -641,7 +651,7 @@ index 47ef788..9254b23 100644
      cpu.start();
      // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
      // arm) until the host itself reads the MAC block; a read of 0x0003 or 0x0080 does not release it.
-@@ -264,12 +340,59 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -264,12 +350,59 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -703,7 +713,7 @@ index 47ef788..9254b23 100644
        BankInfo bi;
        bi.seq = seq;
        bi.bank = b;
-@@ -283,9 +406,19 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -283,9 +416,19 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
              stopped = true;
              break;
            }
@@ -726,7 +736,7 @@ index 47ef788..9254b23 100644
            if (retry) {
              std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
              st.start_retries++;
-@@ -300,43 +433,193 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -300,43 +443,192 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
          if (d.status != LIBUSB_TRANSFER_COMPLETED)
            throw std::runtime_error("bulk-IN status " + std::to_string(d.status));
          const bool c2h = d.len >= 24 && (d.data[11] & 0x10);
@@ -883,36 +893,35 @@ index 47ef788..9254b23 100644
 +                _c.on_unwedge();
 +            st.rx_pulses = ts.pulses;
 +          }
-+          const int32_t end5 = static_cast<int32_t>(ts.end5 - ts.target5);
-+          bi.late_us = static_cast<int32_t>(ts.start5 - ts.target5) / 5.0;
-+          bi.ship_us = static_cast<int32_t>(ts.end5 - ts.start5) / 5.0;
-+          bi.end_us = end5 / 5.0;
-+          int32_t at5[4]; // when data packet k started, from when the bank was due
-+          for (int k = 0; k < 4; k++)
-+            at5[k] = static_cast<int32_t>((k == 0 ? ts.start5 : ts.taken5[k - 1]) - ts.target5);
-+          // Play RX (Uncle-Wade's fork, wifi-sdr-0006): a stamp that is no time (kStampSane5) says nothing of when the
-+          // bank went out. The bank is dropped (0.2 ms at 40 MS/s) and not judged late, so outside the burst rule (the
-+          // host was not late), and its times never reach the caller. In gapped mode too, which the fork leaves out:
-+          // there its times would still go on to the picture's delay.
-+          const auto sane = [](int32_t t5) { return t5 >= -kStampSane5 && t5 <= kStampSane5; };
-+          const bool bogus = !sane(end5) || !std::all_of(at5, at5 + 4, sane);
-+          if (bogus) {
-+            late_skip = true;
++          // Play RX (Uncle-Wade's fork, wifi-sdr-0006): stamps that are no time (stamps_sane) say nothing of when the
++          // bank went out, so nothing is made of them. The bank is dropped here (0.2 ms at 40 MS/s), before it could be
++          // judged late: outside the burst rule (the host was not late), and no times of it reach the caller. In gapped
++          // mode too, which the fork leaves out: there its times would still go on to the picture's delay.
++          if (!stamps_sane(ts)) {
 +            if (st.bogus_stamps++ < 8 || st.bogus_stamps % 100 == 0)
 +              std::fprintf(stderr, "stream: bank %u: a trailer stamp that is no time, dropped (%u this run): due %08x, "
 +                                   "parts started %08x %08x %08x %08x, taken %08x, ended %08x (fifths of a us)\n",
 +                           seq, st.bogus_stamps, ts.target5, ts.start5, ts.taken5[0], ts.taken5[1], ts.taken5[2],
 +                           ts.taken5[3], ts.end5);
++            late_skip = true;
++            rd.release();
++            break; // (the trailer is the bank's last packet)
 +          }
++          const int32_t end5 = static_cast<int32_t>(ts.end5 - ts.target5);
++          bi.late_us = static_cast<int32_t>(ts.start5 - ts.target5) / 5.0;
++          bi.ship_us = static_cast<int32_t>(ts.end5 - ts.start5) / 5.0;
++          bi.end_us = end5 / 5.0;
 +          // fpvDROID: late is a part that started after the ADC came back to it, or a bank that ended after the ADC
 +          // came back to its end (adc_back5). Before, late was a bank that ended after the ADC came back to its
 +          // first byte: that dropped every bank of a host whose banks take a little longer to go out (an LG G7+ at
 +          // 40 MS/s), though each of their parts was read out ahead of the ADC.
 +          std::string late_why;
-+          for (int k = 0; k < 4 && late_why.empty() && !bogus; k++)
-+            if (at5[k] > adc_back5(chunk_off(k) - 24) - kPartMargin5)
-+              late_why = "part " + std::to_string(k) + " started " + std::to_string(at5[k] / 5) + " us after due";
-+          if (late_why.empty() && !bogus && end5 > adc_back5(kBankBytes) - kPartMargin5)
++          for (int k = 0; k < 4 && late_why.empty(); k++) {
++            const int32_t at5 = static_cast<int32_t>((k == 0 ? ts.start5 : ts.taken5[k - 1]) - ts.target5);
++            if (at5 > adc_back5(chunk_off(k) - 24) - kPartMargin5)
++              late_why = "part " + std::to_string(k) + " started " + std::to_string(at5 / 5) + " us after due";
++          }
++          if (late_why.empty() && end5 > adc_back5(kBankBytes) - kPartMargin5)
 +            late_why = "ended " + std::to_string(static_cast<int>(bi.end_us)) + " us after due";
 +          if (!_c.gapped && !late_why.empty()) { // gapped: the LA is stopped while a bank ships
 +            // AnalogRX: behind a USB hub the first bank of a run ships ~190 us late every time (the hub's
@@ -944,7 +953,7 @@ index 47ef788..9254b23 100644
        // CPU-written windows: descriptors ([104,128) and the 24 bytes before chunks 1..3) and the
        // sentinel in the last sample. In live data the ADC must have overwritten all of them.
        uint8_t *tail = bank.data() + kBankBytes - 8;
-@@ -374,6 +657,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -374,6 +666,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    } catch (...) {
    }
    rd.stop();
