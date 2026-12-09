@@ -73,11 +73,11 @@ The app remembers your channel for next time.
 
 ### HDZero
 
-- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then offers HDZero's own two bands, as
-  its goggles do: Raceband (R1–R8, E1, F1, F2 and F4) and Lowband (L1–L8, for a VTX with its low band unlocked).
+- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then shows HDZero's own two bands, as
+  its goggles do: Raceband (R1-R8, E1, F1, F2 and F4) and Lowband (L1-L8, for a VTX with its low band unlocked).
   Scan finds HDZero on those channels by itself, and its chips say "HDZ".
 - The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 or its crop, 720 × 536
-  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and
+  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30. The app tells which by itself and
   says it on the status line. 960x720p60, 540p90 and 540p60 (a Nano 90's settings) are kepyur's work and have not
   been tried here on a real VTX. The VTX's other modes (720p30 and 50, 1080p24) are not decoded yet: the app shows
   no picture then, and the status line says which mode the VTX is in.
@@ -86,8 +86,9 @@ The app remembers your channel for next time.
 - The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero
   OSD turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw it across their
   whole 16:9 screen.
-- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
-  decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
+- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone. Before
+  kepyur's weak-signal fix the decoder froze about 8 dB earlier. Parts that are noise alone are left out, so the
+  last good picture stays there.
 - With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
   picture about 10 ms sooner (not measured with this app yet).
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
@@ -146,8 +147,8 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 - Sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. The app switches to 20 by
   itself when 40 keeps dropping out.
 - Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
-  other. Best uses the cleaner antenna at a time, for less processing, and changes over without a jump in the
-  picture. Off uses one antenna.
+  other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
+  them without a jump in the picture. Off uses one antenna.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
 - Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the
@@ -161,7 +162,7 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture
 when there is something to report. Nothing in it needs your attention unless it says so.
 
-- A radio that does not start, or stops sending data, is started again on the channel it was on.
+- If the radio does not start, or stops sending data, the app starts it again on the channel it was on.
 - Some phones lock up the adapter's USB 3 link every few seconds to minutes. The adapter frees itself, and if
   it keeps happening the app says that another phone or adapter may do better.
 - A frame torn by a stream restart is not shown. The one before it stays up.
@@ -184,17 +185,15 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
 - Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel
-- Gain picked by the app, and Blind spot repair for the stripes the adapter leaves at the left edge.
+- Blind spot repair, for the stripes the adapter leaves at the left edge.
 - At 20 MS/s the adapter's own 20 MHz filter is on, for about 2 dB less noise.
-- HDZero, with the OSD, ported back from kepyur, which added it after the fork. On top of kepyur's, fpvDROID
-  decodes the 1080p30 mode and the 540p90 crop, takes the Lowband and the VTX's aspect ratio, and shows the bottom
-  of the picture whole.
+- HDZero, with the OSD, ported back from kepyur, which added it after the fork. fpvDROID also decodes its 1080p30
+  mode and 540p90 crop, has its Lowband, shows the picture at the VTX's aspect ratio and draws the bottom row whole.
 - View settings: aspect ratio, scaling and goggles mode.
 - Lower latency ([measured](#measured-latency)). The picture is drawn in strips as it is decoded, straight to
   the screen where the phone allows, with the screen held at its fastest refresh rate.
 
-kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so the decoder and latency points
-above now hold for both apps.
+kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so both apps now have those.
 
 ## Credits
 
