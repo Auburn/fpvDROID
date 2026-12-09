@@ -5,8 +5,8 @@ Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or 
 the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps, narrow-band and 1080p30 modes) with the
 pilot's OSD.
 
-It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
-processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
+It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with its own menu, a spectrum analyser, a goggles mode
+and more HDZero modes. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
 
 ![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/cc0854fc-a584-41cc-8557-2596b854e0a5)
 
@@ -64,7 +64,7 @@ The app remembers your channel for next time.
 
 - A spectrum analyser that sweeps 5635 to 5955 MHz (5340 to 5640 MHz for Lowband) about every two seconds.
 - The channels of the chosen band sit under the graph. Those with a signal are lit and listed, and tapping an
-  analog one tunes it.
+  analog or HDZero one watches it.
 - The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero (its Raceband or
   Lowband). Walksnail Avatar uses the DJI V1/V2 channels.
 - The sweep recognises DJI, HDZero and other digital signals and names them, whichever channels are marked.
@@ -106,8 +106,7 @@ The app remembers your channel for next time.
 - Goggles: two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye
   spacing and horizontal and vertical offset line the two pictures up with the lenses.
 
-While you drag the size slider or a goggles slider, the menu steps aside so you can judge the change on the
-picture.
+While you drag a slider on the View tab, the menu steps aside so you can judge the change on the picture.
 
 ### Picture
 
@@ -127,7 +126,7 @@ The decoder shows NTSC and PAL in colour, and drops to black and white when the 
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
 jump when a light flashes in the picture.
 
-The last two settings are about delay. With Vsync off, on phones whose graphics allow it, the app draws
+Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
 straight into the buffer the screen is showing.
 
 #### Measured latency
@@ -185,10 +184,17 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
 - Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel
-- HDZero, with the OSD, ported back from kepyur, which added it after the fork.
-- View settings: aspect ratio, scaling, size, picture brightness and goggles mode.
+- Gain picked by the app, and Blind spot repair for the stripes the adapter leaves at the left edge.
+- At 20 MS/s the adapter's own 20 MHz filter is on, for about 2 dB less noise.
+- HDZero, with the OSD, ported back from kepyur, which added it after the fork. On top of kepyur's, fpvDROID
+  decodes the 1080p30 mode and the 540p90 crop, takes the Lowband and the VTX's aspect ratio, and shows the bottom
+  of the picture whole.
+- View settings: aspect ratio, scaling and goggles mode.
 - Lower latency ([measured](#measured-latency)). The picture is drawn in strips as it is decoded, straight to
   the screen where the phone allows, with the screen held at its fastest refresh rate.
+
+kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so the decoder and latency points
+above now hold for both apps.
 
 ## Credits
 
@@ -196,8 +202,8 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
   decoder.
 - [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) is the source of the OSD font (MIT:
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and of the OSD's layout.
-- [Play RX](https://github.com/scerstt/PlayRX), a Windows receiver built on kepyur, is the source of the picture
-  processing, antenna diversity, tuning beside the channel and sturdier USB streaming.
+- [Play RX](https://github.com/scerstt/PlayRX), a Windows receiver built on kepyur, is the source of Smooth
+  lines, combining the two antennas, tuning beside the channel and sturdier USB streaming.
 - [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer) make the
   adapter deliver raw radio samples.
 - [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver) is the source of the digital
