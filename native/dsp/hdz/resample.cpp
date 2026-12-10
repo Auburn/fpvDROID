@@ -26,12 +26,18 @@ void mix(const int16_t *__restrict iq, const float *__restrict cr, const float *
   }
 }
 
-// the same with (di, dq) taken off the input first
-void mix_dc(const int16_t *__restrict iq, const float *__restrict cr, const float *__restrict ci, float *__restrict xr, float *__restrict xi, int n, float di, float dq) {
+// the same with (di, dq) taken off the input first, and the input's I and Q added to si, sq (in this loop the sums
+// cost the arm64 build one instruction a vector of 8 pairs; a loop of their own cost five a pair)
+void mix_dc(const int16_t *__restrict iq, const float *__restrict cr, const float *__restrict ci, float *__restrict xr, float *__restrict xi, int n, float di, float dq,
+            int32_t &si, int32_t &sq) {
+  int32_t sa = 0, sb = 0;
   for (int i = 0; i < n; i++) {
-    const float a = float(iq[2 * i]) - di, b = float(iq[2 * i + 1]) - dq;
+    const int32_t ia = iq[2 * i], ib = iq[2 * i + 1];
+    sa += ia, sb += ib;
+    const float a = float(ia) - di, b = float(ib) - dq;
     xr[i] = a * cr[i] - b * ci[i], xi[i] = a * ci[i] + b * cr[i];
   }
+  si += sa, sq += sb;
 }
 
 }  // namespace
@@ -92,10 +98,7 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
         mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
         sum_i_ = sum_q_ = 0, dc_blocks_ = k;
       }
-      int32_t a = 0, b = 0;  // I + Q and I - Q over the flat I, Q, I, Q (as a loop over pairs it does not vectorise)
-      for (int k = 0; k < 2 * int(m); k++) a += iq[k], b += k & 1 ? -iq[k] : iq[k];
-      sum_i_ += (a + b) / 2, sum_q_ += (a - b) / 2;
-      mix_dc(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m), float(mean_i_), float(mean_q_));
+      mix_dc(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
     } else {
       mix(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m));
     }

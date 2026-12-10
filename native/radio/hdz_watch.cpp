@@ -174,7 +174,8 @@ private:
 
 HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames)
     : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz, setup.band), _band(setup.band) {
-  if (two()) _rs.remove_dc();  // both antennas' offsets out (resample.h); B's in resample_b_loop
+  // the adapter's offset out (resample.h; B's in resample_b_loop). Best's selector takes each antenna's own out (select.h)
+  if (!best()) _rs.remove_dc();
   if (best()) _active = 0;
   if (two()) _threads.emplace_back([this] { resample_b_loop(); });
   _threads.emplace_back([this] { frontend_loop(); });

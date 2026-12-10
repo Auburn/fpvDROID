@@ -20,8 +20,11 @@ class Resampler {
   explicit Resampler(double offset_hz, Band band = Band::Wide);
   size_t capacity(size_t pairs) const { return pairs * up_ / DOWN + 2; }  // the most process writes for `pairs`
   // Take the input's offset out before the mixer: the mean of each whole BLOCK of inputs, as a running mean of the
-  // last 64, comes off the blocks after it. For two antennas (the 8812BU's path B has ~21 LSB, 12 dB over one
-  // carrier: on a channel tuned without a shift it fills the signal's empty centre). Call before the first process.
+  // last 64, comes off the blocks after it. The adapter's own offset (its LO leak: path A ~2.4 LSB, path B ~21, 12 dB
+  // over one carrier) sits at the samples' centre, which wifi-sdr tunes to the 5 MHz grid: 1 or 2 MHz from the
+  // carrier it lands on data carriers (R1, R3-R6, R8; 17-20 dB more error on the nearest two, README.md "The
+  // adapter's offset"), on R2 and R7 in the signal's empty centre, where the front end reads the noise. Every
+  // antenna's input but AntennaSelect's (which takes each antenna's own out). Call before the first process.
   void remove_dc() { dc_ = true; }
   // Shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold capacity(pairs) values.
   // State carries across calls: any chunking gives the same output. Returns the number of values written.

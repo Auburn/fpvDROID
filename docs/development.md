@@ -334,8 +334,9 @@ How it is tested here: kepyur checked its decoder on recordings of a real VTX, w
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
 pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz") checks
 lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, a channel 3 MHz off, Combine
-through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90 told by the status packets, 540p60
-in the narrow band), the band told before a lock, a VTX that changes mode, and one whose status packet names a mode
+through fades, Best on an antenna that goes dark, the adapter's own offset (its LO leak) taken out on every use of
+the antennas, each mode (960x720p60 and 540p90 told by the status packets, 540p60 in the narrow band), the band
+told before a lock, a VTX that changes mode, and one whose status packet names a mode
 the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it, and one of a narrow VTX begun in
 the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode
 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status packet). Of the data link

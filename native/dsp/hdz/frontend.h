@@ -64,7 +64,10 @@ class FrontEnd {
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
-  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide);
+  // push takes the adapter's offset out of each antenna (Resampler::remove_dc), but with offset_out: samples that come
+  // with it out already, AntennaSelect's (Diversity Best: each antenna's own offset, select.h).
+  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide,
+                    bool offset_out = false);
   // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
