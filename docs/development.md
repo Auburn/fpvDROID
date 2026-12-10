@@ -191,13 +191,57 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   90); the front end now keeps a frame open until its stream is whole, 3 symbols (0.12 ms) past its end. Measured on
   the app's recordings of a real VTX: those symbols' units parse, line up with where the frame before left off, and
   join its picture above them. The synthetic transmitter sends frames the same way.
-- **The look** (`native/dsp/hdz/blocks.cpp`): where the goggles' DVR cannot tell how their picture is made (its HEVC,
-  at QP 34-39, keeps nothing that fine: pictures put on kepyur's steps lose them all through an HEVC at that QP), the
-  block decoder does what looks best on the app's recordings: the luma's zigzag coefficients 8 to 31 on 0.7 of
-  kepyur's step (2867 for 4096; kepyur's leaves a woven ripple over ground, leaves and sky, 0.7 calms it and keeps
-  the texture, half the step was too smooth), and the colour, 8 samples a row for 16 pixels, evaluated at each
-  pixel's place instead of every value twice. Neither costs anything. Not done: a deblocking filter (on the
-  recordings it changed nearly nothing).
+- **HDZero block format** (`native/dsp/hdz/blocks.cpp`, `tables.h`; fpvDROID's third change to the decoder): what a
+  block's bits stand for, past what kepyur's notes had, worked out against a goggles' own recording of frames the
+  phone also had off the air (an H.264 DVR, 540p90 crop, 36 Mbit/s, matched frame for frame; 250 000 blocks clear of
+  the goggles' OSD and of blocks received plainly wrong). The link from this decoder's picture to the DVR's was
+  fitted first (the goggles scale 4/3, plain bilinear, output pixel X at 0.75 X of the input; with the H.264's
+  softening in it that is a kernel three to four pixels wide, the same across and down), then each coefficient's
+  value in the goggles' picture taken by least squares through it and tabled against the bits.
+  - *Steps.* The VTX holds a coefficient as a whole number of low bits: 256 for the three level-1 values, 512 for the
+    luma's 4 to 15, 768 for 16 to 31, 40 for the colour. It sends the sign and the size with low bits dropped: 2 for
+    the luma's 1 to 7; for 8 to 11 and for 12 to 15, 2, or 3 if the group starts after more than 64 of the block's
+    bits; for 16 to 23 none, 1 past 48 bits, 2 past 64; 24 to 31 none; the colour's level-1 values 2, its 4 to 7 one,
+    its 8 to 15 none. So a group's step is its low bit shifted by what is dropped: a block that is filling up codes
+    its later groups coarser. The DVR's values double from one start bit to the next, and the stream shows the same
+    without it: where bits are dropped a 0 comes with the minus sign less often than with the plus (a 0 counts as
+    plus), 3 times in 7 for two bits, 7 in 15 for three, 1 in 3 for one, never for none. That holds in the phone's
+    720p60 and 1080p30 recordings at the same bits 48 and 64 (1080p30's blocks are 76 bits, not 88).
+  - *A size of 0* with low bits dropped still has its sign. The goggles draw it as the middle of what a 0 covers at
+    its group's usual two (or one) dropped bits: +1.5 and -2 low bits (the colour's 4 to 7: +0.5 and -1). A size of
+    m is m steps.
+  - *Past the block's end* bits read 0. A size cut by the end counts with the bits it has; a coefficient of a group
+    with a width that lies wholly past the end is a 0 with a plus sign. (Most blocks ask for more than they have:
+    read kepyur's way the groups want a median 136 of the 88 bits.)
+  - *Eight codes* kepyur's tables left unread, 2.4 % of the blocks: the first field's 51 to 54 (those blocks came out
+    flat grey) and the 8-11 field's 4, 8, 10 and 12 (those lost everything from 8 on).
+  - *What it was before:* kepyur's has 4096 for all of the luma's 8 to 31 and 320 for the colour's 4 to 15, two to
+    eight times the VTX's, which is the woven ripple and the coloured speckle in its blocks, and the level-1 values
+    half a step up. (The 0.7 of kepyur's step this decoder took by eye for 8 to 31 was the two states' average.)
+  - *Against the DVR*, frames kept out of the fits, a block's error in grey levels (median; nine blocks in ten under):
+    luma 5.7; 11.0 before, 5.1; 9.3 now. Colour 3.5; 6.1 before, 1.8; 3.1 now. What is left is the DVR's own coding
+    and the phone's reception: in that recording it read 1.5 to 2 % of the bits in a block's second half wrong (those
+    on the cells' inner or outer level; under 1 % of the first half's, on their quadrant), so about half the blocks
+    carry a wrong bit, mostly in fine detail, where the goggles had them right.
+  - *Levels* (`blocks.h` `LUMA_GAIN`): the goggles show the brightness thumb's way of drawing gives as Y (128 + the
+    inverse DCT) at 1.105 Y + 25.5, the colour differences as they are (their gain 1.00-1.04). A straight line from the
+    DVR's black, Y = -23, to its white, Y = 208: binned both ways and by quantiles the gain agrees to 0.01 and the
+    lift to 0.1, and on the second recording, used in no fit, it is 1.095 and 26.2. Drawn at thumb's levels the
+    picture was underexposed: Y from -23 to 0 all black, the rest about 25 levels darker than the goggles show it.
+    The decoder now draws on the goggles' levels (the gain is in the luma's inverse-DCT scale and the lift in its
+    middle grey, so it costs nothing). Whether the goggles' own brightness setting moves them is not known: these
+    are one pair of goggles' DVR.
+  - *Sharpness:* scaled as the goggles scale, on their levels and put through an H.264 at the DVR's rate, the
+    decoder's frames have the DVR's amount of detail within 5 % in every band from 0.03 to 0.5 cycles a pixel. (Drawn
+    through the fitted kernel instead they look soft beside the DVR: that kernel has the codec's softening in it.)
+  - *What the DVR cannot tell:* the colour's 8 to 15 (its colour is at half the lines; their step is the format's
+    logic, and they are other than 0 as often as the luma's 24 to 31 are on their low bits), and 16 to 31's low bit
+    to better than a tenth (calm blocks, where they are sent, keep little of them in an H.264; the stream's own
+    numbers say 16 to 23 and 24 to 31 share it). The zeros' values are right to about half a low bit.
+  - Not done: a deblocking filter (against that DVR it made the picture further from the goggles'). The colour, 8
+    samples a row for 16 pixels, is evaluated at each pixel's place instead of every value twice.
+  - The work is in `logs/dvr-compare` of the branch's worktree (not in the repository): `scripts/fmt` has the
+    programs, `ref.py` the block decode in numpy that the C++ equals coefficient for coefficient.
 - **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's other change to the decoder): kepyur's decodes 720p60 (960 × 720); this
   one the VTX's 540p90 crop (720 × 536 at 90 fps) and 1080p30 (1440 × 1080) too, as measured on recordings of a VTX
   set to each. 540p90 crop: frames 284 symbols apart instead of 426, 39 more of the header's symbols after it, the

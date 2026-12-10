@@ -42,6 +42,7 @@
 #include <random>
 #include <vector>
 
+#include "blocks.h"
 #include "fft.h"
 #include "hdz.h"
 #include "tables.h"
@@ -116,13 +117,15 @@ inline void put(uint8_t *bits, int at, int width, uint32_t v) {
   for (int i = 0; i < width; i++) bits[at + i] = (v >> (width - 1 - i)) & 1;
 }
 // A luma block's stream bits (92 of them, the most a mode's block has): code 40 (LUMA_TAB {8, 0}: an 8-bit mean,
-// ripples 0 bits wide), nothing in the groups, the mean's sign and size. Its value in the picture: 128 +- size x 2/3
-// (DC_STEP x 8 x 128 / 24576 x 1/8). (A mode's blocks take as many of them as its cells hold: the rest are 0.)
+// ripples 0 bits wide), nothing in the groups, the mean's sign and size. Its coded value: 128 +- size x 2/3 (DC_STEP x
+// 8 x 128 / 24576 x 1/8), which the goggles show on their levels (blocks.h LUMA_GAIN): the value for brightness y is
+// (y - LUMA_LIFT) / LUMA_GAIN. (A mode's blocks take as many of them as its cells hold: the rest are 0.)
 inline void luma_bits(float y, uint8_t bits[92]) {
   std::fill(bits, bits + 92, 0);
   put(bits, 0, 6, 40);
-  bits[21] = y < 128;
-  put(bits, 25, 8, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(y - 128) * 1.5), 0, 255)));
+  const float v = (y - hdz::LUMA_LIFT) / hdz::LUMA_GAIN;
+  bits[21] = v < 128;
+  put(bits, 25, 8, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(v - 128) * 1.5), 0, 255)));
 }
 // A chroma block's 40: code 22 (LUMA_TAB {6, 0}), the mean's sign and size, each step 256 x 127 / 1920 / 8.
 inline void chroma_bits(float c, uint8_t bits[40]) {
