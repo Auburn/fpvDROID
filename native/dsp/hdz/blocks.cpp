@@ -227,11 +227,58 @@ void chroma_coefficients(const uint8_t bits[36], int32_t out[64]) {
   chroma<36>(pack(bits, 36), out);
 }
 
-void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof) {
-  decode_rows(mode, cells, n_cells, rgbx, 0, mode.rows, prof);
+void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof,
+                  const Hide *hide) {
+  decode_rows(mode, cells, n_cells, rgbx, 0, mode.rows, prof, hide);
 }
 
 namespace {
+
+// The chance a cell's less sure sign bit is wrong, by its doubt (frontend.h cell_doubt), in 1/1024 of a bit: that of
+// the middle of the doubt's span of t, 1 / (1 + e^t); none at doubt 0 (t past 7.5: under 1/1800). 448 at doubt 15.
+struct Wrong {
+  uint16_t of[16];
+  Wrong() {
+    of[0] = 0;
+    for (int q = 1; q < 16; q++) of[q] = uint16_t(std::lround(1024 / (1 + std::exp((15 - q) / 2.0 + 0.25))));
+  }
+};
+const Wrong WRONG;
+
+// The wrong sign bits expected of n cells, in 1/1024 of a bit.
+template <int n>
+inline int wrong_bits(const uint8_t *cells) {
+  int sum = 0;
+  for (int i = 0; i < n; i++) sum += WRONG.of[cell_doubt(cells[i])];
+  return sum;
+}
+
+// Hide: which 8 x 8 blocks of picture row r keep the pixels they have (kept, two a unit), their held counts brought on;
+// whether any does. (A pass of its own, ahead of the row's blocks: inside their loop it made the parse and the inverse
+// DCT slower, with or without a Hide.)
+template <Unit K>
+bool kept_blocks(const Mode &mode, const uint8_t *cells, size_t n_cells, int r, const Hide &hide, bool *kept) {
+  constexpr int LC = K.luma, CC = K.chroma, U = K.cells();
+  uint8_t pad[U];
+  bool any = false;
+  for (int u = 0; u < mode.units; u++) {
+    const size_t at = (size_t(r) * mode.units + u) * U;
+    const uint8_t *unit = cells + at;
+    if (at + U > n_cells) {  // the stream ends inside or before this unit: cells that never came, as unsure as can be
+      std::memset(pad, 15 << 4, U);
+      if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
+      unit = pad;
+    }
+    const int colour = wrong_bits<CC>(unit + 2 * LC) + wrong_bits<CC>(unit + 2 * LC + CC);
+    for (int j = 0; j < 2; j++) {
+      uint8_t &held = hide.held[size_t(r) * (mode.w / 8) + 2 * u + j];
+      const bool keep = held < kHideFrames && wrong_bits<LC>(unit + LC * j) + colour > hide.limit;
+      held = keep ? held + 1 : 0;
+      kept[2 * u + j] = keep, any |= keep;
+    }
+  }
+  return any;
+}
 
 // The widest picture of the modes with units of kind K.
 template <Unit K>
@@ -245,7 +292,8 @@ constexpr int widest() {
 // decode_rows for one kind of unit (mode.h Unit). The blocks' lengths are constants, and so is how far apart a row's
 // lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
 template <Unit K>
-void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof) {
+void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
+             const Hide *hide) {
   constexpr int LC = K.luma, CC = K.chroma, LB = K.luma_bits, CB = K.chroma_bits, U = K.cells(), W = widest<K>();
   n_cells = std::min(n_cells, mode.stream());
   const int units = mode.units, w = mode.w;
@@ -253,9 +301,11 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
   int32_t coef[32];
   // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2)
   float Y[8][W], Cb[8][W], Cr[8][W];
+  bool kept[W / 8];  // hide: the row's 8 x 8 blocks that keep the pixels before
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
+    const bool any_kept = hide && kept_blocks<K>(mode, cells, n_cells, r, *hide, kept);
     for (int u = 0; u < units; u++) {
       const size_t at = (size_t(r) * units + u) * U;
       const uint8_t *unit = cells + at;
@@ -275,13 +325,27 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
     const double t1 = prof ? now() : 0;
     for (int i = 0; i < 8; i++) {
       uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
-      for (int x = 0; x < w; x++) {
-        const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
-        const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
-                            uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;
-        // R, G, B, 255 in memory order (little-endian). The builtin, not std::memcpy: Android builds define
-        // _FORTIFY_SOURCE, whose checked memcpy keeps this loop scalar (3 x slower)
-        __builtin_memcpy(p + 4 * x, &px, 4);
+      const auto colour = [&](int x0, int x1) {  // the line's pixels x0 <= x < x1
+        for (int x = x0; x < x1; x++) {
+          const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
+          const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
+                              uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;
+          // R, G, B, 255 in memory order (little-endian). The builtin, not std::memcpy: Android builds define
+          // _FORTIFY_SOURCE, whose checked memcpy keeps this loop scalar (3 x slower)
+          __builtin_memcpy(p + 4 * x, &px, 4);
+        }
+      };
+      if (!any_kept) {
+        colour(0, w);
+        continue;
+      }
+      for (int b = 0, e; b < w / 8; b = e) {  // the runs of blocks shown, between those kept
+        if (kept[b]) {
+          e = b + 1;
+          continue;
+        }
+        for (e = b + 1; e < w / 8 && !kept[e];) e++;
+        colour(8 * b, 8 * e);
       }
     }
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
@@ -297,11 +361,11 @@ static_assert(std::all_of(std::begin(kModes), std::end(kModes),
 }  // namespace
 
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
-                 Profile *prof) {
-  if (mode.unit == kUnit62) rows_of<kUnit62>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else if (mode.unit == kUnit54) rows_of<kUnit54>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else if (mode.unit == kUnit56) rows_of<kUnit56>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else rows_of<kUnit66>(mode, cells, n_cells, rgbx, row0, row1, prof);
+                 Profile *prof, const Hide *hide) {
+  if (mode.unit == kUnit62) rows_of<kUnit62>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else if (mode.unit == kUnit54) rows_of<kUnit54>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else if (mode.unit == kUnit56) rows_of<kUnit56>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else rows_of<kUnit66>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
 }
 
 }  // namespace hdz

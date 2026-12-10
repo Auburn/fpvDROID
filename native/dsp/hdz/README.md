@@ -14,6 +14,12 @@
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
 > `native/tools/hdz_tx.h`, and the checks on kepyur-hd's recordings (`tests/check_*.py`) are not here: those
 > recordings are not public.
+>
+> A fourth change: blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above
+> its four stream bits, how likely its less sure sign bit is to be wrong (`frontend.h` `cell_doubt`), and
+> `decode_rows` with a `Hide` (`blocks.h`) leaves a block whose cells are in doubt as the picture before had it, for
+> at most two frames in a row, instead of drawing it for a frame from wrong bits. Without them both, the decoder is
+> as it was. The measurements are in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
 
 # kepyur-hd native decoder
 

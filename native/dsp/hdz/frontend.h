@@ -16,6 +16,18 @@
 
 namespace hdz {
 
+// A picture cell as the front end gives it (FrontEnd::FrameFn): its four stream bits in the low half of its byte
+// (kCellBits: the signs of I and Q, then whether each is on the outer level), and in the high half its doubt, 0 to 15,
+// which says how likely its less sure sign bit is to be wrong. The sign bits are the ones that matter: a block's
+// header and its mean lie on them (the first half of its bits, blocks.h unit_bits), and a wrong one spoils the whole
+// block, where a wrong level bit moves one of its finer values a little. A cell of doubt q has its less sure sign bit's
+// log-likelihood ratio t in [(15 - q) / 2, (16 - q) / 2), or past 7.5 for q = 0: t = 2 a |x| / s2, with x that bit's
+// coordinate of the cell's equalized point, a the inner level (0.447) and s2 the noise power per coordinate, which the
+// symbol's own error to the nearest points gives (the mean square: the noise has heavy tails, which a fit to its core
+// would miss). blocks.h Hide puts the doubts to use.
+constexpr uint8_t kCellBits = 0x0f;
+constexpr int cell_doubt(uint8_t cell) { return cell >> 4; }
+
 struct Status {
   bool locked;
   double carrier_hz;  // relative to the tuned centre
@@ -65,7 +77,8 @@ class FrontEnd {
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide);
-  // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
+  // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; kCellBits) and
+  // above them how much they are to be doubted (cell_doubt; set_doubt), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
   // and one whose symbols say another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
@@ -89,6 +102,9 @@ class FrontEnd {
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
+  // Each cell's doubt (cell_doubt) worked out and given with it (on), or 0 (the default: blocks.h Hide is what takes
+  // it, and it costs the equalizer about a tenth more). The equalizer's side, from the next picture symbol.
+  void set_doubt(bool on) { doubt_ = on; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -127,7 +143,7 @@ class FrontEnd {
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
-  void take_cells(int ph, const float *scale);
+  void take_cells(int ph, const float *scale, float err);
   void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
   void eq_apply(EqIn::Kind k);
   void unlock();
@@ -193,6 +209,7 @@ class FrontEnd {
   std::deque<std::vector<EqIn>> held_;      // equalize: the batches those are in
   bool gain_ok_ = false;                    // gain_ is of this run of symbols
   bool in_frame_ = false;
+  bool doubt_ = false;                      // set_doubt (in what was padding: the members after it stay where they were)
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it

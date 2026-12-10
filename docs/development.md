@@ -129,7 +129,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   34 ms (the app's own readout), for a quarter of a core more. On other phones the strips go to the compositor
   once a refresh. The Signal tab's numbers include the picture's delay, from the adapter taking its top and
   bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
-  default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)).
+  default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)). **HDZero hide bad blocks**
+  (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
+  two instead of flashing; off saves about 3 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
@@ -295,6 +297,43 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   header not seen) comes whole, one given up after some of its strips leaves those on the screen, and a strip whose
   symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
   the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
+- **Hiding blocks received badly** (Picture's HDZero hide bad blocks, on by default: `HdzWatch::Settings::hide`,
+  `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6).
+  The picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one
+  frame: it flashes. The front end gives each cell a doubt (0-15, in its byte's four spare bits): the chance that its
+  less sure sign bit is wrong, from its distance to the decision line and the symbol's own noise (its mean squared
+  error to the nearest points, which the EVM sums anyway). The sign bits are what show: they carry each block's
+  header and mean (the first half of its bits), and on the phone's recordings the 8 × 8 halves of units with a wrong
+  sign bit held 95 % of the blocks off by more than 48 levels, where a wrong level bit moved its block 2.5 levels
+  (median). The block decoder sums each half-unit's luma block and its unit's colour (`kHideLimit`: more than 0.5
+  wrong sign bits expected) and leaves such a block's pixels as the frame before left them, for at most `kHideFrames`
+  (2) frames in a row, so that nothing stands still for long; cells past the end of a cut-short stream count as the
+  least sure. Measured on rec-134602 (R8, 540p90 crop, DC removed): its clean second (EVM −20.9 dB) and the same with
+  noise added; flashes are 8 × 8 blocks that jump by more than 48 levels from both neighbouring frames while those
+  agree (natural motion makes 1.0-1.3 % of them on the clean second):
+
+  | | EVM | hidden | flashes off → on | wrong content off → on |
+  |---|---|---|---|---|
+  | clean second | −20.9 dB | 4.2 % | 1.33 → 0.87 % | (the truth) |
+  | + noise | −17.6 dB | 7.7 % | 1.88 → 1.10 % | 2.41 → 1.11 % |
+  | + noise | −16.0 dB | 10.8 % | 2.17 → 1.05 % | 3.00 → 1.51 % |
+  | + noise | −14.4 dB | 15.4 % | 2.50 → 0.80 % | 3.98 → 2.16 % |
+  | whole flight, 8 s | (weak) | 10.8 % | 2.42 → 1.25 % | |
+
+  (Wrong content: blocks off by more than 48 from both the true frame and the one before, so a held block's frame
+  of lag is not counted.) Against the goggles' DVR of the same flight the broken blocks it hides go from about 83 to
+  45 levels off, and the rest of the blocks it hides lag a frame: per frame, the picture is no nearer the DVR (blocks
+  off by more than 48: 1.77 % off, 1.86 % on). Tried and left: a noise for each carrier (it marks the adapter's
+  centre carriers by itself, but in 540p90 crop a frame is a whole number of pilot cycles, so a bad carrier feeds the
+  same blocks every frame, which were then held again and again), one running over the frames before, and the two
+  together (each hid more blocks for the flashes it took); counting the level bits too (wrong far more often and
+  doing little harm: two thirds of the blocks were hidden at a limit of 1.5); weighting each cell by the damage of
+  its bits' place in the block, and holding whole rows that are mostly doubted (both the same as a lower limit). What it cannot
+  hide: a frame whose stream slips (a symbol misjudged as carrying no cells, or the reverse, about 7 % of frames at
+  −14 dB) is garbage from there on, from cells each received cleanly. The cost, with clang on a PC against main: the
+  equalizer +8 %, the block decoder +9 %, about 3 % of the whole decode; with it off, none (the doubts are worked
+  out only when it is on, and the block decoder's pass is apart from its parse). `hdz_replay --hide BITS` sets the
+  limit (0: off).
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
