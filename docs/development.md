@@ -161,18 +161,33 @@ channel it was on. On some phones' USB 3 ports (a Pixel 8 Pro's, for one) the ch
 every few seconds to minutes (wifi-sdr's "C2H wedge", FINDINGS §4), and only opening the adapter again brings
 it back: that is done at once, a gap of about three seconds without the menu coming up (the last picture
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
-adapter may hold up better. A stream restart, which is what a fault costs that the stream cannot get over in
-place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or two instead), leaves
-a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
+adapter may hold up better. An adapter that stops answering while it is still plugged in (the radio's "adapter
+lost" with Android still listing the device: seen on a Pixel 8 Pro, where the same device opened without
+trouble a moment later) is opened again the same way, up to three times in two minutes; after that, or when the
+adapter is no longer listed, it is a failure like any other: the menu, a wait, and for one that keeps dropping
+out the advice to unplug it and plug it back in. A stream restart, which is what a fault costs that the stream
+cannot get over in place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or
+two instead), leaves a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at
+most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
 the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
 four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
 stalling by itself, as it does for a moment every few minutes on some phones (ten to forty blocks in one go):
 those are only counted, under Signal, since nothing the advice names would help. When the picture goes away
 for such a reason while the menu is closed (the adapter
-unplugged, the radio being started again), the menu opens by itself to say so, and closes again when the
+unplugged, the radio being started again, a reopen at once that did not bring the radio back: the picture kept
+for it is let go then), the menu opens by itself to say so, and closes again when the
 picture is back unless it was touched meanwhile. After 30 s in the background the adapter is let go; it is
 opened and tuned again when the app returns.
+
+An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
+device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the
+background). On a cable or port without USB 3 lines it comes back at USB 2, and its chip remembers having been
+asked until it loses power: the status then says "USB 2 link" at once, without starting the radio (nothing can
+use it there, and the bring-up takes two to five seconds), and advises plugging the adapter in again before
+blaming the cable, since that is the one thing that makes the chip try again, and a link that fell back to USB 2
+on a good cable has come back that way. Where the switch cannot say what the link is, the radio is opened and
+says so itself, and the status offers "Try again".
 
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
@@ -543,6 +558,23 @@ scripts/phone.sh logs NAME  # pull fpvdroid.log + logcat
 Without an adapter, `adb shell am start -n com.fpvdroid.app/.MainActivity --ez testcard true` puts a moving test
 picture where the video would be (`false` takes it away): enough to try the view settings, or to line up
 goggles before there is anything to watch.
+
+While a channel is watched `fpvdroid.log` has the radio's status every five seconds (`status: watch ...`, or
+`status: HDZero ...`), and beside it the phone's own state. That line is also written once when the app starts, and
+every five seconds through a USB stream test (`usbtest`, or the soak below), in each case while the app is in front:
+
+```
+app: phone: battery 34.3 C, thermal status 0, headroom 0.71, battery saver off, clocks allowed cpu0-3 1548 of 1704 MHz, cpu4-7 2245 of 2367 MHz, cpu8 2687 of 2914 MHz
+```
+
+The battery's temperature; Android's thermal status (0 none, 1 light, 2 moderate, 3 severe) and, from Android 11,
+its forecast of the headroom ten seconds ahead (1.0 is where severe begins); Battery Saver; and for each kind of
+core the fastest clock the phone allows it at the moment, of its top (`scaling_max_freq` of `cpuinfo_max_freq`).
+A phone that is getting warm lowers the allowed clocks first: a Pixel 8 Pro by 7 to 9 % at a battery temperature
+of 34 C with its thermal status still 0, which only steps at about 38.5 C. So a log of a watch or a stream test
+that went badly says whether the phone was holding its cores back. What a phone does not tell is left out of the
+line (`clocks unreadable` where the files are closed to apps). It costs a few file reads every five seconds, on a
+thread of its own (`PhoneState.kt`).
 
 To see how long a phone's USB link holds up, `--ez soak true` streams at 40 MS/s after every open instead of
 watching; `fpvdroid.log` then has each stream fault as it happens (with what wifi-sdr itself reports) and the
