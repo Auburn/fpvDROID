@@ -113,6 +113,14 @@ class SymbolKinds {
   }
   // The line picture() puts the share against (as the last symbol given to it left it)
   float line() const { return std::clamp(1.5f * mid_ - CLEAN, MIN, MAX); }
+  // Whether the signal is clean enough to learn from where a frame's picture begins (mode.h PictureStart): the line
+  // still near where a clean signal has it. MEASURED on four recordings of a Nano 90 (540p90 and 540p60, both
+  // antennas combined) with noise added: the line 0.10 to 0.13 clean (the synthetic transmitter's 0.126), up to
+  // 0.14 at 16 dB, 0.11 to 0.16 at 14 dB, 0.12 to 0.18 at 12 dB and 0.12 to 0.26 at 10 dB; and where the frames'
+  // pictures seemed to begin was wrong in none of 320 frames clean and at 16 dB, in one each at 14 and 12 dB (the
+  // recording whose line was highest) and in 17 of 296 at 10 dB, on the two recordings whose line stayed at 0.136
+  // and over there.
+  bool quiet() const { return line() < QUIET; }
   // Whether a symbol is noise alone: 0.43 of its cells on the inner points (samples that were zeros: all of them),
   // where a picture symbol at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416).
   static constexpr bool noise_alone(float share) { return share > NOISE; }
@@ -123,6 +131,7 @@ class SymbolKinds {
 
  private:
   static constexpr float CLEAN = 0.258f, MIN = 0.1f, MAX = 0.3f, NOISE = 0.42f, LOUD = 1.08f;
+  static constexpr float QUIET = 0.14f;  // quiet(): the line under this
   // picture_cells: `axes` sure of 16QAM's cells, and of points on the axes; how far over the line a turned 16QAM
   // symbol's share is at least; loud enough to be of the header's kind with points on the axes, and without; how far
   // over the line the share of such a loud symbol may be

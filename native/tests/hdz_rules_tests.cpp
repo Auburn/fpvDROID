@@ -162,25 +162,28 @@ static void a_reading_votes_where_its_frame_ends() {
 }
 
 // Where a mode's pictures are taken from (mode.h PictureStart), and when a frame's has begun: at three picture symbols
-// in a row. A measured mode's are taken from its picture_from, wherever its frames' pictures begin (540p90's at 38 or
-// 39: learned, the median was 39 and cut those that begin at 38). One not measured (960x720p60) from its picture_from
-// until five frames' pictures have begun, then from the median of where the last ones began: a few begun early (noise)
-// do not move it, a frame begun on schedule, its header not seen, is not learned from, and what was learned goes with
-// the mode. (The synthetic transmitter's frames come whole at 8 dB with or without the learning, so kp_hdz_tests does
-// not show it.)
+// in a row. A measured mode's are taken from its picture_from, wherever its frames' pictures begin. One not measured
+// (960x720p60) from its picture_from until ENOUGH frames have taught where theirs begin, then from the earliest symbol
+// a SHARE-th of them began at: the earlier of two starts however few frames have it (540p90's 38 in 4 frames of 11,
+// 540p60's in 2 of 59: the median of the last 15, which this replaces, took the later and cut those frames), and not a
+// start one frame alone had. What it has learned stays for as long as the mode does: frames that do not teach (begun
+// on schedule, or in a signal that is not clean) change nothing, however many and wherever they begin; an earlier
+// start that shows later is taken at once, a later one only when the start it has is down to half a share; and it
+// goes with the mode.
 static void where_pictures_are_taken_from() {
+  using PS = hdz::PictureStart;
   // n frames of mode m whose pictures begin at symbol `at` (the symbols before it of the header's kind), as the front
   // end gives them: from the mode's picture_from on
-  const auto frames = [](hdz::PictureStart &p, const hdz::Mode &m, int n, int at, bool header = true) {
+  const auto frames = [](PS &p, const hdz::Mode &m, int n, int at, bool teaches = true) {
     for (int f = 0; f < n; f++) {
       p.frame_begins();
-      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, header);
+      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, teaches);
     }
   };
   const hdz::Mode &p90 = hdz::k540p90, &wide = hdz::k960x720p60;
   CHECK(p90.measured && p90.picture_from == 38 && !wide.measured);
-  hdz::PictureStart p(p90);
-  frames(p, p90, 7, 39), frames(p, p90, 4, 38), frames(p, p90, 7, 39);  // its cycle of 11, and on
+  PS p(p90);
+  for (int cycle = 0; cycle < 40; cycle++) frames(p, p90, 4, 38), frames(p, p90, 7, 39);  // its cycle of 11
   CHECK(p.from() == 38);
   // begun: at the third picture symbol in a row, not at two and one after a symbol of the header's kind
   p.frame_begins();
@@ -191,21 +194,45 @@ static void where_pictures_are_taken_from() {
   CHECK(p.begun());
   p.frame_begins();
   CHECK(!p.begun());
-  // not measured: learned
+
+  // not measured: learned, once enough frames have taught
+  const int from = wide.picture_from, enough = int(PS::ENOUGH);
   p.mode(wide);
-  CHECK(p.from() == wide.picture_from);
-  frames(p, wide, 4, 58);
-  CHECK(p.from() == wide.picture_from);  // four frames are too few
+  CHECK(p.from() == from);
+  frames(p, wide, 1, from);  // (one frame begun at the mode's picture_from itself, by noise: that is no start either)
+  frames(p, wide, enough - 2, 58);
+  CHECK(p.from() == from);
   frames(p, wide, 1, 58);
   CHECK(p.from() == 58);
-  frames(p, wide, 3, 30);  // noise began three early
+  // frames that do not teach change nothing, and one frame begun early (noise) is no start
+  frames(p, wide, 2000, 30, false);
+  frames(p, wide, 1, 40);
   CHECK(p.from() == 58);
-  frames(p, wide, 40, 57, false);  // on schedule: may be a symbol off
+  // an earlier start is taken at once when two frames have it; the later is gone back to only when the earlier one's
+  // frames are down to half a share (here two frames of 6 x SHARE)
+  frames(p, wide, 1, 56);
   CHECK(p.from() == 58);
-  frames(p, wide, 8, 57);  // the last 15: eight at 57, four at 58, three at 30
+  frames(p, wide, 1, 56);
+  CHECK(p.from() == 56);
+  frames(p, wide, 6 * int(PS::SHARE) - enough - 5, 58);
+  CHECK(p.from() == 56);
+  frames(p, wide, 5, 58);
+  CHECK(p.from() == 58);
+  // two starts by turns: the earlier, from the first moment (the median took the later: 540p90's static frames)
+  p.mode(wide);
+  CHECK(p.from() == from);
+  for (int cycle = 0; cycle < 24; cycle++) frames(p, wide, 4, 57), frames(p, wide, 7, 58);  // 264 frames
   CHECK(p.from() == 57);
-  p.mode(p90), p.mode(wide);
-  CHECK(p.from() == wide.picture_from);
+  // ... and when few frames have it (2 in 59), through the counts' halving (FULL frames) and long after
+  p.mode(wide);
+  for (int i = 0; i < 5; i++) frames(p, wide, 2, 57), frames(p, wide, 57, 58);  // 295 frames
+  CHECK(p.from() == 57);
+  for (int i = 0; i < 3 * int(PS::FULL) / 59; i++) frames(p, wide, 2, 57), frames(p, wide, 57, 58);
+  CHECK(p.from() == 57);
+  // a start past the symbols counted is taken as the last of them
+  p.mode(wide);
+  frames(p, wide, enough, from + PS::SPAN + 6);
+  CHECK(p.from() == from + PS::SPAN - 1);
 }
 
 // How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the

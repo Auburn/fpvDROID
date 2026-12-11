@@ -839,7 +839,8 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const bool noise = SymbolKinds::noise_alone(e.shares.inner);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
-  picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
+  // whether its picture has begun, and where: learned from a frame whose header was seen, in a clean signal
+  picture_.symbol(int(s - frame_start_), picture, !frame_sched_ && kinds_.quiet());
   // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
   // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
   // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
