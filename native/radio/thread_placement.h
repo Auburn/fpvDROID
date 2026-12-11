@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -17,13 +19,6 @@ namespace kp {
 // the radio's threads apart.
 void boost_thread(const char *what);
 
-// Keep the calling processing thread off the slowest cores: all but the slowest kind, on a chip with faster ones,
-// so long as at least two are left. Left to itself, Android now and then runs a thread that is busy half the time
-// on a little core (a Pixel 8 Pro's Cortex-A510s, about a third the speed of its A715s): the decode thread was
-// there 7 % of its time, falling behind each time, and its queue overflowed in bursts with the thread at half
-// load. on = false: left to the OS, and the log says so (Radio::set_fast_cores). Linux and Android only.
-void keep_off_slow_cores(const char *what, bool on = true);
-
 // For HDZero's front-end thread (kepyur's radio/cores.h), which no core but a phone's fastest runs with room to spare
 // (dsp/hdz/README.md): the core with the highest top clock, -1 if none is readable; alone: whether no other core is as
 // fast (a Quest 3S has four alike). Android resets a thread's affinity whenever it moves the app between cpusets, so a
@@ -34,12 +29,78 @@ bool keep_on_core(int cpu);
 void any_core();
 
 // A chip's cores by name, from each core's capacity (the kernel's cpu_capacity, else its top clock):
-//   fast     all but the slowest kind, where at least two are left: the cores keep_off_slow_cores keeps a thread on
+//   fast     all but the slowest kind, where at least two are left: the cores a CoreKeeper keeps a thread on
 //   fastest  the one core faster than all the others (a Pixel 8 Pro's cpu8); none where several are as fast (an LG
 //            G7's four)
 //   others   the fast cores but that one (all of them where there is no such one)
+//   slow     the slowest kind: the cores no CoreKeeper of a processing thread asks for
 // Any other name, or a chip without slower and faster cores: none.
 std::vector<int> cores_named(const std::vector<long> &capacity, std::string_view name);
+
+// When a thread that is kept on some cores asks the OS for them, from masks alone (a mask: the cores a thread may
+// run on, in rising order), so that it can be tested without a phone. Asking once, at the thread's start, does
+// not last on Android. When it moves the app to another of its groups of cores (a cpuset), as it does when the app
+// leaves the screen and again when it returns, a kernel before 6.2 gives every thread the group's whole list,
+// whatever the thread had asked for, also between two groups with the same cores; and while the app is not in
+// front its group has none of the fast cores (an LG G7's: 0-3), so a mask of fast cores is refused there.
+// MEASURED 2026-12-10 on a 5.15 kernel with cpusets laid out as a Pixel 8 Pro's: the mask gone at each of four
+// moves, refused in the background, and with a look a second back half a second after each return.
+// So the thread looks at its mask now and then, and asks:
+//   - at its first look, whatever the mask;
+//   - when the mask has a core that is not wanted (the OS has put its own there), unless the OS refused the wanted
+//     ones at this very mask: then it waits for the OS to change the mask again, so a thread in the background
+//     asks once, not every second.
+// A mask with wanted cores only is left as it is, also when some are missing: the app's group may lack one, the
+// kernel may have set a core aside (an LG G7's then leaves it out of the mask it reports: 6-7 where 4-7 was asked
+// and given), and a thread its owner has pinned to one of them stays pinned. So a look never moves a thread that
+// is on a wanted core.
+class KeepRule {
+ public:
+  using Cores = std::vector<int>;
+  enum class Look {
+    Nothing,  // nothing asked; or asked once more and refused as before
+    First,    // the first ask: the thread has the cores
+    PutBack,  // the OS had taken them, or never given them, and the thread has them now: by this ask, or because
+              // the OS, having refused, gave them back itself (a kernel that remembers a thread's own mask)
+    Refused,  // the OS would not give them (said once, however often it is asked until it does)
+  };
+  explicit KeepRule(Cores want = {});  // none: a thread left to the OS, never asked for
+  // now: the thread's mask (none: not readable). ask(wanted) asks the OS for them: whether it agreed (it then
+  // gives those of them the app's group has; refusing, it leaves the mask as it was).
+  Look look(const Cores &now, const std::function<bool(const Cores &)> &ask);
+  const Cores &wanted() const { return _want; }
+
+ private:
+  Cores _want, _refused_at;  // _refused_at: the thread's mask when the OS last refused
+  bool _first = true, _refused = false;
+};
+
+// A processing thread kept off the phone's slowest cores for as long as it lives: on all but the slowest kind, on
+// a chip with faster ones, so long as at least two are left. Left to itself, Android now and then runs a thread
+// that is busy half the time on a little core (a Pixel 8 Pro's Cortex-A510s, about a third the speed of its
+// A715s): the decode thread was there 7 % of its time, falling behind each time, and its queue overflowed in
+// bursts with the thread at half load. on = false: left to the OS, and the log says so (Radio::set_fast_cores).
+// Made on the thread itself, at its start: the first ask, logged. look(), on that thread about once a second and
+// between two pieces of its work: KeepRule's look, one system call while nothing has changed. True: the thread
+// had lost its cores and has them back (the log says so; for the status to count). Linux and Android only.
+// MEASURED 2026-12-10 on an LG G7 without the adapter (the radio on a recording, masks changed from adb): a look
+// that finds nothing to do takes 1.1 to 1.6 us. Every thread's mask opened to all cores, as a move between cpusets
+// leaves it: an analog 40 MS/s watch's two threads and an HDZero watch's six had their cores back within 1.1 s,
+// and neither watch's loads, lock or frame rate moved, nor was a block of samples lost. Every thread on the slow
+// cores alone, until its next look: that second cost the analog watch 1280 blocks of samples and a third of its
+// frames, the HDZero watch its lock.
+class CoreKeeper {
+ public:
+  CoreKeeper() = default;  // keeps nothing
+  CoreKeeper(const char *what, bool on);
+  // The same for cores of the caller's choosing (none: left to the OS, nothing logged); why: said in the log.
+  CoreKeeper(const char *what, std::vector<int> cores, const char *why);
+  bool look();
+
+ private:
+  std::string _what, _why;
+  KeepRule _rule;
+};
 
 // What the calling thread has cost since it started, by the OS's own count: its time on a core in its own code and
 // in the kernel's (the sum is exact; the split is by the kernel's ticks), how often it gave its core up to wait
@@ -56,9 +117,8 @@ bool thread_cost(ThreadCost *out);
 
 // The USB stream thread's own business, on that thread. Made at its first bank: its priority and name, and the cores
 // it is kept on. Those are none, the thread is left to the OS, unless the debug switch KP_STREAM_CPUS (in the
-// environment, read here) names some: fast, fastest or others (cores_named). tick(), with every bank: once a second
-// it puts the thread back on its cores, should Android have taken it off them (it does whenever it moves the app
-// between cpusets), and says what the thread has cost.
+// environment, read here) names some: fast, fastest, others or slow (cores_named). tick(), with every bank: once a second
+// it looks whether the thread still has its cores (CoreKeeper) and says what the thread has cost.
 class StreamThread {
  public:
   StreamThread();
@@ -66,7 +126,7 @@ class StreamThread {
   bool tick(double now_s, ThreadCost *out);
 
  private:
-  std::vector<int> _cores;
+  CoreKeeper _cores;
   double _next_s = 0;
 };
 

@@ -579,9 +579,21 @@ the app opens the adapter again: several opens in one run of the app, to see wha
 takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).
 The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
-the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
-cores, where they fall behind). `KP_STREAM_CPUS=fast`, `fastest` or `others` keeps the USB stream thread on the
-phone's fast cores, on its one fastest core, or on the fast cores but that one (from the next open; by default
+the processing threads on any core (from the next open; by default they are kept off the phone's slowest
+cores, where they fall behind). Kept, not put there once: Android takes a thread's cores off it whenever it
+moves the app to another of its groups of cores, which it does when the app leaves the screen and again when it
+returns, and while the app is not in front its group has the slow cores only. So each thread looks once a
+second whether it still has its cores and asks for them again when Android has changed them. The log then says
+`dsp thread on cores 4,5,6,7 again (the OS had it on 0-7)` (or, once, `dsp thread on cores 4,5,6,7: Invalid
+argument (the OS has it on 0-3)` while the app is not in front), and the status counts the times the DSP and
+decode threads got their cores back as `cores put back` (`"cores_back"`): as a rule two for a trip out of the
+app and back within the 30 s the adapter stays open, one a thread (more where Android brings the app back in two
+moves and a look falls between them; fewer on a kernel that gives the cores back itself, Linux from 6.2 on, when
+a thread did not look while they were gone). An HDZero watch's own threads do the same and count theirs in that
+watch's `re-pins`, with the times its pinned front end was put back on its core.
+`KP_STREAM_CPUS=fast`, `fastest`, `others` or `slow` keeps the USB stream thread on the
+phone's fast cores, on its one fastest core, on the fast cores but that one, or on its slow cores, which leaves
+the fast ones to the processing threads (from the next open; by default
 Android places it. On a Pixel 8 Pro at 40 MS/s that is the fastest core most of the time, not always: one status
 line in ten has the thread on a middle core, and at 20 MS/s it is on any core, now and then the slow one that
 takes the USB's interrupts. Kept off the fastest core at 40 MS/s it needs 85 to 88 % of a core where it needs
