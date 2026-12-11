@@ -31,7 +31,11 @@
 > by its half second without a picture. Measured in the same file, "Missing samples". When the prefix puts them
 > elsewhere, the window is moved there (`FrontEnd::move_window`: the carrier and the clock kept) where kepyur's locks
 > again over 200 symbols, which the next missing samples often fell among ("Moving the window after missing
-> samples").
+> samples"). After a lock or a move the first frame puts the frames' rhythm when it begins at a header seen from its
+> first symbol and says its mode by the run of the header's kind after it (540p90 crop, 1080p30), where the rhythm
+> waited for two headers whole frames apart and a header-like run in that frame's picture began a frame of its own;
+> and a header late against the rhythm by no more than its mode's run of the header's kind is that frame's own,
+> seen late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break").
 
 # kepyur-hd native decoder
 

@@ -714,12 +714,12 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   // (rhythm_), such a header begins nothing, unless the header before it was such a one too and this one is whole
   // frames after that one: the frames have moved. Whole frames of any mode: a VTX set to another mode has its headers
   // off the old mode's rhythm. (A frame started on schedule a symbol before its header shows was started a symbol
-  // early: the header has it.) A header late against the rhythm by no more than the mode's run of the header's kind
-  // goes on past the 13 that find it (540p90 crop's to symbol 54: 39 symbols; beyond the long frames' symbols) is that
-  // frame's own header, its first symbols misread in a fade: it begins nothing, and is no sign that the frames moved
-  // (missing samples move them sooner, not later). MEASURED on rec-134831 as recorded: two such headers 285 symbols
-  // apart, 11 and 10 late, were taken for moved frames, and the true headers of the next two frames, off that, began
-  // none: two whole frames.
+  // early: the header has it.) A header late against the rhythm (beyond the long frames' symbols) by no more than its
+  // 13 symbols can be, ending before the mode's first picture symbol (540p90 crop's run goes to symbol 54: 39 symbols)
+  // is that frame's own header, its first symbols misread in a fade: it begins nothing, and is no sign that the frames
+  // moved (missing samples move them sooner, not later). MEASURED on rec-134831 as recorded: two such headers 285
+  // symbols apart, 11 and 10 late, were taken for moved frames, and the true headers of the next two frames, off that,
+  // began none: two whole frames.
   const bool fits = whole_frames(gap, band_);
   bool moved = false;
   if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc) && !(frame_sched_ && gap == 1)) {
@@ -930,8 +930,9 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // headers whole frames apart: until then a header-like run in the first frame's picture (a fade's turned symbols)
   // began a frame of its own, 60 to 200 symbols into the true one, which went. A frame begun at a header seen from its
   // first symbol (start_whole_), which says the VTX's mode by the run of the header's kind after it, is on the rhythm.
-  // MEASURED on the phone's recordings: as recorded 7 true frames went so (3 after a lock, 4 after a move), none
-  // since; the same whole frames in every condition (those frames come in rough stretches), and 18 to 22 fewer dropped.
+  // MEASURED on the phone's recordings: as recorded 7 true frames went so (3 after a lock, 4 after a move), none now
+  // (with noise to 8 dB 7 -> 2); the same whole frames in every condition (those frames come in rough stretches, as
+  // part frames), and 17 to 24 fewer dropped.
   if (!rhythm_ && start_whole_ && in_frame_ && vtx_mode_.frame_says_long_header()) rhythm_ = true;
   const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return {};

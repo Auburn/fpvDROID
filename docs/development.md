@@ -284,7 +284,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   and a header off the frames' rhythm (a fade's end) starts nothing unless the next one agrees. Two changes to
   kepyur's: the rhythm rule waits for two headers whole frames apart (a lock's first header is often seen a symbol
   late, a real VTX's header running on past the 13 symbols that find it, and kepyur's rule then passed over the next
-  real headers and gave the late one's frame of slipped cells), and a symbol between the old fixed line and the
+  real headers and gave the late one's frame of slipped cells; now also for a first frame that says its mode by a
+  long header: The frames' place after a break, below), and a symbol between the old fixed line and the
   noise's is taken for picture unless it is louder than the two symbols each side of it, as the header's kind are
   (1.1 dB: see Stream slips): in a fast fade the equalizer's scale lags and picture symbols fell under the
   noise's line, cutting frames short. On the synthetic transmitter every frame after the lock comes, in each mode, to
@@ -470,12 +471,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   head, before #79, it was 2317 -> 2338 as recorded and 2275 -> 2300 with the banks cut in; main alone now gives 2382.)
   What a move saves is locks, dropped frames, the time to read the symbols again, and the front end's time at a break
   (below). The whole frames that change are in the eight recordings that lose banks all the time, and at 8 dB in
-  rec-221735 (74 -> 72, after two moves). rec-134831 has four fewer as recorded (162 -> 158): after a move the frame
-  at 14.80 M samples is not given and a frame begins on a header-like run 863 symbols after the last start, not a
-  whole number of frames on, so the true headers of the next two frames begin none; a fallback lock (three moves
-  unread) cuts another; and one has 5 symbols unread in place of 4. Of the 2373 whole frames both give at the same
-  place the constellation error is the same, -18.11 and -18.12 dB on average (17 better by over 0.3 dB, none worse): a
-  window put by 8 symbols' prefix reads as well as one put by 200.
+  rec-221735 (74 -> 72, after two moves). rec-134831 has four fewer as recorded (162 -> 158), none of them at a move
+  (a move at 11.06 M samples left the window 2 samples from where a lock had put it, and what the symbols read in the
+  rough stretches after drifted apart): at 15.1 to 15.7 M two headers seen late, their first symbols lost in a fade,
+  were taken for moved frames, so the true headers of the next two frames began none; after a fallback lock (three
+  moves unread) a header-like run began a frame 67 symbols into the true one; one has 5 symbols unread in place of 4
+  (the first two came back, and the third comes with 24 symbols unread: The frames' place after a break, below). Of
+  the 2373 whole frames both give at the same place the constellation error is the same, -18.11 and -18.12 dB on
+  average (17 better by over 0.3 dB, none worse): a window put by 8 symbols' prefix reads as well as one put by 200.
   The frames are the same byte for byte wherever the window never moves: `hdz_replay --frames` in three builds (g++ with
   and without fast-math, clang) over 27 cases of the phone's and the Nano 90's recordings (clean, with noise, with both
   antennas), 5 the same in each, and the 22 that differ are those in which it moves (1 to 2052 times; twice in
@@ -494,6 +497,47 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   took 0.85 to 2.1 ms, and the equalizer's 12 to 33 us, where it took 0.32 to 0.98 ms (a PC, one antenna and Combine).
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
+- **The frames' place after a break** (`FrontEnd::start_frame`, `frame_symbol`, `VtxMode::frame_says_long_header`):
+  after a lock or a move the frames start over, the first header seen begins one, and their rhythm waited for two
+  headers whole frames apart. A move cannot keep the frames' place: missing samples take whole symbols with them, which
+  the cyclic prefix does not tell (on the phone's recordings, of 55 single moves between two frames given, one of -250
+  samples skipped 5 symbols, a lost bank, -500 skipped 10, and only a move of +9 none). Until the rhythm was known, a
+  header-like run in the first frame's picture (a fade's turned symbols) began a frame of its own, 60 to 200 symbols
+  into the true one, which went: as recorded 7 such, 3 after a lock and 4 after a move. Now a frame begun at a header
+  seen from its first symbol (its run of the header's kind began after a picture symbol of this lock or move) that says
+  the VTX's mode by the run after it puts the rhythm. Only 540p90 crop and 1080p30 can say so, their run going on past
+  the symbols the mode is read from: a frame begun at a run inside a picture reads as 720p60, so a 720p60 frame's word
+  proves no header (on the synthetic transmitter, a run in every 720p60 picture set the rhythm at the runs), nor does a
+  frame of a mode the symbols do not tell. And a header late against the rhythm by no more than its 13 symbols can be,
+  ending before the mode's first picture symbol (`Mode::picture_from`: 540p90 crop's run goes to symbol 54, 39 symbols;
+  1080p30 19; 720p60, taken from 17, 1) is that frame's own, its first symbols lost in a fade: it begins nothing and is
+  no sign that the frames moved (missing samples move them sooner). In rec-134831 two such headers 285 symbols apart
+  were taken for moved frames, and the true headers of the next two frames began none; the moved-frames rule acted twice
+  as recorded in all seventeen recordings, both times there. MEASURED on the seventeen that decode (antenna A, whole),
+  main 9fed9fc against this: as recorded whole frames 2383 -> 2385 (rec-134831's two, 158 -> 160, as before the moves),
+  dropped 1271 -> 1250, true frames given up for a later header 7 -> 0, frames begun off the rhythm (no frame given next
+  to them whole frames away) 2 -> 0; with a lost bank cut in every 0.7 s whole 2342 both, dropped 1314 -> 1296, given up
+  4 -> 0; with noise added to 14, 11 and 8 dB whole 2202, 2042 and 1406 both, dropped 22, 24 and 17 fewer, given up 3 ->
+  0, 5 -> 1, 7 -> 2. No whole frame is lost or at another place, in any recording or condition. The frames kept come in
+  rough stretches after a break, as part frames: of the five given as recorded that main did not give, two are
+  rec-134831's whole ones, one (at 89.8 M samples, after the fallback lock of Moving the window, above) has 24 of its
+  232 symbols unread where a lock before the moves read them all, and two have 43 and 69. Rule by rule: the late headers
+  alone give the two whole frames (and one frame more dropped) and change nothing in the other conditions; the first
+  frame's rhythm the rest. `kp_hdz_tests` `a_header_like_run_after_a_break` (540p90 crop and 1080p30, a run in the first
+  two frames after a lost bank and after a burst of breaks that ends in a lock: both come, where main's front end lost
+  them) and `late_headers_keep_the_frames_place` (two headers seen ten symbols late: the frame after them comes, where
+  it did not; then five symbols lost, and the moved frames are followed); the synthetic transmitter sends such runs
+  (`hdztx::Options::header_kind`). The other 25 cases give the same output, verbose, to the byte. `hdz_replay --frames`
+  over the 27 cases of Moving the window's check, in three builds (g++ with and without fast-math, clang): 24 the same
+  to the byte; the three that differ are 540p90 crop with moves, where the rules act (rec-134613 and rec-134831 as
+  recorded, and rec-134831 at 8 dB its dropped count alone, 101 -> 98). The rules act in 13 of the 24 others and change
+  nothing there, and never in the 720p60, 540p90 and 540p60 ones. Cost: nothing per carrier: on arm64 the loops of
+  `equalize_symbol`, `take_cells` and `track` keep their lengths and instructions; `frame_symbol` is 433 instructions
+  where it was 405 (the check after the mode's reading, a few a symbol while the rhythm is not known) and `start_frame`
+  274 where 238; with g++ (the desktop tools) `frame_symbol`'s inlined per-carrier loops come out arranged otherwise.
+  `hdz_replay --bench`, best of 8 by turns, two rounds over seven recordings: the whole decoder the same to its 0.1x
+  step (one step either way, once each), the equalize stage -2.3 to +1.6 %, as the sync stage, whose code is the same,
+  -1.8 to +1.4 %. No setting. Not on a phone. Measurements and scripts: the PR's (`logs/frame-rhythm` of its worktree).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
