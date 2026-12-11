@@ -298,21 +298,27 @@ class VtxMode {
 // A frame whose picture begins later than its mode's picture_from has the symbols between them open to noise, which
 // can take one of them, of the header's kind, for picture and move all the frame's cells: 540p90's and 540p60's
 // begin at 38 in some frames and at 39 in the others, so a frame that begins at 39 has its symbol 38 open (MEASURED
-// on a 540p90 recording with noise added to 10 dB, five draws of it: 7 to 12 frames of 85 moved so, against 31 to 41
-// taken from symbol 19 and 14 to 27 from the median below). Taken from a later symbol, every frame
-// that begins earlier loses that symbol's cells and has the rest moved, noise or not: from 39, 540p90's frames that
-// begin at 38 (two or four in its cycle of 11) came as static, 9 to 19 a second, and 540p60's two in 59; so the
-// earliest start is the floor, even where it is rare. A VTX whose pictures begin earlier than its mode's picture_from
-// would have those frames cut the same way. One whose picture_from was not measured (960x720p60) has its picture
-// taken from there (symbol 19) until five frames' pictures have begun, then from the median of where the last 15
-// began (one symbol earlier took the header's last symbol in now and then). (On the synthetic transmitter at 8 dB,
-// taken from 19 throughout, 960x720p60's 39 symbols of the header's kind after its header, which the transmitter
-// sends as 540p90 crop's are sent, gave a frame here and there whose cells were moved: the noise had taken one of them
-// for a picture symbol.) A median serves a mode whose pictures begin at one symbol only: one that begins at two by
-// turns is cut in the frames that begin at the earlier, as 540p90 was when it was learned. Nor do 15 frames tell
-// such a start from noise: the earliest start that two of them shared took in the header's last symbol, where noise
-// most often starts a picture early, and moved frames of the synthetic 960x720p60 at 8 dB. So the cure for a mode
-// whose pictures begin at more than one symbol is to measure it, as 540p90 and 540p60 were.
+// on a 540p90 recording with noise added to 10 dB, five draws of it, on v0.1.1: 7 to 12 frames of 85 moved so,
+// against 31 to 41 taken from symbol 19 and 14 to 27 from the median below; and since a symbol's kind is told by how
+// its cells lie, symbol_kind.h picture_cells, the frames that came as static: 14 to 21 of the 60 given, against half
+// to all of them from 19 and 17 to 59 from the median). Taken from a later symbol, every frame that begins earlier
+// loses that symbol's cells and has the rest moved, noise or not: from 39, 540p90's frames that begin at 38 (two or
+// four in its cycle of 11) came as static, 9 to 19 a second, and 540p60's two in 59; so the earliest start is the
+// floor, even where it is rare. A VTX whose pictures begin earlier than its mode's picture_from would have those
+// frames cut the same way. One whose picture_from was not measured (960x720p60) has its picture taken from there
+// (symbol 19) until five frames' pictures have begun, then from the median of where the last 15 began (one symbol
+// earlier took the header's last symbol in now and then). (It came for the synthetic transmitter at 8 dB: taken from
+// 19 throughout, 960x720p60's 39 symbols of the header's kind after its header, which the transmitter sends as 540p90
+// crop's are sent, gave a frame here and there whose cells were moved. That transmitter no longer shows it, since
+// picture_cells: no frame moved with or without the learning, at 8 and 10 dB, eight seeds; kp_hdz_rules_tests holds
+// the rule. What a floor that far under the pictures costs a real VTX's frames is the recording above taken from 19,
+// 0 to 5 of its 65 frames at 12 dB and half to all at 10; 540p90's other two recordings lost none to it down to 10
+// dB, and 540p60's one frame of 59 there in two draws of five.) A median serves a mode whose pictures begin at one
+// symbol only: one that begins at two by turns is cut in the frames that begin at the earlier, as 540p90 was when it
+// was learned. Nor do 15 frames tell such a start from noise: the earliest start that two of them shared took in the
+// header's last symbol, where noise most often starts a picture early, and moved frames of the synthetic 960x720p60
+// at 8 dB. So the cure for a mode whose pictures begin at more than one symbol is to measure it, as 540p90 and 540p60
+// were.
 class PictureStart {
  public:
   explicit PictureStart(const Mode &m) { mode(m); }

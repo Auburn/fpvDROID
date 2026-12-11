@@ -10,20 +10,20 @@
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
 //   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
-//   (720p60, to symbol 18), 19 (1080p30, to 34), 39 (540p90 crop, to 54), 22 and 23 (540p90: to 37 in the first four
-//   frames after a long one, to 38 in the rest) or 22 and 23 (540p60: to 37 in two frames of 60, each after a long
-//   one, to 38 in the rest), and for 960x720p60, not measured, as many as its cells leave room for, in front as 540p90
-//   crop's (header_end: to 57; the decoder is told its picture may begin at 19, and must pass over the rest); then the
-//   picture: its cells on each symbol's data carriers from the highest down
-//   (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. Some symbols in the picture are of the
-//   header's kind and carry no cells, as the real VTX's were seen to (mode.h): in 540p90 crop one in 62, in 720p60 one
-//   a frame (symbol 23 here; the VTX's falls anywhere) and a long frame's last, in 1080p30 21 (one in 39 from symbol 40
-//   here; the real VTX's are uneven), in 540p90 as many as leave 241 symbols of cells in the frame, 4 or 5 (55 apart
-//   from the picture's fourth symbol here; the real VTX's 37 to 66 apart, a long frame's last symbol carrying cells);
-//   540p60 here as 540p90 crop, 960x720p60 as 720p60 (its odd symbol at 200). So a frame's picture symbols come short
-//   of its picture, and the rest of its cells go in the next frame's symbols before its header, as the VTX sends them:
-//   symbol 2 (720p60, 1080p30 and 540p90: their symbols 0 and 1 are of the header's kind), 540p90 crop symbols 0 to 2
-//   (mode.h TAIL_END; 540p60 as it); their carriers past those cells random 16QAM. (carries_cells.)
+//   (720p60, to symbol 18), 19 (1080p30, to 34), 39 (540p90 crop, to 54), 22 or 23 (540p90 and 540p60, to 37 or 38:
+//   540p90's to 37 in the first four frames after a long one, 540p60's in two frames of 60, each after a long one),
+//   and for 960x720p60, not measured, as many as its cells leave room for, in front as 540p90 crop's (header_end: to
+//   57; the decoder is told its picture may begin at 19, and must pass over the rest); then the picture: its cells on
+//   each symbol's data carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels
+//   1 and 2. Some symbols in the picture are of the header's kind and carry no cells, as the real VTX's were seen to
+//   (mode.h): in 540p90 crop one in 62, in 720p60 one a frame (symbol 23 here; the VTX's falls anywhere) and a long
+//   frame's last, in 1080p30 21 (one in 39 from symbol 40 here; the real VTX's are uneven), in 540p90 as many as leave
+//   241 symbols of cells in the frame, 4 or 5 (55 apart from the picture's fourth symbol here; the real VTX's 37 to 66
+//   apart, a long frame's last symbol carrying cells); 540p60 here as 540p90 crop, 960x720p60 as 720p60 (its odd
+//   symbol at 200). So a frame's picture symbols come short of its picture, and the rest of its cells go in the next
+//   frame's symbols before its header, as the VTX sends them: symbol 2 (720p60, 1080p30 and 540p90: their symbols 0
+//   and 1 are of the header's kind), 540p90 crop symbols 0 to 2 (mode.h TAIL_END; 540p60 as it); their carriers past
+//   those cells random 16QAM. (carries_cells.)
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
@@ -222,10 +222,24 @@ inline int pilot_phase(uint64_t sym) { return int((4 - sym % 4) % 4); }
 // Symbols in frame number `frame`: every long_every-th is one longer.
 inline int frame_length(const hdz::Mode &m, int frame) { return m.frame + (frame % m.long_every == m.long_every - 1); }
 
+// Where a transmitter is `t` seconds after its first sample (its clock_ppm 0): the frame's number, and how many
+// symbols into that frame it is (a symbol's number and how much of it is sent). For a fade over given symbols of
+// given frames.
+struct Place {
+  int frame;
+  double symbol;
+};
+inline Place place_at(const hdz::Mode &m, double t) {
+  const double sym = t / m.symbol_s(), in_cycle = std::fmod(sym, m.cycle());  // symbols sent, and of this cycle
+  const int cycles = int((sym - in_cycle) / m.cycle());  // whole cycles of long_every frames: each one's last is long
+  const int f = std::min(int(in_cycle / m.frame), m.long_every - 1);
+  return {cycles * m.long_every + f, in_cycle - double(f) * m.frame};
+}
+
 // Frame number `frame`'s first symbol of its own picture: the header and the symbols of its kind after it end here.
 // (960x720p60, not measured: as many as leave its last cells to the next frame's first symbols, as the measured
 // modes' are.)
-inline int header_end(const hdz::Mode &m, int frame = 0) {
+inline int header_end(const hdz::Mode &m, int frame) {
   if (&m == &hdz::k720p60) return 19;
   if (&m == &hdz::k960x720p60) return 58;
   if (&m == &hdz::k540p90) return frame % m.long_every < 4 ? 38 : 39;  // (frame long_every - 1 is the long one)
@@ -239,12 +253,13 @@ inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym)
   const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p60;
   if (fsym <= hdz::TAIL_END) return as_crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
   const int from = header_end(m, frame);
-  if (&m == &hdz::k540p90) {  // its frame's own symbols of cells: 241, the rest of the picture's of the header's kind
-    const int odd = frame_length(m, frame) - from - 241, k = fsym - from - 3;
-    return fsym >= from && !(k >= 0 && k % 55 == 0 && k / 55 < odd);
-  }
-  if (fsym < from || fsym >= m.frame) return false;  // the header; a long frame's last symbol
+  if (fsym < from) return false;  // the header
   // the picture, less its odd symbols
+  if (&m == &hdz::k540p90) {  // as many as leave the frame 241 symbols of cells, a long frame's last symbol among those
+    const int odd = frame_length(m, frame) - from - 241, k = fsym - from - 3;
+    return !(k >= 0 && k % 55 == 0 && k / 55 < odd);
+  }
+  if (fsym >= m.frame) return false;  // a long frame's last symbol
   if (as_crop90) return sym % 62 != 0;
   if (&m == &hdz::k1080p30) return fsym < 40 || (fsym - 40) % 39 != 0;
   return fsym != (&m == &hdz::k960x720p60 ? 200 : 23);

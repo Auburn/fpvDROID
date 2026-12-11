@@ -233,15 +233,16 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   on to symbol 37 in the four frames after a long one (two on one recording) and to 38 in the rest, and its stream
   ends in the next frame's symbol 2; 540p60's on one recording of the same day: its pictures begin at 39, and at 38 in
   two frames of 59, each after a long one. So both are taken from 38, the earliest their pictures begin
-  (`Mode::measured`, as the three modes the frames tell). That is a trade: a frame that begins at 39 has its symbol 38 open to noise,
-  which can take it for picture and move the frame's cells (on a 540p90 recording at 10 dB, 7 to 12 frames of 85;
-  from symbol 19, 31 to 41); from 39, every frame that begins at 38 is cut, noise or not. Where 960x720p60's header
-  ends was not measured: its picture is taken from symbol 19 on (the front end passes over the header's kind, as
-  inside every picture) until five frames' pictures have begun, three symbols over the line in a row, and from the
-  median of where they began after that (`PictureStart` in `mode.h`; on the synthetic transmitter at 8 dB, the
-  header's last symbols, taken for picture now and then, slipped a frame here and there before). A median serves a
-  mode whose pictures begin at one symbol only: learned so, 540p90's settled at 39 and the frames that begin at 38
-  came as static, 9 to 19 a second on those recordings (540p60's two in 59). The
+  (`Mode::measured`, as the three modes the frames tell). That is a trade: a frame that begins at 39 has its symbol 38
+  open to noise, which can take it for picture and move the frame's cells (on a 540p90 recording at 10 dB, 7 to 12
+  frames of 85; from symbol 19, 31 to 41); from 39, every frame that begins at 38 is cut, noise or not. Where
+  960x720p60's header ends was not measured: its picture is taken from symbol 19 on (the front end passes over the
+  header's kind, as inside every picture) until five frames' pictures have begun, three symbols over the line in a
+  row, and from the median of where they began after that (`PictureStart` in `mode.h`; on the synthetic transmitter
+  at 8 dB, the header's last symbols, taken for picture now and then, slipped a frame here and there before; since
+  the stream slips' fix that transmitter's frames come whole either way, and `kp_hdz_rules_tests` holds the rule). A
+  median serves a mode whose pictures begin at one symbol only: learned so, 540p90's settled at 39 and the frames
+  that begin at 38 came as static, 9 to 19 a second on those recordings (540p60's two in 59). The
   loudness check of the weak-signal section starts where a frame's picture has begun in every mode (it was the mode's
   first picture symbol plus 3: the same frames on the phone's recordings). The narrow band (`band.h`, kepyur's
   detect.h): the cyclic prefix's correlation at each band's symbol period tells it from 3.3 ms of samples before any
@@ -251,9 +252,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `"hdz":{"band":17}`). A narrow watch resamples to 17 MS/s from the
   same 40 (kepyur's resampler; its 20 MS/s input, a lighter stream, is not used here). Not run on a real VTX in any
   of the three here (540p90 and 540p60 replayed from recordings only). The VTX's other modes (1080p24, 720p50 and 30)
-  are not
-  decoded, and the symbols after their
-  headers do not tell them apart (before 1080p30 was decoded its frames read as 540p90 crop, and came out as noise).
+  are not decoded, and the symbols after their headers do not tell them apart (before 1080p30 was decoded its frames
+  read as 540p90 crop, and came out as noise).
   So the status byte vetoes: once the data link has a status packet
   naming one of those (`undecoded_mode`), the front end gives no frame on and counts them (`"hdz":{"held"}`;
   `hdz_replay` prints the count), the status names the VTX's mode instead, with no rate (`"std":"HDZero 1080p24"`,

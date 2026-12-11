@@ -59,9 +59,9 @@ static void the_carriers() {
 }
 
 // The transmitter's frames are laid out as a real VTX's (hdz_tx.h carries_cells): in each mode a frame's own picture
-// symbols have no room for its whole picture, and with the next frame's first symbols (720p60 and 1080p30 symbol 2,
-// 540p90 crop 0 to 2: mode.h TAIL_END) they have. So the decoder's frames in the tests below end as they do on the
-// air.
+// symbols have no room for its whole picture, and with the next frame's first symbols (720p60, 1080p30 and 540p90
+// symbol 2, 540p90 crop 0 to 2: mode.h TAIL_END) they have. So the decoder's frames in the tests below end as they do
+// on the air.
 static void the_frames_room() {
   const hdztx::Layout &L = hdztx::layout();
   for (const hdz::Mode *mp : hdz::kModes) {
@@ -298,9 +298,9 @@ static void two_antennas_combined_through_fades() {
 // headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
 // frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
 // after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
-// none under 0.5. (The mode whose picture's start was not measured, 960x720p60, after its first six frames: the front
-// end learns where its picture begins from five, and until then noise can take one of its header's symbols after the
-// 13 for a picture symbol.)
+// none under 0.5. (960x720p60's first frames too, taken from symbol 19 before the front end has learned where its
+// pictures begin, the 39 symbols from there on of the header's kind: those are told by how their cells lie, and on
+// this transmitter noise alone no longer makes one a picture symbol.)
 static void a_weak_signal() {
   for (const hdz::Mode *m : hdz::kModes) {
     hdztx::Options o;
@@ -313,9 +313,7 @@ static void a_weak_signal() {
     const int sent = int(secs * m->fps());
     show((std::string(m->name) + ", 8 dB").c_str(), r);
     CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode or the status packets)
-    const size_t warm = m->measured ? 0 : std::min<size_t>(6, r.each.size());
-    const double worst = r.each.size() > warm ? *std::min_element(r.each.begin() + long(warm), r.each.end()) : 0;
-    CHECK(worst >= 0.5 && r.mean >= 0.5);
+    CHECK(r.worst >= 0.5 && r.mean >= 0.5);
     CHECK(r.other_mode == 0 && r.st.mode == m);
   }
 }
@@ -530,10 +528,8 @@ static void two_starts_as_recorded() {
     // 3 dB down over every frame's symbols 20 to 34, from the second frame (in the first, before the lock has a scale,
     // the dip took a narrow front end's scale down with it: 0.32 of the frame right, wherever it was taken from)
     o.fade_a = [m](double t) {
-      const double sym = t / m->symbol_s(), in_cycle = std::fmod(sym, m->cycle());
-      const int frame = std::min(int(in_cycle / m->frame), m->long_every - 1);
-      const double fsym = in_cycle - frame * m->frame;
-      return sym > m->frame && fsym >= 20 && fsym < 35 ? std::pow(10, -3 / 20.0) : 1.0;
+      const hdztx::Place at = hdztx::place_at(*m, t);
+      return at.frame >= 1 && at.symbol >= 20 && at.symbol < 35 ? std::pow(10, -3 / 20.0) : 1.0;
     };
     const Run d = decode(o, secs, Ants::A);
     show((std::string(m->name) + " at 8 dB, the symbols after the header 3 dB down").c_str(), d);
@@ -665,13 +661,9 @@ static void a_burst_of_misread_headers() {
     o.mode = &m;
     o.offset_hz = 1e6;
     o.snr_db = 30;
-    const auto sym_s = [&](int64_t f, int s) {  // when symbol s of frame f starts (every long_every-th one longer)
-      return double(m.frame * f + f / m.long_every + s) * hdz::T / 27e6;
-    };
     o.fade_a = [&](double t) {
-      for (int f = k.first; f < k.first + 10; f++)
-        if (t >= sym_s(f, 19) && t < sym_s(f, 27)) return 0.001;
-      return 1.0;
+      const hdztx::Place at = hdztx::place_at(m, t);
+      return at.frame >= k.first && at.frame < k.first + 10 && at.symbol >= 19 && at.symbol < 27 ? 0.001 : 1.0;
     };
     const Run r = decode(o, k.seconds, Ants::A);
     const int sent = int(k.seconds * m.fps());  // 72, 30
