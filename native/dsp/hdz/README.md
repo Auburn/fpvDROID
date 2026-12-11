@@ -20,6 +20,12 @@
 > every 16QAM point is 18 to 45 degrees off them. The share of inner points alone lost them in fades and noise, and
 > each miss moved the rest of its frame's cells by a symbol. The measurements are in fpvDROID's
 > `docs/development.md`, HDZero, "Stream slips".
+>
+> After samples go missing the window can be left off the symbols where the continual pilots do not show it (they
+> sit on carriers that are multiples of 4, so a window 256 or 512 samples from a symbol's finds them turned by whole
+> turns). The equalizer then gets cells that lie as neither kind of symbol, says so, and `FrontEnd::track` asks the
+> cyclic prefix where the symbols start, as it does when the pilots are incoherent; kepyur's found such a lock only
+> by its half second without a picture. Measured in the same file, "Missing samples".
 
 # kepyur-hd native decoder
 

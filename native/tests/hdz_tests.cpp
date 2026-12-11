@@ -351,6 +351,63 @@ static void fast_fades_keep_the_cells_in_place() {
   }
 }
 
+// Samples go missing (a lost bank, a full queue, a recording played again): the symbols after the break start somewhere
+// else in the samples, and the front end must find them again. Where they have moved by 256 or 512 samples of a
+// symbol's 1056, from either neighbour (so 544 and 800 too), or by 128, the continual pilots still look coherent: all
+// sit on carriers that are multiples of 4, and such a move turns each by whole turns. The front end before held its
+// lock there with the window off the symbols, frame after frame of noise started on schedule, until half a second
+// without a picture made it start over (30 frames of 720p60; at 512 and 544 a run of incoherent symbols came sooner
+// by chance). Now the equalizer says that it cannot read the symbols, the cyclic prefix is asked, and the lock is
+// found again as after any other break: after each, no wait for a whole frame is longer than three frame periods (two,
+// as measured: the frame the break cut), in both bands.
+static void samples_go_missing() {
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = mode;
+    o.offset_hz = 1e6;
+    o.snr_db = 35;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    Sent sent{tx};
+    constexpr size_t kBank = 16384;
+    const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
+    uint64_t pushed = 0;            // samples the decoder has had
+    std::vector<uint64_t> good;     // `pushed` at each frame that came cell for cell as sent
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+      if (sent.nearest(cells, n, m).equal >= 0.999) good.push_back(pushed);
+    };
+    std::vector<int16_t> a(2 * kBank), lost(2 * 4096);
+    const auto run = [&](double seconds) {
+      for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kBank) {
+        tx.next(a.data(), nullptr, kBank);
+        fe.push(a.data(), kBank, on_frame);
+        pushed += kBank;
+      }
+    };
+    run(0.15);
+    CHECK(!good.empty());
+    for (const int moved : {256, 512, 544, 800, 128}) {
+      // as many of the transmitter's samples as move the symbols by `moved` never reach the decoder
+      const size_t pairs = size_t(std::lround(moved * hdztx::kFs / rate));
+      tx.next(lost.data(), nullptr, pairs);
+      const uint64_t at = pushed;
+      const size_t before = good.size();
+      run(0.15);
+      // the longest wait for a whole frame from the break on (the frame the break cut may still come whole right
+      // after it: its last symbols were in before)
+      uint64_t last = at, longest = 0;
+      for (size_t i = before; i < good.size(); i++) longest = std::max(longest, good[i] - last), last = good[i];
+      longest = std::max(longest, pushed - last);
+      if (g_verbose)
+        std::printf("%s, %zu samples missing (the symbols %d on): %zu whole frames in the 0.15 s after, the longest "
+                    "wait for one %.2f frame periods\n", mode->name, pairs, moved, good.size() - before,
+                    double(longest) / period);
+      CHECK(double(longest) <= 3 * period);
+    }
+    CHECK(fe.status().locked);
+  }
+}
+
 // The better of two antennas at a time (select.h): an antenna that goes dark is left for the other, which then gives
 // every frame; a clean antenna is never left, however the other one does (a change spoils the frame it falls in).
 static void the_better_antenna() {
@@ -834,6 +891,7 @@ static const TestCase kCases[] = {
     KP_CASE(an_off_clock_and_noise),
     KP_CASE(a_weak_signal),
     KP_CASE(fast_fades_keep_the_cells_in_place),
+    KP_CASE(samples_go_missing),
     KP_CASE(nothing_there),
     KP_CASE(two_antennas_combined_through_fades),
     KP_CASE(the_better_antenna),

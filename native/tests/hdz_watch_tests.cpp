@@ -51,7 +51,10 @@ using Banks = std::vector<std::vector<uint8_t>>;
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
 // link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
-static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA) {
+// `seconds` of it; missing: after so many seconds, so many of its samples that are in no bank (they never reach the
+// watch).
+static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA,
+                              double seconds = kSeconds, std::pair<double, size_t> missing = {0, 0}) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
@@ -63,7 +66,11 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status =
   std::vector<int16_t> a(2 * kBank), b(2 * kBank);
   Banks out;
   const auto field = [](int16_t v) { return static_cast<uint64_t>(v / 16) & 0xFFF; };  // (the value x 16 -> 12 bits)
-  for (size_t done = 0; done < static_cast<size_t>(kSeconds * hdztx::kFs); done += kBank) {
+  for (size_t done = 0; done < static_cast<size_t>(seconds * hdztx::kFs); done += kBank) {
+    if (missing.second && done >= static_cast<size_t>(missing.first * hdztx::kFs)) {
+      tx.next(a.data(), b.data(), missing.second);  // (fewer than a bank)
+      missing.second = 0;
+    }
     tx.next(a.data(), b.data(), kBank);
     std::vector<uint8_t> bank(8 * kBank);
     for (size_t i = 0; i < kBank; i++) {
@@ -239,6 +246,33 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   CHECK(same == static_cast<int>(got[1].pictures.size()));
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
+}
+
+// Samples that never reach the watch (as when the adapter loses a bank, or the front end's queue a block): here as many
+// as move the symbols after them 256 samples on, where the continual pilots do not show that the front end's window is
+// off them (kp_hdz_tests samples_go_missing). The equalizer's thread says that it cannot read the symbols, the front
+// end's thread asks the cyclic prefix and locks again, and the pictures go on: of the half second, all but those of
+// the first lock and of the break. (A watch as it was gave none after the break: its front end held the lock until
+// half a second had passed without a picture.)
+static void a_watch_through_missing_samples() {
+  constexpr double kPlay = 0.5, kBreakAt = 0.1;
+  const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kPlay, {kBreakAt, 379});
+  HdzWatch::Settings settings;
+  std::atomic<int> frames{0};
+  HdzWatch::Status st;
+  {
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Wide}, settings, [&](const Frame &) { frames++; });
+    play(watch, banks, 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
+    st = watch.status();
+  }
+  const int sent = static_cast<int>(kPlay * hdz::k720p60.fps());
+  if (g_verbose)
+    std::printf("379 samples missing after %.1f s: %d frames of %d sent, front end %s, its frames %llu dropped %llu\n",
+                kBreakAt, frames.load(), sent, st.fe.locked ? "locked" : "unlocked",
+                (unsigned long long)st.fe.frames, (unsigned long long)st.fe.dropped);
+  CHECK(frames >= 2 * sent / 3);  // (as it was: the 5 from before the break)
+  CHECK(st.fe.locked);
 }
 
 // A VTX in the narrow band (540p60), watched first in the wide band: its front end never locks, and the samples show
@@ -432,6 +466,7 @@ int main(int argc, char **argv) {
   a_watch(banks_of_the_vtx(hdz::k540p90, 0xEE, 0x55), Diversity::Best, 4, hdz::k540p90, "4:3");
   a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60, "4:3");
   a_watch_in_the_wrong_band();
+  a_watch_through_missing_samples();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);
