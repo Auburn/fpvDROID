@@ -718,6 +718,45 @@ static void the_osd_in_the_picture() {
   std::vector<uint8_t> pic3(size_t(W) * H * 4, 9);
   p.draw(hdz::Osd{}, pic3.data(), W, H);
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
+  // A full screen, every pixel by the rule: a cell's pixel shows the glyph's pixel under its middle (the goggles'
+  // screen squeezed onto the picture), a transparent one leaves the picture's own. In each size of picture, whole
+  // and in strips of 80 lines. The font: every pixel tells its glyph and its place in it; some are transparent.
+  const auto texel = [](int g, int x, int y) {
+    return (g + 2 * x + 3 * y) % 5 == 0 ? 0xff7f7f7fu
+                                        : 0xff000000u | uint32_t(g & 0xff) << 16 | uint32_t((x * 10 + (g >> 8)) & 0xff) << 8 | uint32_t(y * 7);
+  };
+  for (int y = 0; y < fh; y++)
+    for (int x = 0; x < fw; x++) font[size_t(y) * fw + x] = texel((y / 36) * 16 + x / 24, x % 24, y % 36);
+  CHECK(p.set_font(font.data(), fw, fh));
+  hdz::Osd full;
+  full.cols = 50, full.rows = 18;
+  for (int r = 0; r < 18; r++)
+    for (int c = 0; c < 50; c++) full.cell[r][c] = uint16_t((r * 50 + c) * 7 % 512);
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90, &hdz::k1080p30}) {
+    const int w = m->w, h = m->h;
+    std::vector<uint8_t> want(size_t(w) * h * 4);
+    for (size_t i = 0; i < want.size(); i++) want[i] = uint8_t(i * 31 >> 3);
+    std::vector<uint8_t> whole = want, strips = want;
+    const float sx = w / 1280.f, sy = h / 720.f;
+    for (int r = 0; r < 18; r++)
+      for (int c = 0; c < 50; c++) {
+        const int g = full.cell[r][c];
+        if (g == 0) continue;
+        const int x0 = int((20 + c * 24) * sx), x1 = int((20 + (c + 1) * 24) * sx);
+        const int y0 = int((40 + r * 36) * sy), y1 = int((40 + (r + 1) * 36) * sy);
+        for (int y = y0; y < std::min(y1, h); y++)
+          for (int x = x0; x < std::min(x1, w); x++) {
+            const uint32_t t = texel(g, std::min(23, int((x - x0 + 0.5f) / sx)), std::min(35, int((y - y0 + 0.5f) / sy)));
+            if ((t & 0xffffff) == 0x7f7f7f) continue;
+            uint8_t *q = &want[(size_t(y) * w + x) * 4];
+            q[0] = uint8_t(t >> 16), q[1] = uint8_t(t >> 8), q[2] = uint8_t(t), q[3] = 255;
+          }
+      }
+    p.draw(full, whole.data(), w, h);
+    for (int y = 0; y < h; y += 80) p.draw(full, strips.data(), w, h, y, std::min(h, y + 80));
+    CHECK(whole == want);
+    CHECK(strips == want);
+  }
 }
 
 // The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's): with

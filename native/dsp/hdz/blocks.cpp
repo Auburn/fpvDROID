@@ -10,6 +10,10 @@
 #include "tables.h"
 #include "vec.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace hdz {
 
 namespace {
@@ -107,6 +111,8 @@ struct Dct {
 
 const Dct DCT;
 
+typedef int32_t i4 __attribute__((vector_size(16)));  // (vec.h has the floats)
+
 // thumb._idct of a block's first SENT zigzag coefficients (all it can carry) x scale, to 8 lines of WD values,
 // `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the
 // block: horizontal + vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the
@@ -139,7 +145,54 @@ template <int WD, int SENT, int DIAG, int VMAX>
     }
 }
 
-uint8_t clip(float v) { return uint8_t(std::clamp(v, 0.0f, 255.0f)); }  // then truncated, like astype(uint8)
+// One line of a picture row to pixels: w (a multiple of 8) values of brightness - 128 and of the two colour
+// differences -> R, G, B, 255 bytes, each level the value clipped to 0..255 and truncated, as thumb has it
+// (astype(uint8)). Written out several pixels a pass: the plain loop over pixels the compilers do vectorise, but
+// clang for arm64 with the three levels narrowed to bytes and widened again. A function of its own, not inlined:
+// inside rows_of clang found no registers free for the five constants and made them anew at every pass.
+#if defined(__aarch64__)
+// One colour of eight pixels as bytes: the conversion to unsigned whole numbers truncates and puts what is below 0 at
+// 0, and each of the two narrowings holds what is above its range at the top of it, so that above 255 comes out 255.
+inline uint8x8_t levels8(f4 a, f4 b) {
+  return vqmovn_u16(vcombine_u16(vqmovn_u32(vcvtq_u32_f32((float32x4_t)a)), vqmovn_u32(vcvtq_u32_f32((float32x4_t)b))));
+}
+
+// Eight pixels a pass, with arm64's own instructions for what the vector type cannot say: the conversion that clips
+// (levels8) and the store that puts each pixel's four bytes together. The pointers step, so that no address is worked
+// out in the loop (with an index, seven instructions a pass go on the four of them): 35 instructions for 8 pixels. On
+// an LG G7 the colour takes 0.45 of the plain loop's time (0.064 s for 1.5 s of 540p90).
+[[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  uint8x8x4_t px;
+  px.val[3] = vdup_n_u8(255);
+  for (const float *const end = y + w; y != end; y += 8, cb += 8, cr += 8, out += 32) {
+    const f4 L0 = load4(y) + 128.0f, b0 = load4(cb), r0 = load4(cr);
+    const f4 L1 = load4(y + 4) + 128.0f, b1 = load4(cb + 4), r1 = load4(cr + 4);
+    px.val[0] = levels8(L0 + 1.402f * r0, L1 + 1.402f * r1);
+    px.val[1] = levels8(L0 - 0.344f * b0 - 0.714f * r0, L1 - 0.344f * b1 - 0.714f * r1);
+    px.val[2] = levels8(L0 + 1.772f * b0, L1 + 1.772f * b1);
+    vst4_u8(out, px);  // R, G, B, 255, pixel by pixel
+  }
+}
+#else
+// Four values as levels: clipped, then truncated.
+inline i4 level(f4 v) {
+  v = v < 0.0f ? f4{} : v;
+  v = v > 255.0f ? f4{255.0f, 255.0f, 255.0f, 255.0f} : v;
+  return __builtin_convertvector(v, i4);
+}
+
+// Four pixels a pass (x86-64, WebAssembly). On a PC the colour takes 0.6 (g++) and 0.85 (clang) of the plain loop's
+// time.
+[[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  for (int x = 0; x < w; x += 4) {
+    const f4 L = load4(y + x) + 128.0f, b = load4(cb + x), r = load4(cr + x);
+    const i4 px = level(L + 1.402f * r) | level(L - 0.344f * b - 0.714f * r) << 8 | level(L + 1.772f * b) << 16 |
+                  i4{-0x1000000, -0x1000000, -0x1000000, -0x1000000};
+    // (the builtin, not std::memcpy: Android builds define _FORTIFY_SOURCE, whose checked memcpy is a call)
+    __builtin_memcpy(out + 4 * x, &px, sizeof px);  // R, G, B, 255 in memory order (little-endian)
+  }
+}
+#endif
 
 }  // namespace
 
@@ -273,17 +326,7 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
       }
     }
     const double t1 = prof ? now() : 0;
-    for (int i = 0; i < 8; i++) {
-      uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
-      for (int x = 0; x < w; x++) {
-        const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
-        const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
-                            uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;
-        // R, G, B, 255 in memory order (little-endian). The builtin, not std::memcpy: Android builds define
-        // _FORTIFY_SOURCE, whose checked memcpy keeps this loop scalar (3 x slower)
-        __builtin_memcpy(p + 4 * x, &px, 4);
-      }
-    }
+    for (int i = 0; i < 8; i++) colour_line(Y[i], Cb[i], Cr[i], rgbx + (size_t(r) * 8 + i) * w * 4, w);
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
   }
 }
@@ -293,6 +336,8 @@ static_assert(std::all_of(std::begin(kModes), std::end(kModes),
                             return m->unit == kUnit62 || m->unit == kUnit54 || m->unit == kUnit56 || m->unit == kUnit66;
                           }),
               "decode_rows has every mode's kind of unit");
+static_assert(std::all_of(std::begin(kModes), std::end(kModes), [](const Mode *m) { return m->w % 8 == 0; }),
+              "colour_line takes eight pixels a pass");
 
 }  // namespace
 
