@@ -15,7 +15,6 @@
 #include <initializer_list>
 #include <random>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "band.h"
@@ -120,35 +119,6 @@ static void the_picture() {
     // and the box is where the card puts it (rows 70 to 77 of 720p60's 90): white on the ramp
     const uint8_t *box = &rgbx[(size_t(m.rows * 7 / 9 * 8 + 4) * m.w + 5 * 16 + 8) * 4];
     CHECK(box[0] > 220 && box[1] > 220 && box[2] > 220);
-  }
-}
-
-// The goggles' levels (blocks.h LUMA_GAIN): a stream of zero bits, every block's mean coded as 128 and no colour, is
-// drawn at 128 x 1.105 + 25.5 = 167 (its level-1 values are sizes of 0 with a plus sign: a ripple of under a level);
-// and a block coded at the DVR's black and white comes out at 0 and 255.
-static void the_goggles_levels() {
-  const hdz::Mode &m = hdz::k720p60;
-  std::vector<uint8_t> cells(m.stream(), 0), rgbx(size_t(m.w) * m.h * 4);
-  hdz::decode_frame(m, cells.data(), cells.size(), rgbx.data());
-  int lo = 255, hi = 0;
-  double sum = 0;
-  bool grey = true;
-  for (size_t i = 0; i < rgbx.size(); i += 4) {
-    lo = std::min<int>(lo, rgbx[i + 1]), hi = std::max<int>(hi, rgbx[i + 1]), sum += rgbx[i + 1];
-    grey = grey && rgbx[i] == rgbx[i + 1] && rgbx[i + 2] == rgbx[i + 1];
-  }
-  CHECK(grey);
-  if (g_verbose) std::printf("levels: zero stream %d..%d, mean %.2f\n", lo, hi, sum / double(rgbx.size() / 4));
-  CHECK(lo >= 166 && hi <= 168 && std::fabs(sum / double(rgbx.size() / 4) - 167) < 0.3);
-  for (const auto &[y, want] : {std::pair<float, int>{0, 0}, {255, 255}, {16, 16}, {128, 128}, {235, 235}}) {
-    hdztx::Picture p{};
-    for (int r = 0; r < m.rows; r++)
-      for (int x = 0; x < m.w / 8; x++) p.y[r][x] = y;
-    hdztx::encode(p, m, cells);
-    hdz::decode_frame(m, cells.data(), cells.size(), rgbx.data());
-    const uint8_t *px = &rgbx[(size_t(m.h / 2 + 4) * m.w + m.w / 2 + 4) * 4];
-    if (g_verbose) std::printf("levels: brightness %.0f drawn %d\n", y, px[1]);
-    CHECK(std::abs(int(px[1]) - want) <= 1);
   }
 }
 
@@ -1035,7 +1005,6 @@ int main(int argc, char **argv) {
   the_frames_room();
   the_picture();
   the_block_values();
-  the_goggles_levels();
   the_osd_in_the_picture();
   the_vtx_says_its_mode();
   hdz_channels_worth_trying();

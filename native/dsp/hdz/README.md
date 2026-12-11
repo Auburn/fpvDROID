@@ -9,9 +9,8 @@
 > "HDZero block format"): a group's step goes by how many of the block's bits come before it (2048 or 4096 for the
 > luma's 8 to 15, 768 to 3072 for 16 to 23, 768 for 24 to 31; 160, 80 and 40 for the colour), where kepyur's has 4096
 > and 320 throughout; a size of 0 keeps its sign's side; bits past the block's end read 0; and the eight codes
-> kepyur's tables left unread are in them; and it draws on the goggles' levels (`blocks.h` `LUMA_GAIN`: brightness x
-> 1.105 + 25.5, thumb's are 25 levels darker with the blacks crushed). And it evaluates the colour at each pixel's
-> place across its 16 pixels instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
+> kepyur's tables left unread are in them. And it evaluates the colour at each pixel's place across its 16 pixels
+> instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
 > pictures would not hold); the picture streams are the same but for the last units. Its notes below are kepyur's,
 > of 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is

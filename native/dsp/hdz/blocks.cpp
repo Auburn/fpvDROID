@@ -270,10 +270,8 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
   const int units = mode.units, w = mode.w;
   uint8_t pad[U];
   int32_t coef[32];
-  // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2). Y is the
-  // brightness on the goggles' levels less its middle (blocks.h LUMA_GAIN: the gain is in the inverse DCT's scale).
+  // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2)
   float Y[8][W], Cb[8][W], Cr[8][W];
-  constexpr float MID = 128 * LUMA_GAIN + LUMA_LIFT + 0.5f;  // (+ 0.5: clip truncates, so the levels round)
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
@@ -288,7 +286,7 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
       // a unit: two luma blocks, then its chroma halves (720p60: cells 0-21 and 22-43, Cb 44-52, Cr 53-61)
       for (int j = 0; j < 2; j++) {
         luma(block_bits<LC>(unit + LC * j), coef);
-        idct<8, 32, 7, 6>(coef, LUMA_GAIN * 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
+        idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
         chroma(block_bits<CC>(unit + 2 * LC + CC * j), coef);
         idct<16, 16, 5, 4>(coef, 127.0f / 1920, j ? &Cr[0][u * 16] : &Cb[0][u * 16], W);
       }
@@ -297,7 +295,7 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
     for (int i = 0; i < 8; i++) {
       uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
       for (int x = 0; x < w; x++) {
-        const float L = MID + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
+        const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
         const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
                             uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;
         // R, G, B, 255 in memory order (little-endian). The builtin, not std::memcpy: Android builds define

@@ -223,15 +223,11 @@ watch's decoder, made with the watch's first block of samples and gone with the 
     and the phone's reception: in that recording it read 1.5 to 2 % of the bits in a block's second half wrong (those
     on the cells' inner or outer level; under 1 % of the first half's, on their quadrant), so about half the blocks
     carry a wrong bit, mostly in fine detail, where the goggles had them right.
-  - *Levels* (`blocks.h` `LUMA_GAIN`): the goggles show the brightness thumb's way of drawing gives as Y (128 + the
-    inverse DCT) at 1.105 Y + 25.5, the colour differences as they are (their gain 1.00-1.04). A straight line from the
-    DVR's black, Y = -23, to its white, Y = 208: binned both ways and by quantiles the gain agrees to 0.01 and the
-    lift to 0.1, and on the second recording, used in no fit, it is 1.095 and 26.2. Drawn at thumb's levels the
-    picture was underexposed: Y from -23 to 0 all black, the rest about 25 levels darker than the goggles show it.
-    The decoder now draws on the goggles' levels (the gain is in the luma's inverse-DCT scale and the lift in its
-    middle grey, so it costs nothing). Whether the goggles' own brightness setting moves them is not known: these
-    are one pair of goggles' DVR.
-  - *Sharpness:* scaled as the goggles scale, on their levels and put through an H.264 at the DVR's rate, the
+  - *Levels:* the DVR is lighter than thumb's way of drawing (Y = 128 + the inverse DCT): 1.105 Y + 25.5, from its
+    black at Y = -23 to its white at Y = 208, the colour differences as they are (their gain 1.00-1.04); 1.095 and
+    26.2 on the second recording. That is taken to be the recording goggles' brightness setting, not the format, so
+    the decoder keeps thumb's levels; the comparisons here put the decoder's picture on the DVR's levels first.
+  - *Sharpness:* scaled as the goggles scale, on the DVR's levels and put through an H.264 at the DVR's rate, the
     decoder's frames have the DVR's amount of detail within 5 % in every band from 0.03 to 0.5 cycles a pixel. (Drawn
     through the fitted kernel instead they look soft beside the DVR: that kernel has the codec's softening in it.)
   - *What the DVR cannot tell:* the colour's 8 to 15 (its colour is at half the lines; their step is the format's
