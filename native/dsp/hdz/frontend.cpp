@@ -822,8 +822,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const int na = LAY.n_all_data;
-  const bool picture = kinds_.picture(s, e.shares.inner);
-  if (picture) {  // ofdm.py's constellation error: symbols with inner-ring points
+  const bool picture = kinds_.picture(s, e.shares);
+  if (picture) {  // ofdm.py's constellation error: of the picture symbols (those with inner-ring points)
     const double err = double(e.err) / na, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
   }
