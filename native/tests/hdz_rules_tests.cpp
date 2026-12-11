@@ -253,16 +253,16 @@ static void a_symbols_kind_by_how_its_cells_lie() {
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook), by_share(kLook);
   uint64_t s = 0;
-  const auto picture = [&](float share, float axes, float own = -1) {
+  const auto picture = [&](float share, float axes) {  // (the rule does not ask the share by the symbol's own power)
     by_share.picture(s, {.inner = share, .own = share, .axes = 0.0f});  // the same shares, their lie unknown
-    return k.picture(s++, {.inner = share, .own = own < 0 ? share : own, .axes = axes});
+    return k.picture(s++, {.inner = share, .own = share, .axes = axes});
   };
   int clean = 0;  // clean picture symbols: the line at 0.129
   for (int i = 0; i < 200; i++) clean += picture(0.258f, -0.9f);
   CHECK(clean == 200 && std::fabs(k.line() - 0.129f) < 1e-4f);
-  // points on the axes are the header's kind: clean, in a fall (every point inside the inner square, by the symbol's
-  // own power none), with a share just over the line, and in noise (fewer of their cells by the axes: 0.6)
-  CHECK(!picture(0.003f, 0.99f) && !picture(0.99f, 0.96f, 0.0f) && !picture(0.152f, 0.98f) && !picture(0.141f, 0.6f));
+  // points on the axes are the header's kind: clean, in a fall (every point inside the inner square), with a share
+  // just over the line, and in noise (fewer of their cells by the axes: 0.6)
+  CHECK(!picture(0.003f, 0.99f) && !picture(0.99f, 0.96f) && !picture(0.152f, 0.98f) && !picture(0.141f, 0.6f));
   CHECK(!picture(0.30f, 0.25f));  // (sure from 0.2: lower than the cells' rule asks, a_symbols_cells_by_how_they_lie)
   // 16QAM's cells are a picture symbol's: a fade's end (the scale too small, no point inside), and in noise
   CHECK(picture(0.0f, -0.7f) && picture(0.05f, -0.2f));
