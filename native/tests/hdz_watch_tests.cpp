@@ -160,7 +160,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(wrong == 0);
   CHECK(played.levels >= static_cast<int>(rounds * kSeconds * 10) - 1);  // one every 100 ms
   CHECK(played.level > 120 && played.level < 180);  // the transmitter's 150, the stronger antenna's
-  // what it says of itself (the front end's part is renewed every 0.1 s)
+  // what it says of itself
   CHECK(st.antennas == antennas);
   CHECK(st.fe.mode == &mode && st.std_name() == std::string("HDZero ") + mode.name);
   CHECK(st.fe.frames >= static_cast<uint64_t>(sent / 3) && st.fps > 0);  // (fps: by the clock, whatever the pace)
@@ -240,6 +240,38 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   CHECK(same == static_cast<int>(got[1].pictures.size()));
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
+}
+
+// The status is of the moment it is asked, as the radio's around it is: the front end's frames, EVM and signal as of
+// its last block, not of up to 0.1 s before. Asked after every bank of a watch at the adapter's pace, its frames are
+// as many as the decoder has already given, or one fewer (the front end counts a frame before the decoder has it, but
+// the decoder may finish one while the front end waits for its next block; two leaves room for a busy computer); a
+// copy renewed every 0.1 s falls behind by as many frames as 0.1 s holds (6 at 60 fps), which on a phone's bench read
+// as 9 frames lost at 90 fps and, the EVM of a fading signal being of its last few ms, as 3 to 8 dB of it.
+static void the_status_is_of_the_moment() {
+  const Banks banks = banks_of_the_vtx();
+  HdzWatch::Settings settings;
+  std::atomic<int> given{0};
+  int behind = 0, most_behind = 0, asked = 0;
+  {
+    HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &) { given++; });
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = Clock::now();
+    size_t n = 0;
+    for (int r = 0; r < 4; r++)
+      for (const auto &bank : banks) {
+        std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
+        watch.bank(bank, std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
+        const int had = given;  // (before the status is asked: a frame given since is not held against it)
+        const int short_by = had - static_cast<int>(watch.status().fe.frames);
+        asked++, behind += short_by > 1, most_behind = std::max(most_behind, short_by);
+      }
+  }
+  if (g_verbose)
+    std::printf("status of the moment: asked %d times, %d frames given at most ahead of its count, %d times more than "
+                "one; %d frames given\n", asked, most_behind, behind, given.load());
+  CHECK(given >= 4 * static_cast<int>(kSeconds * hdz::k720p60.fps()) / 3);
+  CHECK(most_behind <= 2);
 }
 
 // A VTX in the narrow band (540p60), watched first in the wide band: its front end never locks, and the samples show
@@ -467,7 +499,7 @@ static void antenna_b_lined_up_with_a(const Banks &banks) {
   {
     HdzWatch watch({kOffsetHz, Diversity::Combine, true}, settings, [&](const Frame &) {
       const HdzWatch::Status st = the_watch.load()->status();
-      if (!st.fe.locked || st.snr_db[0] <= 0) return;  // (the front end's part is renewed every 0.1 s)
+      if (!st.fe.locked || st.snr_db[0] <= 0) return;
       read++;
       alike += st.snr_db[0] == st.snr_db[1];
       apart = std::max(apart, std::abs(st.snr_db[0] - st.snr_db[1]));
@@ -509,6 +541,7 @@ int main(int argc, char **argv) {
   a_watch(banks_of_the_vtx(hdz::k540p90, 0xEE, 0x55), Diversity::Best, 4, hdz::k540p90, "4:3");
   a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60, "4:3");
   a_watch_in_the_wrong_band();
+  the_status_is_of_the_moment();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);

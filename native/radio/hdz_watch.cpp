@@ -297,7 +297,7 @@ void HdzWatch::frontend_loop() {
   std::shared_ptr<hdz::FrontEnd> fe;  // shared with the batches the equalizer thread still holds
   hdz::Status st{};                   // fe's, after its last block (as made: no front end)
   Load load(_load_fe);
-  auto t_prev = Clock::now(), t_look = t_prev;  // t_look: the thread's core and the status, every 0.1 s
+  auto t_prev = Clock::now(), t_look = t_prev;  // t_look: the thread's core, every 0.1 s
   bool deep = false;  // the queue is half full and that was logged
   Block blk;
   while (!_stop) {
@@ -319,6 +319,14 @@ void HdzWatch::frontend_loop() {
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
       st = fe->status();
+      // For the radio's status, after every block, as the rest of that status is of the moment it is asked: the EVM
+      // and the antennas' signal are of the last few ms, so a copy up to 0.1 s old (one renewed every 0.1 s) reads
+      // another stretch of a fading signal, 3 to 8 dB of EVM off on a phone's recording, and up to 9 frames short at
+      // 90 fps (2026-12-10, LG G7 bench). A lock and a copy a block: nothing the LG G7's profile can tell apart.
+      {
+        std::lock_guard<std::mutex> l(_fm);
+        _stat = st;
+      }
       // for Best's selector on the DSP thread: is the antenna in use weak?
       _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
       load.add(since_s(ta));
@@ -335,14 +343,16 @@ void HdzWatch::frontend_loop() {
     } else if (fe) {  // no samples for a while (the stream stalled): the old front end and its status go
       fe.reset();
       st = {};
+      {
+        std::lock_guard<std::mutex> l(_fm);
+        _stat = st;
+      }
       _fe_locked = false, _fe_reading = 0;
     }
     if (since_s(t_look) >= 0.1) {
       t_look = Clock::now();
       if (pin.keep(_set.pin) && _repins++ == 0)
         KP_LOGW("radio: HDZero front end thread moved off cpu%d by Android: put back (counted in the status)", pin.core());
-      std::lock_guard<std::mutex> l(_sm);
-      _stat = st;  // (the app asks for the status four times a second)
     }
     load.second();
   }
@@ -450,19 +460,22 @@ HdzWatch::Status HdzWatch::status() const {
   s.load_b = _load_b, s.load_fe = _load_fe, s.load_eq = _load_eq, s.load_decode = _load_decode;
   s.dropped_fe = _fq.dropped(), s.dropped_eq = _eq.dropped(), s.dropped_decode = _dq.dropped();
   s.repins = _repins;
+  {
+    std::lock_guard<std::mutex> l(_fm);
+    s.fe = _stat;
+  }
   std::lock_guard<std::mutex> l(_sm);
-  s.fe = _stat;
   s.level = _level, s.level_a = _level_a, s.level_b = _level_b;
-  s.snr_db[0] = _stat.ant_snr_db[0], s.snr_db[1] = _stat.ant_snr_db[1];
-  if (s.active >= 0 && _stat.ants > 0) {
+  s.snr_db[0] = s.fe.ant_snr_db[0], s.snr_db[1] = s.fe.ant_snr_db[1];
+  if (s.active >= 0 && s.fe.ants > 0) {
     // Best: the front end reads the antenna in use alone. The idle one's figure is an estimate: that reading moved by
     // the two levels' ratio (what the selector compares). None without a reading or a level.
-    const double r = _stat.ant_snr_db[0], lv[2] = {_level_a, _level_b};
+    const double r = s.fe.ant_snr_db[0], lv[2] = {_level_a, _level_b};
     const double idle = r > 0 && lv[0] > 0 && lv[1] > 0 ? r + 20 * std::log10(lv[!s.active] / lv[s.active]) : 0;
     s.snr_db[s.active] = static_cast<float>(r), s.snr_db[!s.active] = static_cast<float>(idle);
   }
   s.undecoded = hdz::undecoded_mode(_osd);
-  s.aspect = hdz::picture_aspect(*_stat.mode, _osd);
+  s.aspect = hdz::picture_aspect(*s.fe.mode, _osd);
   s.link_packets = _osd.packets, s.link_bad = _osd.bad;
   s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
   // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)

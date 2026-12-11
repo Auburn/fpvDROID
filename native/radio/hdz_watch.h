@@ -218,8 +218,9 @@ private:
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};
+  mutable std::mutex _fm;  // _stat (a lock of its own: the decode thread holds _sm for each frame's copy of _osd)
+  hdz::Status _stat{};     // the front end's, after its last block (frontend_loop)
   mutable std::mutex _sm;  // the status's values below
-  hdz::Status _stat{};     // the front end's, every 0.1 s
   hdz::Osd _osd{};         // the data link's (the OSD screen), as the equalizer thread last had it
   double _level = 0, _level_a = 0, _level_b = 0;
 
