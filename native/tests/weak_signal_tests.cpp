@@ -1,7 +1,10 @@
-// kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal"): the hold and its fold, a fade,
+// kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal.*"): the hold and its fold, a fade,
 // a weak signal from the start, nothing for a moment, a dropout, a block missing, colour in noise, the channel
 // filter and the colour behind it, how noisy a clean signal's sync reads, and a signal upside down (from the start,
 // and only at first). What it shares with kp_decoder_tests (decoder_tests.cpp) is in decoder_tests.h.
+//
+//   kp_weak_signal_tests              every case; exits 1 if any fails
+//   kp_weak_signal_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -14,6 +17,7 @@
 #include <vector>
 
 #include "burst_lock.h"
+#include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
 #include "filter_colour.h"
@@ -677,24 +681,29 @@ static void acquired_upside_down_then_upright() {
                  same_pictures(up.pics, w.pics, 8, 3) ? "yes" : "no");
 }
 
-int main() {
+// Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
+static const TestCase kCases[] = {
+    KP_CASE(the_fold_finds_the_hsync),
+    KP_CASE(noisy_by_how_much_of_the_time),
+    KP_CASE(the_channel_filter_stays_through_a_wavering_sync),
+    KP_CASE(the_grid_is_held_through_a_fade),
+    KP_CASE(a_weak_signal_from_the_start),
+    KP_CASE(nothing_for_a_moment_and_for_long),
+    KP_CASE(a_dropout_is_coasted_through),
+    KP_CASE(a_block_missing_from_a_weak_signal),
+    KP_CASE(a_clean_signal_reads_clean),
+    KP_CASE(a_moderately_noisy_signal_has_calm_colour),
+    KP_CASE(a_noisy_signal_keeps_its_colour),
+    KP_CASE(a_noisy_signal_gets_a_channel_filter),
+    KP_CASE(the_filter_takes_of_a_colour_by_its_brightness),
+    KP_CASE(the_colour_is_evened_out_behind_the_filter),
+    KP_CASE(a_signal_upside_down_is_the_same_picture),
+    KP_CASE(acquired_upside_down_then_upright),
+};
+
+int main(int argc, char **argv) {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
-  the_fold_finds_the_hsync();
-  noisy_by_how_much_of_the_time();
-  the_channel_filter_stays_through_a_wavering_sync();
-  the_grid_is_held_through_a_fade();
-  a_weak_signal_from_the_start();
-  nothing_for_a_moment_and_for_long();
-  a_dropout_is_coasted_through();
-  a_block_missing_from_a_weak_signal();
-  a_clean_signal_reads_clean();
-  a_moderately_noisy_signal_has_calm_colour();
-  a_noisy_signal_keeps_its_colour();
-  a_noisy_signal_gets_a_channel_filter();
-  the_filter_takes_of_a_colour_by_its_brightness();
-  the_colour_is_evened_out_behind_the_filter();
-  a_signal_upside_down_is_the_same_picture();
-  acquired_upside_down_then_upright();
+  run_cases(kCases, argc, argv);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

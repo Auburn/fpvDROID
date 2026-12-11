@@ -108,9 +108,25 @@ if(NOT ANDROID)
   endif()
 endif()
 
-# ---- unit tests (desktop only): ctest --test-dir <build dir> ----
+# ---- unit tests (desktop only): ctest --test-dir <build dir> -j <how many at once> ----
 if(NOT ANDROID)
   enable_testing()
+  # A test program whose cases have names (tests/cases.h) gets a ctest entry a case, NAME.CASE, the program run with
+  # that case alone: ctest -j then runs its cases side by side. The names are read out of the program's own table (the
+  # KP_CASE lines of its source; a change to that file configures again), and NAME.cases fails if they are not the
+  # ones the program lists.
+  function(kp_case_tests name target source)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${source})
+    file(READ ${source} text)
+    string(REGEX MATCHALL "KP_CASE\\([A-Za-z0-9_]+\\)" cases "${text}")
+    list(TRANSFORM cases REPLACE "KP_CASE\\((.*)\\)" "\\1")
+    foreach(case ${cases})
+      add_test(NAME ${name}.${case} COMMAND ${target} ${case})
+    endforeach()
+    list(JOIN cases "," cases)
+    add_test(NAME ${name}.cases COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${target}> -DCASES=${cases}
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_cases.cmake)
+  endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
                  radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/recording.cpp
@@ -135,7 +151,7 @@ if(NOT ANDROID)
   add_executable(kp_weak_signal_tests tests/weak_signal_tests.cpp)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
-  add_test(NAME weak_signal COMMAND kp_weak_signal_tests)
+  kp_case_tests(weak_signal kp_weak_signal_tests tests/weak_signal_tests.cpp)
   # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
   add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
@@ -165,7 +181,7 @@ if(NOT ANDROID)
   target_include_directories(kp_hdz_tests PRIVATE tools radio)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
-  add_test(NAME hdz COMMAND kp_hdz_tests)
+  kp_case_tests(hdz kp_hdz_tests tests/hdz_tests.cpp)
   # ... and the rules its front end goes by, each by itself on numbers: a symbol's kind (dsp/hdz/symbol_kind.h), the
   # mode the frames and the VTX's status say (dsp/hdz/mode.h)
   add_executable(kp_hdz_rules_tests tests/hdz_rules_tests.cpp)
@@ -182,6 +198,10 @@ if(NOT ANDROID)
     target_link_libraries(kp_hdz_watch_tests PRIVATE fpvdroid_dsp hdz_dsp wsdrcore Threads::Threads)
     target_compile_options(kp_hdz_watch_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME hdz_watch COMMAND kp_hdz_watch_tests)
+    # One entry, its watches one after another (each has the radio's threads, at the adapter's pace), and so the
+    # longest by half: about 30 s. ctest -j begins with it, in a build folder where it has not timed the tests yet too
+    # (there it begins them in this file's order, and all of them would wait on this one for 10 s more)
+    set_tests_properties(hdz_watch PROPERTIES COST 30)
   endif()
   # the screen's picture delay (render/latency.h: no GL in it)
   add_executable(kp_screen_tests tests/screen_tests.cpp render/latency.cpp)
