@@ -32,6 +32,13 @@
 > elsewhere, the window is moved there (`FrontEnd::move_window`: the carrier and the clock kept) where kepyur's locks
 > again over 200 symbols, which the next missing samples often fell among ("Moving the window after missing
 > samples").
+>
+> The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
+> counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
+> neighbours. Unwrapping the channel's rotations through it took the wrong root now and then, and every carrier from
+> there to the band's centre was equalized upside down: on a 540p60 recording a grid of wrong blocks in every frame.
+> `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and in the narrow band unwraps along the
+> channel's mean turn from one comb carrier to the next. Measured in the same file, "The adapter's DC".
 
 # kepyur-hd native decoder
 
@@ -143,16 +150,6 @@ On the weak recordings the Python's own decisions are the limit: the native deco
 than it agrees with itself. 21 of `colours`' 91 reference frames are left out: the Python misread a symbol's
 pilot phase there (its 4-symbol cycle breaks), which shifts the rest of the frame by one cell. The native front
 end follows the cycle instead (a flywheel; per-symbol readings only vote).
-
-The adapter's notch is its DC canceller, at the samples' 0 Hz (carriers 64–80 above: the VTX 2 MHz from the tuned
-centre). Where a comb carrier lies within one or two carriers of it, the channel estimate there is turned by up
-to 90 degrees, and the rotations unwrapped through it took the wrong root now and then: every carrier from there to
-the band's centre came out upside down. The first real 540p60 recording (2026-12-05, the DC at narrow carrier
-114.9, one under the comb carrier 116) showed it as a grid of wrong blocks in every frame and, with Combine, ten of
-59 frames going static partway down. The front end now takes that comb carrier from its neighbours (`channel_gain`,
-`dc_comb`), and in the narrow band unwraps the rotations against the channel's mean turn per comb gap (about −50
-degrees on the real recordings) rather than against none: on that recording 3.9 % of blocks off → 1.2 % with
-Combine, 7.6 % → 1.3 % with antenna A alone, no static frames, and antenna B alone, which gave no frame, 1.7 %.
 
 Averaging length against agreement (cells equal outside the notch); it is not what limits the weak recordings:
 
