@@ -840,10 +840,12 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
     const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
     _h[i] = k == 0 ? 0.5f : static_cast<float>(std::sin(M_PI * k / 2) / (M_PI * k) * w);
   }
-  _wr.assign(kHb + kTab, 0.f);
-  _wi.assign(kHb + kTab, 0.f);
-  if (_decimate)  // (a chunk's outputs, the halfband's reach or the channel filter's room, the four-wide overrun)
-    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
+  if (_decimate) {  // (a chunk's outputs, the halfband's reach or the channel filter's room, a pass's overrun)
+    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 4 * kHbGroups, 0.f);
+  } else {
+    _wr.assign(kHb + kTab, 0.f);
+    _wi.assign(kHb + kTab, 0.f);
+  }
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);
