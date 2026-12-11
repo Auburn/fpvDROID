@@ -328,7 +328,10 @@ static void a_weak_signal() {
 // lock's own) every frame has all its cells in the right quadrant. (The front end before took them for picture symbols
 // at the falls: 23 to 27 frames of 36 to 54 with their cells moved, on this transmitter, whose header's kind now lie on
 // the axes as a real VTX's do. The inner and outer levels go wrong at the steps whatever the front end does: the
-// scale's lag.)
+// scale's lag.) And a header in a fall is found by how its symbols' cells lie too (symbol_kind.h picture), so every
+// frame comes but the lock's and the first that settle the mode: 35 of the 36 sent in 720p60, 50 of 54 in 540p90 crop,
+// 32 of 36 in 1080p30. (By the share's line alone a header at a fall was 13 picture symbols and its frame lost: 33,
+// 42 and 24 came.)
 static void fast_fades_keep_the_cells_in_place() {
   for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30}) {
     hdztx::Options o;
@@ -346,8 +349,160 @@ static void fast_fades_keep_the_cells_in_place() {
     double worst = 1;
     for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
     if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
-    CHECK(r.quads.size() >= 20);  // (frames whose header a fade took are lost: as many before)
+    CHECK(r.frames >= int(secs * m->fps()) - 6);  // (the lock, and the first frames that settle the mode)
     CHECK(worst >= 0.99);
+  }
+}
+
+// Samples go missing (a lost bank, a full queue, a recording played again): the symbols after the break start somewhere
+// else in the samples, and the front end must find them again. Where they have moved by 256 or 512 samples of a
+// symbol's 1056, from either neighbour (so 544 and 800 too), or by 128, the continual pilots still look coherent: all
+// sit on carriers that are multiples of 4, and such a move turns each by whole turns. The front end before held its
+// lock there with the window off the symbols, frame after frame of noise started on schedule, until half a second
+// without a picture made it start over (30 frames of 720p60; at 512 and 544 a run of incoherent symbols came sooner
+// by chance). Now the equalizer says that it cannot read the symbols, the cyclic prefix is asked, and the window is
+// put onto the symbols again as after any other break (missing_samples_keep_the_lock): after each, no wait for a whole
+// frame is longer than three frame periods (two, as measured: the frame the break cut), in both bands.
+static void samples_go_missing() {
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = mode;
+    o.offset_hz = 1e6;
+    o.snr_db = 35;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    Sent sent{tx};
+    constexpr size_t kBank = 16384;
+    const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
+    uint64_t pushed = 0;            // samples the decoder has had
+    std::vector<uint64_t> good;     // `pushed` at each frame that came cell for cell as sent
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+      if (sent.nearest(cells, n, m).equal >= 0.999) good.push_back(pushed);
+    };
+    std::vector<int16_t> a(2 * kBank), lost(2 * 4096);
+    const auto run = [&](double seconds) {
+      for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kBank) {
+        tx.next(a.data(), nullptr, kBank);
+        fe.push(a.data(), kBank, on_frame);
+        pushed += kBank;
+      }
+    };
+    run(0.15);
+    CHECK(!good.empty());
+    for (const int moved : {256, 512, 544, 800, 128}) {
+      // as many of the transmitter's samples as move the symbols by `moved` never reach the decoder
+      const size_t pairs = size_t(std::lround(moved * hdztx::kFs / rate));
+      tx.next(lost.data(), nullptr, pairs);
+      const uint64_t at = pushed;
+      const size_t before = good.size();
+      run(0.15);
+      // the longest wait for a whole frame from the break on (the frame the break cut may still come whole right
+      // after it: its last symbols were in before)
+      uint64_t last = at, longest = 0;
+      for (size_t i = before; i < good.size(); i++) longest = std::max(longest, good[i] - last), last = good[i];
+      longest = std::max(longest, pushed - last);
+      if (g_verbose)
+        std::printf("%s, %zu samples missing (the symbols %d on): %zu whole frames in the 0.15 s after, the longest "
+                    "wait for one %.2f frame periods\n", mode->name, pairs, moved, good.size() - before,
+                    double(longest) / period);
+      CHECK(double(longest) <= 3 * period);
+    }
+    CHECK(fe.status().locked);
+  }
+}
+
+// After missing samples the front end finds the symbols again without a new lock: the cyclic prefix's answer says
+// where they start now, and nothing else has changed (the carrier, the clock, the channel), so the window is moved
+// onto them (FrontEnd::move_window) instead of a lock's 200 symbols. Through one lost bank (wifi-sdr's 8192 samples),
+// two of them 12 symbols apart (the phone loses them so), three in 30 symbols, and moves the continual pilots do not
+// show (256, 512 and 800 samples of the band's): the front end is locked after every bank pushed, and no wait for a
+// whole frame from a break on is longer than three frame periods (the frame the break cut, and the next when its
+// header fell where the break was being found). And a burst of breaks a few symbols apart, which no answer of the
+// prefix outlasts: its moves are not read, the front end locks again (MOVES_UNREAD), and whole frames come within
+// three frame periods of the burst's end. In both bands.
+static void missing_samples_keep_the_lock() {
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = mode;
+    o.offset_hz = 1e6;
+    o.snr_db = 35;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    Sent sent{tx};
+    constexpr size_t kBank = 8192;
+    const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
+    const auto pairs_of = [&](double samples) { return size_t(std::lround(samples * hdztx::kFs / rate)); };  // (the band's)
+    uint64_t pushed = 0;         // samples the decoder has had
+    std::vector<uint64_t> good;  // `pushed` at each frame that came cell for cell as sent
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+      if (sent.nearest(cells, n, m).equal >= 0.999) good.push_back(pushed);
+    };
+    std::vector<int16_t> a(2 * kBank);
+    bool held = true;  // locked after every push
+    const auto push = [&](size_t n) {
+      for (size_t k = 0; k < n; k += kBank) {
+        const size_t m = std::min(kBank, n - k);
+        tx.next(a.data(), nullptr, m);
+        fe.push(a.data(), m, on_frame);
+        pushed += m;
+        held = held && fe.status().locked;
+      }
+    };
+    const auto lose = [&](size_t n) {
+      for (size_t k = 0; k < n; k += kBank) tx.next(a.data(), nullptr, std::min(kBank, n - k));
+    };
+    // the longest wait for a whole frame from `at` on
+    const auto longest_from = [&](uint64_t at, size_t from) {
+      uint64_t last = at, longest = 0;
+      for (size_t i = from; i < good.size(); i++) longest = std::max(longest, good[i] - last), last = good[i];
+      return std::max(longest, pushed - last);
+    };
+    push(size_t(0.15 * hdztx::kFs));
+    CHECK(fe.status().locked && !good.empty());
+    const size_t sym = pairs_of(1056);  // a symbol's pairs
+    struct Break {
+      const char *what;
+      std::vector<size_t> lost;  // pairs lost, with a symbol's pairs ...
+      size_t apart;              // ... times this between them
+    };
+    const Break breaks[] = {{"a bank", {kBank}, 0},
+                            {"two banks 12 symbols apart", {kBank, kBank}, 12},
+                            {"three banks in 30 symbols", {kBank, kBank, kBank}, 15},
+                            {"256 samples", {pairs_of(256)}, 0},
+                            {"512 samples", {pairs_of(512)}, 0},
+                            {"800 samples", {pairs_of(800)}, 0}};
+    for (const Break &b : breaks) {
+      const uint64_t at = pushed;
+      const size_t before = good.size();
+      held = true;
+      for (size_t i = 0; i < b.lost.size(); i++) {
+        if (i) push(b.apart * sym);
+        lose(b.lost[i]);
+      }
+      push(size_t(0.12 * hdztx::kFs));
+      const uint64_t longest = longest_from(at, before);
+      if (g_verbose)
+        std::printf("%s, %s missing: %s, %zu whole frames in the 0.12 s after, the longest wait for one %.2f frame "
+                    "periods\n", mode->name, b.what, held ? "locked throughout" : "LOCKED AGAIN",
+                    good.size() - before, double(longest) / period);
+      CHECK(held);
+      CHECK(double(longest) <= 3 * period);
+    }
+    // the burst: 300 samples lost every 6 symbols, 40 times
+    held = true;
+    for (int i = 0; i < 40; i++) push(6 * sym), lose(pairs_of(300));
+    const bool held_burst = held;
+    const uint64_t end = pushed;
+    const size_t before = good.size();
+    push(size_t(0.15 * hdztx::kFs));
+    const uint64_t longest = longest_from(end, before);
+    if (g_verbose)
+      std::printf("%s, a burst of breaks: %s, then %zu whole frames in 0.15 s, the longest wait for one %.2f frame "
+                  "periods\n", mode->name, held_burst ? "locked throughout" : "locked again", good.size() - before,
+                  double(longest) / period);
+    CHECK(!held_burst);
+    CHECK(double(longest) <= 3 * period);
+    CHECK(fe.status().locked);
   }
 }
 
@@ -834,6 +989,8 @@ static const TestCase kCases[] = {
     KP_CASE(an_off_clock_and_noise),
     KP_CASE(a_weak_signal),
     KP_CASE(fast_fades_keep_the_cells_in_place),
+    KP_CASE(samples_go_missing),
+    KP_CASE(missing_samples_keep_the_lock),
     KP_CASE(nothing_there),
     KP_CASE(two_antennas_combined_through_fades),
     KP_CASE(the_better_antenna),
