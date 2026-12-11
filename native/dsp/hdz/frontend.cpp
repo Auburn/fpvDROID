@@ -4,6 +4,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "band.h"
@@ -46,6 +47,7 @@ bool whole_frames(uint64_t gap, Band band) {
 constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule without their header being seen
 constexpr int UNREAD = 8;                 // symbols in a row the equalizer cannot read before the cyclic prefix is asked ...
 constexpr int UNREAD_EVERY = 64;          // ... and again every so many while that goes on
+constexpr int MOVES_UNREAD = 3;           // window moves in a row the equalizer did not read after: then lock again
 constexpr int GAIN_EVERY = 4;             // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
 constexpr double KP = 0.1, KI = 0.0025, KF = 0.02;  // timing (proportional, integral) and carrier loop gains
@@ -367,6 +369,16 @@ bool FrontEnd::acquire() {
   sym_t_ = double(a + best_i);
   drift_ = 0;
   nco_at_ = double(a), nco_phase_ = 0;
+  fresh_symbols();
+  noise_[0] = noise_[1] = -1;  // none yet
+  lock_moves_ = moves_;
+  eq_event(EqIn::Lock);
+  return true;
+}
+
+// What the sync side learns of the symbols from the window's place on, started afresh (a lock, a move): the continual
+// pilots' reference, the pilot cycle's votes, the channel window, the count of symbols.
+void FrontEnd::fresh_symbols() {
   have_ref_ = false;
   std::fill(ph_votes_, ph_votes_ + 4, 0.0f);
   bad_ = 0;
@@ -374,18 +386,36 @@ bool FrontEnd::acquire() {
   seen_frames_ = frames_;
   for (int x = 0; x < ants_; x++) std::fill(h2_sum_[x].begin(), h2_sum_[x].end(), 0.0);
   std::fill(h2_cnt_.begin(), h2_cnt_.end(), 0);
-  noise_[0] = noise_[1] = -1;  // none yet
-  eq_event(EqIn::Lock);
+}
+
+// Missing samples moved the symbols: the cyclic prefix puts their start `move` samples from the window's (more than the
+// prefix's length). Nothing else changed: the VTX's carrier and clock (cfo_, drift_), the channel and its noise are as
+// they were, so the window is put onto the symbols there and what goes with its place (fresh_symbols, and on the
+// equalizer's side the frames: a Moved event, as a lock's) starts again, without the 200 symbols a lock reads, which
+// is where the next missing samples fell when they came every few milliseconds, and the lock then sat on the side of
+// them that held more of its symbols (MEASURED: docs/development.md, "Missing samples"). Not when the equalizer could
+// not read the symbols after the last MOVES_UNREAD moves (since the lock): false, and the caller locks again, so a
+// prefix that noise misleads is not followed for long. (Not after the last one alone: the banks the phone loses often
+// come two or three within 10 to 25 symbols, before the equalizer can say that it reads the symbols after a move.)
+bool FrontEnd::move_window(int move) {
+  if (moves_ - std::max(lock_moves_, moves_read_.load()) >= uint32_t(MOVES_UNREAD)) return false;
+  sym_t_ = std::floor(sym_t_) + move;
+  fresh_symbols();
+  eq_event(EqIn::Moved, ++moves_);
   return true;
 }
 
-void FrontEnd::eq_event(EqIn::Kind k) {
-  if (eq_out_) eq_out_->emplace_back().kind = k;
-  else eq_apply(k);
+void FrontEnd::eq_event(EqIn::Kind k, uint32_t n) {
+  if (eq_out_) {
+    EqIn &e = eq_out_->emplace_back();
+    e.kind = k, e.sym = n;
+  } else {
+    eq_apply(k, n);
+  }
 }
 
-void FrontEnd::eq_apply(EqIn::Kind k) {
-  if (k == EqIn::Unlock && in_frame_) dropped_++;
+void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
+  if (k != EqIn::Lock && in_frame_) dropped_++;  // (a move: the frame the missing samples cut)
   in_frame_ = false, special_run_ = 0, unread_ = 0;
   have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
   kinds_.reset();
@@ -395,6 +425,10 @@ void FrontEnd::eq_apply(EqIn::Kind k) {
   gain_ok_ = false;
   dl_.reset();
   if (k == EqIn::Lock) signal_[0] = signal_[1] = 0;
+  // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on (frame_symbol), from a move's
+  // first; and after a move, whether it reads them
+  unread_from_ = k == EqIn::Moved ? 0 : ACQ_SYMS / 2;
+  eq_move_ = n, read_run_ = k == EqIn::Moved ? 0 : -1;
 }
 
 void FrontEnd::unlock() {
@@ -427,13 +461,14 @@ double FrontEnd::fft_symbol(double start) {
   return 2 * M_PI * (frac - BACK) / N;  // the window is `frac - BACK` samples off the prefix's end
 }
 
-// How far from the window's place the cyclic prefix puts the symbols' start, in samples (0 to T / 2), by the 8 symbols
-// before the one at sym_t_; -1: they show no prefix (no signal).
-int FrontEnd::prefix_away() const {
+// Where the cyclic prefix puts the symbols' start, by the 8 symbols before the one at sym_t_: `move` samples from the
+// window's place (-T / 2 < move <= T / 2). False: they show no prefix (no signal).
+bool FrontEnd::prefix_move(int &move) const {
   std::complex<double> cw;
   int at;
-  if (!cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) return -1;
-  return std::min(at, T - at);
+  if (!cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) return false;
+  move = at <= T / 2 ? at : at - T;
+  return true;
 }
 
 void FrontEnd::track(const FrameFn &on_frame) {
@@ -497,18 +532,22 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // The pilots lose coherence with their running reference in two ways. In flight the channel changes faster than
     // the reference follows, or fades (3 to 4 times a second on a Quest; unlocking there cost the frame, 200 symbols
     // of re-lock and the next frame): the symbols still sit where the window is, so the loops hold and the symbols
-    // go on to the equalizer. Or samples went missing and the window is off the symbols: lock again at once. The
-    // cyclic prefix tells which, whatever the channel: after 8 such symbols, and every 64 while it cannot (no
-    // signal), where it puts the symbols' start. HOLD symbols without an answer is a lost signal.
+    // go on to the equalizer. Or samples went missing and the window is off the symbols: the window onto them again
+    // at once (move_window, else a new lock). The cyclic prefix tells which, whatever the channel: after 8 such
+    // symbols, and every 64 while it cannot (no signal), where it puts the symbols' start. HOLD symbols without an
+    // answer is a lost signal.
     const bool good = coherence >= 0.5f, was_good = bad_ == 0;
     bad_ = good ? 0 : bad_ + 1;
     if (bad_ >= 8 && bad_ % 64 == 8) {
-      const int away = prefix_away();
-      if (away > 8) {  // the symbols start somewhere else
-        unlock();
-        return;
+      int move;
+      if (prefix_move(move)) {
+        if (std::abs(move) > 8) {  // the symbols start somewhere else
+          if (move_window(move)) continue;
+          unlock();
+          return;
+        }
+        have_ref_ = false;  // in place: the next symbol's pilots are the reference (bad_ stays: no carrier step from it)
       }
-      if (away >= 0) have_ref_ = false;  // in place: the next symbol's pilots are the reference (bad_ stays: no carrier step from it)
     }
     // The pilots do not show every window that is off the symbols. They are the same every symbol, on carriers that
     // are multiples of 4 (all but four of them of 8): a window 256 or 512 samples from a symbol's, the one before or
@@ -518,11 +557,14 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // lock found across missing samples) holds wherever the window is. What the equalizer gets then lies as neither
     // kind of symbol (frame_symbol), and when it says so the cyclic prefix is asked here as well: as the window is
     // now, since the equalizer's word comes half a channel window late, and under push_sync a queue's length.
-    // Elsewhere by more than the prefix's own length (nearer, the timing loop and the equalizer take it): lock again.
-    // In place, or no prefix: nothing changes. A picture the equalizer can read is never asked about.
+    // Elsewhere by more than the prefix's own length (nearer, the timing loop and the equalizer take it): the window
+    // onto the symbols (move_window, else a new lock). In place, or no prefix: nothing changes. A picture the
+    // equalizer can read is never asked about.
     if (const uint32_t asks = prefix_asks_; asks != asks_seen_) {
       asks_seen_ = asks;
-      if (sym_in_ >= 8 && prefix_away() > CP) {
+      int move;
+      if (sym_in_ >= 8 && prefix_move(move) && std::abs(move) > CP) {
+        if (move_window(move)) continue;
         unlock();
         return;
       }
@@ -635,7 +677,7 @@ void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std:
 // One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, then put
 // to the frames.
 void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
-  if (in.kind != EqIn::Symbol) return eq_apply(in.kind);
+  if (in.kind != EqIn::Symbol) return eq_apply(in.kind, uint32_t(in.sym));
   seen_[in.sym % seen_.size()] = {&in, in.sym};
   kinds_.came(in.sym, band_power(in));
   if (in.sym < uint64_t(look_)) return;
@@ -858,9 +900,13 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // lock is found where most of acquire()'s symbols are, so when samples went missing early among them those before
   // the break are off and those after it in place, and locking again there finds the same place again (MEASURED on
   // the phone's recordings of 2026-12-06, a bank lost every 12 ms: counted from the lock's first symbol, 22 % more
-  // locks for 0.3 % more whole frames).
-  unread_ = s >= ACQ_SYMS / 2 && SymbolKinds::neither(e.shares) ? unread_ + 1 : 0;
+  // locks for 0.3 % more whole frames). After a move (move_window) from its first: its window was put by 8 symbols after
+  // the break, and when it is off, the sooner the sync side locks again the better. And after a move, 8 symbols it can
+  // read in a row are its word that the move was right.
+  const bool unread = SymbolKinds::neither(e.shares);
+  unread_ = s >= unread_from_ && unread ? unread_ + 1 : 0;
   if (unread_ % UNREAD_EVERY == UNREAD) prefix_asks_++;
+  if (read_run_ >= 0 && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, read_run_ = -1;
 
   // frames: each from its header (start_frame), then the picture symbols' cells, thumb.picture_symbols /
   // stream_bits, on into the next frame's picture symbols before its header (mode.h TAIL_END)

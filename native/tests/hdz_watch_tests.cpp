@@ -251,8 +251,8 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
 // Samples that never reach the watch (as when the adapter loses a bank, or the front end's queue a block): here as many
 // as move the symbols after them 256 samples on, where the continual pilots do not show that the front end's window is
 // off them (kp_hdz_tests samples_go_missing). The equalizer's thread says that it cannot read the symbols, the front
-// end's thread asks the cyclic prefix and locks again, and the pictures go on: of the half second, all but those of
-// the first lock and of the break. (A watch as it was gave none after the break: its front end held the lock until
+// end's thread asks the cyclic prefix and moves its window onto them, and the pictures go on: of the half second, all
+// but those of the first lock and of the break. (A watch as it was gave none after the break: its front end held the lock until
 // half a second had passed without a picture.)
 static void a_watch_through_missing_samples() {
   constexpr double kPlay = 0.5, kBreakAt = 0.1;

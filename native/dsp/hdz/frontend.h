@@ -36,10 +36,11 @@ struct Profile {
 // What the equalizer takes per symbol (FrontEnd::push_sync -> FrontEnd::equalize): the band of symbol `sym`, as the
 // sync side wrote it, and for the symbol half a channel window before it, which is the one equalized now (its band
 // is in the EqIn made for it then): the scattered pilots' sums over the window around it, its pilot phase. Or a
-// lock / unlock, in order with the symbols.
+// lock / unlock, in order with the symbols; or the window moved onto the symbols again after missing samples (`sym`:
+// the how-manyth time, FrontEnd::move_window).
 // With two antennas the second one's band and sums as well (the fields after `band`; unset with one).
 struct EqIn {
-  enum Kind : uint8_t { Symbol, Lock, Unlock };
+  enum Kind : uint8_t { Symbol, Lock, Unlock, Moved };
   static constexpr int NB = 889, NC = 112;  // carriers -444 .. 444, comb carriers
   Kind kind;
   uint8_t ph;
@@ -101,7 +102,9 @@ class FrontEnd {
   void run(const FrameFn &on_frame);
   bool acquire();
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
-  int prefix_away() const;  // how far the cyclic prefix puts the symbols' start from the window's (track)
+  bool prefix_move(int &move) const;  // where the cyclic prefix puts the symbols' start from the window's (track)
+  bool move_window(int move);
+  void fresh_symbols();
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
@@ -129,8 +132,9 @@ class FrontEnd {
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
   void take_cells(int ph, const float *scale);
-  void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
-  void eq_apply(EqIn::Kind k);
+  // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
+  void eq_event(EqIn::Kind k, uint32_t n = 0);
+  void eq_apply(EqIn::Kind k, uint32_t n = 0);
   void unlock();
 
   static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
@@ -236,6 +240,14 @@ class FrontEnd {
   int unread_ = 0;                        // equalizer's side: symbols in a row whose cells lie as neither kind's
   std::atomic<uint32_t> prefix_asks_{0};  // the equalizer writes: the times it has asked; the sync side reads
   uint32_t asks_seen_ = 0;                // sync side: prefix_asks_ when it last looked
+  // Moving the window instead of a new lock (move_window): the sync side's count of the moves, and what it was at the
+  // last lock; the equalizer's: the move it had last, how many symbols in a row since then it could read, and from
+  // which symbol it says it cannot; and its word to the sync side: the last move after which it read the symbols.
+  uint32_t moves_ = 0, lock_moves_ = 0;
+  uint32_t eq_move_ = 0;
+  int read_run_ = 0;
+  uint64_t unread_from_ = 0;
+  std::atomic<uint32_t> moves_read_{0};
 };
 
 }  // namespace hdz
