@@ -1,7 +1,8 @@
 // kp_hdz_rules_tests: the rules the HDZero front end goes by, each by itself on numbers, no samples (ctest:
-// "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it
-// (dsp/hdz/mode.h), and how a symbol's kind is told and whether it brings picture cells (dsp/hdz/symbol_kind.h). The
-// decoder as a whole on the synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
+// "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it,
+// where a mode's pictures are taken from (dsp/hdz/mode.h), and how a symbol's kind is told and whether it brings
+// picture cells (dsp/hdz/symbol_kind.h). The decoder as a whole on the synthetic transmitter is kp_hdz_tests'
+// (hdz_tests.cpp).
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -128,10 +129,11 @@ static void the_modes_vote() {
 // next header comes a 540p90 crop frame later: they settle nothing.
 static void a_reading_votes_where_its_frame_ends() {
   const hdz::Mode &p60 = hdz::k720p60, &crop = hdz::k540p90crop, &p30 = hdz::k1080p30;
-  // the first symbols of a frame of mode `of`, as the front end classes them, read by v: does it say v's mode?
+  // the first symbols of a frame of mode `of` (its frame 0: these three's headers are one length in every frame), as
+  // the front end classes them, read by v: does it say v's mode?
   const auto read = [](hdz::VtxMode &v, const hdz::Mode &of) {
     bool agrees = true;
-    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) agrees &= v.symbol(s, s >= hdztx::header_end(of));
+    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) agrees &= v.symbol(s, s >= hdztx::header_end(of, 0));
     return agrees;
   };
   // n frames of mode `of`, the next frame begun `gap` symbols after each: how often that changed v's mode
@@ -157,6 +159,53 @@ static void a_reading_votes_where_its_frame_ends() {
   // what a frame said waits for the next header only while the frames come one after the other
   v.stream_broken();
   CHECK(!v.agreed() && !v.frame_begins(true, uint64_t(p30.frame)));
+}
+
+// Where a mode's pictures are taken from (mode.h PictureStart), and when a frame's has begun: at three picture symbols
+// in a row. A measured mode's are taken from its picture_from, wherever its frames' pictures begin (540p90's at 38 or
+// 39: learned, the median was 39 and cut those that begin at 38). One not measured (960x720p60) from its picture_from
+// until five frames' pictures have begun, then from the median of where the last ones began: a few begun early (noise)
+// do not move it, a frame begun on schedule, its header not seen, is not learned from, and what was learned goes with
+// the mode. (The synthetic transmitter's frames come whole at 8 dB with or without the learning, so kp_hdz_tests does
+// not show it.)
+static void where_pictures_are_taken_from() {
+  // n frames of mode m whose pictures begin at symbol `at` (the symbols before it of the header's kind), as the front
+  // end gives them: from the mode's picture_from on
+  const auto frames = [](hdz::PictureStart &p, const hdz::Mode &m, int n, int at, bool header = true) {
+    for (int f = 0; f < n; f++) {
+      p.frame_begins();
+      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, header);
+    }
+  };
+  const hdz::Mode &p90 = hdz::k540p90, &wide = hdz::k960x720p60;
+  CHECK(p90.measured && p90.picture_from == 38 && !wide.measured);
+  hdz::PictureStart p(p90);
+  frames(p, p90, 7, 39), frames(p, p90, 4, 38), frames(p, p90, 7, 39);  // its cycle of 11, and on
+  CHECK(p.from() == 38);
+  // begun: at the third picture symbol in a row, not at two and one after a symbol of the header's kind
+  p.frame_begins();
+  for (const int s : {38, 39}) p.symbol(s, true, true);
+  p.symbol(40, false, true), p.symbol(41, true, true), p.symbol(42, true, true);
+  CHECK(!p.begun());
+  p.symbol(43, true, true);
+  CHECK(p.begun());
+  p.frame_begins();
+  CHECK(!p.begun());
+  // not measured: learned
+  p.mode(wide);
+  CHECK(p.from() == wide.picture_from);
+  frames(p, wide, 4, 58);
+  CHECK(p.from() == wide.picture_from);  // four frames are too few
+  frames(p, wide, 1, 58);
+  CHECK(p.from() == 58);
+  frames(p, wide, 3, 30);  // noise began three early
+  CHECK(p.from() == 58);
+  frames(p, wide, 40, 57, false);  // on schedule: may be a symbol off
+  CHECK(p.from() == 58);
+  frames(p, wide, 8, 57);  // the last 15: eight at 57, four at 58, three at 30
+  CHECK(p.from() == 57);
+  p.mode(p90), p.mode(wide);
+  CHECK(p.from() == wide.picture_from);
 }
 
 // How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
@@ -244,6 +293,7 @@ int main() {
   the_vtx_says_its_mode();
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
+  where_pictures_are_taken_from();
   the_kinds_of_symbol();
   a_symbols_cells_by_how_they_lie();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
