@@ -494,6 +494,30 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   took 0.85 to 2.1 ms, and the equalizer's 12 to 33 us, where it took 0.32 to 0.98 ms (a PC, one antenna and Combine).
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
+- **No signal** (`FrontEnd::acquire`, `prefix_may_be`): with no HDZero signal on the channel (the VTX off or out of
+  range, an analog VTX on it, an HDZero one under the noise) the front end tries for a lock every 100 symbols, each try
+  the cyclic prefix's sums over the last 200 (`cp_start`), so every sample was summed twice, and that was nearly all its
+  thread did. A try after one whose sums found no prefix now sums only its second 100 symbols, adds the sums of the
+  first 100 that the try before kept, and asks `cp_start` only where those come within a fiftieth of its line. The two
+  differ by rounding alone (each sum adds at most 400 float products: 0.3 % of the line at the very most), so where
+  `cp_start` finds a prefix the look does too, and every lock is the one it was: the same try, the same carrier and
+  window to the bit. MEASURED on main 9fed9fc against it (a PC, pinned; `fe_idle`: the front-end thread bank by bank as
+  the app splits it, the least of 5 decodes a bank, the two by turns; synthetic noise, the phone's recordings of an
+  analog VTX on its channel and of an empty channel with Combine, kp_gen's NTSC and PAL, the synthetic 720p60 and a real
+  one under 0 dB): the thread's share of a core 2.1 to 2.7 % -> 1.4 to 2.0 % with one antenna, 4.3 to 5.3 % -> 2.9 to
+  3.8 % with Combine, a third less (half of what is left is the samples' copy into the ring; a try's bank takes half its
+  time), and at the line itself (the synthetic 720p60 at 0 dB) the same. Where a prefix is found and the band's mask has
+  no empty centre (an HDZero signal 0 to 4.8 dB over the noise: 64 FFTs a try, about 5 % with one antenna and 10 % with
+  Combine) the next try asks `cp_start` straight away, as before, and costs what it did. The look against `cp_start` on
+  every try it made (some 18 000, the phone's recordings and the synthetic ones, with noise added to the line and past
+  it): 3e-7 of the line apart at the most, and no try passed over where `cp_start` found a prefix. Byte for byte, 80
+  cases (every mode's synthetic VTX switched on after a second of its noise, the phone's recordings after a second of
+  the phone's empty channel, as recorded, under noise and losing a bank every 50 ms, one antenna and Combine): the
+  strips through the app's two threads with the status after every bank, and `hdz_replay --frames`, the same in four
+  builds (g++, clang, g++ without fast-math, and the NDK's arm64 under qemu in 28 of them, shorter). `kp_hdz_tests`
+  `a_vtx_switched_on`: a VTX switched on after its noise is locked at the try a fresh front end locks at, in both bands.
+  A scan's try (30 ms of a channel) makes 6 tries: the first asks `cp_start` and sums the next half, the other five
+  look. No setting for it. Not on a phone. Scripts: `logs/fe-idle` of the PR's worktree.
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
