@@ -326,7 +326,19 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   it compiled to a chain of conversions; the same values): the equalize stage 6 to 7 % slower with g++ and 7 to 9 %
   with clang (`hdz_replay --bench`, best of 8 by turns, rec-134602, rec-213551, rec-221735), about 1.1 % of the
   whole decoder; on arm64 that loop is 79 instructions for 8 carriers, 60 before. No setting for it: it is not a
-  stage of its own, and the picture is the better for it in every case measured.
+  stage of its own, and the picture is the better for it in every case measured. Since then the share by the symbol's
+  own power is worked out only for the symbols `picture_cells` reads it of (`SymbolKinds::reads_own`: those whose cells
+  do not lie plainly as 16QAM's), in a pass of its own over the band (`FrontEnd::own_share`): on the phone's six
+  recordings 1.1 to 4.1 % of the symbols equalized as recorded, 1.6 to 14 % with noise at 14, 10 and 8 dB, at most 33 %
+  (rec-213551 at 10 dB), where the pass costs less than the loop saves up to 36 to 49 % (by compiler and CPU). And the
+  inner points are counted from the larger of |re| and |im|, which the loop has for `axes` (re and im in (-0.67, 0.67]
+  is that up to 0.67 but for a part at -0.67 itself, where the smaller of re and im is -0.67: the same count). The loop
+  is 63 instructions for 8 carriers on arm64, nothing on the stack (an accumulator was spilled every pass), the pass 51
+  for 16. On an LG G7's big core the loop alone takes 2796 -> 2361 ns a symbol (-15.6 %; 2173 without the two counts),
+  the pass 890, the equalizer thread's work 5 to 6 % less with one antenna and 3 % with Combine on rec-134602, 4 to 6 %
+  and 1 % on rec-213551, `hdz_replay --bench`'s equalize stage 5.0 and 5.8 % less, 2.8 and 3.2 % with Combine; on the PC
+  the loop 13 % (clang, 578 -> 501 ns) and 11 % (g++, 616 -> 550) less. The pictures are the same to the byte
+  (`hdz_replay --frames` on 56 cases without fast-math, with g++ and clang, and on 9 as the phone's arm64 code).
   Tried and left: the blocks' own syntax (every code is valid since the format's eight missing codes were found, and
   most real blocks ask for more bits than they have, so cells moved by a symbol parse as well as real ones: their
   sizes of 0 with a sign that cannot be sent are rarer, not commoner); trying both alignments at a doubtful symbol

@@ -118,9 +118,12 @@ class FrontEnd {
     float scale[2];  // what eq_'s carriers below and above the centre are still to be multiplied by (its sign: the
                      // half's 180 degrees)
     float err;       // of the cells every pilot phase carries: their squared error to the nearest point, summed ...
-    SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
+    SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind (but `own`: own_share)
+    float t_own;     // the inner points' bound by the symbol's own power (own_share)
   };
   Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  // Shares::own of the symbol equalize_symbol left in eq_, only where picture_cells reads it (SymbolKinds::reads_own)
+  float own_share(const Equalized &e) const;
   void count_unread(uint64_t s, const SymbolKinds::Shares &c);  // the equalizer's word to track(): s could not be read
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
   // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:

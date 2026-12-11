@@ -123,12 +123,15 @@ class SymbolKinds {
   // from 21 to 13, and the frames with a slip in 540p90 crop from 5.0 .. 7.2 % to 0 .. 0.8 %, in 1080p30 from 1.8 ..
   // 2.7 % to none (docs/development.md, HDZero, "Stream slips").
   bool picture_cells(uint64_t s, const Shares &c, bool inside) const {
-    if (c.axes < AXES_QAM) return true;
+    if (!reads_own(c)) return true;
     const float loud = loudness(s), over = std::min(c.inner, c.own) - line();
     if (c.axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
     if (loud >= LOUDER && over < FAR) return false;
     return c.inner >= line() || (inside && faded_picture(s, c.inner));
   }
+  // Whether picture_cells reads c.own: not for 16QAM's cells, most symbols, so the equalizer works it out only for
+  // the others (FrontEnd::own_share)
+  static constexpr bool reads_own(const Shares &c) { return !(c.axes < AXES_QAM); }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
   // each side); < 0: not known (one of the five did not come in this run, or those had no power)
   float loudness(uint64_t s) const {

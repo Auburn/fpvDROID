@@ -862,25 +862,42 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // are exact in any order. The error to the nearest level +-0.447 or +-0.894 is |x| minus the level of |x|, the same
   // square as the signed form)
   // and how the cells lie (SymbolKinds::Shares::axes: within 22.5 degrees of an axis, where z^4 is over the real axis,
-  // the smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's
-  // own power (both from |re| and |im| as the error has them)
-  float innerf = 0, err = 0, axesf = 0, ownf = 0;
-  const float t_own = 0.67f * std::sqrt(float(pw / pow_avg_));
+  // the smaller of |re| and |im| is under tan 22.5 x the larger), both from |re| and |im| as the error has them. The
+  // inner points, re and im in (-0.67, 0.67], are the larger of |re| and |im| up to 0.67 but for a part at -0.67
+  // itself (with both within +-0.67, the smaller of re and im is -0.67 just when one of them is): the same count. The
+  // share by the symbol's own power is not here: few symbols need it (own_share).
+  float innerf = 0, err = 0, axesf = 0;
   for (int half = 0; half < 2; half++) {
     const float k = sc[half];
     for (int j = half ? mid : b0; j < (half ? end : mid); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       const float m = LAY.all_data_f[j];
-      innerf += ((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f)) ? m : 0.0f;  // level 1 or 2
       const float ar = std::abs(re), ai = std::abs(im), hi = std::max(ar, ai), lo = std::min(ar, ai);
+      innerf += ((hi <= 0.67f) & (std::min(re, im) != -0.67f)) ? m : 0.0f;  // level 1 or 2
       axesf += lo < 0.41421356f * hi ? m : 0.0f;
-      ownf += hi <= t_own ? m : 0.0f;
       const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
       err += m * (er * er + ei * ei);
     }
   }
   const float n = float(LAY.n_all_data);
-  return {{sc[0], sc[1]}, err, {innerf / n, ownf / n, 2 * axesf / n - 1}};
+  return {{sc[0], sc[1]}, err, {innerf / n, 0.0f, 2 * axesf / n - 1}, 0.67f * std::sqrt(float(pw / pow_avg_))};
+}
+
+// The share of the cells every phase carries on the inner points by the symbol's own power (SymbolKinds::Shares::own),
+// of the symbol equalize_symbol has just left in eq_: as it had it, |re| and |im| from the same products. (A count
+// over the 0 / 1 bytes, as exact as the float sum: g++ does not vectorise that sum when nothing else in the loop takes
+// the multiplier.)
+float FrontEnd::own_share(const Equalized &e) const {
+  const float *z = reinterpret_cast<const float *>(eq_.data());
+  int n = 0;
+  for (int half = 0; half < 2; half++) {
+    const float k = e.scale[half];
+    for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
+      const float ar = std::abs(z[2 * j] * k), ai = std::abs(z[2 * j + 1] * k);
+      n += (std::max(ar, ai) <= e.t_own) & LAY.all_data[j];
+    }
+  }
+  return float(n) / float(LAY.n_all_data);
 }
 
 // Symbols the equalizer cannot read, one after the other (their cells lie as neither kind's): the signal is gone, or
@@ -926,8 +943,11 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // take the header's last symbols for picture; those from that one on stay open to it in a frame whose picture
   // begins later).
   const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
-    take_cells(ph, e.scale);
+  if (s >= frame_start_ + picture_.from()) {
+    SymbolKinds::Shares c = e.shares;
+    if (SymbolKinds::reads_own(c)) c.own = own_share(e);
+    if (kinds_.picture_cells(s, c, inside)) take_cells(ph, e.scale);
+  }
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.
