@@ -64,6 +64,7 @@ struct Layout {
   uint8_t gx[4][N];    // per pilot phase: the XOR pattern as stream bits (thumb.stream_bits)
   uint16_t cell[4][N]; // per pilot phase: the carriers with a data cell, from the highest down
   int n_cell[4] = {};
+  float cell_f[4][N];  // the same as a 0 / 1 multiplier per carrier
   Layout() {
     for (int i = 0; i < 24; i++) pil[i] = bin(PILOTS[i]);
     int n = 0;
@@ -84,7 +85,8 @@ struct Layout {
       for (int j = N - 1; j >= 0; j--) {
         const int fi = XOR_PATTERN[ph][j] >> 2, fq = XOR_PATTERN[ph][j] & 3;  // 16QAM point: level index of I and of Q
         gx[ph][j] = uint8_t((fi >= 2) | (fq >= 2) << 1 | (fi == 0 || fi == 3) << 2 | (fq == 0 || fq == 3) << 3);
-        if (DATA_CELL[ph][j] && band[j]) cell[ph][n_cell[ph]++] = uint16_t(j);
+        cell_f[ph][j] = DATA_CELL[ph][j] && band[j];
+        if (cell_f[ph][j]) cell[ph][n_cell[ph]++] = uint16_t(j);
       }
   }
 };
@@ -205,8 +207,10 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *a
 
 // A picture symbol's decisions (ofdm.decide) as the four stream bits of thumb.stream_bits, XORed with the pattern gx,
 // for every carrier of the band (z: equalized but for the scale of each half), into c; with DOUBT each cell's doubts
-// above them (frontend.h kSignDoubt, kLevelDoubt; ks, kl: a sign bit's and a level bit's t per unit of their margin).
-// No branches: vectorises. A template, so that without the doubts the loop is what it was before them.
+// above them (frontend.h kSignDoubt, kLevelDoubt; ks, kl: a sign bit's and a level bit's t per unit of their margin),
+// and the same again as the carrier's two (kSignDoubtCarrier, kLevelDoubtCarrier: take_cells adds to those on the
+// carriers that run worse). No branches: vectorises. A template, so that without the doubts the loop is what it was
+// before them.
 template <bool DOUBT>
 void decide(const float *z, const float *scale, const uint8_t *gx, float ks, float kl, uint8_t *c) {
   for (int half = 0; half < 2; half++) {
@@ -218,8 +222,24 @@ void decide(const float *z, const float *scale, const uint8_t *gx, float ks, flo
         const float ar = std::abs(re), ai = std::abs(im);
         const bool s = std::min(ar, ai) * ks < kDoubtT;  // the less sure sign bit's t ...
         const bool l = std::min(std::abs(ar - 0.67f), std::abs(ai - 0.67f)) * kl < kDoubtT;  // ... and level bit's
-        c[j] |= uint8_t(s * kSignDoubt | l * kLevelDoubt);
+        const uint8_t f = uint8_t(s * kSignDoubt | l * kLevelDoubt);
+        c[j] |= uint8_t(f | f << 2);
       }
+    }
+  }
+}
+
+// Each carrier's own noise, for the carrier's doubts (frontend.h kCarrierWorse). A picture symbol's cells (z, scale:
+// as decide has them) against its own mean error (inv_mean: 1 over it): `rel`, the running mean of each carrier's
+// squared error to the nearest point over that, moves towards this symbol's where the carrier has a data cell (mask:
+// 0 / 1). No branches.
+void carriers(const float *z, const float *scale, const float *mask, float inv_mean, float *rel) {
+  for (int half = 0; half < 2; half++) {
+    const float k = scale[half];
+    for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
+      const float ar = std::abs(z[2 * j] * k), ai = std::abs(z[2 * j + 1] * k);
+      const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
+      rel[j] += mask[j] * kCarrierRate * ((er * er + ei * ei) * inv_mean - rel[j]);
     }
   }
 }
@@ -885,6 +905,11 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   return {row_out_, m.rows};
 }
 
+void FrontEnd::set_doubt(bool on) {
+  if (on && carrier_err_.empty()) carrier_err_.assign(N, 1.0f), worse_.reserve(N), worse_w_.reserve(N);  // every carrier as its symbols
+  doubt_ = on;
+}
+
 // The symbol in eq_ is a picture symbol: its cells onto the frame's. Decisions for every carrier (decide), with each
 // cell's doubt (set_doubt); then this pilot phase's data cells of them, from the highest carrier down. err: the
 // symbol's squared error to the nearest points, summed over its LAY.n_all_data cells (equalize_symbol).
@@ -895,8 +920,24 @@ void FrontEnd::take_cells(int ph, const float *scale, float err) {
   if (doubt_) {
     // with s2 = err / n / 2 (n cells, two coordinates each): a sign bit's t = 2 a |x| / s2 = 4 a n / err times |x|, a
     // level bit's a |m| / s2 = 2 a n / err times its margin m = |x| - 1.5 a (frontend.h)
-    const float u = 0.447f * float(LAY.n_all_data) / std::max(err, 1e-9f);
+    const float inv_mean = float(LAY.n_all_data) / std::max(err, 1e-9f), u = 0.447f * inv_mean;
     decide<true>(z, scale, gx, 4 * u, 2 * u, c);
+    // The carrier's doubts: on a carrier that runs worse than its symbols s2 is that many times larger. Which carriers
+    // those are is looked at every kCarrierEvery-th picture symbol (carriers above); they are few (those at the
+    // adapter's centre, one in a fade), so their cells' doubts are worked out again one by one.
+    if (carrier_tick_++ % kCarrierEvery == 0) {
+      carriers(z, scale, LAY.cell_f[ph], inv_mean, carrier_err_.data());
+      worse_.clear(), worse_w_.clear();
+      for (int j = B0; j < END; j++)
+        if (carrier_err_[j] > kCarrierWorse) worse_.push_back(uint16_t(j)), worse_w_.push_back(1 / carrier_err_[j]);
+    }
+    for (size_t i = 0; i < worse_.size(); i++) {
+      const int j = worse_[i];
+      const float k = scale[j >= MID], ar = std::abs(z[2 * j] * k), ai = std::abs(z[2 * j + 1] * k), w = worse_w_[i];
+      const bool s = std::min(ar, ai) * (4 * u) * w < kDoubtT;
+      const bool l = std::min(std::abs(ar - 0.67f), std::abs(ai - 0.67f)) * (2 * u) * w < kDoubtT;
+      c[j] |= uint8_t(s * kSignDoubtCarrier | l * kLevelDoubtCarrier);
+    }
   } else {
     decide<false>(z, scale, gx, 0, 0, c);
   }

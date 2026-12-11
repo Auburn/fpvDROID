@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <ostream>
 
 #include "blocks.h"
@@ -121,8 +122,8 @@ public:
     _helper.join();
   }
   // `count` picture rows of a frame, from their own cells (cells[0]: the first row's first) into the picture from the
-  // first row's first line (rows do not depend on each other: blocks.h decode_rows). hide: null, or the blocks' ages
-  // from the first row's. Back when every row is done.
+  // first row's first line (rows do not depend on each other: blocks.h decode_rows). hide: null, or the Hide from
+  // the first row's units. Back when every row is done.
   void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int count, const hdz::Hide *hide) {
     _next = 0;
     _end = count;
@@ -397,8 +398,9 @@ void HdzWatch::decode_loop() {
   // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
   std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
   const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
-  // Settings::hide: how long each 8 x 8 block of rgbx has kept its pixels (blocks.h Hide), while hiding is on
-  std::vector<uint8_t> held(size_t(hdz::MAX_ROWS) * (hdz::MAX_W / 8), hdz::kHideFrames);
+  // Settings::hide: what each block of rgbx was last shown from and how long it has been kept (blocks.h Hide), from
+  // when hiding is first on
+  std::unique_ptr<hdz::HideState> hidden;
   bool hiding = false;
   RowPair rows(_setup.fast_cores);
   hdz::Osd osd;
@@ -411,14 +413,15 @@ void HdzWatch::decode_loop() {
       const hdz::Mode &m = *f.mode;
       const bool hide = _set.hide;
       if (&m != shape || (hide && !hiding))  // nothing before to keep: another shape (black until its rows come), or
-        std::fill(held.begin(), held.end(), hdz::kHideFrames);  // hiding just turned on
+        if (hidden) hidden->clear();  // hiding just turned on
       if (&m != shape) std::fill(rgbx.begin(), rgbx.end(), 0), shape = &m;
       hiding = hide;
       const int y0 = 8 * f.row0, y1 = 8 * f.row1;
-      const hdz::Hide h{held.data() + size_t(f.row0) * (m.w / 8)};
+      if (hide && !hidden) hidden = std::make_unique<hdz::HideState>();
+      const hdz::Hide h = hide ? hidden->from(m, f.row0) : hdz::Hide{};
       rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0, hide ? &h : nullptr);
-      // the OSD into those lines, as the data link has it now (opaque: over a kept block's OSD of the frame before as
-      // well, where a glyph that has just changed may leave a few of the old one's pixels for those frames)
+      // the OSD into those lines, as the data link has it now (opaque; every pixel under it is the picture's again each
+      // time, a block that is kept too: blocks.h Hide)
       if (_set.osd_shown && _set.osd.has_font()) {
         {
           std::lock_guard<std::mutex> l(_sm);

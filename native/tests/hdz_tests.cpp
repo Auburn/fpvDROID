@@ -121,73 +121,142 @@ static void the_picture() {
   }
 }
 
-// Whether 8 x 8 block b of picture row r is the same in two frames of mode m.
-static bool same_block(const std::vector<uint8_t> &x, const std::vector<uint8_t> &y, const hdz::Mode &m, int r, int b) {
-  for (int i = 0; i < 8; i++)
-    if (std::memcmp(&x[(size_t(8 * r + i) * m.w + 8 * b) * 4], &y[(size_t(8 * r + i) * m.w + 8 * b) * 4], 32)) return false;
-  return true;
-}
-
-// Hiding (blocks.h Hide), in every mode: a block whose wrong bits would do it damage keeps the pixels the picture had
-// there, for kHideFrames frames in a row and then is shown; doubt in its unit's colour keeps both the unit's blocks;
-// doubts on bits the block does not read, or too few to come to the limit, change nothing, nor does a picture with
-// nothing before it; without a Hide the doubts change nothing at all (the parse reads the stream bits alone); and cells
-// past the end of the stream count as doubted. The test card's luma blocks read their bits 0 to 33 alone (the header,
-// the signs, an 8-bit mean; hdz_tx.h luma_bits): neither their level bits nor their last cells' sign bits.
+// Hiding (blocks.h Hide), in every mode. A block whose wrong bits would do it damage is shown as it was last shown: a
+// half's luma for kHideFrames frames in a row and then as it comes, and with it the unit's colour, which is kept
+// kHideColourFrames; doubt in a unit's colour keeps both its halves; a colour block in less doubt than that is kept by
+// itself, the luma under it shown, and on its carriers' doubts too, which keep no half; a colour block that would be
+// kept is shown when it is as the one shown or as the one that came before it; doubts on bits a block does not read,
+// or too few to come to its limit, change nothing, nor does a picture with nothing before it; without a Hide the
+// doubts change nothing at all (the parse reads the stream bits alone); and cells past the end of the stream count as
+// doubted. The test card's luma blocks read their bits 0 to 33 alone (the header, the signs, an 8-bit mean; hdz_tx.h
+// luma_bits): neither their level bits nor their last cells' sign bits.
 static void hiding_badly_received_blocks() {
   for (const hdz::Mode *mp : hdz::kModes) {
     const hdz::Mode &m = *mp;
     const int nb = m.w / 8, U = m.unit.cells(), LC = m.unit.luma, CC = m.unit.chroma;
-    hdztx::Picture pa = hdztx::test_card(0, m), pb = pa;
-    for (int r = 0; r < m.rows; r++)
-      for (int x = 0; x < m.w / 8; x++) pb.y[r][x] = pa.y[r][x] < 128 ? pa.y[r][x] + 60 : pa.y[r][x] - 60;  // every block
-    std::vector<uint8_t> a, b;
-    hdztx::encode(pa, m, a);
-    hdztx::encode(pb, m, b);
+    // Pictures that differ in every block's brightness and in every unit's Cb and Cr: a, and b as it is in the frames
+    // after it, its colour 30 levels further from a's in every other one (`step`: further apart than kHideAgree)
+    static hdztx::Picture pa, pb, pm;
+    pa = hdztx::test_card(0, m);
+    const auto later = [&](int step) {
+      pb = pa;
+      for (int r = 0; r < m.rows; r++) {
+        for (int x = 0; x < nb; x++) pb.y[r][x] = pa.y[r][x] < 128 ? pa.y[r][x] + 60 : pa.y[r][x] - 60;
+        for (int u = 0; u < m.units; u++)
+          pb.cb[r][u] = pa.cb[r][u] < 0 ? pa.cb[r][u] + 40 + 30 * (step & 1) : pa.cb[r][u] - 40 - 30 * (step & 1),
+          pb.cr[r][u] = pa.cr[r][u] < 0 ? pa.cr[r][u] + 30 + 30 * (step & 1) : pa.cr[r][u] - 30 - 30 * (step & 1);
+      }
+    };
     const size_t px = size_t(m.w) * m.h * 4;
-    std::vector<uint8_t> A(px), B(px), out(px), plain(px);
-    hdz::decode_frame(m, a.data(), a.size(), A.data());
-    hdz::decode_frame(m, b.data(), b.size(), B.data());
-    // b's cells with doubts: unit u1's first luma block all doubted (its header and mean: kept), unit u2's colour (both
-    // the unit's blocks kept), unit u3's second luma block's level bits (unread: shown), unit u4's first luma block's
-    // sign bits from cell 17 on (bits 34 on: unread), unit u5's first cell's (two header bits: 0.2 x 129 levels, under
-    // the limit), unit u6's second luma block's first eight cells' (16 header bits: 0.2 x 525, over it)
-    const uint8_t both = hdz::kSignDoubt | hdz::kLevelDoubt;
-    const int r = m.rows / 2, u1 = 3, u2 = 7, u3 = 11, u4 = 15, u5 = 19, u6 = 23;
-    const auto cell = [&](int u, int c) -> uint8_t & { return b[(size_t(r) * m.units + u) * U + c]; };
-    for (int c = 0; c < LC; c++) cell(u1, c) |= both, cell(u3, LC + c) |= hdz::kLevelDoubt;
-    for (int c = 0; c < 2 * CC; c++) cell(u2, 2 * LC + c) |= both;
-    for (int c = 17; c < LC; c++) cell(u4, c) |= hdz::kSignDoubt;
-    cell(u5, 0) |= hdz::kSignDoubt;
-    for (int c = 0; c < 8; c++) cell(u6, LC + c) |= hdz::kSignDoubt;
-    hdz::decode_frame(m, b.data(), b.size(), plain.data());
-    CHECK(plain == B);  // no Hide: the doubts change nothing
-    std::vector<uint8_t> held(size_t(m.rows) * nb, hdz::kHideFrames);
-    const hdz::Hide hide{held.data()};
-    out = A;
+    std::vector<uint8_t> a, b, c, out(px);
+    const auto picture = [&](const hdztx::Picture &p) {  // as its cells decode
+      std::vector<uint8_t> rgbx(px);
+      hdztx::encode(p, m, c);
+      hdz::decode_frame(m, c.data(), c.size(), rgbx.data());
+      return rgbx;
+    };
+    // The doubts put on b's cells: unit u1's first luma block all doubted (its header and mean: that half kept, and the
+    // unit's colour), unit u2's colour (both the unit's halves kept), unit u3's second luma block's level bits (unread:
+    // shown), unit u4's first luma block's sign bits from cell 17 on (bits 34 on: unread), unit u5's first cell's (two
+    // header bits: 0.2 x 129 levels, under the limit), unit u6's second luma block's first eight cells' (16 header bits:
+    // 0.2 x 525, over it), unit u7's Cr's first two cells' (four header bits: 0.2 x 142, over the colour's limit and
+    // under the half's: its Cr kept alone), unit u8's Cb's first cell's (two: 0.2 x 95, under the colour's); and by
+    // their carriers alone (kSignDoubtCarrier, kLevelDoubtCarrier) unit u9's Cb's first two cells (kept alone, as u7's
+    // Cr), all of unit u10's first luma block (shown: a carrier's doubts keep no half) and all of unit u11's colour
+    // (each block of it kept by itself, its luma shown)
+    const uint8_t both = hdz::kSignDoubt | hdz::kLevelDoubt, carrier = hdz::kSignDoubtCarrier | hdz::kLevelDoubtCarrier;
+    const int r = m.rows / 2, u1 = 3, u2 = 7, u3 = 11, u4 = 15, u5 = 19, u6 = 23, u7 = 27, u8 = 31, u9 = 35, u10 = 39, u11 = 43;
+    const auto doubt = [&](std::vector<uint8_t> &cells) {
+      const auto cell = [&](int u, int k) -> uint8_t & { return cells[(size_t(r) * m.units + u) * U + k]; };
+      for (int k = 0; k < LC; k++) cell(u1, k) |= both, cell(u3, LC + k) |= hdz::kLevelDoubt;
+      for (int k = 0; k < 2 * CC; k++) cell(u2, 2 * LC + k) |= both;
+      for (int k = 17; k < LC; k++) cell(u4, k) |= hdz::kSignDoubt;
+      cell(u5, 0) |= hdz::kSignDoubt;
+      for (int k = 0; k < 8; k++) cell(u6, LC + k) |= hdz::kSignDoubt;
+      for (int k = 0; k < 2; k++) cell(u7, 2 * LC + CC + k) |= hdz::kSignDoubt;
+      cell(u8, 2 * LC) |= hdz::kSignDoubt;
+      for (int k = 0; k < 2; k++) cell(u9, 2 * LC + k) |= hdz::kSignDoubtCarrier;
+      for (int k = 0; k < LC; k++) cell(u10, k) |= carrier;
+      for (int k = 0; k < 2 * CC; k++) cell(u11, 2 * LC + k) |= carrier;
+    };
+    // what b shows after a: a's in what is kept (the luma, the colour)
+    const auto expected = [&](bool luma, bool colour) {
+      pm = pb;
+      if (luma) pm.y[r][2 * u1] = pa.y[r][2 * u1], pm.y[r][2 * u2] = pa.y[r][2 * u2], pm.y[r][2 * u2 + 1] = pa.y[r][2 * u2 + 1], pm.y[r][2 * u6 + 1] = pa.y[r][2 * u6 + 1];
+      if (colour) {
+        for (int u : {u1, u2, u6, u11}) pm.cb[r][u] = pa.cb[r][u], pm.cr[r][u] = pa.cr[r][u];
+        pm.cr[r][u7] = pa.cr[r][u7], pm.cb[r][u9] = pa.cb[r][u9];
+      }
+    };
+    const std::vector<uint8_t> A = picture(pa);
+    hdztx::encode(pa, m, a);
+    later(0);
+    const std::vector<uint8_t> B = picture(pb);
+    hdztx::encode(pb, m, b);
+    doubt(b);
+    hdz::decode_frame(m, b.data(), b.size(), out.data());
+    CHECK(out == B);  // no Hide: the doubts change nothing
+    hdz::HideState state;
+    const hdz::Hide hide = state.from(m, 0);
     hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
     CHECK(out == B);  // nothing before it: none kept ...
-    CHECK(std::all_of(held.begin(), held.end(), [](uint8_t h) { return h == 0; }));  // ... and every block shown since
-    const std::vector<int> kept = {2 * u1, 2 * u2, 2 * u2 + 1, 2 * u6 + 1};
-    for (int round = 1; round <= hdz::kHideFrames + 1; round++) {
-      out = A;
+    CHECK(std::all_of(state.age.begin(), state.age.begin() + m.rows * m.units * 4, [](uint8_t h) { return h == 0; }));  // ... and every block shown since
+    // b after a, its colour another every frame: what is kept is a's, the luma for 2 frames in a row, the colour for 4
+    state.clear();
+    hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);
+    CHECK(out == A);
+    const uint8_t *age = &state.age[(size_t(r) * m.units + u1) * 4], *age7 = &state.age[(size_t(r) * m.units + u7) * 4];
+    for (int round = 1; round <= hdz::kHideColourFrames + 1; round++) {
+      later(round);
+      hdztx::encode(pb, m, b);
+      doubt(b);
       hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
-      int wrong = 0;
-      for (int rr = 0; rr < m.rows; rr++)
-        for (int x = 0; x < nb; x++) {
-          const bool keep = rr == r && round <= hdz::kHideFrames && std::find(kept.begin(), kept.end(), x) != kept.end();
-          wrong += !same_block(out, keep ? A : B, m, rr, x);
-          wrong += held[size_t(rr) * nb + x] != (keep ? round : 0);
-        }
-      CHECK(wrong == 0);  // (after kHideFrames rounds kept, they are shown, and held starts again from 0)
+      expected(round <= hdz::kHideFrames, round <= hdz::kHideColourFrames);
+      CHECK(out == picture(pm));
+      // (a luma block shown after kHideFrames is kept again from there, as it was shown then: b's)
+      CHECK(age[0] == (round <= hdz::kHideFrames ? round : round - hdz::kHideFrames - 1) && age[1] == 0);
+      CHECK(age[2] == round % (hdz::kHideColourFrames + 1) && age[3] == age[2]);
+      CHECK(age7[0] == 0 && age7[1] == 0 && age7[2] == 0 && age7[3] == round % (hdz::kHideColourFrames + 1));
     }
-    // the stream cut short by 10 units: those keep the picture (they are b's last units, row m.rows - 1)
-    std::fill(held.begin(), held.end(), 0);
-    out = A;
+    // b twice after a, its colour the same both times: the second time it is as the one that came before, and shown
+    // (the luma is kept on); and a's own cells with the doubts after a: their colour is as the one shown
+    state.clear();
+    hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);
+    later(0);
+    hdztx::encode(pb, m, b);
+    doubt(b);
+    hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
+    expected(true, true);
+    CHECK(out == picture(pm));
+    hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
+    expected(true, false);
+    CHECK(out == picture(pm));
+    CHECK(age[0] == 2 && age[2] == 0 && age[3] == 0 && age7[3] == 0);
+    state.clear();
+    hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);
+    c = a;
+    doubt(c);
+    hdz::decode_frame(m, c.data(), c.size(), out.data(), nullptr, &hide);
+    CHECK(out == A);
+    CHECK(age[0] == 1 && age[2] == 0 && age[3] == 0 && age7[3] == 0);
+    // the stream cut short by 10 units: those are kept (they are b's last units, row m.rows - 1): their luma, and
+    // their colour where it is not as cells that never came decode (no colour at all: a's, within kHideAgree of
+    // that, gives way to it)
+    state.clear();
+    hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);
     hdz::decode_frame(m, b.data(), b.size() - 10 * size_t(U), out.data(), nullptr, &hide);
-    int last_kept = 0;
-    for (int x = 0; x < nb; x++) last_kept += same_block(out, A, m, m.rows - 1, x) && !same_block(A, B, m, m.rows - 1, x);
-    CHECK(last_kept == 20);
+    expected(true, true);
+    for (int u = m.units - 10; u < m.units; u++)
+      pm.y[m.rows - 1][2 * u] = pa.y[m.rows - 1][2 * u], pm.y[m.rows - 1][2 * u + 1] = pa.y[m.rows - 1][2 * u + 1], pm.cb[m.rows - 1][u] = pa.cb[m.rows - 1][u],
+      pm.cr[m.rows - 1][u] = pa.cr[m.rows - 1][u];
+    hdztx::encode(pm, m, c);
+    for (int u = m.units - 10; u < m.units; u++)
+      for (int k = 0; k < 2; k++)
+        if (std::fabs(k ? pa.cr[m.rows - 1][u] : pa.cb[m.rows - 1][u]) < hdz::kHideAgree - 3)  // (the test card's ripple and step: under 3)
+          std::fill_n(&c[(size_t(m.rows - 1) * m.units + u) * U + 2 * LC + CC * k], CC, uint8_t(0));
+    std::vector<uint8_t> cut(px);
+    hdz::decode_frame(m, c.data(), c.size(), cut.data());
+    CHECK(out == cut);
     if (g_verbose) std::printf("hiding %s: kept as they should be\n", m.name);
   }
 }
@@ -406,7 +475,7 @@ static void the_cells_doubt() {
     hdz::FrontEnd fe(o.offset_hz);
     fe.set_doubt(doubt);
     Sent sent{tx};
-    double n[2][2] = {}, wrong[2][2] = {}, all = 0;  // [sign, level][not doubted, doubted]
+    double n[2][2] = {}, wrong[2][2] = {}, all = 0, not_carrier = 0;  // [sign, level][not doubted, doubted]
     const auto on_frame = [&](const uint8_t *cells, size_t cnt, const hdz::Mode &mode, int, int) {
       int f = -1;
       if (sent.nearest(cells, cnt, mode, &f) < 0.5 || f < 0) return;
@@ -417,6 +486,8 @@ static void the_cells_doubt() {
         n[0][ds]++, wrong[0][ds] += (x & 3) != 0;
         n[1][dl]++, wrong[1][dl] += (x & 12) != 0;
         all++;
+        // (a cell's doubts with its carrier counted: wherever the others are)
+        not_carrier += (ds && !(cells[i] & hdz::kSignDoubtCarrier)) || (dl && !(cells[i] & hdz::kLevelDoubtCarrier));
       }
     };
     std::vector<int16_t> a(2 * 16384);
@@ -424,7 +495,7 @@ static void the_cells_doubt() {
       tx.next(a.data(), nullptr, 16384);
       fe.push(a.data(), 16384, on_frame);
     }
-    CHECK(all > 1e6);
+    CHECK(all > 1e6 && not_carrier == 0);
     if (g_verbose)
       for (int k = 0; k < 2; k++)
         std::printf("%.1f dB%s: %s bits doubted in %5.2f %% of the cells, wrong there %.4f, elsewhere %.5f\n", snr,
@@ -442,6 +513,56 @@ static void the_cells_doubt() {
       }
     }
   }
+}
+
+// A cell's doubts with its carrier counted (frontend.h kSignDoubtCarrier) know a carrier that runs worse than its
+// symbols. A steady tone half way between two carriers, a twenty-fifth of the signal's amplitude: each of the two
+// takes 0.4 of its power, as much as it has of its own, and the ones around them less. Their cells' sign bits come out
+// wrong often, well clear of the lines a symbol as clean as this one draws around its doubts: by the symbol's noise
+// alone (kSignDoubt) few of the wrong ones are doubted, with the carrier's nearly all, and few cells else.
+static void the_doubt_knows_a_bad_carrier() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  o.status = hdztx::vtx_byte(*o.mode);
+  hdztx::Transmitter tx(o);
+  hdz::FrontEnd fe(o.offset_hz);
+  fe.set_doubt(true);
+  Sent sent{tx};
+  double wrong = 0, wrong_doubted = 0, wrong_by_symbol = 0, doubted = 0, all = 0;
+  int frames = 0;
+  const auto on_frame = [&](const uint8_t *cells, size_t cnt, const hdz::Mode &mode, int, int) {
+    int f = -1;
+    if (sent.nearest(cells, cnt, mode, &f) < 0.5 || f < 0 || frames++ < 6) return;  // (the first frames: the carriers' means settling)
+    const auto &s = sent.frames[size_t(f)];
+    for (size_t i = 0; i < cnt && i < s.size(); i++) {
+      const bool w = ((cells[i] ^ s[i]) & 3) != 0, d = (cells[i] & hdz::kSignDoubtCarrier) != 0;
+      wrong += w, wrong_doubted += w && d, wrong_by_symbol += w && (cells[i] & hdz::kSignDoubt), doubted += d, all++;
+    }
+  };
+  std::vector<int16_t> a(2 * 16384);
+  const double f_tone = (o.offset_hz + 100.5 * 27e6 / 1024) / hdztx::kFs;  // cycles a sample
+  double amp = 0;
+  for (size_t done = 0; done < size_t(0.4 * hdztx::kFs); done += 16384) {
+    tx.next(a.data(), nullptr, 16384);
+    if (amp == 0) {
+      double p = 0;
+      for (int16_t v : a) p += double(v) * v;
+      amp = 0.04 * std::sqrt(p / 16384);  // of the signal's rms (I and Q together)
+    }
+    for (size_t i = 0; i < 16384; i++) {
+      const double ph = 2 * M_PI * std::fmod(f_tone * double(done + i), 1.0);
+      a[2 * i] = int16_t(std::lround(a[2 * i] + amp * std::cos(ph))), a[2 * i + 1] = int16_t(std::lround(a[2 * i + 1] + amp * std::sin(ph)));
+    }
+    fe.push(a.data(), 16384, on_frame);
+  }
+  if (g_verbose)
+    std::printf("a tone on two carriers: %.0f cells with a wrong sign bit of %.0f, %.1f %% of them doubted with their carrier counted "
+                "(%.1f %% by the symbol alone); %.2f %% of all cells doubted\n",
+                wrong, all, 100 * wrong_doubted / std::max(wrong, 1.0), 100 * wrong_by_symbol / std::max(wrong, 1.0), 100 * doubted / std::max(all, 1.0));
+  CHECK(all > 1e6 && wrong > 1000);
+  CHECK(wrong_doubted > 0.9 * wrong && wrong_by_symbol < 0.3 * wrong);
+  CHECK(doubted < 0.02 * all);
 }
 
 // The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden.
@@ -1086,6 +1207,7 @@ int main(int argc, char **argv) {
   an_off_clock_and_noise();
   a_weak_signal();
   the_cells_doubt();
+  the_doubt_knows_a_bad_carrier();
   hiding_leaves_a_clean_picture();
   nothing_there();
   two_antennas_combined_through_fades();

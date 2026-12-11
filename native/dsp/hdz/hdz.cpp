@@ -9,13 +9,14 @@ namespace hdz {
 Decoder::Decoder(Options o)
     : fe_(o.offset_hz, o.avg_cycles, o.antennas, o.band),
       rgbx_(size_t(MAX_W) * MAX_H * 4),
-      held_(o.hide > 0 ? size_t(MAX_ROWS) * (MAX_W / 8) : 0),
+      hidden_(o.hide > 0 ? std::make_unique<HideState>() : nullptr),
       hide_(o.hide),
+      hide_colour_(o.hide_colour),
       on_cells_([this](const uint8_t *cells, size_t n, const Mode &mode, int, int) {  // (no strips: whole frames)
-        const Hide hide{held_.data(), hide_};
-        if (hide_ > 0 && &mode != shown_) std::fill(held_.begin(), held_.end(), kHideFrames);  // nothing before it
+        if (hidden_ && &mode != shown_) hidden_->clear();  // nothing before it
         shown_ = &mode;
-        decode_frame(mode, cells, n, rgbx_.data(), &prof_, hide_ > 0 ? &hide : nullptr);
+        const Hide hide = hidden_ ? hidden_->from(mode, 0, hide_, hide_colour_) : Hide{};
+        decode_frame(mode, cells, n, rgbx_.data(), &prof_, hidden_ ? &hide : nullptr);
         (*on_frame_)(rgbx_.data(), mode);
       }) {
   fe_.set_doubt(o.hide > 0);
