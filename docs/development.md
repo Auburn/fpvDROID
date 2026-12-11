@@ -386,7 +386,9 @@ lock, every cell of every frame as sent, the carrier and clock readings, a weak 
 through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90 told by the status packets, 540p60
 in the narrow band), the band told before a lock, a VTX that changes mode, and one whose status packet names a mode
 the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it, and one of a narrow VTX begun in
-the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode
+the wide band); `kp_hdz_hide_tests` (ctest "hdz_hide") checks the hiding of blocks received badly (in each mode which
+blocks are kept and for how long, the cells' doubts against the bits that are wrong, a clean signal's pictures left as
+they are); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode
 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status packet). Of the data link
 the synthetic signal has the status packet alone (no recording of a real
 VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
@@ -637,6 +639,7 @@ build/desktop/kp_gen rec/hdz60n --hdz --mhz 5769 --hdz-mode 540p60   # and in th
 build/desktop/hdz_replay rec-134602.cs16 --b rec-134602_b.cs16 --offset 2e6 --osd   # one of the app's recordings (offset: its .json's shift_hz)
 build/desktop/hdz_replay rec-134602.cs16 --offset 2e6 --frames --osd-font android/app/src/main/assets/osd/BTFL_000.bmp | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
 build/desktop/kp_hdz_tests -v   # the decoder on the synthetic VTX: each case's frames, cells as sent, carrier, clock, EVM
+build/desktop/kp_hdz_hide_tests -v   # ... and its blocks received badly, hidden: the doubted bits wrong, the blocks kept
 build/desktop/kp_live --watch 5769 --hdz --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -framerate 60 -fflags nobuffer -i -
 ```
 

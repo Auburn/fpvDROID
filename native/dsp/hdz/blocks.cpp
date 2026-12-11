@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 #include "hdz.h"
 #include "frontend.h"
@@ -31,10 +32,9 @@ Bits pack(const uint8_t *bits, int n) {
   return {x << (128 - n), n};
 }
 
-// Eight cells -> their 16 sign bits (per cell I then Q, the first cell at the top) and, 16 bits higher, their 16
-// inner/outer bits the same way: the cells as one word, each byte's two bits moved together in three halvings.
-// gather8w: the same of the eight cells as loaded into one word.
-inline uint64_t gather8w(uint64_t w) {
+// Eight cells, loaded as one word -> their 16 sign bits (per cell I then Q, the first cell at the top) and, 16 bits
+// higher, their 16 inner/outer bits the same way: each byte's two bits moved together in three halvings.
+inline uint64_t gather8(uint64_t w) {
   w = __builtin_bswap64(w);  // (little-endian) the first cell at the top
   w = (w & 0x0505050505050505u) << 1 | (w >> 1 & 0x0505050505050505u);  // I before Q, inner before outer
   const auto halve = [](uint64_t t) {
@@ -44,109 +44,122 @@ inline uint64_t gather8w(uint64_t w) {
   };
   return halve(w & 0x0303030303030303u) | halve(w >> 2 & 0x0303030303030303u) << 16;
 }
-inline uint64_t load8(const uint8_t *cells) {
-  uint64_t w;
-  __builtin_memcpy(&w, cells, 8);
-  return w;
-}
-inline uint64_t gather8(const uint8_t *cells) { return gather8w(load8(cells)); }
 
 // The stream bits of a block of N cells (luma 22, chroma 9; 1080p30: 19 and 8), as unit_bits orders them: the sign
 // bits cell by cell, then the inner/outer bits the same way. Eight cells at a time; the last eight overlap the ones
 // before. NB: how many the parse reads, zeros past the cells' 4 N (mode.h Unit: 960x720p60's blocks of 20 and 8
-// cells are read as 88 and 36 bits, as 720p60's of 22 and 9: kepyur's bd401c4).
-template <int N, int NB = 4 * N>
-inline Bits block_bits(const uint8_t *cells) {
+// cells are read as 88 and 36 bits, as 720p60's of 22 and 9: kepyur's bd401c4). `of`: what of each eight cells (as
+// loaded) is gathered: the cells themselves, for their stream bits, or their doubts (doubts8).
+template <int N, int NB = 4 * N, class Of = std::identity>
+inline Bits block_bits(const uint8_t *cells, Of of = {}) {
   static_assert(NB >= 4 * N && NB < 128, "positions stay under 128");
   static_assert(N >= 8 && N <= 32, "a block's sign bits fit one word");
+  const auto gather = [&](int c) {  // the eight cells from cell c
+    uint64_t w;
+    __builtin_memcpy(&w, cells + c, 8);
+    return gather8(of(w));
+  };
   uint64_t s = 0, m = 0;
   for (int c = 0; c + 8 <= N; c += 8) {
-    const uint64_t g = gather8(cells + c);
+    const uint64_t g = gather(c);
     s = s << 16 | (g & 0xffff), m = m << 16 | g >> 16;
   }
   if constexpr (N % 8 != 0) {
     constexpr int r = 2 * (N % 8);  // the bits of the cells left
     constexpr uint64_t mask = (uint64_t(1) << r) - 1;
-    const uint64_t g = gather8(cells + N - 8);
+    const uint64_t g = gather(N - 8);
     s = s << r | (g & mask), m = m << r | (g >> 16 & mask);
   }
   return {(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N), NB};
 }
 
-// A block's doubted bits (frontend.h kSignDoubt, kLevelDoubt: both bits of a cell's pair, its two sign bits or its two
-// level bits, where the less sure of them is in doubt), laid out as its stream bits (block_bits). bit and num read as
-// Bits' at and num do, but past position 127 garbage, not undefined (for fields past the block's end, whose damage is
-// multiplied by 0).
-struct Doubted {
-  Bits d;
-  int32_t bit(int i) const { return int32_t(d.from(i) >> 63); }
-  int32_t num(int a, int w) const { return d.num(a, w); }
-};
-
-// The cells' doubts as a plane of cells whose four stream bits are doubted or not, gathered as stream bits are.
-template <int N, int NB = 4 * N>
-inline Doubted doubted(const uint8_t *cells) {
+// Eight cells' doubts (frontend.h kSignDoubt, kLevelDoubt) as cells whose four stream bits are doubted or not: both
+// bits of a pair, a cell's two sign bits or its two level bits, where the less sure of them is in doubt. block_bits of
+// these is a block's doubted bits, laid out as its stream bits.
+constexpr auto doubts8 = [](uint64_t w) {
   constexpr uint64_t ONE = 0x0101010101010101u;
   static_assert(kSignDoubt == 0x10 && kLevelDoubt == 0x20, "a cell's doubts are bits 4 and 5");
-  const auto plane = [](uint64_t w) { return (w >> 4 & ONE) * 3 | (w >> 5 & ONE) * 12; };
-  uint64_t s = 0, m = 0;
-  for (int c = 0; c + 8 <= N; c += 8) {
-    const uint64_t g = gather8w(plane(load8(cells + c)));
-    s = s << 16 | (g & 0xffff), m = m << 16 | g >> 16;
-  }
-  if constexpr (N % 8 != 0) {
-    constexpr int r = 2 * (N % 8);
-    constexpr uint64_t mask = (uint64_t(1) << r) - 1;
-    const uint64_t g = gather8w(plane(load8(cells + N - 8)));
-    s = s << r | (g & mask), m = m << r | (g >> 16 & mask);
-  }
-  return {{(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N), NB}};
+  return (w >> 4 & ONE) * 3 | (w >> 5 & ONE) * 12;
+};
+
+// Whether any of n cells is doubted.
+inline bool any_doubted(const uint8_t *cells, int n) {
+  uint8_t all = 0;
+  for (int c = 0; c < n; c++) all |= cells[c];
+  return all & (kSignDoubt | kLevelDoubt);
 }
 
 // The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure bit
 // of the pair has a chance of 1 in 21 or more, the other one less).
 constexpr float P_DOUBTED = 0.2f;
 
-// The damage a block's doubted header bits would do if wrong (H of them: the code and the groups' widths, which move
-// every field after them), each by what such a bit does on average (`lv`: RMS levels, measured on rec-134602, each bit
-// flipped in its blocks in turn).
-template <int H>
-inline float header(const Doubted &dt, const float (&lv)[H]) {
-  float s = 0;
-  for (uint32_t b = uint32_t(dt.d.x >> (128 - H)); b;) {
-    const int t = 31 - __builtin_clz(b);  // the header's bit H - 1 - t
-    s += lv[H - 1 - t];
-    b ^= 1u << t;
+// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse reads the block's values
+// (luma, chroma, group: each tells its values to it), in the coefficients' units: a value's sign bit moves it by twice
+// its size, a bit of its size by its place's worth, a bit of a value the block does not read by nothing.
+struct Damage {
+  Bits doubt;       // the block's doubted bits, laid out as its stream bits
+  int32_t sum = 0;  // of its values' doubted bits
+  template <int N, int NB>
+  static Damage of(const uint8_t *cells) { return {block_bits<N, NB>(cells, doubts8)}; }
+  // A value of `step` a unit, read or not. sign: whether its sign bit is doubted; twice: twice its size; size: its
+  // size's doubted bits, as the number they are in it.
+  void add(bool read, int32_t sign, int32_t twice, int32_t size, int32_t step) {
+    sum += int32_t(read) * (sign * twice + size) * step;
   }
-  return s;
-}
+  // The same of a value whose sign is the block's bit `sign` and whose size is the w bits from `at`.
+  void value(bool read, int sign, int32_t twice, int at, int w, int32_t step) {
+    add(read, doubt.at(sign), twice, doubt.num(at, w), step);
+  }
+  uint64_t from(int p) const { return doubt.from(p); }  // (group cuts its doubts out of the block as it cuts its bits)
+  // The damage expected, as the RMS change of the block's pixels in levels. rms: that of one unit of a coefficient.
+  // header: what a wrong bit of the block's header does on average, bit by bit (the block's first H bits: the code and
+  // the groups' widths, which move every field after them). Each doubted bit at the chance P_DOUBTED.
+  template <int H>
+  float levels(float rms, const float (&header)[H]) const {
+    float h = 0;
+    for (uint32_t b = uint32_t(doubt.x >> (128 - H)); b;) {
+      const int t = 31 - __builtin_clz(b);  // the header's bit H - 1 - t
+      h += header[H - 1 - t];
+      b ^= 1u << t;
+    }
+    return P_DOUBTED * (float(sum) * rms + h);
+  }
+};
+// The parse of a block with nothing in doubt (or with no Hide): nothing is counted, and none of it is in the code.
+struct NoDamage {
+  template <int N, int NB>
+  static NoDamage of(const uint8_t *) { return {}; }
+  void add(bool, int32_t, int32_t, int32_t, int32_t) {}
+  void value(bool, int, int32_t, int, int, int32_t) {}
+  uint64_t from(int) const { return 0; }
+  template <int H>
+  float levels(float, const float (&)[H]) const { return 0; }
+};
+
+// Damage::levels' header: RMS levels, measured on rec-134602, each bit flipped in its blocks in turn.
 constexpr float LUMA_HEADER[21] = {68.0f, 61.3f, 48.8f, 37.3f, 35.0f, 26.6f, 86.1f, 31.0f, 19.7f, 14.6f, 10.0f,
                                    12.6f, 13.7f, 43.0f, 9.6f,  7.4f,  19.2f, 5.5f,  4.6f,  1.4f,  1.5f};
 constexpr float CHROMA_HEADER[10] = {54.2f, 40.7f, 27.6f, 19.4f, 18.0f, 70.1f, 14.4f, 10.9f, 1.0f, 0.9f};
-// a coefficient's change -> the RMS change of its block's pixels (the inverse DCT is orthonormal: its scale / 8)
-constexpr float LUMA_RMS = 128.0f / 24576 / 8, CHROMA_RMS = 127.0f / 1920 / 8;
+// A coefficient -> levels, as the inverse DCT scales it (thumb's). The RMS change of a block's pixels for one unit of
+// a coefficient is an eighth of it (the inverse DCT is orthonormal).
+constexpr float LUMA_SCALE = 128.0f / 24576, CHROMA_SCALE = 127.0f / 1920;
 
 // thumb._groups for one block: cnt sign bits then cnt magnitudes of width v, value sign * magnitude * step, a
 // magnitude cut by the end of the stream is 0, the group is skipped if its signs do not fit, and a width of 0 means
 // no group. Returns the next p. A group is at most 64 bits (8 values of 7), cut out of the stream once; no
 // branches, because which groups a block has and how wide is as good as random (mispredicted branches were a
 // quarter of the block decoder's time).
-// With D, what its doubted bits would do if wrong is added to *e, in the coefficients' units: a sign bit's flip moves
-// its value by twice the value, a size bit's by its place's worth of steps. (No branches either: 0 for a value not read.)
-template <bool D = false>
-inline int group(const Bits &x, int p, int32_t *out, int first, int cnt, int v, int32_t step,
-                 const Doubted *dt = nullptr, int32_t *e = nullptr) {
-  const uint64_t g = x.from(p);
+// dmg: each value is told to it (Damage, or NoDamage; of a group not there the sizes are 0, and so what it counts).
+template <class D>
+inline int group(const Bits &x, int p, int32_t *out, int first, int cnt, int v, int32_t step, D &dmg) {
+  const uint64_t g = x.from(p), dg = dmg.from(p);
   const bool fits = p + cnt <= x.n;
-  uint64_t dg = 0;  // D: the group's doubted bits, cut out as g is
-  if constexpr (D) dg = dt->d.from(p);
   for (int k = 0; k < cnt; k++) {
     const int a = cnt + k * v;  // of this magnitude, within the group
     const int32_t mag = int32_t((g << a) >> 1 >> (63 - v));
-    out[first + k] = fits && p + a + v <= x.n ? ((g >> (63 - k) & 1) ? -mag : mag) * step : 0;
-    if constexpr (D)
-      *e += int32_t(v && fits && p + a + v <= x.n) *
-            (int32_t(dg >> (63 - k) & 1) * 2 * mag + int32_t((dg << a) >> 1 >> (63 - v))) * step;
+    const bool read = fits && p + a + v <= x.n;
+    out[first + k] = read ? ((g >> (63 - k) & 1) ? -mag : mag) * step : 0;
+    dmg.add(read, int32_t(dg >> (63 - k) & 1), 2 * mag, int32_t((dg << a) >> 1 >> (63 - v)), step);
   }
   return v ? p + cnt + cnt * v : p;
 }
@@ -237,28 +250,23 @@ constexpr int32_t HIGH_STEP = 2867;
 
 // The coefficients a block of NB bits can carry (x.n == NB: 88 luma and 36 chroma, 1080p30's 76 and 32, 540p90's 92
 // and 40), zigzag order: 32 (luma) and 16 (chroma), 0 where not sent or not read. A value that would run past the
-// block's end is 0, as group has it. With D, *e is set to the damage the block's doubted bits (dt) are expected to do,
-// in levels (blocks.h Hide): each value's as group counts it (a level-1 value is (2 m + 1) half steps: a size bit moves
-// it by its place's worth of whole steps), its header's by header, times the chance P_DOUBTED.
-template <int NB, bool D = false>
-void luma(const Bits &x, int32_t out[32], const Doubted *dt = nullptr, float *e = nullptr) {
+// block's end is 0, as group has it. dmg: each value is told to it (Damage, or NoDamage).
+template <int NB, class D>
+void luma(const Bits &x, int32_t out[32], D &dmg) {
   std::memset(out, 0, 32 * sizeof(int32_t));
   const Lw lw = LUMA_TAB[x.num(0, 6)];
   int p = 99;  // thumb: a code not in the table reads nothing
-  int32_t d = 0;  // D: in the coefficients' units
   if (lw.L >= 0) {
     out[0] = (x.at(21) ? -1 : 1) * x.num(25, lw.L) * DC_STEP * 8;
-    for (int k = 0; k < 3; k++) out[1 + k] = (x.at(22 + k) ? -1 : 1) * (2 * x.num(25 + lw.L + k * lw.w, lw.w) + 1) * (STEP1 / 2);
-    if constexpr (D) {
-      d = (dt->bit(21) * 2 * x.num(25, lw.L) + dt->num(25, lw.L)) * (DC_STEP * 8);
-      for (int k = 0; k < 3; k++) {
-        const int at = 25 + lw.L + k * lw.w;
-        d += (dt->bit(22 + k) * (2 * x.num(at, lw.w) + 1) + dt->num(at, lw.w)) * STEP1;
-      }
+    dmg.value(true, 21, 2 * x.num(25, lw.L), 25, lw.L, DC_STEP * 8);
+    for (int k = 0; k < 3; k++) {  // the level-1 values: an odd number of half steps
+      const int at = 25 + lw.L + k * lw.w, odd = 2 * x.num(at, lw.w) + 1;
+      out[1 + k] = (x.at(22 + k) ? -1 : 1) * odd * (STEP1 / 2);
+      dmg.value(true, 22 + k, odd, at, lw.w, STEP1);
     }
     p = 25 + lw.L + 3 * lw.w;
   }
-  p = group<D>(x, p, out, 4, 4, x.num(6, 3), STEPS[4], dt, &d);
+  p = group(x, p, out, 4, 4, x.num(6, 3), STEPS[4], dmg);
   int nxt = 99;
   const Ab ab = CFIELD[x.num(9, 4)];
   if (ab.a >= 0 && p < NB) {
@@ -266,53 +274,50 @@ void luma(const Bits &x, int32_t out[32], const Doubted *dt = nullptr, float *e 
     nxt = p + (a + b ? 4 + 2 * a + 2 * b : 0);
     const int off[4] = {0, a, 2 * a, 2 * a + b}, wd[4] = {a, a, b, b};
     for (int k = 0; a + b && k < 4; k++) {
-      int s = p + 4 + off[k];
-      out[8 + k] = s + wd[k] <= NB ? (x.at(p + k) ? -1 : 1) * x.num(s, wd[k]) * HIGH_STEP : 0;
-      if constexpr (D) d += int32_t(s + wd[k] <= NB) * (dt->bit(p + k) * 2 * x.num(s, wd[k]) + dt->num(s, wd[k])) * HIGH_STEP;
+      const int s = p + 4 + off[k];
+      const bool read = s + wd[k] <= NB;
+      out[8 + k] = read ? (x.at(p + k) ? -1 : 1) * x.num(s, wd[k]) * HIGH_STEP : 0;
+      dmg.value(read, p + k, 2 * x.num(s, wd[k]), s, wd[k], HIGH_STEP);
     }
   }
-  nxt = group<D>(x, nxt, out, 12, 4, x.num(13, 3), HIGH_STEP, dt, &d);
-  nxt = group<D>(x, nxt, out, 16, 8, x.num(16, 3), HIGH_STEP, dt, &d);
-  group<D>(x, nxt, out, 24, 8, x.num(19, 2), HIGH_STEP, dt, &d);
-  if constexpr (D) *e = P_DOUBTED * (float(d) * LUMA_RMS + header(*dt, LUMA_HEADER));
+  nxt = group(x, nxt, out, 12, 4, x.num(13, 3), HIGH_STEP, dmg);
+  nxt = group(x, nxt, out, 16, 8, x.num(16, 3), HIGH_STEP, dmg);
+  group(x, nxt, out, 24, 8, x.num(19, 2), HIGH_STEP, dmg);
 }
 
-template <int NB, bool D = false>
-void chroma(const Bits &x, int32_t out[16], const Doubted *dt = nullptr, float *e = nullptr) {
+template <int NB, class D>
+void chroma(const Bits &x, int32_t out[16], D &dmg) {
   std::memset(out, 0, 16 * sizeof(int32_t));
   const int code = x.num(0, 5);
   const Lw lw = LUMA_TAB[code];  // codes 0..31 are all in the table
   int p = 10;                    // code 0 (no colour) has no sign bits
-  int32_t d = 0;
   if (code != 0) {
     out[0] = (x.at(10) ? -1 : 1) * x.num(14, lw.L) * CDC_STEP * 8;
-    for (int k = 0; k < 3; k++)
-      if (14 + lw.L + (k + 1) * lw.w <= NB)
-        out[1 + k] = (x.at(11 + k) ? -1 : 1) * (2 * x.num(14 + lw.L + k * lw.w, lw.w) + 1) * (CSTEP1 / 2);
-    if constexpr (D) {
-      d = (dt->bit(10) * 2 * x.num(14, lw.L) + dt->num(14, lw.L)) * (CDC_STEP * 8);
-      for (int k = 0; k < 3; k++) {
-        const int at = 14 + lw.L + k * lw.w;
-        d += int32_t(at + lw.w <= NB) * (dt->bit(11 + k) * (2 * x.num(at, lw.w) + 1) + dt->num(at, lw.w)) * CSTEP1;
-      }
+    dmg.value(true, 10, 2 * x.num(14, lw.L), 14, lw.L, CDC_STEP * 8);
+    for (int k = 0; k < 3; k++) {
+      const int at = 14 + lw.L + k * lw.w, odd = 2 * x.num(at, lw.w) + 1;
+      const bool read = at + lw.w <= NB;
+      if (read) out[1 + k] = (x.at(11 + k) ? -1 : 1) * odd * (CSTEP1 / 2);
+      dmg.value(read, 11 + k, odd, at, lw.w, CSTEP1);
     }
     p = 14 + lw.L + 3 * lw.w;
   }
-  p = group<D>(x, p, out, 4, 4, x.num(5, 3), CSTEP2, dt, &d);
-  group<D>(x, p, out, 8, 8, x.num(8, 2), CSTEP2, dt, &d);
-  if constexpr (D) *e = P_DOUBTED * (float(d) * CHROMA_RMS + header(*dt, CHROMA_HEADER));
+  p = group(x, p, out, 4, 4, x.num(5, 3), CSTEP2, dmg);
+  group(x, p, out, 8, 8, x.num(8, 2), CSTEP2, dmg);
 }
 
 }  // namespace
 
 void luma_coefficients(const uint8_t bits[88], int32_t out[64]) {
   std::memset(out, 0, 64 * sizeof(int32_t));
-  luma<88>(pack(bits, 88), out);
+  NoDamage none;
+  luma<88>(pack(bits, 88), out, none);
 }
 
 void chroma_coefficients(const uint8_t bits[36], int32_t out[64]) {
   std::memset(out, 0, 64 * sizeof(int32_t));
-  chroma<36>(pack(bits, 36), out);
+  NoDamage none;
+  chroma<36>(pack(bits, 36), out, none);
 }
 
 void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof,
@@ -331,73 +336,67 @@ constexpr int widest() {
   return w;
 }
 
-// decode_rows for one kind of unit (mode.h Unit). The blocks' lengths are constants, and so is how far apart a row's
-// lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer. HIDE: with a Hide
-// (a template, so that without one the parse and the inverse DCT are what they were before it).
-template <Unit K, bool HIDE>
-void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
-             const Hide *hide) {
-  constexpr int LC = K.luma, CC = K.chroma, LB = K.luma_bits, CB = K.chroma_bits, U = K.cells(), W = widest<K>();
-  n_cells = std::min(n_cells, mode.stream());
-  const int units = mode.units, w = mode.w;
-  uint8_t pad[U];
+// One unit's blocks to its picture row's lines (y, cb, cr: the unit's first column of the row's first line; the lines
+// are W apart): two luma blocks, then its chroma halves (720p60: cells 0-21 and 22-43, Cb 44-52, Cr 53-61). e: the
+// damage expected of each of its two 8 x 8 blocks, as D counts it: of the luma block's doubted bits and of the unit's
+// colour's, which covers both.
+template <Unit K, class D>
+[[gnu::always_inline]] inline void unit_of(const uint8_t *unit, float *y, float *cb, float *cr, float e[2]) {
+  constexpr int LC = K.luma, CC = K.chroma, LB = K.luma_bits, CB = K.chroma_bits, W = widest<K>();
   int32_t coef[32];
+  float el[2], ec[2];
+  for (int j = 0; j < 2; j++) {
+    const uint8_t *lu = unit + LC * j, *ch = unit + 2 * LC + CC * j;
+    D dl = D::template of<LC, LB>(lu), dc = D::template of<CC, CB>(ch);
+    luma<LB>(block_bits<LC, LB>(lu), coef, dl);
+    idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
+    chroma<CB>(block_bits<CC, CB>(ch), coef, dc);
+    idct<16, 16, 5, 4>(coef, CHROMA_SCALE, j ? cr : cb, W);
+    el[j] = dl.levels(LUMA_SCALE / 8, LUMA_HEADER), ec[j] = dc.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
+  }
+  for (int j = 0; j < 2; j++) e[j] = el[j] + ec[0] + ec[1];
+}
+
+// decode_rows for one kind of unit (mode.h Unit), with a Hide (HIDE) or without. The blocks' lengths are constants,
+// and so is how far apart a row's lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a
+// tenth longer. So is HIDE, so that without a Hide the code is what it was before there was one: as one function for
+// both, clang's fast-math gave 1080p30's pictures a level's difference here and there.
+template <Unit K, bool HIDE>
+void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
+          const Hide *hide) {
+  constexpr int U = K.cells(), W = widest<K>();
+  n_cells = std::min(n_cells, mode.stream());
+  const int units = mode.units, w = mode.w, blocks = w / 8;
+  uint8_t pad[U];
   // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2)
   float Y[8][W], Cb[8][W], Cr[8][W];
-  bool kept[W / 8];  // HIDE: the row's 8 x 8 blocks that keep the pixels before
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
-    bool any_kept = false;
+    uint8_t *const held = HIDE ? hide->held + size_t(r) * blocks : nullptr;  // the row's blocks
     for (int u = 0; u < units; u++) {
       const size_t at = (size_t(r) * units + u) * U;
       const uint8_t *unit = cells + at;
-      if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
+      if (at + U > n_cells) {  // the stream ends inside or before this unit: zero bits (HIDE: doubted, they never came)
         std::memset(pad, HIDE ? kSignDoubt | kLevelDoubt : 0, U);
         if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
         unit = pad;
       }
-      // a unit: two luma blocks, then its chroma halves (720p60: cells 0-21 and 22-43, Cb 44-52, Cr 53-61)
-      if constexpr (!HIDE) {
-        for (int j = 0; j < 2; j++) {
-          luma<LB>(block_bits<LC, LB>(unit + LC * j), coef);
-          idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
-          chroma<CB>(block_bits<CC, CB>(unit + 2 * LC + CC * j), coef);
-          idct<16, 16, 5, 4>(coef, 127.0f / 1920, j ? &Cr[0][u * 16] : &Cb[0][u * 16], W);
-        }
-      } else {
-        // the damage each block's doubted bits are expected to do (none where no cell of the unit is doubted)
-        uint8_t doubt = 0;
-        for (int c = 0; c < U; c++) doubt |= unit[c];
-        doubt &= kSignDoubt | kLevelDoubt;
-        float el[2] = {}, ec[2] = {};
-        for (int j = 0; j < 2; j++) {
-          const uint8_t *lu = unit + LC * j, *ch = unit + 2 * LC + CC * j;
-          if (doubt) {
-            const Doubted dl = doubted<LC, LB>(lu), dc = doubted<CC, CB>(ch);
-            luma<LB, true>(block_bits<LC, LB>(lu), coef, &dl, &el[j]);
-            idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
-            chroma<CB, true>(block_bits<CC, CB>(ch), coef, &dc, &ec[j]);
-          } else {
-            luma<LB>(block_bits<LC, LB>(lu), coef);
-            idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
-            chroma<CB>(block_bits<CC, CB>(ch), coef);
-          }
-          idct<16, 16, 5, 4>(coef, 127.0f / 1920, j ? &Cr[0][u * 16] : &Cb[0][u * 16], W);
-        }
-        for (int j = 0; j < 2; j++) {  // each luma block with the unit's colour, which covers both
-          uint8_t &held = hide->held[size_t(r) * (w / 8) + 2 * u + j];
-          const bool keep = held < kHideFrames && el[j] + ec[0] + ec[1] > hide->limit;
-          held = keep ? held + 1 : 0;
-          kept[2 * u + j] = keep, any_kept |= keep;
-        }
+      float *const y = &Y[0][u * 16], *const cb = &Cb[0][u * 16], *const cr = &Cr[0][u * 16];
+      float e[2];  // (the damage is counted where a cell of the unit is doubted: on a clean signal, nowhere)
+      if (HIDE && any_doubted(unit, U)) unit_of<K, Damage>(unit, y, cb, cr, e);
+      else unit_of<K, NoDamage>(unit, y, cb, cr, e);
+      for (int j = 0; HIDE && j < 2; j++) {  // kept for one frame more, or shown
+        uint8_t &h = held[2 * u + j];
+        h = h < kHideFrames && e[j] > hide->limit ? h + 1 : 0;
       }
     }
     const double t1 = prof ? now() : 0;
-    for (int i = 0; i < 8; i++) {
-      uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
-      const auto colour = [&](int x0, int x1) {  // the line's pixels x0 <= x < x1
-        for (int x = x0; x < x1; x++) {
+    for (int b = 0, end; b < blocks; b = end + 1) {  // the blocks shown, run by run: all but those kept (block `end`)
+      for (end = b; end < blocks && !(HIDE && held[end]);) end++;
+      for (int i = 0; i < 8; i++) {
+        uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
+        for (int x = 8 * b; x < 8 * end; x++) {
           const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
           const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
                               uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;
@@ -405,22 +404,17 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
           // _FORTIFY_SOURCE, whose checked memcpy keeps this loop scalar (3 x slower)
           __builtin_memcpy(p + 4 * x, &px, 4);
         }
-      };
-      if (!any_kept) {
-        colour(0, w);
-        continue;
-      }
-      for (int b = 0, e; b < w / 8; b = e) {  // the runs of blocks shown, between those kept
-        if (kept[b]) {
-          e = b + 1;
-          continue;
-        }
-        for (e = b + 1; e < w / 8 && !kept[e];) e++;
-        colour(8 * b, 8 * e);
       }
     }
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
   }
+}
+
+template <Unit K>
+void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
+             const Hide *hide) {
+  if (hide) rows<K, true>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else rows<K, false>(mode, cells, n_cells, rgbx, row0, row1, prof, nullptr);
 }
 
 static_assert(std::all_of(std::begin(kModes), std::end(kModes),
@@ -433,14 +427,10 @@ static_assert(std::all_of(std::begin(kModes), std::end(kModes),
 
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
                  Profile *prof, const Hide *hide) {
-  const auto of = [&]<Unit K>() {
-    if (hide) rows_of<K, true>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
-    else rows_of<K, false>(mode, cells, n_cells, rgbx, row0, row1, prof, nullptr);
-  };
-  if (mode.unit == kUnit62) of.template operator()<kUnit62>();
-  else if (mode.unit == kUnit54) of.template operator()<kUnit54>();
-  else if (mode.unit == kUnit56) of.template operator()<kUnit56>();
-  else of.template operator()<kUnit66>();
+  if (mode.unit == kUnit62) rows_of<kUnit62>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else if (mode.unit == kUnit54) rows_of<kUnit54>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else if (mode.unit == kUnit56) rows_of<kUnit56>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
+  else rows_of<kUnit66>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
 }
 
 }  // namespace hdz

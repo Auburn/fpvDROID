@@ -20,24 +20,12 @@
 #include "blocks.h"
 #include "hdz.h"
 #include "hdz_scan.h"
+#include "hdz_tests.h"
 #include "hdz_tx.h"
 #include "osd_draw.h"
 #include "resample.h"
 #include "select.h"
 #include "tables.h"
-
-using namespace kp;
-
-static int g_checks = 0, g_failed = 0;
-static bool g_verbose = false;
-#define CHECK(c)                                                                  \
-  do {                                                                            \
-    g_checks++;                                                                   \
-    if (!(c)) {                                                                   \
-      g_failed++;                                                                 \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
-    }                                                                             \
-  } while (0)
 
 // The transmitter's carriers are where the decoder looks for them: no picture cell on a pilot (continual, or the
 // symbol's quarter of the scattered ones).
@@ -121,77 +109,6 @@ static void the_picture() {
   }
 }
 
-// Whether 8 x 8 block b of picture row r is the same in two frames of mode m.
-static bool same_block(const std::vector<uint8_t> &x, const std::vector<uint8_t> &y, const hdz::Mode &m, int r, int b) {
-  for (int i = 0; i < 8; i++)
-    if (std::memcmp(&x[(size_t(8 * r + i) * m.w + 8 * b) * 4], &y[(size_t(8 * r + i) * m.w + 8 * b) * 4], 32)) return false;
-  return true;
-}
-
-// Hiding (blocks.h Hide), in every mode: a block whose wrong bits would do it damage keeps the pixels the picture had
-// there, for kHideFrames frames in a row and then is shown; doubt in its unit's colour keeps both the unit's blocks;
-// doubts on bits the block does not read, or too few to come to the limit, change nothing, nor does a picture with
-// nothing before it; without a Hide the doubts change nothing at all (the parse reads the stream bits alone); and cells
-// past the end of the stream count as doubted. The test card's luma blocks read their bits 0 to 33 alone (the header,
-// the signs, an 8-bit mean; hdz_tx.h luma_bits): neither their level bits nor their last cells' sign bits.
-static void hiding_badly_received_blocks() {
-  for (const hdz::Mode *mp : hdz::kModes) {
-    const hdz::Mode &m = *mp;
-    const int nb = m.w / 8, U = m.unit.cells(), LC = m.unit.luma, CC = m.unit.chroma;
-    hdztx::Picture pa = hdztx::test_card(0, m), pb = pa;
-    for (int r = 0; r < m.rows; r++)
-      for (int x = 0; x < m.w / 8; x++) pb.y[r][x] = pa.y[r][x] < 128 ? pa.y[r][x] + 60 : pa.y[r][x] - 60;  // every block
-    std::vector<uint8_t> a, b;
-    hdztx::encode(pa, m, a);
-    hdztx::encode(pb, m, b);
-    const size_t px = size_t(m.w) * m.h * 4;
-    std::vector<uint8_t> A(px), B(px), out(px), plain(px);
-    hdz::decode_frame(m, a.data(), a.size(), A.data());
-    hdz::decode_frame(m, b.data(), b.size(), B.data());
-    // b's cells with doubts: unit u1's first luma block all doubted (its header and mean: kept), unit u2's colour (both
-    // the unit's blocks kept), unit u3's second luma block's level bits (unread: shown), unit u4's first luma block's
-    // sign bits from cell 17 on (bits 34 on: unread), unit u5's first cell's (two header bits: 0.2 x 129 levels, under
-    // the limit), unit u6's second luma block's first eight cells' (16 header bits: 0.2 x 525, over it)
-    const uint8_t both = hdz::kSignDoubt | hdz::kLevelDoubt;
-    const int r = m.rows / 2, u1 = 3, u2 = 7, u3 = 11, u4 = 15, u5 = 19, u6 = 23;
-    const auto cell = [&](int u, int c) -> uint8_t & { return b[(size_t(r) * m.units + u) * U + c]; };
-    for (int c = 0; c < LC; c++) cell(u1, c) |= both, cell(u3, LC + c) |= hdz::kLevelDoubt;
-    for (int c = 0; c < 2 * CC; c++) cell(u2, 2 * LC + c) |= both;
-    for (int c = 17; c < LC; c++) cell(u4, c) |= hdz::kSignDoubt;
-    cell(u5, 0) |= hdz::kSignDoubt;
-    for (int c = 0; c < 8; c++) cell(u6, LC + c) |= hdz::kSignDoubt;
-    hdz::decode_frame(m, b.data(), b.size(), plain.data());
-    CHECK(plain == B);  // no Hide: the doubts change nothing
-    std::vector<uint8_t> held(size_t(m.rows) * nb, hdz::kHideFrames);
-    const hdz::Hide hide{held.data()};
-    out = A;
-    hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
-    CHECK(out == B);  // nothing before it: none kept ...
-    CHECK(std::all_of(held.begin(), held.end(), [](uint8_t h) { return h == 0; }));  // ... and every block shown since
-    const std::vector<int> kept = {2 * u1, 2 * u2, 2 * u2 + 1, 2 * u6 + 1};
-    for (int round = 1; round <= hdz::kHideFrames + 1; round++) {
-      out = A;
-      hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
-      int wrong = 0;
-      for (int rr = 0; rr < m.rows; rr++)
-        for (int x = 0; x < nb; x++) {
-          const bool keep = rr == r && round <= hdz::kHideFrames && std::find(kept.begin(), kept.end(), x) != kept.end();
-          wrong += !same_block(out, keep ? A : B, m, rr, x);
-          wrong += held[size_t(rr) * nb + x] != (keep ? round : 0);
-        }
-      CHECK(wrong == 0);  // (after kHideFrames rounds kept, they are shown, and held starts again from 0)
-    }
-    // the stream cut short by 10 units: those keep the picture (they are b's last units, row m.rows - 1)
-    std::fill(held.begin(), held.end(), 0);
-    out = A;
-    hdz::decode_frame(m, b.data(), b.size() - 10 * size_t(U), out.data(), nullptr, &hide);
-    int last_kept = 0;
-    for (int x = 0; x < nb; x++) last_kept += same_block(out, A, m, m.rows - 1, x) && !same_block(A, B, m, m.rows - 1, x);
-    CHECK(last_kept == 20);
-    if (g_verbose) std::printf("hiding %s: kept as they should be\n", m.name);
-  }
-}
-
 // ---------------------------------------------------------------------------------------- decoding the air
 
 enum class Ants { A, Combine, Best };
@@ -203,29 +120,6 @@ struct Run {
   uint64_t switches = 0;   // Best: changes of antenna
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
   std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
-};
-
-// What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
-// that far.
-struct Sent {
-  const hdztx::Transmitter &tx;
-  std::vector<std::vector<uint8_t>> frames = {};
-  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest (their stream
-  // bits: hdz::kCellBits), and which that is.
-  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode, int *which = nullptr) {
-    while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
-    double best = 0;
-    for (size_t f = 0; f < frames.size(); f++) {
-      const auto &s = frames[f];
-      size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += (cells[i] & hdz::kCellBits) == s[i];
-      if (double(eq) / double(mode.stream()) > best) {
-        best = double(eq) / double(mode.stream());
-        if (which) *which = int(f);
-      }
-    }
-    return best;
-  }
 };
 
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
@@ -388,82 +282,6 @@ static void a_weak_signal() {
     CHECK(worst >= 0.5 && r.mean >= 0.5);
     CHECK(r.other_mode == 0 && r.st.mode == m);
   }
-}
-
-// Each cell's doubts (frontend.h kSignDoubt, kLevelDoubt), as the front end gives them: on a clean signal no sign bit
-// is doubted (and few level bits); on a weak one a cell's sign bits are wrong far more often where they are doubted
-// than where not (its level bits too, less sharply: at 13 dB many level bits are wrong where they are not doubted), at
-// rates around the chance the damage counts them with (blocks.cpp P_DOUBTED, 0.2). Without set_doubt no cell is
-// doubted, however weak the signal.
-static void the_cells_doubt() {
-  for (const double snr : {30.0, 13.0, 12.9}) {
-    const bool doubt = snr != 12.9;
-    hdztx::Options o;
-    o.offset_hz = 1e6;
-    o.snr_db = snr;
-    o.status = hdztx::vtx_byte(*o.mode);
-    hdztx::Transmitter tx(o);
-    hdz::FrontEnd fe(o.offset_hz);
-    fe.set_doubt(doubt);
-    Sent sent{tx};
-    double n[2][2] = {}, wrong[2][2] = {}, all = 0;  // [sign, level][not doubted, doubted]
-    const auto on_frame = [&](const uint8_t *cells, size_t cnt, const hdz::Mode &mode, int, int) {
-      int f = -1;
-      if (sent.nearest(cells, cnt, mode, &f) < 0.5 || f < 0) return;
-      const auto &s = sent.frames[size_t(f)];
-      for (size_t i = 0; i < cnt && i < s.size(); i++) {
-        const int ds = (cells[i] & hdz::kSignDoubt) != 0, dl = (cells[i] & hdz::kLevelDoubt) != 0;
-        const int x = (cells[i] ^ s[i]) & hdz::kCellBits;
-        n[0][ds]++, wrong[0][ds] += (x & 3) != 0;
-        n[1][dl]++, wrong[1][dl] += (x & 12) != 0;
-        all++;
-      }
-    };
-    std::vector<int16_t> a(2 * 16384);
-    for (size_t done = 0; done < size_t(0.3 * hdztx::kFs); done += 16384) {
-      tx.next(a.data(), nullptr, 16384);
-      fe.push(a.data(), 16384, on_frame);
-    }
-    CHECK(all > 1e6);
-    if (g_verbose)
-      for (int k = 0; k < 2; k++)
-        std::printf("%.1f dB%s: %s bits doubted in %5.2f %% of the cells, wrong there %.4f, elsewhere %.5f\n", snr,
-                    doubt ? "" : " (not asked)", k ? "level" : "sign ", 100 * n[k][1] / all,
-                    n[k][1] ? wrong[k][1] / n[k][1] : 0, wrong[k][0] / n[k][0]);
-    if (!doubt) {
-      CHECK(n[0][1] == 0 && n[1][1] == 0);
-    } else if (snr > 20) {
-      CHECK(n[0][1] == 0 && n[1][1] < 0.01 * all);  // (at 30 dB some 0.4 % of the cells have a level bit in doubt)
-    } else {
-      for (int k = 0; k < 2; k++) {
-        const double in = wrong[k][1] / n[k][1], out = wrong[k][0] / n[k][0];
-        CHECK(n[k][1] > 1000 && in > 0.1 && in < 0.5);
-        CHECK(in > (k ? 4 : 50) * out);
-      }
-    }
-  }
-}
-
-// The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden.
-static void hiding_leaves_a_clean_picture() {
-  hdztx::Options o;
-  o.offset_hz = 1e6;
-  o.status = hdztx::vtx_byte(*o.mode);
-  hdztx::Transmitter tx(o);
-  hdz::Decoder plain({o.offset_hz}), hiding({o.offset_hz, 8, 1, hdz::Band::Wide, hdz::kHideLimit});
-  std::vector<std::vector<uint8_t>> frames[2];
-  const auto keep = [](std::vector<std::vector<uint8_t>> &to) {
-    return [&to](const uint8_t *rgbx, const hdz::Mode &m) { to.emplace_back(rgbx, rgbx + size_t(m.w) * m.h * 4); };
-  };
-  const hdz::Decoder::FrameFn on_plain = keep(frames[0]), on_hiding = keep(frames[1]);
-  std::vector<int16_t> a(2 * 16384);
-  for (size_t done = 0; done < size_t(0.3 * hdztx::kFs); done += 16384) {
-    tx.next(a.data(), nullptr, 16384);
-    plain.push(a.data(), 16384, on_plain);
-    hiding.push(a.data(), 16384, on_hiding);
-  }
-  CHECK(frames[0].size() >= 15);
-  CHECK(frames[1] == frames[0]);
 }
 
 // The better of two antennas at a time (select.h): an antenna that goes dark is left for the other, which then gives
@@ -1065,7 +883,6 @@ int main(int argc, char **argv) {
   the_carriers();
   the_frames_room();
   the_picture();
-  hiding_badly_received_blocks();
   the_osd_in_the_picture();
   the_vtx_says_its_mode();
   hdz_channels_worth_trying();
@@ -1085,8 +902,6 @@ int main(int argc, char **argv) {
   a_burst_of_misread_headers();
   an_off_clock_and_noise();
   a_weak_signal();
-  the_cells_doubt();
-  hiding_leaves_a_clean_picture();
   nothing_there();
   two_antennas_combined_through_fades();
   the_better_antenna();
