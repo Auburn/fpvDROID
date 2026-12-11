@@ -24,8 +24,17 @@ namespace hdz {
 // noise power per coordinate, which the symbol's own error to the nearest points gives (the mean square: the noise has
 // heavy tails, which a fit to its core would miss). blocks.h Hide puts the doubts to use, with what each bit does to its
 // block. (Measured: finer doubts, two bits each, or one for each of the four bits, found no more.)
-constexpr uint8_t kCellBits = 0x0f, kSignDoubt = 0x10, kLevelDoubt = 0x20;
+// kSignDoubtCarrier and kLevelDoubtCarrier are the same two with the cell's own carrier counted: s2 times how much
+// worse that carrier runs than its symbols, where it clearly does (over kCarrierWorse times their mean error, as a
+// running mean over every kCarrierEvery-th picture symbol, kCarrierRate of each where it carries a cell: about two
+// and a half frames). They are set wherever the first two are, and on such a carrier more often. Some carriers are worse all the time: those at the
+// adapter's own centre, 1 or 2 MHz from the signal's on most channels, stay 6 to 9 dB noisier with its offset taken
+// out, and in a mode whose frames are a whole number of pilot cycles their cells are the same blocks' in every frame.
+// Hide takes these for a colour block kept by itself only: a block kept on them is kept again and again.
+constexpr uint8_t kCellBits = 0x0f, kSignDoubt = 0x10, kLevelDoubt = 0x20, kSignDoubtCarrier = 0x40, kLevelDoubtCarrier = 0x80;
 constexpr float kDoubtT = 3;
+constexpr int kCarrierEvery = 9;  // (odd: every one of the 4 pilot phases' cells is counted)
+constexpr float kCarrierRate = 1.0f / 64, kCarrierWorse = 1.5f;
 
 struct Status {
   bool locked;
@@ -101,10 +110,10 @@ class FrontEnd {
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
-  // Each cell's doubts (kSignDoubt, kLevelDoubt) worked out and given with it (on), or none (the default: blocks.h Hide
-  // is what takes them, and they cost the equalizer about a tenth more). The equalizer's side, from the next picture
+  // Each cell's doubts (kSignDoubt, kLevelDoubt and the carrier's two) worked out and given with it (on), or none (the default: blocks.h Hide
+  // is what takes them, and they cost the equalizer about a fifth more). The equalizer's side, from the next picture
   // symbol.
-  void set_doubt(bool on) { doubt_ = on; }
+  void set_doubt(bool on);
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -245,6 +254,14 @@ class FrontEnd {
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
   std::atomic<const Mode *> shown_mode_;  // vtx_mode_'s, for status()
+
+  // set_doubt (empty until it is first on, and after everything else: without the doubts nothing is where it was not):
+  // per carrier (FFT bin) its error against its symbols' (kCarrierRate); the carriers that run worse than
+  // kCarrierWorse of it, and 1 over how much; picture symbols since it was on
+  std::vector<float> carrier_err_;
+  std::vector<uint16_t> worse_;
+  std::vector<float> worse_w_;
+  unsigned carrier_tick_ = 0;
 };
 
 }  // namespace hdz
