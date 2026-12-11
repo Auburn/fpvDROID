@@ -203,6 +203,27 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *a
     }
 }
 
+// A picture symbol's decisions (ofdm.decide) as the four stream bits of thumb.stream_bits, XORed with the pattern gx,
+// for every carrier of the band (z: equalized but for the scale of each half), into c; with DOUBT each cell's doubts
+// above them (frontend.h kSignDoubt, kLevelDoubt; ks, kl: a sign bit's and a level bit's t per unit of their margin).
+// No branches: vectorises. A template, so that without the doubts the loop is what it was before them.
+template <bool DOUBT>
+void decide(const float *z, const float *scale, const uint8_t *gx, float ks, float kl, uint8_t *c) {
+  for (int half = 0; half < 2; half++) {
+    const float k = scale[half];
+    for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
+      const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
+      c[j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
+      if constexpr (DOUBT) {
+        const float ar = std::abs(re), ai = std::abs(im);
+        const bool s = std::min(ar, ai) * ks < kDoubtT;  // the less sure sign bit's t ...
+        const bool l = std::min(std::abs(ar - 0.67f), std::abs(ai - 0.67f)) * kl < kDoubtT;  // ... and level bit's
+        c[j] |= uint8_t(s * kSignDoubt | l * kLevelDoubt);
+      }
+    }
+  }
+}
+
 }  // namespace
 
 FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
@@ -837,7 +858,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // picture).
   const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
   if ((picture || (inside && kinds_.faded_picture(s, e.inner))) && s >= frame_start_ + picture_.from())
-    take_cells(ph, e.scale);
+    take_cells(ph, e.scale, e.err);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.
@@ -864,19 +885,20 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   return {row_out_, m.rows};
 }
 
-// The symbol in eq_ is a picture symbol: its cells onto the frame's. Decisions (ofdm.decide) as the four stream bits
-// of thumb.stream_bits, XORed with the pattern, for every carrier (no branches: vectorises); then this pilot phase's
-// data cells of them, from the highest carrier down.
-void FrontEnd::take_cells(int ph, const float *scale) {
+// The symbol in eq_ is a picture symbol: its cells onto the frame's. Decisions for every carrier (decide), with each
+// cell's doubt (set_doubt); then this pilot phase's data cells of them, from the highest carrier down. err: the
+// symbol's squared error to the nearest points, summed over its LAY.n_all_data cells (equalize_symbol).
+void FrontEnd::take_cells(int ph, const float *scale, float err) {
   const float *z = reinterpret_cast<const float *>(eq_.data());
   uint8_t c[N];
   const uint8_t *gx = LAY.gx[ph];
-  for (int half = 0; half < 2; half++) {
-    const float k = scale[half];
-    for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
-      const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
-      c[j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
-    }
+  if (doubt_) {
+    // with s2 = err / n / 2 (n cells, two coordinates each): a sign bit's t = 2 a |x| / s2 = 4 a n / err times |x|, a
+    // level bit's a |m| / s2 = 2 a n / err times its margin m = |x| - 1.5 a (frontend.h)
+    const float u = 0.447f * float(LAY.n_all_data) / std::max(err, 1e-9f);
+    decide<true>(z, scale, gx, 4 * u, 2 * u, c);
+  } else {
+    decide<false>(z, scale, gx, 0, 0, c);
   }
   const uint16_t *at = LAY.cell[ph];
   const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
