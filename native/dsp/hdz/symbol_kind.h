@@ -116,6 +116,15 @@ class SymbolKinds {
   // Whether a symbol is noise alone: 0.43 of its cells on the inner points (samples that were zeros: all of them),
   // where a picture symbol at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416).
   static constexpr bool noise_alone(float share) { return share > NOISE; }
+  // Whether a symbol's cells lie as neither kind's: not off the axes as 16QAM's (axes < AXES_QAM), not on them as the
+  // header's kind's (axes > AXES_ON). So lies noise, and so lies every symbol when the front end's window is off the
+  // symbols (two symbols' samples in one FFT; FrontEnd::track asks the cyclic prefix after a run of them). MEASURED on
+  // the synthetic 720p60 with the window 256, 512, 544 and 800 samples off: axes -0.06 to 0.00 (median), 98 to 99.9 %
+  // of the symbols within 0.2 of 0, where their share of inner points does not tell (0.41 at 256 samples, under
+  // noise_alone's line, and at a break it lags by the equalizer's running scale). On the phone's recordings whose
+  // signal holds (seven, 0.4 million symbols, two of them 1080p30 with its header's symbols of neither kind) never 8
+  // in a row.
+  static constexpr bool neither(const Shares &c) { return c.axes >= AXES_QAM && c.axes <= AXES_ON; }
 
   // The window the median is of. Longer than kepyur's 64: 540p90 crop's header has 52 symbols of its kind in a row,
   // and the median must be a picture symbol's.

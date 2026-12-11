@@ -226,6 +226,13 @@ static void the_kinds_of_symbol() {
   CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
   CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
   CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
+  // cells that lie as neither kind's (noise, or the front end's window off the symbols: about 0, whatever the share),
+  // against a picture symbol's with noise and the header's kind's
+  const auto neither = [](float axes, float share) {
+    return hdz::SymbolKinds::neither({.inner = share, .own = share, .axes = axes});
+  };
+  CHECK(neither(0.0f, 0.41f) && neither(-0.06f, 0.26f) && neither(0.2f, 0.48f));
+  CHECK(!neither(-0.6f, 0.29f) && !neither(-0.98f, 0.26f) && !neither(0.96f, 0.01f) && !neither(0.6f, 0.14f));
   // symbols as they come, each asked about kLook later (as the front end equalizes them): all as loud as each other
   // but the 50th
   bool first = true, quiet = false, under_fixed = true, loud = true;
