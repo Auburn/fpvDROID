@@ -328,7 +328,10 @@ static void a_weak_signal() {
 // lock's own) every frame has all its cells in the right quadrant. (The front end before took them for picture symbols
 // at the falls: 23 to 27 frames of 36 to 54 with their cells moved, on this transmitter, whose header's kind now lie on
 // the axes as a real VTX's do. The inner and outer levels go wrong at the steps whatever the front end does: the
-// scale's lag.)
+// scale's lag.) And a header in a fall is found by how its symbols' cells lie too (symbol_kind.h picture), so every
+// frame comes but the lock's and the first that settle the mode: 35 of the 36 sent in 720p60, 50 of 54 in 540p90 crop,
+// 32 of 36 in 1080p30. (By the share's line alone a header at a fall was 13 picture symbols and its frame lost: 33,
+// 42 and 24 came.)
 static void fast_fades_keep_the_cells_in_place() {
   for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30}) {
     hdztx::Options o;
@@ -346,7 +349,7 @@ static void fast_fades_keep_the_cells_in_place() {
     double worst = 1;
     for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
     if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
-    CHECK(r.quads.size() >= 20);  // (frames whose header a fade took are lost: as many before)
+    CHECK(r.frames >= int(secs * m->fps()) - 6);  // (the lock, and the first frames that settle the mode)
     CHECK(worst >= 0.99);
   }
 }
