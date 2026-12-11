@@ -506,6 +506,154 @@ static void missing_samples_keep_the_lock() {
   }
 }
 
+// Which frame a decoder gave, by its number as sent: the sent frame with the most of its cells as decoded, if that is
+// at least `share` of them (-1: none). (The test card's frames differ only where its box is.)
+static int which_frame(Sent &sent, const uint8_t *cells, size_t n, const hdz::Mode &mode, double share) {
+  sent.nearest(cells, n, mode);  // (the frames sent so far)
+  int best = -1;
+  size_t most = 0;
+  for (size_t f = 0; f < sent.frames.size(); f++) {
+    const std::vector<uint8_t> &s = sent.frames[f];
+    size_t eq = 0;
+    for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
+    if (eq > most) most = eq, best = int(f);
+  }
+  return double(most) >= share * double(mode.stream()) ? best : -1;
+}
+
+// A header-like run in a picture (14 symbols of the header's kind in a row, as a fade's turned symbols read on the
+// phone's recordings) in the first frames after a break: after a lost bank (the window moved) and after a burst of
+// breaks that ends in a new lock. Until two headers whole frames apart showed the frames' rhythm again, such a run
+// began a frame of its own, 97 symbols into the true one, which went, and so did the next (MEASURED on the phone's
+// recordings: 7 true frames so given up as recorded, 4 after a move and 3 after a lock). A frame begun at a header seen
+// from its first symbol, which says the VTX's mode by the run of the header's kind after it (540p90 crop and 1080p30:
+// FrontEnd::frame_symbol), puts the frames' place, and the run inside it begins nothing. So every frame whose header
+// comes after the window is on the symbols again comes, in place. (The run's symbols carry no cells, so a frame's
+// last cells, 3 to 4 % of its stream, are not sent: a frame is told by 0.9 of its cells as sent, where one begun at
+// the run has hardly any.)
+static void a_header_like_run_after_a_break() {
+  for (const hdz::Mode *mode : {&hdz::k540p90crop, &hdz::k1080p30}) {
+    for (const bool burst : {false, true}) {
+      hdztx::Options o;
+      o.mode = mode;
+      o.offset_hz = 1e6;
+      o.snr_db = 35;
+      int run_from = -1;  // the frames with the run: this one and the next
+      o.header_kind = [&run_from](int f, int s) {
+        return run_from >= 0 && f >= run_from && f < run_from + 2 && s >= 100 && s < 114;
+      };
+      hdztx::Transmitter tx(o);
+      hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+      Sent sent{tx};
+      std::vector<int> came;  // the numbers of the frames given, as sent
+      int out_of_place = 0;
+      const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+        const int f = which_frame(sent, cells, n, m, 0.9);
+        if (f < 0) out_of_place++;
+        else came.push_back(f);
+      };
+      constexpr size_t kBank = 8192;
+      std::vector<int16_t> a(2 * kBank);
+      const auto push = [&](size_t pairs) {
+        for (size_t k = 0; k < pairs; k += kBank) {
+          const size_t n = std::min(kBank, pairs - k);
+          tx.next(a.data(), nullptr, n);
+          fe.push(a.data(), n, on_frame);
+        }
+      };
+      const auto lose = [&](size_t n) { tx.next(a.data(), nullptr, n); };  // (n <= kBank)
+      const double period = hdztx::kFs / mode->fps();
+      push(size_t(12 * period));  // the lock, and the mode settled
+      if (burst) {
+        const size_t sym = size_t(std::lround(1056 * hdztx::kFs / (hdz::msps(mode->band) * 1e6)));
+        for (int i = 0; i < 40; i++) push(6 * sym), lose(sym * 300 / 1056);
+      } else {
+        lose(kBank);
+      }
+      run_from = tx.frames_begun();  // the first frame whose header comes after the break
+      push(size_t(7 * period));
+      int missed = 0;
+      std::string which;
+      for (int f = run_from; f < run_from + 5; f++)
+        if (std::find(came.begin(), came.end(), f) == came.end()) missed++, which += " " + std::to_string(f - run_from);
+      if (g_verbose)
+        std::printf("%s, a header-like run in the first two frames after %s: of the five frames from the break on %d "
+                    "not given (%s), %d frames out of place\n", mode->name,
+                    burst ? "a burst of breaks and a lock" : "a lost bank", missed, which.c_str(), out_of_place);
+      CHECK(out_of_place == 0);
+      CHECK(missed <= (burst ? 1 : 0));  // (after the burst the lock may take the first one's header)
+      CHECK(fe.status().locked);
+    }
+  }
+}
+
+// Headers seen late: a fade over the first ten symbols of two 540p90 crop headers in a row (symbols 3 to 12) leaves
+// each one's run of the header's kind to be found ten symbols on (its kind runs to symbol 54). A header late against
+// the frames' rhythm by no more than its mode's run allows is that frame's header seen late, not a sign that the
+// frames have moved: it begins nothing, and the next header, on the rhythm, begins its frame. (Before, two such headers
+// a frame apart were taken for moved frames: a frame began ten symbols late and read as another mode, the next true
+// header was passed over as off the rhythm, and three frames went where two do. MEASURED on rec-134831 as recorded:
+// two such headers in a fade, and the two whole frames after them.) Frames 4 and 5, before a long frame has told the
+// place in the cycle (so no frame is started on schedule; a fresh front end's first frames go to settling the mode).
+// Then samples go missing in whole symbols, five of them, where the window stays on the symbols: the frames have
+// moved, and are followed.
+static void late_headers_keep_the_frames_place() {
+  const hdz::Mode &m = hdz::k540p90crop;
+  hdztx::Options o;
+  o.mode = &m;
+  o.offset_hz = 1e6;
+  o.snr_db = 35;
+  o.fade_a = [&m](double t) {
+    const hdztx::Place at = hdztx::place_at(m, t);
+    return (at.frame == 4 || at.frame == 5) && at.symbol >= 3 && at.symbol < 13 ? 0.001 : 1.0;
+  };
+  hdztx::Transmitter tx(o);
+  hdz::FrontEnd fe(o.offset_hz, 8, 1, m.band);
+  Sent sent{tx};
+  std::vector<int> came;
+  int wrong = 0;
+  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
+    const int f = which_frame(sent, cells, n, mode, 0.999);
+    if (f < 0) wrong++;
+    else came.push_back(f);
+  };
+  constexpr size_t kBank = 8192;
+  std::vector<int16_t> a(2 * kBank);
+  const auto push = [&](size_t pairs) {
+    for (size_t k = 0; k < pairs; k += kBank) {
+      const size_t n = std::min(kBank, pairs - k);
+      tx.next(a.data(), nullptr, n);
+      fe.push(a.data(), n, on_frame);
+    }
+  };
+  const auto has = [&](int f) { return std::find(came.begin(), came.end(), f) != came.end(); };
+  const double period = hdztx::kFs / m.fps();  // (samples of the 40 MS/s a frame)
+  push(size_t(9.5 * period));
+  if (g_verbose)
+    std::printf("540p90 crop, headers 4 and 5 seen ten symbols late: frames 3, 6, 7 and 8 %s, %s, %s, %s\n",
+                has(3) ? "given" : "NOT GIVEN", has(6) ? "given" : "NOT GIVEN", has(7) ? "given" : "NOT GIVEN",
+                has(8) ? "given" : "NOT GIVEN");
+  CHECK(wrong == 0);
+  CHECK(has(3) && has(6) && has(7) && has(8));
+  // five symbols' samples lost: the window stays on the symbols, and the frames come five symbols sooner
+  const int cut = tx.frames_begun() - 1;  // (the frame under way: its cells after the loss are five symbols' off)
+  std::vector<int16_t> lost(2 * size_t(std::lround(5 * 1056 * hdztx::kFs / (hdz::msps(m.band) * 1e6))));
+  tx.next(lost.data(), nullptr, lost.size() / 2);
+  const size_t before = came.size();
+  wrong = 0;
+  push(size_t(8 * period));
+  int first = -1;
+  for (size_t i = before; i < came.size(); i++)
+    if (came[i] > cut && first < 0) first = came[i];
+  if (g_verbose)
+    std::printf("then five symbols lost in frame %d: the first frame after it given %d, %d frames out of place\n", cut,
+                first, wrong);
+  CHECK(wrong <= 1);                              // (the frame the loss cut, when it comes)
+  CHECK(first >= 0 && first <= cut + 3);          // (the moved frames are followed from the second header on them)
+  CHECK(has(first + 1) && has(first + 2) && has(first + 3));
+  CHECK(fe.status().locked);
+}
+
 // The better of two antennas at a time (select.h): an antenna that goes dark is left for the other, which then gives
 // every frame; a clean antenna is never left, however the other one does (a change spoils the frame it falls in).
 static void the_better_antenna() {
@@ -991,6 +1139,8 @@ static const TestCase kCases[] = {
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
     KP_CASE(missing_samples_keep_the_lock),
+    KP_CASE(a_header_like_run_after_a_break),
+    KP_CASE(late_headers_keep_the_frames_place),
     KP_CASE(nothing_there),
     KP_CASE(two_antennas_combined_through_fades),
     KP_CASE(the_better_antenna),

@@ -327,6 +327,11 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
+  // Symbols sent of the header's kind in place of picture symbols, by the frame's number and the symbol's in it: a
+  // header-like run inside a picture, as a fade's turned symbols read on the phone's recordings. They carry no cells:
+  // the frame's stream goes on after them, and its last cells, for which the frame has no room then, are not sent.
+  // Empty: none.
+  std::function<bool(int frame, int symbol)> header_kind;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
   uint64_t seed = 1;
 };
@@ -435,7 +440,7 @@ private:
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _frame, _fsym, _sym);
+    const bool cells = carries_cells(m, _frame, _fsym, _sym) && !(_o.header_kind && _o.header_kind(_frame, _fsym));
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};

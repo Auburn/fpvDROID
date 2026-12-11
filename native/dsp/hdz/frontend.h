@@ -206,9 +206,10 @@ class FrontEnd {
   unsigned cycle_ = 0x7f;   // the places in the cycle of the mode's long_every frames this frame can have, a bit each
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
   // frame_start_ is on the frames' rhythm: whole frames after the start before it (or after a header off the rhythm
-  // that the next one agreed with). Only then is a header off it passed over (start_frame): a lock's first header is
-  // often seen a symbol or more late (a real VTX's header runs on past the 13 that find it), and the frames after it
-  // must not be judged by it.
+  // that the next one agreed with), or its frame, begun at a header seen from its first symbol, said a mode whose run
+  // of the header's kind goes on (frame_symbol). Only then is a header off it passed over (start_frame): a lock's
+  // first header is often seen a symbol or more late (a real VTX's header runs on past the 13 that find it), and the
+  // frames after it must not be judged by it.
   bool rhythm_ = false;
   bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
   uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
@@ -248,6 +249,10 @@ class FrontEnd {
   int read_run_ = 0;                     // ... and the symbols it has read in a row since
   uint64_t unread_from_ = 0;             // equalizer's side: the first symbol it says it cannot read
   std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
+  // The frames' rhythm from the first frame after a lock or a move (frame_symbol). Equalizer's side.
+  bool run_fresh_ = true;     // no picture symbol since the lock or the move: a run of the header's kind may be older
+  bool start_whole_ = false;  // the frame under way began at a header seen from its first symbol (its run began after
+                              // a picture symbol)
 };
 
 }  // namespace hdz
