@@ -59,9 +59,7 @@ static void the_fold_finds_the_hsync() {
     // rise where the earliest pulse looked for has its front porch. That passes for a pulse by its shape. Its edge:
     // the fold is under half way wherever that begins to look, the area then has the edge 0.3 us into the fold,
     // and the stretch around there would begin 0.4 us before the first bin. No edge, so no pulse: not one whose
-    // edge is made of what lies before the fold's sums in memory, or a read that the allocator does not allow (the
-    // hold's fold did that 27 times in this program's dropouts, each time with a pulse that was not out of the
-    // noise, so nothing came of it here).
+    // edge is made of what lies before the fold's sums in memory, or a read that the allocator does not allow.
     Fold low;
     low.shape(f.v.size(), kFs, 1, false);
     level(low, 0, 7 * kUs, kTip);

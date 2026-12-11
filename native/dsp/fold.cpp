@@ -74,8 +74,7 @@ float Fold::pulse_at(int k, float &tip, float &blank) const {
 // The area is taken twice, the second time around where the first has the edge: up to a microsecond further out
 // than pulse() has made room for. Where that stretch would leave a fold that does not wrap there is no edge: what
 // the fold does not hold cannot say where one is. (A fold of noise does that, which goes under half way anywhere
-// and can have the first edge within 0.7 us of its first bin. Until 2026-12-11 the stretch was read all the same,
-// from before the fold's sums in memory, and the edge made of whatever lay there.)
+// and can have the first edge within 0.7 us of its first bin.)
 bool Fold::edge_of(int e, float tip, float blank, double &edge) const {
   const float mid = 0.5f * (tip + blank);
   const int w = _e_half;
