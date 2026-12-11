@@ -555,11 +555,12 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // they look coherent enough (MEASURED on the synthetic transmitter: 0.78 at 256, 0.55 at 512; a window 128 off at
     // times), so 8 in a row under the line come by chance, if at all. And a reference taken with the window off (a
     // lock found across missing samples) holds wherever the window is. What the equalizer gets then lies as neither
-    // kind of symbol (frame_symbol), and when it says so the cyclic prefix is asked here as well: as the window is
+    // kind of symbol (count_unread), and when it says so the cyclic prefix is asked here as well: as the window is
     // now, since the equalizer's word comes half a channel window late, and under push_sync a queue's length.
     // Elsewhere by more than the prefix's own length (nearer, the timing loop and the equalizer take it): the window
     // onto the symbols (move_window, else a new lock). In place, or no prefix: nothing changes. A picture the
-    // equalizer can read is never asked about.
+    // equalizer can read is never asked about. (Nor in a lock's first 8 symbols: the 8 the prefix is read from would
+    // reach back before the lock, and a word then is from the lock before.)
     if (const uint32_t asks = prefix_asks_; asks != asks_seen_) {
       asks_seen_ = asks;
       int move;
@@ -674,8 +675,8 @@ void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std:
   for (; keep > 0; keep--) done.push_back(std::move(held_.front())), held_.pop_front();
 }
 
-// One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, then put
-// to the frames.
+// One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, counted
+// if it cannot be read (count_unread), then put to the frames.
 void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   if (in.kind != EqIn::Symbol) return eq_apply(in.kind, uint32_t(in.sym));
   seen_[in.sym % seen_.size()] = {&in, in.sym};
@@ -687,6 +688,7 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = now();
   const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
   prof_.equalize += now() - t0;
   if (told_by_status() || rows.from == rows.to) return;
@@ -888,25 +890,29 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   return {{sc[0], sc[1]}, err, {innerf / n, ownf / n, 2 * axesf / n - 1}};
 }
 
-FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
-  const int na = LAY.n_all_data;
-  const bool picture = kinds_.picture(s, e.shares.inner);
-  if (picture) {  // ofdm.py's constellation error: symbols with inner-ring points
-    const double err = double(e.err) / na, a = evm_acc_;
-    evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
-  }
-  // Symbols it cannot read, one after the other: the signal is gone, or the sync side's window is off the symbols where
-  // the pilots do not show it. The sync side asks the cyclic prefix which (track). Not of a lock's first symbols: a
-  // lock is found where most of acquire()'s symbols are, so when samples went missing early among them those before
-  // the break are off and those after it in place, and locking again there finds the same place again (MEASURED on
-  // the phone's recordings of 2026-12-06, a bank lost every 12 ms: counted from the lock's first symbol, 22 % more
-  // locks for 0.3 % more whole frames). After a move (move_window) from its first: its window was put by 8 symbols after
-  // the break, and when it is off, the sooner the sync side locks again the better. And after a move, 8 symbols it can
-  // read in a row are its word that the move was right.
-  const bool unread = SymbolKinds::neither(e.shares);
+// Symbols the equalizer cannot read, one after the other (their cells lie as neither kind's): the signal is gone, or
+// the sync side's window is off the symbols where the pilots do not show it. After UNREAD of them, and every
+// UNREAD_EVERY while that goes on, it asks the sync side to ask the cyclic prefix which (track). Not of a lock's first
+// symbols: a lock is found where most of acquire()'s symbols are, so when samples went missing early among them those
+// before the break are off and those after it in place, and locking again there finds the same place again (MEASURED
+// on the phone's recordings of 2026-12-06, a bank lost every 12 ms: counted from the lock's first symbol, 22 % more
+// locks for 0.3 % more whole frames). After a move (move_window) from its first: its window was put by 8 symbols after
+// the break, and when it is off, the sooner the sync side locks again the better. And after a move, 8 symbols it can
+// read in a row are its word that the move was right.
+void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
+  const bool unread = SymbolKinds::neither(c);
   unread_ = s >= unread_from_ && unread ? unread_ + 1 : 0;
   if (unread_ % UNREAD_EVERY == UNREAD) prefix_asks_++;
   if (read_run_ >= 0 && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, read_run_ = -1;
+}
+
+FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
+  const int na = LAY.n_all_data;
+  const bool picture = kinds_.picture(s, e.shares);
+  if (picture) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
+    const double err = double(e.err) / na, a = evm_acc_;
+    evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
+  }
 
   // frames: each from its header (start_frame), then the picture symbols' cells, thumb.picture_symbols /
   // stream_bits, on into the next frame's picture symbols before its header (mode.h TAIL_END)

@@ -19,7 +19,10 @@
 > (`SymbolKinds::picture_cells`): the "QPSK-like" symbols of the header's kind are four points on the axes, where
 > every 16QAM point is 18 to 45 degrees off them. The share of inner points alone lost them in fades and noise, and
 > each miss moved the rest of its frame's cells by a symbol. The measurements are in fpvDROID's
-> `docs/development.md`, HDZero, "Stream slips".
+> `docs/development.md`, HDZero, "Stream slips". And a symbol's kind, which the frames' headers are found by and their
+> mode read, is told the same way first (`SymbolKinds::picture`), the share's line deciding only where the lie does
+> not: by the line alone headers were lost in fades and where the header's kind's share sat on it ("A symbol's kind"
+> there).
 >
 > After samples go missing the window can be left off the symbols where the continual pilots do not show it (they
 > sit on carriers that are multiples of 4, so a window 256 or 512 samples from a symbol's finds them turned by whole
