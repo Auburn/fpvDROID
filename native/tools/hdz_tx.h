@@ -380,12 +380,14 @@ public:
     // B is the signal b_lead samples on: at the mixer's phase that far on too
     const cf turn_b = std::polar(float(_o.b_gain), float(_o.b_phase + w * _o.b_lead));
     float ga = 1, gb = 1;
-    const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the canceller's step towards each sample
-    // through the DC canceller (dc_notch_hz): what it has followed of the samples comes off them
-    const auto cancel = [notch](std::complex<double> x, std::complex<double> &m) {
-      if (notch <= 0) return x;
-      m += notch * (x - m);
-      return x - m;
+    const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
+    // An antenna's sample s with its noise, through the DC canceller (dc_notch_hz: what it has followed of the samples,
+    // dc, comes off them), quantized into iq
+    const auto put = [&](cf s, std::complex<double> &dc, int16_t *iq) {
+      const double ni = nd(_rng), nq = nd(_rng);
+      std::complex<double> x(s.real() + ni, s.imag() + nq);
+      if (notch > 0) dc += notch * (x - dc), x -= dc;
+      iq[0] = quant(x.real()), iq[1] = quant(x.imag());
     };
     for (size_t i = 0; i < pairs; i++) {
       while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
@@ -396,18 +398,8 @@ public:
         gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      const cf sa = _clean[0] * osc * ga;
-      const double na = nd(_rng), nq = nd(_rng);
-      const std::complex<double> xa = cancel({sa.real() + na, sa.imag() + nq}, _dc_a);
-      a[2 * i] = quant(xa.real());
-      a[2 * i + 1] = quant(xa.imag());
-      if (b) {
-        const cf sb = _clean[size_t(_o.b_lead)] * osc * turn_b * gb;
-        const double nb = nd(_rng), nbq = nd(_rng);
-        const std::complex<double> xb = cancel({sb.real() + nb, sb.imag() + nbq}, _dc_b);
-        b[2 * i] = quant(xb.real());
-        b[2 * i + 1] = quant(xb.imag());
-      }
+      put(_clean[0] * osc * ga, _dc_a, a + 2 * i);
+      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, b + 2 * i);
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;

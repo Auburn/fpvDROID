@@ -299,7 +299,7 @@ static void two_antennas_combined_through_fades() {
 // The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
 // to 90 degrees on the carriers next to it. With a comb carrier one carrier from it (here 115 and 117, the comb carrier
 // 116; the owner's 540p60 recording of 2026-12-05 has it at 114.9) the channel's rotations were unwrapped through the
-// notch onto the wrong root now and then (FrontEnd channel_gain), and every carrier from there to the band's centre
+// notch onto the wrong root now and then (channel.cpp channel_gain), and every carrier from there to the band's centre
 // was equalized upside down: a grid of wrong cells in every frame with any antenna setting (here, antenna A: 0.91 and
 // 0.92 of the cells right, the worst frames 0.88; 0.99 with the DC between comb carriers), and with Combine the two
 // antennas taken against each other there, so that symbols of the header's kind inside the picture read as picture
@@ -310,7 +310,7 @@ static void the_adapters_dc_notch() {
     for (Ants a : {Ants::A, Ants::Combine}) {
       hdztx::Options o;
       o.mode = &hdz::k540p60;
-      o.offset_hz = -dc * 17e6 / hdz::N;  // the samples' 0 Hz at carrier dc
+      o.offset_hz = -dc * hdz::msps(o.mode->band) * 1e6 / hdz::N;  // the samples' 0 Hz at carrier dc
       o.dc_notch_hz = 40e3;
       o.snr_db = 30;
       const Run r = decode(o, 0.5, a);

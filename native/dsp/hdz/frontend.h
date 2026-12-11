@@ -108,6 +108,9 @@ class FrontEnd {
   void fresh_symbols();
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
+  // where the VTX's centre sits in the samples (Status::carrier_hz): what the resampler and the carrier loop take out,
+  // and a carrier (the transmitter's centre is one carrier above ours: ofdm.K)
+  double carrier_hz() const { return offset_hz_ + cfo_ + sp_; }
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
   // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
   // noise, or null; dc: EqIn::dc
