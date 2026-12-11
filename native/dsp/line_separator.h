@@ -167,8 +167,9 @@ private:
   Line _line[kKept];     // the lines kept ...
   int _last = 0;         // ... the one that ended last, and the others before it in turn (back)
   // A line's colour band and low brightness are made whole only if it is in colour (take, bands). Whether the line
-  // refer() had last was, which the next is taken to be; and whether the line that ended last has them whole.
-  bool _was_col = false, _whole = false;
+  // refer() had last was: take() takes the next to be so too, and refer() makes them whole after all where it was
+  // not and the line is.
+  bool _was_col = false;
   std::vector<float> _in, _mr, _mi;                      // take(): the ring's stretch where it wraps, the mix
   std::vector<float> _y, _u, _v, _su, _sv, _cu, _cv;     // draw(): the row; sums; the rows above (calm)
   std::vector<float> _yr;                                // ... its brightness rolled off (rolled_off)

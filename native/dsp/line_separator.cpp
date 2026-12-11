@@ -238,8 +238,7 @@ std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place 
   // its colour band over the burst and no more (and of the mix what the low-pass reaches from there): refer()
   // makes the rest for the few of those that are in colour after all. (A grey picture then takes a fifth less of
   // the decoder's time, measured on an LG G7.)
-  _whole = _was_col;
-  if (_whole) {
+  if (_was_col) {
     bands(l);
   } else {
     const int x0 = std::max(_b0, 0) & ~3, x1 = std::min((_b1 + 3) & ~3, n), reach = (kCT / 2 + 3) & ~3;
@@ -367,9 +366,10 @@ void LineSeparator::refer(const LineColour &c) {
   // (the burst's size is the signal's, in MHz; the line is in black to white, and its colour, as the burst was, is
   // what the resampler kept)
   l.k_uv = 0.215f * 2.5f * l.depth / std::max(_kept * c.size, 1e-6f);
+  const bool whole = _was_col;  // (as take() found it for this line)
   _was_col = l.col;
   if (!l.col) return;
-  if (!_whole) bands(l), _whole = true;  // (take() made the burst alone)
+  if (!whole) bands(l);  // (take() made the burst alone)
   const v4f rr = all4(l.rr), ri = all4(l.ri), vr = all4(l.vr), vi = all4(l.vi);
   float *qr = l.qr.data(), *qi = l.qi.data();
   const int n = _n;

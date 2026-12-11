@@ -569,10 +569,17 @@ static std::vector<cf> carrier(float size, float noise, float limit, unsigned se
   return v;
 }
 
+// A bank's samples looked through at once and given to the watch at t, as the radio gives it a bank's path.
+static bool watch_bank(GC &g, const std::vector<cf> &bank, int64_t t) {
+  GC::Looked looked;
+  GC::look(bank.data(), bank.size(), looked);
+  return g.watch(looked, t);
+}
+
 // The stream as `bank` from t0 to t1, a bank every 2 ms. The time of the first change of gain, or -1.
 static int64_t gain_fed(GC &g, const std::vector<cf> &bank, int64_t t0, int64_t t1) {
   for (int64_t t = t0; t <= t1; t += 2)
-    if (g.watch(bank.data(), bank.size(), t)) return t;
+    if (watch_bank(g, bank, t)) return t;
   return -1;
 }
 
@@ -592,7 +599,7 @@ static void gain_stays_while_nothing_is_clipped() {
 }
 
 // A bank looked through a stretch at a time (as it is unpacked, or as the combiner fetches it) reads as the bank
-// looked through at once, to the bit; and the watch goes by what was looked through as by the samples themselves.
+// looked through at once, to the bit, and the watch makes the same of either.
 static void gain_looks_a_bank_through_in_stretches() {
   const auto bank = carrier(1300, 14, 1000, 31);
   GC::Looked whole, stretches;
@@ -608,12 +615,12 @@ static void gain_looks_a_bank_through_in_stretches() {
   GC::look(picked.data(), 500, of_picked, 1);
   GC::look(picked.data() + 500, picked.size() - 500, of_picked, 1);
   CHECK(whole.s4 == of_picked.s4 && whole.p2 == of_picked.p2 && whole.pw == of_picked.pw && whole.n == of_picked.n);
-  GC by_samples, by_sums;
+  GC at_once, by_stretches;
   for (int64_t t = 0; t <= 400; t += 2) {
-    const bool a = by_samples.watch(bank.data(), bank.size(), t), b = by_sums.watch(stretches, t);
-    CHECK(a == b && by_samples.shape() == by_sums.shape() && by_samples.size() == by_sums.size());
+    const bool a = watch_bank(at_once, bank, t), b = by_stretches.watch(stretches, t);
+    CHECK(a == b && at_once.shape() == by_stretches.shape() && at_once.size() == by_stretches.size());
   }
-  CHECK(by_sums.picked_db() == GC::kLow);
+  CHECK(by_stretches.picked_db() == GC::kLow);
 }
 
 // A clipped stream takes the gain down after two readings, once: at the least gain there is nowhere further to go.
@@ -860,7 +867,7 @@ static Changed repair(BlindSpotRepair &r, ChipStream &chip, const BlindSpotRepai
   for (int i = 0; i < banks; i++) {
     const std::vector<cf> y = chip.bank();
     std::vector<cf> a = y, b = y;
-    r.bank(s, t ? *t : 0, a, with_b ? &b : nullptr);
+    r.bank(s, r.wanted(s.shift_hz), t ? *t : 0, a, with_b ? &b : nullptr);
     if (t) *t += ms;
     n.a += a != y;
     n.b += b != y;

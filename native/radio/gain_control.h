@@ -118,12 +118,6 @@ public:
   // the app's pick has changed, and the receiver is to be given for_tune(true), the gain alone. The stream is read
   // whoever has the gain (shape(), size()); it is only ever moved while it is left to the app.
   bool watch(const Looked &looked, int64_t t_ms);
-  // The same, of n samples not looked through yet.
-  bool watch(const std::complex<float> *iq, size_t n, int64_t t_ms) {
-    Looked looked;
-    look(iq, n, looked);
-    return watch(looked, t_ms);
-  }
   // the app's pick for the carrier being watched
   double picked_db() const { return _hdz ? _hdz->gain() : _c.low ? kLow : kHigh; }
   // The last reading: the shape less 3/4, and the stream's size (counts rms).

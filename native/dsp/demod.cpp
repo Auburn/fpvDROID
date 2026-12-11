@@ -144,6 +144,9 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
         // allows itself ten, and then takes the loop a sample at a time, which cost the desktop tools a tenth of
         // this function: told that none overlap. clang, which builds the phone's and the web's libraries, makes
         // its own tests and is told nothing.)
+        // (The mixer is written out here, as in the 20 MS/s loop, not called. As one inline function for all of
+        // them, this loop compiled differently with every compiler, and with the sample taken by value clang for
+        // x86 no longer made it four wide.)
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC ivdep
 #endif

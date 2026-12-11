@@ -31,7 +31,7 @@ public:
   // A filter that feeds back takes as long a sample as its feedback does, however little else is done: in a loop of
   // its own the sync path's low-pass cost as much as the notch chain's six sections together. So it rides in the
   // notch chain's spare lane (kepyur's, gilankpam/kepyur 3c9f51d).
-  void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings = true);
+  void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings);
   // The sync path: its low-pass, and the last two samples it gave (a: the later), for the median.
   struct SyncPath {
     Biquad lp;

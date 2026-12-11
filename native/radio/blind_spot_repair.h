@@ -54,9 +54,6 @@ public:
   // alone). In place. Not on: the samples are not looked at (they need not be the bank's), and the stages are only
   // told the gain.
   void bank(const Stream &s, bool on, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b);
-  void bank(const Stream &s, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b) {
-    bank(s, wanted(s.shift_hz), t_ms, a, b);
-  }
 
 private:
   void log_news(const DcRestore::Stats &s);
