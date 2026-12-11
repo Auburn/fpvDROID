@@ -128,10 +128,12 @@ static bool same_block(const std::vector<uint8_t> &x, const std::vector<uint8_t>
   return true;
 }
 
-// Hiding (blocks.h Hide), in every mode: a block whose cells are doubted keeps the pixels the picture had there, for
-// kHideFrames frames in a row and then is shown; doubt in its unit's colour keeps both the unit's blocks; doubts that
-// come to no more than the limit change nothing, nor does a picture with nothing before it; without a Hide the doubts
-// change nothing at all (the parse reads the stream bits alone); and cells past the end of the stream count as doubted.
+// Hiding (blocks.h Hide), in every mode: a block whose wrong bits would do it damage keeps the pixels the picture had
+// there, for kHideFrames frames in a row and then is shown; doubt in its unit's colour keeps both the unit's blocks;
+// doubts on bits the block does not read, or too few to come to the limit, change nothing, nor does a picture with
+// nothing before it; without a Hide the doubts change nothing at all (the parse reads the stream bits alone); and cells
+// past the end of the stream count as doubted. The test card's luma blocks read their bits 0 to 33 alone (the header,
+// the signs, an 8-bit mean; hdz_tx.h luma_bits): neither their level bits nor their last cells' sign bits.
 static void hiding_badly_received_blocks() {
   for (const hdz::Mode *mp : hdz::kModes) {
     const hdz::Mode &m = *mp;
@@ -146,14 +148,18 @@ static void hiding_badly_received_blocks() {
     std::vector<uint8_t> A(px), B(px), out(px), plain(px);
     hdz::decode_frame(m, a.data(), a.size(), A.data());
     hdz::decode_frame(m, b.data(), b.size(), B.data());
-    // b's cells with doubts: unit u1's first luma block all doubted, unit u2's Cb, unit u3's luma 1 with two cells of
-    // the top doubt (2 x 448 / 1024 expected wrong bits: over 0.5), unit u4's luma 0 with one (0.44: not over it)
-    const int r = m.rows / 2, u1 = 3, u2 = 7, u3 = 11, u4 = 15;
+    // b's cells with doubts: unit u1's first luma block all doubted (its header and mean: kept), unit u2's colour (both
+    // the unit's blocks kept), unit u3's second luma block's level bits (unread: shown), unit u4's first luma block's
+    // sign bits from cell 17 on (bits 34 on: unread), unit u5's first cell's (two header bits: 0.2 x 129 levels, under
+    // the limit), unit u6's second luma block's first eight cells' (16 header bits: 0.2 x 525, over it)
+    const uint8_t both = hdz::kSignDoubt | hdz::kLevelDoubt;
+    const int r = m.rows / 2, u1 = 3, u2 = 7, u3 = 11, u4 = 15, u5 = 19, u6 = 23;
     const auto cell = [&](int u, int c) -> uint8_t & { return b[(size_t(r) * m.units + u) * U + c]; };
-    for (int c = 0; c < LC; c++) cell(u1, c) |= 15 << 4;
-    for (int c = 0; c < CC; c++) cell(u2, 2 * LC + c) |= 15 << 4;
-    cell(u3, LC + 2) |= 15 << 4, cell(u3, LC + 5) |= 15 << 4;
-    cell(u4, 1) |= 15 << 4;
+    for (int c = 0; c < LC; c++) cell(u1, c) |= both, cell(u3, LC + c) |= hdz::kLevelDoubt;
+    for (int c = 0; c < 2 * CC; c++) cell(u2, 2 * LC + c) |= both;
+    for (int c = 17; c < LC; c++) cell(u4, c) |= hdz::kSignDoubt;
+    cell(u5, 0) |= hdz::kSignDoubt;
+    for (int c = 0; c < 8; c++) cell(u6, LC + c) |= hdz::kSignDoubt;
     hdz::decode_frame(m, b.data(), b.size(), plain.data());
     CHECK(plain == B);  // no Hide: the doubts change nothing
     std::vector<uint8_t> held(size_t(m.rows) * nb, hdz::kHideFrames);
@@ -162,7 +168,7 @@ static void hiding_badly_received_blocks() {
     hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
     CHECK(out == B);  // nothing before it: none kept ...
     CHECK(std::all_of(held.begin(), held.end(), [](uint8_t h) { return h == 0; }));  // ... and every block shown since
-    const std::vector<int> kept = {2 * u1, 2 * u2, 2 * u2 + 1, 2 * u3 + 1};
+    const std::vector<int> kept = {2 * u1, 2 * u2, 2 * u2 + 1, 2 * u6 + 1};
     for (int round = 1; round <= hdz::kHideFrames + 1; round++) {
       out = A;
       hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
@@ -384,13 +390,11 @@ static void a_weak_signal() {
   }
 }
 
-// Each cell's doubt (frontend.h cell_doubt), as the front end gives it: on a clean signal no cell is doubted; on a
-// weak one the more doubt, the more often a cell's sign bits are wrong, far more often at the top doubt than at none,
-// and from doubt 9 up (a wrong bit's chance over 3.7 %, where the hiding is decided) within a factor of two of what
-// blocks.cpp counts (the chance at the middle of the doubt's span of t). Below that the cells are wrong up to 4 times as
-// often as the table says: the symbol's error to the nearest points reads the noise low where the noise moves a point
-// past the nearest one, and so their doubt (measured at 13 dB: 0.3 % against 0.07 % at doubt 1, 4.8 % against 2.3 % at
-// doubt 8). Without set_doubt no cell is doubted, however weak the signal.
+// Each cell's doubts (frontend.h kSignDoubt, kLevelDoubt), as the front end gives them: on a clean signal no sign bit
+// is doubted (and few level bits); on a weak one a cell's sign bits are wrong far more often where they are doubted
+// than where not (its level bits too, less sharply: at 13 dB many level bits are wrong where they are not doubted), at
+// rates around the chance the damage counts them with (blocks.cpp P_DOUBTED, 0.2). Without set_doubt no cell is
+// doubted, however weak the signal.
 static void the_cells_doubt() {
   for (const double snr : {30.0, 13.0, 12.9}) {
     const bool doubt = snr != 12.9;
@@ -402,14 +406,17 @@ static void the_cells_doubt() {
     hdz::FrontEnd fe(o.offset_hz);
     fe.set_doubt(doubt);
     Sent sent{tx};
-    double n[16] = {}, wrong[16] = {}, all = 0;
+    double n[2][2] = {}, wrong[2][2] = {}, all = 0;  // [sign, level][not doubted, doubted]
     const auto on_frame = [&](const uint8_t *cells, size_t cnt, const hdz::Mode &mode, int, int) {
       int f = -1;
       if (sent.nearest(cells, cnt, mode, &f) < 0.5 || f < 0) return;
       const auto &s = sent.frames[size_t(f)];
       for (size_t i = 0; i < cnt && i < s.size(); i++) {
-        const int q = hdz::cell_doubt(cells[i]);
-        n[q]++, wrong[q] += ((cells[i] ^ s[i]) & 3) != 0, all++;
+        const int ds = (cells[i] & hdz::kSignDoubt) != 0, dl = (cells[i] & hdz::kLevelDoubt) != 0;
+        const int x = (cells[i] ^ s[i]) & hdz::kCellBits;
+        n[0][ds]++, wrong[0][ds] += (x & 3) != 0;
+        n[1][dl]++, wrong[1][dl] += (x & 12) != 0;
+        all++;
       }
     };
     std::vector<int16_t> a(2 * 16384);
@@ -418,25 +425,22 @@ static void the_cells_doubt() {
       fe.push(a.data(), 16384, on_frame);
     }
     CHECK(all > 1e6);
-    if (snr > 20 || !doubt) {
-      CHECK(doubt ? n[0] / all > 0.9999 : n[0] == all);
-      continue;
+    if (g_verbose)
+      for (int k = 0; k < 2; k++)
+        std::printf("%.1f dB%s: %s bits doubted in %5.2f %% of the cells, wrong there %.4f, elsewhere %.5f\n", snr,
+                    doubt ? "" : " (not asked)", k ? "level" : "sign ", 100 * n[k][1] / all,
+                    n[k][1] ? wrong[k][1] / n[k][1] : 0, wrong[k][0] / n[k][0]);
+    if (!doubt) {
+      CHECK(n[0][1] == 0 && n[1][1] == 0);
+    } else if (snr > 20) {
+      CHECK(n[0][1] == 0 && n[1][1] < 0.01 * all);  // (at 30 dB some 0.4 % of the cells have a level bit in doubt)
+    } else {
+      for (int k = 0; k < 2; k++) {
+        const double in = wrong[k][1] / n[k][1], out = wrong[k][0] / n[k][0];
+        CHECK(n[k][1] > 1000 && in > 0.1 && in < 0.5);
+        CHECK(in > (k ? 4 : 50) * out);
+      }
     }
-    int far = 0, checked = 0, falls = 0;
-    double before = 0;
-    for (int q = 0; q < 16; q++) {
-      const double want = q ? 1 / (1 + std::exp((15 - q) / 2.0 + 0.25)) : 0, got = n[q] ? wrong[q] / n[q] : 0;
-      if (g_verbose)
-        std::printf("doubt %2d: %8.0f cells (%5.2f %%), sign bits wrong %.5f, the table's %.5f\n", q, n[q], 100 * n[q] / all,
-                    got, want);
-      if (q >= 9 && wrong[q] >= 200) far += got < want / 2 || got > want * 2, checked++;
-      falls += got < before;
-      before = got;
-    }
-    CHECK(checked == 7 && far == 0);
-    CHECK(falls == 0);
-    CHECK(wrong[15] / n[15] > 50 * wrong[0] / n[0]);
-    CHECK(n[0] / all > 0.5);  // (most cells are sure even here)
   }
 }
 

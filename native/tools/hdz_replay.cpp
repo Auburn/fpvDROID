@@ -5,9 +5,9 @@
 // --coef-from-bits).
 //
 //   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames]
-//                       [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17] [--hide BITS]
+//                       [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17] [--hide LEVELS]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--b REC_b.cs16]
-//                       [--hide BITS]
+//                       [--hide LEVELS]
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
 // --band: the VTX's band, 27 (MS/s: every mode but one) or 17 (the narrow band's 540p60); by default the one the
@@ -28,8 +28,8 @@
 // --b: the second antenna, both decoded together (Diversity Combine); --select: one at a time instead (Best:
 // AntennaSelect in front of the one-antenna decoder, as the radio runs it, a decision per chunk of 4096 pairs).
 // --bench: the recording loaded into memory and decoded three times; the best speed and the time per stage.
-// --hide BITS: blocks received badly keep the frame before's pixels, as the app has them (dsp/hdz/blocks.h Hide): those
-// whose cells are expected to hold more than BITS wrong sign bits (default 0.5, the app's); 0: every block shown.
+// --hide LEVELS: blocks received badly keep the frame before's pixels, as the app has them (dsp/hdz/blocks.h Hide): those
+// whose wrong bits are expected to change them by more than LEVELS (RMS; default 84, the app's); 0: every block shown.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -62,7 +62,7 @@ struct Args {
   std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
   bool frames = false, bench = false, osd = false, select = false;
-  int hide = hdz::kHideLimit;  // --hide, in 1/1024 of a bit (blocks.h Hide::limit); 0: none hidden
+  float hide = hdz::kHideLimit;  // --hide, levels (blocks.h Hide::limit); 0: none hidden
 };
 
 void print_status(const hdz::Status &s, double speed, FILE *to) {
@@ -283,7 +283,7 @@ int main(int argc, char **argv) {
         else if (msps == hdz::msps(hdz::Band::Narrow)) a.band = hdz::Band::Narrow;
         else die("--band: 27 or 17, not ", argv[i]);
       }
-      else if (more && !std::strcmp(argv[i], "--hide")) a.hide = int(std::lround(std::max(0.0, std::atof(argv[++i])) * 1024));
+      else if (more && !std::strcmp(argv[i], "--hide")) a.hide = float(std::max(0.0, std::atof(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--chunk")) a.chunk = size_t(std::max(1L, std::atol(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--osd-font")) a.osd_font = argv[++i];
       else if (!std::strcmp(argv[i], "--frames")) a.frames = true;
@@ -295,5 +295,5 @@ int main(int argc, char **argv) {
     return a.bench ? bench(a) : replay(a);
   }
   die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] "
-      "[--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] [--band 27|17] [--hide BITS]");
+      "[--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] [--band 27|17] [--hide LEVELS]");
 }

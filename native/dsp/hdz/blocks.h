@@ -20,19 +20,22 @@ void chroma_coefficients(const uint8_t bits[36], int32_t out[64]);
 // Hiding what was received badly. Every block is coded alone and the picture has no error correction, so a wrong bit
 // spoils one block of one frame and nothing else: a block decoded from cells the radio was unsure of flashes for a
 // frame. With a Hide, decode_rows leaves such a block's 8 x 8 pixels as they are instead (the picture before, as the
-// caller's buffer holds it). A block is hidden when its cells and its unit's colour cells (the colour covers both of
-// a unit's blocks) are expected to hold more than `limit` wrong sign bits (each cell's doubt, frontend.h cell_doubt;
-// cells past the end of the stream count as the least sure), for at most kHideFrames frames in a row: then it is shown
-// whatever its cells, so that no part of the picture stands still for long. Measured on the app's recordings
-// (docs/development.md, HDZero, "Hiding blocks received badly"): the sign bits' errors are those that show, and the
-// symbol's own noise the measure of them that hides the most flashes for the blocks it hides.
+// caller's buffer holds it). How much a block is to be doubted is the damage its wrong bits are expected to do: each
+// doubted bit (its cell's doubts, frontend.h kSignDoubt, kLevelDoubt), at a chance of 0.2, times what it would do to
+// the block as the parse reads it (a bit of a value's size moves the value by its place's worth of steps, a sign bit
+// by twice the value, a bit the block does not read by nothing, a bit of its header, which moves every field after it,
+// by what such a bit does on average), as the RMS change of the block's pixels, in levels. A block is hidden when that
+// of its own bits and its unit's colour (which covers both of a unit's blocks) comes to more than `limit`, for at most
+// kHideFrames frames in a row: then it is shown whatever its cells, so that no part of the picture stands still for
+// long. Cells past the end of the stream count as doubted. Measured on the app's recordings (docs/development.md,
+// HDZero, "Hiding blocks received badly").
 constexpr int kHideFrames = 2;
-constexpr int kHideLimit = 512;  // 0.5 wrong sign bits expected (in 1/1024 of a bit)
+constexpr float kHideLimit = 84;  // levels of damage expected
 struct Hide {
   // Per 8 x 8 block of the picture, from rgbx's first (mode.w / 8 a row of 8 lines): frames in a row it has been kept.
   // Every one set to kHideFrames for a picture with nothing before it (a new one, or of another mode): none is kept.
   uint8_t *held;
-  int limit = kHideLimit;
+  float limit = kHideLimit;
 };
 
 // One frame's picture stream (n_cells bytes, sending order), in units of mode.unit.cells() cells (1080p30's blocks are

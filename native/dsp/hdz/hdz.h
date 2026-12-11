@@ -17,7 +17,7 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
   int avg_cycles = 8;          // scattered-pilot cycles the channel estimate averages
   int antennas = 1;            // 2: push takes the second antenna's samples too (FrontEnd)
   Band band = Band::Wide;      // the band (FrontEnd): the narrow is 540p60's
-  int hide = 0;                // blocks received badly keep the frame before's pixels (blocks.h Hide: its limit); 0: none
+  float hide = 0;              // blocks received badly keep the frame before's pixels (blocks.h Hide: its limit); 0: none
 };
 
 class Decoder {
@@ -38,7 +38,7 @@ class Decoder {
   std::vector<uint8_t> rgbx_;
   std::vector<uint8_t> held_;     // Options::hide: blocks.h Hide::held, of the picture in rgbx_ ...
   const Mode *shown_ = nullptr;   // ... whose mode this is (none yet: nullptr)
-  int hide_;
+  float hide_;
   const FrameFn *on_frame_ = nullptr;
   FrontEnd::FrameFn on_cells_;
   Profile prof_;  // blocks and colour

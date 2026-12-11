@@ -204,19 +204,21 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *a
 }
 
 // A picture symbol's decisions (ofdm.decide) as the four stream bits of thumb.stream_bits, XORed with the pattern gx,
-// for every carrier of the band (z: equalized but for the scale of each half), into c; with DOUBT each cell's doubt
-// above them (frontend.h cell_doubt; dk: 2t per unit of |x|). No branches: vectorises. A template, so that without the
-// doubts the loop is what it was before them.
+// for every carrier of the band (z: equalized but for the scale of each half), into c; with DOUBT each cell's doubts
+// above them (frontend.h kSignDoubt, kLevelDoubt; ks, kl: a sign bit's and a level bit's t per unit of their margin).
+// No branches: vectorises. A template, so that without the doubts the loop is what it was before them.
 template <bool DOUBT>
-void decide(const float *z, const float *scale, const uint8_t *gx, float dk, uint8_t *c) {
+void decide(const float *z, const float *scale, const uint8_t *gx, float ks, float kl, uint8_t *c) {
   for (int half = 0; half < 2; half++) {
     const float k = scale[half];
     for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       c[j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
       if constexpr (DOUBT) {
-        const float t2 = std::min(std::min(std::abs(re), std::abs(im)) * dk, 15.0f);  // the less sure sign bit's 2t
-        c[j] |= uint8_t((15 - int(t2)) << 4);
+        const float ar = std::abs(re), ai = std::abs(im);
+        const bool s = std::min(ar, ai) * ks < kDoubtT;  // the less sure sign bit's t ...
+        const bool l = std::min(std::abs(ar - 0.67f), std::abs(ai - 0.67f)) * kl < kDoubtT;  // ... and level bit's
+        c[j] |= uint8_t(s * kSignDoubt | l * kLevelDoubt);
       }
     }
   }
@@ -891,11 +893,12 @@ void FrontEnd::take_cells(int ph, const float *scale, float err) {
   uint8_t c[N];
   const uint8_t *gx = LAY.gx[ph];
   if (doubt_) {
-    // a sign bit's 2t = 4 a |x| / s2, with s2 = err / n / 2 (n cells, two coordinates each): 8 a n / err times |x|
-    const float dk = 8 * 0.447f * float(LAY.n_all_data) / std::max(err, 1e-9f);
-    decide<true>(z, scale, gx, dk, c);
+    // with s2 = err / n / 2 (n cells, two coordinates each): a sign bit's t = 2 a |x| / s2 = 4 a n / err times |x|, a
+    // level bit's a |m| / s2 = 2 a n / err times its margin m = |x| - 1.5 a (frontend.h)
+    const float u = 0.447f * float(LAY.n_all_data) / std::max(err, 1e-9f);
+    decide<true>(z, scale, gx, 4 * u, 2 * u, c);
   } else {
-    decide<false>(z, scale, gx, 0, c);
+    decide<false>(z, scale, gx, 0, 0, c);
   }
   const uint16_t *at = LAY.cell[ph];
   const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);

@@ -88,8 +88,8 @@ The app remembers your channel for next time.
   whole 16:9 screen.
 - On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
   decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
-  Blocks received too weakly to trust keep the picture before for a frame or two instead of flashing, which halves
-  the one-frame flashes of a weak picture (the Picture tab's HDZero hide bad blocks turns it off).
+  Blocks received too weakly to trust keep the picture before for a frame or two instead of flashing, which takes
+  more than half the one-frame flashes out of a weak picture (the Picture tab's HDZero hide bad blocks turns it off).
 - With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
   picture about 10 ms sooner (not measured with this app yet).
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
