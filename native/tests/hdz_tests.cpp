@@ -297,24 +297,31 @@ static void two_antennas_combined_through_fades() {
 }
 
 // The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
-// to 90 degrees on the carriers next to it. With a comb carrier one carrier from it (here 115 and 117, the comb carrier
-// 116; the owner's 540p60 recording of 2026-12-05 has it at 114.9) the channel's rotations were unwrapped through the
+// to 90 degrees on the carriers next to it. With a comb carrier within a carrier or so of it (here, in the narrow band,
+// 115 and 117 by the comb carrier 116: the owner's 540p60 recording of 2026-12-05 has it at 114.9; in the wide band
+// 75.5 and 77 by 76, where a VTX 2 MHz from the tuned centre puts it) the channel's rotations were unwrapped through the
 // notch onto the wrong root now and then (channel.cpp channel_gain), and every carrier from there to the band's centre
-// was equalized upside down: a grid of wrong cells in every frame with any antenna setting (here, antenna A: 0.91 and
-// 0.92 of the cells right, the worst frames 0.88; 0.99 with the DC between comb carriers), and with Combine the two
-// antennas taken against each other there, so that symbols of the header's kind inside the picture read as picture
-// and moved the frame by a symbol from there on (the worst frame 0.50). That comb carrier is now taken from its
-// neighbours: 0.99 in all four.
+// was equalized upside down: a grid of wrong cells in every frame with any antenna setting (main 9fed9fc's front end:
+// in 540p60 0.90 to 0.92 of the cells right, the worst frames 0.87 and 0.88; in 720p60 0.93 to 0.97, the worst 0.91 to
+// 0.96; 0.99 with the DC between comb carriers; before #79, with Combine in 540p60, symbols of the header's kind inside
+// the picture also read as picture there and moved the frame by a symbol: 0.50). That comb carrier is now taken from
+// its neighbours: 0.99 in all eight.
 static void the_adapters_dc_notch() {
-  for (int dc : {115, 117})
+  struct Place {
+    const hdz::Mode *mode;
+    double dc;  // the samples' 0 Hz as a carrier
+  };
+  for (const Place p : {Place{&hdz::k540p60, 115}, Place{&hdz::k540p60, 117}, Place{&hdz::k720p60, 75.5}, Place{&hdz::k720p60, 77}})
     for (Ants a : {Ants::A, Ants::Combine}) {
       hdztx::Options o;
-      o.mode = &hdz::k540p60;
-      o.offset_hz = -dc * hdz::msps(o.mode->band) * 1e6 / hdz::N;  // the samples' 0 Hz at carrier dc
+      o.mode = p.mode;
+      o.offset_hz = -p.dc * hdz::msps(o.mode->band) * 1e6 / hdz::N;
       o.dc_notch_hz = 40e3;
       o.snr_db = 30;
       const Run r = decode(o, 0.5, a);
-      show(a == Ants::A ? "540p60, the DC notch by a comb carrier, antenna A" : "540p60, the DC notch by a comb carrier, combined", r);
+      char what[80];
+      std::snprintf(what, sizeof what, "%s, the DC notch by a comb carrier, %s", p.mode->name, a == Ants::A ? "antenna A" : "combined");
+      show(what, r);
       CHECK(r.frames >= 25);  // 30 sent
       CHECK(r.worst >= 0.98);
       CHECK(r.st.dropped == 0);
