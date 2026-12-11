@@ -375,8 +375,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   mostly garbage 11 -> 4; locks 4262 -> 4394. Counted alike that is 9 frames fewer (2504 -> 2495; rec-134613 160 ->
   153): frames a lost bank cut, which were given with what followed the break as garbage, go now as a frame cut by
   any other break does. With a lost bank cut in every 0.7 s: whole 2191 -> 2275, mostly garbage 16 -> 4. Those
-  recordings gain little as recorded because a lock costs them 200 symbols each time, whoever notices the break:
-  finding the window again from the prefix's own answer, without a new lock, is not done.
+  recordings gain little as recorded: whoever notices a break, the frame it cut is lost, and there the next break
+  comes within a frame or two. (Since then the window is moved onto the symbols instead of a new lock: next.)
   The frames a recording gives are the same byte for byte wherever the rule does not unlock: `hdz_replay --frames`
   before and after in three builds (g++ with and without fast-math, clang) over the recordings' first 5 s with both
   antennas, the four 540p90 and 540p60 ones also with noise at 14, 10 and 8 dB and three others at 12 dB, and the six
@@ -391,6 +391,45 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   in 380); `hdz_replay --bench`, best of 8 by turns: the sync and the equalize stage as before on recordings without
   breaks (0.0 to 0.4 %), up to 1 % more on two with breaks (more locks). No setting for it. Not on a phone.
   Measurements and scripts: the PR's (`logs/seam` of its worktree).
+- **Moving the window after missing samples** (`FrontEnd::move_window`): when the cyclic prefix puts the symbols
+  elsewhere (asked after 8 incoherent symbols or by the equalizer's word, above), the window is moved there instead of
+  a new lock. A break changes neither the VTX's carrier nor its clock nor the channel, so `cfo_`, `drift_` and the
+  noise stay; the continual pilots' reference, the pilot cycle's votes and the channel window start afresh, and the
+  equalizer gets a `Moved` event, which starts the frames over as a lock does (the frame the break cut counts as
+  dropped) but keeps the status's signal. After a move the equalizer may ask from its first symbol, and 8 symbols in
+  a row that it can read are its word that the move was right; after three moves in a row without that word the front
+  end locks again (`MOVES_UNREAD`). Not after one: the banks the phone loses often come two or three within 10 to 25
+  symbols, before the equalizer can say so, and with one rec-213551 still locked 373 times (105 with three).
+  What a lock cost, MEASURED: it reads 200 symbols from where the break was noticed and then tracks from there, so
+  where a break comes alone a move gains nothing. The 1716 synthetic seams give the same frames (255 183 and 255 182
+  over the three-pass runs), read the symbols again as soon (7 symbols after the break, the median; the time to notice
+  it) and give the first whole frame after it as soon, by the samples they had had then. Where breaks come every few
+  milliseconds, a lock's 200 symbols hold the next one, and it sits on whichever side holds more of them, or finds no
+  place and tries again 100 symbols on. The phone's recordings with breaks cut in 0.7 s apart (420 breaks: one, two
+  and nine lost banks, moves of 256, 512 and 800 samples): symbols from a break to the first of 8 readable in a row,
+  mean 25 to 43 before and 11 to 26 after, the slowest tenth over 73 to 122 before and 12 to 28 after; the first whole
+  frame after a break as before (28 to 30 ms, given up to 0.7 ms sooner); frames given 14 711 -> 14 882, dropped 8979
+  -> 7820, locks 26 480 -> 4156. As recorded (the seventeen that decode, antenna A, whole): whole frames 2317 -> 2338,
+  part 174 -> 180, mostly garbage 4 -> 3, dropped 1475 -> 1271, locks 4394 -> 686 (6381 moves, 670 of them followed by
+  a lock); with a lost bank cut in every 0.7 s 2275 -> 2300; with noise added to 14, 11 and 8 dB 2104 -> 2121, 1940 ->
+  1948 and 1297 -> 1306. All of it in the eight recordings that lose banks all the time; one of them, rec-134831, has
+  two fewer (157 -> 155: four of its roughest stretch, at -13 dB, against two others; in one a symbol read otherwise
+  in a 540p90 crop header's run of 52 began the frame 28 symbols late), and at 8 dB the frames given mostly garbage go
+  128 -> 136. Of the 2307 whole frames both give at the same place the constellation error is the same, -18.19 dB on
+  average (10 better by over 0.3 dB, none worse): a window put by 8 symbols' prefix reads as well as one put by 200.
+  The frames are the same byte for byte wherever the window never moves: `hdz_replay --frames` in three builds (g++
+  with and without fast-math, clang) over the 40 cases above, 22 the same in each, and the 18 that differ are those
+  that move at breaks of their own. `kp_hdz_tests` `missing_samples_keep_the_lock`: through one lost bank, two 12
+  symbols apart, three in 30 symbols and moves of 256, 512 and 800 samples, in both bands, the front end is locked
+  after every bank and waits 1.2 to 2.1 frame periods at most for a whole frame (the front end as it was: locked again
+  at every break); a burst of 40 breaks 6 symbols apart ends in a lock, and whole frames are back within 2.1 periods.
+  Cost: nothing per carrier (on arm64 the loops of `equalize_symbol`, `take_cells`, `frame_symbol` and `equalize_in`
+  keep their lengths; `frame_symbol` is 12 instructions longer in 418, `track` 118 in 2112); `hdz_replay --bench`,
+  best of 8 by turns: on recordings without breaks as before (the sync stage 0.0 %, equalize -0.8 to -1.3 %); on the
+  three that lose banks all the time the whole decoder 2 to 10 % less time, and its sync stage 5 to 11 % more, as it
+  tracks 7 to 10 % more symbols (a lock's tries that found no place skipped 100 symbols each, and took their time
+  outside the stages). No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its
+  worktree).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from

@@ -25,7 +25,10 @@
 > sit on carriers that are multiples of 4, so a window 256 or 512 samples from a symbol's finds them turned by whole
 > turns). The equalizer then gets cells that lie as neither kind of symbol, says so, and `FrontEnd::track` asks the
 > cyclic prefix where the symbols start, as it does when the pilots are incoherent; kepyur's found such a lock only
-> by its half second without a picture. Measured in the same file, "Missing samples".
+> by its half second without a picture. Measured in the same file, "Missing samples". When the prefix puts them
+> elsewhere, the window is moved there (`FrontEnd::move_window`: the carrier and the clock kept) where kepyur's locks
+> again over 200 symbols, which the next missing samples often fell among ("Moving the window after missing
+> samples").
 
 # kepyur-hd native decoder
 
