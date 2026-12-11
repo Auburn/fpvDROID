@@ -503,8 +503,11 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
   the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
-  core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
-  helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
+  core is faster than all the others, for as long as that core may run at 95 % of its top clock or more: once the
+  phone holds it back for heat the thread is let off it, and put back when the clock has been whole for 5 s (the log
+  says `let off cpu8` and `back on cpu8` on a Pixel 8 Pro); a phone that caps that core all the time, as a battery
+  saver does, never has it pinned; `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a helper
+  taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
   queue drops its oldest entry when it is full. The threads start with an HDZero watch and end with it (an analog
   watch has none of them). The status's `decode_load` is the busiest of them, and the app's "can't keep up" advice
   follows it.
@@ -743,7 +746,7 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
   (`native/dsp/filter_colour.h`).
 
 `KP_HDZ_PIN=1` keeps HDZero's front-end thread on the fastest core always, `0` never (by default: when one core is
-faster than all the others; at once).
+faster than all the others and may run at its full clock; at once).
 
 `KP_DC=0` (at once) leaves the adapter's DC filter as it is, whatever the Signal tab's Blind spot repair says
 (`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The

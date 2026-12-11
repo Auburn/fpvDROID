@@ -7,6 +7,7 @@
 //   antenna B thread   with Combine: antenna B's delay and resampler; the DSP thread waits for it when its queue is
 //                      full (both resamplers must see the same banks)
 //   front-end thread   finds and corrects each symbol (FrontEnd::push_sync), kept on the fastest core where one is
+//                      and may run at its full clock (PinRule)
 //   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD)
 //   decode thread      the picture stream to an RGBX frame of the VTX's mode (960 x 720, or 720 x 536 at 90 fps:
 //                      dsp/hdz/mode.h), with a helper that takes every other row, and the OSD drawn into it
@@ -46,6 +47,46 @@ namespace kp {
 // 720p60 frame, 7 a 540p90 crop frame, 14 a 1080p30 frame. (kepyur's phone value, 02fcec9.)
 constexpr int kHdzStripRows = 10;
 
+// Whether an HDZero watch's front-end thread is kept on the fastest core: decided again at every look its thread takes
+// at its place, ten a second (hdz_watch.cpp, CorePin), from the debug switch and from the clock that core may run at.
+//
+// The pin is for a phone with one core faster than all the others (a Pixel 8 Pro's cpu8): the one core with room to
+// spare for the front end (dsp/hdz/README.md). Android keeps the USB stream thread on that core too, 63 to 68 % of it
+// and mostly in the kernel, so pinned the two share it, the core 84 to 96 % busy. At its full 2.91 GHz that goes well
+// (0 to 96 banks lost in a run of a minute or less, about what unpinned runs lose). But the phone lowers the clock
+// the core is allowed (cpufreq's scaling_max_freq) as it warms, from a battery at about 32 C with its thermal status
+// still 0, and at 1.9 to 2.4 GHz the two do not always fit on it: two of five such runs pinned had a storm of lost
+// banks (2441 in 44 s; 6960 in a minute, 0 to 9 fps for 15 s at 1.9 GHz), where three unpinned on the phone as warm,
+// the front end on a mid core, lost 1 to 126 banks and held 60 fps (720p60, 2026-12-11; 1080p30 on 2026-12-09: 542
+// banks lost and 2 fps pinned, 151 and 29 fps unpinned). So the thread is pinned only while the core is allowed kFull
+// of its top clock or more: a step down to 2850 MHz keeps it, 2687 and under let it go. The pin goes at the first look
+// that finds less, and comes back when kBackLooks looks in a row have found the clock whole again: a phone on the edge
+// of throttling takes the clock away and gives it back by the second, and the thread should not change cores as
+// often. A change of pin is a change of the thread's affinity and nothing else: no queue, no decoder and nothing of
+// the stream is touched by it.
+struct PinRule {
+  static constexpr double kFull = 0.95;  // of the core's top clock (cpufreq's cpuinfo_max_freq)
+  static constexpr int kBackLooks = 50;  // 5 s
+  bool pinned = false;
+  int whole = kBackLooks - 1;  // looks in a row that found the clock whole (as made: the first look decides)
+
+  // The rule one look on. mode: HdzWatch::Settings::pin (1: always, 0: never, -1: by the clock); alone: one core is
+  // faster than all the others; allowed: the clock that core may run at now, as a share of its top clock (1 where
+  // it cannot be read: then as if nothing lowered it).
+  PinRule after(int mode, bool alone, double allowed) const {
+    PinRule r;  // (forced, or no such core: nothing is remembered, and the first look after it decides again)
+    if (mode >= 0 || !alone) {
+      r.pinned = mode > 0;
+    } else if (allowed < kFull) {
+      r.whole = 0;
+    } else {
+      r.whole = std::min(whole + 1, kBackLooks);
+      r.pinned = pinned || r.whole >= kBackLooks;
+    }
+    return r;
+  }
+};
+
 class HdzWatch {
 public:
   // What the app has set for every HDZero watch: the radio's to keep, each watch's to read as it goes. Any thread.
@@ -53,7 +94,7 @@ public:
     OsdPainter osd;                     // the OSD into the pictures: its font
     std::atomic<bool> osd_shown{true};  // ... and whether it is drawn (without a font it is not)
     // Debug (KP_HDZ_PIN): the front-end thread on the fastest core: 1 always, 0 never, -1 when one core is faster
-    // than all the others. Takes effect within 0.1 s.
+    // than all the others and may run at its full clock (PinRule). Takes effect within 0.1 s.
     std::atomic<int> pin{-1};
     // Low latency (PictureOpts::strips): each frame goes to the screen in strips of kHdzStripRows picture rows as the
     // equalizer completes them (Frame::y0, y1), instead of whole once its last symbol is in. From the next batch of
