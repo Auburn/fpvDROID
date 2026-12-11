@@ -114,7 +114,9 @@ class FrontEnd {
     float scale[2];  // what eq_'s carriers below and above the centre are still to be multiplied by (its sign: the
                      // half's 180 degrees)
     float inner;     // of the cells every pilot phase carries: the share on the 16QAM's inner points ...
-    float err;       // ... and their squared error to the nearest point, summed
+    float err;       // ... and their squared error to the nearest point, summed ...
+    float axes;      // ... and how they lie: 2 x the share within 22.5 degrees of an axis, less 1 (picture_cells) ...
+    float own;       // ... and the share on the inner points by the symbol's own power, not the running scale
   };
   Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture

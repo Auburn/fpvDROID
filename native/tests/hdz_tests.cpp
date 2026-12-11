@@ -132,6 +132,7 @@ struct Run {
   uint64_t switches = 0;   // Best: changes of antenna
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
   std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
+  std::vector<double> quads;  // each frame's share of cells in the right quadrant (their sign bits: a slip's damage)
 };
 
 // What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
@@ -139,15 +140,18 @@ struct Run {
 struct Sent {
   const hdztx::Transmitter &tx;
   std::vector<std::vector<uint8_t>> frames = {};
-  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest.
-  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest; and the most
+  // of them in the right quadrant (their sign bits).
+  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode, double *quadrants = nullptr) {
     while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
-    double best = 0;
+    double best = 0, best_q = 0;
     for (const auto &s : frames) {
-      size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
+      size_t eq = 0, eq_q = 0;
+      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i], eq_q += ((cells[i] ^ s[i]) & 3) == 0;
       best = std::max(best, double(eq) / double(mode.stream()));
+      best_q = std::max(best_q, double(eq_q) / double(mode.stream()));
     }
+    if (quadrants) *quadrants = best_q;
     return best;
   }
 };
@@ -165,9 +169,10 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   Sent sent{tx};
   double sum = 0;
   const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
-    const double best = sent.nearest(cells, n, mode);
+    double quads = 0;
+    const double best = sent.nearest(cells, n, mode, &quads);
     r.other_mode += &mode != &tx.mode();
-    r.each.push_back(best);
+    r.each.push_back(best), r.quads.push_back(quads);
     r.frames++;
     r.worst = std::min(r.worst, best);
     sum += best;
@@ -311,6 +316,37 @@ static void a_weak_signal() {
     const double worst = r.each.size() > warm ? *std::min_element(r.each.begin() + long(warm), r.each.end()) : 0;
     CHECK(worst >= 0.5 && r.mean >= 0.5);
     CHECK(r.other_mode == 0 && r.st.mode == m);
+  }
+}
+
+// Fast fades: the signal falls 10 dB in 50 us (a symbol and a half), stays down 2 ms and comes back as fast, every 11
+// ms. The equalizer's scale (a running mean of 64 symbols) lags each step: at a fall every symbol's points shrink into
+// the 16QAM's inner square for a while, the header's kind's too (their share of inner points up to 1, far over the
+// line), and at a rise they swell. Inside the pictures the symbols of the header's kind are told by how their cells lie
+// all the same (symbol_kind.h picture_cells), so no frame's cells move by a symbol: after the first ten frames (the
+// lock's own) every frame has all its cells in the right quadrant. (The front end before took them for picture symbols
+// at the falls: 23 to 27 frames of 36 to 54 with their cells moved, on this transmitter, whose header's kind now lie on
+// the axes as a real VTX's do. The inner and outer levels go wrong at the steps whatever the front end does: the
+// scale's lag.)
+static void fast_fades_keep_the_cells_in_place() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30}) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.fade_a = [](double t) {
+      const double p = std::fmod(t + 0.0123, 0.011);
+      const double db = p < 50e-6 ? -10 * p / 50e-6 : p < 2.05e-3 ? -10 : p < 2.1e-3 ? -10 * (2.1e-3 - p) / 50e-6 : 0;
+      return std::pow(10, db / 20);
+    };
+    const double secs = m == &hdz::k1080p30 ? 1.2 : 0.6;
+    const Run r = decode(o, secs, Ants::A);
+    show((std::string(m->name) + ", fast fades").c_str(), r);
+    double worst = 1;
+    for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
+    if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
+    CHECK(r.quads.size() >= 20);  // (frames whose header a fade took are lost: as many before)
+    CHECK(worst >= 0.99);
   }
 }
 
@@ -621,6 +657,51 @@ static void the_kinds_of_symbol() {
   CHECK(!k.faded_picture(60, 0.15f));
 }
 
+// Whether a symbol inside a frame brings picture cells (symbol_kind.h picture_cells): first by how its cells lie
+// (`axes`: 16QAM -1, about -0.6 with noise; the header's kind's points on the axes +1), where the share's line and
+// the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture).
+static void a_symbols_cells_by_how_they_lie() {
+  constexpr int kLook = 15;
+  hdz::SymbolKinds k(kLook);
+  for (uint64_t s = 0; s < 200; s++) k.picture(s, 0.258f);  // clean: the line at 0.129
+  CHECK(std::fabs(k.line() - 0.129f) < 1e-4f);
+  // symbols as they come, each asked about kLook later (as the front end equalizes them): as loud as each other but 50
+  // (1.3 x: the header's kind's) and 60 (1.12 x)
+  uint64_t came = 0;
+  const auto until = [&](uint64_t s) {  // the symbols to s + kLook have come
+    for (; came <= s + kLook; came++) k.came(came, came == 50 ? 1.3f : came == 60 ? 1.12f : 1.0f);
+  };
+  const auto cells = [&](uint64_t s, float share, float axes) {
+    return k.picture_cells(s, share, share, axes, share >= k.line(), true);
+  };
+  until(40);
+  CHECK(std::fabs(k.loudness(40) - 1.0f) < 1e-4f);
+  // 16QAM's cells are picture cells, whatever the share (a fade's picture symbol, its share under the line)
+  CHECK(cells(40, 0.258f, -0.5f) && cells(40, 0.05f, -0.5f));
+  // points on the axes: the header's kind, its share pushed over the line by noise or a lagging scale ...
+  CHECK(!cells(40, 0.003f, 0.95f) && !cells(40, 0.15f, 0.9f));
+  // ... unless the share is well over the line and the symbol not loud: a 16QAM symbol a fade turned by 45 degrees,
+  // which reads as the header's kind. Its share by its own power says the same; a fast fade's start, where the running
+  // scale is too big and every symbol's points shrink into the inner square (the share 1 or near it), does not move
+  // that one
+  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, 0.20f, 0.26f, 0.5f, true, true));
+  CHECK(!k.picture_cells(40, 0.28f, 0.01f, 0.73f, true, true) && !k.picture_cells(40, 0.99f, 0.0f, 0.96f, true, true));
+  // not sure how they lie (a fade's dip, near 0): as before
+  CHECK(cells(40, 0.20f, 0.2f) && !cells(40, 0.05f, 0.2f));  // (under the fixed line: not a picture symbol)
+  CHECK(k.picture_cells(40, 0.11f, 0.11f, 0.2f, false, true));    // faded_picture: inside the picture only
+  CHECK(!k.picture_cells(40, 0.11f, 0.11f, 0.2f, false, false));
+  until(50);
+  CHECK(std::fabs(k.loudness(50) - 1.3f) < 1e-4f);
+  CHECK(cells(50, 0.05f, -0.5f));  // 16QAM, however loud (a picture symbol whose neighbours have faded)
+  // loud, not sure how they lie and the share not far over the line: the header's kind; far over it, as before
+  CHECK(!cells(50, 0.20f, 0.2f) && cells(50, 0.26f, 0.2f) && !k.picture_cells(50, 0.11f, 0.11f, 0.2f, false, true));
+  until(60);  // 1.12 x: loud enough to make points on the axes the header's kind, not to make unsure ones so
+  CHECK(!cells(60, 0.20f, 0.5f) && cells(60, 0.20f, 0.2f));
+  // loudness not known (the symbols two before did not come in this run): the cells and the line decide
+  k.reset();
+  CHECK(k.loudness(60) < 0 && cells(60, 0.20f, 0.2f) && !cells(60, 0.15f, 0.9f) && cells(60, 0.20f, -0.4f));
+}
+
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
 // transmitter (the VTX starts its stream again). The fresh front end takes the first mode at once; each change takes
 // 60 frames of the new mode (a second or two: mode.h ModeVote), after which every frame comes in it; no frame is ever
@@ -921,6 +1002,7 @@ int main(int argc, char **argv) {
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
   the_kinds_of_symbol();
+  a_symbols_cells_by_how_they_lie();
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
@@ -932,6 +1014,7 @@ int main(int argc, char **argv) {
   a_burst_of_misread_headers();
   an_off_clock_and_noise();
   a_weak_signal();
+  fast_fades_keep_the_cells_in_place();
   nothing_there();
   two_antennas_combined_through_fades();
   the_better_antenna();

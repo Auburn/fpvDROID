@@ -794,20 +794,30 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // per symbol: inner-point share over the cells every phase carries (picture_symbols; ofdm.frame_starts' own
   // measure, the low-amplitude share, says the same less clearly in noise), error to the nearest point (the status's
   // evm)
-  // (no branches, the masks as 0 / 1 multipliers, so it vectorises; the error to the nearest level +-0.447 or
-  // +-0.894 is |x| minus the level of |x|, the same square as the signed form)
-  float innerf = 0, err = 0;
+  // (no branches, so it vectorises: the counts add the mask's 0 or 1 where a test holds, which a compiler makes a
+  // select, where a test's bool times the mask was a chain of narrowing, widening and converting each time; the counts
+  // are exact in any order. The error to the nearest level +-0.447 or +-0.894 is |x| minus the level of |x|, the same
+  // square as the signed form)
+  // and how the cells lie (Equalized::axes: within 22.5 degrees of an axis, where z^4 is over the real axis, the
+  // smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's own
+  // power (both from |re| and |im| as the error has them)
+  float innerf = 0, err = 0, axesf = 0, ownf = 0;
+  const float t_own = 0.67f * std::sqrt(float(pw / pow_avg_));
   for (int half = 0; half < 2; half++) {
     const float k = sc[half];
     for (int j = half ? mid : b0; j < (half ? end : mid); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
-      innerf += LAY.all_data_f[j] * float((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f));  // level 1 or 2
-      const float ar = std::abs(re), ai = std::abs(im);
+      const float m = LAY.all_data_f[j];
+      innerf += (re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f) ? m : 0.0f;  // level 1 or 2
+      const float ar = std::abs(re), ai = std::abs(im), hi = std::max(ar, ai), lo = std::min(ar, ai);
+      axesf += lo < 0.41421356f * hi ? m : 0.0f;
+      ownf += hi <= t_own ? m : 0.0f;
       const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
-      err += LAY.all_data_f[j] * (er * er + ei * ei);
+      err += m * (er * er + ei * ei);
     }
   }
-  return {{sc[0], sc[1]}, innerf / float(LAY.n_all_data), err};
+  return {{sc[0], sc[1]}, innerf / float(LAY.n_all_data), err, 2 * axesf / float(LAY.n_all_data) - 1,
+          ownf / float(LAY.n_all_data)};
 }
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
@@ -830,13 +840,13 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
   picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
-  // Cells from a picture symbol, and from one a fade has pushed under the line (SymbolKinds::faded_picture): that only
-  // inside the frame's own picture once it has begun, where the symbols around it are picture symbols (720p60's symbols
-  // 17 and 18 are of the header's kind, and the next frame's 0 and 1). Neither before the symbol the mode's pictures
-  // are taken from (PictureStart: for a mode whose header was not measured, noise can take its last symbols for
-  // picture).
+  // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
+  // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
+  // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
+  // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: for a mode
+  // whose header was not measured, noise can take its last symbols for picture).
   const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if ((picture || (inside && kinds_.faded_picture(s, e.inner))) && s >= frame_start_ + picture_.from())
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.inner, e.own, e.axes, picture, inside))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not

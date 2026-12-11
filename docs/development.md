@@ -276,7 +276,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   late, a real VTX's header running on past the 13 symbols that find it, and kepyur's rule then passed over the next
   real headers and gave the late one's frame of slipped cells), and a symbol between the old fixed line and the
   noise's is taken for picture unless it is louder than the two symbols each side of it, as the header's kind are
-  (QPSK on the 16QAM's corners, 2 dB): in a fast fade the equalizer's scale lags and picture symbols fell under the
+  (1.1 dB: see Stream slips): in a fast fade the equalizer's scale lags and picture symbols fell under the
   noise's line, cutting frames short. On the synthetic transmitter every frame after the lock comes, in each mode, to
   6 dB (at 8 dB with ~54 % of the cells right, as the noise allows; kepyur's gave 38 of 60 frames in 720p60, 15 of 90
   in 540p90 crop and 12 of 30 in 1080p30, with 15 to 30 % of their cells right). On the phone's
@@ -287,6 +287,43 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   header-kind symbols at 14 dB slipped its cells), a lower cap on the noise's line (headers lost), dropping a frame
   whose stream ended short (most of those are good above the slip), the gate on the equalizer's own power of the
   symbols before (weaker in fades).
+- **Stream slips** (`SymbolKinds::picture_cells`; `FrontEnd::equalize_symbol`'s `axes` and `own`): inside a frame's
+  picture a few symbols are of the header's kind and carry no cells (540p90 crop about 4 a frame, mostly 62 apart;
+  720p60 one; 1080p30 about 21). One taken for a picture symbol, or a picture symbol passed over, moves every later
+  cell of the frame by a symbol's 823 or 824 cells, and the rest of the frame decodes to blocks of garbage from cells
+  that were each received well, which no per-cell measure sees. Measured with a dump of every symbol's measures and
+  cells, the clean stretches of rec-134602 (540p90 crop, 1 to 2.5 s), rec-213551 (720p60, 0 to 1.2 s) and rec-221735
+  (1080p30, 2 to 5 s) as truth and `hdz_replay --snr` noise at four to seven levels, three seeds each: by the line
+  alone 5.0 to 7.2 % of 540p90 crop's frames slipped (2.0 to 3.2 % of all its units garbled by it), 1.8 to 2.7 % of
+  1080p30's, up to 2.5 % of 720p60's. Mostly a symbol of the header's kind in a fade's dip, its share of inner points
+  pushed over the line (by noise, or by the running scale lagging a fast fall, which shrinks every point into the
+  inner square), and in 1080p30 hardly louder than its neighbours (1.02 to 1.09), so `faded_picture` let it through.
+  The header's kind turned out to be four points on the axes, 1.3 the picture's power, in all three modes (kepyur had
+  QPSK on the 16QAM's corners; the synthetic transmitter now sends them as measured), while every 16QAM point lies
+  18 to 45 degrees off the axes. So the equalizer counts how many of a symbol's cells have their z^4 within 22.5
+  degrees of the real axis (+1 the header's kind, about -0.6 for 16QAM at -14 dB EVM; noise widens it but does not
+  move it, and no scale enters), and `picture_cells` takes a symbol's cells by that where it is sure and the share and
+  the loudness do not speak against it (a fade can turn the constellation tens of degrees), else by the line as
+  before; the share it checks is the lesser of the running scale's and one by the symbol's own power, which a fast
+  fall does not push up. On the same stretches: slipped frames 0 to 0.8 % in 540p90 crop (units garbled by slips
+  0.00 to 0.06 %), none in 720p60 and 1080p30; symbols of the header's kind taken 135 -> 10 times, picture symbols
+  missed 21 -> 13. On rec-134602 as recorded (one antenna, its DC in) every frame that differs from before within the
+  goggles' DVR pairs is nearer the DVR (blocks off by over 48 levels, e.g. 80 -> 32 %, 63 -> 18 %, 55 -> 4 %), none
+  further. On the synthetic transmitter with fast fades (10 dB in 50 us every 11 ms) no frame after the lock slips in
+  720p60, 540p90 crop or 1080p30, where the line alone slipped 23 to 27 of them (`kp_hdz_tests`
+  `fast_fades_keep_the_cells_in_place`). Cost: two counts more in the equalizer's last loop over the band (its count
+  of inner points, and the new ones, now add the carrier's 0 or 1 where a test holds: a select, where a bool times
+  it compiled to a chain of conversions; the same values): the equalize stage 6 to 7 % slower with g++ and 7 to 9 %
+  with clang (`hdz_replay --bench`, best of 8 by turns, rec-134602, rec-213551, rec-221735), about 1.1 % of the
+  whole decoder; on arm64 that loop is 79 instructions for 8 carriers, 60 before. No setting for it: it is not a
+  stage of its own, and the picture is the better for it in every case measured.
+  Tried and left: the blocks' own syntax (every code is valid since the format's eight missing codes were found, and
+  most real blocks ask for more bits than they have, so cells moved by a symbol parse as well as real ones: their
+  sizes of 0 with a sign that cannot be sent are rarer, not commoner); trying both alignments at a doubtful symbol
+  against the frame before's block means (decisive on clean frames, but one wrong pick spoils the reference and the
+  frames after it); the ratio Re(sum z^4) / sum |z|^4 (one carrier of the adapter's DC, left in by a one-antenna
+  watch, outweighs the rest and made picture symbols read as the header's kind); a logistic fit of the three measures
+  (no better than the rule). Not on a phone. Measurements and scripts: the PR's (`logs/slip` of its worktree).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
