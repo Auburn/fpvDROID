@@ -4,6 +4,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "band.h"
@@ -44,6 +45,9 @@ bool whole_frames(uint64_t gap, Band band) {
                      [gap, band](const Mode *m) { return m->band == band && whole_frames(*m, gap); });
 }
 constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule without their header being seen
+constexpr int UNREAD = 8;                 // symbols in a row the equalizer cannot read before the cyclic prefix is asked ...
+constexpr int UNREAD_EVERY = 64;          // ... and again every so many while that goes on
+constexpr int MOVES_UNREAD = 3;           // window moves in a row the equalizer did not read after: then lock again
 constexpr int GAIN_EVERY = 4;             // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
 constexpr double KP = 0.1, KI = 0.0025, KF = 0.02;  // timing (proportional, integral) and carrier loop gains
@@ -365,6 +369,16 @@ bool FrontEnd::acquire() {
   sym_t_ = double(a + best_i);
   drift_ = 0;
   nco_at_ = double(a), nco_phase_ = 0;
+  fresh_symbols();
+  noise_[0] = noise_[1] = -1;  // none yet
+  lock_moves_ = moves_;
+  eq_event(EqIn::Lock);
+  return true;
+}
+
+// What the sync side learns of the symbols from the window's place on, started afresh (a lock, a move): the continual
+// pilots' reference, the pilot cycle's votes, the channel window, the count of symbols.
+void FrontEnd::fresh_symbols() {
   have_ref_ = false;
   std::fill(ph_votes_, ph_votes_ + 4, 0.0f);
   bad_ = 0;
@@ -372,19 +386,37 @@ bool FrontEnd::acquire() {
   seen_frames_ = frames_;
   for (int x = 0; x < ants_; x++) std::fill(h2_sum_[x].begin(), h2_sum_[x].end(), 0.0);
   std::fill(h2_cnt_.begin(), h2_cnt_.end(), 0);
-  noise_[0] = noise_[1] = -1;  // none yet
-  eq_event(EqIn::Lock);
+}
+
+// Missing samples moved the symbols: the cyclic prefix puts their start `move` samples from the window's (more than the
+// prefix's length). Nothing else changed: the VTX's carrier and clock (cfo_, drift_), the channel and its noise are as
+// they were, so the window is put onto the symbols there and what goes with its place (fresh_symbols, and on the
+// equalizer's side the frames: a Moved event, as a lock's) starts again, without the 200 symbols a lock reads, which
+// is where the next missing samples fell when they came every few milliseconds, and the lock then sat on the side of
+// them that held more of its symbols (MEASURED: docs/development.md, "Missing samples"). Not when the equalizer could
+// not read the symbols after the last MOVES_UNREAD moves (since the lock): false, and the caller locks again, so a
+// prefix that noise misleads is not followed for long. (Not after the last one alone: the banks the phone loses often
+// come two or three within 10 to 25 symbols, before the equalizer can say that it reads the symbols after a move.)
+bool FrontEnd::move_window(int move) {
+  if (moves_ - std::max(lock_moves_, moves_read_.load()) >= uint32_t(MOVES_UNREAD)) return false;
+  sym_t_ = std::floor(sym_t_) + move;
+  fresh_symbols();
+  eq_event(EqIn::Moved, ++moves_);
   return true;
 }
 
-void FrontEnd::eq_event(EqIn::Kind k) {
-  if (eq_out_) eq_out_->emplace_back().kind = k;
-  else eq_apply(k);
+void FrontEnd::eq_event(EqIn::Kind k, uint32_t n) {
+  if (eq_out_) {
+    EqIn &e = eq_out_->emplace_back();
+    e.kind = k, e.sym = n;
+  } else {
+    eq_apply(k, n);
+  }
 }
 
-void FrontEnd::eq_apply(EqIn::Kind k) {
-  if (k == EqIn::Unlock && in_frame_) dropped_++;
-  in_frame_ = false, special_run_ = 0;
+void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
+  if (k != EqIn::Lock && in_frame_) dropped_++;  // (a move: the frame the missing samples cut)
+  in_frame_ = false, special_run_ = 0, unread_ = 0;
   have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
   kinds_.reset();
   vtx_mode_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
@@ -393,6 +425,10 @@ void FrontEnd::eq_apply(EqIn::Kind k) {
   gain_ok_ = false;
   dl_.reset();
   if (k == EqIn::Lock) signal_[0] = signal_[1] = 0;
+  // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on, from a move's first; and
+  // after a move, that it reads them (count_unread)
+  unread_from_ = k == EqIn::Moved ? 0 : ACQ_SYMS / 2;
+  eq_move_ = n, read_run_ = 0;
 }
 
 void FrontEnd::unlock() {
@@ -423,6 +459,16 @@ double FrontEnd::fft_symbol(double start) {
     fft1024(fr_.data(), fi_.data(), tr_[a].data(), ti_[a].data());
   }
   return 2 * M_PI * (frac - BACK) / N;  // the window is `frac - BACK` samples off the prefix's end
+}
+
+// Where the cyclic prefix puts the symbols' start, by the 8 symbols before the one at sym_t_: `move` samples from the
+// window's place (-T / 2 < move <= T / 2). False: they show no prefix (no signal).
+bool FrontEnd::prefix_move(int &move) const {
+  std::complex<double> cw;
+  int at;
+  if (!cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) return false;
+  move = at <= T / 2 ? at : at - T;
+  return true;
 }
 
 void FrontEnd::track(const FrameFn &on_frame) {
@@ -486,21 +532,36 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // The pilots lose coherence with their running reference in two ways. In flight the channel changes faster than
     // the reference follows, or fades (3 to 4 times a second on a Quest; unlocking there cost the frame, 200 symbols
     // of re-lock and the next frame): the symbols still sit where the window is, so the loops hold and the symbols
-    // go on to the equalizer. Or samples went missing and the window is off the symbols: lock again at once. The
-    // cyclic prefix tells which, whatever the channel: after 8 such symbols, and every 64 while it cannot (no
-    // signal), where it puts the symbols' start. HOLD symbols without an answer is a lost signal.
+    // go on to the equalizer. Or samples went missing and the window is off the symbols: the window onto them again
+    // at once. The cyclic prefix tells which, whatever the channel: after 8 such symbols, and every 64 while it cannot
+    // (no signal), where it puts the symbols' start. HOLD symbols without an answer is a lost signal.
+    // The pilots do not show every window that is off the symbols. They are the same every symbol, on carriers that
+    // are multiples of 4 (all but four of them of 8): a window 256 or 512 samples from a symbol's, the one before or
+    // the one after, finds each turned by whole turns, and against the reference from before the samples went missing
+    // they look coherent enough (MEASURED on the synthetic transmitter: 0.78 at 256, 0.55 at 512; a window 128 off at
+    // times), so 8 in a row under the line come by chance, if at all. And a reference taken with the window off (a
+    // lock found across missing samples) holds wherever the window is. What the equalizer gets then lies as neither
+    // kind of symbol (count_unread), and when it says so the cyclic prefix is asked as well: as the window is now,
+    // since the equalizer's word comes half a channel window late, and under push_sync a queue's length. Not in a
+    // lock's or a move's first 8 symbols: the 8 the prefix is read from would reach back before it, and a word then is
+    // about the window before.
+    // The symbols elsewhere (by more than 8 samples; when only the equalizer asked, by more than the prefix's own
+    // length: nearer, the timing loop and the equalizer take it): the window onto them there (move_window, else a new
+    // lock). In place, when the pilots asked: the next symbol's pilots are the reference (bad_ stays: no carrier step
+    // from it). No prefix: nothing changes. A picture the equalizer can read is never asked about.
     const bool good = coherence >= 0.5f, was_good = bad_ == 0;
     bad_ = good ? 0 : bad_ + 1;
-    if (bad_ >= 8 && bad_ % 64 == 8) {
-      std::complex<double> cw;
-      int at;
-      if (cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) {
-        if (std::min(at, T - at) > 8) {  // the symbols start somewhere else
-          unlock();
-          return;
-        }
-        have_ref_ = false;  // in place: the next symbol's pilots are the reference (bad_ stays: no carrier step from it)
+    const uint32_t asks = prefix_asks_;
+    const bool pilots_ask = bad_ >= 8 && bad_ % 64 == 8, eq_asks = asks != asks_seen_ && sym_in_ >= 8;
+    asks_seen_ = asks;
+    int move;
+    if ((pilots_ask || eq_asks) && prefix_move(move)) {
+      if (std::abs(move) > (pilots_ask ? 8 : CP)) {  // the symbols start somewhere else
+        if (move_window(move)) continue;
+        unlock();
+        return;
       }
+      if (pilots_ask) have_ref_ = false;  // in place
     }
     if (bad_ >= HOLD) {
       unlock();
@@ -587,7 +648,8 @@ void FrontEnd::track(const FrameFn &on_frame) {
     prof_.sync_fft += now() - t0;
     if (!eq_out_) equalize_in(in, on_frame);
     // locked but no picture for 0.5 s: a lock taken across gaps in the samples can settle with the window off the
-    // symbols while the continual pilots (the same every symbol) still look coherent; start over
+    // symbols while the continual pilots (the same every symbol) still look coherent; start over (since the equalizer
+    // asks for the cyclic prefix, above, such a lock goes within some symbols: this is for what that does not find)
     // (by the frame count, which the equalizer may bump from another thread, a queue's length late)
     if (const uint64_t f = frames_; f != seen_frames_) seen_frames_ = f, last_frame_sym_ = out ? out - 1 : 0;
     if (out > last_frame_sym_ + NO_FRAME) {
@@ -606,10 +668,10 @@ void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std:
   for (; keep > 0; keep--) done.push_back(std::move(held_.front())), held_.pop_front();
 }
 
-// One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, then put
-// to the frames.
+// One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, counted
+// if it cannot be read (count_unread), then put to the frames.
 void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
-  if (in.kind != EqIn::Symbol) return eq_apply(in.kind);
+  if (in.kind != EqIn::Symbol) return eq_apply(in.kind, uint32_t(in.sym));
   seen_[in.sym % seen_.size()] = {&in, in.sym};
   kinds_.came(in.sym, band_power(in));
   if (in.sym < uint64_t(look_)) return;
@@ -619,6 +681,7 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = now();
   const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
   prof_.equalize += now() - t0;
   if (told_by_status() || rows.from == rows.to) return;
@@ -794,26 +857,52 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // per symbol: inner-point share over the cells every phase carries (picture_symbols; ofdm.frame_starts' own
   // measure, the low-amplitude share, says the same less clearly in noise), error to the nearest point (the status's
   // evm)
-  // (no branches, the masks as 0 / 1 multipliers, so it vectorises; the error to the nearest level +-0.447 or
-  // +-0.894 is |x| minus the level of |x|, the same square as the signed form)
-  float innerf = 0, err = 0;
+  // (no branches, so it vectorises: the counts add the mask's 0 or 1 where a test holds, which a compiler makes a
+  // select, where a test's bool times the mask was a chain of narrowing, widening and converting each time; the counts
+  // are exact in any order. The error to the nearest level +-0.447 or +-0.894 is |x| minus the level of |x|, the same
+  // square as the signed form)
+  // and how the cells lie (SymbolKinds::Shares::axes: within 22.5 degrees of an axis, where z^4 is over the real axis,
+  // the smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's
+  // own power (both from |re| and |im| as the error has them)
+  float innerf = 0, err = 0, axesf = 0, ownf = 0;
+  const float t_own = 0.67f * std::sqrt(float(pw / pow_avg_));
   for (int half = 0; half < 2; half++) {
     const float k = sc[half];
     for (int j = half ? mid : b0; j < (half ? end : mid); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
-      innerf += LAY.all_data_f[j] * float((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f));  // level 1 or 2
-      const float ar = std::abs(re), ai = std::abs(im);
+      const float m = LAY.all_data_f[j];
+      innerf += ((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f)) ? m : 0.0f;  // level 1 or 2
+      const float ar = std::abs(re), ai = std::abs(im), hi = std::max(ar, ai), lo = std::min(ar, ai);
+      axesf += lo < 0.41421356f * hi ? m : 0.0f;
+      ownf += hi <= t_own ? m : 0.0f;
       const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
-      err += LAY.all_data_f[j] * (er * er + ei * ei);
+      err += m * (er * er + ei * ei);
     }
   }
-  return {{sc[0], sc[1]}, innerf / float(LAY.n_all_data), err};
+  const float n = float(LAY.n_all_data);
+  return {{sc[0], sc[1]}, err, {innerf / n, ownf / n, 2 * axesf / n - 1}};
+}
+
+// Symbols the equalizer cannot read, one after the other (their cells lie as neither kind's): the signal is gone, or
+// the sync side's window is off the symbols where the pilots do not show it. After UNREAD of them, and every
+// UNREAD_EVERY while that goes on, it asks the sync side to ask the cyclic prefix which (track). Not of a lock's first
+// symbols: a lock is found where most of acquire()'s symbols are, so when samples went missing early among them those
+// before the break are off and those after it in place, and locking again there finds the same place again (MEASURED
+// on the phone's recordings of 2026-12-06, a bank lost every 12 ms: counted from the lock's first symbol, 22 % more
+// locks for 0.3 % more whole frames). After a move (move_window) from its first: its window was put by 8 symbols after
+// the break, and when it is off, the sooner the sync side locks again the better. And after a move, 8 symbols it can
+// read in a row are its word that the move was right.
+void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
+  const bool unread = SymbolKinds::neither(c);
+  unread_ = s >= unread_from_ && unread ? unread_ + 1 : 0;
+  if (unread_ % UNREAD_EVERY == UNREAD) prefix_asks_++;
+  if (eq_move_ && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, eq_move_ = 0;
 }
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const int na = LAY.n_all_data;
-  const bool picture = kinds_.picture(s, e.inner);
-  if (picture) {  // ofdm.py's constellation error: symbols with inner-ring points
+  const bool picture = kinds_.picture(s, e.shares);
+  if (picture) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
     const double err = double(e.err) / na, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
   }
@@ -826,17 +915,18 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
   const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return {};
-  const bool noise = SymbolKinds::noise_alone(e.inner);
+  const bool noise = SymbolKinds::noise_alone(e.shares.inner);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
   picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
-  // Cells from a picture symbol, and from one a fade has pushed under the line (SymbolKinds::faded_picture): that only
-  // inside the frame's own picture once it has begun, where the symbols around it are picture symbols (720p60's symbols
-  // 17 and 18 are of the header's kind, and the next frame's 0 and 1). Neither before the symbol the mode's pictures
-  // are taken from (PictureStart: for a mode whose header was not measured, noise can take its last symbols for
-  // picture).
+  // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
+  // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
+  // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
+  // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: noise can
+  // take the header's last symbols for picture; those from that one on stay open to it in a frame whose picture
+  // begins later).
   const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if ((picture || (inside && kinds_.faded_picture(s, e.inner))) && s >= frame_start_ + picture_.from())
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not

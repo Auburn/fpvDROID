@@ -16,6 +16,24 @@
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
 > `native/tools/hdz_tx.h`, and the checks on kepyur-hd's recordings (`tests/check_*.py`) are not here: those
 > recordings are not public.
+>
+> Inside a frame, whether a symbol brings picture cells is told first by how its cells lie
+> (`SymbolKinds::picture_cells`): the "QPSK-like" symbols of the header's kind are four points on the axes, where
+> every 16QAM point is 18 to 45 degrees off them. The share of inner points alone lost them in fades and noise, and
+> each miss moved the rest of its frame's cells by a symbol. The measurements are in fpvDROID's
+> `docs/development.md`, HDZero, "Stream slips". And a symbol's kind, which the frames' headers are found by and their
+> mode read, is told the same way first (`SymbolKinds::picture`), the share's line deciding only where the lie does
+> not: by the line alone headers were lost in fades and where the header's kind's share sat on it ("A symbol's kind"
+> there).
+>
+> After samples go missing the window can be left off the symbols where the continual pilots do not show it (they
+> sit on carriers that are multiples of 4, so a window 256 or 512 samples from a symbol's finds them turned by whole
+> turns). The equalizer then gets cells that lie as neither kind of symbol, says so, and `FrontEnd::track` asks the
+> cyclic prefix where the symbols start, as it does when the pilots are incoherent; kepyur's found such a lock only
+> by its half second without a picture. Measured in the same file, "Missing samples". When the prefix puts them
+> elsewhere, the window is moved there (`FrontEnd::move_window`: the carrier and the clock kept) where kepyur's locks
+> again over 200 symbols, which the next missing samples often fell among ("Moving the window after missing
+> samples").
 
 # kepyur-hd native decoder
 
