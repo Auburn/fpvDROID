@@ -101,6 +101,7 @@ class FrontEnd {
   void run(const FrameFn &on_frame);
   bool acquire();
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
+  int prefix_away() const;  // how far the cyclic prefix puts the symbols' start from the window's (track)
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
@@ -117,6 +118,7 @@ class FrontEnd {
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
   };
   Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  void count_unread(uint64_t s, const SymbolKinds::Shares &c);  // the equalizer's word to track(): s could not be read
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
   // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:
   // from <= r < to (to == mode.rows: it completed the frame), or none (from == to).
@@ -228,6 +230,13 @@ class FrontEnd {
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
   std::atomic<const Mode *> shown_mode_;  // vtx_mode_'s, for status()
+
+  // The equalizer's word to the sync side that it cannot read the symbols, so that the cyclic prefix is asked whether
+  // the window is off them (track). (Here at the end, not with their sides' members above: FrontEnd's arrays keep
+  // their places.)
+  int unread_ = 0;                        // equalizer's side: symbols in a row whose cells lie as neither kind's
+  std::atomic<uint32_t> prefix_asks_{0};  // the equalizer writes: the times it has asked; the sync side reads
+  uint32_t asks_seen_ = 0;                // sync side: prefix_asks_ when it last looked
 };
 
 }  // namespace hdz

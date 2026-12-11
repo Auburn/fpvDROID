@@ -23,6 +23,12 @@
 > mode read, is told the same way first (`SymbolKinds::picture`), the share's line deciding only where the lie does
 > not: by the line alone headers were lost in fades and where the header's kind's share sat on it ("A symbol's kind"
 > there).
+>
+> After samples go missing the window can be left off the symbols where the continual pilots do not show it (they
+> sit on carriers that are multiples of 4, so a window 256 or 512 samples from a symbol's finds them turned by whole
+> turns). The equalizer then gets cells that lie as neither kind of symbol, says so, and `FrontEnd::track` asks the
+> cyclic prefix where the symbols start, as it does when the pilots are incoherent; kepyur's found such a lock only
+> by its half second without a picture. Measured in the same file, "Missing samples".
 
 # kepyur-hd native decoder
 
