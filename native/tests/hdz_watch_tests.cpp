@@ -11,6 +11,7 @@
 //
 //   kp_hdz_watch_tests          every case; exits 1 if any fails
 //   kp_hdz_watch_tests -v       ... with each watch's numbers
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -159,7 +160,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(wrong == 0);
   CHECK(played.levels >= static_cast<int>(rounds * kSeconds * 10) - 1);  // one every 100 ms
   CHECK(played.level > 120 && played.level < 180);  // the transmitter's 150, the stronger antenna's
-  // what it says of itself (the front end's part is renewed every 0.1 s)
+  // what it says of itself
   CHECK(st.antennas == antennas);
   CHECK(st.fe.mode == &mode && st.std_name() == std::string("HDZero ") + mode.name);
   CHECK(st.fe.frames >= static_cast<uint64_t>(sent / 3) && st.fps > 0);  // (fps: by the clock, whatever the pace)
@@ -239,6 +240,38 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   CHECK(same == static_cast<int>(got[1].pictures.size()));
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
+}
+
+// The status is of the moment it is asked, as the radio's around it is: the front end's frames, EVM and signal as of
+// its last block, not of up to 0.1 s before. Asked after every bank of a watch at the adapter's pace, its frames are
+// as many as the decoder has already given, or one fewer (the front end counts a frame before the decoder has it, but
+// the decoder may finish one while the front end waits for its next block; two leaves room for a busy computer); a
+// copy renewed every 0.1 s falls behind by as many frames as 0.1 s holds (6 at 60 fps), which on a phone's bench read
+// as 9 frames lost at 90 fps and, the EVM of a fading signal being of its last few ms, as 3 to 8 dB of it.
+static void the_status_is_of_the_moment() {
+  const Banks banks = banks_of_the_vtx();
+  HdzWatch::Settings settings;
+  std::atomic<int> given{0};
+  int behind = 0, most_behind = 0, asked = 0;
+  {
+    HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &) { given++; });
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = Clock::now();
+    size_t n = 0;
+    for (int r = 0; r < 4; r++)
+      for (const auto &bank : banks) {
+        std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
+        watch.bank(bank, std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
+        const int had = given;  // (before the status is asked: a frame given since is not held against it)
+        const int short_by = had - static_cast<int>(watch.status().fe.frames);
+        asked++, behind += short_by > 1, most_behind = std::max(most_behind, short_by);
+      }
+  }
+  if (g_verbose)
+    std::printf("status of the moment: asked %d times, %d frames given at most ahead of its count, %d times more than "
+                "one; %d frames given\n", asked, most_behind, behind, given.load());
+  CHECK(given >= 4 * static_cast<int>(kSeconds * hdz::k720p60.fps()) / 3);
+  CHECK(most_behind <= 2);
 }
 
 // A VTX in the narrow band (540p60), watched first in the wide band: its front end never locks, and the samples show
@@ -408,8 +441,83 @@ static void the_status_says_the_pictures_shape() {
   CHECK(json_of().find("\"aspect\"") == std::string::npos);
 }
 
+// Antenna B's delay as its thread takes it (AntennaPrep::process_ahead: the bank left in place, the pairs held put
+// ahead of it) gives the samples of the bank moved (AntennaPrep::process), value for value: banks of the adapter's
+// size, and chunks down to shorter than the delay.
+static void antenna_bs_delay_without_the_move() {
+  uint32_t seed = 12345;
+  const auto next = [&] { return seed = seed * 1664525u + 1013904223u, static_cast<int16_t>((seed >> 12) & 0xFFF0); };
+  const size_t lead = 2 * hdz::AntennaPrep::SKEW;
+  for (const size_t chunk : {kBank, size_t(4096), size_t(1000), size_t(7), size_t(6), size_t(5), size_t(1)}) {
+    hdz::AntennaPrep moved, ahead;
+    size_t differ = 0;
+    for (int round = 0; round < 12; round++) {
+      std::vector<int16_t> bank(2 * chunk), roomy(lead + 2 * chunk, 0x7777);
+      for (int16_t &v : bank) v = next();
+      std::copy(bank.begin(), bank.end(), roomy.begin() + lead);
+      moved.process(bank.data(), chunk);
+      const int16_t *const delayed = ahead.process_ahead(roomy.data() + lead, chunk);
+      differ += std::memcmp(bank.data(), delayed, 2 * chunk * sizeof bank[0]) != 0;
+    }
+    if (g_verbose) std::printf("B's delay, chunks of %zu pairs: %zu of 12 differ\n", chunk, differ);
+    CHECK(differ == 0);
+  }
+}
+
+// The banks with path B made path A hdz::AntennaPrep::SKEW samples on, value for value (and path A's first SKEW
+// samples none, as path B's last: the banks may be played round and round). Once a watch has delayed B as the
+// adapter's path B needs it, its two antennas hold the same samples.
+static Banks with_b_as_a_ahead(Banks banks) {
+  constexpr size_t kSkew = hdz::AntennaPrep::SKEW;
+  constexpr uint64_t kPathA = 0xFFFFFF;  // its I and Q, 12 bits each
+  const size_t n = banks.size() * kBank;
+  const auto word = [&](size_t i) { return banks[i / kBank].data() + 8 * (i % kBank); };
+  for (size_t i = 0; i < n; i++) {  // (in this order: word i + kSkew is still as the transmitter made it)
+    uint64_t w = 0, ahead = 0;
+    if (i >= kSkew) std::memcpy(&w, word(i), 8);
+    if (i + kSkew < n) std::memcpy(&ahead, word(i + kSkew), 8);
+    w = (w & kPathA) | (ahead & kPathA) << 24;
+    std::memcpy(word(i), &w, 8);
+  }
+  return banks;
+}
+
+// With both antennas through the decoder, antenna B's samples reach the front end lined up with A's, to the sample
+// (the room ahead of B's bank in its vector, and its thread's delay into that room). The pictures do not tell: with B
+// a few samples off they come all the same, the combiner taking a delay for a slope of phase across the carriers. So
+// the watch gets banks whose path B is path A that many samples on: delayed, B is A sample for sample, the front end
+// works through the same numbers twice and reads the same signal over noise on both antennas, to the last bit. With
+// B a sample or more off, its symbols hold other noise and the two never read alike (hundredths of a dB apart).
+// (Read with each picture. The status takes the two readings one after the other while the equalizer thread renews
+// them, so a pair can be from either side of a renewal: most of the readings alike is what is asked.)
+static void antenna_b_lined_up_with_a(const Banks &banks) {
+  const Banks twice = with_b_as_a_ahead(banks);  // one signal, on both paths
+  HdzWatch::Settings settings;
+  std::atomic<HdzWatch *> the_watch{nullptr};  // (its sink is made before it)
+  int read = 0, alike = 0;  // the decode thread's, until the watch has ended
+  float apart = 0;          // the most the two differed, dB
+  {
+    HdzWatch watch({kOffsetHz, Diversity::Combine, true}, settings, [&](const Frame &) {
+      const HdzWatch::Status st = the_watch.load()->status();
+      if (!st.fe.locked || st.snr_db[0] <= 0) return;
+      read++;
+      alike += st.snr_db[0] == st.snr_db[1];
+      apart = std::max(apart, std::abs(st.snr_db[0] - st.snr_db[1]));
+    });
+    the_watch = &watch;
+    play(watch, twice, 4);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
+  }
+  if (g_verbose)
+    std::printf("B lined up with A: %d readings of both antennas, %d alike, at most %.4f dB apart\n", read, alike,
+                apart);
+  CHECK(read >= 12);
+  CHECK(2 * alike > read);
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
+  antenna_bs_delay_without_the_move();
   a_watch_not_yet_begun();
   the_status_says_each_modes_rate();
   a_vtx_in_a_mode_not_decoded();
@@ -419,6 +527,7 @@ int main(int argc, char **argv) {
   const Banks banks = banks_of_the_vtx();
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);
+  antenna_b_lined_up_with_a(banks);
   // ... and 720p60 with its data link, as a real VTX has one: it says the camera's shape, here a 4:3 camera's
   a_watch(banks_of_the_vtx(hdz::k720p60, 0x99, 0xAA), Diversity::Best, 4, hdz::k720p60, "4:3");
   a_watch(banks_of_the_vtx(hdz::k540p90crop), Diversity::Combine, 4, hdz::k540p90crop, "4:3");
@@ -432,6 +541,7 @@ int main(int argc, char **argv) {
   a_watch(banks_of_the_vtx(hdz::k540p90, 0xEE, 0x55), Diversity::Best, 4, hdz::k540p90, "4:3");
   a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60, "4:3");
   a_watch_in_the_wrong_band();
+  the_status_is_of_the_moment();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);
