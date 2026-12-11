@@ -47,6 +47,7 @@ struct EqIn {
   float h2r[NC], h2i[NC], cnt[NC];
   std::complex<float> band[NB];
   uint8_t ants;    // 1 or 2 (Symbol only)
+  float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
   std::complex<float> band_b[NB];
@@ -105,7 +106,7 @@ class FrontEnd {
   double fft_symbol(double start);
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
   // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
-  // noise, or null
+  // noise, or null; dc: EqIn::dc
   struct SecondIn {
     const cf *band;
     const float *h2r, *h2i, *noise;
@@ -116,7 +117,7 @@ class FrontEnd {
     float err;       // of the cells every pilot phase carries: their squared error to the nearest point, summed ...
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
   };
-  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc);
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
   // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:
   // from <= r < to (to == mode.rows: it completed the frame), or none (from == to).

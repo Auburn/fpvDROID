@@ -294,6 +294,31 @@ static void two_antennas_combined_through_fades() {
   CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
 }
 
+// The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
+// to 90 degrees on the carriers next to it. With a comb carrier one carrier from it (here 115 and 117, the comb carrier
+// 116; the owner's 540p60 recording of 2026-12-05 has it at 114.9) the channel's rotations were unwrapped through the
+// notch onto the wrong root now and then (FrontEnd channel_gain), and every carrier from there to the band's centre
+// was equalized upside down: a grid of wrong cells in every frame with any antenna setting (here, antenna A: 0.91 and
+// 0.92 of the cells right, the worst frames 0.88; 0.99 with the DC between comb carriers), and with Combine the two
+// antennas taken against each other there, so that symbols of the header's kind inside the picture read as picture
+// and moved the frame by a symbol from there on (the worst frame 0.50). That comb carrier is now taken from its
+// neighbours: 0.99 in all four.
+static void the_adapters_dc_notch() {
+  for (int dc : {115, 117})
+    for (Ants a : {Ants::A, Ants::Combine}) {
+      hdztx::Options o;
+      o.mode = &hdz::k540p60;
+      o.offset_hz = -dc * 17e6 / hdz::N;  // the samples' 0 Hz at carrier dc
+      o.dc_notch_hz = 40e3;
+      o.snr_db = 30;
+      const Run r = decode(o, 0.5, a);
+      show(a == Ants::A ? "540p60, the DC notch by a comb carrier, antenna A" : "540p60, the DC notch by a comb carrier, combined", r);
+      CHECK(r.frames >= 25);  // 30 sent
+      CHECK(r.worst >= 0.98);
+      CHECK(r.st.dropped == 0);
+    }
+}
+
 // A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
 // headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
 // frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
@@ -834,6 +859,7 @@ int main(int argc, char **argv) {
   fast_fades_keep_the_cells_in_place();
   nothing_there();
   two_antennas_combined_through_fades();
+  the_adapters_dc_notch();
   the_better_antenna();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

@@ -132,6 +132,16 @@ than it agrees with itself. 21 of `colours`' 91 reference frames are left out: t
 pilot phase there (its 4-symbol cycle breaks), which shifts the rest of the frame by one cell. The native front
 end follows the cycle instead (a flywheel; per-symbol readings only vote).
 
+The adapter's notch is its DC canceller, at the samples' 0 Hz (carriers 64–80 above: the VTX 2 MHz from the tuned
+centre). Where a comb carrier lies within one or two carriers of it, the channel estimate there is turned by up
+to 90 degrees, and the rotations unwrapped through it took the wrong root now and then: every carrier from there to
+the band's centre came out upside down. The first real 540p60 recording (2026-12-05, the DC at narrow carrier
+114.9, one under the comb carrier 116) showed it as a grid of wrong blocks in every frame and, with Combine, ten of
+59 frames going static partway down. The front end now takes that comb carrier from its neighbours (`channel_gain`,
+`dc_comb`), and in the narrow band unwraps the rotations against the channel's mean turn per comb gap (about −50
+degrees on the real recordings) rather than against none: on that recording 3.9 % of blocks off → 1.2 % with
+Combine, 7.6 % → 1.3 % with antenna A alone, no static frames, and antenna B alone, which gave no frame, 1.7 %.
+
 Averaging length against agreement (cells equal outside the notch); it is not what limits the weak recordings:
 
 | `--avg` (cycles) | 2 | 8 | 32 | 128 |
