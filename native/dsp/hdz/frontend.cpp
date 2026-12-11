@@ -425,10 +425,10 @@ void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
   gain_ok_ = false;
   dl_.reset();
   if (k == EqIn::Lock) signal_[0] = signal_[1] = 0;
-  // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on (frame_symbol), from a move's
-  // first; and after a move, whether it reads them
+  // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on, from a move's first; and
+  // after a move, that it reads them (count_unread)
   unread_from_ = k == EqIn::Moved ? 0 : ACQ_SYMS / 2;
-  eq_move_ = n, read_run_ = k == EqIn::Moved ? 0 : -1;
+  eq_move_ = n, read_run_ = 0;
 }
 
 void FrontEnd::unlock() {
@@ -533,42 +533,35 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // the reference follows, or fades (3 to 4 times a second on a Quest; unlocking there cost the frame, 200 symbols
     // of re-lock and the next frame): the symbols still sit where the window is, so the loops hold and the symbols
     // go on to the equalizer. Or samples went missing and the window is off the symbols: the window onto them again
-    // at once (move_window, else a new lock). The cyclic prefix tells which, whatever the channel: after 8 such
-    // symbols, and every 64 while it cannot (no signal), where it puts the symbols' start. HOLD symbols without an
-    // answer is a lost signal.
-    const bool good = coherence >= 0.5f, was_good = bad_ == 0;
-    bad_ = good ? 0 : bad_ + 1;
-    if (bad_ >= 8 && bad_ % 64 == 8) {
-      int move;
-      if (prefix_move(move)) {
-        if (std::abs(move) > 8) {  // the symbols start somewhere else
-          if (move_window(move)) continue;
-          unlock();
-          return;
-        }
-        have_ref_ = false;  // in place: the next symbol's pilots are the reference (bad_ stays: no carrier step from it)
-      }
-    }
+    // at once. The cyclic prefix tells which, whatever the channel: after 8 such symbols, and every 64 while it cannot
+    // (no signal), where it puts the symbols' start. HOLD symbols without an answer is a lost signal.
     // The pilots do not show every window that is off the symbols. They are the same every symbol, on carriers that
     // are multiples of 4 (all but four of them of 8): a window 256 or 512 samples from a symbol's, the one before or
     // the one after, finds each turned by whole turns, and against the reference from before the samples went missing
     // they look coherent enough (MEASURED on the synthetic transmitter: 0.78 at 256, 0.55 at 512; a window 128 off at
     // times), so 8 in a row under the line come by chance, if at all. And a reference taken with the window off (a
     // lock found across missing samples) holds wherever the window is. What the equalizer gets then lies as neither
-    // kind of symbol (count_unread), and when it says so the cyclic prefix is asked here as well: as the window is
-    // now, since the equalizer's word comes half a channel window late, and under push_sync a queue's length.
-    // Elsewhere by more than the prefix's own length (nearer, the timing loop and the equalizer take it): the window
-    // onto the symbols (move_window, else a new lock). In place, or no prefix: nothing changes. A picture the
-    // equalizer can read is never asked about. (Nor in a lock's first 8 symbols: the 8 the prefix is read from would
-    // reach back before the lock, and a word then is from the lock before.)
-    if (const uint32_t asks = prefix_asks_; asks != asks_seen_) {
-      asks_seen_ = asks;
-      int move;
-      if (sym_in_ >= 8 && prefix_move(move) && std::abs(move) > CP) {
+    // kind of symbol (count_unread), and when it says so the cyclic prefix is asked as well: as the window is now,
+    // since the equalizer's word comes half a channel window late, and under push_sync a queue's length. Not in a
+    // lock's or a move's first 8 symbols: the 8 the prefix is read from would reach back before it, and a word then is
+    // about the window before.
+    // The symbols elsewhere (by more than 8 samples; when only the equalizer asked, by more than the prefix's own
+    // length: nearer, the timing loop and the equalizer take it): the window onto them there (move_window, else a new
+    // lock). In place, when the pilots asked: the next symbol's pilots are the reference (bad_ stays: no carrier step
+    // from it). No prefix: nothing changes. A picture the equalizer can read is never asked about.
+    const bool good = coherence >= 0.5f, was_good = bad_ == 0;
+    bad_ = good ? 0 : bad_ + 1;
+    const uint32_t asks = prefix_asks_;
+    const bool pilots_ask = bad_ >= 8 && bad_ % 64 == 8, eq_asks = asks != asks_seen_ && sym_in_ >= 8;
+    asks_seen_ = asks;
+    int move;
+    if ((pilots_ask || eq_asks) && prefix_move(move)) {
+      if (std::abs(move) > (pilots_ask ? 8 : CP)) {  // the symbols start somewhere else
         if (move_window(move)) continue;
         unlock();
         return;
       }
+      if (pilots_ask) have_ref_ = false;  // in place
     }
     if (bad_ >= HOLD) {
       unlock();
@@ -903,7 +896,7 @@ void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
   const bool unread = SymbolKinds::neither(c);
   unread_ = s >= unread_from_ && unread ? unread_ + 1 : 0;
   if (unread_ % UNREAD_EVERY == UNREAD) prefix_asks_++;
-  if (read_run_ >= 0 && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, read_run_ = -1;
+  if (eq_move_ && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, eq_move_ = 0;
 }
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {

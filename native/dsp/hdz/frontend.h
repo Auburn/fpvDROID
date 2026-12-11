@@ -241,14 +241,13 @@ class FrontEnd {
   int unread_ = 0;                        // equalizer's side: symbols in a row whose cells lie as neither kind's
   std::atomic<uint32_t> prefix_asks_{0};  // the equalizer writes: the times it has asked; the sync side reads
   uint32_t asks_seen_ = 0;                // sync side: prefix_asks_ when it last looked
-  // Moving the window instead of a new lock (move_window): the sync side's count of the moves, and what it was at the
-  // last lock; the equalizer's: the move it had last, how many symbols in a row since then it could read, and from
-  // which symbol it says it cannot; and its word to the sync side: the last move after which it read the symbols.
-  uint32_t moves_ = 0, lock_moves_ = 0;
-  uint32_t eq_move_ = 0;
-  int read_run_ = 0;
-  uint64_t unread_from_ = 0;
-  std::atomic<uint32_t> moves_read_{0};
+  // Moving the window instead of a new lock (move_window), and the equalizer's word that it reads the symbols after a
+  // move (count_unread). Moves count from 1.
+  uint32_t moves_ = 0, lock_moves_ = 0;  // sync side: the moves made, and how many there were at the last lock
+  uint32_t eq_move_ = 0;                 // equalizer's side: the move it is to read 8 symbols in a row after (0: none)
+  int read_run_ = 0;                     // ... and the symbols it has read in a row since
+  uint64_t unread_from_ = 0;             // equalizer's side: the first symbol it says it cannot read
+  std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
 };
 
 }  // namespace hdz
