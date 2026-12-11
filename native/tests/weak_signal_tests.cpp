@@ -1,7 +1,10 @@
-// kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal"): the hold and its fold, a fade,
+// kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal.*"): the hold and its fold, a fade,
 // a weak signal from the start, nothing for a moment, a dropout, a block missing, colour in noise, the channel
 // filter and the colour behind it, how noisy a clean signal's sync reads, and a signal upside down (from the start,
 // and only at first). What it shares with kp_decoder_tests (decoder_tests.cpp) is in decoder_tests.h.
+//
+//   kp_weak_signal_tests              every case; exits 1 if any fails
+//   kp_weak_signal_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -14,6 +17,7 @@
 #include <vector>
 
 #include "burst_lock.h"
+#include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
 #include "filter_colour.h"
@@ -29,7 +33,9 @@
 // The hsync is found by its shape, its edge to a hundredth of a bin, and its levels. In a whole line's fold too,
 // where it lies across the fold's ends, and where something dark in the picture looks like a pulse as well (less
 // deep than the sync is): the hsync is the line's best pulse and the lowest thing in it, and the dark bar, looked at
-// by itself, is not. A fold of nothing has none.
+// by itself, is not. A fold of nothing has none. And a fold that does not wrap shows a pulse only by what lies in it:
+// looked for past its ends, the hsync is found where it is; and where its edge could only be measured over a stretch
+// that begins before the fold's first bin, there is none.
 static void the_fold_finds_the_hsync() {
   const auto level = [](Fold &f, double from, double to, float v) {  // bins [from, to) at v, wrapping
     const int K = static_cast<int>(f.v.size());
@@ -50,6 +56,19 @@ static void the_fold_finds_the_hsync() {
     Fold none;
     none.shape(f.v.size(), kFs, 1, false);
     CHECK(!none.pulse(none.bins(2.5), none.bins(11.5)));
+    // (looked for from the fold's first bin to its last: only where all a pulse is first judged by lies in the fold)
+    const std::optional<FoldPulse> all = f.pulse(0, static_cast<int>(f.v.size()) - 1);
+    CHECK(all && std::fabs(all->edge - edge) < 0.01 && std::fabs(all->depth - (kBlank - kTip)) < 0.01f);
+    // As a dropout's noise leaves it now and then: down near the tip's level from its first bin, with a slight
+    // rise where the earliest pulse looked for has its front porch. That passes for a pulse by its shape. Its edge:
+    // the fold is under half way wherever that begins to look, the area then has the edge 0.3 us into the fold,
+    // and the stretch around there would begin 0.4 us before the first bin. No edge, so no pulse: not one whose
+    // edge is made of what lies before the fold's sums in memory, or a read that the allocator does not allow.
+    Fold low;
+    low.shape(f.v.size(), kFs, 1, false);
+    level(low, 0, 7 * kUs, kTip);
+    level(low, 1.6 * kUs, 2.2 * kUs, kTip + 0.1f);
+    CHECK(!low.pulse(low.bins(2.5), low.bins(11.5)));
   }
   {
     Fold f;  // a whole line, four samples to a bin, the hsync two bins before its end
@@ -677,24 +696,29 @@ static void acquired_upside_down_then_upright() {
                  same_pictures(up.pics, w.pics, 8, 3) ? "yes" : "no");
 }
 
-int main() {
+// Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
+static const TestCase kCases[] = {
+    KP_CASE(the_fold_finds_the_hsync),
+    KP_CASE(noisy_by_how_much_of_the_time),
+    KP_CASE(the_channel_filter_stays_through_a_wavering_sync),
+    KP_CASE(the_grid_is_held_through_a_fade),
+    KP_CASE(a_weak_signal_from_the_start),
+    KP_CASE(nothing_for_a_moment_and_for_long),
+    KP_CASE(a_dropout_is_coasted_through),
+    KP_CASE(a_block_missing_from_a_weak_signal),
+    KP_CASE(a_clean_signal_reads_clean),
+    KP_CASE(a_moderately_noisy_signal_has_calm_colour),
+    KP_CASE(a_noisy_signal_keeps_its_colour),
+    KP_CASE(a_noisy_signal_gets_a_channel_filter),
+    KP_CASE(the_filter_takes_of_a_colour_by_its_brightness),
+    KP_CASE(the_colour_is_evened_out_behind_the_filter),
+    KP_CASE(a_signal_upside_down_is_the_same_picture),
+    KP_CASE(acquired_upside_down_then_upright),
+};
+
+int main(int argc, char **argv) {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
-  the_fold_finds_the_hsync();
-  noisy_by_how_much_of_the_time();
-  the_channel_filter_stays_through_a_wavering_sync();
-  the_grid_is_held_through_a_fade();
-  a_weak_signal_from_the_start();
-  nothing_for_a_moment_and_for_long();
-  a_dropout_is_coasted_through();
-  a_block_missing_from_a_weak_signal();
-  a_clean_signal_reads_clean();
-  a_moderately_noisy_signal_has_calm_colour();
-  a_noisy_signal_keeps_its_colour();
-  a_noisy_signal_gets_a_channel_filter();
-  the_filter_takes_of_a_colour_by_its_brightness();
-  the_colour_is_evened_out_behind_the_filter();
-  a_signal_upside_down_is_the_same_picture();
-  acquired_upside_down_then_upright();
+  run_cases(kCases, argc, argv);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
