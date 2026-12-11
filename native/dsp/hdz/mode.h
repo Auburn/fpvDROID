@@ -292,7 +292,7 @@ class VtxMode {
 };
 
 // Where the frames' pictures begin, as the front end takes their cells, and whether the frame under way's has begun:
-// at its first three symbols in a row over the line (symbol_kind.h) from the mode's picture_from. A mode whose
+// at its first three picture symbols in a row (symbol_kind.h) from the mode's picture_from. A mode whose
 // picture_from was measured (Mode::measured) has its pictures taken from there: the earliest symbol a real VTX's
 // pictures were seen to begin at, or before it (720p60's from 17, two symbols before its pictures). That is a trade.
 // A frame whose picture begins later than its mode's picture_from has the symbols between them open to noise, which
@@ -328,8 +328,8 @@ class PictureStart {
     learn_ = !m.measured, n_ = 0;
   }
   void frame_begins() { run_ = 0; }  // a frame begins: its picture has not
-  // The frame's symbol s (from the mode's picture_from on): over the line or not. A frame begun on schedule (`header`
-  // false) may be a symbol off: where its picture begins is not learned from.
+  // The frame's symbol s (from the mode's picture_from on): a picture symbol or not. A frame begun on schedule
+  // (`header` false) may be a symbol off: where its picture begins is not learned from.
   void symbol(int s, bool picture, bool header) {
     if (run_ >= 3) return;
     run_ = picture ? run_ + 1 : 0;
@@ -356,7 +356,7 @@ class PictureStart {
   int16_t began_[KEPT] = {};     // where the last frames' pictures began
   bool learn_ = false;           // from_ is learned (a mode whose picture_from was not measured)
   int first_ = 0, from_ = 0;     // the mode's picture_from, and where its pictures are taken from
-  int run_ = 0;                  // the frame's symbols over the line in a row from its picture_from, up to 3
+  int run_ = 0;                  // the frame's picture symbols in a row from its picture_from, up to 3
   unsigned n_ = 0;               // frames whose picture's beginning was noted
 };
 static_assert(sizeof(PictureStart) == 48 && alignof(PictureStart) == 4, "FrontEnd's arrays keep their places");
