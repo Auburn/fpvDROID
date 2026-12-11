@@ -51,10 +51,14 @@ using Banks = std::vector<std::vector<uint8_t>>;
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
 // link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
-// `seconds` of it; missing: after so many seconds, so many of its samples that are in no bank (they never reach the
-// watch).
+// `seconds` of it, and of those `missing.pairs` samples after `missing.after_s` that are in no bank (they never reach
+// the watch).
+struct Missing {
+  double after_s = 0;
+  size_t pairs = 0;  // (fewer than a bank)
+};
 static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA,
-                              double seconds = kSeconds, std::pair<double, size_t> missing = {0, 0}) {
+                              double seconds = kSeconds, Missing missing = {}) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
@@ -67,9 +71,9 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status =
   Banks out;
   const auto field = [](int16_t v) { return static_cast<uint64_t>(v / 16) & 0xFFF; };  // (the value x 16 -> 12 bits)
   for (size_t done = 0; done < static_cast<size_t>(seconds * hdztx::kFs); done += kBank) {
-    if (missing.second && done >= static_cast<size_t>(missing.first * hdztx::kFs)) {
-      tx.next(a.data(), b.data(), missing.second);  // (fewer than a bank)
-      missing.second = 0;
+    if (missing.pairs && done >= static_cast<size_t>(missing.after_s * hdztx::kFs)) {
+      tx.next(a.data(), b.data(), missing.pairs);
+      missing.pairs = 0;
     }
     tx.next(a.data(), b.data(), kBank);
     std::vector<uint8_t> bank(8 * kBank);
@@ -256,7 +260,9 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
 // half a second had passed without a picture.)
 static void a_watch_through_missing_samples() {
   constexpr double kPlay = 0.5, kBreakAt = 0.1;
-  const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kPlay, {kBreakAt, 379});
+  const Missing missing{kBreakAt,  // as many of the 40 MS/s as are 256 of the band's
+                        static_cast<size_t>(std::lround(256 * hdztx::kFs / (hdz::msps(hdz::Band::Wide) * 1e6)))};
+  const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kPlay, missing);
   HdzWatch::Settings settings;
   std::atomic<int> frames{0};
   HdzWatch::Status st;
@@ -268,8 +274,8 @@ static void a_watch_through_missing_samples() {
   }
   const int sent = static_cast<int>(kPlay * hdz::k720p60.fps());
   if (g_verbose)
-    std::printf("379 samples missing after %.1f s: %d frames of %d sent, front end %s, its frames %llu dropped %llu\n",
-                kBreakAt, frames.load(), sent, st.fe.locked ? "locked" : "unlocked",
+    std::printf("%zu samples missing after %.1f s: %d frames of %d sent, front end %s, its frames %llu dropped %llu\n",
+                missing.pairs, kBreakAt, frames.load(), sent, st.fe.locked ? "locked" : "unlocked",
                 (unsigned long long)st.fe.frames, (unsigned long long)st.fe.dropped);
   CHECK(frames >= 2 * sent / 3);  // (as it was: the 5 from before the break)
   CHECK(st.fe.locked);

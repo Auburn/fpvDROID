@@ -152,7 +152,8 @@ class SymbolKinds {
   // of the symbols within 0.2 of 0, where their share of inner points does not tell (0.41 at 256 samples, under
   // noise_alone's line, and at a break it lags by the equalizer's running scale). On the phone's recordings whose
   // signal holds (seven, 0.4 million symbols, two of them 1080p30 with its header's symbols of neither kind) never 8
-  // in a row.
+  // in a row. The lines are the cells' (picture_cells): a symbol between AXES_KIND and AXES_ON, which picture() takes
+  // for the header's kind, is of neither here, as it was when those measurements were made.
   static constexpr bool neither(const Shares &c) { return c.axes >= AXES_QAM && c.axes <= AXES_ON; }
 
   // The window the median is of. Longer than kepyur's 64: 540p90 crop's header has 52 symbols of its kind in a row,

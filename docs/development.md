@@ -380,7 +380,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   or less, those are given up as noise (a frame begun on schedule is, when half its symbols' error is over -18 dB): a
   sixth of the frames. `start_frame`'s clause for a header a symbol after a scheduled start is never reached (a header
   within `HEADER_SPAN` of a start is passed over first).
-- **Missing samples** (`FrontEnd::track`, `frame_symbol`, `SymbolKinds::neither`): when samples go missing (a lost
+- **Missing samples** (`FrontEnd::track`, `count_unread`, `SymbolKinds::neither`): when samples go missing (a lost
   bank of 8192, a full queue, a recording played again) the symbols after the break start somewhere else in the
   samples, and the front end has to find them again. It noticed by the continual pilots alone: 8 symbols in a row
   incoherent with their running reference, then the cyclic prefix is asked where the symbols start, and elsewhere
@@ -416,7 +416,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   came of it), and give the frames they gave. The other eight are recordings in which the phone lost banks all the
   time (five of 2026-12-06, three of the modes' set; the lock lost every 4 to 130 ms). Over all seventeen the rule
   asks 1409 times, finds the prefix in place 992 times, none 93 times, within its length 18 times, and elsewhere
-  306 times, all in those eight, which unlock. Sorted by how many of a frame's picture symbols the equalizer could read (all seventeen as recorded):
+  306 times, all in those eight, which unlock. Sorted by how many of a frame's picture symbols the equalizer could
+  read (all seventeen as recorded):
   whole frames 2312 -> 2317, in no recording fewer; frames given with part of their picture garbage 181 -> 174;
   mostly garbage 11 -> 4; locks 4262 -> 4394. Counted alike that is 9 frames fewer (2504 -> 2495; rec-134613 160 ->
   153): frames a lost bank cut, which were given with what followed the break as garbage, go now as a frame cut by
@@ -433,9 +434,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `a_watch_through_missing_samples` does it across a watch's threads (28 frames of 29; as it was, 6). `kp_sim`
   looping a second of 540p60, whose seam moves the symbols by 512: 12 to 20 frames dropped a run and half the frames
   missing, now none dropped. Cost: nothing per carrier (on arm64 the loops of `equalize_symbol`, `take_cells` and
-  `frame_symbol` keep their lengths; `track`'s per-symbol body is 31 instructions longer in 1889, `frame_symbol` 26
-  in 380); `hdz_replay --bench`, best of 8 by turns: the sync and the equalize stage as before on recordings without
-  breaks (0.0 to 0.4 %), up to 1 % more on two with breaks (more locks). No setting for it. Not on a phone.
+  `frame_symbol` keep their lengths; `track`'s per-symbol body is 31 instructions longer in 1889, `equalize_in`, where
+  the count is, 26 in 346); `hdz_replay --bench`, best of 8 by turns: the sync and the equalize stage as before on
+  recordings without breaks (0.0 to 0.4 %), up to 1 % more on two with breaks (more locks). No setting for it. Not on
+  a phone. Measured again on main 9eb00f8, where a symbol's kind goes by how its cells lie first (A symbol's kind,
+  above), against it with this merged in: a break that moves the symbols by 256, 512 or 800 samples cost 24.0, 13.3
+  and 24.1 frames and one lost bank 2.7, now 1.0 each; as recorded whole frames 2376 -> 2382, part garbage 238 -> 226,
+  mostly garbage 13 -> 3 (counted alike 2627 -> 2611); with a lost bank cut in every 0.7 s whole 2256 -> 2342; the
+  rule asks and unlocks as often as before (1409, 306); the seams' worst costs as above.
   Measurements and scripts: the PR's (`logs/seam` of its worktree).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the

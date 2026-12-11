@@ -118,6 +118,7 @@ class FrontEnd {
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
   };
   Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  void count_unread(uint64_t s, const SymbolKinds::Shares &c);  // the equalizer's word to track(): s could not be read
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
   // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:
   // from <= r < to (to == mode.rows: it completed the frame), or none (from == to).
