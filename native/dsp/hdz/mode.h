@@ -27,7 +27,15 @@
 // VTX's frames keep the camera's time, 30.0005 Hz, which no fixed cycle of symbols matches); its header's kind runs to
 // symbol 34 (some of 20 to 34 neither kind), so the picture starts at 35; inside it about 21 symbols of the header's
 // kind, as many as the picture leaves spare, placed unevenly; 1440 x 1080 (4:3, 90 units in 135 rows) in smaller
-// units: 54 cells, two brightness blocks of 19 and the colour's halves of 8 (720p60: 62, 22 and 9).
+// units: 54 cells, two brightness blocks of 19 and the colour's halves of 8 (720p60: 62, 22 and 9). Its headers and its
+// pictures keep that time each by itself (MEASURED on the same recording, 2026-12-11, frame by frame from how the
+// symbols' cells lie): through stretches of frames (8 cycles of four, then 10 without, 11 with, 10 without, 9 with, 6
+// without, 6 with) the header of the frame that is long by the pictures' count comes a symbol late, 853 symbols after
+// the header before it, the frame before's last cells in what is its symbol 3 by that count, and its picture where the
+// pictures' cycle has it: at symbol 34 from that header's start (35 of 239 frames, each of the 34 whose next frame
+// shows it the long one; on rec-214144, a weak signal, 10 of 79). So 1080p30's pictures are taken from 34, the earliest
+// they begin, as 540p90's are from 38 (PictureStart), and a frame the front end begins on schedule can have its header
+// end a symbol later (FrontEnd::start_frame).
 //
 // A frame's stream does not end with its own symbols (every mode; kepyur's decoder stopped at the last whole unit of
 // them and left the last row's last units out). Its picture symbols carry 406 symbols' cells in 720p60 (19 to 425,
@@ -130,7 +138,7 @@ struct Mode {
 inline constexpr Mode k720p60{"720p60", 426, 7, 17, true, 960, 720, 90, 60, kUnit62, Band::Wide, Aspect::Camera};
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, true, 720, 536, 67, 45, kUnit62, Band::Wide,
                                   Aspect::Standard};
-inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, true, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
+inline constexpr Mode k1080p30{"1080p30", 852, 4, 34, true, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
 inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, false, 960, 720, 90, 60, kUnit56, Band::Wide,
                                   Aspect::Camera};
 inline constexpr Mode k540p90{"540p90", 284, 11, 38, true, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
@@ -301,7 +309,10 @@ class VtxMode {
 // on a 540p90 recording with noise added to 10 dB, five draws of it, on v0.1.1: 7 to 12 frames of 85 moved so,
 // against 31 to 41 taken from symbol 19 and 14 to 27 from the median below; and since a symbol's kind is told by how
 // its cells lie, symbol_kind.h picture_cells, the frames that came as static: 14 to 21 of the 60 given, against half
-// to all of them from 19 and 17 to 59 from the median). Taken from a later symbol, every frame that begins earlier
+// to all of them from 19 and 17 to 59 from the median; since then a symbol before the frame's picture has begun
+// whose points lie on the axes is the header's kind whatever its share and its loudness, SymbolKinds::Place::Before:
+// on a 1080p30 recording with noise added to 8 dB the header's last symbol was taken for picture in half the frames
+// without it, in 1 of 100 with it; not measured on 540p90). Taken from a later symbol, every frame that begins earlier
 // loses that symbol's cells and has the rest moved, noise or not: from 39, 540p90's frames that begin at 38 (two or
 // four in its cycle of 11) came as static, 9 to 19 a second, and 540p60's two in 59; so the earliest start is the
 // floor, even where it is rare. A VTX whose pictures begin earlier than its mode's picture_from would have those
@@ -327,13 +338,15 @@ class PictureStart {
     first_ = from_ = m.picture_from;
     learn_ = !m.measured, n_ = 0;
   }
-  void frame_begins() { run_ = 0; }  // a frame begins: its picture has not
-  // The frame's symbol s (from the mode's picture_from on): a picture symbol or not. A frame begun on schedule
-  // (`header` false) may be a symbol off: where its picture begins is not learned from.
-  void symbol(int s, bool picture, bool header) {
+  // A frame begins, its picture has not: at its header seen, or on schedule (`header` false). One begun on schedule
+  // may be a symbol off (its header, if it shows after all, a symbol later: FrontEnd::start_frame): where its picture
+  // begins is not learned from.
+  void frame_begins(bool header) { run_ = 0, header_ = header; }
+  // The frame's symbol s (from the mode's picture_from on): a picture symbol or not.
+  void symbol(int s, bool picture) {
     if (run_ >= 3) return;
     run_ = picture ? run_ + 1 : 0;
-    if (run_ == 3 && header && learn_) began(s - 2);
+    if (run_ == 3 && header_ && learn_) began(s - 2);
   }
   bool begun() const { return run_ >= 3; }  // the frame's picture has begun
   int from() const { return from_; }        // the first symbol of a frame its cells are taken from
@@ -355,6 +368,7 @@ class PictureStart {
   // loops compile and were timed at: an 8-byte move made two of them longer on arm64)
   int16_t began_[KEPT] = {};     // where the last frames' pictures began
   bool learn_ = false;           // from_ is learned (a mode whose picture_from was not measured)
+  bool header_ = false;          // the frame under way began at its header: its picture's beginning is learned from
   int first_ = 0, from_ = 0;     // the mode's picture_from, and where its pictures are taken from
   int run_ = 0;                  // the frame's picture symbols in a row from its picture_from, up to 3
   unsigned n_ = 0;               // frames whose picture's beginning was noted

@@ -701,22 +701,37 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
 // not fit the symbols since the last start. With one place left the next frame is started on schedule when its
 // header does not show: for FLY_MAX frames in a row at most, and only while the last frame read said the mode
 // (VtxMode::agreed).
+//
+// A header that ends a symbol after a frame was begun on schedule is that frame's: the frame stays where it began and
+// goes on as one whose header was seen (read for its mode, given in strips, judged as those are at its end). MEASURED
+// on rec-221735 (1080p30, 240 frames): the VTX's header comes a symbol late against its picture in the long frame of a
+// cycle through stretches of frames (mode.h), and a long frame comes after three frames now and then, not four (3
+// times), so with the cycle known such a frame is due while its header's run stands at 12: 38 frames as recorded. Begun
+// there its picture is where the mode has it (the schedule keeps the pictures' time through such a stretch), but as a
+// frame begun on schedule it came whole and never in strips, and was given up as noise wherever its symbols' error is
+// over -18 dB: with noise added at 20 dB or less every one of them, a sixth of the recording's frames. The frame is not
+// moved to the header: one whose header's first symbol noise took for a picture symbol ends a symbol late too, and is
+// where the schedule has it. (Moved, the next frames' places taken from the longer gap, the recordings gave the same
+// frames to within one in 6000.)
 void FrontEnd::start_frame(uint64_t s, bool picture) {
   special_run_ = picture ? 0 : special_run_ + 1;
   const Mode &m = vtx_mode_.mode();
   const int le = m.long_every, cyc = m.cycle();
   // where the frame would start, and how long after the last one's start (0: there was none since the lock)
   const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
+  if (special_run_ == 13 && in_frame_ && frame_sched_ && gap == 1) {  // the frame under way's header, a symbol late
+    frame_sched_ = false, fly_ = 0;
+    return;
+  }
   bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && gap < uint64_t(HEADER_SPAN));
   // A header where no frame can begin is noise's (a fade's end, samples that were zeros: kepyur MEASURED 125 such in 4 s
   // of a phone's recording, each a frame cut short and a frame of noise begun). Once the frames' rhythm is known
   // (rhythm_), such a header begins nothing, unless the header before it was such a one too and this one is whole
   // frames after that one: the frames have moved. Whole frames of any mode: a VTX set to another mode has its headers
-  // off the old mode's rhythm. (A frame started on schedule a symbol before its header shows was started a symbol
-  // early: the header has it.)
+  // off the old mode's rhythm.
   const bool fits = whole_frames(gap, band_);
   bool moved = false;
-  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc) && !(frame_sched_ && gap == 1)) {
+  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc)) {
     seen = moved = have_odd_ && whole_frames(start - odd_start_, band_);
     have_odd_ = true, odd_start_ = start;
   }
@@ -737,7 +752,7 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   if (!due) rhythm_ = fits || moved;
   fly_ = due ? fly_ + 1 : 0;
   frame_sched_ = due, frame_syms_ = frame_bad_ = frame_noise_ = 0;
-  picture_.frame_begins();
+  picture_.frame_begins(seen);
   if (in_frame_) dropped_++;
   in_frame_ = true, have_start_ = true;
   frame_start_ = start;
@@ -918,15 +933,16 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const bool noise = SymbolKinds::noise_alone(e.shares.inner);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
-  picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
+  picture_.symbol(int(s - frame_start_), picture);  // whether its picture has begun, and where
   // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
   // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
   // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
   // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: noise can
-  // take the header's last symbols for picture; those from that one on stay open to it in a frame whose picture
-  // begins later).
-  const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
+  // take the header's last symbols for picture; from that one on, in a frame whose picture begins later, a symbol
+  // whose points lie on the axes is the header's until the picture has begun: Place::Before).
+  using Place = SymbolKinds::Place;
+  const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
