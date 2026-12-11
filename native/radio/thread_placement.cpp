@@ -54,24 +54,26 @@ std::vector<int> cores_named(const std::vector<long> &capacity, std::string_view
 }
 
 #if defined(__linux__)
+long core_value(int cpu, const char *leaf) {
+  if (cpu < 0) return -1;
+  char path[96];
+  std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", cpu, leaf);
+  long v = -1;
+  if (FILE *f = std::fopen(path, "r")) {
+    if (std::fscanf(f, "%ld", &v) != 1) v = -1;
+    std::fclose(f);
+  }
+  return v;
+}
+
 namespace {
 // Each core's capacity, by its cpu_capacity, else its top clock. Empty: nothing readable.
 std::vector<long> core_capacities() {
-  const auto read = [](int c, const char *leaf) {
-    char path[96];
-    std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", c, leaf);
-    long v = -1;
-    if (FILE *f = std::fopen(path, "r")) {
-      if (std::fscanf(f, "%ld", &v) != 1) v = -1;
-      std::fclose(f);
-    }
-    return v;
-  };
   const int n = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
   std::vector<long> cap(std::max(n, 0));
   for (const char *leaf : {"cpu_capacity", "cpufreq/cpuinfo_max_freq"}) {
     bool all = n > 0;
-    for (int c = 0; c < n && all; c++) all = (cap[c] = read(c, leaf)) > 0;
+    for (int c = 0; c < n && all; c++) all = (cap[c] = core_value(c, leaf)) > 0;
     if (all) break;
     cap.assign(cap.size(), -1);
   }
@@ -201,16 +203,10 @@ int fastest_core(bool *alone) {
   int best = -1, as_fast = 0;
   long best_khz = -1;
   for (int c = 0; c < CPU_SETSIZE; c++) {
-    char path[96];
-    std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
-    FILE *f = std::fopen(path, "r");
-    if (!f) continue;
-    long khz = 0;
-    if (std::fscanf(f, "%ld", &khz) == 1) {
-      if (khz > best_khz) best_khz = khz, best = c, as_fast = 0;
-      as_fast += khz == best_khz;
-    }
-    std::fclose(f);
+    const long khz = core_value(c, "cpufreq/cpuinfo_max_freq");
+    if (khz < 0) continue;
+    if (khz > best_khz) best_khz = khz, best = c, as_fast = 0;
+    as_fast += khz == best_khz;
   }
   if (alone) *alone = as_fast == 1;
   return best;
@@ -233,6 +229,7 @@ void any_core() {
   sched_setaffinity(0, sizeof all, &all);
 }
 #else
+long core_value(int, const char *) { return -1; }
 int fastest_core(bool *alone) {
   if (alone) *alone = false;
   return -1;
@@ -250,13 +247,7 @@ bool thread_cost(ThreadCost *out) {
   out->sleeps = static_cast<uint64_t>(ru.ru_nvcsw);
   out->taken_off = static_cast<uint64_t>(ru.ru_nivcsw);
   out->cpu = sched_getcpu();
-  out->khz = 0;
-  char path[96];
-  std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", out->cpu);
-  if (FILE *f = std::fopen(path, "r")) {
-    if (std::fscanf(f, "%ld", &out->khz) != 1) out->khz = 0;
-    std::fclose(f);
-  }
+  out->khz = std::max(0L, core_value(out->cpu, "cpufreq/scaling_cur_freq"));
   return true;
 #else
   (void)out;
@@ -283,6 +274,50 @@ bool StreamThread::tick(double now_s, ThreadCost *out) {
   _next_s = now_s + 1;
   _cores.look();
   return thread_cost(out);
+}
+
+void StreamAccount::restart() {
+  std::lock_guard<std::mutex> l(_m);
+  _now = {};
+  _was = {};
+  _rx_was = {};
+}
+
+void StreamAccount::note(const ThreadCost &cost, double at_s, uint64_t banks) {
+  std::lock_guard<std::mutex> l(_m);
+  _now = {cost, at_s, banks, _now.khz_sum + static_cast<double>(cost.khz), _now.looks + 1};
+}
+
+std::string StreamAccount::line(const RxCounts &rx) {
+  Look now, was;
+  RxCounts rx_was;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    now = _now, was = _was, rx_was = _rx_was;
+    _was = _now, _rx_was = rx;
+  }
+  const double dt = now.at_s - was.at_s;
+  const double cpu = now.cost.user_s + now.cost.kernel_s - was.cost.user_s - was.cost.kernel_s;
+  if (was.at_s <= 0 || dt < 0.5 || cpu < 0 || now.banks <= was.banks || rx.banks <= rx_was.banks) return "";
+  const double blocks = static_cast<double>(now.banks - was.banks);
+  const double rx_blocks = static_cast<double>(rx.banks - rx_was.banks);
+  const double looks = static_cast<double>(now.looks - was.looks);
+  char clock[24] = "";
+  if (looks > 0 && now.khz_sum > was.khz_sum)
+    std::snprintf(clock, sizeof clock, " at %.2f GHz", (now.khz_sum - was.khz_sum) / looks / 1e6);
+  char s[280];
+  const int n = std::snprintf(s, sizeof s,
+                              ", usb thread %.0f%% (kernel %.0f%%) on cpu%d%s, per block %.2f sleeps %.2f polls, taken "
+                              "off %.0f/s",
+                              100 * cpu / dt, 100 * (now.cost.kernel_s - was.cost.kernel_s) / dt, now.cost.cpu, clock,
+                              static_cast<double>(now.cost.sleeps - was.cost.sleeps) / blocks,
+                              static_cast<double>(rx.polls - rx_was.polls) / rx_blocks,
+                              static_cast<double>(now.cost.taken_off - was.cost.taken_off) / dt);
+  if (n > 0 && n < static_cast<int>(sizeof s) && rx.submit_ns > rx_was.submit_ns && rx.polls > rx_was.polls)
+    std::snprintf(s + n, sizeof s - n, ", a resubmit %.1f us, a pass %.1f us",  // (five transfers a block)
+                  static_cast<double>(rx.submit_ns - rx_was.submit_ns) / (5e3 * rx_blocks),
+                  static_cast<double>(rx.pass_ns - rx_was.pass_ns) / (1e3 * static_cast<double>(rx.polls - rx_was.polls)));
+  return s;
 }
 
 }  // namespace kp

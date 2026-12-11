@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,6 +19,11 @@ namespace kp {
 // The thread also takes what as its name (the first 15 characters of it), so that top -H, simpleperf and /proc tell
 // the radio's threads apart.
 void boost_thread(const char *what);
+
+// A number the kernel keeps for a core, from /sys/devices/system/cpu/cpu<cpu>/<leaf>: its capacity (cpu_capacity),
+// or a clock in kHz (cpufreq/cpuinfo_max_freq, the top; cpufreq/scaling_max_freq, the top allowed now;
+// cpufreq/scaling_cur_freq). -1: not readable (no such core or file, or not Linux).
+long core_value(int cpu, const char *leaf);
 
 // For HDZero's front-end thread (kepyur's radio/cores.h), which no core but a phone's fastest runs with room to spare
 // (dsp/hdz/README.md): the core with the highest top clock, -1 if none is readable; alone: whether no other core is as
@@ -128,6 +134,44 @@ class StreamThread {
  private:
   CoreKeeper _cores;
   double _next_s = 0;
+};
+
+// The stream thread's account of itself, for the radio's status line in the log. note(), on the stream thread at each
+// of StreamThread's ticks: what the thread had cost then, when that was (the steady clock) and how many banks it had
+// handed over by then. line(), at each status line: the thread over the stretch since the line before, from those
+// looks and the receiver's own counts (wsdr::RxStatus): its share of a core, and the kernel's part of that (the USB
+// calls); the core it was last on and the clock its cores ran at (the mean of the looks' readings: the same work is
+// a larger share of a slower clock); for each block it handed over, how often it gave its core up to wait and how
+// often its reader went through libusb's event loop (RxStatus::polls); and how often a second its core was taken
+// from it. With the debug switch WSDR_TIMES=1 also what the reader's calls took: a transfer's resubmit by the clock
+// (the sum shared among five transfers for each block handed over: a little high where blocks were dropped), and the
+// thread's time on a core in a pass through libusb (the reaps). Nothing until there are two looks of one thread to
+// compare, and nothing where the OS keeps no such count. Every open of the adapter has a new stream thread, whose cost
+// the OS counts from nothing: restart() at each, or the first line would hold the new thread's cost against the last
+// one's.
+class StreamAccount {
+ public:
+  // The receiver's counts for the banks it has delivered (wsdr::RxStatus's)
+  struct RxCounts {
+    uint64_t banks = 0, polls = 0, submit_ns = 0, pass_ns = 0;
+  };
+  void restart();
+  void note(const ThreadCost &cost, double at_s, uint64_t banks);
+  // ", usb thread 73% (kernel 68%) on cpu8 at 2.68 GHz, per block 0.64 sleeps 2.37 polls, taken off 22/s", or none
+  std::string line(const RxCounts &rx);
+
+ private:
+  struct Look {
+    ThreadCost cost;
+    double at_s = 0;
+    uint64_t banks = 0;
+    double khz_sum = 0;  // the clock of the thread's core at each look, summed
+    uint64_t looks = 0;
+  };
+  std::mutex _m;
+  Look _now;         // the last look
+  Look _was;         // the last look as the line before had it
+  RxCounts _rx_was;  // the receiver's counts as the line before had them
 };
 
 }  // namespace kp

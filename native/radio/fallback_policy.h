@@ -71,7 +71,6 @@ public:
   }
   // A new stream (a new watch, or the one a fallback retuned to): nothing noted.
   void reset() { *this = LostBlocksRule(); }
-  bool spell_noted() const { return _spell_ms >= 0; }
 
 private:
   struct Poll {

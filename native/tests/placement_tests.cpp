@@ -1,9 +1,11 @@
-// kp_placement_tests: where the radio's threads run, the rules that need no phone (ctest: "placement"). Plain
-// checks, as in radio_tests.cpp. A thread kept on its cores is tested twice: its rule against a phone made of
-// masks, and the keeper itself on a thread of the machine the test runs on.
+// kp_placement_tests: where the radio's threads run, the rules that need no phone, and the stream thread's account of
+// what it costs (ctest: "placement"). Plain checks, as in radio_tests.cpp. A thread kept on its cores is tested
+// twice: its rule against a phone made of masks, and the keeper itself on a thread of the machine the test runs on.
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <iterator>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -266,6 +268,44 @@ static void the_stream_thread_beside() {
   CHECK(KeepRule({7, 4, 4, 5}).wanted() == Cores({4, 5, 7}));
 }
 
+// The stream thread's part of the status line, from its looks (a Pixel 8 Pro's at 40 MS/s, as in
+// docs/development.md) and the receiver's counts: nothing until two looks of one thread are a stretch apart.
+static void the_stream_threads_account() {
+  const auto cost = [](double user_s, double kernel_s, uint64_t sleeps, uint64_t taken_off, long khz) {
+    ThreadCost c;
+    c.user_s = user_s, c.kernel_s = kernel_s, c.sleeps = sleeps, c.taken_off = taken_off, c.cpu = 8, c.khz = khz;
+    return c;
+  };
+  StreamAccount a;
+  CHECK(a.line({}).empty());
+  a.note(cost(1.0, 4.0, 1000, 50, 2914000), 10.0, 10000);
+  CHECK(a.line({10000, 30000, 0, 0}).empty());  // the first look of the thread: nothing to hold it against
+  int s = 0;
+  for (const long khz : {2600000L, 2700000L, 2760000L, 2680000L}) {  // a look a second: between two lines, only
+    s++;                                                              // their clocks count
+    a.note(cost(1.0 + 0.05 * s, 4.0, 1000, 50, khz), 10.0 + s, 11000);
+  }
+  a.note(cost(1.25, 7.4, 4200, 160, 2660000), 15.0, 15000);
+  CHECK(a.line({15000, 41850, 0, 0}) ==
+        ", usb thread 73% (kernel 68%) on cpu8 at 2.68 GHz, per block 0.64 sleeps 2.37 polls, taken off 22/s");
+  // WSDR_TIMES=1: the reader's two times as well
+  a.note(cost(1.5, 10.8, 7400, 270, 2680000), 20.0, 20000);
+  CHECK(a.line({20000, 53700, 510000000, 225150000}) ==
+        ", usb thread 73% (kernel 68%) on cpu8 at 2.68 GHz, per block 0.64 sleeps 2.37 polls, taken off 22/s, a "
+        "resubmit 20.4 us, a pass 19.0 us");
+  // no new look since the line before, or one too soon after it: nothing
+  CHECK(a.line({21000, 56000, 0, 0}).empty());
+  a.note(cost(1.6, 11.0, 7500, 280, 2680000), 20.4, 21000);
+  CHECK(a.line({22000, 58000, 0, 0}).empty());
+  // a new open's thread: nothing until its second look, which is held against its first
+  a.restart();
+  a.note(cost(0.01, 0.02, 10, 1, 2914000), 30.0, 100);
+  CHECK(a.line({100, 240, 0, 0}).empty());
+  a.note(cost(0.26, 0.72, 1610, 21, 2914000), 31.0, 2600);
+  CHECK(a.line({2600, 6240, 0, 0}) ==
+        ", usb thread 95% (kernel 70%) on cpu8 at 2.91 GHz, per block 0.64 sleeps 2.40 polls, taken off 20/s");
+}
+
 #if defined(__linux__)
 static Cores mask_now() {
   cpu_set_t set;
@@ -337,6 +377,7 @@ int main() {
   a_thread_pinned_on_purpose();
   left_to_the_os();
   the_stream_thread_beside();
+  the_stream_threads_account();
 #if defined(__linux__)
   on_a_real_thread();
 #endif

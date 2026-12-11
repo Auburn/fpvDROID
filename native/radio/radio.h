@@ -222,7 +222,6 @@ private:
   static void unpack(const Bank &b, Path path, std::vector<cf> &out);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
-  std::string stream_thread_log(const wsdr::RxStatus &rs);  // under _m: the stream thread's part of that line
 
   // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
   // and its gain. The scan's last part, after the analog plan: HDZero's channels worth trying (hdz_scan.h), each a
@@ -271,24 +270,7 @@ private:
   std::vector<std::vector<uint8_t>> _pool;
   size_t _qcap = 512;  // 100 ms at 40 MS/s
   std::atomic<uint64_t> _banks{0}, _dropped{0};
-  // The stream thread's account of itself, for the status line of the log: what the thread had cost when it last
-  // looked (on_bank, once a second), when that was (the steady clock) and how many banks it had handed over; and
-  // the sum of its core's clock at each look, with their number. Every open has a new stream thread, and open()
-  // starts the account again.
-  struct StreamCost {
-    ThreadCost cost;
-    double at_s = 0;
-    uint64_t banks = 0;
-    double khz_sum = 0;
-    uint64_t looks = 0;
-  };
-  std::mutex _scm;
-  StreamCost _stream_cost;
-  // under _m: that, and the receiver's counts, as the status line before had them (stream_thread_log)
-  struct StreamSeen {
-    StreamCost thread;
-    uint64_t rx_banks = 0, polls = 0, submit_ns = 0, pass_ns = 0;
-  } _stream_seen;
+  StreamAccount _stream_account;  // the stream thread's cost, for the status line of the log (open() restarts it)
 
   std::thread _dsp;
   std::atomic<bool> _stop{false};
