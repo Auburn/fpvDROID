@@ -161,8 +161,9 @@ channel it was on. On some phones' USB 3 ports (a Pixel 8 Pro's, for one) the ch
 every few seconds to minutes (wifi-sdr's "C2H wedge", FINDINGS §4), and only opening the adapter again brings
 it back: that is done at once, a gap of about three seconds without the menu coming up (the last picture
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
-adapter may hold up better. The shorter stream restarts that some phones make every few seconds leave a hole
-of about 55 ms; the frame torn by one is not shown (the one before it stays up), at most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
+adapter may hold up better. A stream restart, which is what a fault costs that the stream cannot get over in
+place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or two instead), leaves
+a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
 the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
 four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
@@ -558,10 +559,34 @@ recovery from the adapter's USB 3 lock-up (it frees itself within the block, and
 after the adapter's ADC has left a block the chip starts sending it (4 us at 40 MS/s, 20 us below). A phone whose
 USB sends too slowly for 40 MS/s is still sending a block when the ADC comes back to it, and the samples taken
 meanwhile are lost: the status line counts the blocks that came with old samples in their place as `stale`
-(a few in a run are normal; a steady share of the ~4900 blocks a second is not). The app's own, under the same
+(a few in a run are normal; a steady share of the ~4900 blocks a second is not). Three more are about the thread
+that collects the adapter's transfers. The status line says what it costs: `usb thread 73% (kernel 68%) on cpu8 at
+2.68 GHz, per block 0.64 sleeps 2.37 polls, taken off 22/s` is its share of a core since the line before and the
+kernel's part of it (the USB calls), the core it was last on and the clock its cores ran at (the same work is a
+larger share of a slower clock), how often for each block it gave its core up to wait (for a transfer or for a
+lock: the OS counts both) and went through libusb's event loop, and how often a second its core was taken from
+it. There is none of it in the first line of an open, whose thread is a new one. `WSDR_TIMES=1` has the stream
+time its two calls into the kernel as well, and the line ends `a resubmit 20.4 us, a pass 19.0 us`: how long
+posting one transfer again took by the clock (the call does not sleep), and the thread's time on a core in one
+pass through libusb (the transfers it collects there; not the time it is asleep in one). Those are a Pixel 8
+Pro's at 40 MS/s, where five resubmits a block are about two thirds of the thread (`patches/c2h-wedge.md`, "The
+stream thread on a Pixel 8 Pro"). `WSDR_WEDGE_KEEP=0` makes every open forget that this phone locks the adapter
+up: by default that is remembered for as long as the app runs, and every open after the first lock-up has the
+chip's own recovery on from its start, where each open used to pay a stream restart for finding out again
+(measured on a Pixel 8 Pro only; on a phone that seldom locks the adapter up this switch is the way back).
+`WSDR_GIVE_UP_S=20` makes the receiver stop 20 s after every open, saying a lock-up did not come free, so that
+the app opens the adapter again: several opens in one run of the app, to see what the later ones do (the app
+takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).
+The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
-cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
+cores, where they fall behind). `KP_STREAM_CPUS=fast`, `fastest` or `others` keeps the USB stream thread on the
+phone's fast cores, on its one fastest core, or on the fast cores but that one (from the next open; by default
+Android places it. On a Pixel 8 Pro at 40 MS/s that is the fastest core most of the time, not always: one status
+line in ten has the thread on a middle core, and at 20 MS/s it is on any core, now and then the slow one that
+takes the USB's interrupts. Kept off the fastest core at 40 MS/s it needs 85 to 88 % of a core where it needs
+72; whether keeping it on that core loses fewer blocks is not measured yet: `patches/c2h-wedge.md`, "Where it
+runs"). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
 next channel watched), to see it beside the app's: with it the chip takes FM video for Wi-Fi frames about once a
 line and steps its gain, and each step draws a dark streak on a middling signal
 (`native/radio/gain_control.h`). The things the decoder does to keep its picture each turn off with `=0`, to see
@@ -629,6 +654,7 @@ build/desktop/kp_spectrum_tests --time  # an FFT, planned and as it was before (
 build/desktop/kp_gen rec/wifi --mhz 5785 --centre 5770 --wifi 153   # a Wi-Fi network in use on channel 153 beside a VTX (--wifi-quiet 153: beacons only)
 KP_SIM_FILE=rec/wifi.cs16 build/desktop/kp_sim --sweep 5635 5955   # ... among the "signals", one of "kind":"wifi": Wi-Fi 153 within a second (a quiet one: within a minute)
 build/desktop/kp_wifi_tests --time   # what reading a sweep step's bursts for Wi-Fi costs, against the whole step
+KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's framing fed broken transfers, with its own log lines: what costs a block, what ends a run
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)

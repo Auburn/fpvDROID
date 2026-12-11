@@ -121,9 +121,16 @@ void Radio::open(int fd) {
     _fb.adapter_opened();
     _dead = false;
     _wedged = false;
+    _stream_seen = {};
   }
   _banks = 0;
   _dropped = 0;
+  {
+    // this open's stream thread is a new one, whose cost the OS counts from nothing: its account starts again
+    // (_stream_seen above too), or the first status line would hold this thread's cost against the last one's
+    std::lock_guard<std::mutex> l(_scm);
+    _stream_cost = {};
+  }
   _stop = false;
   {
     std::lock_guard<std::mutex> l(_rxm);
@@ -173,13 +180,14 @@ void Radio::close() {
 
 // Receiver stream thread: copy only.
 void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   // when its last sample was taken: now, less the adapter's own shipping time (the USB transfer is not counted)
-  const double t_sampled =
-      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - m.end_us * 1e-6;
-  thread_local bool boosted = false;
-  if (!boosted) {
-    boosted = true;
-    boost_thread("usb stream");
+  const double t_sampled = now - m.end_us * 1e-6;
+  thread_local StreamThread self;  // at this thread's first bank (every open's receiver has a thread of its own)
+  if (ThreadCost cost; self.tick(now, &cost)) {
+    std::lock_guard<std::mutex> l(_scm);
+    _stream_cost = {cost, now, _banks.load(), _stream_cost.khz_sum + static_cast<double>(cost.khz),
+                    _stream_cost.looks + 1};
   }
   std::vector<uint8_t> v;
   {

@@ -111,12 +111,56 @@ static std::string stream_log(const wsdr::RxStatus &rs) {
   return s;
 }
 
+// The stream thread over the stretch since the status line before this one, from its own account of itself
+// (Radio::on_bank) and the receiver's counts: its share of a core, and the kernel's part of that (the USB calls);
+// the core it was last on and the clock its cores ran at (the mean of a reading a second: the same work is a
+// larger share of a slower clock); for each block it handed over, how often it gave its core up to wait and how
+// often its reader went through libusb's event loop (wsdr::RxStatus::polls); and how often a second its core was
+// taken from it. With the debug switch WSDR_TIMES=1 also what the reader's calls took: a transfer's resubmit by
+// the clock (the sum shared among five transfers for each block handed over: a little high where blocks were
+// dropped), and the thread's time on a core in a pass through libusb (the reaps). Nothing until there are two
+// readings of one thread to compare: at the first line of an open, whose thread is a new one (Radio::open starts
+// the account again), and where the OS keeps no such count.
+std::string Radio::stream_thread_log(const wsdr::RxStatus &rs) {
+  StreamCost now;
+  {
+    std::lock_guard<std::mutex> l(_scm);
+    now = _stream_cost;
+  }
+  const StreamSeen was = _stream_seen;
+  _stream_seen = {now, rs.banks, rs.polls, rs.submit_ns, rs.pass_ns};
+  const double dt = now.at_s - was.thread.at_s;
+  const double cpu = now.cost.user_s + now.cost.kernel_s - was.thread.cost.user_s - was.thread.cost.kernel_s;
+  if (was.thread.at_s <= 0 || dt < 0.5 || cpu < 0 || now.banks <= was.thread.banks || rs.banks <= was.rx_banks)
+    return "";
+  const double blocks = static_cast<double>(now.banks - was.thread.banks);
+  const double rx_blocks = static_cast<double>(rs.banks - was.rx_banks);
+  const double looks = static_cast<double>(now.looks - was.thread.looks);
+  char clock[24] = "";
+  if (looks > 0 && now.khz_sum > was.thread.khz_sum)
+    std::snprintf(clock, sizeof clock, " at %.2f GHz", (now.khz_sum - was.thread.khz_sum) / looks / 1e6);
+  char s[280];
+  int n = std::snprintf(s, sizeof s,
+                        ", usb thread %.0f%% (kernel %.0f%%) on cpu%d%s, per block %.2f sleeps %.2f polls, taken off "
+                        "%.0f/s",
+                        100 * cpu / dt, 100 * (now.cost.kernel_s - was.thread.cost.kernel_s) / dt, now.cost.cpu, clock,
+                        static_cast<double>(now.cost.sleeps - was.thread.cost.sleeps) / blocks,
+                        static_cast<double>(rs.polls - was.polls) / rx_blocks,
+                        static_cast<double>(now.cost.taken_off - was.thread.cost.taken_off) / dt);
+  if (rs.submit_ns > was.submit_ns && rs.polls > was.polls)  // (five transfers a block)
+    std::snprintf(s + n, sizeof s - n, ", a resubmit %.1f us, a pass %.1f us",
+                  static_cast<double>(rs.submit_ns - was.submit_ns) / (5e3 * rx_blocks),
+                  static_cast<double>(rs.pass_ns - was.pass_ns) / (1e3 * static_cast<double>(rs.polls - was.polls)));
+  return s;
+}
+
 // Under _m, every few seconds of a watch.
 void Radio::log_watch(const wsdr::RxStatus &rs) {
+  const std::string stream = stream_log(rs) + stream_thread_log(rs);
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
             _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
-            (unsigned long long)rs.mid_drops, stream_log(rs).c_str(),
+            (unsigned long long)rs.mid_drops, stream.c_str(),
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }
@@ -127,7 +171,7 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
           _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
           (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-          stream_log(rs).c_str(), _vstats.std_name,
+          stream.c_str(), _vstats.std_name,
           _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
           (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
           (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.level_jumps,
