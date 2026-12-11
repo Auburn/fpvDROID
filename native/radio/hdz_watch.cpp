@@ -34,22 +34,33 @@ int64_t ms_now() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
 }
 
-// One bank of 64-bit words -> int16 I, Q of path A (and of path B: its 12-bit values 24 bits up, kDmaBothPaths8822b),
-// the 12-bit value x 16 as .cs16 recordings have it.
-void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> *b) {
+// One bank of 64-bit words -> int16 I, Q of path A (and of path B, from (*b)[lead] on: its 12-bit values 24 bits
+// up, kDmaBothPaths8822b), the 12-bit value x 16 as .cs16 recordings have it. "Is there a path B" is asked once,
+// and each layout has its loop through plain pointers: asked at every sample, the loop stays scalar on arm64 (18
+// instructions a sample where these are 4, 8 samples a pass).
+void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> *b, size_t lead) {
   const size_t ns = data.size() / 8;
   a.resize(2 * ns);
-  if (b) b->resize(2 * ns);
+  if (b) b->resize(lead + 2 * ns);
   const uint8_t *p = data.data();
+  int16_t *pa = a.data();
+  if (!b) {
+    for (size_t i = 0; i < ns; i++) {
+      uint64_t w;
+      std::memcpy(&w, p + 8 * i, 8);
+      pa[2 * i] = static_cast<int16_t>(wsdr::la_i(w) * 16);
+      pa[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w) * 16);
+    }
+    return;
+  }
+  int16_t *pb = b->data() + lead;
   for (size_t i = 0; i < ns; i++) {
     uint64_t w;
     std::memcpy(&w, p + 8 * i, 8);
-    a[2 * i] = static_cast<int16_t>(wsdr::la_i(w) * 16);
-    a[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w) * 16);
-    if (b) {
-      (*b)[2 * i] = static_cast<int16_t>(wsdr::la_i(w >> 24) * 16);
-      (*b)[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w >> 24) * 16);
-    }
+    pa[2 * i] = static_cast<int16_t>(wsdr::la_i(w) * 16);
+    pa[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w) * 16);
+    pb[2 * i] = static_cast<int16_t>(wsdr::la_i(w >> 24) * 16);
+    pb[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w >> 24) * 16);
   }
 }
 
@@ -190,18 +201,19 @@ HdzWatch::~HdzWatch() {
 
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
 std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
-  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr);
+  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, b_lead());
   const std::optional<double> level = read_level();
   const size_t pairs = _iq.size() / 2;
+  int16_t *const iq_b = uses_b() ? _iq_b.data() + b_lead() : nullptr;
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
-    _sel.process(_iq.data(), _iq_b.data(), pairs, _fe_locked, _fe_reading);
+    _sel.process(_iq.data(), iq_b, pairs, _fe_locked, _fe_reading);
     _active = _sel.active();
     _switches = _sel.switches();
   }
   // A front end locks only to its own band's symbols, so a watch of the other band never locks: while it has no lock,
   // the band the samples show (dsp/hdz/band.h), and band() tells the radio to make the watch again for it
   if (_fe_locked) _probe.locked();
-  else _band = _probe.push(_band, _iq.data(), uses_b() ? _iq_b.data() : nullptr, pairs);
+  else _band = _probe.push(_band, _iq.data(), iq_b, pairs);
   Block blk;
   blk.t_sampled = t_sampled;
   blk.y = _ypool.take();
@@ -221,14 +233,14 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
 // would overload.
 std::optional<double> HdzWatch::read_level() {
   // every 16th sample (the chip's DC, ~2.4 of 2048, is far under HdzGain::kLow)
-  const auto add = [](const std::vector<int16_t> &iq, double &power) {
-    for (size_t i = 0; i + 1 < iq.size(); i += 32) {
+  const auto add = [](const int16_t *iq, size_t values, double &power) {
+    for (size_t i = 0; i + 1 < values; i += 32) {
       const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
       power += a * a + q * q;
     }
   };
-  add(_iq, _lv_power);
-  if (uses_b()) add(_iq_b, _lv_power_b);
+  add(_iq.data(), _iq.size(), _lv_power);
+  if (uses_b()) add(_iq_b.data() + b_lead(), _iq.size(), _lv_power_b);
   _lv_samples += _iq.size() / 2;
   if (_lv_samples < HdzGain::kStretchS * kFs) return std::nullopt;
   const double n = static_cast<double>(_lv_samples) / 16;
@@ -264,11 +276,11 @@ void HdzWatch::resample_b_loop() {
   while (!_stop) {
     if (_bq.pop(blk, kPopMs, _stop)) {
       const auto t0 = Clock::now();
-      const size_t pairs = blk.iq_b.size() / 2;
-      prep.process(blk.iq_b.data(), pairs);
+      const size_t pairs = (blk.iq_b.size() - kBLead) / 2;  // (bank(): the bank after its room, b_lead())
+      const int16_t *const delayed = prep.process_ahead(blk.iq_b.data() + kBLead, pairs);
       blk.y_b = _ypool.take();
       blk.y_b.resize(rs.capacity(pairs));
-      rs.process(blk.iq_b.data(), pairs, blk.y_b.data());
+      rs.process(delayed, pairs, blk.y_b.data());
       blk.y_b.resize(blk.y.size());  // (the same count by construction; the front end reads this many of both)
       _bpool.give(std::move(blk.iq_b));
       to_front_end(std::move(blk));
