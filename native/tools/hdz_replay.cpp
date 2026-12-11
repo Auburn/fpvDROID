@@ -140,7 +140,7 @@ int replay(const Args &a) {
   const int ants = a.b && !a.select ? 2 : 1;
   hdz::AntennaSelect sel;
   uint64_t on_b = 0, chunks = 0;
-  hdz::Decoder dec({a.offset, a.avg, ants, band_of_recording(a), a.select});  // (the selector takes the offset out)
+  hdz::Decoder dec({a.offset, a.avg, ants, band_of_recording(a)});
   hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * a.chunk), buf_b(in_b ? 2 * a.chunk : 0);
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)

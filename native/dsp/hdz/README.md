@@ -538,7 +538,8 @@ above uses. `FrontEnd(offset, avg, 2)` / `hdz_replay --b` decode the two togethe
   running mean of 64 of them): B's is ~21 LSB against A's 2.4, 12 dB over one carrier; on a channel tuned without
   a shift (R2) it fills the empty centre and antenna B alone never locks. (First built as a pass of its own over
   the samples, which cost a third of a resampler; in the mixer it is 6 % of one, `--bench` resample 0.486 → 0.518 s
-  for the two.) Since 2026-12-10 one antenna has it too: "The adapter's offset" below.
+  for the two.) Since 2026-12-10 the resampler always does it, one antenna's too, and there is no `remove_dc()` to
+  call: "The adapter's offset" below.
 - Both antennas hear the same transmitter through the same receiver clock, so timing, carrier and pilot phase are
   common: one set of loops, driven by the sum of both antennas' prefix correlation and continual pilots (each pilot
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
@@ -814,35 +815,50 @@ The adapter's own offset (its LO leak: path A ~2.4 LSB, B ~21) sits at the sampl
 centre to the 5 MHz Wi-Fi grid: 2 MHz from the carrier on R1, R3, R6 and R8, 1 MHz on R4 and R5. There it lands on
 data carriers (about ±76 or ±38, plus the VTX's own offset); only on R2 and R7 does it fall in the signal's empty
 centre, where acquisition and the noise reading look (a VTX 70 to 90 kHz off its channel, as in the recordings below,
-puts it 3 carriers from the middle). `Resampler::remove_dc()` was on only with two antennas combined. Now every watch
-takes the offset out: one antenna and Combine in the resampler, Best in its selector, each antenna's own (which it
-already did: `select.h`). `FrontEnd::push`, and so `hdz_replay`, does the same; `offset_out` tells it the samples are
-the selector's (`--select`), so they are not done twice. One-antenna figures above this section (the "antenna A"
-columns) were decoded with the offset in.
+puts it 3 carriers from the middle). The resampler took it out only when asked (`remove_dc()`), and was asked only
+with two antennas combined. Now the `Resampler` always takes it out, of whatever it is given: every watch, the scan's
+HDZero try and `hdz_replay` have it out, with nothing to ask for. Best's selector goes on taking each antenna's own
+out first (`select.h`): a change of antenna would otherwise be a step in the offset, which the resampler's one running
+mean is wrong about for milliseconds; after the selector the resampler finds nothing left. One-antenna figures above
+this section (the "antenna A" columns) were decoded with the offset in.
 
 Per-carrier error over data symbols (squared distance to the nearest point, against the median carrier), the two
 carriers either side of the adapter's centre, 4 s of path A of the phone's recordings of 2026-12-06:
 
-| recording | carrier from the centre | offset in | taken out (one antenna; Best as before) | Combine |
+| recording | carrier from the centre | offset in | taken out (one antenna, Best) | Combine |
 |---|---|---|---|---|
 | `rec-134602` (R8, 540p90 crop) | +2.07 MHz: the centre at carrier −78.5 | +20.2, +18.2 dB | +6.3, +6.0 dB | +6.7, +6.4 dB |
 | `rec-213551` (R5, 720p60) | +1.09 MHz: the centre at −41.5 | +16.6, +18.5 dB | +7.9, +8.4 dB | +8.2, +8.7 dB |
 
 One antenna, `hdz_replay`: 310 → 315 frames, EVM −14.6 → −14.8 dB (`rec-134602`); 107 → 108, −18.9 → −19.5 dB
 (`rec-213551`). Of the frames both decode, 12.7 % and 6.6 % of the 8 × 8 blocks change (5.0 % and 3.7 % by more
-than 24 levels). Best's selector, whose mean is of an eighth of the samples and rounded, measured the same as the
-resampler's removal (to 0.1 dB; so did the resampler's on top of it), and Best and Combine decode these recordings
-as before, to the byte. `kp_hdz_tests` puts B's offset on a synthetic VTX 70 kHz off its channel: with it in, one
-antenna fell to EVM −17.3 dB (from −25.3) on R4 and never locked on R2.
+than 24 levels). Combine decodes these recordings as before, to the byte. `kp_hdz_tests` puts B's offset on a
+synthetic VTX 70 kHz off its channel: with it in, one antenna fell to EVM −17.3 dB (from −25.3) on R4 and never
+locked on R2.
+
+Best, whose samples are now cleaned twice (the selector's mean is of an eighth of the samples and rounded; the
+resampler's follows): the carriers at the centre measure the same with the selector's removal alone, the resampler's
+alone and both (to 0.1 dB), and the frames are within the decoder's own spread on a weak signal. The six recordings
+of that day with a signal, each from eight starts 0.1 s apart (7 s from there): 8625 frames with both against 8630
+with the selector's alone (7 runs more, 8 fewer, 33 equal); the resampler's alone against the selector's alone
+differs as much (8630; 7 more, 5 fewer). Antenna B is dead in those recordings, so no run changes antenna. On the
+synthetic transmitter with the offset on both antennas (alternate fades on R4 and on R2, slow fades, a still weak
+signal; 12 seeds of 1 s each, 300 changes of antenna in all) both and the selector's alone give the same frames run
+for run (2525) and the same cells to 1 in 10 000. With the selector's removal out and the resampler's alone, the
+alternate fades on R4 lose 37 of 571 frames: the step at each change. (One trace of the two together, at a watch's
+start only: the selector cleans from its second block on, so the resampler's mean still holds the first block's
+offset and takes 1 / n of it off the n-th block after, 0.1 ms each: 0.3 LSB of A's 2.4 after a millisecond. The
+synthetic runs above start with 21 LSB on the antenna in use.)
 
 The sums for the mean are now taken in the mixer's own loop: the NDK's arm64 build had made the loop of their own
 5 instructions a pair (the sign of I − Q from a vector of indices), the mixer's 3.75; together they are 31
 instructions a vector of 8 pairs against 26 without. The resampler's output is the same to the bit (g++, clang, and
-arm64 under qemu). Its cost on a Ryzen 9 7950X (2 s of `rec-134602` in the radio's banks, least of 9, three runs by
-turns): +3.6–4.2 % of the resampler with g++ (+0.10–0.11 ns a pair, 0.4 % of a core at 40 MS/s), +2.0–2.2 % with
-clang (+0.05 ns); the separate loop had cost +7.7–10.8 % and +7.3–15.7 %. Combine has the same saving on both of its
-resamplers. One antenna against main, `hdz_replay --bench`, resample stage for the 4 s (least of 7, by turns):
-0.422 → 0.434 s (`rec-134602`), 0.428 → 0.437 s (`rec-213551`).
+arm64 under qemu). Its cost on a Ryzen 9 7950X against the mixer without it (2 s of `rec-134602` in the radio's
+banks, least of 9, three runs by turns): +3.6–4.2 % of the resampler with g++ (+0.10–0.11 ns a pair, 0.4 % of a core
+at 40 MS/s), +2.0–2.2 % with clang (+0.05 ns); the separate loop had cost +7.7–10.8 % and +7.3–15.7 %. Combine has
+the same saving on both of its resamplers, and Best's one resampler, which ran without, now pays that much. One
+antenna against main, `hdz_replay --bench`, resample stage for the 4 s (least of 7, by turns): 0.422 → 0.434 s
+(`rec-134602`), 0.428 → 0.437 s (`rec-213551`).
 
 Left: the carriers within about 4 of the centre stay 2–8 dB worse. The spectrum there has a spike at 0 Hz and a dip
 of about −4 dB over 50 kHz (the chip's own DC filter); a dip that narrow is under the scattered pilots' spacing (8

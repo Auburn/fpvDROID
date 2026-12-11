@@ -297,6 +297,9 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
+  // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre): I and Q, in 12-bit ADC
+  // units. The 8812BU's path A has ~2.4, its path B ~21.
+  std::complex<double> dc_a = 0, dc_b = 0;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
   uint64_t seed = 1;
 };
@@ -356,12 +359,12 @@ public:
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
       const cf sa = _clean[0] * osc * ga;
-      a[2 * i] = quant(sa.real() + nd(_rng));
-      a[2 * i + 1] = quant(sa.imag() + nd(_rng));
+      a[2 * i] = quant(sa.real() + nd(_rng) + _o.dc_a.real());
+      a[2 * i + 1] = quant(sa.imag() + nd(_rng) + _o.dc_a.imag());
       if (b) {
         const cf sb = _clean[size_t(_o.b_lead)] * osc * turn_b * gb;
-        b[2 * i] = quant(sb.real() + nd(_rng));
-        b[2 * i + 1] = quant(sb.imag() + nd(_rng));
+        b[2 * i] = quant(sb.real() + nd(_rng) + _o.dc_b.real());
+        b[2 * i + 1] = quant(sb.imag() + nd(_rng) + _o.dc_b.imag());
       }
       _clean.erase(_clean.begin());
       _osc *= step;

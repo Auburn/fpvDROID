@@ -17,7 +17,6 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
   int avg_cycles = 8;          // scattered-pilot cycles the channel estimate averages
   int antennas = 1;            // 2: push takes the second antenna's samples too (FrontEnd)
   Band band = Band::Wide;      // the band (FrontEnd): the narrow is 540p60's
-  bool offset_out = false;     // the samples come with the adapter's offset out: AntennaSelect's (FrontEnd)
 };
 
 class Decoder {

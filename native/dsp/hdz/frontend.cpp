@@ -205,7 +205,7 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *a
 
 }  // namespace
 
-FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band, bool offset_out)
+FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
     : band_(band),
       fs_(msps(band_) * 1e6),
       sp_(fs_ / N),
@@ -240,9 +240,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band, bo
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM),
-      shown_mode_(&vtx_mode_.mode()) {
-  if (!offset_out) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
-}
+      shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));

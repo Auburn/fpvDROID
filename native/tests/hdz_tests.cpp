@@ -153,20 +153,13 @@ struct Sent {
   }
 };
 
-struct Dc {  // an antenna's offset from the adapter (its LO leak), in the samples' units: the 12-bit value x 16
-  int i = 0, q = 0;
-};
-
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
-// each antenna's samples as the bank unpacks them (with the adapter's offset on each, dc_a and dc_b), the decoder told
-// where the channel is (decoder_offset_hz).
-static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN,
-                  Dc dc_a = {}, Dc dc_b = {}) {
+// each antenna's samples as the bank unpacks them, the decoder told where the channel is (decoder_offset_hz).
+static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN) {
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
-  // (Best: the selector takes each antenna's own offset out, as in the radio)
   hdz::FrontEnd fe(std::isnan(decoder_offset_hz) ? o.offset_hz : decoder_offset_hz, 8, ants == Ants::Combine ? 2 : 1,
-                   o.mode->band, ants == Ants::Best);
+                   o.mode->band);
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
@@ -182,13 +175,8 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   };
   constexpr size_t kBank = 16384;
   std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
-  const auto add = [](std::vector<int16_t> &x, Dc dc) {
-    for (size_t i = 0; i + 1 < x.size() && (dc.i || dc.q); i += 2)
-      x[i] = int16_t(std::clamp(x[i] + dc.i, -32768, 32767)), x[i + 1] = int16_t(std::clamp(x[i + 1] + dc.q, -32768, 32767));
-  };
   for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kBank) {
     tx.next(a.data(), two ? b.data() : nullptr, kBank);
-    add(a, dc_a), add(b, dc_b);
     if (ants == Ants::Combine) {
       prep.process(b.data(), kBank);
       fe.push(a.data(), kBank, on_frame, b.data());
@@ -357,9 +345,9 @@ static void the_better_antenna() {
 // The adapter's own offset (its LO leak: path B's ~21 LSB, 12 dB over one carrier) sits at the samples' centre, which
 // the radio tunes to the 5 MHz grid: 1 MHz from R4's carrier it falls on data carriers, on R2 in the signal's empty
 // centre, where the front end reads the noise (a VTX is a little off its channel, 70 to 90 kHz in the phone's
-// recordings: there the offset is 3 carriers from the centre). Every use of the antennas takes it out (one antenna
-// and both combined: Resampler::remove_dc; Best: each antenna's own, select.h): the frames, their error and the
-// antennas' signal over noise are those of the signal without it.
+// recordings: there the offset is 3 carriers from the centre). The resampler takes it out of whatever it is given
+// (resample.h; Best's selector each antenna's own before it, select.h), so on every use of the antennas the frames,
+// their error and the antennas' signal over noise are those of the signal without it.
 static void the_adapters_offset() {
   for (const double channel_hz : {1e6, 0.0}) {
     for (const Ants ants : {Ants::A, Ants::Combine, Ants::Best}) {
@@ -367,8 +355,9 @@ static void the_adapters_offset() {
       o.offset_hz = channel_hz + 70e3;
       o.snr_db = 30;
       o.b_gain = 0.8;
-      const Run clean = decode(o, 0.3, ants, channel_hz),
-                dc = decode(o, 0.3, ants, channel_hz, {21 * 16, -13 * 16}, {-17 * 16, 12 * 16});
+      const Run clean = decode(o, 0.3, ants, channel_hz);
+      o.dc_a = {21, -13}, o.dc_b = {-17, 12};
+      const Run dc = decode(o, 0.3, ants, channel_hz);
       const std::string what = std::string(channel_hz ? "R4" : "R2") +
                                (ants == Ants::A ? ", one antenna" : ants == Ants::Combine ? ", combined" : ", best");
       show((what + ", no offset").c_str(), clean);
