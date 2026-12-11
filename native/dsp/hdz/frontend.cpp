@@ -843,8 +843,9 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
   // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
   // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
-  // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: for a mode
-  // whose header was not measured, noise can take its last symbols for picture).
+  // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: noise can
+  // take the header's last symbols for picture; those from that one on stay open to it in a frame whose picture
+  // begins later).
   const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
   if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
     take_cells(ph, e.scale);

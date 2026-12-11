@@ -74,7 +74,7 @@ static void the_frames_room() {
     for (int f = 0; f < 62 * m.long_every; f++) {
       size_t first = 0, own = 0;
       for (int s = 0; s < hdztx::frame_length(m, f); s++, sym++)
-        if (hdztx::carries_cells(m, s, sym)) (s <= hdz::TAIL_END ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
+        if (hdztx::carries_cells(m, f, s, sym)) (s <= hdz::TAIL_END ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
       if (f > 0) fewest_whole = std::min(fewest_whole, before + first);
       most = std::max(most, own), before = own;
     }
@@ -298,8 +298,8 @@ static void two_antennas_combined_through_fades() {
 // headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
 // frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
 // after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
-// none under 0.5. (The modes whose header's length was not measured after their first six frames: the front end
-// learns where their picture begins from five, and until then noise can take one of their header's symbols after the
+// none under 0.5. (The mode whose picture's start was not measured, 960x720p60, after its first six frames: the front
+// end learns where its picture begins from five, and until then noise can take one of its header's symbols after the
 // 13 for a picture symbol.)
 static void a_weak_signal() {
   for (const hdz::Mode *m : hdz::kModes) {
@@ -313,7 +313,7 @@ static void a_weak_signal() {
     const int sent = int(secs * m->fps());
     show((std::string(m->name) + ", 8 dB").c_str(), r);
     CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode or the status packets)
-    const size_t warm = hdz::ModeReader::tells(*m) ? 0 : std::min<size_t>(6, r.each.size());
+    const size_t warm = m->measured ? 0 : std::min<size_t>(6, r.each.size());
     const double worst = r.each.size() > warm ? *std::min_element(r.each.begin() + long(warm), r.each.end()) : 0;
     CHECK(worst >= 0.5 && r.mean >= 0.5);
     CHECK(r.other_mode == 0 && r.st.mode == m);
@@ -501,6 +501,47 @@ static void a_clean_1080p30_signal() {
   CHECK(c.frames >= 13 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k1080p30);
 }
 
+// 540p90 and 540p60 as recordings of a real VTX show them (mode.h, hdz_tx.h): their pictures begin at symbol 38 in
+// some frames and at 39 in the rest (540p90 in the four frames after a long one, 540p60 in two frames of 60). Every
+// frame comes whole, from the first after the status packets: they are taken from 38, the earliest they begin. (From
+// the median of where the last frames' pictures began, 39, those that begin at 38 lost that symbol's cells and had the
+// rest moved: on the recordings bursts of static, 2 or 4 frames in 11 of 540p90, 2 in 59 of 540p60.) And at 8 dB, with
+// the frames' symbols 20 to 34 3 dB down: as noise draws a weak real VTX's symbols of the header's kind towards the
+// inner points (on a recording with noise added they were taken for picture 15 to 53 % of the time), so the dip draws
+// the transmitter's (the equalizer's scale, a mean over 64 symbols, lags it). From 38 every frame comes as right as
+// 8 dB lets it (the 0.53 of a_weak_signal); taken from symbol 19, every 540p90 frame came moved (0.26 of its cells
+// right). That is all this half shows: that the header's symbols before 38 are kept out. Symbol 38 of a frame whose
+// picture begins at 39 is open to noise all the same (mode.h PictureStart), and is not dipped here.
+static void two_starts_as_recorded() {
+  for (const hdz::Mode *m : {&hdz::k540p90, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.status = hdztx::vtx_byte(*m);
+    // 540p90: 54 frames sent, five cycles of 11; 540p60: 48, frames 12 and 42 among them
+    const double secs = m == &hdz::k540p90 ? 0.6 : 0.8;
+    const int sent = int(secs * m->fps());
+    const Run r = decode(o, secs, Ants::Combine);
+    show((std::string(m->name) + " as recorded").c_str(), r);
+    CHECK(r.frames >= sent - 8);  // (the lock, and the first status packets)
+    CHECK(r.worst >= 0.999 && r.other_mode == 0 && r.st.mode == m);
+    o.snr_db = 8;
+    // 3 dB down over every frame's symbols 20 to 34, from the second frame (in the first, before the lock has a scale,
+    // the dip took a narrow front end's scale down with it: 0.32 of the frame right, wherever it was taken from)
+    o.fade_a = [m](double t) {
+      const double sym = t / m->symbol_s(), in_cycle = std::fmod(sym, m->cycle());
+      const int frame = std::min(int(in_cycle / m->frame), m->long_every - 1);
+      const double fsym = in_cycle - frame * m->frame;
+      return sym > m->frame && fsym >= 20 && fsym < 35 ? std::pow(10, -3 / 20.0) : 1.0;
+    };
+    const Run d = decode(o, secs, Ants::A);
+    show((std::string(m->name) + " at 8 dB, the symbols after the header 3 dB down").c_str(), d);
+    CHECK(d.frames >= sent - 8);
+    CHECK(d.worst >= 0.5 && d.other_mode == 0);
+  }
+}
+
 // Low latency (FrontEnd::set_strips): a frame's rows in strips, each with its own rows' cells as soon as those are in,
 // down the picture without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell,
 // in each mode; and so they are with the strips switched on and off anywhere in a frame (as the setting can be).
@@ -685,10 +726,10 @@ static void the_osd_in_the_picture() {
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
 }
 
-// The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's, and their
-// headers' length was not measured): with the VTX's status packets every frame comes in the mode they say, cell for
-// cell; without them no frame of theirs is shown as the mode the frames' timing would make it. And the narrow band's
-// 540p60, to a narrow front end: its one mode.
+// The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's): with
+// the VTX's status packets every frame comes in the mode they say, cell for cell; without them no frame of theirs is
+// shown as the mode the frames' timing would make it. And the narrow band's 540p60, to a narrow front end: its one
+// mode.
 static void the_modes_the_status_tells() {
   for (const hdz::Mode *m : {&hdz::k960x720p60, &hdz::k540p90, &hdz::k540p60}) {
     hdztx::Options o;
@@ -789,6 +830,7 @@ int main(int argc, char **argv) {
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
+  two_starts_as_recorded();
   strips_add_up();
   a_vtx_that_says_a_mode_not_decoded();
   the_modes_the_status_tells();
