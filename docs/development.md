@@ -425,14 +425,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 
 How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
-pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz") checks
-lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, fast fades, a channel 3 MHz
-off, Combine through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90 told by the status
-packets, 540p60 in the narrow band), the band told before a lock, a VTX that changes mode, and one whose status packet
-names a mode the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it, and one of a narrow
-VTX begun in the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas;
-`--hdz-mode 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status packet). Of the
-data link the synthetic signal has the status packet alone (no recording of a real
+pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz.*", an
+entry a case) checks lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, fast
+fades, a channel 3 MHz off, Combine through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90
+told by the status packets, 540p60 in the narrow band), the band told before a lock, a VTX that changes mode, and one
+whose status packet names a mode the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it,
+and one of a narrow VTX begun in the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch,
+both antennas; `--hdz-mode 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status
+packet). Of the data link the synthetic signal has the status packet alone (no recording of a real
 VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
 The front end's rules by themselves, on numbers and no samples, are `kp_hdz_rules_tests`' (ctest "hdz_rules"): the
 kind of a symbol and whether it brings picture cells, the mode the frames say and the vote on it, the status bytes.
@@ -484,7 +484,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
   undone (on a carrier put through a model of the chip), the Spectrum tab's band
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
-  synthetic VTX, no hardware (`ctest`; `scripts/build-desktop.sh` runs them).
+  synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
   the NO SIGNAL card.
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
@@ -512,6 +512,22 @@ scripts/build-desktop.sh      # build/desktop/kp_replay, kp_live, kp_sim, kp_gen
 scripts/build-android.sh      # android/app/build/outputs/apk/debug/app-debug.apk (release: see Releases)
 scripts/build-web.sh          # build/web/site; serve it with: node web/serve.mjs (http://localhost:8080)
 ```
+
+`scripts/build-desktop.sh` builds the native unit tests too (`native/tests/`) and runs them. By themselves:
+
+```sh
+ctest --test-dir build/desktop -j "$(nproc)" --output-on-failure   # all of them, as many at once as the PC has cores
+ctest --test-dir build/desktop -j 12 -R '^hdz\.'                    # the HDZero decoder's cases alone
+build/desktop/kp_hdz_tests -v a_weak_signal                         # one case by itself, with its numbers (--list: the names)
+```
+
+Give ctest its `-j`: one after another the tests take about four minutes (most of it the synthetic HDZero
+transmitter making its signal), twelve at once half a minute. The two long programs, `kp_hdz_tests` and
+`kp_weak_signal_tests`, are a ctest entry a case for that (`hdz.a_weak_signal`, ...), each the program run with that
+case alone (`native/tests/cases.h`). A new case there is its function and a `KP_CASE` line in the program's table;
+ctest asks the program for its cases (`--list`) each time it runs. `kp_hdz_watch_tests` stays one entry: its watches
+run the radio's threads at the adapter's pace, one after another, and its 30 s are that half minute (ctest begins
+with it).
 
 The app's own code runs without a phone, in JVM tests (Robolectric) against a stand-in for the native side:
 the activity and the adapter's state machine through a failed start, a radio that dies or stalls, the USB 3
