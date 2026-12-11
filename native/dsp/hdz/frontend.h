@@ -28,7 +28,9 @@ struct Status {
   const Mode *mode = &k720p60;  // the VTX's mode, as its frames settled it (VtxMode; never null)
 };
 
-// Seconds spent per stage (hdz_replay --bench).
+// Seconds spent per stage (hdz_replay --bench). The front end's are of push and push_resampled; one fed by push_sync
+// and equalize, as the radio's two threads feed it, counts none: reading the clock twice a symbol on either side was
+// 3 to 5 % of each thread on an LG G7.
 struct Profile {
   double resample = 0, sync_fft = 0, equalize = 0, blocks = 0, colour = 0;
 };
@@ -37,19 +39,25 @@ struct Profile {
 // sync side wrote it, and for the symbol half a channel window before it, which is the one equalized now (its band
 // is in the EqIn made for it then): the scattered pilots' sums over the window around it, its pilot phase. Or a
 // lock / unlock, in order with the symbols.
-// With two antennas the second one's band and sums as well (the fields after `band`; unset with one).
+// With two antennas the second one's band and sums as well (the fields after the band; unset with one).
 struct EqIn {
   enum Kind : uint8_t { Symbol, Lock, Unlock };
   static constexpr int NB = 889, NC = 112;  // carriers -444 .. 444, comb carriers
   Kind kind;
   uint8_t ph;
-  uint64_t sym;  // which symbol since the lock `band` is of
+  uint64_t sym;  // which symbol since the lock the band is of
   float h2r[NC], h2i[NC], cnt[NC];
-  std::complex<float> band[NB];
+  float band_f[2 * NB];  // the band, real and imaginary parts by turns: band()
   uint8_t ants;    // 1 or 2 (Symbol only)
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
-  std::complex<float> band_b[NB];
+  float band_b_f[2 * NB];  // band_b()
+  // The bands as complex values. (Kept as plain floats: an array of std::complex is zeroed when it is made, which was
+  // 14 kB of zeros for every symbol the sync side made, 3 to 6 % of its thread on an LG G7.)
+  std::complex<float> *band() { return reinterpret_cast<std::complex<float> *>(band_f); }
+  const std::complex<float> *band() const { return reinterpret_cast<const std::complex<float> *>(band_f); }
+  std::complex<float> *band_b() { return reinterpret_cast<std::complex<float> *>(band_b_f); }
+  const std::complex<float> *band_b() const { return reinterpret_cast<const std::complex<float> *>(band_b_f); }
   EqIn() {}  // nothing zeroed: 8.5 kB (17 kB with two antennas), 25 600 a second
 };
 
@@ -103,7 +111,7 @@ class FrontEnd {
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
-  void equalize_in(const EqIn &in, const FrameFn &on_frame);
+  void equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed);  // timed: its time goes to prof_
   // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
   // noise, or null
   struct SecondIn {

@@ -64,6 +64,14 @@ struct Layout {
   uint8_t gx[4][N];    // per pilot phase: the XOR pattern as stream bits (thumb.stream_bits)
   uint16_t cell[4][N]; // per pilot phase: the carriers with a data cell, from the highest down
   int n_cell[4] = {};
+  // The same as pieces of at most PIECE cells whose carriers are next to each other: with a symbol's decisions laid
+  // out from the highest carrier down (carrier j at [END - 1 - j]: take_cells), piece i is [from, from + len) of them.
+  static constexpr int PIECE = 32;
+  struct Piece {
+    uint16_t from;
+    uint8_t len;
+  };
+  Piece piece[4][N];
   Layout() {
     for (int i = 0; i < 24; i++) pil[i] = bin(PILOTS[i]);
     int n = 0;
@@ -86,6 +94,13 @@ struct Layout {
         gx[ph][j] = uint8_t((fi >= 2) | (fq >= 2) << 1 | (fi == 0 || fi == 3) << 2 | (fq == 0 || fq == 3) << 3);
         if (DATA_CELL[ph][j] && band[j]) cell[ph][n_cell[ph]++] = uint16_t(j);
       }
+    for (int ph = 0; ph < 4; ph++)
+      for (int i = 0, n = 0; i < n_cell[ph]; n++) {
+        int len = 1;
+        while (i + len < n_cell[ph] && len < PIECE && cell[ph][i + len] == cell[ph][i] - len) len++;
+        piece[ph][n] = {uint16_t(END - 1 - cell[ph][i]), uint8_t(len)};
+        i += len;
+      }
   }
 };
 const Layout LAY;
@@ -95,9 +110,10 @@ double now() { return std::chrono::duration<double>(std::chrono::steady_clock::n
 // A symbol's power as it came: over the band, of both antennas (SymbolKinds::came)
 float band_power(const EqIn &in) {
   float p = 0;
-  for (int j = 0; j < EqIn::NB; j++) p += std::norm(in.band[j]);
+  const cf *const a = in.band(), *const b = in.band_b();
+  for (int j = 0; j < EqIn::NB; j++) p += std::norm(a[j]);
   if (in.ants == 2)
-    for (int j = 0; j < EqIn::NB; j++) p += std::norm(in.band_b[j]);
+    for (int j = 0; j < EqIn::NB; j++) p += std::norm(b[j]);
   return p;
 }
 
@@ -239,7 +255,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       seen_(look_ + 1, Seen{nullptr, 0}),
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
-      cells_(MAX_STREAM),
+      cells_(MAX_STREAM + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
       shown_mode_(&vtx_mode_.mode()) {
   if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
 }
@@ -429,7 +445,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
   while (locked_) {
     const double w = sym_t_ + CP - BACK;
     if (double(ny_) < w + N + 1) return;
-    const double t0 = now();
+    const double t0 = eq_out_ ? 0 : now();  // (Profile: timed only when the equalizer follows on this thread)
     cf *const sq[2] = {&sq_[0][size_t(sym_in_ % avg_) * 28], ants_ == 2 ? &sq_[1][size_t(sym_in_ % avg_) * 28] : nullptr};
     if (sym_in_ >= uint64_t(avg_)) {  // the symbol leaving the window takes its pilots with it
       const int ph = win_ph_[sym_in_ % avg_];
@@ -510,8 +526,8 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // EqIn; e, ex[antenna]: the same, bin j at [j - B0] (a pointer B0 before the band would be outside the array)
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
-    cf *const e = in.band;
-    cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
+    cf *const e = in.band();
+    cf *const ex[2] = {e, ants_ == 2 ? in.band_b() : nullptr};
     {
       const int b0 = bin(-444), nb = bin(444) + 1 - b0, lo = N / 2 - b0;  // lo bins below the FFT's middle
       const double B = wph - g, A = -wph * (N / 2) - c - g * carrier(0);
@@ -584,8 +600,10 @@ void FrontEnd::track(const FrameFn &on_frame) {
         in.noise[0] = noise_[0], in.noise[1] = noise_[1];
       }
     }
-    prof_.sync_fft += now() - t0;
-    if (!eq_out_) equalize_in(in, on_frame);
+    if (!eq_out_) {
+      prof_.sync_fft += now() - t0;
+      equalize_in(in, on_frame, true);
+    }
     // locked but no picture for 0.5 s: a lock taken across gaps in the samples can settle with the window off the
     // symbols while the continual pilots (the same every symbol) still look coherent; start over
     // (by the frame count, which the equalizer may bump from another thread, a queue's length late)
@@ -599,7 +617,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
 
 void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done) {
   held_.push_back(std::move(batch));
-  for (const EqIn &in : held_.back()) equalize_in(in, on_frame);
+  for (const EqIn &in : held_.back()) equalize_in(in, on_frame, false);
   // the next symbol's partner is among the last look_ entries: the batches before those are done with
   size_t n = 0, keep = held_.size();
   while (keep > 0 && n < size_t(look_)) n += held_[--keep].size();
@@ -608,7 +626,7 @@ void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std:
 
 // One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, then put
 // to the frames.
-void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
+void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) {
   if (in.kind != EqIn::Symbol) return eq_apply(in.kind);
   seen_[in.sym % seen_.size()] = {&in, in.sym};
   kinds_.came(in.sym, band_power(in));
@@ -616,11 +634,11 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   const uint64_t s = in.sym - look_;
   const Seen &then = seen_[s % seen_.size()];
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
-  const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
-  const double t0 = now();
-  const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  const SecondIn sec{then.in->band_b(), in.h2r_b, in.h2i_b, in.noise};
+  const double t0 = timed ? now() : 0;
+  const Equalized e = equalize_symbol(s, then.in->band(), in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
   const Rows rows = frame_symbol(s, in.ph, e);
-  prof_.equalize += now() - t0;
+  if (timed) prof_.equalize += now() - t0;
   if (told_by_status() || rows.from == rows.to) return;
   // a strip, or the frame whole (its last rows): given on, unless the VTX itself says it is in a mode the decoder does
   // not take
@@ -878,20 +896,26 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
 // The symbol in eq_ is a picture symbol: its cells onto the frame's. Decisions (ofdm.decide) as the four stream bits
 // of thumb.stream_bits, XORed with the pattern, for every carrier (no branches: vectorises); then this pilot phase's
 // data cells of them, from the highest carrier down.
+// The decisions are written from the highest carrier down, so the cells of carriers next to each other lie as the
+// stream has them and go over a piece at a time, each a whole PIECE bytes of which the next piece overwrites what was
+// not its own. (A cell at a time through the carrier list costs ~6 cycles a cell on an LG G7, more than the
+// decisions.)
 void FrontEnd::take_cells(int ph, const float *scale) {
   const float *z = reinterpret_cast<const float *>(eq_.data());
-  uint8_t c[N];
+  uint8_t c[EqIn::NB + Layout::PIECE];  // carrier j's at [END - 1 - j]; the last piece is read on past them
+  std::memset(c + EqIn::NB, 0, Layout::PIECE);
   const uint8_t *gx = LAY.gx[ph];
   for (int half = 0; half < 2; half++) {
     const float k = scale[half];
     for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
-      c[j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
+      c[END - 1 - j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
     }
   }
-  const uint16_t *at = LAY.cell[ph];
   const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
-  for (size_t i = 0; i < n; i++) cells_[n_cells_ + i] = c[at[i]];
+  uint8_t *const out = cells_.data() + n_cells_;
+  const Layout::Piece *p = LAY.piece[ph];
+  for (size_t done = 0; done < n; done += p++->len) std::memcpy(out + done, c + p->from, Layout::PIECE);
   n_cells_ += n;
 }
 
