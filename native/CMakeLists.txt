@@ -166,6 +166,13 @@ if(NOT ANDROID)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME hdz COMMAND kp_hdz_tests)
+  # ... and the rules its front end goes by, each by itself on numbers: a symbol's kind (dsp/hdz/symbol_kind.h), the
+  # mode the frames and the VTX's status say (dsp/hdz/mode.h)
+  add_executable(kp_hdz_rules_tests tests/hdz_rules_tests.cpp)
+  target_include_directories(kp_hdz_rules_tests PRIVATE tools)
+  target_link_libraries(kp_hdz_rules_tests PRIVATE hdz_dsp)
+  target_compile_options(kp_hdz_rules_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME hdz_rules COMMAND kp_hdz_rules_tests)
   if(FPVDROID_RADIO)
     # ... and one HDZero watch's decoder as the radio runs it (radio/hdz_watch.h): the adapter's banks in, pictures
     # out of its threads. With the radio: it reads the adapter's words (wifi-sdr)

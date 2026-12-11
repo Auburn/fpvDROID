@@ -132,6 +132,7 @@ struct Run {
   uint64_t switches = 0;   // Best: changes of antenna
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
   std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
+  std::vector<double> quads;  // each frame's share of cells in the right quadrant (their sign bits: a slip's damage)
 };
 
 // What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
@@ -139,14 +140,19 @@ struct Run {
 struct Sent {
   const hdztx::Transmitter &tx;
   std::vector<std::vector<uint8_t>> frames = {};
-  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest.
-  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+  // A decoded frame's cells (of its mode's stream) against the frames sent: the share equal to the sent frame it is
+  // nearest, and the most of them in the right quadrant (their sign bits).
+  struct Match {
+    double equal = 0, quadrant = 0;
+  };
+  Match nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
     while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
-    double best = 0;
+    Match best;
     for (const auto &s : frames) {
-      size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
-      best = std::max(best, double(eq) / double(mode.stream()));
+      size_t eq = 0, eq_q = 0;
+      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i], eq_q += ((cells[i] ^ s[i]) & 3) == 0;
+      best.equal = std::max(best.equal, double(eq) / double(mode.stream()));
+      best.quadrant = std::max(best.quadrant, double(eq_q) / double(mode.stream()));
     }
     return best;
   }
@@ -165,12 +171,12 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   Sent sent{tx};
   double sum = 0;
   const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
-    const double best = sent.nearest(cells, n, mode);
+    const Sent::Match best = sent.nearest(cells, n, mode);
     r.other_mode += &mode != &tx.mode();
-    r.each.push_back(best);
+    r.each.push_back(best.equal), r.quads.push_back(best.quadrant);
     r.frames++;
-    r.worst = std::min(r.worst, best);
-    sum += best;
+    r.worst = std::min(r.worst, best.equal);
+    sum += best.equal;
   };
   constexpr size_t kBank = 16384;
   std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
@@ -311,6 +317,37 @@ static void a_weak_signal() {
     const double worst = r.each.size() > warm ? *std::min_element(r.each.begin() + long(warm), r.each.end()) : 0;
     CHECK(worst >= 0.5 && r.mean >= 0.5);
     CHECK(r.other_mode == 0 && r.st.mode == m);
+  }
+}
+
+// Fast fades: the signal falls 10 dB in 50 us (a symbol and a half), stays down 2 ms and comes back as fast, every 11
+// ms. The equalizer's scale (a running mean of 64 symbols) lags each step: at a fall every symbol's points shrink into
+// the 16QAM's inner square for a while, the header's kind's too (their share of inner points up to 1, far over the
+// line), and at a rise they swell. Inside the pictures the symbols of the header's kind are told by how their cells lie
+// all the same (symbol_kind.h picture_cells), so no frame's cells move by a symbol: after the first ten frames (the
+// lock's own) every frame has all its cells in the right quadrant. (The front end before took them for picture symbols
+// at the falls: 23 to 27 frames of 36 to 54 with their cells moved, on this transmitter, whose header's kind now lie on
+// the axes as a real VTX's do. The inner and outer levels go wrong at the steps whatever the front end does: the
+// scale's lag.)
+static void fast_fades_keep_the_cells_in_place() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30}) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.fade_a = [](double t) {
+      const double p = std::fmod(t + 0.0123, 0.011);
+      const double db = p < 50e-6 ? -10 * p / 50e-6 : p < 2.05e-3 ? -10 : p < 2.1e-3 ? -10 * (2.1e-3 - p) / 50e-6 : 0;
+      return std::pow(10, db / 20);
+    };
+    const double secs = m == &hdz::k1080p30 ? 1.2 : 0.6;
+    const Run r = decode(o, secs, Ants::A);
+    show((std::string(m->name) + ", fast fades").c_str(), r);
+    double worst = 1;
+    for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
+    if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
+    CHECK(r.quads.size() >= 20);  // (frames whose header a fade took are lost: as many before)
+    CHECK(worst >= 0.99);
   }
 }
 
@@ -524,103 +561,6 @@ static void strips_add_up() {
   }
 }
 
-// How the VTX's mode is settled from what its frames say (mode.h ModeVote): 720p60 for a start, another mode from a
-// fresh one's first frames at once, from a settled one only by MODE_CHANGE more frames for it than against, so a
-// burst of misread frames moves nothing; each other mode counted apart.
-static void the_modes_vote() {
-  const hdz::Mode &a = hdz::k720p60, &b = hdz::k540p90crop, &c = hdz::k1080p30;
-  const auto tell = [](hdz::ModeVote &v, const hdz::Mode &m, int times) {  // how often that changed the mode
-    int changes = 0;
-    for (int i = 0; i < times; i++) changes += v.told(m);
-    return changes;
-  };
-  hdz::ModeVote v;
-  CHECK(&v.mode() == &a);
-  CHECK(tell(v, b, hdz::MODE_FIRST - 1) == 0 && &v.mode() == &a);
-  CHECK(v.told(b) && &v.mode() == &b);
-  // settled: ten headers misread leave it, and count for nothing once as many right ones have followed
-  CHECK(tell(v, a, 10) == 0 && tell(v, b, 10) == 0);
-  CHECK(tell(v, a, hdz::MODE_CHANGE - 1) == 0 && &v.mode() == &b);
-  CHECK(tell(v, c, hdz::MODE_CHANGE - 1) == 0 && &v.mode() == &b);  // (two others, each short of a change)
-  CHECK(v.told(a) && &v.mode() == &a);  // the VTX was set to another mode
-  // a fresh one whose first headers say 720p60 is settled on it: as many of another mode no longer move it ...
-  hdz::ModeVote agreed;
-  CHECK(tell(agreed, a, hdz::MODE_FIRST) == 0 && tell(agreed, b, hdz::MODE_FIRST) == 0 && &agreed.mode() == &a);
-  // ... unless the lock broke among them: those were not headers in a row
-  hdz::ModeVote broken;
-  tell(broken, a, hdz::MODE_FIRST - 1), broken.stream_broken(), tell(broken, a, 1);
-  CHECK(tell(broken, b, hdz::MODE_FIRST) == 1 && &broken.mode() == &b);
-}
-
-// What a frame says of the mode is a vote only where its frame ends (mode.h VtxMode): when the next header comes a
-// frame of that mode after its own. Frames begun at false headers in 540p90 crop's long run read as 1080p30, and their
-// next header comes a 540p90 crop frame later: they settle nothing.
-static void a_reading_votes_where_its_frame_ends() {
-  const hdz::Mode &p60 = hdz::k720p60, &crop = hdz::k540p90crop, &p30 = hdz::k1080p30;
-  // the first symbols of a frame of mode `of`, as the front end classes them, read by v: does it say v's mode?
-  const auto read = [](hdz::VtxMode &v, const hdz::Mode &of) {
-    bool agrees = true;
-    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) agrees &= v.symbol(s, s >= hdztx::header_end(of));
-    return agrees;
-  };
-  // n frames of mode `of`, the next frame begun `gap` symbols after each: how often that changed v's mode
-  const auto frames = [&](hdz::VtxMode &v, const hdz::Mode &of, int n, int gap, bool header_seen = true) {
-    int changes = 0;
-    for (int i = 0; i < n; i++) read(v, of), changes += v.frame_begins(header_seen, uint64_t(gap));
-    return changes;
-  };
-  hdz::VtxMode v;
-  CHECK(&v.mode() == &p60 && !v.agreed());
-  CHECK(read(v, p60) && v.agreed());  // a frame of the mode it has
-  v.frame_begins(true, uint64_t(p60.frame));
-  CHECK(!read(v, crop) && !v.agreed());  // one of another: no picture of this mode
-  v.frame_begins(true, 0);
-  // read as 1080p30, the next header where a 540p90 crop frame ends: no votes, however many
-  CHECK(frames(v, p30, 2 * hdz::MODE_FIRST, crop.frame) == 0 && &v.mode() == &p60);
-  // nor when the next frame was begun on schedule, its header not seen
-  CHECK(frames(v, p30, 2 * hdz::MODE_FIRST, p30.frame, false) == 0 && &v.mode() == &p60);
-  // the next header where a 1080p30 frame ends, a long one too: the first MODE_FIRST of them settle the mode
-  CHECK(frames(v, p30, hdz::MODE_FIRST - 1, p30.frame) == 0 && &v.mode() == &p60);
-  CHECK(frames(v, p30, 1, p30.frame + 1) == 1 && &v.mode() == &p30);
-  CHECK(read(v, p30) && v.agreed());
-  // what a frame said waits for the next header only while the frames come one after the other
-  v.stream_broken();
-  CHECK(!v.agreed() && !v.frame_begins(true, uint64_t(p30.frame)));
-}
-
-// How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
-// noise, by the median of the last symbols' shares of cells on the inner points: at 8 dB the header's kind have 0.141
-// there, over the fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the
-// median. And a symbol under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the
-// symbols around it, as the header's kind are.
-static void the_kinds_of_symbol() {
-  constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
-  hdz::SymbolKinds k(kLook);
-  uint64_t s = 0;
-  const auto pictures = [&](int n, float share) {  // n symbols with that share: how many are picture symbols
-    int got = 0;
-    for (int i = 0; i < n; i++) got += k.picture(s++, share);
-    return got;
-  };
-  CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
-  CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
-  CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
-  CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
-  // symbols as they come, each asked about kLook later (as the front end equalizes them): all as loud as each other
-  // but the 50th
-  bool first = true, quiet = false, under_fixed = true, loud = true;
-  for (uint64_t sym = 0; sym <= 60 + kLook; sym++) {
-    k.came(sym, sym == 50 ? 1.2f : 1.0f);
-    if (sym == 1 + kLook) first = k.faded_picture(1, 0.15f);  // (not known: nothing came two before it)
-    if (sym == 40 + kLook) quiet = k.faded_picture(40, 0.15f), under_fixed = k.faded_picture(40, 0.05f);
-    if (sym == 50 + kLook) loud = k.faded_picture(50, 0.15f);
-  }
-  CHECK(quiet && !under_fixed && !loud && !first);
-  CHECK(k.faded_picture(60, 0.15f));
-  k.reset();  // a new run of symbols: none of those came in it
-  CHECK(!k.faded_picture(60, 0.15f));
-}
-
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
 // transmitter (the VTX starts its stream again). The fresh front end takes the first mode at once; each change takes
 // 60 frames of the new mode (a second or two: mode.h ModeVote), after which every frame comes in it; no frame is ever
@@ -642,7 +582,7 @@ static void a_vtx_that_changes_mode() {
     hdztx::Transmitter tx(o);
     Sent sent{tx};
     const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
-      const double best = sent.nearest(cells, n, mode);
+      const double best = sent.nearest(cells, n, mode).equal;
       const bool straddles = seg.first && &seg != segs;  // (the old stream's frame under way)
       seg.first = false;
       if (straddles) return;
@@ -745,77 +685,6 @@ static void the_osd_in_the_picture() {
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
 }
 
-// The VTX's own word on its mode, the first byte of its status packet (mode.h, kStatusModes: the goggles' bytes), and
-// what the front end goes by: a status packet that names a mode the decoder does not take keeps the frames back
-// (undecoded_mode; nothing else does: no packet yet, a mode the decoder takes, a byte the goggles do not know), and two
-// in a row that name one of the decoder's modes of the front end's band tell it (told_mode).
-static void the_vtx_says_its_mode() {
-  // the bytes of the modes the decoder takes say them by the decoder's own names (which is how they count as taken),
-  // and the goggles know six more
-  const auto says = [](uint8_t code, const char *name) {
-    const hdz::StatusMode *m = hdz::status_mode(code);
-    return m && m->code == code && std::strcmp(m->name, name) == 0;
-  };
-  CHECK(says(0xAA, hdz::k720p60.name) && says(0x99, hdz::k720p60.name));
-  CHECK(says(0x44, hdz::k540p90crop.name) && says(0x77, hdz::k1080p30.name));
-  CHECK(says(0x66, "720p50") && says(0xCC, "720p30") && says(0xEE, "540p90") && says(0x55, "960x720p60") &&
-        says(0x33, "540p60") && says(0xBB, "1080p24"));
-  int known = 0;
-  for (int c = 0; c < 256; c++) known += hdz::status_mode(uint8_t(c)) != nullptr;
-  CHECK(known == 10);  // and no other byte
-  for (const hdz::Mode *m : hdz::kModes) CHECK(hdz::decoder_takes(m->name));
-  CHECK(!hdz::decoder_takes("720p50") && !hdz::decoder_takes("1080p24"));
-
-  hdz::Osd link;  // the data link as the front end holds it: no status packet yet
-  link.status[0] = 0xBB;
-  CHECK(hdz::undecoded_mode(link) == nullptr);
-  link.have_status = true;  // a 1080p24 VTX's
-  const hdz::StatusMode *u = hdz::undecoded_mode(link);
-  CHECK(u && u->code == 0xBB && std::strcmp(u->name, "1080p24") == 0);
-  for (uint8_t c : {0xAA, 0x99, 0x44, 0x77, 0xEE, 0x55, 0x33, 0x00, 0x12, 0xFF}) {  // decoded, or not a mode the goggles know
-    link.status[0] = c;
-    CHECK(hdz::undecoded_mode(link) == nullptr);
-  }
-  for (uint8_t c : {0x66, 0xCC, 0xBB}) {
-    link.status[0] = c;
-    CHECK(hdz::undecoded_mode(link) == hdz::status_mode(c));
-  }
-  // told: two packets in a row, the mode of the front end's band (the narrow band's 540p60 to a narrow front end alone)
-  link.status_repeats = 1, link.status[0] = 0x55;
-  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr);
-  link.status_repeats = 2;
-  CHECK(hdz::told_mode(link, hdz::Band::Wide) == &hdz::k960x720p60 && hdz::told_mode(link, hdz::Band::Narrow) == nullptr);
-  link.status[0] = 0xAA;
-  CHECK(hdz::told_mode(link, hdz::Band::Wide) == &hdz::k720p60);
-  link.status[0] = 0x33;
-  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr && hdz::told_mode(link, hdz::Band::Narrow) == &hdz::k540p60);
-  link.status[0] = 0x66;
-  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr);  // (not decoded: undecoded_mode's)
-  for (const hdz::Mode *m : hdz::kModes) {  // the transmitter's bytes, as the VTX's firmware sends them
-    link.status[0] = uint8_t(hdztx::vtx_byte(*m));
-    CHECK(hdz::told_mode(link, m->band) == m);
-  }
-
-  // the shape the goggles show the picture at: the mode's own, or in 720p60 and 960x720p60 the camera's, which the
-  // status packet's byte 11 gives (none before a packet, or of a byte they do not know)
-  const auto shape = [](const hdz::Mode &m, const hdz::Osd &l) {
-    const char *a = hdz::picture_aspect(m, l);
-    return std::string(a ? a : "none");
-  };
-  const hdz::Osd fresh;
-  CHECK(shape(hdz::k720p60, fresh) == "none" && shape(hdz::k960x720p60, fresh) == "none");
-  CHECK(shape(hdz::k1080p30, fresh) == "16:9");
-  for (const hdz::Mode *m : {&hdz::k540p90crop, &hdz::k540p90, &hdz::k540p60}) CHECK(shape(*m, fresh) == "4:3");
-  link.status[11] = 0x55;  // a 16:9 camera
-  CHECK(shape(hdz::k720p60, link) == "16:9" && shape(hdz::k960x720p60, link) == "16:9");
-  CHECK(shape(hdz::k540p90crop, link) == "4:3" && shape(hdz::k540p90, link) == "4:3");  // (the goggles' own)
-  link.status[11] = 0xAA;  // a 4:3 one
-  CHECK(shape(hdz::k720p60, link) == "4:3" && shape(hdz::k960x720p60, link) == "4:3");
-  CHECK(shape(hdz::k1080p30, link) == "16:9");
-  link.status[11] = 0x00;
-  CHECK(shape(hdz::k720p60, link) == "none" && shape(hdz::k1080p30, link) == "16:9");
-}
-
 // The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's, and their
 // headers' length was not measured): with the VTX's status packets every frame comes in the mode they say, cell for
 // cell; without them no frame of theirs is shown as the mode the frames' timing would make it. And the narrow band's
@@ -888,9 +757,9 @@ static void the_band_told() {
   CHECK(!hdz::band_shown(kPairs, at));
 }
 
-// ... and the decoder on a VTX that says so (the transmitter's data link: its status packet, whatever its frames
-// are). One that names the mode its frames are in has every frame given; one that names a mode the decoder does not
-// take has none given from the first packet on, and those are counted.
+// The decoder on a VTX that says its mode (the transmitter's data link: its status packet, whatever its frames are;
+// what the bytes mean is kp_hdz_rules_tests'). One that names the mode its frames are in has every frame given; one
+// that names a mode the decoder does not take has none given from the first packet on, and those are counted.
 static void a_vtx_that_says_a_mode_not_decoded() {
   hdztx::Options o;
   o.offset_hz = 1e6;
@@ -914,13 +783,9 @@ int main(int argc, char **argv) {
   the_frames_room();
   the_picture();
   the_osd_in_the_picture();
-  the_vtx_says_its_mode();
   hdz_channels_worth_trying();
   hdz_tries_from_the_band_picture();
   the_scans_try();
-  the_modes_vote();
-  a_reading_votes_where_its_frame_ends();
-  the_kinds_of_symbol();
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
@@ -932,6 +797,7 @@ int main(int argc, char **argv) {
   a_burst_of_misread_headers();
   an_off_clock_and_noise();
   a_weak_signal();
+  fast_fades_keep_the_cells_in_place();
   nothing_there();
   two_antennas_combined_through_fades();
   the_better_antenna();

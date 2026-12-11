@@ -8,12 +8,12 @@
 //   carriers -444..444 in use, the centre ones (-8..3) empty.
 // - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
-// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
-//   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
-//   to symbol 18), 19 (1080p30, to 34) or 39 (540p90 crop, to 54), and for the modes not measured as many as their
-//   cells leave room for, in front as 540p90 crop's (header_end: 960x720p60 to 57, 540p90 to 39, 540p60 to 37: the
-//   decoder is told their picture may begin at 19, and must pass over the rest); then the picture: its cells on each
-//   symbol's data
+// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
+//   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
+//   (720p60, to symbol 18), 19 (1080p30, to 34) or 39 (540p90 crop, to 54), and for the modes not measured as many as
+//   their cells leave room for, in front as 540p90 crop's (header_end: 960x720p60 to 57, 540p90 to 39, 540p60 to 37:
+//   the decoder is told their picture may begin at 19, and must pass over the rest); then the picture: its cells on
+//   each symbol's data
 //   carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. Some
 //   symbols in the picture are of the header's kind and carry no cells, as the real VTX's were seen to (mode.h): in
 //   540p90 crop one in 62, in 720p60 one a frame (symbol 23 here; the VTX's falls anywhere) and a long frame's last,
@@ -198,6 +198,13 @@ inline cf qam(unsigned bits) {
   const float re = (bits & 4 ? 0.894f : 0.447f) * (bits & 1 ? 1.f : -1.f);
   const float im = (bits & 8 ? 0.894f : 0.447f) * (bits & 2 ? 1.f : -1.f);
   return {re, im};
+}
+// A point of a symbol of the header's kind, two bits: one of four on the axes, 1.3 the 16QAM's mean power (as a real
+// VTX's are: measured on the phone's recordings in 720p60, 540p90 crop and 1080p30, 1.26 to 1.35, their cells at 0
+// and 90 degrees where the 16QAM's lie around 45: dsp/hdz/symbol_kind.h picture_cells)
+inline cf axis_point(unsigned bits) {
+  constexpr float A = 1.14f;  // sqrt(1.3)
+  return bits & 1 ? cf(bits & 2 ? A : -A, 0) : cf(0, bits & 2 ? A : -A);
 }
 
 // ---- the frame ----
@@ -419,9 +426,9 @@ private:
     for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
-      // a symbol of the header's kind: QPSK on the 16QAM's corners, which the decoder tells from the picture's points
-      // by their size
-      if (!cells && L.data[j]) v[j] = qam(bits16(_rng) | 12);
+      // a symbol of the header's kind: its points on the axes, which the decoder tells from the picture's 16QAM by
+      // how they lie and by their size
+      if (!cells && L.data[j]) v[j] = axis_point(bits16(_rng));
       else v[j] = qam(bits16(_rng));
     }
     if (cells)

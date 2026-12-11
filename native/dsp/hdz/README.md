@@ -14,6 +14,12 @@
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
 > `native/tools/hdz_tx.h`, and the checks on kepyur-hd's recordings (`tests/check_*.py`) are not here: those
 > recordings are not public.
+>
+> Inside a frame, whether a symbol brings picture cells is told first by how its cells lie
+> (`SymbolKinds::picture_cells`): the "QPSK-like" symbols of the header's kind are four points on the axes, where
+> every 16QAM point is 18 to 45 degrees off them. The share of inner points alone lost them in fades and noise, and
+> each miss moved the rest of its frame's cells by a symbol. The measurements are in fpvDROID's
+> `docs/development.md`, HDZero, "Stream slips".
 
 # kepyur-hd native decoder
 
