@@ -808,7 +808,7 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     for (int j = half ? mid : b0; j < (half ? end : mid); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       const float m = LAY.all_data_f[j];
-      innerf += (re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f) ? m : 0.0f;  // level 1 or 2
+      innerf += ((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f)) ? m : 0.0f;  // level 1 or 2
       const float ar = std::abs(re), ai = std::abs(im), hi = std::max(ar, ai), lo = std::min(ar, ai);
       axesf += lo < 0.41421356f * hi ? m : 0.0f;
       ownf += hi <= t_own ? m : 0.0f;
