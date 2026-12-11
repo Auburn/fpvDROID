@@ -1,11 +1,12 @@
-// kp_hdz_tests: HDZero, kepyur's decoder (dsp/hdz), on the synthetic transmitter (tools/hdz_tx.h) (ctest: "hdz").
+// kp_hdz_tests: HDZero, kepyur's decoder (dsp/hdz), on the synthetic transmitter (tools/hdz_tx.h) (ctest: "hdz.*").
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
 // its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in each
 // of the VTX modes it takes (mode.h), and a VTX that changes mode; and the VTX's status byte for its mode.
 //
-//   kp_hdz_tests          every case; exits 1 if any fails
-//   kp_hdz_tests -v       ... with each run's numbers
+//   kp_hdz_tests              every case; exits 1 if any fails
+//   kp_hdz_tests -v           ... with each run's numbers
+//   kp_hdz_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -18,6 +19,7 @@
 
 #include "band.h"
 #include "blocks.h"
+#include "cases.h"
 #include "hdz.h"
 #include "hdz_scan.h"
 #include "hdz_tx.h"
@@ -326,7 +328,10 @@ static void a_weak_signal() {
 // lock's own) every frame has all its cells in the right quadrant. (The front end before took them for picture symbols
 // at the falls: 23 to 27 frames of 36 to 54 with their cells moved, on this transmitter, whose header's kind now lie on
 // the axes as a real VTX's do. The inner and outer levels go wrong at the steps whatever the front end does: the
-// scale's lag.)
+// scale's lag.) And a header in a fall is found by how its symbols' cells lie too (symbol_kind.h picture), so every
+// frame comes but the lock's and the first that settle the mode: 35 of the 36 sent in 720p60, 50 of 54 in 540p90 crop,
+// 32 of 36 in 1080p30. (By the share's line alone a header at a fall was 13 picture symbols and its frame lost: 33,
+// 42 and 24 came.)
 static void fast_fades_keep_the_cells_in_place() {
   for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30}) {
     hdztx::Options o;
@@ -344,7 +349,7 @@ static void fast_fades_keep_the_cells_in_place() {
     double worst = 1;
     for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
     if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
-    CHECK(r.quads.size() >= 20);  // (frames whose header a fade took are lost: as many before)
+    CHECK(r.frames >= int(secs * m->fps()) - 6);  // (the lock, and the first frames that settle the mode)
     CHECK(worst >= 0.99);
   }
 }
@@ -867,32 +872,37 @@ static void a_vtx_that_says_a_mode_not_decoded() {
   CHECK(kept.st.held >= 25 && kept.st.frames == uint64_t(kept.frames) + kept.st.held);
 }
 
+// Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
+static const TestCase kCases[] = {
+    KP_CASE(the_carriers),
+    KP_CASE(the_frames_room),
+    KP_CASE(the_picture),
+    KP_CASE(the_osd_in_the_picture),
+    KP_CASE(hdz_channels_worth_trying),
+    KP_CASE(hdz_tries_from_the_band_picture),
+    KP_CASE(the_scans_try),
+    KP_CASE(a_clean_signal),
+    KP_CASE(a_clean_540p90_signal),
+    KP_CASE(a_clean_1080p30_signal),
+    KP_CASE(two_starts_as_recorded),
+    KP_CASE(strips_add_up),
+    KP_CASE(a_vtx_that_says_a_mode_not_decoded),
+    KP_CASE(the_modes_the_status_tells),
+    KP_CASE(the_band_told),
+    KP_CASE(a_vtx_that_changes_mode),
+    KP_CASE(a_burst_of_misread_headers),
+    KP_CASE(an_off_clock_and_noise),
+    KP_CASE(a_weak_signal),
+    KP_CASE(fast_fades_keep_the_cells_in_place),
+    KP_CASE(samples_go_missing),
+    KP_CASE(nothing_there),
+    KP_CASE(two_antennas_combined_through_fades),
+    KP_CASE(the_better_antenna),
+};
+
 int main(int argc, char **argv) {
-  g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
-  the_carriers();
-  the_frames_room();
-  the_picture();
-  the_osd_in_the_picture();
-  hdz_channels_worth_trying();
-  hdz_tries_from_the_band_picture();
-  the_scans_try();
-  a_clean_signal();
-  a_clean_540p90_signal();
-  a_clean_1080p30_signal();
-  two_starts_as_recorded();
-  strips_add_up();
-  a_vtx_that_says_a_mode_not_decoded();
-  the_modes_the_status_tells();
-  the_band_told();
-  a_vtx_that_changes_mode();
-  a_burst_of_misread_headers();
-  an_off_clock_and_noise();
-  a_weak_signal();
-  fast_fades_keep_the_cells_in_place();
-  samples_go_missing();
-  nothing_there();
-  two_antennas_combined_through_fades();
-  the_better_antenna();
+  for (int i = 1; i < argc; i++) g_verbose |= std::strcmp(argv[i], "-v") == 0;
+  run_cases(kCases, argc, argv);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

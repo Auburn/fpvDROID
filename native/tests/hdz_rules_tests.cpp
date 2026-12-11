@@ -208,18 +208,20 @@ static void where_pictures_are_taken_from() {
   CHECK(p.from() == wide.picture_from);
 }
 
-// How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
-// noise, by the median of the last symbols' shares of cells on the inner points: at 8 dB the header's kind have 0.141
-// there, over the fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the
-// median. And a symbol under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the
-// symbols around it, as the header's kind are.
+// How a symbol's kind is told by its share of cells on the inner points (symbol_kind.h), where how its cells lie
+// does not say (a_symbols_kind_by_how_its_cells_lie has that). The line between picture symbols and the header's kind
+// follows the noise, by the median of the last symbols' shares: at 8 dB the header's kind have 0.141 there, over the
+// fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the median. And a symbol
+// under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the symbols around it,
+// as the header's kind are.
 static void the_kinds_of_symbol() {
   constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
   hdz::SymbolKinds k(kLook);
   uint64_t s = 0;
-  const auto pictures = [&](int n, float share) {  // n symbols with that share: how many are picture symbols
+  // n symbols with that share, their cells lying neither way (a fade's dip): how many are picture symbols
+  const auto pictures = [&](int n, float share) {
     int got = 0;
-    for (int i = 0; i < n; i++) got += k.picture(s++, share);
+    for (int i = 0; i < n; i++) got += k.picture(s++, {.inner = share, .own = share, .axes = 0.0f});
     return got;
   };
   CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
@@ -248,13 +250,48 @@ static void the_kinds_of_symbol() {
   CHECK(!k.faded_picture(60, 0.15f));
 }
 
+// A symbol's kind by how its cells lie (symbol_kind.h picture: `axes`, 16QAM -1, about -0.6 with noise; the header's
+// kind's points on the axes +1), which comes before its share wherever it is sure: the header's kind whose share is
+// over the line (a fast fall of the signal, the running scale lagging: up to 1; a real VTX's header on rec-221735:
+// 0.15 with the line at 0.128), which the line alone took for picture symbols, so that the header's run of 13 was
+// not seen; and picture symbols whose share is under it (a fade's end), 13 of which began a frame where none was.
+// Where the lie does not say, the line. And the line itself is where it was: it goes by the shares alone.
+static void a_symbols_kind_by_how_its_cells_lie() {
+  constexpr int kLook = 15;
+  hdz::SymbolKinds k(kLook), by_share(kLook);
+  uint64_t s = 0;
+  const auto picture = [&](float share, float axes) {  // (the rule does not ask the share by the symbol's own power)
+    by_share.picture(s, {.inner = share, .own = share, .axes = 0.0f});  // the same shares, their lie unknown
+    return k.picture(s++, {.inner = share, .own = share, .axes = axes});
+  };
+  int clean = 0;  // clean picture symbols: the line at 0.129
+  for (int i = 0; i < 200; i++) clean += picture(0.258f, -0.9f);
+  CHECK(clean == 200 && std::fabs(k.line() - 0.129f) < 1e-4f);
+  // points on the axes are the header's kind: clean, in a fall (every point inside the inner square), with a share
+  // just over the line, and in noise (fewer of their cells by the axes: 0.6)
+  CHECK(!picture(0.003f, 0.99f) && !picture(0.99f, 0.96f) && !picture(0.152f, 0.98f) && !picture(0.141f, 0.6f));
+  CHECK(!picture(0.30f, 0.25f));  // (sure from 0.2: lower than the cells' rule asks, a_symbols_cells_by_how_they_lie)
+  // 16QAM's cells are a picture symbol's: a fade's end (the scale too small, no point inside), and in noise
+  CHECK(picture(0.0f, -0.7f) && picture(0.05f, -0.2f));
+  // neither: the line (a header's-kind symbol in a fade's dip is lost as before, noise alone is a picture symbol)
+  CHECK(picture(0.20f, 0.1f) && !picture(0.11f, 0.1f) && picture(0.43f, 0.0f) && !picture(0.05f, -0.1f));
+  // a header: 13 in a row of the header's kind, whatever their shares
+  int run = 0;
+  for (int i = 0; i < 13; i++) run += !picture(i % 2 ? 0.14f : 0.9f, 0.97f);
+  CHECK(run == 13);
+  // the line went by the shares alone: where it would be had none of them been told by its lie
+  for (int i = 0; i < 2 * hdz::SymbolKinds::WIN; i++) picture(i % 3 ? 0.30f : 0.02f, i % 3 ? -0.6f : 0.9f);
+  CHECK(k.line() == by_share.line() && k.line() > 0.129f);
+}
+
 // Whether a symbol inside a frame brings picture cells (symbol_kind.h picture_cells): first by how its cells lie
 // (`axes`: 16QAM -1, about -0.6 with noise; the header's kind's points on the axes +1), where the share's line and
 // the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture).
 static void a_symbols_cells_by_how_they_lie() {
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook);
-  for (uint64_t s = 0; s < 200; s++) k.picture(s, 0.258f);  // clean: the line at 0.129
+  // clean picture symbols: the line at 0.129
+  for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .own = 0.258f, .axes = -0.9f});
   CHECK(std::fabs(k.line() - 0.129f) < 1e-4f);
   // symbols as they come, each asked about kLook later (as the front end equalizes them): as loud as each other but 50
   // (1.3 x: the header's kind's) and 60 (1.12 x)
@@ -302,6 +339,7 @@ int main() {
   a_reading_votes_where_its_frame_ends();
   where_pictures_are_taken_from();
   the_kinds_of_symbol();
+  a_symbols_kind_by_how_its_cells_lie();
   a_symbols_cells_by_how_they_lie();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
