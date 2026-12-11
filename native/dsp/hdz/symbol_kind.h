@@ -19,9 +19,15 @@ namespace hdz {
 
 // The kind of each symbol of a run of them (since a lock, an unlock or a gap: reset()), from measures of it: its power
 // over the band as it came (came()) and, once the front end has equalized it half its channel window later, the share
-// of its cells on the inner points and, inside a frame, how its cells lie (picture_cells).
+// of its cells on the inner points and, inside a frame, how its cells lie (Shares, picture_cells).
 class SymbolKinds {
  public:
+  // What the equalizer measures of a symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol)
+  struct Shares {
+    float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale ...
+    float own;    // ... and by the symbol's own power, which a fast fall of the signal does not push up
+    float axes;   // how they lie: 2 x the share within 22.5 degrees of an axis, less 1 (picture_cells)
+  };
   // look: how many symbols have come after one when it is asked about (FrontEnd look_)
   explicit SymbolKinds(int look) : came_(size_t(look) + 3) { reset(); }
   void reset() {
@@ -54,17 +60,12 @@ class SymbolKinds {
   // symbols 0.9 to 1.0; a fade changes too slowly to matter over two symbols). Only for a symbol with picture symbols
   // around it: next to a header's run the symbols around are of the header's kind too. (picture_cells asks this.)
   bool faded_picture(uint64_t s, float share) const {
-    if (share < MIN || s < 2) return false;
-    float around[4];
-    int n = 0;
-    for (const uint64_t k : {s - 2, s - 1, s + 1, s + 2}) around[n++] = power(k);
-    std::sort(around, around + 4);
-    const float me = power(s);
-    if (me < 0 || around[0] < 0) return false;  // (one of the five did not come)
-    return me < LOUD * 0.5f * (around[1] + around[2]);
+    const float loud = loudness(s);
+    return share >= MIN && loud >= 0 && loud < LOUD;  // (loudness not known: not one)
   }
   // Whether symbol s, inside a frame (from the first symbol its picture's cells are taken from), brings picture cells:
-  // first by how its cells lie, then as picture() said (`picture`) and, where `inside` the picture, faded_picture().
+  // first by how its cells lie, then by the line as picture() left it for this symbol (asked after it) and, where
+  // `inside` the picture, faded_picture().
   //
   // How they lie, `axes`: of the cells every phase carries, 2 x the share whose z^4 has a real part over 0 (within 22.5
   // degrees of an axis), less 1. The header's kind are four points on the axes (MEASURED on the phone's recordings in
@@ -92,15 +93,15 @@ class SymbolKinds {
   // the header's kind inside the pictures taken for picture symbols went from 135 to 10 and the picture symbols missed
   // from 21 to 13, and the frames with a slip in 540p90 crop from 5.0 .. 7.2 % to 0 .. 0.8 %, in 1080p30 from 1.8 ..
   // 2.7 % to none (docs/development.md, HDZero, "Stream slips").
-  bool picture_cells(uint64_t s, float share, float own, float axes, bool picture, bool inside) const {
-    if (axes < AXES_QAM) return true;
-    const float loud = loudness(s), over = std::min(share, own) - line();
-    if (axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
+  bool picture_cells(uint64_t s, const Shares &c, bool inside) const {
+    if (c.axes < AXES_QAM) return true;
+    const float loud = loudness(s), over = std::min(c.inner, c.own) - line();
+    if (c.axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
     if (loud >= LOUDER && over < FAR) return false;
-    return picture || (inside && faded_picture(s, share));
+    return c.inner >= line() || (inside && faded_picture(s, c.inner));
   }
-  // Symbol s's power as it came over the middle two of the four around it (two each side); < 0: not known (one of the
-  // five did not come, or none had power)
+  // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
+  // each side); < 0: not known (one of the five did not come in this run, or those had no power)
   float loudness(uint64_t s) const {
     if (s < 2) return -1;
     float around[4];

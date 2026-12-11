@@ -798,9 +798,9 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // select, where a test's bool times the mask was a chain of narrowing, widening and converting each time; the counts
   // are exact in any order. The error to the nearest level +-0.447 or +-0.894 is |x| minus the level of |x|, the same
   // square as the signed form)
-  // and how the cells lie (Equalized::axes: within 22.5 degrees of an axis, where z^4 is over the real axis, the
-  // smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's own
-  // power (both from |re| and |im| as the error has them)
+  // and how the cells lie (SymbolKinds::Shares::axes: within 22.5 degrees of an axis, where z^4 is over the real axis,
+  // the smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's
+  // own power (both from |re| and |im| as the error has them)
   float innerf = 0, err = 0, axesf = 0, ownf = 0;
   const float t_own = 0.67f * std::sqrt(float(pw / pow_avg_));
   for (int half = 0; half < 2; half++) {
@@ -816,13 +816,13 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
       err += m * (er * er + ei * ei);
     }
   }
-  return {{sc[0], sc[1]}, innerf / float(LAY.n_all_data), err, 2 * axesf / float(LAY.n_all_data) - 1,
-          ownf / float(LAY.n_all_data)};
+  const float n = float(LAY.n_all_data);
+  return {{sc[0], sc[1]}, err, {innerf / n, ownf / n, 2 * axesf / n - 1}};
 }
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const int na = LAY.n_all_data;
-  const bool picture = kinds_.picture(s, e.inner);
+  const bool picture = kinds_.picture(s, e.shares.inner);
   if (picture) {  // ofdm.py's constellation error: symbols with inner-ring points
     const double err = double(e.err) / na, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
@@ -836,7 +836,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
   const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return {};
-  const bool noise = SymbolKinds::noise_alone(e.inner);
+  const bool noise = SymbolKinds::noise_alone(e.shares.inner);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
   picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
@@ -846,7 +846,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: for a mode
   // whose header was not measured, noise can take its last symbols for picture).
   const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.inner, e.own, e.axes, picture, inside))
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not

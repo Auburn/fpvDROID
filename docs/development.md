@@ -287,7 +287,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   header-kind symbols at 14 dB slipped its cells), a lower cap on the noise's line (headers lost), dropping a frame
   whose stream ended short (most of those are good above the slip), the gate on the equalizer's own power of the
   symbols before (weaker in fades).
-- **Stream slips** (`SymbolKinds::picture_cells`; `FrontEnd::equalize_symbol`'s `axes` and `own`): inside a frame's
+- **Stream slips** (`SymbolKinds::picture_cells`, on its `Shares` from `FrontEnd::equalize_symbol`): inside a frame's
   picture a few symbols are of the header's kind and carry no cells (540p90 crop about 4 a frame, mostly 62 apart;
   720p60 one; 1080p30 about 21). One taken for a picture symbol, or a picture symbol passed over, moves every later
   cell of the frame by a symbol's 823 or 824 cells, and the rest of the frame decodes to blocks of garbage from cells
@@ -378,6 +378,8 @@ the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, wat
 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status packet). Of the data link
 the synthetic signal has the status packet alone (no recording of a real
 VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
+The front end's rules by themselves, on numbers and no samples, are `kp_hdz_rules_tests`' (ctest "hdz_rules"): the
+kind of a symbol and whether it brings picture cells, the mode the frames say and the vote on it, the status bytes.
 On the phone (2026-12-06) a VTX in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30
 are what those modes were measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the
 OSD as the app does) decodes such a recording on a PC.
