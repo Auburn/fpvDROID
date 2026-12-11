@@ -112,20 +112,13 @@ endif()
 if(NOT ANDROID)
   enable_testing()
   # A test program whose cases have names (tests/cases.h) gets a ctest entry a case, NAME.CASE, the program run with
-  # that case alone: ctest -j then runs its cases side by side. The names are read out of the program's own table (the
-  # KP_CASE lines of its source; a change to that file configures again), and NAME.cases fails if they are not the
-  # ones the program lists.
-  function(kp_case_tests name target source)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${source})
-    file(READ ${source} text)
-    string(REGEX MATCHALL "KP_CASE\\([A-Za-z0-9_]+\\)" cases "${text}")
-    list(TRANSFORM cases REPLACE "KP_CASE\\((.*)\\)" "\\1")
-    foreach(case ${cases})
-      add_test(NAME ${name}.${case} COMMAND ${target} ${case})
-    endforeach()
-    list(JOIN cases "," cases)
-    add_test(NAME ${name}.cases COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${target}> -DCASES=${cases}
-             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_cases.cmake)
+  # that case alone: ctest -j then runs its cases side by side. ctest asks the program for the names when it runs
+  # (cmake/case_tests.cmake), as CMake's gtest_discover_tests does.
+  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/case_tests.cmake)
+  function(kp_case_tests name target)
+    set(entries ${CMAKE_CURRENT_BINARY_DIR}/${name}_cases.cmake)
+    file(GENERATE OUTPUT ${entries} CONTENT "kp_case_entries(${name} \"$<TARGET_FILE:${target}>\")\n")
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${entries})
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
@@ -151,7 +144,7 @@ if(NOT ANDROID)
   add_executable(kp_weak_signal_tests tests/weak_signal_tests.cpp)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
-  kp_case_tests(weak_signal kp_weak_signal_tests tests/weak_signal_tests.cpp)
+  kp_case_tests(weak_signal kp_weak_signal_tests)
   # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
   add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
@@ -181,7 +174,7 @@ if(NOT ANDROID)
   target_include_directories(kp_hdz_tests PRIVATE tools radio)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
-  kp_case_tests(hdz kp_hdz_tests tests/hdz_tests.cpp)
+  kp_case_tests(hdz kp_hdz_tests)
   # ... and the rules its front end goes by, each by itself on numbers: a symbol's kind (dsp/hdz/symbol_kind.h), the
   # mode the frames and the VTX's status say (dsp/hdz/mode.h)
   add_executable(kp_hdz_rules_tests tests/hdz_rules_tests.cpp)

@@ -3,7 +3,7 @@
 //   PROGRAM            every case, in the table's order
 //   PROGRAM NAME...    those cases alone
 //   PROGRAM --list     the cases' names, a line each
-// The table is the program's own: its KP_CASE(function) lines, which CMake reads for the names too.
+// The table is the program's own, its KP_CASE(function) lines, and the only list: ctest asks for it (--list).
 #pragma once
 
 #include <cstdio>

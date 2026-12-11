@@ -480,9 +480,9 @@ Give ctest its `-j`: one after another the tests take about four minutes (most o
 transmitter making its signal), twelve at once half a minute. The two long programs, `kp_hdz_tests` and
 `kp_weak_signal_tests`, are a ctest entry a case for that (`hdz.a_weak_signal`, ...), each the program run with that
 case alone (`native/tests/cases.h`). A new case there is its function and a `KP_CASE` line in the program's table;
-CMake reads the names from those lines, and `hdz.cases` and `weak_signal.cases` fail if ctest's entries are not the
-cases the program lists. `kp_hdz_watch_tests` stays one entry: its watches run the radio's threads at the adapter's
-pace, one after another, and its 30 s are that half minute (ctest begins with it).
+ctest asks the program for its cases (`--list`) each time it runs. `kp_hdz_watch_tests` stays one entry: its watches
+run the radio's threads at the adapter's pace, one after another, and its 30 s are that half minute (ctest begins
+with it).
 
 The app's own code runs without a phone, in JVM tests (Robolectric) against a stand-in for the native side:
 the activity and the adapter's state machine through a failed start, a radio that dies or stalls, the USB 3
