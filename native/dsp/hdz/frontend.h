@@ -167,7 +167,8 @@ class FrontEnd {
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
-  void take_cells(int ph, const float *scale, float err);
+  template <bool DOUBT>
+  void take_cells(int ph, const float *scale, float err);  // DOUBT: with each cell's doubts (set_doubt)
   // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
   void eq_event(EqIn::Kind k, uint32_t n = 0);
   void eq_apply(EqIn::Kind k, uint32_t n = 0);
