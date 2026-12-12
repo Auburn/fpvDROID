@@ -273,7 +273,7 @@ static void nothing_there() {
 
 // A VTX switched on after a while of its noise alone, the front end trying for a lock all along, 100 symbols apart:
 // each try after one that found no prefix looks at its two halves' sums before it asks cp_start (FrontEnd::
-// prefix_may_be). That must never cost a lock: the front end locks at the try whose 200 symbols a fresh front end
+// acq_prefix). That must never cost a lock: the front end locks at the try whose 200 symbols a fresh front end
 // locks to at once (its first try asks cp_start straight away), and not at a later one; the two tries before hold too
 // little of the signal for either. Fed a symbol period at a time, try j is made with the piece that ends 100 j + 201
 // periods in. In both bands, one antenna and two.

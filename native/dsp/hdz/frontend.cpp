@@ -19,6 +19,14 @@ namespace {
 
 using cf = std::complex<float>;
 constexpr int ACQ_SYMS = 200;             // symbols cp_start averages (ofdm.symbols)
+// cp_start's line: the prefix is the CP places that agree to half the samples' power (ofdm.py); and the line of a try
+// for a lock that looks first (FrontEnd::acq_prefix), a fiftieth under it. The look's sums are cp_start's added in
+// another order, which rounding alone tells apart: each place's sum is of up to 400 float products (two antennas), so
+// each of the two is within 402 x 2^-24 of the products' magnitudes summed, and those, over the prefix's 32 places,
+// come to at most the 200 symbols' power (Cauchy-Schwarz; the samples N on as strong), 33 times the line's scale: the
+// two differ by 0.65 % of the line at the very most, the power's own rounding included (0.02 % with the power spread
+// over the period, as noise's and a signal's is; MEASURED: 3e-7). So where cp_start finds the prefix, the look does.
+constexpr double PREFIX_LINE = 0.5, LOOK_LINE = 0.49;
 constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band up with the mask
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
 // FrontEnd::cycle_ with nothing known: any place in the mode's cycle of long frames (mode.h)
@@ -145,22 +153,6 @@ float corr_add(const float *__restrict x, const float *__restrict y, float *__re
   return pw;
 }
 
-// ofdm.cp_start's search in the prefix sums (FrontEnd::prefix_sums) of `syms` symbols whose samples' power is `power`
-// each: the place in the period from which the 32 places agree best (best_i, and their sum best_w). False when that
-// is under `line` of their power (ofdm.py: half).
-bool prefix_in(const float *fr, const float *fi, int syms, double power, double line, int &best_i, std::complex<double> &best_w) {
-  std::complex<double> f[T];
-  for (int n = 0; n < T; n++) f[n] = {fr[n], fi[n]};
-  std::complex<double> w = 0;
-  best_w = 0, best_i = 0;
-  for (int m = 0; m < CP; m++) w += f[m];
-  for (int i = 0; i < T; i++) {
-    if (std::abs(w) > std::abs(best_w)) best_w = w, best_i = i;
-    w += f[(i + CP) % T] - f[i];
-  }
-  return std::abs(best_w) >= line * (CP * syms * power + 1e-30);
-}
-
 }  // namespace
 
 FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
@@ -198,9 +190,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM),
-      shown_mode_(&vtx_mode_.mode()),
-      half_r_(T),
-      half_i_(T) {}
+      shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
@@ -250,82 +240,87 @@ void FrontEnd::run(const FrameFn &on_frame) {
   }
 }
 
-// The cyclic prefix's sums of `syms` symbols of samples at `a` on: every sample against the one N later, summed per
-// place in the symbol period onto (fr, fi). Returns the samples' power, summed.
+// ofdm.cp_start's sums of `syms` symbols of samples from `at` on.
 // (two antennas: one sum. Each antenna's products turn by the carrier offset alone, whatever its channel.)
 // (sample by sample in double this was one block's work 20 times over for a re-lock (a fade asks for many in a row and
 // the Quest's front end then fell behind): float sums over the ring's straight runs, symbol by symbol)
-double FrontEnd::prefix_sums(uint64_t a, int syms, float *fr, float *fi) const {
-  double power = 0;
+FrontEnd::PrefixSums FrontEnd::prefix_sums(uint64_t at, int syms) const {
+  PrefixSums s{at, syms};
   for (int x = 0; x < ants_; x++)
-    for (int s = 0; s < syms; s++)
+    for (int k = 0; k < syms; k++)
       for (int n = 0; n < T;) {
-        const uint64_t i = (a + uint64_t(s) * T + n) & (RING - 1), j = (i + N) & (RING - 1);
+        const uint64_t i = (at + uint64_t(k) * T + n) & (RING - 1), j = (i + N) & (RING - 1);
         const int len = int(std::min<uint64_t>(T - n, RING - std::max(i, j)));
-        power += corr_add(reinterpret_cast<const float *>(&ring_[x][i]), reinterpret_cast<const float *>(&ring_[x][j]), fr + n, fi + n, len);
+        s.power += corr_add(reinterpret_cast<const float *>(&ring_[x][i]), reinterpret_cast<const float *>(&ring_[x][j]), s.re + n, s.im + n, len);
         n += len;
       }
-  return power;
+  return s;
+}
+
+void FrontEnd::PrefixSums::add(const PrefixSums &next) {
+  for (int n = 0; n < T; n++) re[n] += next.re[n], im[n] += next.im[n];
+  power += next.power, syms += next.syms;
+}
+
+// The place in the period from which the CP places agree best (best_i, and their sum best_w). False when that is under
+// `line` of the samples' power.
+bool FrontEnd::PrefixSums::search(double line, int &best_i, std::complex<double> &best_w) const {
+  const double p = power / (double(syms) * T);
+  std::complex<double> f[T];
+  for (int n = 0; n < T; n++) f[n] = {re[n], im[n]};
+  std::complex<double> w = 0;
+  best_w = 0, best_i = 0;
+  for (int m = 0; m < CP; m++) w += f[m];
+  for (int i = 0; i < T; i++) {
+    if (std::abs(w) > std::abs(best_w)) best_w = w, best_i = i;
+    w += f[(i + CP) % T] - f[i];
+  }
+  return std::abs(best_w) >= line * (CP * syms * p + 1e-30);
 }
 
 // ofdm.cp_start: where in a symbol period the cyclic prefix starts, from `syms` symbols of samples at `a` on (the
 // prefix is the 32 places that agree). False when there is no such place. best_w's angle is the carrier's offset
 // within a carrier spacing.
 bool FrontEnd::cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const {
-  float fr[T] = {}, fi[T] = {};
-  const double power = prefix_sums(a, syms, fr, fi) / (double(syms) * T);
-  return prefix_in(fr, fi, syms, power, 0.5, best_i, best_w);
+  return prefix_sums(a, syms).search(PREFIX_LINE, best_i, best_w);
 }
 
-// The prefix sums of the 100 symbols from `at` on, kept for the next try of acquire() (prefix_may_be).
-void FrontEnd::keep_half(uint64_t at) {
-  std::fill(half_r_.begin(), half_r_.end(), 0.0f), std::fill(half_i_.begin(), half_i_.end(), 0.0f);
-  half_power_ = prefix_sums(at, ACQ_SYMS / 2, half_r_.data(), half_i_.data());
-  half_at_ = at;
+// cp_start over acquire's 200 symbols at `a`. With no signal the tries come 100 symbols apart, so cp_start summed every
+// sample twice, and that was nearly all the thread did (docs/development.md, "No signal"). So a try that finds no
+// prefix keeps its second half's sums (kept_), and the next try, whose first half that is, sums its own second half
+// alone and looks first: the two halves' sums added, and the search with LOOK_LINE. Only where that may find the prefix
+// is cp_start asked, and it takes it as it always did: every lock is the one it was. After a prefix was found (a lock,
+// or a signal too weak for the band's mask) the next try asks cp_start straight away.
+bool FrontEnd::acq_prefix(uint64_t a, int &best_i, std::complex<double> &best_w) {
+  const uint64_t second = a + uint64_t(ACQ_SYMS / 2) * T;
+  if (kept_.at == a) {
+    PrefixSums both = kept_;
+    kept_ = prefix_sums(second, ACQ_SYMS / 2);
+    both.add(kept_);
+    int at;
+    std::complex<double> w;
+    if (!both.search(LOOK_LINE, at, w)) return false;
+  }
+  if (cp_start(a, ACQ_SYMS, best_i, best_w)) {
+    kept_.at = PrefixSums::NONE;
+    return true;
+  }
+  if (kept_.at != second) kept_ = prefix_sums(second, ACQ_SYMS / 2);
+  return false;
 }
 
-// Whether cp_start may find the prefix in the 200 symbols at `a` on, whose first 100 the try before summed (kept:
-// keep_half): the next 100 summed and kept in their place, the two added, and the search with a line a fiftieth under
-// cp_start's. These are cp_start's sums added in another order, which only rounding tells apart: each adds at most 400
-// float products (two antennas), so the two can differ by 0.3 % of cp_start's line at the very most (MEASURED: 3e-7
-// of it at most, over some 18 000 tries on real and synthetic signals). So where cp_start finds a prefix, this finds
-// one too.
-bool FrontEnd::prefix_may_be(uint64_t a) {
-  float fr[T], fi[T];
-  std::copy(half_r_.begin(), half_r_.end(), fr), std::copy(half_i_.begin(), half_i_.end(), fi);
-  const double first = half_power_;
-  keep_half(a + uint64_t(ACQ_SYMS / 2) * T);
-  for (int n = 0; n < T; n++) fr[n] += half_r_[n], fi[n] += half_i_[n];
-  int at;
-  std::complex<double> w;
-  return prefix_in(fr, fi, ACQ_SYMS, (first + half_power_) / (double(ACQ_SYMS) * T), 0.49, at, w);
-}
-
-// cp_start over 200 symbols, then ofdm.symbols' whole-carrier search. True when locked.
-// With no signal the tries come 100 symbols apart, each summing the prefix over 200: every sample twice, and nearly all
-// the thread did (docs/development.md, "No signal"). So a try after one whose sums found no prefix looks first
-// (prefix_may_be: its second 100 symbols' sums added to the first 100's, which that try kept) and asks cp_start only
-// where the look may find a prefix: with no signal each sample is summed once, and where a prefix is, cp_start takes it
-// as it always did. After a prefix was found (a lock, or a signal too weak for the band's mask) the next try asks
-// cp_start straight away.
+// acq_prefix (cp_start over 200 symbols), then ofdm.symbols' whole-carrier search. True when locked.
 bool FrontEnd::acquire() {
-  const uint64_t need = uint64_t(ACQ_SYMS) * T + N + CP, half = uint64_t(ACQ_SYMS / 2) * T;
+  const uint64_t need = uint64_t(ACQ_SYMS) * T + N + CP;
   if (ny_ > RING / 2 && acq_from_ < ny_ - RING / 2) acq_from_ = ny_ - RING / 2;  // stale: start from recent samples
   if (ny_ < acq_from_ + need) return false;
   const uint64_t a = acq_from_;
-  const bool looked = half_at_ == a;  // (kept sums are the samples' alone: those from `a` on are this try's)
-  if (looked && !prefix_may_be(a)) {
-    acq_from_ += half;
-    return false;
-  }
   std::complex<double> best_w;
   int best_i;
-  if (!cp_start(a, ACQ_SYMS, best_i, best_w)) {  // no cyclic prefix: not an HDZero signal (at this offset)
-    if (!looked) keep_half(a + half);
-    acq_from_ += half;
+  if (!acq_prefix(a, best_i, best_w)) {  // no cyclic prefix: not an HDZero signal (at this offset)
+    acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
   }
-  half_at_ = NO_HALF;  // (the next try asks cp_start straight away)
   const double fine = -std::arg(best_w) / (2 * M_PI) * fs_ / N;
   // power per FFT bin over SEARCH_SYMS symbols, then the whole-carrier shift that lines the occupied band and the
   // empty centre carriers up with the mask
@@ -349,7 +344,7 @@ bool FrontEnd::acquire() {
     if (o - h > best_score) best_score = o - h, best_d = d, occ = o, hole = h;
   }
   if (!(hole < 0.25 * occ)) {  // no empty centre where the mask puts it: wrong offset, or not HDZero
-    acq_from_ += half;
+    acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
   }
   locked_ = true;

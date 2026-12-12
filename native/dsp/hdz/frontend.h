@@ -102,10 +102,20 @@ class FrontEnd {
   using cf = std::complex<float>;
   void run(const FrameFn &on_frame);
   bool acquire();
-  double prefix_sums(uint64_t a, int syms, float *fr, float *fi) const;
+  // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
+  // sample against the one N later (re, im), and the samples' power, summed
+  struct PrefixSums {
+    static constexpr uint64_t NONE = ~uint64_t(0);  // at: no samples
+    uint64_t at = NONE;
+    int syms = 0;
+    double power = 0;
+    float re[T] = {}, im[T] = {};
+    void add(const PrefixSums &next);  // with the sums of the symbols after these: the sums of both
+    bool search(double line, int &best_i, std::complex<double> &best_w) const;  // ofdm.cp_start's search
+  };
+  PrefixSums prefix_sums(uint64_t at, int syms) const;
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
-  void keep_half(uint64_t at);
-  bool prefix_may_be(uint64_t a);
+  bool acq_prefix(uint64_t a, int &best_i, std::complex<double> &best_w);  // acquire's cp_start, looked at first
   bool prefix_move(int &move) const;  // where the cyclic prefix puts the symbols' start from the window's (track)
   bool move_window(int move);
   void fresh_symbols();
@@ -255,12 +265,8 @@ class FrontEnd {
   int read_run_ = 0;                     // ... and the symbols it has read in a row since
   uint64_t unread_from_ = 0;             // equalizer's side: the first symbol it says it cannot read
   std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
-  // acquire(): the prefix sums of the 100 symbols from half_at_ on (keep_half), the last try's second half, which is
-  // the next try's first (prefix_may_be). NO_HALF: none.
-  static constexpr uint64_t NO_HALF = ~uint64_t(0);
-  uint64_t half_at_ = NO_HALF;
-  double half_power_ = 0;
-  std::vector<float> half_r_, half_i_;  // T each
+  // acq_prefix: the sums of the last try's second half, the next try's first, when that try found no prefix
+  PrefixSums kept_;
 };
 
 }  // namespace hdz
