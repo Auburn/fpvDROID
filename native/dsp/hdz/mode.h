@@ -345,10 +345,10 @@ class PictureStart {
  public:
   explicit PictureStart(const Mode &m) { mode(m); }
   // The frames go by m from now on: what was learned of another mode goes.
-  void mode(const Mode &m) {
+  [[gnu::noinline]] void mode(const Mode &m) {
     first_ = from_ = m.picture_from;
-    learn_ = !m.measured;
-    forget();
+    learn_ = !m.measured, n_ = 0;
+    std::fill(std::begin(began_), std::end(began_), uint16_t(0));
   }
   void frame_begins() { run_ = 0; }  // a frame begins: its picture has not
   // The frame's symbol s (from the mode's picture_from on): a picture symbol or not. `teaches`: where this frame's
@@ -366,14 +366,13 @@ class PictureStart {
   static constexpr unsigned ENOUGH = 256;  // frames learned from before the pictures are taken from a later symbol
   static constexpr unsigned SHARE = 256;   // a start counts when a 256th of those frames began there (two at least)
   static constexpr unsigned FULL = 4096;   // frames at which the counts are halved (the shares stay)
+  // The SPAN counts add up to the frames that have taught: once ENOUGH have, one of them has its share; and halved,
+  // they still add up to more than ENOUGH, so the ENOUGH-th frame comes once a mode
+  static_assert(SPAN <= SHARE && 2 * SPAN <= ENOUGH && FULL - SPAN > 2 * ENOUGH, "a start found, the first once a mode");
 
  private:
-  // (once a frame, and forget() once a mode: kept out of the front end's per-symbol code, whose loops come out longer
-  // on arm64 with them inlined)
-  [[gnu::noinline]] void forget() {
-    learned_ = false, n_ = 0;
-    std::fill(std::begin(began_), std::end(began_), uint16_t(0));
-  }
+  // (once a frame, and mode() once a mode: kept out of the front end's per-symbol code, whose loops come out longer on
+  // arm64 with them inlined)
   [[gnu::noinline]] void began(int at) {
     began_[std::min(at - first_, SPAN - 1)]++;
     if (++n_ == FULL) {
@@ -383,18 +382,16 @@ class PictureStart {
     if (n_ < ENOUGH) return;
     const unsigned least = std::max(2u, n_ / SHARE);
     int i = 0;
-    while (i < SPAN && began_[i] < least) i++;
-    if (i == SPAN) return;
-    // the first start learned; after it an earlier one at once (a frame cut is static for certain), a later one only
-    // once the start it has is down to half a share
-    if (!learned_ || first_ + i < from_ || began_[from_ - first_] < least / 2) from_ = first_ + i, learned_ = true;
+    while (began_[i] < least) i++;
+    // the first start learned, at the ENOUGH-th frame; after it an earlier one at once (a frame cut is static for
+    // certain), a later one only once the start it has is down to half a share
+    if (n_ == ENOUGH || first_ + i < from_ || began_[from_ - first_] < least / 2) from_ = first_ + i;
   }
 
   // (148 bytes, 4-aligned: FrontEnd's equalizer arrays come after this, and its per-carrier loops are as long on arm64
   // at these offsets as at those of the 48 bytes this was before; an 8-byte move once made two of them longer)
   uint16_t began_[SPAN] = {};    // how many frames' pictures began at each symbol from first_ on
-  bool learn_ = false;           // from_ is learned (a mode whose picture_from was not measured) ...
-  bool learned_ = false;         // ... and has been: it is a start that frames taught
+  bool learn_ = false;           // from_ is learned (a mode whose picture_from was not measured)
   int first_ = 0, from_ = 0;     // the mode's picture_from, and where its pictures are taken from
   int run_ = 0;                  // the frame's picture symbols in a row from its picture_from, up to 3
   unsigned n_ = 0;               // frames that have taught (the counts' sum)
