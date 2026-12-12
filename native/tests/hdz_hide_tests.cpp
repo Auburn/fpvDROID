@@ -121,8 +121,9 @@ static void hiding_badly_received_blocks() {
       CHECK(age[2] == round % (hdz::kHideColourFrames + 1) && age[3] == age[2]);
       CHECK(age7[0] == 0 && age7[1] == 0 && age7[2] == 0 && age7[3] == round % (hdz::kHideColourFrames + 1));
     }
-    // b twice after a, its colour the same both times: the second time it is as the one that came before, and shown
-    // (the luma is kept on); and a's own cells with the doubts after a: their colour is as the one shown
+    // b twice after a, its colour 6 levels on the second time (other cells, within kHideAgree of the colour that came
+    // the first time): then it is as the one that came before, and shown (the luma is kept on); and a's own cells with
+    // the doubts after a: their colour is as the one shown
     state.clear();
     hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);
     later(0);
@@ -131,6 +132,10 @@ static void hiding_badly_received_blocks() {
     hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
     expected(true, true);
     CHECK(out == picture(pm));
+    for (int rr = 0; rr < m.rows; rr++)
+      for (int u = 0; u < m.units; u++) pb.cb[rr][u] += 6, pb.cr[rr][u] += 6;
+    hdztx::encode(pb, m, b);
+    doubt(b);
     hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
     expected(true, false);
     CHECK(out == picture(pm));
