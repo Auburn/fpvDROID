@@ -950,9 +950,8 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
 // The symbol in eq_ is a picture symbol: its cells onto the frame's. Decisions (ofdm.decide) as the four stream bits
 // of thumb.stream_bits, XORed with the pattern, for every carrier (no branches: vectorises), with set_doubt each cell's
 // doubts above its bits (err: the symbol's squared error to the nearest points, summed over its LAY.n_all_data cells,
-// as equalize_symbol gives it); then this pilot phase's data cells of them, from the highest carrier down. (DOUBT: a
-// template, so that without the doubts the function is what it was before them: with the call after its loop the
-// NDK's clang laid the loop out otherwise, 2 % more instructions.)
+// as equalize_symbol gives it); then this pilot phase's data cells of them, from the highest carrier down.
+// (DOUBT, a template: without the doubts the function is as it was, which a call after its loop changed on arm64.)
 // The decisions are written from the highest carrier down, so the cells of carriers next to each other lie as the
 // stream has them and go over a piece at a time, each a whole PIECE bytes of which the next piece overwrites what was
 // not its own. (A cell at a time through the carrier list costs ~6 cycles a cell on an LG G7, more than the

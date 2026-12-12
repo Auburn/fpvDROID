@@ -364,7 +364,8 @@ template <class D>
 void chroma(const Bits &x, int32_t out[16], D &dmg) {
   const int code = x.num(0, 5), w4 = x.num(5, 3), w8 = x.num(8, 2);
   const bool colour = code != 0;  // code 0: no mean or level-1 values (all 0), nor sign bits for them
-  int p = head(x, 10, colour ? LUMA_TAB[code] : Lw{0, 0}, CDC_STEP * 8, CLOW << 2, colour ? CZERO_1 : ZERO_NONE, out, dmg);
+  int p = head(x, 10, colour ? LUMA_TAB[code] : Lw{0, 0}, CDC_STEP * 8, CLOW << 2, colour ? CZERO_1 : ZERO_NONE, out,
+               dmg);
   p = group(x, colour ? p : 10, out + 4, 4, w4, w4, CLOW << 1, CZERO_4, dmg);
   group(x, p, out + 8, 8, w8, w8, CLOW, ZERO_NONE, dmg);
 }
@@ -406,14 +407,14 @@ inline bool any_doubted(const uint8_t *cells, int n) {
   return all & (kSignDoubt | kLevelDoubt);
 }
 
-// The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure bit
-// of the pair has a chance of 1 in 21 or more, the other one less).
+// The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure
+// bit of the pair has a chance of 1 in 21 or more, the other one less).
 constexpr float P_DOUBTED = 0.2f;
 
-// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse tells it the block's values
-// (D above), in the coefficients' units: a value's sign bit moves it by twice the value (a size of 0 standing for
-// something from one side to the other), a bit of its size by its place's worth of steps, a bit the block does not
-// read by nothing.
+// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse tells it the block's
+// values (D above), in the coefficients' units: a value's sign bit moves it by twice the value (a size of 0 standing
+// for something from one side to the other), a bit of its size by its place's worth of steps, a bit the block does
+// not read by nothing.
 struct Damage {
   Bits doubt;       // the block's doubted bits, laid out as its stream bits
   int32_t sum = 0;  // of its values' doubted bits
@@ -523,7 +524,7 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
       if constexpr (!HIDE) {
         colour_line(Y[i], Cb[i], Cr[i], line, w);
       } else {
-        for (int b = 0, end; b < blocks; b = end + 1) {  // the blocks shown, run by run: all but those kept (block `end`)
+        for (int b = 0, end; b < blocks; b = end + 1) {  // the blocks shown, run by run: all but those kept (`end`)
           for (end = b; end < blocks && !held[end];) end++;
           colour_line(Y[i] + 8 * b, Cb[i] + 8 * b, Cr[i] + 8 * b, line + 32 * b, 8 * (end - b));
         }

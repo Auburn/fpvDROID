@@ -8,10 +8,10 @@ namespace hdz {
 // (kCellBits: the signs of I and Q, then whether each is on the outer level), and above them its doubts:
 // kSignDoubt when its less sure sign bit's log-likelihood ratio t is under kDoubtT (a chance of being wrong over 1 in
 // 21), kLevelDoubt the same of its less sure level bit. For a sign bit t = 2 a |x| / s2, for a level bit
-// a |(|x| - 1.5 a)| / s2, with x that bit's coordinate of the cell's equalized point, a the inner level (0.447) and s2 the
-// noise power per coordinate, which the symbol's own error to the nearest points gives (the mean square: the noise has
-// heavy tails, which a fit to its core would miss). blocks.h Hide puts the doubts to use, with what each bit does to its
-// block. (Measured: finer doubts, two bits each, or one for each of the four bits, found no more.)
+// a |(|x| - 1.5 a)| / s2, with x that bit's coordinate of the cell's equalized point, a the inner level (0.447) and s2
+// the noise power per coordinate, which the symbol's own error to the nearest points gives (the mean square: the noise
+// has heavy tails, which a fit to its core would miss). blocks.h Hide puts the doubts to use, with what each bit does
+// to its block. (Measured: finer doubts, two bits each, or one for each of the four bits, found no more.)
 constexpr uint8_t kCellBits = 0x0f, kSignDoubt = 0x10, kLevelDoubt = 0x20;
 constexpr float kDoubtT = 3;
 
