@@ -18,7 +18,228 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class MenuControlScenariosTest : MenuScenarioSteps() {
-    // ------------------------------------------------------------------------------------------ sliders
+    @Test
+    fun recordingCanBeStoppedThroughLossOfSyncAndScanningFinalizesTheClip() {
+        running()
+        fake.locked = true
+        advance(300)
+        assertFalse(pill("Record").isShown)
+        closeTheMenu()
+        tapOn(pill("Record"))
+        assertFalse(menuShowing)
+        fake.locked = false
+        fake.screenGeneration = 2
+        advance(300)
+        assertFalse(fake.clipStopped)
+        assertTrue(pill("Stop recording").isEnabled)
+        activity.onBackPressed()
+        fades()
+        click(pill("Scan"))
+        assertTrue(fake.clipStopped)
+        checkNotNull(fake.clipDone).invoke("Saved test clip")
+        assertFalse(pill("Record").isShown)
+    }
+
+    @Test
+    fun recordingOptionsAreIndependentAndAutoStopUsesTheRenderer() {
+        running()
+        showTab("Recording")
+        click(control("Auto-stop"))
+        assertTrue(savedSettings().autoStop)
+        assertFalse(savedSettings().autoRecord)
+        fake.locked = true
+        advance(1500)
+        assertEquals(null, fake.clipDone)
+        closeTheMenu()
+        tapOn(pill("Record"))
+        fake.locked = false
+        advance(500)
+        assertFalse(fake.clipStopped)
+        // A fade and a new picture can both happen before Android polls. Both transitions still count.
+        fake.screenGeneration += 2
+        fake.locked = true
+        advance(300)
+        assertTrue(fake.clipStopped)
+    }
+
+    @Test
+    fun autoRecordWaitsForLockAndHonoursManualStopUntilTheNextFeed() {
+        running()
+        showTab("Recording")
+        click(control("Auto-record"))
+        assertTrue(savedSettings().autoRecord)
+        assertFalse(savedSettings().autoStop)
+        fake.locked = true
+        advance(700)
+        assertEquals(null, fake.clipDone)
+        fake.locked = false
+        advance(300)
+        fake.locked = true
+        advance(1500)
+        val first = checkNotNull(fake.clipDone)
+        closeTheMenu()
+        tapOn(pill("Stop recording"))
+        first("Saved test clip")
+        advance(1500)
+        assertTrue(fake.clipDone === first)
+        fake.screenGeneration += 2
+        advance(1500)
+        assertTrue(fake.clipDone !== first)
+    }
+
+    @Test
+    fun reacquisitionWaitsForThePreviousClipToFinishSaving() {
+        running()
+        showTab("Recording")
+        click(control("Auto-record"))
+        click(control("Auto-stop"))
+        fake.locked = true
+        advance(1500)
+        val first = checkNotNull(fake.clipDone)
+        fake.screenGeneration = 2
+        advance(300)
+        assertTrue(fake.clipStopped)
+        fake.screenGeneration = 3
+        advance(1500)
+        assertTrue(fake.clipDone === first)
+        first("Saved test clip")
+        assertTrue(fake.clipDone !== first)
+    }
+
+    @Test
+    fun shortMenuCanScrollToRecordingWhileKeepingThePreviewVisible() {
+        running()
+        layOut(w = 1600, h = 640)
+        val recordingTab = tab("Recording")
+        val rail = recordingTab.parent.parent as android.widget.ScrollView
+        assertTrue(rail.canScrollVertically(1))
+        rail.scrollTo(0, recordingTab.bottom)
+        val visible = android.graphics.Rect()
+        assertTrue(recordingTab.getGlobalVisibleRect(visible))
+        assertEquals(recordingTab.height, visible.height())
+        assertTrue(preview().getGlobalVisibleRect(visible))
+        val centre = at(recordingTab)
+        val down = SystemClock.uptimeMillis()
+        finger(MotionEvent.ACTION_DOWN, centre[0], centre[1], down)
+        finger(MotionEvent.ACTION_UP, centre[0], centre[1], down)
+        settle()
+        assertEquals(Tab.RECORDING, menu.tab)
+    }
+
+    @Test
+    fun bitrateEditorValidatesTheEncoderRangeAndOnlyChangesSubsequentClips() {
+        running()
+        fake.locked = true
+        advance(300)
+        showTab("Recording")
+        fun editor(): android.app.AlertDialog {
+            click(control("Bitrate"))
+            val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            chooser.listView.performItemClick(null, chooser.listView.count - 1, 0)
+            return org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        }
+        val dialog = editor()
+        val field = views(dialog.window!!.decorView).filterIsInstance<android.widget.EditText>().single()
+        val save = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        assertEquals("6", field.text.toString())
+        field.setText("0")
+        save.performClick()
+        assertTrue(dialog.isShowing)
+        field.setText("26")
+        save.performClick()
+        assertTrue(dialog.isShowing)
+        assertEquals(DEFAULT_DVR_BITRATE, savedSettings().dvrBitrate)
+        field.setText("8.75")
+        save.performClick()
+        assertFalse(dialog.isShowing)
+        assertEquals(8_750_000, savedSettings().dvrBitrate)
+        assertEquals(8_750_000, DvrFormat.sizes(false).first().mediaFormat("video/hevc", 8_750_000)
+            .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
+        closeTheMenu()
+        tapOn(pill("Record"))
+        assertEquals(8_750_000, fake.clipBitrate)
+        activity.onBackPressed()
+        fades()
+        editor().getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick()
+        settle()   // Android dispatches the standard dialog button's callback through the main looper.
+        assertEquals(DvrQuality.BALANCED, savedSettings().dvrQuality)
+        assertEquals(8_750_000, savedSettings().dvrBitrate) // retained for the next custom edit
+        assertEquals(8_750_000, fake.clipBitrate)
+    }
+
+    @Test
+    fun rejectedHevcEglSurfaceClosesBeforeAvcFeedsOnItsOwnThread() {
+        val output = DvrFormat.sizes(true).single()
+        val candidates = listOf("video/hevc", "video/avc").map { mime ->
+            DvrCandidate(output, DvrEncoder(mime, 1..12_000_000, mime), DEFAULT_DVR_BITRATE)
+        }
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val input = startDvrCandidate(candidates) { candidate ->
+            val mime = candidate.encoder.mime
+            var owner: Thread? = null
+            startDvrInput({
+                events.add("open $mime")
+                owner = Thread.currentThread()
+                mime == "video/avc"
+            }, {
+                events.add("feed $mime on owner=${Thread.currentThread() === owner}")
+            }, {
+                events.add("close $mime on owner=${Thread.currentThread() === owner}")
+            })
+        }
+        input.join()
+        assertEquals(listOf("open video/hevc", "close video/hevc on owner=true", "open video/avc",
+            "feed video/avc on owner=true", "close video/avc on owner=true"), events)
+    }
+
+    @Test
+    fun nativeRasterAndCodecFallbackRespectTheRequestedRate() {
+        val (ntsc, cropped) = DvrFormat.sizes(false)
+        val pal = DvrFormat.sizes(true).single()
+        val avc = DvrEncoder("avc", 1..20_000_000, "video/avc")
+        val hevc = DvrEncoder("hevc", 1..10_000_000, "video/hevc")
+        val formats = mapOf(ntsc to listOf(avc, hevc), cropped to listOf(hevc), pal to listOf(avc))
+        val balanced = DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE)
+        assertEquals(listOf(DvrCandidate(ntsc, hevc, 5_000_000), DvrCandidate(cropped, hevc, 5_000_000),
+            DvrCandidate(ntsc, avc, 6_000_000)), DvrEncoders.candidates(formats, false, balanced))
+        val best = balanced.copy(quality = DvrQuality.BEST)
+        assertEquals(10_000_000, DvrEncoders.candidates(formats, false, best).first().bitrate)
+        val custom = DvrBitrate(DvrQuality.CUSTOM, 12_000_000)
+        assertEquals(listOf(DvrCandidate(ntsc, avc, custom.custom)), DvrEncoders.candidates(formats, false, custom))
+        assertTrue(DvrEncoders.supports(formats, null, custom))
+        assertFalse(DvrEncoders.supports(formats, null, custom.copy(custom = 21_000_000)))
+        assertEquals(6_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
+
+        for (size in listOf(ntsc, cropped, pal)) for (wide in listOf(false, true)) {
+            val format = size.mediaFormat(hevc.mime)
+            size.setPixelAspect(format, wide)
+            val w = format.getInteger(android.media.MediaFormat.KEY_PIXEL_ASPECT_RATIO_WIDTH)
+            val h = format.getInteger(android.media.MediaFormat.KEY_PIXEL_ASPECT_RATIO_HEIGHT)
+            assertEquals(size.height * h * (if (wide) 16 else 4), size.width * w * (if (wide) 9 else 3))
+        }
+    }
+
+    @Test
+    fun bitrateProfilesPreserveLegacyCustomRates() {
+        assertEquals(DvrQuality.BALANCED, savedSettings().dvrQuality)
+        savedSettings().dvrBitrate = 8_500_000  // only this key exists on an upgrade from the custom-only DVR
+        assertEquals(DvrQuality.CUSTOM, savedSettings().dvrQuality)
+        running()
+        fake.locked = true
+        advance(300)
+        showTab("Recording")
+        click(control("Bitrate"))
+        val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val options = chooser.listView.adapter
+        assertEquals(listOf("Low · 4 Mb/s", "Balanced · 5 Mb/s", "Best · 14 Mb/s", "Custom bitrate..."),
+            (0 until options.count).map { options.getItem(it).toString() })
+        chooser.listView.performItemClick(null, 0, 0)
+        assertTrue((control("Bitrate") as PillButton).text.contains("4 Mb/s"))
+        closeTheMenu()
+        tapOn(pill("Record"))
+        assertEquals(4_000_000, fake.clipBitrate)
+    }
+
     @Test
     fun sliderTapSetsTheValueAtThatPoint() {
         running()

@@ -194,6 +194,68 @@ says so itself, and the status offers "Try again".
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
 
+## Android analog DVR
+
+**Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC or PAL has locked.
+The Recording tab stores Auto-record and Auto-stop independently, both off by default. The UI's status
+poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
+when a picture arrives or starts fading to its no-signal card, so a loss between polls still triggers
+Auto-stop. A manual stop or encoder failure suppresses another automatic attempt on the same feed.
+Each clip uses the decoder's native samples at the camera's field cadence (about 59.94 or 50 pictures/s).
+Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input worker
+validates its EGL surface dimensions and blit, before any sample is submitted. Within each family the
+exact raster is tried first.
+The 720 × 480 NTSC fallback crops the outermost two rows at each edge. The MP4 track carries sample
+aspect ratio metadata for the 4:3 or 16:9 setting at clip start. Each encoder candidate must support
+surface input, the raster, field rate and bitrate.
+
+The JNI sink posts each strip to the screen first. At the end of a field the decoder can exchange its
+completed RGBX allocation for a spare in a bounded queue. During the following field the decoder keeps
+the old picture readable for a strip-mode preview that needs its untouched rows. The encoder worker
+reuses the raw camera rows from the preview after its live swap. Shared GLES textures and fences keep
+an in-flight picture immutable. If the next field already overwrote some top rows, only those rows
+are uploaded from the decoder allocation. A missed presentation, unavailable share group or busy slot
+uses a full upload on the encoder worker. The clip-end log counts each path and reports MiB uploaded
+against the volume of the decoded pictures. A full queue drops a recording picture immediately.
+Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
+pending MediaStore file in Movies/fpvDROID. Scanning, retuning, a standard change, disconnecting or
+leaving the app closes the clip. The debug IQ recording for `kp_replay` is separate.
+
+For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
+the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
+README's flashing-LED measurement after the phone warms up. The desktop screen tests exercise a stalled reader,
+partial fields and source changes; the JVM menu test covers stopping admission when a scan begins.
+
+#### Recording bitrate suggestions
+
+The menu shows the target for the first compatible hardware encoder once an analog feed locks.
+Each encoder tried at startup gets the preset for its own codec, frame size and frame rate, limited
+to its advertised bitrate range. A custom target is used exactly as entered. HDZero is currently
+live-view only. Its rows cover all the distinct decoded sizes and frame rates for future recording.
+
+| Feed | Frame size | fps | HEVC Low / Balanced / Best (Mb/s) | H.264 Low / Balanced / Best (Mb/s) |
+|---|---|---:|---|---|
+| PAL | 720 × 576 | 50 | 4 / 5 / 14 | 4 / 6 / 15 |
+| NTSC | 720 × 484 | 60 | 4 / 5 / 14 | 4 / 6 / 15 |
+| NTSC cropped | 720 × 480 | 60 | 4 / 5 / 14 | 4 / 6 / 15 |
+| HDZero 720p60 and 960×720p60 | 960 × 720 | 60 | 5 / 6 / 19 | 6 / 8 / 22 |
+| HDZero 540p60 | 720 × 536 | 60 | 4 / 5 / 15 | 5 / 6 / 16 |
+| HDZero 540p90 and 540p90 crop | 720 × 536 | 90 | 5 / 6 / 18 | 6 / 7 / 20 |
+| HDZero 1080p30 | 1440 × 1080 | 30 | 5 / 7 / 20 | 6 / 8 / 24 |
+
+The three columns per codec target VMAF 76, 82 and 94. Each figure is the median modeled bitrate
+across the 26 HEVC Main or 38 AVC High chipsets with matching data for zero B-frames, one-second
+keyframes and no extra encoder tuning. The calculation interpolates CodecDB's model coefficients
+at width × height × fps, then rounds the median prediction to the nearest whole Mb/s.
+PAL and cropped NTSC process exactly the same number of pixels per second, so their suggestions match.
+These estimates have yet to be measured on FPV footage. CodecDB is used during development only.
+
+To reproduce the table, download the [pinned AndroidX database](https://raw.githubusercontent.com/androidx/media/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/res/raw/media3_codecdb_database.sqlite)
+and run `node scripts/dvr-bitrates.mjs path/to/media3_codecdb_database.sqlite` with Node 22.13 or newer.
+The script verifies the database checksum. The prediction follows AndroidX's
+[pixel-rate interpolation](https://github.com/androidx/media/blob/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/java/androidx/media3/transformer/codecdb/VideoEncoderQualityModel.java)
+and [rate-distortion model](https://github.com/androidx/media/blob/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/java/androidx/media3/transformer/codecdb/PciRateDistortionModel.java).
+
 ## HDZero
 
 The decoder is kepyur's (`native/dsp/hdz/`; its own notes, with kepyur's measurements on a real VTX, a phone and a
