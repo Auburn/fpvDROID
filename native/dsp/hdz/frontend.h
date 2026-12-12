@@ -147,6 +147,7 @@ class FrontEnd {
   };
   Rows frame_symbol(uint64_t s, int ph, const Equalized &e);
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
+  uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
   void take_cells(int ph, const float *scale);
