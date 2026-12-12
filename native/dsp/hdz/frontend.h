@@ -48,6 +48,7 @@ struct EqIn {
   float h2r[NC], h2i[NC], cnt[NC];
   std::complex<float> band[NB];
   uint8_t ants;    // 1 or 2 (Symbol only)
+  float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
   std::complex<float> band_b[NB];
@@ -107,9 +108,12 @@ class FrontEnd {
   void fresh_symbols();
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
+  // where the VTX's centre sits in the samples (Status::carrier_hz): what the resampler and the carrier loop take out,
+  // and a carrier (the transmitter's centre is one carrier above ours: ofdm.K)
+  double carrier_hz() const { return offset_hz_ + cfo_ + sp_; }
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
   // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
-  // noise, or null
+  // noise, or null; dc: EqIn::dc
   struct SecondIn {
     const cf *band;
     const float *h2r, *h2i, *noise;
@@ -121,7 +125,7 @@ class FrontEnd {
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind (but `own`: own_share)
     float t_own;     // the inner points' bound by the symbol's own power (own_share)
   };
-  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc);
   // Shares::own of the symbol equalize_symbol left in eq_, only where picture_cells reads it (SymbolKinds::reads_own)
   float own_share(const Equalized &e) const;
   void count_unread(uint64_t s, const SymbolKinds::Shares &c);  // the equalizer's word to track(): s could not be read
@@ -215,7 +219,7 @@ class FrontEnd {
   bool rhythm_ = false;
   bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
   uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
-  bool frame_sched_ = false;             // this frame was started on schedule
+  bool frame_sched_ = false;             // this frame was started on schedule, and its header has not shown since
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
   int frame_noise_ = 0;                  // ... and those that are noise alone (SymbolKinds::noise_alone)
   uint64_t told_packets_ = 0;           // the data link's packets when the VTX's status was last looked at
