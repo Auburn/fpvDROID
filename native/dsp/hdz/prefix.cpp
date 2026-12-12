@@ -38,7 +38,7 @@ float corr_add(const float *__restrict x, const float *__restrict y, float *__re
 // (sample by sample in double this was one block's work 20 times over for a re-lock (a fade asks for many in a row and
 // the Quest's front end then fell behind): float sums over the ring's straight runs, symbol by symbol)
 FrontEnd::PrefixSums FrontEnd::prefix_sums(uint64_t at, int syms) const {
-  PrefixSums s{at, syms};
+  PrefixSums s{.syms = syms, .at = at};
   for (int x = 0; x < ants_; x++)
     for (int k = 0; k < syms; k++)
       for (int n = 0; n < T;) {

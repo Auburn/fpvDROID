@@ -105,12 +105,13 @@ class FrontEnd {
   // (prefix.cpp from here to acq_prefix)
   // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
   // sample against the one N later (re, im), and the samples' power, summed
-  struct PrefixSums {
+  // (the sums first and 16-byte aligned, as cp_start's arrays on the stack were)
+  struct alignas(16) PrefixSums {
+    float re[T] = {}, im[T] = {};
+    double power = 0;
+    int syms = 0;
     static constexpr uint64_t NONE = ~uint64_t(0);  // at: no samples
     uint64_t at = NONE;
-    int syms = 0;
-    double power = 0;
-    float re[T] = {}, im[T] = {};
     void add(const PrefixSums &next);  // with the sums of the symbols after these: the sums of both
     bool search(double line, int &best_i, std::complex<double> &best_w) const;  // ofdm.cp_start's search
   };
