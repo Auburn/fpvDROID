@@ -10,8 +10,10 @@
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
 //   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
-//   (720p60, to symbol 18), 19 (1080p30, to 34), 39 (540p90 crop, to 54), 22 or 23 (540p90 and 540p60, to 37 or 38:
-//   540p90's to 37 in the first four frames after a long one, 540p60's in two frames of 60, each after a long one),
+//   (720p60, to symbol 18), 19 (1080p30, to 34; in stretches of frames the header of every fourth, the long one,
+//   comes a symbol late and its picture where it always does, so 18 after it: header_late), 39 (540p90 crop, to 54),
+//   22 or 23 (540p90 and 540p60, to 37 or 38: 540p90's to 37 in the first four frames after a long one, 540p60's in
+//   two frames of 60, each after a long one),
 //   and for 960x720p60, not measured, as many as its cells leave room for, in front as 540p90 crop's (header_end: to
 //   57; the decoder is told its picture may begin at 19, and must pass over the rest); then the picture: its cells on
 //   each symbol's data carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels
@@ -244,14 +246,25 @@ inline int header_end(const hdz::Mode &m, int frame) {
   if (&m == &hdz::k960x720p60) return 58;
   if (&m == &hdz::k540p90) return frame % m.long_every < 4 ? 38 : 39;  // (frame long_every - 1 is the long one)
   if (&m == &hdz::k540p60) return frame % 30 == 12 ? 38 : 39;  // (frames 12 and 42 of 60 come after a long one)
+  if (&m == &hdz::k1080p30) return 35;  // (34 from the header's start in a frame whose header is late: below)
   return m.picture_from;
 }
 
+// Whether frame number `frame`'s header comes a symbol late: the frame before's last cells in its symbol 3, the
+// header's 13 from 4 on, the picture where it is in every frame. A real 1080p30 VTX's does through stretches of
+// frames, in the long frame of each cycle of four (mode.h: 6 to 11 cycles with it, then 6 to 10 without, on one
+// recording): here through every other three cycles, the first three without.
+inline bool header_late(const hdz::Mode &m, int frame) {
+  return &m == &hdz::k1080p30 && frame % m.long_every == m.long_every - 1 && frame / (3 * m.long_every) % 2 == 1;
+}
+
 // Whether frame number `frame`'s symbol fsym carries cells of the picture stream; the others are of the header's
-// kind. sym: the symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it).
-inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym) {
+// kind. sym: the symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it); late: the
+// frame's header comes a symbol late (header_late, or as Options::late has it).
+inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym, bool late) {
   const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p60;
-  if (fsym <= hdz::TAIL_END) return as_crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
+  const int tail = hdz::TAIL_END + late;
+  if (fsym <= tail) return as_crop90 || fsym == tail;  // the frame before's last cells
   const int from = header_end(m, frame);
   if (fsym < from) return false;  // the header
   // the picture, less its odd symbols
@@ -327,7 +340,16 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
+  // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
+  // I and Q, in 12-bit ADC units. The 8812BU's path A has about (-9, +4), its path B (+4.5, +3) in the phone's
+  // recordings (docs/development.md, HDZero, "The adapter's offset").
+  std::complex<double> leak_a = 0, leak_b = 0;
+  // The adapter's DC canceller on each antenna, as the 8812BU has it (a notch at the samples' 0 Hz, its signal 3 dB
+  // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner
+  // (Hz); 0: none.
+  double dc_notch_hz = 0;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
+  std::function<bool(int frame)> late;        // the frames whose header comes a symbol late; empty: header_late
   uint64_t seed = 1;
 };
 
@@ -338,6 +360,7 @@ public:
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
+    if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
@@ -376,6 +399,15 @@ public:
     // B is the signal b_lead samples on: at the mixer's phase that far on too
     const cf turn_b = std::polar(float(_o.b_gain), float(_o.b_phase + w * _o.b_lead));
     float ga = 1, gb = 1;
+    const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
+    // An antenna's sample s with its noise, through the DC canceller (dc_notch_hz: what it has followed of the samples,
+    // dc, comes off them), with the adapter's leak on it, quantized into iq
+    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
+      const double ni = nd(_rng), nq = nd(_rng);
+      std::complex<double> x(s.real() + ni, s.imag() + nq);
+      if (notch > 0) dc += notch * (x - dc), x -= dc;
+      iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
+    };
     for (size_t i = 0; i < pairs; i++) {
       while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
       if (_k % 4096 == 0) _osc = std::polar(1.0, w * double(_k));  // the oscillator re-seeded from its exact phase
@@ -385,14 +417,8 @@ public:
         gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      const cf sa = _clean[0] * osc * ga;
-      a[2 * i] = quant(sa.real() + nd(_rng));
-      a[2 * i + 1] = quant(sa.imag() + nd(_rng));
-      if (b) {
-        const cf sb = _clean[size_t(_o.b_lead)] * osc * turn_b * gb;
-        b[2 * i] = quant(sb.real() + nd(_rng));
-        b[2 * i + 1] = quant(sb.imag() + nd(_rng));
-      }
+      put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
+      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;
@@ -435,7 +461,7 @@ private:
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _frame, _fsym, _sym);
+    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame));
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};
@@ -489,6 +515,7 @@ private:
   std::vector<cf> _clean;  // 40 MS/s samples of the signal made ahead (path B's lead)
   uint64_t _k = 0, _k_clean = 0;  // output samples given; clean samples made
   std::complex<double> _osc{1, 0};  // the mixer at sample _k
+  std::complex<double> _dc_a = 0, _dc_b = 0;  // what each antenna's DC canceller has followed (dc_notch_hz)
   uint64_t _sym = 0;     // symbols made
   int _frame = 0, _fsym = 0;  // the frame under way, and its symbols made
   // The picture stream being sent and how much of it is: a frame's, from its first picture symbol to the next

@@ -1,8 +1,9 @@
 // kp_hdz_tests: HDZero, kepyur's decoder (dsp/hdz), on the synthetic transmitter (tools/hdz_tx.h) (ctest: "hdz.*").
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
-// its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in each
-// of the VTX modes it takes (mode.h), and a VTX that changes mode; and the VTX's status byte for its mode.
+// its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two, each with
+// the adapter's own offset on the samples; in each of the VTX modes it takes (mode.h), and a VTX that changes mode;
+// and the VTX's status byte for its mode.
 //
 //   kp_hdz_tests              every case; exits 1 if any fails
 //   kp_hdz_tests -v           ... with each run's numbers
@@ -62,8 +63,8 @@ static void the_carriers() {
 
 // The transmitter's frames are laid out as a real VTX's (hdz_tx.h carries_cells): in each mode a frame's own picture
 // symbols have no room for its whole picture, and with the next frame's first symbols (720p60, 1080p30 and 540p90
-// symbol 2, 540p90 crop 0 to 2: mode.h TAIL_END) they have. So the decoder's frames in the tests below end as they do
-// on the air.
+// symbol 2, or 3 where 1080p30's header comes a symbol late, 540p90 crop 0 to 2: mode.h TAIL_END) they have. So the
+// decoder's frames in the tests below end as they do on the air.
 static void the_frames_room() {
   const hdztx::Layout &L = hdztx::layout();
   for (const hdz::Mode *mp : hdz::kModes) {
@@ -76,7 +77,8 @@ static void the_frames_room() {
     for (int f = 0; f < 62 * m.long_every; f++) {
       size_t first = 0, own = 0;
       for (int s = 0; s < hdztx::frame_length(m, f); s++, sym++)
-        if (hdztx::carries_cells(m, f, s, sym)) (s <= hdz::TAIL_END ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
+        if (hdztx::carries_cells(m, f, s, sym, hdztx::header_late(m, f)))
+          (s < hdztx::header_end(m, f) ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
       if (f > 0) fewest_whole = std::min(fewest_whole, before + first);
       most = std::max(most, own), before = own;
     }
@@ -291,7 +293,6 @@ static void a_vtx_switched_on() {
       hdz::Resampler ra(o.offset_hz, mode->band), rb(o.offset_hz, mode->band);
       std::vector<std::complex<float>> y(ra.capacity(pairs)), yb(ants == 2 ? y.size() : 0);
       if (ants == 2) {
-        ra.remove_dc(), rb.remove_dc();
         hdz::AntennaPrep().process(b.data(), pairs);
         rb.process(b.data(), pairs, yb.data());
       }
@@ -347,13 +348,45 @@ static void two_antennas_combined_through_fades() {
   CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
 }
 
+// The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
+// to 90 degrees on the carriers next to it. With a comb carrier within a carrier or so of it (here, in the narrow band,
+// 115 and 117 by the comb carrier 116: the owner's 540p60 recording of 2026-12-05 has it at 114.9; in the wide band
+// 75.5 and 77 by 76, where a VTX 2 MHz from the tuned centre puts it) the channel's rotations were unwrapped through the
+// notch onto the wrong root now and then (channel.cpp channel_gain), and every carrier from there to the band's centre
+// was equalized upside down: a grid of wrong cells in every frame with any antenna setting (main 9fed9fc's front end:
+// in 540p60 0.90 to 0.92 of the cells right, the worst frames 0.87 and 0.88; in 720p60 0.93 to 0.97, the worst 0.91 to
+// 0.96; 0.99 with the DC between comb carriers; before #79, with Combine in 540p60, symbols of the header's kind inside
+// the picture also read as picture there and moved the frame by a symbol: 0.50). That comb carrier is now taken from
+// its neighbours: 0.99 in all eight.
+static void the_adapters_dc_notch() {
+  struct Place {
+    const hdz::Mode *mode;
+    double dc;  // the samples' 0 Hz as a carrier
+  };
+  for (const Place p : {Place{&hdz::k540p60, 115}, Place{&hdz::k540p60, 117}, Place{&hdz::k720p60, 75.5}, Place{&hdz::k720p60, 77}})
+    for (Ants a : {Ants::A, Ants::Combine}) {
+      hdztx::Options o;
+      o.mode = p.mode;
+      o.offset_hz = -p.dc * hdz::msps(o.mode->band) * 1e6 / hdz::N;
+      o.dc_notch_hz = 40e3;
+      o.snr_db = 30;
+      const Run r = decode(o, 0.5, a);
+      char what[80];
+      std::snprintf(what, sizeof what, "%s, the DC notch by a comb carrier, %s", p.mode->name, a == Ants::A ? "antenna A" : "combined");
+      show(what, r);
+      CHECK(r.frames >= 25);  // 30 sent
+      CHECK(r.worst >= 0.98);
+      CHECK(r.st.dropped == 0);
+    }
+}
+
 // A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
 // headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
 // frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
 // after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
-// none under 0.5. (960x720p60's first frames too, taken from symbol 19 before the front end has learned where its
-// pictures begin, the 39 symbols from there on of the header's kind: those are told by how their cells lie, and on
-// this transmitter noise alone no longer makes one a picture symbol.)
+// none under 0.5. (960x720p60's too, all taken from symbol 19, as nothing is learned of where its pictures begin in a
+// signal this weak: the 39 symbols from there on are of the header's kind, told by how their cells lie, and on this
+// transmitter noise alone no longer makes one a picture symbol.)
 static void a_weak_signal() {
   for (const hdz::Mode *m : hdz::kModes) {
     hdztx::Options o;
@@ -584,6 +617,36 @@ static void the_better_antenna() {
   CHECK(keep.worst >= 0.999);
 }
 
+// The adapter's own offset (its LO leak: about 10 LSB on path A and 6 on B in the phone's recordings; here twice that
+// or more, (21, -13) and (-17, 12)) sits at the samples' centre, which the radio tunes to the 5 MHz grid: 1 MHz from
+// R4's carrier it falls on data carriers, on R2 in the signal's empty centre, where the front end reads the noise (a
+// VTX is a little off its channel, 70 to 90 kHz in the phone's recordings: there the offset is 3 carriers from the
+// centre). The resampler takes it out of whatever it is given (resample.h; Best's selector each antenna's own before
+// it, select.h), so on every use of the antennas the frames, their error and the antennas' signal over noise are those
+// of the signal without it.
+static void the_adapters_offset() {
+  for (const double channel_hz : {1e6, 0.0}) {
+    for (const Ants ants : {Ants::A, Ants::Combine, Ants::Best}) {
+      hdztx::Options o;
+      o.offset_hz = channel_hz + 70e3;
+      o.snr_db = 30;
+      o.b_gain = 0.8;
+      const Run clean = decode(o, 0.3, ants, channel_hz);
+      o.leak_a = {21, -13}, o.leak_b = {-17, 12};
+      const Run leak = decode(o, 0.3, ants, channel_hz);
+      const std::string what = std::string(channel_hz ? "R4" : "R2") +
+                               (ants == Ants::A ? ", one antenna" : ants == Ants::Combine ? ", combined" : ", best");
+      show((what + ", no offset").c_str(), clean);
+      show((what + ", the adapter's offset").c_str(), leak);
+      CHECK(leak.frames >= clean.frames - 1);
+      CHECK(leak.worst >= 0.999);
+      CHECK(std::fabs(leak.st.evm_db - clean.st.evm_db) < 0.5);
+      CHECK(std::fabs(leak.st.ant_snr_db[0] - clean.st.ant_snr_db[0]) < 1);
+      CHECK(ants != Ants::Combine || std::fabs(leak.st.ant_snr_db[1] - clean.st.ant_snr_db[1]) < 1);
+    }
+  }
+}
+
 // Which HDZero channels a scan tries: those whose middle the scan saw mostly kHdzMinDb over the floor, and those it saw
 // nothing of; not one over noise alone, nor one that a signal only reaches into.
 static void hdz_channels_worth_trying() {
@@ -744,6 +807,70 @@ static void two_starts_as_recorded() {
     CHECK(d.frames >= sent - 8);
     CHECK(d.worst >= 0.5 && d.other_mode == 0);
   }
+}
+
+// 1080p30 as recordings of a real VTX show it (mode.h, hdz_tx.h header_late): through stretches of frames the header
+// of each cycle's long frame comes a symbol late against its picture, which then begins at symbol 34 from that
+// header's start where it else begins at 35. The transmitter's stretches (three cycles without, three with) at 14 dB,
+// where a frame begun on schedule is given up as noise: by the first late header the front end knows the frames'
+// cycle, so that frame is due a symbol before its header ends; it comes all the same, the header its own when it
+// ends (before, the stretch's three late frames went: 20 frames for 23). And every fourth header late from the first
+// frame on, so that the front end learns the cycle from the late headers themselves and those frames begin at their
+// headers, their pictures at 34: every frame whole, clean and at 8 dB (with 1080p30's pictures taken from 35 the late
+// frames lost their first symbol's cells and had the rest out of place: on this card 0.53 of their cells right clean
+// and 0.30 at 8 dB, where a frame in place has all of them and 0.54).
+static void late_headers_as_recorded() {
+  hdztx::Options o;
+  o.mode = &hdz::k1080p30;
+  o.offset_hz = 1e6;
+  o.snr_db = 14;
+  const Run r = decode(o, 0.9, Ants::A);  // 27 frames sent, the late ones 15, 19 and 23
+  show("1080p30, late headers in stretches, 14 dB", r);
+  CHECK(r.frames >= 23);  // (the lock's first frames)
+  CHECK(r.worst >= 0.85 && r.other_mode == 0 && r.st.mode == &hdz::k1080p30);
+  o.late = [](int frame) { return frame % 4 == 3; };
+  for (const double snr : {30.0, 8.0}) {
+    o.snr_db = snr;
+    const Run a = decode(o, 0.5, Ants::A);  // 15 sent, the late ones 3, 7 and 11
+    show(("1080p30, every fourth header late from the first, " + std::to_string(int(snr)) + " dB").c_str(), a);
+    CHECK(a.frames >= 10);
+    CHECK(a.worst >= (snr > 20 ? 0.999 : 0.5) && a.other_mode == 0);
+  }
+}
+
+// A start learned and kept (mode.h PictureStart), on 960x720p60, the mode whose picture's start was not measured: 4.6 s
+// of clean signal, in which the front end learns where its pictures begin (the transmitter's at 58, after 39 symbols
+// of the header's kind from the 19 its mode says), then half a second at 8 dB with the frames' symbols 20 to 34 3 dB
+// down, which draws those towards the inner points as noise draws a weak real VTX's (two_starts_as_recorded). The
+// frames of that half second come as right as 8 dB lets them: what was learned in the clean signal holds. (Taken from
+// 19, as they are before anything is learned, they came moved. Whether the noise teaches does not show here: with
+// SymbolKinds::quiet left out, the half second's frames are the same. kp_hdz_rules_tests holds quiet().)
+static void a_start_learned_and_kept_through_noise() {
+  const hdz::Mode &m = hdz::k960x720p60;
+  hdztx::Options o;
+  o.mode = &m;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  o.status = hdztx::vtx_byte(m);
+  const double clean_s = 4.6, secs = clean_s + 0.5;
+  const double weak = std::pow(10, (8 - 30) / 20.0), dip = std::pow(10, -3 / 20.0);
+  o.fade_a = [&](double t) {
+    if (t < clean_s) return 1.0;
+    const hdztx::Place at = hdztx::place_at(m, t);
+    return at.symbol >= 20 && at.symbol < 35 ? weak * dip : weak;
+  };
+  const Run r = decode(o, secs, Ants::A);
+  show("960x720p60, a start learned, then 8 dB with the symbols after the header 3 dB down", r);
+  const int sent = int(secs * m.fps()), last = 24;  // the last 24 frames are of the weak half second (30 sent in it)
+  CHECK(r.frames >= sent - 8 && r.other_mode == 0 && r.st.mode == &m);
+  CHECK(int(r.each.size()) > 2 * last);
+  if (int(r.each.size()) <= 2 * last) return;
+  const double worst_weak = *std::min_element(r.each.end() - last, r.each.end());
+  const double worst_clean = *std::min_element(r.each.begin(), r.each.end() - last - 10);
+  if (g_verbose) std::printf("  worst frame of the clean part %.4f, of the last %d %.4f\n", worst_clean, last,
+                             worst_weak);
+  CHECK(worst_clean >= 0.999);
+  CHECK(worst_weak >= 0.5);
 }
 
 // Low latency (FrontEnd::set_strips): a frame's rows in strips, each with its own rows' cells as soon as those are in,
@@ -1030,7 +1157,9 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_signal),
     KP_CASE(a_clean_540p90_signal),
     KP_CASE(a_clean_1080p30_signal),
+    KP_CASE(late_headers_as_recorded),
     KP_CASE(two_starts_as_recorded),
+    KP_CASE(a_start_learned_and_kept_through_noise),
     KP_CASE(strips_add_up),
     KP_CASE(a_vtx_that_says_a_mode_not_decoded),
     KP_CASE(the_modes_the_status_tells),
@@ -1045,7 +1174,9 @@ static const TestCase kCases[] = {
     KP_CASE(nothing_there),
     KP_CASE(a_vtx_switched_on),
     KP_CASE(two_antennas_combined_through_fades),
+    KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_better_antenna),
+    KP_CASE(the_adapters_offset),
 };
 
 int main(int argc, char **argv) {
