@@ -77,37 +77,6 @@ private:
   Clock::time_point _t0 = Clock::now();
 };
 
-// The front-end thread's place. One core faster than the rest (a phone's X925, the only one with room for the front
-// end: dsp/hdz/README.md): the thread stays on it. Cores alike (a Quest 3S): kept off the slow ones only. Pinned to one
-// of four there, the thread stood still for milliseconds whenever that core was given to something else.
-class CorePin {
-public:
-  explicit CorePin(bool fast_cores) : _fast_cores(fast_cores) { _fastest = fastest_core(&_alone); }
-  // The calling thread where `mode` (Settings::pin) wants it. Android resets a thread's affinity as often as every
-  // second (vivo X200 Pro), so this is called often. True: the thread had been moved off its core, or off the fast
-  // cores where it is not pinned, and was put back.
-  bool keep(int mode) {
-    const int want = mode > 0 || (mode < 0 && _alone) ? _fastest : -1;
-    if (want == _core) return _core < 0 ? _cores.look() : keep_on_core(_core);
-    _core = want;
-    if (_core < 0) {
-      any_core();
-      _cores = CoreKeeper("hdz front end", _fast_cores);  // a new one: the pin's end is not Android's doing
-    } else {
-      KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, keep_on_core(_core) ? "ok" : "not pinned");
-    }
-    return false;
-  }
-  int core() const { return _core; }
-
-private:
-  const bool _fast_cores;
-  bool _alone = false;
-  int _fastest = -1;
-  int _core = -2;  // where the thread is kept: -1 nowhere, -2 not decided yet
-  CoreKeeper _cores;  // while it is not pinned: off the slow cores
-};
-
 // A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
 // split follows whichever core is faster at the moment and a helper that wakes late costs nothing. A strip of a few
 // rows is done by the caller alone (waking the helper is not worth it).

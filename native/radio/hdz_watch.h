@@ -7,6 +7,7 @@
 //   antenna B thread   with Combine: antenna B's delay and resampler; the DSP thread waits for it when its queue is
 //                      full (both resamplers must see the same banks)
 //   front-end thread   finds and corrects each symbol (FrontEnd::push_sync), kept on the fastest core where one is
+//                      and may run at its full clock (thread_placement.h PinRule)
 //   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD)
 //   decode thread      the picture stream to an RGBX frame of the VTX's mode (960 x 720, or 720 x 536 at 90 fps:
 //                      dsp/hdz/mode.h), with a helper that takes every other row, and the OSD drawn into it
@@ -53,7 +54,7 @@ public:
     OsdPainter osd;                     // the OSD into the pictures: its font
     std::atomic<bool> osd_shown{true};  // ... and whether it is drawn (without a font it is not)
     // Debug (KP_HDZ_PIN): the front-end thread on the fastest core: 1 always, 0 never, -1 when one core is faster
-    // than all the others. Takes effect within 0.1 s.
+    // than all the others and may run at its full clock (thread_placement.h PinRule). Takes effect within 0.1 s.
     std::atomic<int> pin{-1};
     // Low latency (PictureOpts::strips): each frame goes to the screen in strips of kHdzStripRows picture rows as the
     // equalizer completes them (Frame::y0, y1), instead of whole once its last symbol is in. From the next batch of
