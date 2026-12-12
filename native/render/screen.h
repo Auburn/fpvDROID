@@ -425,7 +425,7 @@ private:
     _tex_stale = true;
     _gl.forget_drawn();
     // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
-    if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _front_auto)) _timing.stop_frame_times();
+    if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _timing)) _timing.stop_frame_times();
   }
 
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
@@ -459,8 +459,9 @@ private:
       p.id = _timing.next_frame_id();
     }
     const double t_pre = now_s();
-    const bool swapped = front ? _front.swap() : eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor
+    const bool swapped = eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor it changed
     const double t_swap = now_s();
+    if (front && swapped) _front.swapped(_timing);
     p.swap_ms = static_cast<float>((t_swap - t_pre) * 1e3);
     if (front) {  // up as the display next scans there: half a refresh later on average
       const float hz = refresh_hz();
@@ -479,7 +480,6 @@ private:
       if (e == EGL_CONTEXT_LOST) restart_egl(false);  // the GPU was reset under us: everything GL is gone
     }
     if (_front.swaps_lost()) {  // a fresh surface on the window, the compositor taking its buffer at every refresh
-      _front_auto = true;
       ANativeWindow_acquire(_win);
       take_window(_win);
     }
@@ -642,7 +642,6 @@ private:
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
   int _lw = 0, _lh = 0;
   FrontBuffer _front;          // front-buffer drawing, where it is on
-  bool _front_auto = false;    // ... with auto refresh: the swaps did not reach the compositor (FrontBuffer::swaps_lost)
   DisplayTiming _timing;       // the display's own timing, where it gives any
   // the picture's delay (latency.h)
   LatencyMeter _lat;
