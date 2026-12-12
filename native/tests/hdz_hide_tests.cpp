@@ -86,6 +86,20 @@ static void hiding_badly_received_blocks() {
   }
 }
 
+// The Hide's memory (blocks.h HideState): kept from one picture to the next of the same mode, from the row a strip
+// begins at; none for a first picture, or one of another mode than the last (as again on going back to the first).
+static void the_hides_memory() {
+  hdz::HideState s;
+  const hdz::Mode &m = hdz::k720p60, &other = hdz::k540p90crop;
+  hdz::Hide h = s.from(m, 0, 30);
+  CHECK(h.limit == 30 && std::all_of(h.held, h.held + m.rows * (m.w / 8), [](uint8_t a) { return a == hdz::kHideFrames; }));
+  h.held[5] = 1, h.held[3 * (m.w / 8) + 2] = 2;
+  CHECK(s.from(m, 3).held[2] == 2 && s.from(m, 0).held[5] == 1 && s.from(m, 0).limit == hdz::kHideLimit);
+  CHECK(s.from(other, 0).held[5] == hdz::kHideFrames);
+  s.from(other, 0).held[7] = 1;
+  CHECK(s.from(m, 0).held[7] == hdz::kHideFrames && s.from(m, 0).held[5] == hdz::kHideFrames);
+}
+
 // Each cell's doubts (doubt.h kSignDoubt, kLevelDoubt), as the front end gives them: on a clean signal no sign bit
 // is doubted (and few level bits); on a weak one a cell's sign bits are wrong far more often where they are doubted
 // than where not (its level bits too, less sharply: at 13 dB many level bits are wrong where they are not doubted), at
@@ -165,6 +179,7 @@ static void hiding_leaves_a_clean_picture() {
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   hiding_badly_received_blocks();
+  the_hides_memory();
   the_cells_doubt();
   hiding_leaves_a_clean_picture();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

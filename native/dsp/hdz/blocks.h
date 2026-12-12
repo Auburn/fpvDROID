@@ -1,7 +1,9 @@
 // Block decoder: picture stream (one byte per cell) -> DCT coefficients -> frame. Port of spike/thumb.py.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "mode.h"
 
@@ -32,10 +34,24 @@ void chroma_coefficients(const uint8_t bits[36], int32_t out[64]);
 constexpr int kHideFrames = 2;
 constexpr float kHideLimit = 84;  // levels of damage expected
 struct Hide {
-  // Per 8 x 8 block of the picture, from rgbx's first (mode.w / 8 a row of 8 lines): frames in a row it has been kept.
-  // Every one set to kHideFrames for a picture with nothing before it (a new one, or of another mode): none is kept.
+  // Per 8 x 8 block of the picture, from rgbx's first (mode.w / 8 a row of 8 lines): frames in a row it has been kept
+  // (at kHideFrames it is shown next, whatever its cells: so for a picture with nothing before it).
   uint8_t *held;
   float limit = kHideLimit;
+};
+// A Hide's memory: that of the last picture decoded with it, of whichever mode.
+class HideState {
+ public:
+  // The Hide for decode_rows given `mode`'s rows from row0 on (the cells and the pixels from that row's). A picture of
+  // another mode than the last has nothing before it: none of it is kept.
+  Hide from(const Mode &mode, int row0, float limit = kHideLimit) {
+    if (&mode != mode_) std::fill(held_.begin(), held_.end(), kHideFrames), mode_ = &mode;
+    return {held_.data() + size_t(row0) * (mode.w / 8), limit};
+  }
+
+ private:
+  std::vector<uint8_t> held_ = std::vector<uint8_t>(size_t(MAX_ROWS) * (MAX_W / 8));
+  const Mode *mode_ = nullptr;
 };
 
 // One frame's picture stream (n_cells bytes, sending order), in units of mode.unit.cells() cells (1080p30's blocks are

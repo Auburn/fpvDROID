@@ -3,8 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
+#include "blocks.h"
 #include "frontend.h"
 #include "mode.h"
 
@@ -36,8 +38,7 @@ class Decoder {
  private:
   FrontEnd fe_;
   std::vector<uint8_t> rgbx_;
-  std::vector<uint8_t> held_;     // Options::hide: blocks.h Hide::held, of the picture in rgbx_ ...
-  const Mode *shown_ = nullptr;   // ... whose mode this is (none yet: nullptr)
+  std::optional<HideState> hidden_;  // Options::hide (none: 0): blocks.h Hide's memory, of the picture in rgbx_
   float hide_;
   const FrameFn *on_frame_ = nullptr;
   FrontEnd::FrameFn on_cells_;
