@@ -29,7 +29,7 @@
 // AntennaSelect in front of the one-antenna decoder, as the radio runs it, a decision per chunk of 4096 pairs).
 // --bench: the recording loaded into memory and decoded three times; the best speed and the time per stage.
 // --hide LEVELS: blocks received badly are shown as they were before, as the app has them (dsp/hdz/blocks.h Hide): those
-// whose wrong bits are expected to change them by more than LEVELS (RMS; default 84, the app's); 0: every block shown.
+// whose wrong bits are expected to change them by more than LEVELS (RMS; default 64, the app's); 0: every block shown.
 // --hide-colour LEVELS: the same limit for a colour block by itself (default 20, the app's).
 #include <algorithm>
 #include <chrono>

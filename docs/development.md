@@ -853,7 +853,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   of a value's size moves the value by its place's worth of steps, a sign bit by twice the value (a size of 0 standing
   for something either side), a bit of the header (the code and the groups' widths, which move every field after them)
   by what such a bit does on average, a bit the block does not read by nothing; each at a chance of 0.2 (both bits of a
-  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (84 levels) is shown as it
+  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (64 levels) is shown as it
   was last shown, decoded again from the cells the `Hide` keeps of each block: its luma for at most `kHideFrames` (2)
   frames in a row, so that nothing stands still for long, and with it the unit's colour; a colour block is also kept by
   itself (below); cells past the end of a cut-short stream count as doubted. Measured with main's decoder of 2026-12-12
@@ -863,18 +863,20 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 
   | | EVM | held | flashes off → on | wrong content off → on | error off → on |
   |---|---|---|---|---|---|
-  | clean second | −21.0 dB | 2.4 % | 0.88 → 0.45 % | (the truth) | |
-  | + noise | −17.6 dB | 4.5 % | 1.21 → 0.49 % | 1.95 → 0.65 % | 5.12 → 4.46 |
-  | + noise | −16.0 dB | 5.7 % | 1.38 → 0.53 % | 2.61 → 0.97 % | 6.80 → 5.84 |
-  | + noise | −14.4 dB | 9.5 % | 1.83 → 0.58 % | 4.27 → 1.58 % | 9.89 → 8.29 |
-  | whole flight, 8 s | (weak) | 8.3 % | 1.90 → 0.59 % | | |
+  | clean second | −21.0 dB | 3.1 % | 0.88 → 0.43 % | (the truth) | |
+  | + noise | −17.6 dB | 5.9 % | 1.21 → 0.46 % | 1.95 → 0.63 % | 5.12 → 4.42 |
+  | + noise | −16.0 dB | 7.8 % | 1.38 → 0.49 % | 2.61 → 0.86 % | 6.80 → 5.90 |
+  | + noise | −14.4 dB | 12.8 % | 1.83 → 0.52 % | 4.27 → 1.67 % | 9.89 → 8.51 |
+  | whole flight, 8 s | (weak) | 10.3 % | 1.90 → 0.52 % | | |
 
   (Wrong content: blocks off by more than 48 from both the true frame and the one before, so a held block's frame of lag
   is not counted; error: mean abs luma against the true frame, lag and all.) On the flight the colour's flashes go from
-  2.90 to 1.01 %, the frames garbage almost all over from 18 to 2, and the units whose colour is wrong by over 40 for a
-  frame (against the 7-frame median with nothing held) from 91 to 35 a frame, but at the 52 units by the adapter's
-  centre that keep going wrong only from 7.8 to 6.7. Limits 112 and 64 hold 6.6 and 10.3 % of the flight's blocks for
-  0.68 and 0.52 % flashes. Against the goggles' DVR of the same flight, the 47 frames paired with it are its better
+  2.90 to 0.89 %, the frames garbage almost all over from 18 to 2, and the units whose colour is wrong by over 40 for a
+  frame (against the 7-frame median with nothing held) from 91 to 32 a frame, but at the 52 units by the adapter's
+  centre that keep going wrong only from 7.8 to 6.6. Limit 84 holds 8.3 % of the flight's blocks for 0.59 % luma and
+  1.01 % colour flashes, 112 holds 6.6 % for 0.68 %; at −14.4 dB 84 leaves less wrong content and error (1.58 %, 8.29)
+  for more flashes (0.58 %): 64 was chosen (2026-12-12) for the fewer flashes, at about a fifth more blocks held.
+  Against the goggles' DVR of the same flight, the 47 frames paired with it are its better
   received ones, where hiding now holds next to nothing (0.0 blocks a frame at 84, 0.4 at 64: the broken ones among
   those go from 98 to 48 levels off): per frame the picture is as near the DVR at every limit as with nothing held (mean
   error 9.16). What decided the rule (on the parse before PR 67): the sign bits are what shows when counted alike
@@ -915,15 +917,15 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   | | held | flashes | colour flashes | wrong colour: the 52, the rest | error against the DVR |
   |---|---|---|---|---|---|
   | nothing held | | 1.90 % | 2.90 % | 7.8, 91 | 9.00 |
-  | halves alone (the rule above) | 8.3 % | 0.59 % | 1.01 % | 6.7, 35 | 9.00 |
-  | the same at 64 | 10.3 % | 0.52 % | 0.89 % | 6.6, 32 | 9.00 |
-  | + colour blocks by themselves, on their carriers' doubts (as built) | 9.8 % | 0.59 % | 0.84 % | 4.7, 23 | 8.99 |
-  | the same at 64 | 11.7 % | 0.53 % | 0.75 % | 4.7, 21 | 8.99 |
+  | halves alone, at 84 | 8.3 % | 0.59 % | 1.01 % | 6.7, 35 | 9.00 |
+  | halves alone (the rule above, at 64) | 10.3 % | 0.52 % | 0.89 % | 6.6, 32 | 9.00 |
+  | + colour blocks by themselves, on their carriers' doubts, at 84 | 9.8 % | 0.59 % | 0.84 % | 4.7, 23 | 8.99 |
+  | the same at 64 (as built) | 11.7 % | 0.53 % | 0.75 % | 4.7, 21 | 8.99 |
 
-  With noise added to the clean second the colour flashes go from 0.93, 1.06 and 1.16 % (halves alone, at −17.6,
-  −16.0 and −14.4 dB) to 0.80, 0.85 and 0.90 %; the luma's, the wrong content and the error are those of the halves
+  With noise added to the clean second the colour flashes go from 0.86, 0.94 and 0.99 % (halves alone, at −17.6,
+  −16.0 and −14.4 dB) to 0.75, 0.78 and 0.80 %; the luma's, the wrong content and the error are those of the halves
   alone. At the 52 units the wrong colour is three tenths less, not gone, and more of it comes in runs of three frames
-  or more than before (45 % of it, 26 % with halves alone): those carriers' noise is what a change to the adapter's DC
+  or more than before (46 % of it, 28 % with halves alone): those carriers' noise is what a change to the adapter's DC
   filter has to take away. What decided it (on the parse before PR 67): a colour block kept for 2 frames let one doubted
   three frames running through on the third; every block on a limit of its own, the luma too, did worse, because noise
   comes in bursts and a luma block in one is wrong although its own damage is small, which the unit's sum catches (a
@@ -938,8 +940,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   errors); a block that declares more bits than it has (nearly every block does: the VTX cuts them off); holding a block
   with more detail than a picture holds (12 a frame, which the colour blocks' rule now mostly has).
 
-  The cost, against main in the app's arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602, one
-  antenna): the equalizer +33 % (the flags, each carrier's noise), the block decoder +43 % (the damage's count, the
+  The cost (at 84), against main in the app's arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602,
+  one antenna): the equalizer +33 % (the flags, each carrier's noise), the block decoder +43 % (the damage's count, the
   cells remembered, and a block that is kept or nearly so parsed again; the colour is main's again), 14 % of the whole
   decode (Combine 8 %; rec-222057, the Pixel's 720p60: 11 %, Combine 7 %; halves alone were 7.4 %). With it off, none,
   and main's pictures byte for byte (the flags and each carrier's noise are worked out only when it is on, and the parse

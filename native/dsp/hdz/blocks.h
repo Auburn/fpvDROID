@@ -45,7 +45,7 @@ void chroma_coefficients(const uint8_t bits[36], int32_t out[64]);
 // Cells past the end of the stream count as doubted. Measured on the app's recordings (docs/development.md, HDZero,
 // "Hiding blocks received badly").
 constexpr int kHideFrames = 2, kHideColourFrames = 4;
-constexpr float kHideLimit = 84, kHideColour = 20;  // levels of damage expected
+constexpr float kHideLimit = 64, kHideColour = 20;  // levels of damage expected
 constexpr float kHideAgree = 20;                    // levels apart, RMS
 constexpr uint8_t kHideNothing = 255;               // an age that keeps nothing: no picture before it
 constexpr int kMaxUnits = MAX_W / 16;               // units a row, and cells a unit, of any mode
