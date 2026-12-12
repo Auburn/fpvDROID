@@ -289,6 +289,11 @@ class VtxMode {
   // The frame under way has said its mode (by its symbol 26 or 50). One begun without its header is not read, and
   // never does.
   bool frame_said() const { return said_ != nullptr; }
+  // ... and said mode() itself, a mode whose run of the header's kind goes on past the symbols its reading begins with
+  // (540p90 crop, 1080p30): which a frame begun at a header-like run inside a picture never says, picture symbols
+  // following the run (it reads as 720p60: so a 720p60 frame's word proves no header, nor does that of a mode the
+  // symbols do not tell)
+  bool frame_says_long_header() const { return said_ == &mode() && mode().picture_from > ModeReader::SHORT_TO; }
   // The last frame read said mode(). Only then may frames be started on schedule, their header not seen: a 1080p30
   // frame is three of 540p90 crop's and two of 720p60's, so its headers fit their schedules too, and frames started
   // on those would be its picture's middle.
