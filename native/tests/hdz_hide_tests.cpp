@@ -351,26 +351,34 @@ static void the_doubt_knows_a_bad_carrier() {
   CHECK(doubted < 0.02 * all);
 }
 
-// The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden.
+// The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden. On
+// a weak one (12 dB) it gives frames that it does not without (blocks kept from the frame before), the front end
+// giving it the cells' doubts. (The test card's flat blocks have few bits that matter, so it keeps few of them.)
 static void hiding_leaves_a_clean_picture() {
-  hdztx::Options o;
-  o.offset_hz = 1e6;
-  o.status = hdztx::vtx_byte(*o.mode);
-  hdztx::Transmitter tx(o);
-  hdz::Decoder plain({o.offset_hz}), hiding({o.offset_hz, 8, 1, hdz::Band::Wide, hdz::kHideLimit});
-  std::vector<std::vector<uint8_t>> frames[2];
-  const auto keep = [](std::vector<std::vector<uint8_t>> &to) {
-    return [&to](const uint8_t *rgbx, const hdz::Mode &m) { to.emplace_back(rgbx, rgbx + size_t(m.w) * m.h * 4); };
-  };
-  const hdz::Decoder::FrameFn on_plain = keep(frames[0]), on_hiding = keep(frames[1]);
-  std::vector<int16_t> a(2 * 16384);
-  for (size_t done = 0; done < size_t(0.3 * hdztx::kFs); done += 16384) {
-    tx.next(a.data(), nullptr, 16384);
-    plain.push(a.data(), 16384, on_plain);
-    hiding.push(a.data(), 16384, on_hiding);
+  for (const double snr : {30.0, 12.0}) {
+    hdztx::Options o;
+    o.offset_hz = 1e6;
+    o.snr_db = snr;
+    o.status = hdztx::vtx_byte(*o.mode);
+    hdztx::Transmitter tx(o);
+    hdz::Decoder plain({o.offset_hz}), hiding({o.offset_hz, 8, 1, hdz::Band::Wide, hdz::kHideLimit});
+    std::vector<std::vector<uint8_t>> frames[2];
+    const auto keep = [](std::vector<std::vector<uint8_t>> &to) {
+      return [&to](const uint8_t *rgbx, const hdz::Mode &m) { to.emplace_back(rgbx, rgbx + size_t(m.w) * m.h * 4); };
+    };
+    const hdz::Decoder::FrameFn on_plain = keep(frames[0]), on_hiding = keep(frames[1]);
+    std::vector<int16_t> a(2 * 16384);
+    for (size_t done = 0; done < size_t(0.3 * hdztx::kFs); done += 16384) {
+      tx.next(a.data(), nullptr, 16384);
+      plain.push(a.data(), 16384, on_plain);
+      hiding.push(a.data(), 16384, on_hiding);
+    }
+    int other = 0;
+    for (size_t f = 0; f < frames[0].size() && f < frames[1].size(); f++) other += frames[1][f] != frames[0][f];
+    if (g_verbose) std::printf("the decoder at %.0f dB: %zu frames, %d of them other with hiding\n", snr, frames[0].size(), other);
+    CHECK(frames[0].size() >= 15 && frames[1].size() == frames[0].size());
+    CHECK(snr > 20 ? other == 0 : other >= int(frames[0].size()) / 2);
   }
-  CHECK(frames[0].size() >= 15);
-  CHECK(frames[1] == frames[0]);
 }
 
 int main(int argc, char **argv) {
