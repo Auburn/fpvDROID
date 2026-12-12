@@ -860,25 +860,42 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // are exact in any order. The error to the nearest level +-0.447 or +-0.894 is |x| minus the level of |x|, the same
   // square as the signed form)
   // and how the cells lie (SymbolKinds::Shares::axes: within 22.5 degrees of an axis, where z^4 is over the real axis,
-  // the smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's
-  // own power (both from |re| and |im| as the error has them)
-  float innerf = 0, err = 0, axesf = 0, ownf = 0;
-  const float t_own = 0.67f * std::sqrt(float(pw / pow_avg_));
+  // the smaller of |re| and |im| is under tan 22.5 x the larger), both from |re| and |im| as the error has them. The
+  // inner points, re and im in (-0.67, 0.67], are the larger of |re| and |im| up to 0.67 but for a part at -0.67
+  // itself (with both within +-0.67, the smaller of re and im is -0.67 just when one of them is): the same count. The
+  // share by the symbol's own power is not here: picture_cells asks for it of few symbols (own_share).
+  float innerf = 0, err = 0, axesf = 0;
   for (int half = 0; half < 2; half++) {
     const float k = sc[half];
     for (int j = half ? mid : b0; j < (half ? end : mid); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       const float m = LAY.all_data_f[j];
-      innerf += ((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f)) ? m : 0.0f;  // level 1 or 2
       const float ar = std::abs(re), ai = std::abs(im), hi = std::max(ar, ai), lo = std::min(ar, ai);
+      innerf += ((hi <= 0.67f) & (std::min(re, im) != -0.67f)) ? m : 0.0f;  // level 1 or 2
       axesf += lo < 0.41421356f * hi ? m : 0.0f;
-      ownf += hi <= t_own ? m : 0.0f;
       const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
       err += m * (er * er + ei * ei);
     }
   }
   const float n = float(LAY.n_all_data);
-  return {{sc[0], sc[1]}, err, {innerf / n, ownf / n, 2 * axesf / n - 1}};
+  return {{sc[0], sc[1]}, err, {innerf / n, 2 * axesf / n - 1}, 0.67f * std::sqrt(float(pw / pow_avg_))};
+}
+
+// The share of the cells every phase carries on the inner points by the symbol's own power (picture_cells' own()), of
+// the symbol equalize_symbol has just left in eq_: |re| and |im| from the same products as its loop's. (A count over
+// the 0 / 1 bytes, as exact as a float sum: g++ does not vectorise that sum when nothing else in the loop takes the
+// multiplier.)
+float FrontEnd::own_share(const Equalized &e) const {
+  const float *z = reinterpret_cast<const float *>(eq_.data());
+  int n = 0;
+  for (int half = 0; half < 2; half++) {
+    const float k = e.scale[half];
+    for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
+      const float ar = std::abs(z[2 * j] * k), ai = std::abs(z[2 * j + 1] * k);
+      n += (std::max(ar, ai) <= e.t_own) & LAY.all_data[j];
+    }
+  }
+  return float(n) / float(LAY.n_all_data);
 }
 
 // Symbols the equalizer cannot read, one after the other (their cells lie as neither kind's): the signal is gone, or
@@ -926,7 +943,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // whose points lie on the axes is the header's until the picture has begun: Place::Before).
   using Place = SymbolKinds::Place;
   const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at))
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
