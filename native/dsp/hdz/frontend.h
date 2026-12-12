@@ -102,6 +102,7 @@ class FrontEnd {
   using cf = std::complex<float>;
   void run(const FrameFn &on_frame);
   bool acquire();
+  // (prefix.cpp from here to acq_prefix)
   // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
   // sample against the one N later (re, im), and the samples' power, summed
   struct PrefixSums {
@@ -158,6 +159,7 @@ class FrontEnd {
 
   static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
+  static constexpr int ACQ_SYMS = 200;       // symbols a lock's cp_start averages (ofdm.symbols)
   static constexpr uint64_t NO_FRAME = 12800;  // symbols (0.5 s, 30 frames) locked without a picture: unlock
 
   const Band band_;
