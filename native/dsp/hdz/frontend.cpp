@@ -656,11 +656,11 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   const int le = m.long_every, cyc = m.cycle();
   // where the frame would start, and how long after the last one's start (0: there was none since the lock)
   const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-  if (special_run_ == 13 && in_frame_ && frame_sched_ && gap == 1) {  // the frame under way's header, a symbol late
-    frame_sched_ = false, fly_ = 0;
+  bool seen = special_run_ == 13 && s >= 15;
+  if (seen && have_start_ && gap < uint64_t(HEADER_SPAN)) {  // within HEADER_SPAN of the last start: that frame's
+    if (gap == 1 && in_frame_ && frame_sched_) frame_sched_ = false, fly_ = 0;  // its own, a symbol late (above)
     return;
   }
-  bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && gap < uint64_t(HEADER_SPAN));
   // A header where no frame can begin is noise's (a fade's end, samples that were zeros: kepyur MEASURED 125 such in 4 s
   // of a phone's recording, each a frame cut short and a frame of noise begun). Once the frames' rhythm is known
   // (rhythm_), such a header begins nothing, unless the header before it was such a one too and this one is whole
