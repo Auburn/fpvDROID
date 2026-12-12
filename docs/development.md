@@ -531,6 +531,55 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   watch. No setting: it is not a stage of its own. This code has not run on a phone, nor live on a 540p60 VTX (none
   on hand). Measurements and scripts: the PR's (`logs/rev40/scratch/nb60` and `nb72` in the 40 MS/s review's
   worktree) and its review's (`logs/pr77-review`).
+- **The adapter's offset** (`native/dsp/hdz/resample.cpp`, `Resampler::process`): the 8812BU leaves an offset of its own
+  (its LO leak) at the samples' 0 Hz, and wifi-sdr tunes that to the 5 MHz Wi-Fi grid: 2 MHz from the carrier on R1, R3,
+  R6 and R8 and 1 MHz on R4 and R5, where it lands on data carriers (about +-76 or +-38, plus the VTX's own offset); on
+  R2 and R7 it falls in the signal's empty centre, where acquisition and the noise reading look. MEASURED in the app's
+  recordings of 2026-12-06 and 2026-12-11 with both paths (30, at gains 0 to 48 dB): path A's is 8.9 to 10.5 LSB, about
+  (-9, +4), in 23 of them, path B's 4.4 to 6.3, about (+4.5, +3), in all 30, whatever the gain (in the other 7 a signal
+  near the ADC's top, rms 1230 to 1380, pulls A's mean to 2.3 to 7.6); on an empty channel A's is 5.5 dB over the noise.
+  (kepyur's notes, "Two antennas", give B ~21 and A 2.4 in the recordings of 2026-11-24.) kepyur's resampler took it out
+  only when asked (`remove_dc()`), with two antennas combined; every `Resampler` now takes it out, of whatever it is
+  given (the mean of each 4096 inputs, a running mean of the last 64, off the blocks after it), so one antenna
+  (Diversity Off), the scan's HDZero try and `hdz_replay` have it out as Combine had. Best's selector goes on taking
+  each antenna's own out first (`select.h`): a change of antenna is a step in the offset, which the resampler's one
+  running mean would be wrong about for milliseconds; after the selector the resampler finds nothing left.
+  With no signal (`n40_a`, the phone's recording of an empty channel, 2.4 s), main cb757c2 / with this: with one antenna
+  the front end found a "prefix" in every try (the offset agrees with itself at any lag) and the band's mask passed (one
+  strong bin), so it locked and unlocked 1344 times, 560 a second, and its thread took 17 to 22 % of a PC core (the
+  least of three rounds by turns: 18.8 % with g++, 17.0 with clang); with the offset out, 612 tries, none finds a
+  prefix, and 2.3 to 3.6 % (2.3 and 2.5). #90's study found the same on 9fed9fc. Combine had it out already (612 tries,
+  no prefix).
+  Per-carrier error over data symbols (squared distance to the nearest point, against the median carrier) of the two
+  carriers either side of the adapter's centre, one antenna, main cb757c2 / with this: `rec-134602` (R8, 540p90 crop,
+  the centre at carrier -78.5, 4 s) +20.3, +18.3 / +6.3, +6.0 dB; `rec-213551` (R5, 720p60, -41.5, 4 s) +20.1, +22.0 /
+  +11.7, +12.2 dB; `rec-224955` (R5, 720p60, 2026-12-11, 2 s) +4.2, +9.4 / +3.5, +4.4 dB. Best measures as one antenna
+  with it out, Combine as before (+6.8, +6.5; +11.9, +12.4; +3.1, +4.0). (First measured on b31d68b, 2026-12-10:
+  `rec-213551` +16.6, +18.5 / +7.9, +8.4; those carriers' own error is the same now, -9.4 dB with it out against -9.3,
+  and main's median carrier is 3.9 dB better.) With one antenna the frames are as before (326, 110 and 114; on b31d68b
+  310 -> 315 and 107 -> 108: main now decodes those with the offset in too), EVM -14.7 / -14.7, -20.7 / -21.8 and
+  -11.3 / -11.3 dB; of the frames both give, 13.1, 6.5 and 22.3 % of the 8 x 8 blocks change (5.0, 3.7 and 7.0 % by more
+  than 24 levels). Combine: the same pictures byte for byte. Best, its samples now cleaned twice (the selector's rounded
+  mean of an eighth of them, then the resampler's): the six recordings of 2026-12-06 with a signal from eight starts
+  0.1 s apart, 7 s each, 9357 -> 9349 frames (4 runs more, 6 fewer, 38 equal, the largest -5), where the resampler's
+  removal alone in place of the selector's moves them as much (9357; 7 more, 4 fewer, the same -5); B is dead in those,
+  so no run changes antenna. On the synthetic VTX with the offset on both antennas and 300 changes of antenna (12 seeds
+  of 1 s: alternate fades on R4 and on R2, slow fades, a still weak signal) 2554 frames either way, two runs 2 frames
+  apart, the cells right the same to 2 in 1000. With the selector's removal out, the alternate fades on R4 lost
+  37 of 571 frames (b31d68b): the step at each change. `kp_hdz_tests` `the_adapters_offset`: (21, -13) and (-17, 12) LSB
+  on the antennas (`hdztx::Options::leak_a`, `leak_b`) of a VTX 70 kHz off R4 and off R2, one antenna, Combine and Best:
+  frames, cells, EVM and signal over noise as without it; with the removal taken out 16 of its 30 checks fail (one
+  antenna's EVM -17.3 dB against -25.5 on R4; on R2 neither one antenna nor Combine locks).
+  Cost: the sums for the mean are taken in the mixer's own loop (the NDK's arm64 build made a loop of their own 5
+  instructions a pair). Counted under qemu per 40 MS/s pair (arm64, the app's flags), main cb757c2 / with this: one
+  antenna 39.9 / 40.5 instructions (+1.5 %), each of Combine's antennas 45.4 / 40.5 (-10.8 %); Best's one resampler pays
+  what one antenna's does. On a Ryzen 9 7950X (2 s of `rec-134602` in 4096-pair pieces, least of 9 runs, the least of
+  five rounds by turns; other work on the PC moved the rounds by up to 20 %): one antenna 2.65 / 2.77 ns a pair with g++
+  (+4 %), 2.50 / 2.57 with clang (+3 %); each of Combine's antennas 2.94 / 2.77 (-6 %) and 2.77 / 2.57 (-7 %). The
+  output is main's Combine removal to the bit (g++ and clang, with and without fast-math, and arm64). No setting: it is
+  not a stage of its own. Not run on a phone. Measurements and scripts: the PR's (`logs/dcall` in worktree
+  thermo-nuclear-code-quality-pr-55-e4dfb1) and its reviews' (`logs/pr70-review` in worktrees
+  thermo-nuclear-pr-70-af0ccd and thermo-nuclear-pr-78-485be7).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
@@ -579,8 +628,9 @@ tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from w
 pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz.*", an
 entry a case) checks lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, fast
 fades, a channel 3 MHz off, the adapter's DC notch beside a comb carrier, Combine through fades, Best on an antenna
-that goes dark, each mode (960x720p60 and 540p90 told by the status packets, 540p60 in the narrow band), the band told
-before a lock, a VTX that changes mode, and one
+that goes dark, the adapter's own offset (its LO leak) taken out on every use of the antennas, each mode (960x720p60
+and 540p90 told by the status packets, 540p60 in the narrow band), the band told before a lock, a VTX that changes
+mode, and one
 whose status packet names a mode the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it,
 and one of a narrow VTX begun in the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch,
 both antennas; `--hdz-mode 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status

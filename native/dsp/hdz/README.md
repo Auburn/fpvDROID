@@ -39,6 +39,12 @@
 > there to the band's centre was equalized upside down: on a 540p60 recording a grid of wrong blocks in every frame.
 > `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and in the narrow band unwraps along the
 > channel's mean turn from one comb carrier to the next. Measured in the same file, "The adapter's DC".
+>
+> The adapter's own offset (its LO leak, at the samples' 0 Hz) comes off in every `Resampler`, of whatever it is
+> given. kepyur's took it off only when asked (`remove_dc()`, "Two antennas" below), which it was with two antennas
+> combined: one antenna and the scan's HDZero try kept it, on the data carriers of six of the eight R channels and in
+> the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
+> selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
 
 # kepyur-hd native decoder
 

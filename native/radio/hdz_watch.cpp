@@ -174,7 +174,6 @@ private:
 
 HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames)
     : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz, setup.band), _band(setup.band) {
-  if (two()) _rs.remove_dc();  // both antennas' offsets out (resample.h); B's in resample_b_loop
   if (best()) _active = 0;
   if (two()) _threads.emplace_back([this] { resample_b_loop(); });
   _threads.emplace_back([this] { frontend_loop(); });
@@ -220,7 +219,7 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
 // The level of the samples, a stretch at a time. Two antennas share the gain: it follows the stronger, or that one
 // would overload.
 std::optional<double> HdzWatch::read_level() {
-  // every 16th sample (the chip's DC, ~2.4 of 2048, is far under HdzGain::kLow)
+  // every 16th sample (the chip's DC, about 10 of 2048 on path A, is far under HdzGain::kLow)
   const auto add = [](const std::vector<int16_t> &iq, double &power) {
     for (size_t i = 0; i + 1 < iq.size(); i += 32) {
       const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
@@ -257,7 +256,6 @@ void HdzWatch::resample_b_loop() {
   boost_thread("hdz antenna b");
   keep_off_slow_cores("hdz antenna b", _setup.fast_cores);
   hdz::Resampler rs(_setup.shift_hz, _setup.band);
-  rs.remove_dc();
   hdz::AntennaPrep prep;
   Load load(_load_b);
   Block blk;
