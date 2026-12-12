@@ -953,7 +953,8 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
 // The decisions are written from the highest carrier down, so the cells of carriers next to each other lie as the
 // stream has them and go over a piece at a time, each a whole PIECE bytes of which the next piece overwrites what was
 // not its own. (A cell at a time through the carrier list costs ~6 cycles a cell on an LG G7, more than the
-// decisions.)
+// decisions.) g++ for plain x86-64 leaves the decisions' loop scalar, bytes being turned end for end there by SSSE3's
+// pshufb alone: the desktop tools' equalizer is the dearer for it (by a seventh), the app's and clang's are not.
 void FrontEnd::take_cells(int ph, const float *scale) {
   const float *z = reinterpret_cast<const float *>(eq_.data());
   uint8_t c[EqIn::NB + Layout::PIECE];  // carrier j's at [END - 1 - j]; the last piece is read on past them
