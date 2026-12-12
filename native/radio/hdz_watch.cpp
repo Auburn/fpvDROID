@@ -77,67 +77,6 @@ private:
   Clock::time_point _t0 = Clock::now();
 };
 
-// One of a core's clocks from cpufreq, kHz: the top it can run at (cpuinfo_max_freq), or the top it is allowed now
-// (scaling_max_freq: lower while the phone holds it back for heat). 0: not readable.
-long core_khz(int cpu, const char *which) {
-  if (cpu < 0) return 0;
-  char path[96];
-  std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/%s", cpu, which);
-  long khz = 0;
-  if (FILE *f = std::fopen(path, "r")) {
-    if (std::fscanf(f, "%ld", &khz) != 1) khz = 0;
-    std::fclose(f);
-  }
-  return khz;
-}
-
-// The front-end thread's place. One core faster than the rest (a phone's X925, the only one with room for the front
-// end: dsp/hdz/README.md): the thread stays on it while that core may run at its full clock (PinRule, hdz_watch.h).
-// Cores alike (a Quest 3S): kept off the slow ones only. Pinned to one of four there, the thread stood still for
-// milliseconds whenever that core was given to something else.
-class CorePin {
-public:
-  explicit CorePin(bool fast_cores) : _fast_cores(fast_cores) {
-    _fastest = fastest_core(&_alone);
-    _top_khz = core_khz(_fastest, "cpuinfo_max_freq");
-  }
-  // The calling thread where `mode` (Settings::pin) and the rule want it. Android resets a thread's affinity as often
-  // as every second (vivo X200 Pro), so this is called often. True: the thread had been moved off its core, or off the
-  // fast cores where it is not pinned, and was put back.
-  bool keep(int mode) {
-    // (the allowed clock is read only where the rule goes by it: a file read, ten times a second)
-    const long now_khz = mode < 0 && _alone && _top_khz > 0 ? core_khz(_fastest, "scaling_max_freq") : 0;
-    const bool by_rule = mode < 0 && _mode < 0;  // at this look and the one before: not a turn of the debug switch
-    _mode = mode;
-    _rule = _rule.after(mode, _alone, now_khz > 0 ? static_cast<double>(now_khz) / _top_khz : 1);
-    const int want = _rule.pinned ? _fastest : -1;
-    if (want == _core) return _core < 0 ? _cores.look() : keep_on_core(_core);
-    // the clock made this change: say so (at a watch's first look only when it keeps the thread off the core)
-    if (now_khz > 0 && by_rule && !(_core == -2 && _rule.pinned))
-      KP_LOGI("radio: HDZero front end thread %s cpu%d: the core may run at %.2f of its %.2f GHz",
-              _rule.pinned ? "back on" : _core == -2 ? "kept off" : "let off", _fastest, now_khz / 1e6, _top_khz / 1e6);
-    _core = want;
-    if (_core < 0) {
-      any_core();
-      _cores = CoreKeeper("hdz front end", _fast_cores);  // a new one: the pin's end is not Android's doing
-    } else {
-      KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, keep_on_core(_core) ? "ok" : "not pinned");
-    }
-    return false;
-  }
-  int core() const { return _core; }
-
-private:
-  const bool _fast_cores;
-  bool _alone = false;
-  int _fastest = -1;
-  long _top_khz = 0;  // the fastest core's top clock (0: not readable, and the rule takes its clock for whole)
-  PinRule _rule;
-  int _mode = -1;  // the mode at the look before
-  int _core = -2;  // where the thread is kept: -1 nowhere, -2 not decided yet
-  CoreKeeper _cores;  // while it is not pinned: off the slow cores
-};
-
 // A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
 // split follows whichever core is faster at the moment and a helper that wakes late costs nothing. A strip of a few
 // rows is done by the caller alone (waking the helper is not worth it).
