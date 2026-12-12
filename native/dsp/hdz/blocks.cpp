@@ -425,14 +425,14 @@ inline Doubts doubts_of(const uint8_t *cells) {
   return {uint8_t(bytes(all) & ~kCellBits), uint8_t(bytes(car) & (kSignDoubt | kLevelDoubt))};
 }
 
-// The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure bit
-// of the pair has a chance of 1 in 21 or more, the other one less).
+// The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure
+// bit of the pair has a chance of 1 in 21 or more, the other one less).
 constexpr float P_DOUBTED = 0.2f;
 
-// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse tells it the block's values
-// (D above), in the coefficients' units: a value's sign bit moves it by twice the value (a size of 0 standing for
-// something from one side to the other), a bit of its size by its place's worth of steps, a bit the block does not
-// read by nothing. CARRIER: of its cells' doubts with their carriers' (doubts8c).
+// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse tells it the block's
+// values (D above), in the coefficients' units: a value's sign bit moves it by twice the value (a size of 0 standing
+// for something from one side to the other), a bit of its size by its place's worth of steps, a bit the block does
+// not read by nothing. CARRIER: of its cells' doubts with their carriers' (doubts8c).
 struct Damage {
   Bits doubt;       // the block's doubted bits, laid out as its stream bits
   int32_t sum = 0;  // of its values' doubted bits
@@ -523,7 +523,8 @@ template <Unit K, class D>
 // with their doubts' damage; d: its cells' doubts). Hide's memory is unit n's: each of its four blocks is shown as it
 // came and remembered (Hide::shown), or kept: shown again as it was last shown, from the cells it was shown from.
 template <Unit K>
-void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Doubts d, float *y, float *cb, float *cr) {
+void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Doubts d, float *y, float *cb,
+          float *cr) {
   constexpr int LC = K.luma, CC = K.chroma, U = K.cells(), W = widest<K>();
   uint8_t *const age = hide.age + 4 * n, *const was = hide.shown + size_t(U) * n;
   // a colour block's own damage, with its carriers' doubts where they give it more (parsed once more where they do)
@@ -623,9 +624,12 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
   }
 }
 
+// A function of its own, as without a Hide it came out of PR 71's build: with the hiding's rows a call of their own
+// (keep), decode_rows took rows_of in and its rows<K, false> came out otherwise, a level here and there in clang's
+// x86 and the NDK's arm64 pictures (fast-math; 1 byte of 322 million, 13 of the 47 arm64 cases).
 template <Unit K>
-void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
-             const Hide *hide) {
+[[gnu::noinline]] void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0,
+                               int row1, Profile *prof, const Hide *hide) {
   if (hide) rows<K, true>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
   else rows<K, false>(mode, cells, n_cells, rgbx, row0, row1, prof, nullptr);
 }
