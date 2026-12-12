@@ -817,7 +817,7 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // the smaller of |re| and |im| is under tan 22.5 x the larger), both from |re| and |im| as the error has them. The
   // inner points, re and im in (-0.67, 0.67], are the larger of |re| and |im| up to 0.67 but for a part at -0.67
   // itself (with both within +-0.67, the smaller of re and im is -0.67 just when one of them is): the same count. The
-  // share by the symbol's own power is not here: few symbols need it (own_share).
+  // share by the symbol's own power is not here: picture_cells asks for it of few symbols (own_share).
   float innerf = 0, err = 0, axesf = 0;
   for (int half = 0; half < 2; half++) {
     const float k = sc[half];
@@ -832,13 +832,13 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     }
   }
   const float n = float(LAY.n_all_data);
-  return {{sc[0], sc[1]}, err, {innerf / n, 0.0f, 2 * axesf / n - 1}, 0.67f * std::sqrt(float(pw / pow_avg_))};
+  return {{sc[0], sc[1]}, err, {innerf / n, 2 * axesf / n - 1}, 0.67f * std::sqrt(float(pw / pow_avg_))};
 }
 
-// The share of the cells every phase carries on the inner points by the symbol's own power (SymbolKinds::Shares::own),
-// of the symbol equalize_symbol has just left in eq_: as it had it, |re| and |im| from the same products. (A count
-// over the 0 / 1 bytes, as exact as the float sum: g++ does not vectorise that sum when nothing else in the loop takes
-// the multiplier.)
+// The share of the cells every phase carries on the inner points by the symbol's own power (picture_cells' own()), of
+// the symbol equalize_symbol has just left in eq_: |re| and |im| from the same products as its loop's. (A count over
+// the 0 / 1 bytes, as exact as a float sum: g++ does not vectorise that sum when nothing else in the loop takes the
+// multiplier.)
 float FrontEnd::own_share(const Equalized &e) const {
   const float *z = reinterpret_cast<const float *>(eq_.data());
   int n = 0;
@@ -897,11 +897,8 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // whose points lie on the axes is the header's until the picture has begun: Place::Before).
   using Place = SymbolKinds::Place;
   const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
-  if (s >= frame_start_ + picture_.from()) {
-    SymbolKinds::Shares c = e.shares;
-    if (SymbolKinds::reads_own(c)) c.own = own_share(e);
-    if (kinds_.picture_cells(s, c, at)) take_cells(ph, e.scale);
-  }
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }))
+    take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.

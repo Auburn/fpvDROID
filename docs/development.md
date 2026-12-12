@@ -406,8 +406,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   with clang (`hdz_replay --bench`, best of 8 by turns, rec-134602, rec-213551, rec-221735), about 1.1 % of the
   whole decoder; on arm64 that loop is 79 instructions for 8 carriers, 60 before. No setting for it: it is not a
   stage of its own, and the picture is the better for it in every case measured. Since then the share by the symbol's
-  own power is worked out only for the symbols `picture_cells` reads it of (`SymbolKinds::reads_own`: those whose cells
-  do not lie plainly as 16QAM's), in a pass of its own over the band (`FrontEnd::own_share`): on the phone's six
+  own power is worked out only when `picture_cells` asks for it (its `own()`: the two rules that weigh how far over
+  the line the share is, for points on the axes of a symbol that is not loud and for a LOUDER one), in a pass of its
+  own over the band (`FrontEnd::own_share`): on the phone's six
   recordings 1.1 to 4.1 % of the symbols equalized as recorded, 1.6 to 14 % with noise at 14, 10 and 8 dB, at most 33 %
   (rec-213551 at 10 dB), where the pass costs less than the loop saves up to 36 to 49 % (by compiler and CPU). And the
   inner points are counted from the larger of |re| and |im|, which the loop has for `axes` (re and im in (-0.67, 0.67]

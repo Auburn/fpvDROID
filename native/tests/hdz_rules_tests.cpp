@@ -253,7 +253,7 @@ static void the_kinds_of_symbol() {
   // n symbols with that share, their cells lying neither way (a fade's dip): how many are picture symbols
   const auto pictures = [&](int n, float share) {
     int got = 0;
-    for (int i = 0; i < n; i++) got += k.picture(s++, {.inner = share, .own = share, .axes = 0.0f});
+    for (int i = 0; i < n; i++) got += k.picture(s++, {.inner = share, .axes = 0.0f});
     return got;
   };
   CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
@@ -263,7 +263,7 @@ static void the_kinds_of_symbol() {
   // cells that lie as neither kind's (noise, or the front end's window off the symbols: about 0, whatever the share),
   // against a picture symbol's with noise and the header's kind's
   const auto neither = [](float axes, float share) {
-    return hdz::SymbolKinds::neither({.inner = share, .own = share, .axes = axes});
+    return hdz::SymbolKinds::neither({.inner = share, .axes = axes});
   };
   CHECK(neither(0.0f, 0.41f) && neither(-0.06f, 0.26f) && neither(0.2f, 0.48f));
   CHECK(!neither(-0.6f, 0.29f) && !neither(-0.98f, 0.26f) && !neither(0.96f, 0.01f) && !neither(0.6f, 0.14f));
@@ -305,9 +305,9 @@ static void a_symbols_kind_by_how_its_cells_lie() {
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook), by_share(kLook);
   uint64_t s = 0;
-  const auto picture = [&](float share, float axes) {  // (the rule does not ask the share by the symbol's own power)
-    by_share.picture(s, {.inner = share, .own = share, .axes = 0.0f});  // the same shares, their lie unknown
-    return k.picture(s++, {.inner = share, .own = share, .axes = axes});
+  const auto picture = [&](float share, float axes) {
+    by_share.picture(s, {.inner = share, .axes = 0.0f});  // the same shares, their lie unknown
+    return k.picture(s++, {.inner = share, .axes = axes});
   };
   int clean = 0;  // clean picture symbols: the line at 0.129
   for (int i = 0; i < 200; i++) clean += picture(0.258f, -0.9f);
@@ -338,7 +338,7 @@ static void a_symbols_cells_by_how_they_lie() {
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook);
   // clean picture symbols: the line at 0.129
-  for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .own = 0.258f, .axes = -0.9f});
+  for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .axes = -0.9f});
   CHECK(std::fabs(k.line() - 0.129f) < 1e-4f);
   // symbols as they come, each asked about kLook later (as the front end equalizes them): as loud as each other but 50
   // (1.3 x: the header's kind's) and 60 (1.12 x)
@@ -346,10 +346,11 @@ static void a_symbols_cells_by_how_they_lie() {
   const auto until = [&](uint64_t s) {  // the symbols to s + kLook have come
     for (; came <= s + kLook; came++) k.came(came, came == 50 ? 1.3f : came == 60 ? 1.12f : 1.0f);
   };
-  // a symbol inside the picture, its share by its own power the same as by the running scale (as it is outside a
-  // fast fade)
+  // the share by the symbol's own power (own(): a function that gives it); a symbol inside the picture, that share the
+  // same as by the running scale (as it is outside a fast fade)
+  const auto own = [](float share) { return [share] { return share; }; };
   const auto cells = [&](uint64_t s, float share, float axes) {
-    return k.picture_cells(s, {.inner = share, .own = share, .axes = axes}, Place::Inside);
+    return k.picture_cells(s, {.inner = share, .axes = axes}, Place::Inside, own(share));
   };
   until(40);
   CHECK(std::fabs(k.loudness(40) - 1.0f) < 1e-4f);
@@ -361,13 +362,13 @@ static void a_symbols_cells_by_how_they_lie() {
   // which reads as the header's kind. Its share by its own power says the same; a fast fade's start, where the running
   // scale is too big and every symbol's points shrink into the inner square (the share 1 or near it), does not move
   // that one
-  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, {.inner = 0.20f, .own = 0.26f, .axes = 0.5f}, Place::Inside));
-  CHECK(!k.picture_cells(40, {.inner = 0.28f, .own = 0.01f, .axes = 0.73f}, Place::Inside));
-  CHECK(!k.picture_cells(40, {.inner = 0.99f, .own = 0.0f, .axes = 0.96f}, Place::Inside));
+  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, {.inner = 0.20f, .axes = 0.5f}, Place::Inside, own(0.26f)));
+  CHECK(!k.picture_cells(40, {.inner = 0.28f, .axes = 0.73f}, Place::Inside, own(0.01f)));
+  CHECK(!k.picture_cells(40, {.inner = 0.99f, .axes = 0.96f}, Place::Inside, own(0.0f)));
   // not sure how they lie (a fade's dip, near 0): as before
   CHECK(cells(40, 0.20f, 0.2f) && !cells(40, 0.05f, 0.2f));  // (under the fixed line: not a picture symbol)
   CHECK(cells(40, 0.11f, 0.2f));  // faded_picture: inside the picture only
-  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.2f}, Place::End));
+  CHECK(!k.picture_cells(40, {.inner = 0.11f, .axes = 0.2f}, Place::End, own(0.11f)));
   // Before the frame's picture has begun: the header's last symbol as a 1080p30 recording had it with noise at 8 dB
   // (its points on the axes +0.27 to +0.54, its share 0.01 to 0.05 over the line, 1.07 x as loud as the symbols
   // around it, the picture's on one side) is the header's, where inside a picture or at its end the line has it; a
@@ -375,14 +376,15 @@ static void a_symbols_cells_by_how_they_lie() {
   // least of nine in ten) is the picture's, as is one whose cells lie nowhere in particular and whose share is over
   // the line
   for (const float axes : {0.27f, 0.43f, 0.54f}) {
-    const hdz::SymbolKinds::Shares last{.inner = k.line() + 0.04f, .own = k.line() + 0.04f, .axes = axes};
-    CHECK(!k.picture_cells(40, last, Place::Before));
-    CHECK(k.picture_cells(40, last, Place::Inside) && k.picture_cells(40, last, Place::End));
+    const hdz::SymbolKinds::Shares last{.inner = k.line() + 0.04f, .axes = axes};
+    const auto by_own = own(last.inner);
+    CHECK(!k.picture_cells(40, last, Place::Before, by_own));
+    CHECK(k.picture_cells(40, last, Place::Inside, by_own) && k.picture_cells(40, last, Place::End, by_own));
   }
-  CHECK(!k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = 0.5f}, Place::Before));
-  CHECK(k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = -0.13f}, Place::Before));
-  CHECK(k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = 0.05f}, Place::Before));
-  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.05f}, Place::Before));  // (not a faded one there)
+  CHECK(!k.picture_cells(40, {.inner = 0.20f, .axes = 0.5f}, Place::Before, own(0.20f)));
+  CHECK(k.picture_cells(40, {.inner = 0.20f, .axes = -0.13f}, Place::Before, own(0.20f)));
+  CHECK(k.picture_cells(40, {.inner = 0.20f, .axes = 0.05f}, Place::Before, own(0.20f)));
+  CHECK(!k.picture_cells(40, {.inner = 0.11f, .axes = 0.05f}, Place::Before, own(0.11f)));  // (not a faded one there)
   until(50);
   CHECK(std::fabs(k.loudness(50) - 1.3f) < 1e-4f);
   CHECK(cells(50, 0.05f, -0.5f));  // 16QAM, however loud (a picture symbol whose neighbours have faded)
@@ -393,6 +395,46 @@ static void a_symbols_cells_by_how_they_lie() {
   // loudness not known (the symbols two before did not come in this run): the cells and the line decide
   k.reset();
   CHECK(k.loudness(60) < 0 && cells(60, 0.20f, 0.2f) && !cells(60, 0.15f, 0.9f) && cells(60, 0.20f, -0.4f));
+}
+
+// The share by a symbol's own power (symbol_kind.h picture_cells' own()) is asked for by the two rules that weigh how
+// far over the line the share is, and by those alone, so that the front end works it out for those symbols only
+// (FrontEnd::own_share): points on the axes of a symbol that is not loud, and a LOUDER symbol whose cells lie neither
+// way. There the less of the two shares decides (a fast fall's start pushes the share by the running scale up, not the
+// one by the symbol's own power). Not asked: 16QAM's cells, points on the axes before the picture or of a loud symbol,
+// and cells that lie neither way in a symbol that is not LOUDER.
+static void the_share_by_its_own_power_where_weighed() {
+  using Place = hdz::SymbolKinds::Place;
+  constexpr int kLook = 15;
+  hdz::SymbolKinds k(kLook);
+  for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .axes = -0.9f});  // clean: the line at 0.129
+  uint64_t came = 0;
+  const auto until = [&](uint64_t s) {  // the symbols to s + kLook have come: as loud as each other but 50 and 60
+    for (; came <= s + kLook; came++) k.came(came, came == 50 ? 1.3f : came == 60 ? 1.12f : 1.0f);
+  };
+  // whether symbol s brings picture cells, by its share (by the running scale), how its cells lie, where it is and its
+  // share by its own power: how many times that was asked for, or where not taken, -1 less that
+  int asks = 0;
+  const auto asked = [&](uint64_t s, float share, float axes, Place at, float by_own) {
+    const int before = asks;
+    const bool took = k.picture_cells(s, {.inner = share, .axes = axes}, at, [&] { return asks++, by_own; });
+    return took ? asks - before : -1 - (asks - before);
+  };
+  until(40);  // as loud as the symbols around it
+  CHECK(asked(40, 0.30f, 0.5f, Place::Inside, 0.30f) == 1 && asked(40, 0.30f, 0.5f, Place::Inside, 0.14f) == -2);
+  CHECK(asked(40, 0.30f, 0.9f, Place::End, 0.30f) == 1 && asked(40, 0.30f, 0.9f, Place::End, 0.14f) == -2);
+  for (const Place at : {Place::Before, Place::Inside, Place::End}) CHECK(asked(40, 0.05f, -0.5f, at, 0.0f) == 0);
+  CHECK(asked(40, 0.30f, 0.5f, Place::Before, 0.30f) == -1);
+  CHECK(asked(40, 0.30f, 0.2f, Place::Inside, 0.0f) == 0 && asked(40, 0.30f, 0.05f, Place::Before, 0.0f) == 0);
+  CHECK(asked(40, 0.30f, -0.1f, Place::End, 0.0f) == 0);
+  until(50);  // 1.3 x: LOUDER
+  CHECK(std::fabs(k.loudness(50) - 1.3f) < 1e-4f);
+  CHECK(asked(50, 0.30f, 0.2f, Place::Inside, 0.30f) == 1 && asked(50, 0.30f, 0.2f, Place::Inside, 0.20f) == -2);
+  CHECK(asked(50, 0.30f, -0.1f, Place::Before, 0.30f) == 1 && asked(50, 0.30f, -0.1f, Place::Before, 0.20f) == -2);
+  CHECK(asked(50, 0.05f, -0.5f, Place::Inside, 0.0f) == 0 && asked(50, 0.30f, 0.5f, Place::Inside, 0.30f) == -1);
+  until(60);  // 1.12 x: loud, not LOUDER
+  CHECK(std::fabs(k.loudness(60) - 1.12f) < 1e-4f);
+  CHECK(asked(60, 0.30f, 0.5f, Place::Inside, 0.30f) == -1 && asked(60, 0.30f, 0.2f, Place::Inside, 0.0f) == 0);
 }
 
 // The values a block's bits stand for (blocks.cpp luma, chroma), on blocks made by hand: the steps by where a group
@@ -493,6 +535,7 @@ int main() {
   the_kinds_of_symbol();
   a_symbols_kind_by_how_its_cells_lie();
   a_symbols_cells_by_how_they_lie();
+  the_share_by_its_own_power_where_weighed();
   the_block_values();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
