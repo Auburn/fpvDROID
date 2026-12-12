@@ -97,11 +97,14 @@ static void expected_rgb(const hdztx::Picture &p, int x, int y, float rgb[3]) {
 }
 
 // The test card's cells through the decoder's block decoder, in each mode: every block's middle pixel as the card
-// has it. Its blocks carry their mean alone and three ripples at their least, so within a few levels.
+// has it. Its blocks carry their mean alone and three ripples at their least, so within a few levels. Two blocks at
+// the top left are made brighter and darker than the levels go, red and blue past both ends: the conversion clips.
 static void the_picture() {
   for (const hdz::Mode *mp : hdz::kModes) {
     const hdz::Mode &m = *mp;
-    const hdztx::Picture card = hdztx::test_card(5, m);
+    hdztx::Picture card = hdztx::test_card(5, m);
+    card.y[0][0] = card.y[0][1] = 240, card.cb[0][0] = card.cr[0][0] = 110;   // R, B over 255
+    card.y[1][0] = card.y[1][1] = 16, card.cb[1][0] = card.cr[1][0] = -110;   // R, B under 0
     std::vector<uint8_t> cells;
     hdztx::encode(card, m, cells);
     CHECK(cells.size() == m.stream());
