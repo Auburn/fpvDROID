@@ -241,7 +241,9 @@ static void a_watch_hides_blocks_received_badly() {
 // Hiding turned off and on again in a watch (Settings::hide): what it kept before is of pictures long gone, and a
 // block kept is shown from the cells it was last shown from, so the first picture after it is on again keeps nothing:
 // it is one a watch without hiding gives. Each watch takes the same weak signal (12 dB) three times over, with its
-// setting changed between them (when the watch has finished the pictures before).
+// setting changed between them, when the watch has finished the pictures before: half a second, so that the stream
+// has stalled (over 200 ms) and each time takes a front end of its own, in both watches alike however busy the
+// computer is (a stall of about 200 ms kept the front end in one and not in the other: other pictures).
 static void a_watch_turns_hiding_off_and_on() {
   const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kSeconds, {}, 12);
   const auto hash = [](const uint8_t *p, size_t n) {
@@ -264,7 +266,7 @@ static void a_watch_turns_hiding_off_and_on() {
       for (int round = 0; round < 3; round++) {
         if (k == 1) settings.hide = round != 1, again = round == 2;
         play(watch, banks, 1);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
       }
     }
   }
