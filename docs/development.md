@@ -305,11 +305,12 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   frames of 85; from symbol 19, 31 to 41); from 39, every frame that begins at 38 is cut, noise or not. Where
   960x720p60's header ends was not measured: its picture is taken from symbol 19 on (the front end passes over the
   header's kind, as inside every picture) while the front end learns where its pictures begin, three picture symbols
-  in a row, and after that from the earliest symbol that one in 256 of its frames' pictures began at, once
-  256 frames have taught (`PictureStart` in `mode.h`). A VTX keeps its format in flight, so what is learned stays for
-  as long as the mode does, through fades and lost locks, and only a frame whose header was seen in a clean signal
-  teaches (`SymbolKinds::quiet`): in noise a picture seems to begin early or late, and noise is when the floor is
-  wanted. The earliest start and not the commonest: the median of the last 15 frames' starts, as a start was learned
+  in a row, and after that from the earliest symbol that one in 256 of its frames' pictures began at, once 256 frames
+  have taught (`PictureStart` in `mode.h`). A VTX keeps its format in flight, so what is learned stays for as long as
+  the mode does, through fades and lost locks, and only a frame whose header was seen in a clean signal teaches
+  (`SymbolKinds::quiet`: the share's line, worked out from the symbols since the last lock or move alone, near its
+  clean value): in noise a picture seems to begin early or late, and noise is when the floor is wanted. The earliest
+  start and not the commonest: the median of the last 15 frames' starts, as a start was learned
   before, took the later of 540p90's two, settled at 39, and the frames that begin at 38 came as static, 9 to 19 a
   second on those recordings (540p60's two in 59). MEASURED on 540p90 and 540p60 as if they had not been measured
   (each recording eight times in a row, 4 s clean, then 4 s with noise added, five draws): what is learned is the

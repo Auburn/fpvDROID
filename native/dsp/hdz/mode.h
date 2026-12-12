@@ -320,11 +320,11 @@ class VtxMode {
 // header was seen and the signal is clean (SymbolKinds::quiet). In noise a picture seems to begin early or late
 // (MEASURED on the 540p90 recording above: every frame's start told right clean and at 16 dB, one of 86 wrong at 14
 // dB, one of 81 at 12, 15 of 63 at 10, at ten symbols from 19 to 37), and noise is when the floor is wanted, not when
-// it can be found. The earliest start, not the commonest: the median of the last 15 frames' starts, which this
-// replaces, took the later of 540p90's two and cut the frames that begin at the earlier (9 to 19 a second came as
-// static), and 15 frames do not tell a start that few frames have from noise. An earlier start that shows later is
-// taken as soon as it has its share; a later one only when the start it has is down to half a share: a frame cut is
-// the worse mistake. The counts are halved when FULL frames have taught, which leaves the shares as they were.
+// it can be found. The earliest start, the floor above, and not the commonest: learned as the median of the last 15
+// frames' starts, 540p90's settled at the later of its two, and 15 frames do not tell a start few frames have from
+// noise. An earlier start that shows later is taken as soon as it has its share; a later one only when the start it
+// has is down to half a share: a frame cut is the worse mistake. The counts are halved when FULL frames have taught,
+// which leaves the shares as they were.
 // (The synthetic transmitter's 960x720p60 has 39 symbols of the header's kind from 19 on. Noise alone takes none of
 // them for picture, at 8 and 10 dB, eight seeds; a dip over them does: kp_hdz_tests
 // a_start_learned_and_kept_through_noise. kp_hdz_rules_tests holds the rule.)
@@ -368,7 +368,7 @@ class PictureStart {
   static constexpr unsigned FULL = 4096;   // frames at which the counts are halved (the shares stay)
   // The SPAN counts add up to the frames that have taught: once ENOUGH have, one of them has its share; and halved,
   // they still add up to more than ENOUGH, so the ENOUGH-th frame comes once a mode
-  static_assert(SPAN <= SHARE && 2 * SPAN <= ENOUGH && FULL - SPAN > 2 * ENOUGH, "a start found, the first once a mode");
+  static_assert(SPAN <= SHARE && 2 * SPAN <= ENOUGH && FULL - SPAN > 2 * ENOUGH, "a start is found, first once a mode");
 
  private:
   // (once a frame, and mode() once a mode: kept out of the front end's per-symbol code, whose loops come out longer on
