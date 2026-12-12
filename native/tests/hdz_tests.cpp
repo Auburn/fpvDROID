@@ -333,9 +333,9 @@ static void the_adapters_dc_notch() {
 // headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
 // frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
 // after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
-// none under 0.5. (960x720p60's first frames too, taken from symbol 19 before the front end has learned where its
-// pictures begin, the 39 symbols from there on of the header's kind: those are told by how their cells lie, and on
-// this transmitter noise alone no longer makes one a picture symbol.)
+// none under 0.5. (960x720p60's too, all taken from symbol 19, as nothing is learned of where its pictures begin in a
+// signal this weak: the 39 symbols from there on are of the header's kind, told by how their cells lie, and on this
+// transmitter noise alone no longer makes one a picture symbol.)
 static void a_weak_signal() {
   for (const hdz::Mode *m : hdz::kModes) {
     hdztx::Options o;
@@ -758,6 +758,41 @@ static void two_starts_as_recorded() {
   }
 }
 
+// A start learned and kept (mode.h PictureStart), on 960x720p60, the mode whose picture's start was not measured: 4.6 s
+// of clean signal, in which the front end learns where its pictures begin (the transmitter's at 58, after 39 symbols
+// of the header's kind from the 19 its mode says), then half a second at 8 dB with the frames' symbols 20 to 34 3 dB
+// down, which draws those towards the inner points as noise draws a weak real VTX's (two_starts_as_recorded). The
+// frames of that half second come as right as 8 dB lets them: what was learned in the clean signal holds. (Taken from
+// 19, as they are before anything is learned, they came moved. Whether the noise teaches does not show here: with
+// SymbolKinds::quiet left out, the half second's frames are the same. kp_hdz_rules_tests holds quiet().)
+static void a_start_learned_and_kept_through_noise() {
+  const hdz::Mode &m = hdz::k960x720p60;
+  hdztx::Options o;
+  o.mode = &m;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  o.status = hdztx::vtx_byte(m);
+  const double clean_s = 4.6, secs = clean_s + 0.5;
+  const double weak = std::pow(10, (8 - 30) / 20.0), dip = std::pow(10, -3 / 20.0);
+  o.fade_a = [&](double t) {
+    if (t < clean_s) return 1.0;
+    const hdztx::Place at = hdztx::place_at(m, t);
+    return at.symbol >= 20 && at.symbol < 35 ? weak * dip : weak;
+  };
+  const Run r = decode(o, secs, Ants::A);
+  show("960x720p60, a start learned, then 8 dB with the symbols after the header 3 dB down", r);
+  const int sent = int(secs * m.fps()), last = 24;  // the last 24 frames are of the weak half second (30 sent in it)
+  CHECK(r.frames >= sent - 8 && r.other_mode == 0 && r.st.mode == &m);
+  CHECK(int(r.each.size()) > 2 * last);
+  if (int(r.each.size()) <= 2 * last) return;
+  const double worst_weak = *std::min_element(r.each.end() - last, r.each.end());
+  const double worst_clean = *std::min_element(r.each.begin(), r.each.end() - last - 10);
+  if (g_verbose) std::printf("  worst frame of the clean part %.4f, of the last %d %.4f\n", worst_clean, last,
+                             worst_weak);
+  CHECK(worst_clean >= 0.999);
+  CHECK(worst_weak >= 0.5);
+}
+
 // Low latency (FrontEnd::set_strips): a frame's rows in strips, each with its own rows' cells as soon as those are in,
 // down the picture without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell,
 // in each mode; and so they are with the strips switched on and off anywhere in a frame (as the setting can be).
@@ -1043,6 +1078,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_540p90_signal),
     KP_CASE(a_clean_1080p30_signal),
     KP_CASE(two_starts_as_recorded),
+    KP_CASE(a_start_learned_and_kept_through_noise),
     KP_CASE(strips_add_up),
     KP_CASE(a_vtx_that_says_a_mode_not_decoded),
     KP_CASE(the_modes_the_status_tells),
