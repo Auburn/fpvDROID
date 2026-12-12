@@ -21,7 +21,7 @@ endif()
 # HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
 # __mulsc3) and float sums vectorise
 set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
-    dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
+    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
 target_include_directories(hdz_dsp PUBLIC dsp/hdz)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
@@ -156,6 +156,14 @@ if(NOT ANDROID)
   target_link_libraries(kp_spectrum_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_spectrum_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME spectrum COMMAND kp_spectrum_tests)
+  # the front end's demod() half and its channel filter, on carriers the test makes itself: what the discriminator
+  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length. Built whenever the decoder tests are, so
+  # that a build that names its targets (scripts/build-desktop.sh) has it for ctest to run
+  add_executable(kp_demod_tests tests/demod_tests.cpp)
+  target_link_libraries(kp_demod_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_demod_tests PRIVATE -O2 -Wall -Wextra)
+  add_dependencies(kp_decoder_tests kp_demod_tests)
+  add_test(NAME demod COMMAND kp_demod_tests)
   # the Spectrum tab telling DJI, HDZero and other digital signals apart, from sweep steps of synthetic IQ
   add_executable(kp_digital_tests tests/digital_tests.cpp radio/sweep.cpp)
   target_include_directories(kp_digital_tests PRIVATE radio tools)
@@ -196,6 +204,27 @@ if(NOT ANDROID)
     # (there it begins them in this file's order, and all of them would wait on this one for 10 s more)
     set_tests_properties(hdz_watch PROPERTIES COST 30)
   endif()
+  # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h)
+  add_executable(kp_placement_tests tests/placement_tests.cpp radio/thread_placement.cpp)
+  target_include_directories(kp_placement_tests PRIVATE radio)
+  target_link_libraries(kp_placement_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_placement_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME placement COMMAND kp_placement_tests)
+  if(FPVDROID_RADIO)
+    # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
+    # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out
+    add_executable(kp_stream_tests tests/stream_tests.cpp)
+    target_link_libraries(kp_stream_tests PRIVATE wsdrcore)
+    target_compile_options(kp_stream_tests PRIVATE -O2 -Wall -Wextra)
+    add_test(NAME stream COMMAND kp_stream_tests)
+  endif()
+  # the lost-blocks rule of the fallback from 40 to 20 MS/s that lets one spell pass (radio/fallback_policy.h), on
+  # the losses of the phones' own watches, and FallbackPolicy itself on the same polls
+  add_executable(kp_fallback_tests tests/fallback_tests.cpp radio/fallback_policy.cpp)
+  target_include_directories(kp_fallback_tests PRIVATE radio)
+  target_link_libraries(kp_fallback_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_fallback_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME fallback COMMAND kp_fallback_tests)
   # the screen's picture delay (render/latency.h: no GL in it)
   add_executable(kp_screen_tests tests/screen_tests.cpp render/latency.cpp)
   target_include_directories(kp_screen_tests PRIVATE render)

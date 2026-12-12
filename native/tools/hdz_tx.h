@@ -343,6 +343,14 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
+  // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
+  // I and Q, in 12-bit ADC units. The 8812BU's path A has about (-9, +4), its path B (+4.5, +3) in the phone's
+  // recordings (docs/development.md, HDZero, "The adapter's offset").
+  std::complex<double> leak_a = 0, leak_b = 0;
+  // The adapter's DC canceller on each antenna, as the 8812BU has it (a notch at the samples' 0 Hz, its signal 3 dB
+  // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner
+  // (Hz); 0: none.
+  double dc_notch_hz = 0;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
   std::function<bool(int frame)> late;        // the frames whose header comes a symbol late; empty: header_late
   uint64_t seed = 1;
@@ -393,6 +401,15 @@ public:
     // B is the signal b_lead samples on: at the mixer's phase that far on too
     const cf turn_b = std::polar(float(_o.b_gain), float(_o.b_phase + w * _o.b_lead));
     float ga = 1, gb = 1;
+    const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
+    // An antenna's sample s with its noise, through the DC canceller (dc_notch_hz: what it has followed of the samples,
+    // dc, comes off them), with the adapter's leak on it, quantized into iq
+    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
+      const double ni = nd(_rng), nq = nd(_rng);
+      std::complex<double> x(s.real() + ni, s.imag() + nq);
+      if (notch > 0) dc += notch * (x - dc), x -= dc;
+      iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
+    };
     for (size_t i = 0; i < pairs; i++) {
       while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
       if (_k % 4096 == 0) _osc = std::polar(1.0, w * double(_k));  // the oscillator re-seeded from its exact phase
@@ -402,14 +419,8 @@ public:
         gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      const cf sa = _clean[0] * osc * ga;
-      a[2 * i] = quant(sa.real() + nd(_rng));
-      a[2 * i + 1] = quant(sa.imag() + nd(_rng));
-      if (b) {
-        const cf sb = _clean[size_t(_o.b_lead)] * osc * turn_b * gb;
-        b[2 * i] = quant(sb.real() + nd(_rng));
-        b[2 * i + 1] = quant(sb.imag() + nd(_rng));
-      }
+      put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
+      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;
@@ -506,6 +517,7 @@ private:
   std::vector<cf> _clean;  // 40 MS/s samples of the signal made ahead (path B's lead)
   uint64_t _k = 0, _k_clean = 0;  // output samples given; clean samples made
   std::complex<double> _osc{1, 0};  // the mixer at sample _k
+  std::complex<double> _dc_a = 0, _dc_b = 0;  // what each antenna's DC canceller has followed (dc_notch_hz)
   uint64_t _sym = 0;     // symbols made
   int _frame = 0, _fsym = 0;  // the frame under way, and its symbols made
   // The picture stream being sent and how much of it is: a frame's, from its first picture symbol to the next
