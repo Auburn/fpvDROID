@@ -801,6 +801,36 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `hdz_replay --bench`, least of 8 by turns against main on five recordings: the equalize stage 0.0 to +0.6 % with g++
   and -1.5 to 0.0 % with clang, where stages whose code is the same moved by up to 2.6 %: scatter. No setting. Not on a
   phone. Measurements and scripts: the PR's (`logs/frame-rhythm` of its worktree) and its review's (`logs/pr92-review`).
+- **No signal** (`FrontEnd::acq_prefix` in `native/dsp/hdz/prefix.cpp`): with no HDZero signal on the channel (the VTX
+  off or out of range, an analog VTX on it, an HDZero one under the noise) the front end tries for a lock every 100
+  symbols, each try the cyclic prefix's sums over the last 200 (`cp_start`), so every sample was summed twice, and that
+  was nearly all its thread did. A try after one whose sums found no prefix now sums only its second 100 symbols, adds
+  the sums of the first 100 that the try before kept, and asks `cp_start` only where those come within a fiftieth of its
+  line (`LOOK_LINE`). The two differ by rounding alone (each place's sum is of up to 400 float products: 0.65 % of the
+  line at the very most, 0.02 % with the power spread over the period as noise's and a signal's is), so where `cp_start`
+  finds a prefix the look does too, and every lock is the one it was: the same try, the same carrier and window.
+  MEASURED against main (`fe_idle`: the front-end thread bank by bank as the app splits it, the least of several decodes
+  a bank, the two by turns, pinned; synthetic noise, the phone's recordings of an analog VTX on its channel and of its
+  empty channel, kp_gen's NTSC and PAL, the synthetic 720p60 and a real one under 0 dB): on an LG G7's big core (main
+  29a84cd, 0.6 s of each) 12.5 to 12.6 % -> 7.9 to 8.0 % with one antenna and 28.5 to 28.8 % -> 16.4 to 16.7 % with
+  Combine, and on 18262ec the same shares less (0.59 to 0.64 of main's, the phone warm); on a PC under other work
+  (18262ec) 2.0 to 3.0 % -> 1.4 to 2.3 % and 4.2 to 7.7 % -> 2.9 to 6.4 % (a bit over a quarter less; half of what is
+  left is the samples' copy into the ring). Where a prefix is found and the band's mask has no empty centre (an HDZero
+  signal 0 to 4.8 dB over the noise: 64 FFTs a try, about 5 % of the PC's core with one antenna and 10 % with Combine)
+  the next try asks `cp_start` straight away, as before, and costs what it did. The look against `cp_start` on every try
+  it made (20 496: the phone's recordings and the synthetic ones, with noise added to the line and past it): 3.3e-7 of
+  the line apart at the most, and no try passed over where `cp_start` found a prefix. Byte for byte, 80 cases (every
+  mode's synthetic VTX switched on after a second of its noise, the phone's recordings after a second of the phone's
+  empty channel, as recorded, under noise and losing a bank every 50 ms, one antenna and Combine): the strips through
+  the app's two threads with the status after every bank, and `hdz_replay --frames`, the same in four builds (g++,
+  clang, g++ without fast-math, and the NDK's arm64 under qemu in 28 of them, shorter). The simpler road, no look and a
+  try that finds no prefix moving the next a whole window on (each sample summed once too), is not main's: in 8 of the
+  80 cases (on 29a84cd) it locks again at other tries after a loss. `kp_hdz_tests` `a_vtx_switched_on`: a VTX switched
+  on after its noise is locked at the try a fresh front end locks at, in both bands, at two switch-on times a try apart
+  (a front end that skipped a window or more would lock a try late). A scan's try (30 ms of a channel) makes 6 tries:
+  the first asks `cp_start` and sums the next half, the other five look. No setting for it. Not run in the app on a
+  phone (the G7's figures are the front end alone). Scripts: `logs/fe-idle` of the PR's worktree and its review's
+  `logs/pr90-review`.
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from

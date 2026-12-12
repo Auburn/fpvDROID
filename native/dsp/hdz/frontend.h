@@ -102,7 +102,22 @@ class FrontEnd {
   using cf = std::complex<float>;
   void run(const FrameFn &on_frame);
   bool acquire();
+  // (prefix.cpp from here to acq_prefix)
+  // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
+  // sample against the one N later (re, im), and the samples' power, summed
+  // (the sums first and 16-byte aligned, as cp_start's arrays on the stack were)
+  struct alignas(16) PrefixSums {
+    float re[T] = {}, im[T] = {};
+    double power = 0;
+    int syms = 0;
+    static constexpr uint64_t NONE = ~uint64_t(0);  // at: no samples
+    uint64_t at = NONE;
+    void add(const PrefixSums &next);  // with the sums of the symbols after these: the sums of both
+    bool search(double line, int &best_i, std::complex<double> &best_w) const;  // ofdm.cp_start's search
+  };
+  PrefixSums prefix_sums(uint64_t at, int syms) const;
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
+  bool acq_prefix(uint64_t a, int &best_i, std::complex<double> &best_w);  // acquire's cp_start, looked at first
   bool prefix_move(int &move) const;  // where the cyclic prefix puts the symbols' start from the window's (track)
   bool move_window(int move);
   void fresh_symbols();
@@ -149,6 +164,7 @@ class FrontEnd {
 
   static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
+  static constexpr int ACQ_SYMS = 200;       // symbols a lock's cp_start averages (ofdm.symbols)
   static constexpr uint64_t NO_FRAME = 12800;  // symbols (0.5 s, 30 frames) locked without a picture: unlock
 
   const Band band_;
@@ -257,6 +273,8 @@ class FrontEnd {
   int read_run_ = 0;                     // ... and the symbols it has read in a row since
   uint64_t unread_from_ = 0;             // equalizer's side: the first symbol it says it cannot read
   std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
+  // acq_prefix: the sums of the last try's second half, the next try's first, when that try found no prefix
+  PrefixSums kept_;
 };
 
 }  // namespace hdz

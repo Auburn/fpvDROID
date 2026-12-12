@@ -271,6 +271,59 @@ static void nothing_there() {
   CHECK(!fe.status().locked);
 }
 
+// A VTX switched on after a while of its noise alone, the front end trying for a lock all along, 100 symbols apart:
+// each try after one that found no prefix looks at its two halves' sums before it asks cp_start (FrontEnd::
+// acq_prefix). That must never cost a lock: the front end locks at the try whose 200 symbols a fresh front end
+// locks to at once (its first try asks cp_start straight away), and not at a later one; the two tries before hold too
+// little of the signal for either. Fed a symbol period at a time, try j is made with the piece that ends 100 j + 201
+// periods in. In both bands, one antenna and two; the VTX on at two times a try apart, so that the try that locks is
+// an odd one in one and an even one in the other (a front end that tried every other time, a backoff, would lock a
+// try late in one of them).
+static void a_vtx_switched_on() {
+  constexpr size_t T = hdz::T;
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p60})
+    for (const int ants : {1, 2})
+      for (const int later : {0, 100}) {
+        const double fs = hdz::msps(mode->band) * 1e6, on = 0.1 * fs / T + later;  // the symbol periods before it came on
+        hdztx::Options o;
+        o.mode = mode;
+        o.offset_hz = 1e6;
+        o.snr_db = 10;  // (its prefix's sums agree to 0.9 of their power: a look whose line were too high would show)
+        o.fade_a = o.fade_b = [on_s = on * T / fs](double t) { return t < on_s ? 0.0 : 1.0; };
+        hdztx::Transmitter tx(o);
+        // 0.2 s as the front end takes it: through the band's resampler, as the radio's threads give it
+        const size_t pairs = size_t(0.2 * hdztx::kFs);
+        std::vector<int16_t> a(2 * pairs), b(ants == 2 ? 2 * pairs : 0);
+        tx.next(a.data(), ants == 2 ? b.data() : nullptr, pairs);
+        hdz::Resampler ra(o.offset_hz, mode->band), rb(o.offset_hz, mode->band);
+        std::vector<std::complex<float>> y(ra.capacity(pairs)), yb(ants == 2 ? y.size() : 0);
+        if (ants == 2) {
+          hdz::AntennaPrep().process(b.data(), pairs);
+          rb.process(b.data(), pairs, yb.data());
+        }
+        y.resize(ra.process(a.data(), pairs, y.data()));
+        // the try (from the first sample fed) at which a front end fed from `from` on is locked first; -1: none
+        const auto locked_at = [&](size_t from) -> long {
+          hdz::FrontEnd fe(o.offset_hz, 8, ants, mode->band);
+          for (size_t m = 1; from + m * T <= y.size(); m++) {
+            fe.push_resampled(&y[from + (m - 1) * T], T, [](const uint8_t *, size_t, const hdz::Mode &, int, int) {},
+                              ants == 2 ? &yb[from + (m - 1) * T] : nullptr);
+            if (fe.status().locked) return m >= 201 && (m - 201) % 100 == 0 ? long(m - 201) / 100 : -2;
+          }
+          return -1;
+        };
+        const long j = locked_at(0);
+        if (g_verbose)
+          std::printf("%s, %d antenna(s): on after %.0f symbol periods, locked at try %ld (%.0f periods after it came "
+                      "on)\n", mode->name, ants, on, j, double(100 * j + 201) - on);
+        CHECK(j > 2 && double(100 * j + 201) - on < 400);  // it waited, and locked within 16 ms (25 in the narrow band)
+        if (j <= 2) continue;
+        CHECK(locked_at(size_t(j) * 100 * T) == 0);
+        CHECK(locked_at(size_t(j - 1) * 100 * T) != 0);
+        CHECK(locked_at(size_t(j - 2) * 100 * T) != 0);
+      }
+}
+
 // Two antennas through fades: each fades out (40 dB down for 40 ms, 5 ms in and out) while the other holds. Antenna A
 // alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
 // of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost.
@@ -1309,6 +1362,7 @@ static const TestCase kCases[] = {
     KP_CASE(what_a_frames_word_proves),
     KP_CASE(late_headers_keep_the_frames_place),
     KP_CASE(nothing_there),
+    KP_CASE(a_vtx_switched_on),
     KP_CASE(two_antennas_combined_through_fades),
     KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_better_antenna),
