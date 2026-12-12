@@ -180,10 +180,10 @@ HdzWatch::~HdzWatch() {
 
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
 std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
-  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, b_lead());
+  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
   const std::optional<double> level = read_level();
   const size_t pairs = _iq.size() / 2;
-  int16_t *const iq_b = uses_b() ? _iq_b.data() + b_lead() : nullptr;
+  int16_t *const iq_b = uses_b() ? _iq_b.data() + kBLead : nullptr;
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
     _sel.process(_iq.data(), iq_b, pairs, _fe_locked, _fe_reading);
     _active = _sel.active();
@@ -219,7 +219,7 @@ std::optional<double> HdzWatch::read_level() {
     }
   };
   add(_iq.data(), _iq.size(), _lv_power);
-  if (uses_b()) add(_iq_b.data() + b_lead(), _iq.size(), _lv_power_b);
+  if (uses_b()) add(_iq_b.data() + kBLead, _iq.size(), _lv_power_b);
   _lv_samples += _iq.size() / 2;
   if (_lv_samples < HdzGain::kStretchS * kFs) return std::nullopt;
   const double n = static_cast<double>(_lv_samples) / 16;
@@ -254,7 +254,7 @@ void HdzWatch::resample_b_loop() {
   while (!_stop) {
     if (_bq.pop(blk, kPopMs, _stop)) {
       const auto t0 = Clock::now();
-      const size_t pairs = (blk.iq_b.size() - kBLead) / 2;  // (bank(): the bank after its room, b_lead())
+      const size_t pairs = (blk.iq_b.size() - kBLead) / 2;  // (the bank after its room: kBLead)
       const int16_t *const delayed = prep.process_ahead(blk.iq_b.data() + kBLead, pairs);
       blk.y_b = _ypool.take();
       blk.y_b.resize(rs.capacity(pairs));
