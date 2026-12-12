@@ -178,10 +178,10 @@ static void where_pictures_are_taken_from() {
   using PS = hdz::PictureStart;
   // n frames of mode m whose pictures begin at symbol `at` (the symbols before it of the header's kind), as the front
   // end gives them: from the mode's picture_from on
-  const auto frames = [](PS &p, const hdz::Mode &m, int n, int at, bool teaches = true) {
+  const auto frames = [](PS &p, const hdz::Mode &m, int n, int at, bool header = true, bool quiet = true) {
     for (int f = 0; f < n; f++) {
-      p.frame_begins();
-      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, teaches);
+      p.frame_begins(header);
+      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, quiet);
     }
   };
   const hdz::Mode &p90 = hdz::k540p90, &wide = hdz::k960x720p60;
@@ -190,13 +190,13 @@ static void where_pictures_are_taken_from() {
   for (int cycle = 0; cycle < 40; cycle++) frames(p, p90, 4, 38), frames(p, p90, 7, 39);  // its cycle of 11
   CHECK(p.from() == 38);
   // begun: at the third picture symbol in a row, not at two and one after a symbol of the header's kind
-  p.frame_begins();
+  p.frame_begins(true);
   for (const int s : {38, 39}) p.symbol(s, true, true);
   p.symbol(40, false, true), p.symbol(41, true, true), p.symbol(42, true, true);
   CHECK(!p.begun());
   p.symbol(43, true, true);
   CHECK(p.begun());
-  p.frame_begins();
+  p.frame_begins(true);
   CHECK(!p.begun());
 
   // not measured: learned, once enough frames have taught
@@ -209,7 +209,7 @@ static void where_pictures_are_taken_from() {
   frames(p, wide, 1, 58);
   CHECK(p.from() == 58);
   // frames that do not teach change nothing, and one frame begun early (noise) is no start
-  frames(p, wide, 2000, 30, false);
+  frames(p, wide, 2000, 30, false), frames(p, wide, 2000, 30, true, false);  // (begun on schedule; not clean)
   frames(p, wide, 1, 40);
   CHECK(p.from() == 58);
   // an earlier start is taken at once when two frames have it; the later is gone back to only when the earlier one's
@@ -331,8 +331,10 @@ static void a_symbols_kind_by_how_its_cells_lie() {
 
 // Whether a symbol inside a frame brings picture cells (symbol_kind.h picture_cells): first by how its cells lie
 // (`axes`: 16QAM -1, about -0.6 with noise; the header's kind's points on the axes +1), where the share's line and
-// the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture).
+// the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture). Before
+// the frame's picture has begun, points on the axes alone make a symbol the header's.
 static void a_symbols_cells_by_how_they_lie() {
+  using Place = hdz::SymbolKinds::Place;
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook);
   // clean picture symbols: the line at 0.129
@@ -347,7 +349,7 @@ static void a_symbols_cells_by_how_they_lie() {
   // a symbol inside the picture, its share by its own power the same as by the running scale (as it is outside a
   // fast fade)
   const auto cells = [&](uint64_t s, float share, float axes) {
-    return k.picture_cells(s, {.inner = share, .own = share, .axes = axes}, true);
+    return k.picture_cells(s, {.inner = share, .own = share, .axes = axes}, Place::Inside);
   };
   until(40);
   CHECK(std::fabs(k.loudness(40) - 1.0f) < 1e-4f);
@@ -359,13 +361,28 @@ static void a_symbols_cells_by_how_they_lie() {
   // which reads as the header's kind. Its share by its own power says the same; a fast fade's start, where the running
   // scale is too big and every symbol's points shrink into the inner square (the share 1 or near it), does not move
   // that one
-  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, {.inner = 0.20f, .own = 0.26f, .axes = 0.5f}, true));
-  CHECK(!k.picture_cells(40, {.inner = 0.28f, .own = 0.01f, .axes = 0.73f}, true));
-  CHECK(!k.picture_cells(40, {.inner = 0.99f, .own = 0.0f, .axes = 0.96f}, true));
+  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, {.inner = 0.20f, .own = 0.26f, .axes = 0.5f}, Place::Inside));
+  CHECK(!k.picture_cells(40, {.inner = 0.28f, .own = 0.01f, .axes = 0.73f}, Place::Inside));
+  CHECK(!k.picture_cells(40, {.inner = 0.99f, .own = 0.0f, .axes = 0.96f}, Place::Inside));
   // not sure how they lie (a fade's dip, near 0): as before
   CHECK(cells(40, 0.20f, 0.2f) && !cells(40, 0.05f, 0.2f));  // (under the fixed line: not a picture symbol)
   CHECK(cells(40, 0.11f, 0.2f));  // faded_picture: inside the picture only
-  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.2f}, false));
+  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.2f}, Place::End));
+  // Before the frame's picture has begun: the header's last symbol as a 1080p30 recording had it with noise at 8 dB
+  // (its points on the axes +0.27 to +0.54, its share 0.01 to 0.05 over the line, 1.07 x as loud as the symbols
+  // around it, the picture's on one side) is the header's, where inside a picture or at its end the line has it; a
+  // turned 16QAM symbol's share does not make it the picture's there; and the picture's first symbol (-0.13 at the
+  // least of nine in ten) is the picture's, as is one whose cells lie nowhere in particular and whose share is over
+  // the line
+  for (const float axes : {0.27f, 0.43f, 0.54f}) {
+    const hdz::SymbolKinds::Shares last{.inner = k.line() + 0.04f, .own = k.line() + 0.04f, .axes = axes};
+    CHECK(!k.picture_cells(40, last, Place::Before));
+    CHECK(k.picture_cells(40, last, Place::Inside) && k.picture_cells(40, last, Place::End));
+  }
+  CHECK(!k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = 0.5f}, Place::Before));
+  CHECK(k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = -0.13f}, Place::Before));
+  CHECK(k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = 0.05f}, Place::Before));
+  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.05f}, Place::Before));  // (not a faded one there)
   until(50);
   CHECK(std::fabs(k.loudness(50) - 1.3f) < 1e-4f);
   CHECK(cells(50, 0.05f, -0.5f));  // 16QAM, however loud (a picture symbol whose neighbours have faded)

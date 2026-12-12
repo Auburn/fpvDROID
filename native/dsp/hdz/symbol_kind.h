@@ -24,6 +24,10 @@ namespace hdz {
 // of its cells on the inner points and how they lie (Shares).
 class SymbolKinds {
  public:
+  // Where in its frame a symbol is that picture_cells is asked about: before the frame's picture has begun (the
+  // header's kind before it), inside the picture, or at its end (the frame's last two symbols and the next frame's
+  // first, where the header's kind is around again).
+  enum class Place : uint8_t { Before, Inside, End };
   // What the equalizer measures of a symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol)
   struct Shares {
     float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale ...
@@ -105,7 +109,7 @@ class SymbolKinds {
   }
   // Whether symbol s, inside a frame (from the first symbol its picture's cells are taken from), brings picture cells:
   // first by how its cells lie (`axes`, above), then by the share's line as picture() left it for this symbol (asked
-  // after it) and, where `inside` the picture, faded_picture(). One symbol taken or left out wrongly moves the rest
+  // after it) and, inside the picture (`at`), faded_picture(). One symbol taken or left out wrongly moves the rest
   // of its frame's cells by a symbol, so more is asked here than of the symbol's kind, and the symbols around it,
   // picture symbols here, have their say.
   //
@@ -122,12 +126,27 @@ class SymbolKinds {
   // header's kind inside the pictures taken for picture symbols went from 135 to 10 and the picture symbols missed
   // from 21 to 13, and the frames with a slip in 540p90 crop from 5.0 .. 7.2 % to 0 .. 0.8 %, in 1080p30 from 1.8 ..
   // 2.7 % to none (docs/development.md, HDZero, "Stream slips").
-  bool picture_cells(uint64_t s, const Shares &c, bool inside) const {
+  //
+  // Before the frame's picture has begun (Place::Before) the symbol may be the header's last, which the rules above do
+  // not tell from a picture symbol: it has its own kind on one side only, so it is hardly louder than the symbols
+  // around it, and in noise its points are under AXES_ON and its share over the line as often as not. MEASURED on
+  // rec-221735 (1080p30) with noise added to 8 dB (EVM -9.5 dB), the symbol before each frame's picture: 1.07 x as loud
+  // as the symbols around it (one of its kind alone inside the picture 1.14; as recorded 1.09 and 1.20), axes +0.43 (a
+  // tenth under +0.27, a tenth over +0.54), its share over the line in 64 %; by the rules above it would bring picture
+  // cells in 223 of 416 frames, which moves all a frame's cells where the mode's pictures are taken from before that
+  // symbol (1080p30's and 540p90's: mode.h PictureStart). The picture's first symbol there: axes -0.23 (-0.32 ..
+  // -0.13). So before the picture, points on the axes over AXES_EDGE are the header's kind whatever the share and the
+  // loudness say: 4 of the 416 (at 10 dB 96 of 460 by the rules above, 2 so), and the picture's first symbol passed
+  // over in none. Not at the picture's end, though the header's kind is around there too: tried there as well, it cut
+  // the stream of 5 of 540p90 crop's 4192 frames short (rec-134602, as recorded and with noise at four levels: a
+  // picture symbol that a fade has turned is passed over by it) and gained none.
+  bool picture_cells(uint64_t s, const Shares &c, Place at) const {
     if (c.axes < AXES_QAM) return true;
+    if (at == Place::Before && c.axes > AXES_EDGE) return false;
     const float loud = loudness(s), over = std::min(c.inner, c.own) - line();
     if (c.axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
     if (loud >= LOUDER && over < FAR) return false;
-    return c.inner >= line() || (inside && faded_picture(s, c.inner));
+    return c.inner >= line() || (at == Place::Inside && faded_picture(s, c.inner));
   }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
   // each side); < 0: not known (one of the five did not come in this run, or those had no power)
@@ -179,8 +198,9 @@ class SymbolKinds {
   static constexpr float AXES_QAM = -0.15f, AXES_KIND = 0.2f;
   // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
   // symbol's share is at least; loud enough to be of the header's kind with points on the axes, and without; how far
-  // over the line the share of such a loud symbol may be
+  // over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
   static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, LOUDER = 1.15f, FAR = 0.1f;
+  static constexpr float AXES_EDGE = 0.1f;
   static constexpr int EVERY = 8;
   static constexpr uint64_t NONE = ~uint64_t(0);
   struct Came {

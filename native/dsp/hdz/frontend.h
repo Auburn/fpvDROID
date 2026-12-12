@@ -216,7 +216,7 @@ class FrontEnd {
   bool rhythm_ = false;
   bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
   uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
-  bool frame_sched_ = false;             // this frame was started on schedule
+  bool frame_sched_ = false;             // this frame was started on schedule, and its header has not shown since
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
   int frame_noise_ = 0;                  // ... and those that are noise alone (SymbolKinds::noise_alone)
   uint64_t told_packets_ = 0;           // the data link's packets when the VTX's status was last looked at

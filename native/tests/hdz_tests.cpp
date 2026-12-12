@@ -63,8 +63,8 @@ static void the_carriers() {
 
 // The transmitter's frames are laid out as a real VTX's (hdz_tx.h carries_cells): in each mode a frame's own picture
 // symbols have no room for its whole picture, and with the next frame's first symbols (720p60, 1080p30 and 540p90
-// symbol 2, 540p90 crop 0 to 2: mode.h TAIL_END) they have. So the decoder's frames in the tests below end as they do
-// on the air.
+// symbol 2, or 3 where 1080p30's header comes a symbol late, 540p90 crop 0 to 2: mode.h TAIL_END) they have. So the
+// decoder's frames in the tests below end as they do on the air.
 static void the_frames_room() {
   const hdztx::Layout &L = hdztx::layout();
   for (const hdz::Mode *mp : hdz::kModes) {
@@ -77,7 +77,8 @@ static void the_frames_room() {
     for (int f = 0; f < 62 * m.long_every; f++) {
       size_t first = 0, own = 0;
       for (int s = 0; s < hdztx::frame_length(m, f); s++, sym++)
-        if (hdztx::carries_cells(m, f, s, sym)) (s <= hdz::TAIL_END ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
+        if (hdztx::carries_cells(m, f, s, sym, hdztx::header_late(m, f)))
+          (s < hdztx::header_end(m, f) ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
       if (f > 0) fewest_whole = std::min(fewest_whole, before + first);
       most = std::max(most, own), before = own;
     }
@@ -758,6 +759,35 @@ static void two_starts_as_recorded() {
   }
 }
 
+// 1080p30 as recordings of a real VTX show it (mode.h, hdz_tx.h header_late): through stretches of frames the header
+// of each cycle's long frame comes a symbol late against its picture, which then begins at symbol 34 from that
+// header's start where it else begins at 35. The transmitter's stretches (three cycles without, three with) at 14 dB,
+// where a frame begun on schedule is given up as noise: by the first late header the front end knows the frames'
+// cycle, so that frame is due a symbol before its header ends; it comes all the same, the header its own when it
+// ends (before, the stretch's three late frames went: 20 frames for 23). And every fourth header late from the first
+// frame on, so that the front end learns the cycle from the late headers themselves and those frames begin at their
+// headers, their pictures at 34: every frame whole, clean and at 8 dB (with 1080p30's pictures taken from 35 the late
+// frames lost their first symbol's cells and had the rest out of place: on this card 0.53 of their cells right clean
+// and 0.30 at 8 dB, where a frame in place has all of them and 0.54).
+static void late_headers_as_recorded() {
+  hdztx::Options o;
+  o.mode = &hdz::k1080p30;
+  o.offset_hz = 1e6;
+  o.snr_db = 14;
+  const Run r = decode(o, 0.9, Ants::A);  // 27 frames sent, the late ones 15, 19 and 23
+  show("1080p30, late headers in stretches, 14 dB", r);
+  CHECK(r.frames >= 23);  // (the lock's first frames)
+  CHECK(r.worst >= 0.85 && r.other_mode == 0 && r.st.mode == &hdz::k1080p30);
+  o.late = [](int frame) { return frame % 4 == 3; };
+  for (const double snr : {30.0, 8.0}) {
+    o.snr_db = snr;
+    const Run a = decode(o, 0.5, Ants::A);  // 15 sent, the late ones 3, 7 and 11
+    show(("1080p30, every fourth header late from the first, " + std::to_string(int(snr)) + " dB").c_str(), a);
+    CHECK(a.frames >= 10);
+    CHECK(a.worst >= (snr > 20 ? 0.999 : 0.5) && a.other_mode == 0);
+  }
+}
+
 // A start learned and kept (mode.h PictureStart), on 960x720p60, the mode whose picture's start was not measured: 4.6 s
 // of clean signal, in which the front end learns where its pictures begin (the transmitter's at 58, after 39 symbols
 // of the header's kind from the 19 its mode says), then half a second at 8 dB with the frames' symbols 20 to 34 3 dB
@@ -1077,6 +1107,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_signal),
     KP_CASE(a_clean_540p90_signal),
     KP_CASE(a_clean_1080p30_signal),
+    KP_CASE(late_headers_as_recorded),
     KP_CASE(two_starts_as_recorded),
     KP_CASE(a_start_learned_and_kept_through_noise),
     KP_CASE(strips_add_up),
