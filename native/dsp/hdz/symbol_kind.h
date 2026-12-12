@@ -50,7 +50,7 @@ class SymbolKinds {
   // look: how many symbols have come after one when it is asked about (FrontEnd look_)
   explicit SymbolKinds(int look) : came_(size_t(look) + 3) { reset(); }
   void reset() {
-    std::fill(std::begin(share_), std::end(share_), CLEAN), mid_ = CLEAN;
+    std::fill(std::begin(share_), std::end(share_), CLEAN), mid_ = CLEAN, since_ = 0;
     for (Came &c : came_) c.sym = NONE;
   }
   // Symbol `sym` as it came: its power over the band, both antennas'.
@@ -81,7 +81,7 @@ class SymbolKinds {
   // true starts 8772 by the line, 9672 with AXES_ON's 0.45, 10 079 with 0.2 (10 143 with 0.1, but from 0.1 to 0.2
   // the stretches above have 54 picture symbols to 15 of the header's kind); with the cells' check 9367.
   bool picture(uint64_t s, const Shares &c) {
-    share_[s % WIN] = c.inner;
+    share_[s % WIN] = c.inner, since_ += since_ < WIN;
     if (s % EVERY == 0) {
       float w[WIN];
       std::copy(std::begin(share_), std::end(share_), w);
@@ -143,13 +143,17 @@ class SymbolKinds {
   // The line picture() puts the share against (as the last symbol given to it left it)
   float line() const { return std::clamp(1.5f * mid_ - CLEAN, MIN, MAX); }
   // Whether the signal is clean enough to learn from where a frame's picture begins (mode.h PictureStart): the line
-  // still near where a clean signal has it. MEASURED on four recordings of a Nano 90 (540p90 and 540p60, both
-  // antennas combined) with noise added: the line 0.10 to 0.13 clean (the synthetic transmitter's 0.126), up to
-  // 0.14 at 16 dB, 0.11 to 0.16 at 14 dB, 0.12 to 0.18 at 12 dB and 0.12 to 0.26 at 10 dB; and where the frames'
-  // pictures seemed to begin was wrong in none of 320 frames clean and at 16 dB, in one each at 14 and 12 dB (the
-  // recording whose line was highest) and in 17 of 296 at 10 dB, on the two recordings whose line stayed at 0.136
-  // and over there.
-  bool quiet() const { return line() < QUIET; }
+  // worked out from this run's own symbols, and still near where a clean signal has it. MEASURED on four recordings of
+  // a Nano 90 (540p90 and 540p60, both antennas combined) with noise added: the line 0.10 to 0.13 clean (the synthetic
+  // transmitter's 0.126), up to 0.14 at 16 dB, 0.11 to 0.16 at 14 dB, 0.12 to 0.18 at 12 dB and 0.12 to 0.26 at 10 dB;
+  // and where the frames' pictures seemed to begin was wrong in none of 320 frames clean and at 16 dB, in one each at
+  // 14 and 12 dB (the recording whose line was highest) and in 17 of 296 at 10 dB, on the two recordings whose line
+  // stayed at 0.136 and over there. Until WIN symbols have come since reset(), the median is partly the CLEAN it put
+  // in, whatever the signal. MEASURED (the four recordings as if not measured, eight times in a row, noise from the
+  // first sample, three draws): on the one whose runs of symbols begin again in it (Wall), 16 or 17 frames of its 8 s
+  // began within WIN symbols of a reset at every level, and at 12 and 10 dB those taught the only wrong starts (3, at
+  // 21 and 26), where none of the 7691 frames that taught at those levels by their run's own line had one.
+  bool quiet() const { return since_ == WIN && line() < QUIET; }
   // Whether a symbol is noise alone: 0.43 of its cells on the inner points (samples that were zeros: all of them),
   // where a picture symbol at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416).
   static constexpr bool noise_alone(float share) { return share > NOISE; }
@@ -190,6 +194,7 @@ class SymbolKinds {
   }
 
   float share_[WIN], mid_;
+  int since_;  // symbols since reset(), up to WIN: the median is of this run's alone once there are WIN
   std::vector<Came> came_;  // by sym: the symbol asked about, the two before it and the `look` after it
 };
 
