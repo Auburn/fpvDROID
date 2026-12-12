@@ -82,8 +82,6 @@ constexpr Zero ZERO_NONE{0, 0};
 }
 
 #if defined(__aarch64__)
-typedef int32_t i4 __attribute__((vector_size(16)));  // four lanes, as vec.h's f4
-
 // arm64: four values of a block at once (NEON), into out[0..3], each as value() has it: value k's sign is bit sb + k
 // of g (the first at the top; sb + 3 < 32), its size the w[k] bits from bit l[k] of g (l[k] + w[k] <= 64), its step
 // step[k], and a size of 0 stands for zp[k] or, with the sign set, zm[k]. Each size is cut by shifting its lane of g
@@ -169,8 +167,6 @@ struct Dct {
 };
 
 const Dct DCT;
-
-typedef int32_t i4 __attribute__((vector_size(16)));  // (vec.h has the floats)
 
 // thumb._idct of a block's first SENT zigzag coefficients (all it can carry) x scale, to 8 lines of WD values,
 // `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the
