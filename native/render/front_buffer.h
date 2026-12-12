@@ -9,10 +9,21 @@
 // and a wait for the GPU for every strip).
 //
 // How: EGL_KHR_mutable_render_buffer makes the window surface single-buffered from the next swap (on Android: the
-// window's buffer queue in shared-buffer mode), and EGL_ANDROID_front_buffer_auto_refresh has the compositor take
-// that buffer at every refresh, queued or not.
+// window's buffer queue in shared-buffer mode). Each swap after that hands the compositor that one buffer again,
+// with nothing to wait for, so that it and the display know it has changed.
+//
+// Not EGL_ANDROID_front_buffer_auto_refresh, where that can be helped. With it, Android drops every swap after the
+// first (libgui's Surface::queueBuffer), and the compositor takes the buffer at every refresh instead, but as a
+// frame with nothing changed (no damage): a display that skips such frames holds the picture until something else
+// on the screen changes. Seen on a Pixel 10 Pro XL with v0.1.1: the picture full size (the menu closed) stood still
+// until the screen was tapped, whose MENU button is such a change. EGL lets a driver do nothing at all on a
+// single-buffered swap, though, so the first swaps are checked; where they do not reach the compositor, front-buffer
+// drawing is started again with auto refresh, as before.
 #pragma once
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
+
+#include <cstdint>
 
 namespace kp {
 
@@ -26,17 +37,37 @@ public:
   static bool config_can(EGLDisplay dpy, EGLConfig cfg);
   // On the surface just made (current in ctx, of config cfg). True: it is on, and the surface shows black. Where
   // the device cannot (no EGL_KHR_mutable_render_buffer, or the surface stays double-buffered), the log says so
-  // and the picture goes up as without it.
-  bool start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConfig cfg);
+  // and the picture goes up as without it. auto_refresh: the compositor takes the buffer at every refresh, and the
+  // swaps hand it nothing (after swaps_lost; also where the swaps cannot be checked).
+  bool start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConfig cfg, bool auto_refresh);
   // The surface is gone.
-  void stop() { _on = false; }
+  void stop() {
+    _on = false;
+    _check = Check::Done;
+  }
   bool on() const { return _on; }
   // Returns once the GPU has done what it was given so far: then it is in the buffer the display shows. False: it
   // had not after timeout_ms.
   static bool wait_drawn(int timeout_ms);
+  // eglSwapBuffers, once the picture's new part is drawn: the buffer to the compositor again. False: the swap
+  // failed (eglGetError says why).
+  bool swap();
+  // The first swaps after start did not reach the compositor (the window's frame number stayed where it was): the
+  // display may then show nothing new. Front-buffer drawing is to be started again with auto refresh.
+  bool swaps_lost() const { return _check == Check::Lost; }
 
 private:
+  enum class Check { Done, Pending, Lost };
+  static constexpr int kChecks = 8;  // swaps without the frame number moving that make it Lost
+  uint64_t next_frame() const;       // the window's next frame number (0: not known)
+
   bool _on = false;
+  EGLDisplay _dpy = EGL_NO_DISPLAY;
+  EGLSurface _surf = EGL_NO_SURFACE;
+  PFNEGLGETNEXTFRAMEIDANDROIDPROC _next_id = nullptr;  // EGL_ANDROID_get_frame_timestamps, which tells the frame number
+  Check _check = Check::Done;
+  uint64_t _frame0 = 0;  // the next frame number once front-buffer drawing was on
+  int _swaps = 0;        // swaps since, while that is checked
 };
 
 }  // namespace kp

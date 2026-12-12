@@ -141,9 +141,9 @@ public:
   }
 
   // The display's refresh rate as the app sees it (its Display's mode), each time that changes. The readout takes
-  // it where the compositor's own timing is out of date: with front-buffer drawing no frames are queued, and
-  // nothing brings that timing up to date after a mode change (on a Pixel 8 Pro it said 120 Hz after the panel
-  // went to 60).
+  // it where the compositor's own timing may be out of date: with front-buffer drawing (with auto refresh no frames
+  // are queued, and nothing brought that timing up to date after a mode change: on a Pixel 8 Pro it said 120 Hz
+  // after the panel went to 60).
   void set_display_hz(float hz) { _display_hz = hz > 0 ? hz : 0.f; }
 
   // The picture's delay over the last second or so (latency.h), as JSON for the app.
@@ -424,8 +424,8 @@ private:
     // nothing of the picture is on the new surface: all of it goes up, and is drawn whole
     _tex_stale = true;
     _gl.forget_drawn();
-    // front-buffer drawing queues no frames: nothing for the display to give times of
-    if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg)) _timing.stop_frame_times();
+    // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
+    if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _front_auto)) _timing.stop_frame_times();
   }
 
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
@@ -459,7 +459,7 @@ private:
       p.id = _timing.next_frame_id();
     }
     const double t_pre = now_s();
-    const bool swapped = eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor it changed
+    const bool swapped = front ? _front.swap() : eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor
     const double t_swap = now_s();
     p.swap_ms = static_cast<float>((t_swap - t_pre) * 1e3);
     if (front) {  // up as the display next scans there: half a refresh later on average
@@ -477,6 +477,11 @@ private:
       const EGLint e = eglGetError();
       KP_LOGW("screen: swap failed (0x%x)", e);
       if (e == EGL_CONTEXT_LOST) restart_egl(false);  // the GPU was reset under us: everything GL is gone
+    }
+    if (_front.swaps_lost()) {  // a fresh surface on the window, the compositor taking its buffer at every refresh
+      _front_auto = true;
+      ANativeWindow_acquire(_win);
+      take_window(_win);
     }
   }
 
@@ -637,6 +642,7 @@ private:
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
   int _lw = 0, _lh = 0;
   FrontBuffer _front;          // front-buffer drawing, where it is on
+  bool _front_auto = false;    // ... with auto refresh: the swaps did not reach the compositor (FrontBuffer::swaps_lost)
   DisplayTiming _timing;       // the display's own timing, where it gives any
   // the picture's delay (latency.h)
   LatencyMeter _lat;
