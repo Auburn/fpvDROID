@@ -329,18 +329,19 @@ class VtxMode {
 // them for picture, at 8 and 10 dB, eight seeds; a dip over them does: kp_hdz_tests
 // a_start_learned_and_kept_through_noise. kp_hdz_rules_tests holds the rule.)
 //
-// MEASURED on 540p90 and 540p60 as if they had not been measured (picture_from 19, learned): each of the four
-// recordings eight times in a row with both antennas, 4 s clean, then 4 s with noise added, five draws. What is
-// learned is the measured floor: in every draw of the three 540p90 recordings the frames of the noisy 4 s that came
-// as static are those taken from 38. On the weakest of them none of 343 at 12 dB and 25 to 34 of 293 at 10 dB, where
-// from 19 with nothing learned 1 to 5 and 52 to 65 did and from the median 118 to 122 and 81 to 101; on the other
-// two none down to 10 dB, where the median left 50 and 105 of 340. Clean, no frame of the 8 s is cut, where the
-// median cut 96 to 236 of 540p90's 680 and 16 of 540p60's 472. 540p60 has 256 frames in 4.3 s, so its noise began on
-// a floor still at 19 (one static frame of 235 in three draws at 10 dB, none over that); after 5 s clean its frames
-// too are those from 38 (none of 295 static at 14 to 10 dB). With the noise there from the first sample nothing is
-// learned at 12 dB and under, and the frames are those taken from 19: on the weakest recording 12 to 26 of 650
-// static at 12 dB, where from 38 has 0 to 2 and the median 211 to 220. So a watch begun in a weak signal has no
-// floor until it has had some seconds of a clean one.
+// MEASURED on 540p90 and 540p60 as if they had not been measured (picture_from 19, learned), on main 1b94654: each of
+// the four recordings eight times in a row with both antennas, 4 s clean, then 4 s with noise added, five draws. What
+// is learned is the measured floor: in every draw of the three 540p90 recordings as many frames of the noisy 4 s came
+// as static as from 38 (on the weakest, in the first draw, the same frames to the byte, clean and at 14, 12 and 10 dB).
+// On the weakest of them none of 348 at 12 dB and 0 to 6 at 10 dB, where from 19 with nothing learned 0 to 3 and 28 to
+// 49 did and from the median 123 and 123 to 127; on the other two 0 to 2 down to 10 dB, as from 38 and from 19, where
+// the median left 48 to 50 and 105 of about 340. Clean, no frame is cut (as many come as static as from 38 and from 19:
+// none, but 7 of Wall's 673), where the median cut 105 to 236 of 540p90's 680 and 16 of 540p60's 472. 540p60's start is
+// learned in its first 4.3 s of a clean signal (256 frames), and at 14 to 10 dB its frames come whole from 19 as from
+// 38, so these runs do not tell its floor. With the noise there from the first sample nothing is learned on the weakest
+// recording at 12 dB and under, and its frames are those taken from 19: 5 to 14 of 674 static at 12 dB, where from 38
+// has 0 to 1 and the median 233. So a watch begun in a weak signal has no floor until it has had some seconds of a
+// clean one.
 class PictureStart {
  public:
   explicit PictureStart(const Mode &m) { mode(m); }

@@ -312,14 +312,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   clean value): in noise a picture seems to begin early or late, and noise is when the floor is wanted. The earliest
   start and not the commonest: the median of the last 15 frames' starts, as a start was learned
   before, took the later of 540p90's two, settled at 39, and the frames that begin at 38 came as static, 9 to 19 a
-  second on those recordings (540p60's two in 59). MEASURED on 540p90 and 540p60 as if they had not been measured
-  (each recording eight times in a row, 4 s clean, then 4 s with noise added, five draws): what is learned is the
-  measured floor, the same frames as from 38 in every draw of the three 540p90 recordings at 14, 12 and 10 dB, where
-  the median left 50 to 122 frames of 340 static and a floor of 19 with nothing learned up to 5 at 12 dB and 52 to
-  65 of 293 at 10 dB on the weakest of them; clean, no frame is cut where the median cut 16 to 236 in 8 s. (540p60's
-  4 s were 20 frames short of the 256, so its noise came on a floor still at 19: one static frame of 235 in three
-  draws at 10 dB, none over that; after 5 s clean, none. And with the noise there from the first sample nothing is
-  learned at 12 dB and under: a watch begun in a weak signal has no floor until it has had some seconds of a clean
+  second on those recordings (540p60's two in 59). MEASURED on main 1b94654 with 540p90 and 540p60 as if they had not
+  been measured (each recording eight times in a row, 4 s clean, then 4 s with noise added, five draws): what is
+  learned is the measured floor, as many static frames as from 38 in every draw of the three 540p90 recordings at 14,
+  12 and 10 dB (on the weakest the same frames to the byte), where the median left 48 to 127 of about 340 static and a
+  floor of 19 with nothing learned up to 3 at 12 dB and 28 to 49 of 348 at 10 dB on the weakest of them; clean, none
+  is cut where the median cut 16 to 236 in 8 s. (540p60's start is learned in its first 4.3 s, and at 14 to 10 dB its
+  frames come whole from 19 as from 38. With the noise there from the first sample nothing is learned on the weakest
+  recording at 12 dB and under: a watch begun in a weak signal has no floor until it has had some seconds of a clean
   one.) `kp_hdz_rules_tests` holds the rule, and `kp_hdz_tests` a start learned on the synthetic transmitter and kept
   through half a second at 8 dB. The
   loudness check of the weak-signal section starts where a frame's picture has begun in every mode (it was the mode's
