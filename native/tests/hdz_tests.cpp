@@ -77,7 +77,7 @@ static void the_frames_room() {
     for (int f = 0; f < 62 * m.long_every; f++) {
       size_t first = 0, own = 0;
       for (int s = 0; s < hdztx::frame_length(m, f); s++, sym++)
-        if (hdztx::carries_cells(m, f, s, sym))
+        if (hdztx::carries_cells(m, f, s, sym, hdztx::header_late(m, f)))
           (s < hdztx::header_end(m, f) ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
       if (f > 0) fewest_whole = std::min(fewest_whole, before + first);
       most = std::max(most, own), before = own;

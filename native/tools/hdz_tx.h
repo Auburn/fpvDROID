@@ -277,9 +277,6 @@ inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym,
   if (&m == &hdz::k1080p30) return fsym < 40 || (fsym - 40) % 39 != 0;
   return fsym != (&m == &hdz::k960x720p60 ? 200 : 23);
 }
-inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym) {
-  return carries_cells(m, frame, fsym, sym, header_late(m, frame));
-}
 
 // ---- the data link ----
 
@@ -363,6 +360,7 @@ public:
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
+    if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
@@ -463,7 +461,7 @@ private:
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late ? _o.late(_frame) : header_late(m, _frame));
+    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame));
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};
