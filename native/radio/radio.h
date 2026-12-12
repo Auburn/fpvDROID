@@ -38,6 +38,7 @@
 #include "spectrum.h"
 #include "steps.h"
 #include "sweep.h"
+#include "thread_placement.h"
 #include "video.h"
 
 namespace wsdr {
@@ -272,12 +273,16 @@ private:
   std::vector<std::vector<uint8_t>> _pool;
   size_t _qcap = 512;  // 100 ms at 40 MS/s
   std::atomic<uint64_t> _banks{0}, _dropped{0};
+  StreamAccount _stream_account;  // the stream thread's cost, for the status line of the log (open() restarts it)
 
   std::thread _dsp;
   std::atomic<bool> _stop{false};
   std::atomic<bool> _started{false};  // open() has the receiver started: only then can it be found stopped
 
   std::atomic<bool> _fast_cores{true};  // set_fast_cores()
+  // times since open() the DSP or the decode thread had lost its cores to Android and was given them back
+  // (thread_placement.h CoreKeeper): as a rule two for a trip out of the app and back, one a thread
+  std::atomic<uint64_t> _cores_back{0};
   DecoderHelps _helps;  // set_decoder_help()
 
   // decode thread: watch mode runs demod on the DSP thread and the video decoder here (two cores)

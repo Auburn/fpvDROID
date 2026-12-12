@@ -192,6 +192,8 @@ void Radio::open(int fd) {
   }
   _banks = 0;
   _dropped = 0;
+  _cores_back = 0;
+  _stream_account.restart();  // this open's stream thread is a new one
   _stop = false;
   {
     std::lock_guard<std::mutex> l(_rxm);
@@ -241,14 +243,11 @@ void Radio::close() {
 
 // Receiver stream thread: copy only.
 void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   // when its last sample was taken: now, less the adapter's own shipping time (the USB transfer is not counted)
-  const double t_sampled =
-      std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - m.end_us * 1e-6;
-  thread_local bool boosted = false;
-  if (!boosted) {
-    boosted = true;
-    boost_thread("usb stream");
-  }
+  const double t_sampled = now - m.end_us * 1e-6;
+  thread_local StreamThread self;  // at this thread's first bank (every open's receiver has a thread of its own)
+  if (ThreadCost cost; self.tick(now, &cost)) _stream_account.note(cost, now, _banks.load());
   std::vector<uint8_t> v;
   {
     std::lock_guard<std::mutex> l(_qm);
@@ -413,7 +412,7 @@ void Radio::record_bank(const Bank &b) {
 
 void Radio::dsp_loop() {
   boost_thread("dsp");
-  keep_off_slow_cores("dsp", _fast_cores);
+  CoreKeeper cores("dsp", _fast_cores);
   Bank b;
   _load_t0_ms = now_ms();
   while (!_stop) {
@@ -488,6 +487,8 @@ void Radio::dsp_loop() {
     _busy_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const int64_t t = now_ms();
     if (t - _load_t0_ms >= 1000) {
+      // between two banks: has Android taken the thread's cores off it (a trip out of the app does)?
+      if (cores.look()) _cores_back++;
       // the receiver's status once a second, and once for all of this: each read takes its lock
       const wsdr::RxStatus rs = _rx ? _rx->status() : wsdr::RxStatus{};
       if (_rx) note_faults(rs);
@@ -780,7 +781,7 @@ void Radio::demod_for_decoder(bool gap, double t_sampled) {
 
 void Radio::decode_loop() {
   boost_thread("decode");
-  keep_off_slow_cores("decode", _fast_cores);
+  CoreKeeper cores("decode", _fast_cores);
   std::shared_ptr<FrontEnd> cur;
   double busy = 0;
   int64_t t0 = now_ms();
@@ -807,6 +808,7 @@ void Radio::decode_loop() {
       _fps_t0_ms = t;
     }
     if (t - t0 >= 1000) {
+      if (cores.look()) _cores_back++;  // (as the DSP thread's; here with the first block after a pause)
       std::lock_guard<std::mutex> l(_m);
       _dload = busy / ((t - t0) / 1000.0);
       busy = 0;

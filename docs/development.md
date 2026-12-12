@@ -163,17 +163,33 @@ channel it was on. On some phones' USB 3 ports (a Pixel 8 Pro's, for one) the ch
 every few seconds to minutes (wifi-sdr's "C2H wedge", FINDINGS §4), and only opening the adapter again brings
 it back: that is done at once, a gap of about three seconds without the menu coming up (the last picture
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
-adapter may hold up better. The shorter stream restarts that some phones make every few seconds leave a hole
-of about 55 ms; the frame torn by one is not shown (the one before it stays up), at most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
+adapter may hold up better. An adapter that stops answering while it is still plugged in (the radio's "adapter
+lost" with Android still listing the device: seen on a Pixel 8 Pro, where the same device opened without
+trouble a moment later) is opened again the same way, up to three times in two minutes; after that, or when the
+adapter is no longer listed, it is a failure like any other: the menu, a wait, and for one that keeps dropping
+out the advice to unplug it and plug it back in. A stream restart, which is what a fault costs that the stream
+cannot get over in place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or
+two instead), leaves a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at
+most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
 the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
 four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
 stalling by itself, as it does for a moment every few minutes on some phones (ten to forty blocks in one go):
 those are only counted, under Signal, since nothing the advice names would help. When the picture goes away
 for such a reason while the menu is closed (the adapter
-unplugged, the radio being started again), the menu opens by itself to say so, and closes again when the
+unplugged, the radio being started again, a reopen at once that did not bring the radio back: the picture kept
+for it is let go then), the menu opens by itself to say so, and closes again when the
 picture is back unless it was touched meanwhile. After 30 s in the background the adapter is let go; it is
 opened and tuned again when the app returns.
+
+An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
+device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the
+background). On a cable or port without USB 3 lines it comes back at USB 2, and its chip remembers having been
+asked until it loses power: the status then says "USB 2 link" at once, without starting the radio (nothing can
+use it there, and the bring-up takes two to five seconds), and advises plugging the adapter in again before
+blaming the cable, since that is the one thing that makes the chip try again, and a link that fell back to USB 2
+on a good cable has come back that way. Where the switch cannot say what the link is, the radio is opened and
+says so itself, and the status offers "Try again".
 
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
@@ -841,6 +857,23 @@ Without an adapter, `adb shell am start -n com.fpvdroid.app/.MainActivity --ez t
 picture where the video would be (`false` takes it away): enough to try the view settings, or to line up
 goggles before there is anything to watch.
 
+While a channel is watched `fpvdroid.log` has the radio's status every five seconds (`status: watch ...`, or
+`status: HDZero ...`), and beside it the phone's own state. That line is also written once when the app starts, and
+every five seconds through a USB stream test (`usbtest`, or the soak below), in each case while the app is in front:
+
+```
+app: phone: battery 34.3 C, thermal status 0, headroom 0.71, battery saver off, clocks allowed cpu0-3 1548 of 1704 MHz, cpu4-7 2245 of 2367 MHz, cpu8 2687 of 2914 MHz
+```
+
+The battery's temperature; Android's thermal status (0 none, 1 light, 2 moderate, 3 severe) and, from Android 11,
+its forecast of the headroom ten seconds ahead (1.0 is where severe begins); Battery Saver; and for each kind of
+core the fastest clock the phone allows it at the moment, of its top (`scaling_max_freq` of `cpuinfo_max_freq`).
+A phone that is getting warm lowers the allowed clocks first: a Pixel 8 Pro by 7 to 9 % at a battery temperature
+of 34 C with its thermal status still 0, which only steps at about 38.5 C. So a log of a watch or a stream test
+that went badly says whether the phone was holding its cores back. What a phone does not tell is left out of the
+line (`clocks unreadable` where the files are closed to apps). It costs a few file reads every five seconds, on a
+thread of its own (`PhoneState.kt`).
+
 To see how long a phone's USB link holds up, `--ez soak true` streams at 40 MS/s after every open instead of
 watching; `fpvdroid.log` then has each stream fault as it happens (with what wifi-sdr itself reports) and the
 adapter's USB 3 power management at every open. `--es env WSDR_URB_DEPTH=512` passes a switch to wifi-sdr
@@ -856,10 +889,46 @@ recovery from the adapter's USB 3 lock-up (it frees itself within the block, and
 after the adapter's ADC has left a block the chip starts sending it (4 us at 40 MS/s, 20 us below). A phone whose
 USB sends too slowly for 40 MS/s is still sending a block when the ADC comes back to it, and the samples taken
 meanwhile are lost: the status line counts the blocks that came with old samples in their place as `stale`
-(a few in a run are normal; a steady share of the ~4900 blocks a second is not). The app's own, under the same
+(a few in a run are normal; a steady share of the ~4900 blocks a second is not). Three more are about the thread
+that collects the adapter's transfers. The status line says what it costs: `usb thread 73% (kernel 68%) on cpu8 at
+2.68 GHz, per block 0.64 sleeps 2.37 polls, taken off 22/s` is its share of a core since the line before and the
+kernel's part of it (the USB calls), the core it was last on and the clock its cores ran at (the same work is a
+larger share of a slower clock), how often for each block it gave its core up to wait (for a transfer or for a
+lock: the OS counts both) and went through libusb's event loop, and how often a second its core was taken from
+it. There is none of it in the first line of an open, whose thread is a new one. `WSDR_TIMES=1` has the stream
+time its two calls into the kernel as well, and the line ends `a resubmit 20.4 us, a pass 19.0 us`: how long
+posting one transfer again took by the clock (the call does not sleep), and the thread's time on a core in one
+pass through libusb (the transfers it collects there; not the time it is asleep in one). Those are a Pixel 8
+Pro's at 40 MS/s, where five resubmits a block are about two thirds of the thread (`patches/c2h-wedge.md`, "The
+stream thread on a Pixel 8 Pro"). `WSDR_WEDGE_KEEP=0` makes every open forget that this phone locks the adapter
+up: by default that is remembered for as long as the app runs, and every open after the first lock-up has the
+chip's own recovery on from its start, where each open used to pay a stream restart for finding out again
+(measured on a Pixel 8 Pro only; on a phone that seldom locks the adapter up this switch is the way back).
+`WSDR_GIVE_UP_S=20` makes the receiver stop 20 s after every open, saying a lock-up did not come free, so that
+the app opens the adapter again: several opens in one run of the app, to see what the later ones do (the app
+takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).
+The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
-the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
-cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
+the processing threads on any core (from the next open; by default they are kept off the phone's slowest
+cores, where they fall behind). Kept, not put there once: Android takes a thread's cores off it whenever it
+moves the app to another of its groups of cores, which it does when the app leaves the screen and again when it
+returns, and while the app is not in front its group has the slow cores only. So each thread looks once a
+second whether it still has its cores and asks for them again when Android has changed them. The log then says
+`dsp thread on cores 4,5,6,7 again (the OS had it on 0-7)` (or, once, `dsp thread on cores 4,5,6,7: Invalid
+argument (the OS has it on 0-3)` while the app is not in front), and the status counts the times the DSP and
+decode threads got their cores back as `cores put back` (`"cores_back"`): as a rule two for a trip out of the
+app and back within the 30 s the adapter stays open, one a thread (more where Android brings the app back in two
+moves and a look falls between them; fewer on a kernel that gives the cores back itself, Linux from 6.2 on, when
+a thread did not look while they were gone). An HDZero watch's own threads do the same and count theirs in that
+watch's `re-pins`, with the times its pinned front end was put back on its core.
+`KP_STREAM_CPUS=fast`, `fastest`, `others` or `slow` keeps the USB stream thread on the
+phone's fast cores, on its one fastest core, on the fast cores but that one, or on its slow cores, which leaves
+the fast ones to the processing threads (from the next open; by default
+Android places it. On a Pixel 8 Pro at 40 MS/s that is the fastest core most of the time, not always: one status
+line in ten has the thread on a middle core, and at 20 MS/s it is on any core, now and then the slow one that
+takes the USB's interrupts. Kept off the fastest core at 40 MS/s it needs 85 to 88 % of a core where it needs
+72; whether keeping it on that core loses fewer blocks is not measured yet: `patches/c2h-wedge.md`, "Where it
+runs"). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
 next channel watched), to see it beside the app's: with it the chip takes FM video for Wi-Fi frames about once a
 line and steps its gain, and each step draws a dark streak on a middling signal
 (`native/radio/gain_control.h`). The things the decoder does to keep its picture each turn off with `=0`, to see
@@ -927,6 +996,7 @@ build/desktop/kp_spectrum_tests --time  # an FFT, planned and as it was before (
 build/desktop/kp_gen rec/wifi --mhz 5785 --centre 5770 --wifi 153   # a Wi-Fi network in use on channel 153 beside a VTX (--wifi-quiet 153: beacons only)
 KP_SIM_FILE=rec/wifi.cs16 build/desktop/kp_sim --sweep 5635 5955   # ... among the "signals", one of "kind":"wifi": Wi-Fi 153 within a second (a quiet one: within a minute)
 build/desktop/kp_wifi_tests --time   # what reading a sweep step's bursts for Wi-Fi costs, against the whole step
+KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's framing fed broken transfers, with its own log lines: what costs a block, what ends a run
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
