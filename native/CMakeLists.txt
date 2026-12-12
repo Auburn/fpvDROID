@@ -21,7 +21,7 @@ endif()
 # HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
 # __mulsc3) and float sums vectorise
 set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
-    dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
+    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
 target_include_directories(hdz_dsp PUBLIC dsp/hdz)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)

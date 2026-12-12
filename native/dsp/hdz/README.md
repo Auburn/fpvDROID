@@ -32,6 +32,13 @@
 > elsewhere, the window is moved there (`FrontEnd::move_window`: the carrier and the clock kept) where kepyur's locks
 > again over 200 symbols, which the next missing samples often fell among ("Moving the window after missing
 > samples").
+>
+> The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
+> counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
+> neighbours. Unwrapping the channel's rotations through it took the wrong root now and then, and every carrier from
+> there to the band's centre was equalized upside down: on a 540p60 recording a grid of wrong blocks in every frame.
+> `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and in the narrow band unwraps along the
+> channel's mean turn from one comb carrier to the next. Measured in the same file, "The adapter's DC".
 
 # kepyur-hd native decoder
 
