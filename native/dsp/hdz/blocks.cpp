@@ -116,9 +116,9 @@ inline void four(uint64_t g, i4 l, i4 w, int sb, i4 step, i4 zp, i4 zm, int32_t 
 #endif
 
 // What the parse tells its values to (D below: Damage, which counts what a block's doubted bits would do, or
-// NoDamage, which counts nothing and is no code): each value with where its sign bit and its size lie and its step.
-// head and group tell them as they take them: on arm64 four at a time (D::four: the word cut from bit p, as four()
-// has it), elsewhere one by one (D::value: the sign's bit and the size's w bits from `at`).
+// NoDamage, which counts nothing and is no code): each value with where its sign bit and its size lie in the word
+// head or group cuts from the block (D::word: its doubts cut from the same bit), and its step. On arm64 four at a
+// time (D::four, as four() has them), elsewhere one by one (D::value: the sign's bit sb, the size's w bits from at).
 
 // A block's mean and its three level-1 values, into out[0..3]: their four sign bits from bit s, then their sizes one
 // after another, the mean's lw.L bits wide (step mean_step, a 0 is 0) and the others' lw.w (step, zero). Returns the
@@ -130,14 +130,15 @@ inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Ze
   const i4 w = lw.L * i4{1, 0, 0, 0} + lw.w * i4{0, 1, 1, 1};
   const i4 st = i4{mean_step, step, step, step};
   four(x.from(0), at, w, s, st, i4{0, zero.plus, zero.plus, zero.plus}, i4{0, zero.minus, zero.minus, zero.minus}, out);
-  dmg.four(0, at, w, s, st, out);
+  dmg.four(dmg.word(0), at, w, s, st, out);
 #else
+  const uint64_t d = dmg.word(0);
   out[0] = value(x.at(s), x.num(s + 4, lw.L), mean_step, ZERO_NONE);
-  dmg.value(s, s + 4, lw.L, mean_step, out[0]);
+  dmg.value(d, s, s + 4, lw.L, mean_step, out[0]);
   for (int k = 0; k < 3; k++) {
     const int at = s + 4 + lw.L + k * lw.w;
     out[1 + k] = value(x.at(s + 1 + k), x.num(at, lw.w), step, zero);
-    dmg.value(s + 1 + k, at, lw.w, step, out[1 + k]);
+    dmg.value(d, s + 1 + k, at, lw.w, step, out[1 + k]);
   }
 #endif
   return s + 4 + lw.L + 3 * lw.w;
@@ -152,26 +153,26 @@ inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Ze
 template <class D>
 inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int32_t step, Zero zero, D &dmg) {
   const bool sent = a + b != 0;
-  const uint64_t g = x.from(p);
+  const uint64_t g = x.from(p), d = dmg.word(p);
 #if defined(__aarch64__)
   // (not sent: every size reads 0, and with no zero values comes out 0)
   const i4 st = i4{} + step, zp = i4{} + (sent ? zero.plus : 0), zm = i4{} + (sent ? zero.minus : 0);
   if (cnt == 4) {
     const i4 l = 4 + a * i4{0, 1, 2, 2} + b * i4{0, 0, 0, 1}, w = a * i4{1, 1, 0, 0} + b * i4{0, 0, 1, 1};
     four(g, l, w, 0, st, zp, zm, out);
-    dmg.four(p, l, w, 0, st, out);
+    dmg.four(d, l, w, 0, st, out);
   } else {
     const i4 l0 = 8 + a * i4{0, 1, 2, 3}, l1 = 8 + 4 * a + b * i4{0, 1, 2, 3}, w0 = i4{} + a, w1 = i4{} + b;
     four(g, l0, w0, 0, st, zp, zm, out);
     four(g, l1, w1, 4, st, zp, zm, out + 4);
-    dmg.four(p, l0, w0, 0, st, out);
-    dmg.four(p, l1, w1, 4, st, out + 4);
+    dmg.four(d, l0, w0, 0, st, out);
+    dmg.four(d, l1, w1, 4, st, out + 4);
   }
 #else
   for (int k = 0, at = cnt; k < cnt; k++) {
     const int w = k < cnt / 2 ? a : b;
     out[k] = sent ? value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero) : 0;
-    dmg.value(p + k, p + at, w, step, out[k]);
+    dmg.value(d, k, at, w, step, out[k]);
     at += w;
   }
 #endif
@@ -182,8 +183,9 @@ inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int3
 struct NoDamage {
   template <int N>
   static NoDamage of(const uint8_t *) { return {}; }
-  void value(int, int, int, int32_t, int32_t) {}
-  void four(int, i4, i4, int, i4, const int32_t *) {}
+  uint64_t word(int) const { return 0; }
+  void value(uint64_t, int, int, int, int32_t, int32_t) {}
+  void four(uint64_t, i4, i4, int, i4, const int32_t *) {}
   template <int H>
   float levels(float, const float (&)[H]) const { return 0; }
 };
@@ -420,12 +422,12 @@ struct Damage {
   int32_t sum = 0;  // of its values' doubted bits
   template <int N>
   static Damage of(const uint8_t *cells) { return {block_bits<N>(cells, doubts8)}; }
-  void value(int sign, int at, int w, int32_t step, int32_t v) {
-    sum += doubt.at(sign) * 2 * std::abs(v) + doubt.num(at, w) * step;
+  uint64_t word(int p) const { return doubt.from(p); }
+  void value(uint64_t d, int sb, int at, int w, int32_t step, int32_t v) {
+    sum += int32_t(d >> (63 - sb) & 1) * 2 * std::abs(v) + int32_t((d << at) >> 1 >> (63 - w)) * step;
   }
 #if defined(__aarch64__)
-  void four(int p, i4 l, i4 w, int sb, i4 step, const int32_t *v) {
-    const uint64_t d = doubt.from(p);
+  void four(uint64_t d, i4 l, i4 w, int sb, i4 step, const int32_t *v) {
     const int32x4_t sign = vandq_s32(signs4(d, sb), vshlq_n_s32(vabsq_s32(vld1q_s32(v)), 1));
     sum += vaddvq_s32(vmlaq_s32(sign, sizes4(d, l, w), (int32x4_t)step));
   }
