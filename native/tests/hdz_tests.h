@@ -1,6 +1,7 @@
 // What HDZero's two test programs share (kp_hdz_tests: hdz_tests.cpp, kp_hdz_hide_tests: hdz_hide_tests.cpp): plain
 // checks, as in radio_tests.cpp, and what a transmitter has sent, to hold the decoder's frames against.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -27,19 +28,22 @@ inline bool g_verbose = false;
 struct Sent {
   const hdztx::Transmitter &tx;
   std::vector<std::vector<uint8_t>> frames = {};
-  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest (their stream
-  // bits: hdz::kCellBits), and which that is.
-  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode, int *which = nullptr) {
+  // A decoded frame's cells (of its mode's stream; their stream bits, hdz::kCellBits) against the frames sent: the
+  // share equal to the sent frame it is nearest, and which that is (-1: none sent yet), and the most of them in the
+  // right quadrant (their sign bits).
+  struct Match {
+    double equal = 0, quadrant = 0;
+    int frame = -1;
+  };
+  Match nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
     while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
-    double best = 0;
+    Match best;
     for (size_t f = 0; f < frames.size(); f++) {
       const auto &s = frames[f];
-      size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += (cells[i] & hdz::kCellBits) == s[i];
-      if (double(eq) / double(mode.stream()) > best) {
-        best = double(eq) / double(mode.stream());
-        if (which) *which = int(f);
-      }
+      size_t eq = 0, eq_q = 0;
+      for (size_t i = 0; i < n && i < s.size(); i++) eq += (cells[i] & hdz::kCellBits) == s[i], eq_q += ((cells[i] ^ s[i]) & 3) == 0;
+      if (double(eq) / double(mode.stream()) > best.equal) best.equal = double(eq) / double(mode.stream()), best.frame = int(f);
+      best.quadrant = std::max(best.quadrant, double(eq_q) / double(mode.stream()));
     }
     return best;
   }

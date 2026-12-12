@@ -11,17 +11,21 @@
 #include "tables.h"
 #include "vec.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace hdz {
 
 namespace {
 
-// A block's stream bits packed into one word, the first bit at the top; reads past the end are 0 (thumb pads with
-// zeros where it indexes past the end). Positions stay under 128.
+// A block's stream bits packed into one word, the first bit at the top. Past the block's end every bit reads 0, at any
+// position: so the goggles read a block whose fields run past its end (luma, below).
 struct Bits {
   unsigned __int128 x;
-  int n;
-  uint64_t from(int p) const { return uint64_t((x << (p & 127)) >> 64); }  // the 64 bits from p, the first at the top
-  int at(int i) const { return int(x >> (127 - i)) & 1; }
+  // the 64 bits from p, the first at the top
+  uint64_t from(int p) const { return p < 128 ? uint64_t((x << p) >> 64) : 0; }
+  int at(int i) const { return int(from(i) >> 63); }
   int num(int a, int w) const { return int(from(a) >> 1 >> (63 - w)); }  // w bits from a, first bit most significant
 };
 
@@ -29,7 +33,7 @@ struct Bits {
 Bits pack(const uint8_t *bits, int n) {
   unsigned __int128 x = 0;
   for (int i = 0; i < n; i++) x = x << 1 | (bits[i] & 1);
-  return {x << (128 - n), n};
+  return {x << (128 - n)};
 }
 
 // Eight cells, loaded as one word -> their 16 sign bits (per cell I then Q, the first cell at the top) and, 16 bits
@@ -47,13 +51,11 @@ inline uint64_t gather8(uint64_t w) {
 
 // The stream bits of a block of N cells (luma 22, chroma 9; 1080p30: 19 and 8), as unit_bits orders them: the sign
 // bits cell by cell, then the inner/outer bits the same way. Eight cells at a time; the last eight overlap the ones
-// before. NB: how many the parse reads, zeros past the cells' 4 N (mode.h Unit: 960x720p60's blocks of 20 and 8
-// cells are read as 88 and 36 bits, as 720p60's of 22 and 9: kepyur's bd401c4). `of`: what of each eight cells (as
-// loaded) is gathered: the cells themselves, for their stream bits, or their doubts (doubts8).
-template <int N, int NB = 4 * N, class Of = std::identity>
+// before. `of`: what of each eight cells (as loaded) is gathered: the cells themselves, for their stream bits, or their
+// doubts (doubts8).
+template <int N, class Of = std::identity>
 inline Bits block_bits(const uint8_t *cells, Of of = {}) {
-  static_assert(NB >= 4 * N && NB < 128, "positions stay under 128");
-  static_assert(N >= 8 && N <= 32, "a block's sign bits fit one word");
+  static_assert(N >= 8 && N <= 32, "a block's sign bits fit one word, its bits the 128");
   const auto gather = [&](int c) {  // the eight cells from cell c
     uint64_t w;
     __builtin_memcpy(&w, cells + c, 8);
@@ -70,99 +72,121 @@ inline Bits block_bits(const uint8_t *cells, Of of = {}) {
     const uint64_t g = gather(N - 8);
     s = s << r | (g & mask), m = m << r | (g >> 16 & mask);
   }
-  return {(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N), NB};
+  return {(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N)};
 }
 
-// Eight cells' doubts (frontend.h kSignDoubt, kLevelDoubt) as cells whose four stream bits are doubted or not: both
-// bits of a pair, a cell's two sign bits or its two level bits, where the less sure of them is in doubt. block_bits of
-// these is a block's doubted bits, laid out as its stream bits.
-constexpr auto doubts8 = [](uint64_t w) {
-  constexpr uint64_t ONE = 0x0101010101010101u;
-  static_assert(kSignDoubt == 0x10 && kLevelDoubt == 0x20, "a cell's doubts are bits 4 and 5");
-  return (w >> 4 & ONE) * 3 | (w >> 5 & ONE) * 12;
+// A value from its sign bit and size: sign x size x step, and for a size of 0 the value `zero` stands for, by its sign
+// (luma, below). ZERO_NONE: a 0 is 0.
+struct Zero {
+  int32_t plus, minus;
 };
-
-// Whether any of n cells is doubted.
-inline bool any_doubted(const uint8_t *cells, int n) {
-  uint8_t all = 0;
-  for (int c = 0; c < n; c++) all |= cells[c];
-  return all & (kSignDoubt | kLevelDoubt);
+constexpr Zero ZERO_NONE{0, 0};
+[[maybe_unused]] inline int32_t value(bool neg, int32_t mag, int32_t step, Zero zero) {  // (arm64: four)
+  const int32_t v = mag ? mag * step : neg ? zero.minus : zero.plus;
+  return neg ? -v : v;
 }
 
-// The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure bit
-// of the pair has a chance of 1 in 21 or more, the other one less).
-constexpr float P_DOUBTED = 0.2f;
+#if defined(__aarch64__)
+// arm64, four of a block's fields at once (NEON), from the word g they are cut out of: sizes4's lane k the w[k] bits
+// from bit l[k] (l[k] + w[k] <= 64), signs4's all ones where bit sb + k is set (the first at the top; sb + 3 < 32).
+// Each size is cut by shifting its lane of g left by l, keeping the top 32 bits and shifting them right by 32 - w (by
+// 32, a width of 0, NEON's shift gives 0).
+inline int32x4_t sizes4(uint64_t g, i4 l, i4 w) {
+  const uint64x2_t gg = vdupq_n_u64(g);
+  const int32x4_t ls = (int32x4_t)l;
+  const uint64x2_t lo = vshlq_u64(gg, vmovl_s32(vget_low_s32(ls))), hi = vshlq_u64(gg, vmovl_high_s32(ls));
+  const uint32x4_t top = vshrn_high_n_u64(vshrn_n_u64(lo, 32), hi, 32);
+  return vreinterpretq_s32_u32(vshlq_u32(top, vsubq_s32((int32x4_t)w, vdupq_n_s32(32))));
+}
+inline int32x4_t signs4(uint64_t g, int sb) {
+  const uint32x4_t bit = {1u << 31, 1u << 30, 1u << 29, 1u << 28};
+  return vreinterpretq_s32_u32(vtstq_u32(vdupq_n_u32(uint32_t(g >> 32) << sb), bit));
+}
 
-// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse reads the block's values
-// (luma, chroma, group: each tells its values to it), in the coefficients' units: a value's sign bit moves it by twice
-// its size, a bit of its size by its place's worth, a bit of a value the block does not read by nothing.
-struct Damage {
-  Bits doubt;       // the block's doubted bits, laid out as its stream bits
-  int32_t sum = 0;  // of its values' doubted bits
-  template <int N, int NB>
-  static Damage of(const uint8_t *cells) { return {block_bits<N, NB>(cells, doubts8)}; }
-  // A value of `step` a unit, read or not. sign: whether its sign bit is doubted; twice: twice its size; size: its
-  // size's doubted bits, as the number they are in it.
-  void add(bool read, int32_t sign, int32_t twice, int32_t size, int32_t step) {
-    sum += int32_t(read) * (sign * twice + size) * step;
+// Four values of a block, into out[0..3], each as value() has it: value k's sign is bit sb + k of g, its size the
+// w[k] bits from bit l[k] of g (sizes4, signs4), its step step[k], and a size of 0 stands for zp[k] or, with the sign
+// set, zm[k]. (Elsewhere head and group take the values one by one: four done lane by lane was slower, by a quarter
+// with g++.)
+inline void four(uint64_t g, i4 l, i4 w, int sb, i4 step, i4 zp, i4 zm, int32_t *out) {
+  const int32x4_t mag = sizes4(g, l, w), neg = signs4(g, sb);
+  const int32x4_t z = vbslq_s32(vreinterpretq_u32_s32(neg), (int32x4_t)zm, (int32x4_t)zp);
+  const int32x4_t v = vbslq_s32(vceqzq_s32(mag), z, vmulq_s32(mag, (int32x4_t)step));
+  vst1q_s32(out, vsubq_s32(veorq_s32(v, neg), neg));  // -v where the sign is set
+}
+#endif
+
+// What the parse tells its values to (D below: Damage, which counts what a block's doubted bits would do, or
+// NoDamage, which counts nothing and is no code): each value with where its sign bit and its size lie and its step.
+// head and group tell them as they take them: on arm64 four at a time (D::four: the word cut from bit p, as four()
+// has it), elsewhere one by one (D::value: the sign's bit and the size's w bits from `at`).
+
+// A block's mean and its three level-1 values, into out[0..3]: their four sign bits from bit s, then their sizes one
+// after another, the mean's lw.L bits wide (step mean_step, a 0 is 0) and the others' lw.w (step, zero). Returns the
+// bit after them.
+template <class D>
+inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Zero zero, int32_t *out, D &dmg) {
+#if defined(__aarch64__)
+  const i4 at = s + 4 + lw.L * i4{0, 1, 1, 1} + lw.w * i4{0, 0, 1, 2};
+  const i4 w = lw.L * i4{1, 0, 0, 0} + lw.w * i4{0, 1, 1, 1};
+  const i4 st = i4{mean_step, step, step, step};
+  four(x.from(0), at, w, s, st, i4{0, zero.plus, zero.plus, zero.plus}, i4{0, zero.minus, zero.minus, zero.minus}, out);
+  dmg.four(0, at, w, s, st, out);
+#else
+  out[0] = value(x.at(s), x.num(s + 4, lw.L), mean_step, ZERO_NONE);
+  dmg.value(s, s + 4, lw.L, mean_step, out[0]);
+  for (int k = 0; k < 3; k++) {
+    const int at = s + 4 + lw.L + k * lw.w;
+    out[1 + k] = value(x.at(s + 1 + k), x.num(at, lw.w), step, zero);
+    dmg.value(s + 1 + k, at, lw.w, step, out[1 + k]);
   }
-  // The same of a value whose sign is the block's bit `sign` and whose size is the w bits from `at`.
-  void value(bool read, int sign, int32_t twice, int at, int w, int32_t step) {
-    add(read, doubt.at(sign), twice, doubt.num(at, w), step);
+#endif
+  return s + 4 + lw.L + 3 * lw.w;
+}
+
+// A group of one block's values, into out[0..cnt - 1] (cnt 4 or 8): cnt sign bits, then cnt sizes one after another,
+// those of the first half a bits wide and of the second half b (the luma's 8 to 11 have two widths, every other group
+// one: a = b). A group with no width is not sent: it has no bits and its values are 0 (and so what dmg counts of
+// them). Returns the next p. A group is at most 64 bits (8 values of 7), cut out of the stream once (zeros past the
+// block's end); no branches, because which groups a block has and how wide is as good as random (mispredicted
+// branches were a quarter of the block decoder's time).
+template <class D>
+inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int32_t step, Zero zero, D &dmg) {
+  const bool sent = a + b != 0;
+  const uint64_t g = x.from(p);
+#if defined(__aarch64__)
+  // (not sent: every size reads 0, and with no zero values comes out 0)
+  const i4 st = i4{} + step, zp = i4{} + (sent ? zero.plus : 0), zm = i4{} + (sent ? zero.minus : 0);
+  if (cnt == 4) {
+    const i4 l = 4 + a * i4{0, 1, 2, 2} + b * i4{0, 0, 0, 1}, w = a * i4{1, 1, 0, 0} + b * i4{0, 0, 1, 1};
+    four(g, l, w, 0, st, zp, zm, out);
+    dmg.four(p, l, w, 0, st, out);
+  } else {
+    const i4 l0 = 8 + a * i4{0, 1, 2, 3}, l1 = 8 + 4 * a + b * i4{0, 1, 2, 3}, w0 = i4{} + a, w1 = i4{} + b;
+    four(g, l0, w0, 0, st, zp, zm, out);
+    four(g, l1, w1, 4, st, zp, zm, out + 4);
+    dmg.four(p, l0, w0, 0, st, out);
+    dmg.four(p, l1, w1, 4, st, out + 4);
   }
-  uint64_t from(int p) const { return doubt.from(p); }  // (group cuts its doubts out of the block as it cuts its bits)
-  // The damage expected, as the RMS change of the block's pixels in levels. rms: that of one unit of a coefficient.
-  // header: what a wrong bit of the block's header does on average, bit by bit (the block's first H bits: the code and
-  // the groups' widths, which move every field after them). Each doubted bit at the chance P_DOUBTED.
-  template <int H>
-  float levels(float rms, const float (&header)[H]) const {
-    float h = 0;
-    for (uint32_t b = uint32_t(doubt.x >> (128 - H)); b;) {
-      const int t = 31 - __builtin_clz(b);  // the header's bit H - 1 - t
-      h += header[H - 1 - t];
-      b ^= 1u << t;
-    }
-    return P_DOUBTED * (float(sum) * rms + h);
+#else
+  for (int k = 0, at = cnt; k < cnt; k++) {
+    const int w = k < cnt / 2 ? a : b;
+    out[k] = sent ? value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero) : 0;
+    dmg.value(p + k, p + at, w, step, out[k]);
+    at += w;
   }
-};
+#endif
+  return sent ? p + cnt + cnt / 2 * (a + b) : p;
+}
+
 // The parse of a block with nothing in doubt (or with no Hide): nothing is counted, and none of it is in the code.
 struct NoDamage {
-  template <int N, int NB>
+  template <int N>
   static NoDamage of(const uint8_t *) { return {}; }
-  void add(bool, int32_t, int32_t, int32_t, int32_t) {}
-  void value(bool, int, int32_t, int, int, int32_t) {}
-  uint64_t from(int) const { return 0; }
+  void value(int, int, int, int32_t, int32_t) {}
+  void four(int, i4, i4, int, i4, const int32_t *) {}
   template <int H>
   float levels(float, const float (&)[H]) const { return 0; }
 };
-
-// Damage::levels' header: RMS levels, measured on rec-134602, each bit flipped in its blocks in turn.
-constexpr float LUMA_HEADER[21] = {68.0f, 61.3f, 48.8f, 37.3f, 35.0f, 26.6f, 86.1f, 31.0f, 19.7f, 14.6f, 10.0f,
-                                   12.6f, 13.7f, 43.0f, 9.6f,  7.4f,  19.2f, 5.5f,  4.6f,  1.4f,  1.5f};
-constexpr float CHROMA_HEADER[10] = {54.2f, 40.7f, 27.6f, 19.4f, 18.0f, 70.1f, 14.4f, 10.9f, 1.0f, 0.9f};
-// A coefficient -> levels, as the inverse DCT scales it (thumb's). The RMS change of a block's pixels for one unit of
-// a coefficient is an eighth of it (the inverse DCT is orthonormal).
-constexpr float LUMA_SCALE = 128.0f / 24576, CHROMA_SCALE = 127.0f / 1920;
-
-// thumb._groups for one block: cnt sign bits then cnt magnitudes of width v, value sign * magnitude * step, a
-// magnitude cut by the end of the stream is 0, the group is skipped if its signs do not fit, and a width of 0 means
-// no group. Returns the next p. A group is at most 64 bits (8 values of 7), cut out of the stream once; no
-// branches, because which groups a block has and how wide is as good as random (mispredicted branches were a
-// quarter of the block decoder's time).
-// dmg: each value is told to it (Damage, or NoDamage; of a group not there the sizes are 0, and so what it counts).
-template <class D>
-inline int group(const Bits &x, int p, int32_t *out, int first, int cnt, int v, int32_t step, D &dmg) {
-  const uint64_t g = x.from(p), dg = dmg.from(p);
-  const bool fits = p + cnt <= x.n;
-  for (int k = 0; k < cnt; k++) {
-    const int a = cnt + k * v;  // of this magnitude, within the group
-    const int32_t mag = int32_t((g << a) >> 1 >> (63 - v));
-    const bool read = fits && p + a + v <= x.n;
-    out[first + k] = read ? ((g >> (63 - k) & 1) ? -mag : mag) * step : 0;
-    dmg.add(read, int32_t(dg >> (63 - k) & 1), 2 * mag, int32_t((dg << a) >> 1 >> (63 - v)), step);
-  }
-  return v ? p + cnt + cnt * v : p;
-}
 
 // thumb's orthonormal 8-point DCT basis: d[k][n]; d2, the same patterns at the luma's width for the colour (its 8
 // samples a row span 16 pixels): each pixel's value at its place, sample n's centre lying between pixels 2n and 2n + 1,
@@ -191,9 +215,9 @@ const Dct DCT;
 // `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the
 // block: horizontal + vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the
 // sum of its coefficients' patterns, WD values), then down: line i and line 7 - i are the even vertical frequencies'
-// sum plus and minus the odd ones'. Every place of the corner is done, zero or not: about 12 (luma) and 5 (chroma)
-// coefficients are nonzero, but skipping the rest costs more in mispredicted branches than doing it. Always inlined:
-// with two kinds of unit (rows_of) clang left it a function, its stride no longer a constant, a tenth slower.
+// sum plus and minus the odd ones'. Every place of the corner is done, zero or not: skipping the zeros costs more in
+// mispredicted branches than doing them. Always inlined: with two kinds of unit (rows_of) clang left it a function,
+// its stride no longer a constant, a tenth slower.
 template <int WD, int SENT, int DIAG, int VMAX>
 [[gnu::always_inline]] inline void idct(const int32_t *coef, float scale, float *o, ptrdiff_t stride) {
   constexpr int NV = WD / 4;
@@ -219,7 +243,54 @@ template <int WD, int SENT, int DIAG, int VMAX>
     }
 }
 
-uint8_t clip(float v) { return uint8_t(std::clamp(v, 0.0f, 255.0f)); }  // then truncated, like astype(uint8)
+// One line of a picture row to pixels: w (a multiple of 8) values of brightness - 128 and of the two colour
+// differences -> R, G, B, 255 bytes, each level the value clipped to 0..255 and truncated, as thumb has it
+// (astype(uint8)). Written out several pixels a pass: the plain loop over pixels the compilers do vectorise, but
+// clang for arm64 with the three levels narrowed to bytes and widened again. A function of its own, not inlined:
+// inside rows_of clang found no registers free for the five constants and made them anew at every pass.
+#if defined(__aarch64__)
+// One colour of eight pixels as bytes: the conversion to unsigned whole numbers truncates and puts what is below 0 at
+// 0, and each of the two narrowings holds what is above its range at the top of it, so that above 255 comes out 255.
+inline uint8x8_t levels8(f4 a, f4 b) {
+  return vqmovn_u16(vcombine_u16(vqmovn_u32(vcvtq_u32_f32((float32x4_t)a)), vqmovn_u32(vcvtq_u32_f32((float32x4_t)b))));
+}
+
+// Eight pixels a pass, with arm64's own instructions for what the vector type cannot say: the conversion that clips
+// (levels8) and the store that puts each pixel's four bytes together. The pointers step, so that no address is worked
+// out in the loop (with an index, seven instructions a pass go on the four of them): 35 instructions for 8 pixels. On
+// an LG G7 the colour takes 0.45 of the plain loop's time (0.064 s for 1.5 s of 540p90).
+[[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  uint8x8x4_t px;
+  px.val[3] = vdup_n_u8(255);
+  for (const float *const end = y + w; y != end; y += 8, cb += 8, cr += 8, out += 32) {
+    const f4 L0 = load4(y) + 128.0f, b0 = load4(cb), r0 = load4(cr);
+    const f4 L1 = load4(y + 4) + 128.0f, b1 = load4(cb + 4), r1 = load4(cr + 4);
+    px.val[0] = levels8(L0 + 1.402f * r0, L1 + 1.402f * r1);
+    px.val[1] = levels8(L0 - 0.344f * b0 - 0.714f * r0, L1 - 0.344f * b1 - 0.714f * r1);
+    px.val[2] = levels8(L0 + 1.772f * b0, L1 + 1.772f * b1);
+    vst4_u8(out, px);  // R, G, B, 255, pixel by pixel
+  }
+}
+#else
+// Four values as levels: clipped, then truncated.
+inline i4 level(f4 v) {
+  v = v < 0.0f ? f4{} : v;
+  v = v > 255.0f ? f4{255.0f, 255.0f, 255.0f, 255.0f} : v;
+  return __builtin_convertvector(v, i4);
+}
+
+// Four pixels a pass (x86-64, WebAssembly). On a PC the colour takes 0.6 (g++) and 0.85 (clang) of the plain loop's
+// time.
+[[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  for (int x = 0; x < w; x += 4) {
+    const f4 L = load4(y + x) + 128.0f, b = load4(cb + x), r = load4(cr + x);
+    const i4 px = level(L + 1.402f * r) | level(L - 0.344f * b - 0.714f * r) << 8 | level(L + 1.772f * b) << 16 |
+                  i4{-0x1000000, -0x1000000, -0x1000000, -0x1000000};
+    // (the builtin, not std::memcpy: Android builds define _FORTIFY_SOURCE, whose checked memcpy is a call)
+    __builtin_memcpy(out + 4 * x, &px, sizeof px);  // R, G, B, 255 in memory order (little-endian)
+  }
+}
+#endif
 
 }  // namespace
 
@@ -240,70 +311,62 @@ void unit_bits(const uint8_t *cells, uint8_t luma[2][88], uint8_t chroma[2][36])
 
 namespace {
 
-// The step of the luma's zigzag coefficients 8 to 31: 2867, 0.7 of kepyur's (tables STEPS, 4096). What the VTX's
-// step is there the goggles' DVR cannot tell: its HEVC (QP 34-39) keeps no lattice that fine, as pictures put on
-// kepyur's steps and through an HEVC at that QP show. So the decoder takes the step that looks best (the app's
-// recordings of a real VTX, 2026-12-06, compared at 1, 0.7 and 0.5 of kepyur's): on kepyur's the blocks carry a woven
-// ripple, across ground and leaves and in the sky between branches; 0.7 calms it and keeps the texture, 0.5 is too
-// smooth. Edges and branches stay either way (they are in the lower coefficients).
-constexpr int32_t HIGH_STEP = 2867;
+// How a block's values are coded, past what kepyur's notes had (found 2026-12-10 against a goggles' DVR of frames this
+// decoder also had off the air: H.264, 540p90 crop, 250 000 blocks; docs/development.md "HDZero block format").
+//
+// The VTX holds each coefficient as a whole number of low bits (LOW: 256 for the three level-1 values, 512 for 4 to
+// 15, 768 for 16 to 31) and sends its sign and its size with some low bits dropped: 2 for 1 to 7, and for the later
+// groups by how many of the block's bits are used before the group starts, more dropped in a block that is filling
+// up: 8 to 11 and 12 to 15 drop 2, or 3 when more than 64 bits come before; 16 to 23 none, 1 past 48, 2 past 64; 24
+// to 31 none. So a group's step is LOW << dropped (step_8, step_16). The switch is sharp in the DVR (the values
+// double from one start bit to the next) and the stream shows it by itself: of the sizes of 0, the share with the
+// sign bit set is 3 in 7 where 2 bits are dropped, 7 in 15 for 3, 1 in 3 for 1, none for 0 (a 0 counts as positive),
+// in 720p60 and 1080p30 as well, at the same bits 48 and 64 (1080p30's blocks are 76 bits).
+//
+// A size of 0 with low bits dropped is not a 0: the sign says which side. The goggles draw it as the middle of the
+// values a size of 0 covers at the group's usual 2 dropped bits, +1.5 and -2 low bits (0 to 3, and -3 to -1), in
+// either state of 8 to 15; a size of m >= 1 as m steps. 16 to 31 usually drop none, and there a 0 is a 0 (16 to 23
+// too where they drop some).
+//
+// Bits past the block's end read 0, for a field that is cut and for one that lies wholly past it: a size cut by the
+// end counts with what it has (the DVR has 2 and 4 steps there, not 0), and a coefficient of a group with a width
+// whose bits are all past the end is a size of 0 with a plus sign (the DVR has about +1 low bit there, and 0 where
+// the group's width is 0).
+constexpr int32_t LOW_1 = 256, LOW = 512, LOW_HIGH = 768;
+constexpr Zero ZERO_1{LOW_1 * 3 / 2, LOW_1 * 2}, ZERO{LOW * 3 / 2, LOW * 2};
+inline int32_t step_8(int p) { return p > 64 ? LOW << 3 : LOW << 2; }  // 8 to 11, 12 to 15, starting at bit p
+inline int32_t step_16(int p) { return p > 64 ? LOW_HIGH << 2 : p > 48 ? LOW_HIGH << 1 : LOW_HIGH; }  // 16 to 23
 
-// The coefficients a block of NB bits can carry (x.n == NB: 88 luma and 36 chroma, 1080p30's 76 and 32, 540p90's 92
-// and 40), zigzag order: 32 (luma) and 16 (chroma), 0 where not sent or not read. A value that would run past the
-// block's end is 0, as group has it. dmg: each value is told to it (Damage, or NoDamage).
-template <int NB, class D>
+// A luma block's 32 coefficients, zigzag order, 0 where not sent. Its first 21 bits are the code of its mean's and
+// level-1 values' widths (LUMA_TAB), then the widths of 4 to 7, 8 to 11 (two: CFIELD), 12 to 15, 16 to 23 and 24 to 31.
+// dmg: each value is told to it (D above).
+template <class D>
 void luma(const Bits &x, int32_t out[32], D &dmg) {
-  std::memset(out, 0, 32 * sizeof(int32_t));
-  const Lw lw = LUMA_TAB[x.num(0, 6)];
-  int p = 99;  // thumb: a code not in the table reads nothing
-  if (lw.L >= 0) {
-    out[0] = (x.at(21) ? -1 : 1) * x.num(25, lw.L) * DC_STEP * 8;
-    dmg.value(true, 21, 2 * x.num(25, lw.L), 25, lw.L, DC_STEP * 8);
-    for (int k = 0; k < 3; k++) {  // the level-1 values: an odd number of half steps
-      const int at = 25 + lw.L + k * lw.w, odd = 2 * x.num(at, lw.w) + 1;
-      out[1 + k] = (x.at(22 + k) ? -1 : 1) * odd * (STEP1 / 2);
-      dmg.value(true, 22 + k, odd, at, lw.w, STEP1);
-    }
-    p = 25 + lw.L + 3 * lw.w;
-  }
-  p = group(x, p, out, 4, 4, x.num(6, 3), STEPS[4], dmg);
-  int nxt = 99;
-  const Ab ab = CFIELD[x.num(9, 4)];
-  if (ab.a >= 0 && p < NB) {
-    const int a = ab.a, b = ab.b;
-    nxt = p + (a + b ? 4 + 2 * a + 2 * b : 0);
-    const int off[4] = {0, a, 2 * a, 2 * a + b}, wd[4] = {a, a, b, b};
-    for (int k = 0; a + b && k < 4; k++) {
-      const int s = p + 4 + off[k];
-      const bool read = s + wd[k] <= NB;
-      out[8 + k] = read ? (x.at(p + k) ? -1 : 1) * x.num(s, wd[k]) * HIGH_STEP : 0;
-      dmg.value(read, p + k, 2 * x.num(s, wd[k]), s, wd[k], HIGH_STEP);
-    }
-  }
-  nxt = group(x, nxt, out, 12, 4, x.num(13, 3), HIGH_STEP, dmg);
-  nxt = group(x, nxt, out, 16, 8, x.num(16, 3), HIGH_STEP, dmg);
-  group(x, nxt, out, 24, 8, x.num(19, 2), HIGH_STEP, dmg);
+  const int w4 = x.num(6, 3), w12 = x.num(13, 3), w16 = x.num(16, 3), w24 = x.num(19, 2);
+  const Ab w8 = CFIELD[x.num(9, 4)];
+  int p = head(x, 21, LUMA_TAB[x.num(0, 6)], DC_STEP * 8, LOW_1 << 2, ZERO_1, out, dmg);
+  p = group(x, p, out + 4, 4, w4, w4, LOW << 2, ZERO, dmg);
+  p = group(x, p, out + 8, 4, w8.a, w8.b, step_8(p), ZERO, dmg);
+  p = group(x, p, out + 12, 4, w12, w12, step_8(p), ZERO, dmg);
+  p = group(x, p, out + 16, 8, w16, w16, step_16(p), ZERO_NONE, dmg);
+  group(x, p, out + 24, 8, w24, w24, LOW_HIGH, ZERO_NONE, dmg);
 }
 
-template <int NB, class D>
+// A colour block's 16: its mean, the three level-1 values, 4 to 7 and 8 to 15, coded as the luma's with low bits of
+// 40 throughout and 2, 1 and 0 of them dropped (steps 160, 80 and 40; the stream's sizes of 0 have the sign bit set
+// 0.40, 0.32 and 0.01 of the time). The DVR bears out 1 to 7, with the zeros at the middle of what they cover (+1.5
+// and -2 low bits at 2 dropped, +0.5 and -1 at 1). 8 to 15 it cannot show (its colour is at half the lines): their
+// step is the format's own logic, borne out by how often they are not 0 (half the time in calm blocks, as the luma's
+// 24 to 31 on their low bits).
+constexpr int32_t CLOW = 40;
+constexpr Zero CZERO_1{CLOW * 3 / 2, CLOW * 2}, CZERO_4{CLOW / 2, CLOW};
+template <class D>
 void chroma(const Bits &x, int32_t out[16], D &dmg) {
-  std::memset(out, 0, 16 * sizeof(int32_t));
-  const int code = x.num(0, 5);
-  const Lw lw = LUMA_TAB[code];  // codes 0..31 are all in the table
-  int p = 10;                    // code 0 (no colour) has no sign bits
-  if (code != 0) {
-    out[0] = (x.at(10) ? -1 : 1) * x.num(14, lw.L) * CDC_STEP * 8;
-    dmg.value(true, 10, 2 * x.num(14, lw.L), 14, lw.L, CDC_STEP * 8);
-    for (int k = 0; k < 3; k++) {
-      const int at = 14 + lw.L + k * lw.w, odd = 2 * x.num(at, lw.w) + 1;
-      const bool read = at + lw.w <= NB;
-      if (read) out[1 + k] = (x.at(11 + k) ? -1 : 1) * odd * (CSTEP1 / 2);
-      dmg.value(read, 11 + k, odd, at, lw.w, CSTEP1);
-    }
-    p = 14 + lw.L + 3 * lw.w;
-  }
-  p = group(x, p, out, 4, 4, x.num(5, 3), CSTEP2, dmg);
-  group(x, p, out, 8, 8, x.num(8, 2), CSTEP2, dmg);
+  const int code = x.num(0, 5), w4 = x.num(5, 3), w8 = x.num(8, 2);
+  const bool colour = code != 0;  // code 0: no mean or level-1 values (all 0), nor sign bits for them
+  int p = head(x, 10, colour ? LUMA_TAB[code] : Lw{0, 0}, CDC_STEP * 8, CLOW << 2, colour ? CZERO_1 : ZERO_NONE, out, dmg);
+  p = group(x, colour ? p : 10, out + 4, 4, w4, w4, CLOW << 1, CZERO_4, dmg);
+  group(x, p, out + 8, 8, w8, w8, CLOW, ZERO_NONE, dmg);
 }
 
 }  // namespace
@@ -311,13 +374,13 @@ void chroma(const Bits &x, int32_t out[16], D &dmg) {
 void luma_coefficients(const uint8_t bits[88], int32_t out[64]) {
   std::memset(out, 0, 64 * sizeof(int32_t));
   NoDamage none;
-  luma<88>(pack(bits, 88), out, none);
+  luma(pack(bits, 88), out, none);
 }
 
 void chroma_coefficients(const uint8_t bits[36], int32_t out[64]) {
   std::memset(out, 0, 64 * sizeof(int32_t));
   NoDamage none;
-  chroma<36>(pack(bits, 36), out, none);
+  chroma(pack(bits, 36), out, none);
 }
 
 void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof,
@@ -326,6 +389,68 @@ void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_
 }
 
 namespace {
+
+// Eight cells' doubts (doubt.h kSignDoubt, kLevelDoubt) as cells whose four stream bits are doubted or not: both
+// bits of a pair, a cell's two sign bits or its two level bits, where the less sure of them is in doubt. block_bits of
+// these is a block's doubted bits, laid out as its stream bits.
+constexpr auto doubts8 = [](uint64_t w) {
+  constexpr uint64_t ONE = 0x0101010101010101u;
+  static_assert(kSignDoubt == 0x10 && kLevelDoubt == 0x20, "a cell's doubts are bits 4 and 5");
+  return (w >> 4 & ONE) * 3 | (w >> 5 & ONE) * 12;
+};
+
+// Whether any of n cells is doubted.
+inline bool any_doubted(const uint8_t *cells, int n) {
+  uint8_t all = 0;
+  for (int c = 0; c < n; c++) all |= cells[c];
+  return all & (kSignDoubt | kLevelDoubt);
+}
+
+// The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure bit
+// of the pair has a chance of 1 in 21 or more, the other one less).
+constexpr float P_DOUBTED = 0.2f;
+
+// What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse tells it the block's values
+// (D above), in the coefficients' units: a value's sign bit moves it by twice the value (a size of 0 standing for
+// something from one side to the other), a bit of its size by its place's worth of steps, a bit the block does not
+// read by nothing.
+struct Damage {
+  Bits doubt;       // the block's doubted bits, laid out as its stream bits
+  int32_t sum = 0;  // of its values' doubted bits
+  template <int N>
+  static Damage of(const uint8_t *cells) { return {block_bits<N>(cells, doubts8)}; }
+  void value(int sign, int at, int w, int32_t step, int32_t v) {
+    sum += doubt.at(sign) * 2 * std::abs(v) + doubt.num(at, w) * step;
+  }
+#if defined(__aarch64__)
+  void four(int p, i4 l, i4 w, int sb, i4 step, const int32_t *v) {
+    const uint64_t d = doubt.from(p);
+    const int32x4_t sign = vandq_s32(signs4(d, sb), vshlq_n_s32(vabsq_s32(vld1q_s32(v)), 1));
+    sum += vaddvq_s32(vmlaq_s32(sign, sizes4(d, l, w), (int32x4_t)step));
+  }
+#endif
+  // The damage expected, as the RMS change of the block's pixels in levels. rms: that of one unit of a coefficient.
+  // header: what a wrong bit of the block's header does on average, bit by bit (the block's first H bits: the code and
+  // the groups' widths, which move every field after them). Each doubted bit at the chance P_DOUBTED.
+  template <int H>
+  float levels(float rms, const float (&header)[H]) const {
+    float h = 0;
+    for (uint32_t b = uint32_t(doubt.x >> (128 - H)); b;) {
+      const int t = 31 - __builtin_clz(b);  // the header's bit H - 1 - t
+      h += header[H - 1 - t];
+      b ^= 1u << t;
+    }
+    return P_DOUBTED * (float(sum) * rms + h);
+  }
+};
+
+// Damage::levels' header: RMS levels, measured on rec-134602, each bit flipped in its blocks in turn.
+constexpr float LUMA_HEADER[21] = {68.0f, 61.3f, 48.8f, 37.3f, 35.0f, 26.6f, 86.1f, 31.0f, 19.7f, 14.6f, 10.0f,
+                                   12.6f, 13.7f, 43.0f, 9.6f,  7.4f,  19.2f, 5.5f,  4.6f,  1.4f,  1.5f};
+constexpr float CHROMA_HEADER[10] = {54.2f, 40.7f, 27.6f, 19.4f, 18.0f, 70.1f, 14.4f, 10.9f, 1.0f, 0.9f};
+// A coefficient -> levels, as the inverse DCT scales it (thumb's). The RMS change of a block's pixels for one unit of
+// a coefficient is an eighth of it (the inverse DCT is orthonormal).
+constexpr float LUMA_SCALE = 128.0f / 24576, CHROMA_SCALE = 127.0f / 1920;
 
 // The widest picture of the modes with units of kind K.
 template <Unit K>
@@ -342,15 +467,15 @@ constexpr int widest() {
 // colour's, which covers both.
 template <Unit K, class D>
 [[gnu::always_inline]] inline void unit_of(const uint8_t *unit, float *y, float *cb, float *cr, float e[2]) {
-  constexpr int LC = K.luma, CC = K.chroma, LB = K.luma_bits, CB = K.chroma_bits, W = widest<K>();
+  constexpr int LC = K.luma, CC = K.chroma, W = widest<K>();
   int32_t coef[32];
   float el[2], ec[2];
   for (int j = 0; j < 2; j++) {
     const uint8_t *lu = unit + LC * j, *ch = unit + 2 * LC + CC * j;
-    D dl = D::template of<LC, LB>(lu), dc = D::template of<CC, CB>(ch);
-    luma<LB>(block_bits<LC, LB>(lu), coef, dl);
+    D dl = D::template of<LC>(lu), dc = D::template of<CC>(ch);
+    luma(block_bits<LC>(lu), coef, dl);
     idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
-    chroma<CB>(block_bits<CC, CB>(ch), coef, dc);
+    chroma(block_bits<CC>(ch), coef, dc);
     idct<16, 16, 5, 4>(coef, CHROMA_SCALE, j ? cr : cb, W);
     el[j] = dl.levels(LUMA_SCALE / 8, LUMA_HEADER), ec[j] = dc.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
   }
@@ -392,17 +517,14 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
       }
     }
     const double t1 = prof ? now() : 0;
-    for (int b = 0, end; b < blocks; b = end + 1) {  // the blocks shown, run by run: all but those kept (block `end`)
-      for (end = b; end < blocks && !(HIDE && held[end]);) end++;
-      for (int i = 0; i < 8; i++) {
-        uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
-        for (int x = 8 * b; x < 8 * end; x++) {
-          const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
-          const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
-                              uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;
-          // R, G, B, 255 in memory order (little-endian). The builtin, not std::memcpy: Android builds define
-          // _FORTIFY_SOURCE, whose checked memcpy keeps this loop scalar (3 x slower)
-          __builtin_memcpy(p + 4 * x, &px, 4);
+    for (int i = 0; i < 8; i++) {
+      uint8_t *const line = rgbx + (size_t(r) * 8 + i) * w * 4;
+      if constexpr (!HIDE) {
+        colour_line(Y[i], Cb[i], Cr[i], line, w);
+      } else {
+        for (int b = 0, end; b < blocks; b = end + 1) {  // the blocks shown, run by run: all but those kept (block `end`)
+          for (end = b; end < blocks && !held[end];) end++;
+          colour_line(Y[i] + 8 * b, Cb[i] + 8 * b, Cr[i] + 8 * b, line + 32 * b, 8 * (end - b));
         }
       }
     }
@@ -422,6 +544,8 @@ static_assert(std::all_of(std::begin(kModes), std::end(kModes),
                             return m->unit == kUnit62 || m->unit == kUnit54 || m->unit == kUnit56 || m->unit == kUnit66;
                           }),
               "decode_rows has every mode's kind of unit");
+static_assert(std::all_of(std::begin(kModes), std::end(kModes), [](const Mode *m) { return m->w % 8 == 0; }),
+              "colour_line takes eight pixels a pass");
 
 }  // namespace
 

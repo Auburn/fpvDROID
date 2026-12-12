@@ -86,7 +86,7 @@ static void hiding_badly_received_blocks() {
   }
 }
 
-// Each cell's doubts (frontend.h kSignDoubt, kLevelDoubt), as the front end gives them: on a clean signal no sign bit
+// Each cell's doubts (doubt.h kSignDoubt, kLevelDoubt), as the front end gives them: on a clean signal no sign bit
 // is doubted (and few level bits); on a weak one a cell's sign bits are wrong far more often where they are doubted
 // than where not (its level bits too, less sharply: at 13 dB many level bits are wrong where they are not doubted), at
 // rates around the chance the damage counts them with (blocks.cpp P_DOUBTED, 0.2). Without set_doubt no cell is
@@ -104,9 +104,9 @@ static void the_cells_doubt() {
     Sent sent{tx};
     double n[2][2] = {}, wrong[2][2] = {}, all = 0;  // [sign, level][not doubted, doubted]
     const auto on_frame = [&](const uint8_t *cells, size_t cnt, const hdz::Mode &mode, int, int) {
-      int f = -1;
-      if (sent.nearest(cells, cnt, mode, &f) < 0.5 || f < 0) return;
-      const auto &s = sent.frames[size_t(f)];
+      const Sent::Match best = sent.nearest(cells, cnt, mode);
+      if (best.equal < 0.5) return;
+      const auto &s = sent.frames[size_t(best.frame)];
       for (size_t i = 0; i < cnt && i < s.size(); i++) {
         const int ds = (cells[i] & hdz::kSignDoubt) != 0, dl = (cells[i] & hdz::kLevelDoubt) != 0;
         const int x = (cells[i] ^ s[i]) & hdz::kCellBits;
