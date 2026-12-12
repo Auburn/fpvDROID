@@ -66,7 +66,14 @@
 // 540p60 was measured on one recording of a Nano 90 set to it (a kepyur watch of 2026-12-05, pilot1-...-213904, 1 s
 // at 40 MS/s, two antennas, replayed): frames 268 symbols apart and every third or fourth 269; its pictures begin at
 // 39 in 57 of 59 frames and at 38 in two, each the frame after a long one, 29 frames apart. So they are taken from
-// 38, as 540p90's. Its stream's end was not measured (that recording's frames have other faults).
+// 38, as 540p90's. Its stream ends where the others' do, the next frame's symbols 0 to 2 being picture symbols that
+// continue it, and there the VTX stops whether the stream is whole or not (MEASURED on that recording): a frame of 268
+// symbols brings 226 symbols of cells (186,054 or 186,055 of the 186,930), one of 269, or one of 268 with a spare
+// symbol fewer, 227 (186,876 to 186,879). So in two frames of three the last row's last 15 units (14 and the Cr of one)
+// are not sent, and in the rest only the very last (53 of its 62 cells): no symbol before, among or after the frame's
+// own holds them (the next frame's symbols 3, 37 and 38, its first picture symbols, the spare symbols, the frame's
+// own 38: each decoded there gave random blocks, changing from frame to frame), while the 227-symbol frames' units
+// 30 to 43 of that row join the picture above as every other row does. The front end leaves them padding.
 #pragma once
 #include <algorithm>
 #include <cstddef>
@@ -84,17 +91,16 @@ namespace hdz {
 constexpr int TAIL_END = 2;  // the next frame's symbol that brings a frame's last cells
 
 // A kind of unit (16 x 8 pixels): its cells, two luma blocks of `luma` (8 x 8 pixels each), then its colour's two
-// halves (Cb, Cr) of `chroma`; and the stream bits each block's parse reads, 4 a cell, or more, read as zeros
+// halves (Cb, Cr) of `chroma`. A block's stream bits are 4 a cell; what its fields ask past them reads as zeros
 // (blocks.cpp).
 struct Unit {
   int luma, chroma;
-  int luma_bits = 4 * luma, chroma_bits = 4 * chroma;
   constexpr int cells() const { return 2 * (luma + chroma); }
   constexpr bool operator==(const Unit &) const = default;
 };
 // The kinds there are (the VTX's encoder register 0x21 is half a unit's cells): 62 cells (720p60, 540p90 crop,
-// 540p60), 54 (1080p30), 56 (960x720p60: its blocks read as 720p60's are, kepyur's) and 66 (540p90).
-inline constexpr Unit kUnit62{22, 9}, kUnit54{19, 8}, kUnit56{20, 8, 88, 36}, kUnit66{23, 10};
+// 540p60), 54 (1080p30), 56 (960x720p60) and 66 (540p90).
+inline constexpr Unit kUnit62{22, 9}, kUnit54{19, 8}, kUnit56{20, 8}, kUnit66{23, 10};
 
 // The shape the goggles show a mode's picture at (hdzero-goggle src/core/app_state.c, src/driver/screen-goggle.c,
 // set_ratio): in 720p60 and 960x720p60 the camera's, as the VTX's status packet gives it (msp_displayport.c

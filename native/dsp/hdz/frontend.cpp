@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "band.h"
+#include "channel.h"
 #include "fft.h"
 #include "hdz.h"
 #include "tables.h"
@@ -144,69 +145,6 @@ float corr_add(const float *__restrict x, const float *__restrict y, float *__re
   return pw;
 }
 
-// One antenna's channel as the equalizer's gain, from its scattered-pilot sums over the channel window. Per comb
-// carrier: amp (113, the last repeated) and the rotation (ur, ui); per carrier of the band (8 per comb gap, 896):
-// g = exp(-i rot) / amplitude, and with a2 the amplitude squared.
-void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *amp, float *ur, float *ui, float *g_re, float *g_im, float *a2) {
-  // channel per comb carrier from the scattered pilots (z^2: their sign is unknown), interpolated over carriers:
-  // amplitude sqrt |h2| and rotation exp(i a / 2), a = arg h2 unwrapped over the carriers (np.unwrap), without
-  // atan2: the rotation is a square root of h2 / |h2|, and unwrapping keeps neighbouring angles within pi, so
-  // neighbouring rotations within pi / 2 of each other: of the two roots, the one nearer the last
-  // (everything per comb carrier is a plain float loop over all 112, so it vectorises)
-  for (int n = 0; n < 112; n++) {
-    const float hr = cnt[n] > 0 ? h2r[n] / cnt[n] : 1.0f, hi = cnt[n] > 0 ? h2i[n] / cnt[n] : 0.0f;
-    const float m = std::sqrt(hr * hr + hi * hi), c = m > 0 ? hr / m : 1.0f;
-    amp[n] = std::sqrt(m);
-    ur[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), ui[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), hi);  // the half angle
-  }
-  amp[112] = amp[111];
-  {
-    float pr = ur[0], pi = ui[0], sign = 1;  // a root on the far side of the last one (as that was found) flips this and the rest
-    for (int n = 1; n < 112; n++) {
-      const float d = ur[n] * pr + ui[n] * pi;
-      pr = ur[n], pi = ui[n];
-      sign = d < 0 ? -sign : sign;
-      ur[n] *= sign, ui[n] *= sign;
-    }
-  }
-  // linear in between comb carriers (np.interp), amplitude and angle: carrier i of a gap of 8 is multiplied by
-  // exp(-i rot) x step^i / amplitude
-  // step = exp(-i (rot[n + 1] - rot[n]) / 8): the 8th root of the turn to the next comb carrier (within pi / 2, so
-  // three half angles)
-  float sr[112], si[112];
-  for (int n = 0; n < 111; n++) sr[n] = ur[n + 1] * ur[n] + ui[n + 1] * ui[n], si[n] = ui[n + 1] * ur[n] - ur[n + 1] * ui[n];
-  sr[111] = 1, si[111] = 0;
-  for (int k = 0; k < 3; k++)
-    for (int n = 0; n < 112; n++) {
-      const float c = sr[n];
-      sr[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), si[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), si[n]);
-    }
-  // the gains of carriers 0-3 and 4-7 of every gap (the second four are the first times step^4), four at a time
-  // over the gaps, then laid out along the band
-  float lo_r[448], lo_i[448], hi_r[448], hi_i[448];
-  for (int n = 0; n < 112; n++) {
-    const float da = (amp[n + 1] - amp[n]) / 8, s1r = sr[n], s1i = -si[n];
-    const float s2r = s1r * s1r - s1i * s1i, s2i = 2 * s1r * s1i, s4r = s2r * s2r - s2i * s2i, s4i = 2 * s2r * s2i;
-    float pr = ur[n], pi = -ui[n];
-    for (int i = 0; i < 4; i++) {
-      const float qr = pr * s4r - pi * s4i, qi = pr * s4i + pi * s4r;
-      const float inv = 1.0f / (amp[n] + da * float(i) + 1e-30f), inv4 = 1.0f / (amp[n] + da * float(i + 4) + 1e-30f);
-      lo_r[4 * n + i] = pr * inv, lo_i[4 * n + i] = pi * inv, hi_r[4 * n + i] = qr * inv4, hi_i[4 * n + i] = qi * inv4;
-      const float t = pr * s1r - pi * s1i;
-      pi = pr * s1i + pi * s1r, pr = t;
-    }
-  }
-  for (int n = 0; n < 112; n++) {
-    std::memcpy(&g_re[8 * n], &lo_r[4 * n], 4 * sizeof(float)), std::memcpy(&g_re[8 * n + 4], &hi_r[4 * n], 4 * sizeof(float));
-    std::memcpy(&g_im[8 * n], &lo_i[4 * n], 4 * sizeof(float)), std::memcpy(&g_im[8 * n + 4], &hi_i[4 * n], 4 * sizeof(float));
-  }
-  if (a2)
-    for (int n = 0; n < 112; n++) {
-      const float da = (amp[n + 1] - amp[n]) / 8;
-      for (int i = 0; i < 8; i++) a2[8 * n + i] = (amp[n] + da * float(i)) * (amp[n] + da * float(i));
-    }
-}
-
 }  // namespace
 
 FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
@@ -244,9 +182,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM),
-      shown_mode_(&vtx_mode_.mode()) {
-  if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
-}
+      shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
@@ -639,6 +575,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     if (sym_in_ > uint64_t(look_)) {
       out = sym_in_ - look_;
       in.ph = win_ph_[(out - 1) % avg_];
+      in.dc = float(-carrier_hz() / sp_);
       for (int n = 0; n < 112; n++) in.h2r[n] = float(h2_sum_[0][n].real()), in.h2i[n] = float(h2_sum_[0][n].imag()), in.cnt[n] = float(h2_cnt_[n]);
       if (ants_ == 2) {
         for (int n = 0; n < 112; n++) in.h2r_b[n] = float(h2_sum_[1][n].real()), in.h2i_b[n] = float(h2_sum_[1][n].imag());
@@ -680,7 +617,7 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = now();
-  const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
   count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
   prof_.equalize += now() - t0;
@@ -766,7 +703,7 @@ void FrontEnd::mode_changed() {
   picture_.mode(m);
 }
 
-FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
+FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc) {
   // the channel's gains once per pilot cycle (GAIN_EVERY): the window's sums gain and lose one pilot in 8 per comb
   // carrier over a cycle, and working the gains out was over half the equalizer's time
   const bool fresh = !gain_ok_ || s % GAIN_EVERY == 0;
@@ -779,7 +716,7 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   const float *z = reinterpret_cast<const float *>(eq_.data());
   float pw = 0;
   if (!sec) {
-    if (fresh) channel_gain(h2r, h2i, cnt, amp, ur, ui, g_re, g_im, nullptr);
+    if (fresh) channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, nullptr);
     const float *x = reinterpret_cast<const float *>(band), *sf = &LAY.scale_f[b0];
     float *o = reinterpret_cast<float *>(&eq_[b0]);
     for (int j = 0; j < nb; j++) {
@@ -797,8 +734,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
     float *const a2[2] = {gain_[0].a2, gain_[1].a2};
     if (fresh) {
-      channel_gain(h2r, h2i, cnt, amp, ur, ui, g_re, g_im, a2[0]);
-      channel_gain(sec->h2r, sec->h2i, cnt, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
+      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, a2[0]);
+      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
     }
     // an antenna without noise (a dead input: all zeros) has no signal either and its weight is 0 x a large number
     const float n0 = sec->noise[0], n1 = sec->noise[1], big = 1e9f / (std::max(n0, n1) + 1e-30f);
@@ -976,7 +913,7 @@ void FrontEnd::take_cells(int ph, const float *scale) {
 
 Status FrontEnd::status() const {
   const double evm = evm_acc_;
-  Status st{locked_, offset_hz_ + cfo_ + sp_, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
+  Status st{locked_, carrier_hz(), drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
             frames_, dropped_, frames_held_, {}, ants_, shown_mode_};
   for (int x = 0; x < ants_; x++) {
     const float sg = signal_[x], n = noise_[x];
