@@ -4,9 +4,11 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #include "band.h"
+#include "channel.h"
 #include "fft.h"
 #include "hdz.h"
 #include "tables.h"
@@ -16,7 +18,6 @@ namespace hdz {
 namespace {
 
 using cf = std::complex<float>;
-constexpr int ACQ_SYMS = 200;             // symbols cp_start averages (ofdm.symbols)
 constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band up with the mask
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
 // FrontEnd::cycle_ with nothing known: any place in the mode's cycle of long frames (mode.h)
@@ -43,7 +44,22 @@ bool whole_frames(uint64_t gap, Band band) {
   return std::any_of(std::begin(kModes), std::end(kModes),
                      [gap, band](const Mode *m) { return m->band == band && whole_frames(*m, gap); });
 }
+// Whether a header `gap` symbols after a frame's start is late against whole frames of mode m, by no more than a
+// header can be seen late: past the most long frames' symbols they can have, its 13 symbols ending before the mode's
+// first picture symbol (its run of the header's kind goes on to there; a fade took its first symbols)
+constexpr bool late_header(const Mode &m, uint64_t gap) {
+  const auto [n, longs] = frames_in(m, gap);
+  const int64_t late = longs - (n / m.long_every + 1);
+  return n >= 1 && late > 0 && late <= m.picture_from - 16;
+}
+static_assert(late_header(k540p90crop, 285 + 39) && !late_header(k540p90crop, 285 + 40) &&
+                  late_header(k1080p30, 853 + 18) && !late_header(k1080p30, 853 + 19) &&
+                  late_header(k720p60, 427 + 1) && !late_header(k720p60, 427 + 2),
+              "late past a long frame by up to 39 symbols in 540p90 crop, 18 in 1080p30, 1 in 720p60");
 constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule without their header being seen
+constexpr int UNREAD = 8;                 // symbols in a row the equalizer cannot read before the cyclic prefix is asked ...
+constexpr int UNREAD_EVERY = 64;          // ... and again every so many while that goes on
+constexpr int MOVES_UNREAD = 3;           // window moves in a row the equalizer did not read after: then lock again
 constexpr int GAIN_EVERY = 4;             // symbols equalized by one working-out of the channel's gains (a pilot cycle)
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
 constexpr double KP = 0.1, KI = 0.0025, KF = 0.02;  // timing (proportional, integral) and carrier loop gains
@@ -146,79 +162,6 @@ void turn_to(const float *__restrict xr, const float *__restrict xi, const float
   for (int i = 0; i < n; i++) y[2 * i] = xr[i] * cr[i] - xi[i] * ci[i], y[2 * i + 1] = xr[i] * ci[i] + xi[i] * cr[i];
 }
 
-// (fr, fi)[i] += x[i] * conj(y[i]) over re, im pairs; returns the sum of |x[i]|^2
-float corr_add(const float *__restrict x, const float *__restrict y, float *__restrict fr, float *__restrict fi, int n) {
-  float pw = 0;
-  for (int i = 0; i < n; i++) {
-    const float xr = x[2 * i], xi = x[2 * i + 1], yr = y[2 * i], yi = y[2 * i + 1];
-    fr[i] += xr * yr + xi * yi, fi[i] += xi * yr - xr * yi, pw += xr * xr + xi * xi;
-  }
-  return pw;
-}
-
-// One antenna's channel as the equalizer's gain, from its scattered-pilot sums over the channel window. Per comb
-// carrier: amp (113, the last repeated) and the rotation (ur, ui); per carrier of the band (8 per comb gap, 896):
-// g = exp(-i rot) / amplitude, and with a2 the amplitude squared.
-void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *amp, float *ur, float *ui, float *g_re, float *g_im, float *a2) {
-  // channel per comb carrier from the scattered pilots (z^2: their sign is unknown), interpolated over carriers:
-  // amplitude sqrt |h2| and rotation exp(i a / 2), a = arg h2 unwrapped over the carriers (np.unwrap), without
-  // atan2: the rotation is a square root of h2 / |h2|, and unwrapping keeps neighbouring angles within pi, so
-  // neighbouring rotations within pi / 2 of each other: of the two roots, the one nearer the last
-  // (everything per comb carrier is a plain float loop over all 112, so it vectorises)
-  for (int n = 0; n < 112; n++) {
-    const float hr = cnt[n] > 0 ? h2r[n] / cnt[n] : 1.0f, hi = cnt[n] > 0 ? h2i[n] / cnt[n] : 0.0f;
-    const float m = std::sqrt(hr * hr + hi * hi), c = m > 0 ? hr / m : 1.0f;
-    amp[n] = std::sqrt(m);
-    ur[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), ui[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), hi);  // the half angle
-  }
-  amp[112] = amp[111];
-  {
-    float pr = ur[0], pi = ui[0], sign = 1;  // a root on the far side of the last one (as that was found) flips this and the rest
-    for (int n = 1; n < 112; n++) {
-      const float d = ur[n] * pr + ui[n] * pi;
-      pr = ur[n], pi = ui[n];
-      sign = d < 0 ? -sign : sign;
-      ur[n] *= sign, ui[n] *= sign;
-    }
-  }
-  // linear in between comb carriers (np.interp), amplitude and angle: carrier i of a gap of 8 is multiplied by
-  // exp(-i rot) x step^i / amplitude
-  // step = exp(-i (rot[n + 1] - rot[n]) / 8): the 8th root of the turn to the next comb carrier (within pi / 2, so
-  // three half angles)
-  float sr[112], si[112];
-  for (int n = 0; n < 111; n++) sr[n] = ur[n + 1] * ur[n] + ui[n + 1] * ui[n], si[n] = ui[n + 1] * ur[n] - ur[n + 1] * ui[n];
-  sr[111] = 1, si[111] = 0;
-  for (int k = 0; k < 3; k++)
-    for (int n = 0; n < 112; n++) {
-      const float c = sr[n];
-      sr[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), si[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), si[n]);
-    }
-  // the gains of carriers 0-3 and 4-7 of every gap (the second four are the first times step^4), four at a time
-  // over the gaps, then laid out along the band
-  float lo_r[448], lo_i[448], hi_r[448], hi_i[448];
-  for (int n = 0; n < 112; n++) {
-    const float da = (amp[n + 1] - amp[n]) / 8, s1r = sr[n], s1i = -si[n];
-    const float s2r = s1r * s1r - s1i * s1i, s2i = 2 * s1r * s1i, s4r = s2r * s2r - s2i * s2i, s4i = 2 * s2r * s2i;
-    float pr = ur[n], pi = -ui[n];
-    for (int i = 0; i < 4; i++) {
-      const float qr = pr * s4r - pi * s4i, qi = pr * s4i + pi * s4r;
-      const float inv = 1.0f / (amp[n] + da * float(i) + 1e-30f), inv4 = 1.0f / (amp[n] + da * float(i + 4) + 1e-30f);
-      lo_r[4 * n + i] = pr * inv, lo_i[4 * n + i] = pi * inv, hi_r[4 * n + i] = qr * inv4, hi_i[4 * n + i] = qi * inv4;
-      const float t = pr * s1r - pi * s1i;
-      pi = pr * s1i + pi * s1r, pr = t;
-    }
-  }
-  for (int n = 0; n < 112; n++) {
-    std::memcpy(&g_re[8 * n], &lo_r[4 * n], 4 * sizeof(float)), std::memcpy(&g_re[8 * n + 4], &hi_r[4 * n], 4 * sizeof(float));
-    std::memcpy(&g_im[8 * n], &lo_i[4 * n], 4 * sizeof(float)), std::memcpy(&g_im[8 * n + 4], &hi_i[4 * n], 4 * sizeof(float));
-  }
-  if (a2)
-    for (int n = 0; n < 112; n++) {
-      const float da = (amp[n + 1] - amp[n]) / 8;
-      for (int i = 0; i < 8; i++) a2[8 * n + i] = (amp[n] + da * float(i)) * (amp[n] + da * float(i));
-    }
-}
-
 }  // namespace
 
 FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
@@ -256,9 +199,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
-      shown_mode_(&vtx_mode_.mode()) {
-  if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
-}
+      shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
@@ -308,37 +249,7 @@ void FrontEnd::run(const FrameFn &on_frame) {
   }
 }
 
-// ofdm.cp_start: where in a symbol period the cyclic prefix starts, from `syms` symbols of samples at `a` on
-// (every sample against the one N later, summed per place in the period; the prefix is the 32 places that agree).
-// False when there is no such place. best_w's angle is the carrier's offset within a carrier spacing.
-bool FrontEnd::cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const {
-  // sample by sample in double this was one block's work 20 times over for a re-lock (a fade asks for many in a
-  // row and the Quest's front end then fell behind): float sums over the ring's straight runs, symbol by symbol
-  float fr[T] = {}, fi[T] = {};
-  double power = 0;  // of the same symbols
-  // (two antennas: one sum. Each antenna's products turn by the carrier offset alone, whatever its channel.)
-  for (int x = 0; x < ants_; x++)
-    for (int s = 0; s < syms; s++)
-      for (int n = 0; n < T;) {
-        const uint64_t i = (a + uint64_t(s) * T + n) & (RING - 1), j = (i + N) & (RING - 1);
-        const int len = int(std::min<uint64_t>(T - n, RING - std::max(i, j)));
-        power += corr_add(reinterpret_cast<const float *>(&ring_[x][i]), reinterpret_cast<const float *>(&ring_[x][j]), fr + n, fi + n, len);
-        n += len;
-      }
-  power /= double(syms) * T;
-  std::complex<double> f[T];
-  for (int n = 0; n < T; n++) f[n] = {fr[n], fi[n]};
-  std::complex<double> w = 0;
-  best_w = 0, best_i = 0;
-  for (int m = 0; m < CP; m++) w += f[m];
-  for (int i = 0; i < T; i++) {
-    if (std::abs(w) > std::abs(best_w)) best_w = w, best_i = i;
-    w += f[(i + CP) % T] - f[i];
-  }
-  return std::abs(best_w) >= 0.5 * (CP * syms * power + 1e-30);
-}
-
-// cp_start over 200 symbols, then ofdm.symbols' whole-carrier search. True when locked.
+// acq_prefix (cp_start over 200 symbols), then ofdm.symbols' whole-carrier search. True when locked.
 bool FrontEnd::acquire() {
   const uint64_t need = uint64_t(ACQ_SYMS) * T + N + CP;
   if (ny_ > RING / 2 && acq_from_ < ny_ - RING / 2) acq_from_ = ny_ - RING / 2;  // stale: start from recent samples
@@ -346,7 +257,7 @@ bool FrontEnd::acquire() {
   const uint64_t a = acq_from_;
   std::complex<double> best_w;
   int best_i;
-  if (!cp_start(a, ACQ_SYMS, best_i, best_w)) {  // no cyclic prefix: not an HDZero signal (at this offset)
+  if (!acq_prefix(a, best_i, best_w)) {  // no cyclic prefix: not an HDZero signal (at this offset)
     acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
   }
@@ -381,6 +292,16 @@ bool FrontEnd::acquire() {
   sym_t_ = double(a + best_i);
   drift_ = 0;
   nco_at_ = double(a), nco_phase_ = 0;
+  fresh_symbols();
+  noise_[0] = noise_[1] = -1;  // none yet
+  lock_moves_ = moves_;
+  eq_event(EqIn::Lock);
+  return true;
+}
+
+// What the sync side learns of the symbols from the window's place on, started afresh (a lock, a move): the continual
+// pilots' reference, the pilot cycle's votes, the channel window, the count of symbols.
+void FrontEnd::fresh_symbols() {
   have_ref_ = false;
   std::fill(ph_votes_, ph_votes_ + 4, 0.0f);
   bad_ = 0;
@@ -388,19 +309,37 @@ bool FrontEnd::acquire() {
   seen_frames_ = frames_;
   for (int x = 0; x < ants_; x++) std::fill(h2_sum_[x].begin(), h2_sum_[x].end(), 0.0);
   std::fill(h2_cnt_.begin(), h2_cnt_.end(), 0);
-  noise_[0] = noise_[1] = -1;  // none yet
-  eq_event(EqIn::Lock);
+}
+
+// Missing samples moved the symbols: the cyclic prefix puts their start `move` samples from the window's (more than the
+// prefix's length). Nothing else changed: the VTX's carrier and clock (cfo_, drift_), the channel and its noise are as
+// they were, so the window is put onto the symbols there and what goes with its place (fresh_symbols, and on the
+// equalizer's side the frames: a Moved event, as a lock's) starts again, without the 200 symbols a lock reads, which
+// is where the next missing samples fell when they came every few milliseconds, and the lock then sat on the side of
+// them that held more of its symbols (MEASURED: docs/development.md, "Missing samples"). Not when the equalizer could
+// not read the symbols after the last MOVES_UNREAD moves (since the lock): false, and the caller locks again, so a
+// prefix that noise misleads is not followed for long. (Not after the last one alone: the banks the phone loses often
+// come two or three within 10 to 25 symbols, before the equalizer can say that it reads the symbols after a move.)
+bool FrontEnd::move_window(int move) {
+  if (moves_ - std::max(lock_moves_, moves_read_.load()) >= uint32_t(MOVES_UNREAD)) return false;
+  sym_t_ = std::floor(sym_t_) + move;
+  fresh_symbols();
+  eq_event(EqIn::Moved, ++moves_);
   return true;
 }
 
-void FrontEnd::eq_event(EqIn::Kind k) {
-  if (eq_out_) eq_out_->emplace_back().kind = k;
-  else eq_apply(k);
+void FrontEnd::eq_event(EqIn::Kind k, uint32_t n) {
+  if (eq_out_) {
+    EqIn &e = eq_out_->emplace_back();
+    e.kind = k, e.sym = n;
+  } else {
+    eq_apply(k, n);
+  }
 }
 
-void FrontEnd::eq_apply(EqIn::Kind k) {
-  if (k == EqIn::Unlock && in_frame_) dropped_++;
-  in_frame_ = false, special_run_ = 0;
+void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
+  if (k != EqIn::Lock && in_frame_) dropped_++;  // (a move: the frame the missing samples cut)
+  in_frame_ = false, special_run_ = 0, unread_ = 0;
   have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
   kinds_.reset();
   vtx_mode_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
@@ -409,6 +348,10 @@ void FrontEnd::eq_apply(EqIn::Kind k) {
   gain_ok_ = false;
   dl_.reset();
   if (k == EqIn::Lock) signal_[0] = signal_[1] = 0;
+  // the equalizer's word that it cannot read the symbols: from a lock's 100th symbol on, from a move's first; and
+  // after a move, that it reads them (count_unread)
+  unread_from_ = k == EqIn::Moved ? 0 : ACQ_SYMS / 2;
+  eq_move_ = n, read_run_ = 0;
 }
 
 void FrontEnd::unlock() {
@@ -439,6 +382,16 @@ double FrontEnd::fft_symbol(double start) {
     fft1024(fr_.data(), fi_.data(), tr_[a].data(), ti_[a].data());
   }
   return 2 * M_PI * (frac - BACK) / N;  // the window is `frac - BACK` samples off the prefix's end
+}
+
+// Where the cyclic prefix puts the symbols' start, by the 8 symbols before the one at sym_t_: `move` samples from the
+// window's place (-T / 2 < move <= T / 2). False: they show no prefix (no signal).
+bool FrontEnd::prefix_move(int &move) const {
+  std::complex<double> cw;
+  int at;
+  if (!cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) return false;
+  move = at <= T / 2 ? at : at - T;
+  return true;
 }
 
 void FrontEnd::track(const FrameFn &on_frame) {
@@ -502,21 +455,36 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // The pilots lose coherence with their running reference in two ways. In flight the channel changes faster than
     // the reference follows, or fades (3 to 4 times a second on a Quest; unlocking there cost the frame, 200 symbols
     // of re-lock and the next frame): the symbols still sit where the window is, so the loops hold and the symbols
-    // go on to the equalizer. Or samples went missing and the window is off the symbols: lock again at once. The
-    // cyclic prefix tells which, whatever the channel: after 8 such symbols, and every 64 while it cannot (no
-    // signal), where it puts the symbols' start. HOLD symbols without an answer is a lost signal.
+    // go on to the equalizer. Or samples went missing and the window is off the symbols: the window onto them again
+    // at once. The cyclic prefix tells which, whatever the channel: after 8 such symbols, and every 64 while it cannot
+    // (no signal), where it puts the symbols' start. HOLD symbols without an answer is a lost signal.
+    // The pilots do not show every window that is off the symbols. They are the same every symbol, on carriers that
+    // are multiples of 4 (all but four of them of 8): a window 256 or 512 samples from a symbol's, the one before or
+    // the one after, finds each turned by whole turns, and against the reference from before the samples went missing
+    // they look coherent enough (MEASURED on the synthetic transmitter: 0.78 at 256, 0.55 at 512; a window 128 off at
+    // times), so 8 in a row under the line come by chance, if at all. And a reference taken with the window off (a
+    // lock found across missing samples) holds wherever the window is. What the equalizer gets then lies as neither
+    // kind of symbol (count_unread), and when it says so the cyclic prefix is asked as well: as the window is now,
+    // since the equalizer's word comes half a channel window late, and under push_sync a queue's length. Not in a
+    // lock's or a move's first 8 symbols: the 8 the prefix is read from would reach back before it, and a word then is
+    // about the window before.
+    // The symbols elsewhere (by more than 8 samples; when only the equalizer asked, by more than the prefix's own
+    // length: nearer, the timing loop and the equalizer take it): the window onto them there (move_window, else a new
+    // lock). In place, when the pilots asked: the next symbol's pilots are the reference (bad_ stays: no carrier step
+    // from it). No prefix: nothing changes. A picture the equalizer can read is never asked about.
     const bool good = coherence >= 0.5f, was_good = bad_ == 0;
     bad_ = good ? 0 : bad_ + 1;
-    if (bad_ >= 8 && bad_ % 64 == 8) {
-      std::complex<double> cw;
-      int at;
-      if (cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) {
-        if (std::min(at, T - at) > 8) {  // the symbols start somewhere else
-          unlock();
-          return;
-        }
-        have_ref_ = false;  // in place: the next symbol's pilots are the reference (bad_ stays: no carrier step from it)
+    const uint32_t asks = prefix_asks_;
+    const bool pilots_ask = bad_ >= 8 && bad_ % 64 == 8, eq_asks = asks != asks_seen_ && sym_in_ >= 8;
+    asks_seen_ = asks;
+    int move;
+    if ((pilots_ask || eq_asks) && prefix_move(move)) {
+      if (std::abs(move) > (pilots_ask ? 8 : CP)) {  // the symbols start somewhere else
+        if (move_window(move)) continue;
+        unlock();
+        return;
       }
+      if (pilots_ask) have_ref_ = false;  // in place
     }
     if (bad_ >= HOLD) {
       unlock();
@@ -594,6 +562,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     if (sym_in_ > uint64_t(look_)) {
       out = sym_in_ - look_;
       in.ph = win_ph_[(out - 1) % avg_];
+      in.dc = float(-carrier_hz() / sp_);
       for (int n = 0; n < 112; n++) in.h2r[n] = float(h2_sum_[0][n].real()), in.h2i[n] = float(h2_sum_[0][n].imag()), in.cnt[n] = float(h2_cnt_[n]);
       if (ants_ == 2) {
         for (int n = 0; n < 112; n++) in.h2r_b[n] = float(h2_sum_[1][n].real()), in.h2i_b[n] = float(h2_sum_[1][n].imag());
@@ -605,7 +574,8 @@ void FrontEnd::track(const FrameFn &on_frame) {
       equalize_in(in, on_frame, true);
     }
     // locked but no picture for 0.5 s: a lock taken across gaps in the samples can settle with the window off the
-    // symbols while the continual pilots (the same every symbol) still look coherent; start over
+    // symbols while the continual pilots (the same every symbol) still look coherent; start over (since the equalizer
+    // asks for the cyclic prefix, above, such a lock goes within some symbols: this is for what that does not find)
     // (by the frame count, which the equalizer may bump from another thread, a queue's length late)
     if (const uint64_t f = frames_; f != seen_frames_) seen_frames_ = f, last_frame_sym_ = out ? out - 1 : 0;
     if (out > last_frame_sym_ + NO_FRAME) {
@@ -624,10 +594,10 @@ void FrontEnd::equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std:
   for (; keep > 0; keep--) done.push_back(std::move(held_.front())), held_.pop_front();
 }
 
-// One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, then put
-// to the frames.
+// One EqIn: its band is noted for later, and the symbol look_ before it equalized with the sums it brings, counted
+// if it cannot be read (count_unread), then put to the frames.
 void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) {
-  if (in.kind != EqIn::Symbol) return eq_apply(in.kind);
+  if (in.kind != EqIn::Symbol) return eq_apply(in.kind, uint32_t(in.sym));
   seen_[in.sym % seen_.size()] = {&in, in.sym};
   kinds_.came(in.sym, band_power(in));
   if (in.sym < uint64_t(look_)) return;
@@ -636,7 +606,8 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) 
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
   const SecondIn sec{then.in->band_b(), in.h2r_b, in.h2i_b, in.noise};
   const double t0 = timed ? now() : 0;
-  const Equalized e = equalize_symbol(s, then.in->band(), in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  const Equalized e = equalize_symbol(s, then.in->band(), in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
+  count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
   if (timed) prof_.equalize += now() - t0;
   if (told_by_status() || rows.from == rows.to) return;
@@ -656,24 +627,54 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) 
 // not fit the symbols since the last start. With one place left the next frame is started on schedule when its
 // header does not show: for FLY_MAX frames in a row at most, and only while the last frame read said the mode
 // (VtxMode::agreed).
+//
+// A header that ends a symbol after a frame was begun on schedule is that frame's: the frame stays where it began and
+// goes on as one whose header was seen (read for its mode, given in strips, judged as those are at its end). MEASURED
+// on rec-221735 (1080p30, 240 frames): the VTX's header comes a symbol late against its picture in the long frame of a
+// cycle through stretches of frames (mode.h), and a long frame comes after three frames now and then, not four (3
+// times), so with the cycle known such a frame is due while its header's run stands at 12: 38 frames as recorded. Begun
+// there its picture is where the mode has it (the schedule keeps the pictures' time through such a stretch), but as a
+// frame begun on schedule it came whole and never in strips, and was given up as noise wherever its symbols' error is
+// over -18 dB: with noise added at 20 dB or less every one of them, a sixth of the recording's frames. The frame is not
+// moved to the header: one whose header's first symbol noise took for a picture symbol ends a symbol late too, and is
+// where the schedule has it. (Moved, the next frames' places taken from the longer gap, the recordings gave the same
+// frames to within one in 6000.)
+//
+// A header late against the frames' rhythm, once that is known (rhythm_), is the header of the frame at the rhythm's
+// place, which began neither at a header nor on schedule (late_header: its 13 symbols end before the mode's first
+// picture symbol; it comes half a frame or more after the last start, past the frame's own span: own_span): it begins
+// nothing, and is no sign that the frames moved. Missing samples bring them sooner (a lost bank by 5 symbols, and the
+// window is moved), and no loss of whole banks that leaves the window on the symbols (in the wide band 55, 110, ...
+// banks: 288, 576, ... symbols) puts them late against the rhythm in any mode. MEASURED on rec-134831 as recorded, on
+// main 9fed9fc: two such headers 285 symbols apart, 11 and 10 late, were taken for moved frames (below), and the true
+// headers of the next two frames, off that, began none: two whole frames. (On main 29a84cd the seventeen recordings
+// never take two late headers for moved frames: the rule passes over 10 to 21 headers in each condition and changes
+// no frame.)
 void FrontEnd::start_frame(uint64_t s, bool picture) {
   special_run_ = picture ? 0 : special_run_ + 1;
   const Mode &m = vtx_mode_.mode();
   const int le = m.long_every, cyc = m.cycle();
   // where the frame would start, and how long after the last one's start (0: there was none since the lock)
   const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-  bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && gap < uint64_t(HEADER_SPAN));
+  bool seen = special_run_ == 13 && s >= 15;
+  if (seen && have_start_ && gap < own_span()) {  // that frame's own
+    if (gap == 1 && in_frame_ && frame_sched_) frame_sched_ = false, fly_ = 0;  // its own, a symbol late (above)
+    return;
+  }
   // A header where no frame can begin is noise's (a fade's end, samples that were zeros: kepyur MEASURED 125 such in 4 s
   // of a phone's recording, each a frame cut short and a frame of noise begun). Once the frames' rhythm is known
   // (rhythm_), such a header begins nothing, unless the header before it was such a one too and this one is whole
   // frames after that one: the frames have moved. Whole frames of any mode: a VTX set to another mode has its headers
-  // off the old mode's rhythm. (A frame started on schedule a symbol before its header shows was started a symbol
-  // early: the header has it.)
+  // off the old mode's rhythm. (One late against the rhythm is its frame's own, seen late: above.)
   const bool fits = whole_frames(gap, band_);
   bool moved = false;
-  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc) && !(frame_sched_ && gap == 1)) {
-    seen = moved = have_odd_ && whole_frames(start - odd_start_, band_);
-    have_odd_ = true, odd_start_ = start;
+  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc)) {
+    if (late_header(m, gap)) {
+      seen = false;
+    } else {
+      seen = moved = have_odd_ && whole_frames(start - odd_start_, band_);
+      have_odd_ = true, odd_start_ = start;
+    }
   }
   const bool known = (cycle_ & (cycle_ - 1)) == 0;
   const bool due = !seen && known && vtx_mode_.agreed() && fly_ < FLY_MAX &&
@@ -692,12 +693,31 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   if (!due) rhythm_ = fits || moved;
   fly_ = due ? fly_ + 1 : 0;
   frame_sched_ = due, frame_syms_ = frame_bad_ = frame_noise_ = 0;
-  picture_.frame_begins();
+  picture_.frame_begins(seen);
   if (in_frame_) dropped_++;
   in_frame_ = true, have_start_ = true;
   frame_start_ = start;
   n_cells_ = 0;
   row_out_ = strip_syms_ = strip_noise_ = 0;
+}
+
+// The symbols after the last frame's start within which a header seen is that frame's own, and begins nothing: up to
+// HEADER_SPAN (a fade can cut the run of the header's kind after the header short, and 13 more of it look like a header
+// of their own). And all its picture, when the frame has said the VTX's mode by the run of the header's kind after its
+// header (540p90 crop, 1080p30: VtxMode::frame_says_long_header; a frame begun at a header-like run inside a picture
+// reads as 720p60): it is the VTX's frame, and a header in its picture is a header-like run (a fade's turned symbols).
+// After a lock or a move, until two headers whole frames apart showed the frames' rhythm (rhythm_), such a run began a
+// frame of its own, 60 to 200 symbols into the true one, which went. The span ends where the next frame's header can
+// come at the soonest, should this one's have been seen late (late_header): the frame's word proves its header, not
+// its place to the symbol (a 540p90 crop frame reads as such begun up to 7 symbols late, a 1080p30 one up to 11), so
+// the frames' rhythm still waits for the next header. (Taken as the rhythm, a frame begun two symbols early after a
+// move had the next nine headers passed over as late.) MEASURED on the phone's seventeen recordings that decode
+// (antenna A, whole) on main 29a84cd, as recorded, with a lost bank every 0.7 s and with noise to 14, 11 and 8 dB:
+// true frames given up for a later header 4 -> 0, 4 -> 0, 4 -> 1, 3 -> 1, 10 -> 4; frames given 1, 1, 2, 0 and 1 more,
+// whole frames the same; 2 to 7 fewer dropped.
+uint64_t FrontEnd::own_span() const {
+  const Mode &m = vtx_mode_.mode();
+  return vtx_mode_.frame_says_long_header() ? uint64_t(m.frame - (m.picture_from - 16)) : uint64_t(HEADER_SPAN);
 }
 
 // The VTX's status packets name its mode (told_mode): the frames go by it from the first two in a row on, and a frame
@@ -721,7 +741,7 @@ void FrontEnd::mode_changed() {
   picture_.mode(m);
 }
 
-FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
+FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc) {
   // the channel's gains once per pilot cycle (GAIN_EVERY): the window's sums gain and lose one pilot in 8 per comb
   // carrier over a cycle, and working the gains out was over half the equalizer's time
   const bool fresh = !gain_ok_ || s % GAIN_EVERY == 0;
@@ -734,7 +754,7 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   const float *z = reinterpret_cast<const float *>(eq_.data());
   float pw = 0;
   if (!sec) {
-    if (fresh) channel_gain(h2r, h2i, cnt, amp, ur, ui, g_re, g_im, nullptr);
+    if (fresh) channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, nullptr);
     const float *x = reinterpret_cast<const float *>(band), *sf = &LAY.scale_f[b0];
     float *o = reinterpret_cast<float *>(&eq_[b0]);
     for (int j = 0; j < nb; j++) {
@@ -752,8 +772,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
     float *const a2[2] = {gain_[0].a2, gain_[1].a2};
     if (fresh) {
-      channel_gain(h2r, h2i, cnt, amp, ur, ui, g_re, g_im, a2[0]);
-      channel_gain(sec->h2r, sec->h2i, cnt, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
+      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, a2[0]);
+      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
     }
     // an antenna without noise (a dead input: all zeros) has no signal either and its weight is 0 x a large number
     const float n0 = sec->noise[0], n1 = sec->noise[1], big = 1e9f / (std::max(n0, n1) + 1e-30f);
@@ -817,31 +837,64 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   // are exact in any order. The error to the nearest level +-0.447 or +-0.894 is |x| minus the level of |x|, the same
   // square as the signed form)
   // and how the cells lie (SymbolKinds::Shares::axes: within 22.5 degrees of an axis, where z^4 is over the real axis,
-  // the smaller of |re| and |im| is under tan 22.5 x the larger), and the share on the inner points by the symbol's
-  // own power (both from |re| and |im| as the error has them)
-  float innerf = 0, err = 0, axesf = 0, ownf = 0;
-  const float t_own = 0.67f * std::sqrt(float(pw / pow_avg_));
+  // the smaller of |re| and |im| is under tan 22.5 x the larger), both from |re| and |im| as the error has them. The
+  // inner points, re and im in (-0.67, 0.67], are the larger of |re| and |im| up to 0.67 but for a part at -0.67
+  // itself (with both within +-0.67, the smaller of re and im is -0.67 just when one of them is): the same count. The
+  // share by the symbol's own power is not here: picture_cells asks for it of few symbols (own_share).
+  float innerf = 0, err = 0, axesf = 0;
   for (int half = 0; half < 2; half++) {
     const float k = sc[half];
     for (int j = half ? mid : b0; j < (half ? end : mid); j++) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       const float m = LAY.all_data_f[j];
-      innerf += ((re > -0.67f) & (re <= 0.67f) & (im > -0.67f) & (im <= 0.67f)) ? m : 0.0f;  // level 1 or 2
       const float ar = std::abs(re), ai = std::abs(im), hi = std::max(ar, ai), lo = std::min(ar, ai);
+      innerf += ((hi <= 0.67f) & (std::min(re, im) != -0.67f)) ? m : 0.0f;  // level 1 or 2
       axesf += lo < 0.41421356f * hi ? m : 0.0f;
-      ownf += hi <= t_own ? m : 0.0f;
       const float er = ar - (ar > 0.67f ? 0.894f : 0.447f), ei = ai - (ai > 0.67f ? 0.894f : 0.447f);
       err += m * (er * er + ei * ei);
     }
   }
   const float n = float(LAY.n_all_data);
-  return {{sc[0], sc[1]}, err, {innerf / n, ownf / n, 2 * axesf / n - 1}};
+  return {{sc[0], sc[1]}, err, {innerf / n, 2 * axesf / n - 1}, 0.67f * std::sqrt(float(pw / pow_avg_))};
+}
+
+// The share of the cells every phase carries on the inner points by the symbol's own power (picture_cells' own()), of
+// the symbol equalize_symbol has just left in eq_: |re| and |im| from the same products as its loop's. (A count over
+// the 0 / 1 bytes, as exact as a float sum: g++ does not vectorise that sum when nothing else in the loop takes the
+// multiplier.)
+float FrontEnd::own_share(const Equalized &e) const {
+  const float *z = reinterpret_cast<const float *>(eq_.data());
+  int n = 0;
+  for (int half = 0; half < 2; half++) {
+    const float k = e.scale[half];
+    for (int j = half ? MID : B0; j < (half ? END : MID); j++) {
+      const float ar = std::abs(z[2 * j] * k), ai = std::abs(z[2 * j + 1] * k);
+      n += (std::max(ar, ai) <= e.t_own) & LAY.all_data[j];
+    }
+  }
+  return float(n) / float(LAY.n_all_data);
+}
+
+// Symbols the equalizer cannot read, one after the other (their cells lie as neither kind's): the signal is gone, or
+// the sync side's window is off the symbols where the pilots do not show it. After UNREAD of them, and every
+// UNREAD_EVERY while that goes on, it asks the sync side to ask the cyclic prefix which (track). Not of a lock's first
+// symbols: a lock is found where most of acquire()'s symbols are, so when samples went missing early among them those
+// before the break are off and those after it in place, and locking again there finds the same place again (MEASURED
+// on the phone's recordings of 2026-12-06, a bank lost every 12 ms: counted from the lock's first symbol, 22 % more
+// locks for 0.3 % more whole frames). After a move (move_window) from its first: its window was put by 8 symbols after
+// the break, and when it is off, the sooner the sync side locks again the better. And after a move, 8 symbols it can
+// read in a row are its word that the move was right.
+void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
+  const bool unread = SymbolKinds::neither(c);
+  unread_ = s >= unread_from_ && unread ? unread_ + 1 : 0;
+  if (unread_ % UNREAD_EVERY == UNREAD) prefix_asks_++;
+  if (eq_move_ && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, eq_move_ = 0;
 }
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const int na = LAY.n_all_data;
-  const bool picture = kinds_.picture(s, e.shares.inner);
-  if (picture) {  // ofdm.py's constellation error: symbols with inner-ring points
+  const bool picture = kinds_.picture(s, e.shares);
+  if (picture) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
     const double err = double(e.err) / na, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
   }
@@ -857,15 +910,17 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const bool noise = SymbolKinds::noise_alone(e.shares.inner);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
-  picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
+  // whether its picture has begun, and where: learned from a frame begun at its header, in a clean signal
+  picture_.symbol(int(s - frame_start_), picture, kinds_.quiet());
   // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
   // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
   // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
   // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: noise can
-  // take the header's last symbols for picture; those from that one on stay open to it in a frame whose picture
-  // begins later).
-  const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
+  // take the header's last symbols for picture; from that one on, in a frame whose picture begins later, a symbol
+  // whose points lie on the axes is the header's until the picture has begun: Place::Before).
+  using Place = SymbolKinds::Place;
+  const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
@@ -921,7 +976,7 @@ void FrontEnd::take_cells(int ph, const float *scale) {
 
 Status FrontEnd::status() const {
   const double evm = evm_acc_;
-  Status st{locked_, offset_hz_ + cfo_ + sp_, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
+  Status st{locked_, carrier_hz(), drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
             frames_, dropped_, frames_held_, {}, ants_, shown_mode_};
   for (int x = 0; x < ants_; x++) {
     const float sg = signal_[x], n = noise_[x];
