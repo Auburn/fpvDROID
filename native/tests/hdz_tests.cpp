@@ -555,70 +555,106 @@ static int which_frame(Sent &sent, const uint8_t *cells, size_t n, const hdz::Mo
   return double(most) >= share * double(mode.stream()) ? best : -1;
 }
 
-// A header-like run in a picture (14 symbols of the header's kind in a row, as a fade's turned symbols read on the
-// phone's recordings) in the first frames after a break: after a lost bank (the window moved) and after a burst of
-// breaks that ends in a new lock. Until two headers whole frames apart showed the frames' rhythm again, such a run
-// began a frame of its own, 97 symbols into the true one, which went, and so did the next (MEASURED on the phone's
-// recordings: 7 true frames so given up as recorded, 4 after a move and 3 after a lock). A frame begun at a header seen
-// from its first symbol, which says the VTX's mode by the run of the header's kind after it (540p90 crop and 1080p30:
-// FrontEnd::frame_symbol), puts the frames' place, and the run inside it begins nothing. So every frame whose header
-// comes after the window is on the symbols again comes, in place. (The run's symbols carry no cells, so a frame's
-// last cells, 3 to 4 % of its stream, are not sent: a frame is told by 0.9 of its cells as sent, where one begun at
-// the run has hardly any.)
+// A front end locked to the synthetic transmitter, then a break in the samples (a lost bank, where the window is moved,
+// or with `burst` 40 breaks that end in a new lock), then 7 frames. `runs`: in that many frames from the first whose
+// header comes after the break (`from`), a header-like run in the picture: 14 symbols of the header's kind in a row,
+// 100 to 113, as a fade's turned symbols read on the phone's recordings (they carry no cells, so a frame's last cells,
+// 3 to 4 % of its stream, are not sent: a frame is told by 0.9 of its cells as sent, where one begun at the run has
+// hardly any). `faded`: frame `from`'s header's first symbols, 3 to 3 + faded - 1, faded out.
+struct AfterBreak {
+  int from = -1;           // the first frame whose header comes after the break
+  std::vector<int> came;   // the frames given, by their number as sent
+  int out_of_place = 0;    // frames given that are none of those sent
+  bool locked = false;
+  bool has(int f) const { return std::find(came.begin(), came.end(), f) != came.end(); }
+};
+static AfterBreak after_a_break(const hdz::Mode &mode, bool burst, int runs, int faded = 0) {
+  AfterBreak r;
+  hdztx::Options o;
+  o.mode = &mode;
+  o.offset_hz = 1e6;
+  o.snr_db = 35;
+  o.header_kind = [&r, runs](int f, int s) { return r.from >= 0 && f >= r.from && f < r.from + runs && s >= 100 && s < 114; };
+  o.fade_a = [&r, &mode, faded](double t) {
+    const hdztx::Place at = hdztx::place_at(mode, t);
+    return r.from >= 0 && at.frame == r.from && at.symbol >= 3 && at.symbol < 3 + faded ? 0.001 : 1.0;
+  };
+  hdztx::Transmitter tx(o);
+  hdz::FrontEnd fe(o.offset_hz, 8, 1, mode.band);
+  Sent sent{tx};
+  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+    const int f = which_frame(sent, cells, n, m, 0.9);
+    if (f < 0) r.out_of_place++;
+    else r.came.push_back(f);
+  };
+  constexpr size_t kBank = 8192;
+  std::vector<int16_t> a(2 * kBank);
+  const auto push = [&](size_t pairs) {
+    for (size_t k = 0; k < pairs; k += kBank) {
+      const size_t n = std::min(kBank, pairs - k);
+      tx.next(a.data(), nullptr, n);
+      fe.push(a.data(), n, on_frame);
+    }
+  };
+  const auto lose = [&](size_t n) { tx.next(a.data(), nullptr, n); };  // (n <= kBank)
+  const double period = hdztx::kFs / mode.fps();
+  push(size_t(12 * period));  // the lock, and the mode settled
+  if (burst) {
+    const size_t sym = size_t(std::lround(1056 * hdztx::kFs / (hdz::msps(mode.band) * 1e6)));
+    for (int i = 0; i < 40; i++) push(6 * sym), lose(sym * 300 / 1056);
+  } else {
+    lose(kBank);
+  }
+  r.from = tx.frames_begun();
+  push(size_t(7 * period));
+  r.locked = fe.status().locked;
+  return r;
+}
+
+// A header-like run in the first two frames after a break. Until two headers whole frames apart showed the frames'
+// rhythm again, such a run began a frame of its own, 97 symbols into the true one, which went, and so did the next
+// (MEASURED on the phone's recordings: 7 true frames so given up as recorded, 4 after a move and 3 after a lock). A
+// frame that says the VTX's mode by the run of the header's kind after its header (540p90 crop and 1080p30) is the
+// VTX's, and a header in its picture begins nothing (FrontEnd::own_span). So every frame whose header comes after the
+// window is on the symbols again comes, in place.
 static void a_header_like_run_after_a_break() {
   for (const hdz::Mode *mode : {&hdz::k540p90crop, &hdz::k1080p30}) {
     for (const bool burst : {false, true}) {
-      hdztx::Options o;
-      o.mode = mode;
-      o.offset_hz = 1e6;
-      o.snr_db = 35;
-      int run_from = -1;  // the frames with the run: this one and the next
-      o.header_kind = [&run_from](int f, int s) {
-        return run_from >= 0 && f >= run_from && f < run_from + 2 && s >= 100 && s < 114;
-      };
-      hdztx::Transmitter tx(o);
-      hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
-      Sent sent{tx};
-      std::vector<int> came;  // the numbers of the frames given, as sent
-      int out_of_place = 0;
-      const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
-        const int f = which_frame(sent, cells, n, m, 0.9);
-        if (f < 0) out_of_place++;
-        else came.push_back(f);
-      };
-      constexpr size_t kBank = 8192;
-      std::vector<int16_t> a(2 * kBank);
-      const auto push = [&](size_t pairs) {
-        for (size_t k = 0; k < pairs; k += kBank) {
-          const size_t n = std::min(kBank, pairs - k);
-          tx.next(a.data(), nullptr, n);
-          fe.push(a.data(), n, on_frame);
-        }
-      };
-      const auto lose = [&](size_t n) { tx.next(a.data(), nullptr, n); };  // (n <= kBank)
-      const double period = hdztx::kFs / mode->fps();
-      push(size_t(12 * period));  // the lock, and the mode settled
-      if (burst) {
-        const size_t sym = size_t(std::lround(1056 * hdztx::kFs / (hdz::msps(mode->band) * 1e6)));
-        for (int i = 0; i < 40; i++) push(6 * sym), lose(sym * 300 / 1056);
-      } else {
-        lose(kBank);
-      }
-      run_from = tx.frames_begun();  // the first frame whose header comes after the break
-      push(size_t(7 * period));
+      const AfterBreak r = after_a_break(*mode, burst, 2);
       int missed = 0;
       std::string which;
-      for (int f = run_from; f < run_from + 5; f++)
-        if (std::find(came.begin(), came.end(), f) == came.end()) missed++, which += " " + std::to_string(f - run_from);
+      for (int f = r.from; f < r.from + 5; f++)
+        if (!r.has(f)) missed++, which += " " + std::to_string(f - r.from);
       if (g_verbose)
         std::printf("%s, a header-like run in the first two frames after %s: of the five frames from the break on %d "
                     "not given (%s), %d frames out of place\n", mode->name,
-                    burst ? "a burst of breaks and a lock" : "a lost bank", missed, which.c_str(), out_of_place);
-      CHECK(out_of_place == 0);
+                    burst ? "a burst of breaks and a lock" : "a lost bank", missed, which.c_str(), r.out_of_place);
+      CHECK(r.out_of_place == 0);
       CHECK(missed <= (burst ? 1 : 0));  // (after the burst the lock may take the first one's header)
-      CHECK(fe.status().locked);
+      CHECK(r.locked);
     }
   }
+}
+
+// What a frame's word on its mode proves (FrontEnd::own_span): that it began at a header, not where to the symbol.
+// - In 720p60 nothing: a frame begun at a header-like run inside a picture reads as 720p60 too. After a lost bank, with
+//   the first frame's header faded out and a run in its picture, a frame begins at the run, and the next frame's header
+//   begins its frame all the same. (Taken as the VTX's, the frame at the run kept that header out and was given, out of
+//   place.)
+// - A 540p90 crop frame says so begun up to 7 symbols late. After a lost bank, the first frame's header seen five
+//   symbols late (its first five faded), the next frame's header five symbols sooner than a frame after it begins its
+//   frame. (Kept out to a whole frame on, it was lost.) The frame begun five symbols late is given out of place, as it
+//   always was: its cells are taken from its symbol 55.
+static void what_a_frames_word_proves() {
+  const AfterBreak a = after_a_break(hdz::k720p60, false, 1, 16);
+  const AfterBreak b = after_a_break(hdz::k540p90crop, false, 0, 5);
+  if (g_verbose)
+    std::printf("720p60, the first frame after a lost bank begun at a header-like run (its header faded): the next frame "
+                "%s, %d out of place; 540p90 crop, the first frame's header seen five symbols late: the next frame %s, %d "
+                "out of place\n", a.has(a.from + 1) ? "given" : "NOT GIVEN", a.out_of_place,
+                b.has(b.from + 1) ? "given" : "NOT GIVEN", b.out_of_place);
+  CHECK(a.has(a.from + 1) && a.has(a.from + 2) && a.out_of_place == 0 && a.locked);
+  CHECK(b.has(b.from + 1) && b.has(b.from + 2) && b.out_of_place <= 1 && b.locked);
 }
 
 // Headers seen late: a fade over the first ten symbols of two 540p90 crop headers in a row (symbols 3 to 12) leaves
@@ -1270,6 +1306,7 @@ static const TestCase kCases[] = {
     KP_CASE(samples_go_missing),
     KP_CASE(missing_samples_keep_the_lock),
     KP_CASE(a_header_like_run_after_a_break),
+    KP_CASE(what_a_frames_word_proves),
     KP_CASE(late_headers_keep_the_frames_place),
     KP_CASE(nothing_there),
     KP_CASE(two_antennas_combined_through_fades),

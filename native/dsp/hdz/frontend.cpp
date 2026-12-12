@@ -365,7 +365,7 @@ void FrontEnd::eq_event(EqIn::Kind k, uint32_t n) {
 void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
   if (k != EqIn::Lock && in_frame_) dropped_++;  // (a move: the frame the missing samples cut)
   in_frame_ = false, special_run_ = 0, unread_ = 0;
-  have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0, run_fresh_ = true;
+  have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
   kinds_.reset();
   vtx_mode_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
                               // frame comes, so the sync side unlocks every NO_FRAME symbols)
@@ -665,21 +665,22 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
 //
 // A header late against the frames' rhythm, once that is known (rhythm_), is the header of the frame at the rhythm's
 // place, which began neither at a header nor on schedule (late_header: its 13 symbols end before the mode's first
-// picture symbol; it comes half a frame or more after the last start, never within HEADER_SPAN as the one above): it
-// begins nothing, and is no sign that the frames moved. Missing samples bring them sooner (a lost bank by 5 symbols,
-// and the window is moved), and no loss of whole banks that leaves the window on the symbols (in the wide band 55,
-// 110, ... banks: 288, 576, ... symbols) puts them late against the rhythm in any mode. MEASURED on rec-134831 as
-// recorded: two such headers 285 symbols apart, 11 and 10 late, were taken for moved frames (below), and the true
-// headers of the next two frames, off that, began none: two whole frames.
+// picture symbol; it comes half a frame or more after the last start, past the frame's own span: own_span): it begins
+// nothing, and is no sign that the frames moved. Missing samples bring them sooner (a lost bank by 5 symbols, and the
+// window is moved), and no loss of whole banks that leaves the window on the symbols (in the wide band 55, 110, ...
+// banks: 288, 576, ... symbols) puts them late against the rhythm in any mode. MEASURED on rec-134831 as recorded, on
+// main 9fed9fc: two such headers 285 symbols apart, 11 and 10 late, were taken for moved frames (below), and the true
+// headers of the next two frames, off that, began none: two whole frames. (On main 29a84cd the seventeen recordings
+// never take two late headers for moved frames: the rule passes over 10 to 21 headers in each condition and changes
+// no frame.)
 void FrontEnd::start_frame(uint64_t s, bool picture) {
   special_run_ = picture ? 0 : special_run_ + 1;
-  run_fresh_ = run_fresh_ && !picture;
   const Mode &m = vtx_mode_.mode();
   const int le = m.long_every, cyc = m.cycle();
   // where the frame would start, and how long after the last one's start (0: there was none since the lock)
   const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
   bool seen = special_run_ == 13 && s >= 15;
-  if (seen && have_start_ && gap < uint64_t(HEADER_SPAN)) {  // within HEADER_SPAN of the last start: that frame's
+  if (seen && have_start_ && gap < own_span()) {  // that frame's own
     if (gap == 1 && in_frame_ && frame_sched_) frame_sched_ = false, fly_ = 0;  // its own, a symbol late (above)
     return;
   }
@@ -715,13 +716,31 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   if (!due) rhythm_ = fits || moved;
   fly_ = due ? fly_ + 1 : 0;
   frame_sched_ = due, frame_syms_ = frame_bad_ = frame_noise_ = 0;
-  start_whole_ = seen && !run_fresh_;
   picture_.frame_begins(seen);
   if (in_frame_) dropped_++;
   in_frame_ = true, have_start_ = true;
   frame_start_ = start;
   n_cells_ = 0;
   row_out_ = strip_syms_ = strip_noise_ = 0;
+}
+
+// The symbols after the last frame's start within which a header seen is that frame's own, and begins nothing: up to
+// HEADER_SPAN (a fade can cut the run of the header's kind after the header short, and 13 more of it look like a header
+// of their own). And all its picture, when the frame has said the VTX's mode by the run of the header's kind after its
+// header (540p90 crop, 1080p30: VtxMode::frame_says_long_header; a frame begun at a header-like run inside a picture
+// reads as 720p60): it is the VTX's frame, and a header in its picture is a header-like run (a fade's turned symbols).
+// After a lock or a move, until two headers whole frames apart showed the frames' rhythm (rhythm_), such a run began a
+// frame of its own, 60 to 200 symbols into the true one, which went. The span ends where the next frame's header can
+// come at the soonest, should this one's have been seen late (late_header): the frame's word proves its header, not
+// its place to the symbol (a 540p90 crop frame reads as such begun up to 7 symbols late, a 1080p30 one up to 11), so
+// the frames' rhythm still waits for the next header. (Taken as the rhythm, a frame begun two symbols early after a
+// move had the next nine headers passed over as late.) MEASURED on the phone's seventeen recordings that decode
+// (antenna A, whole) on main 29a84cd, as recorded, with a lost bank every 0.7 s and with noise to 14, 11 and 8 dB:
+// true frames given up for a later header 4 -> 0, 4 -> 0, 4 -> 1, 3 -> 1, 10 -> 4; frames given 1, 1, 2, 0 and 1 more,
+// whole frames the same; 2 to 7 fewer dropped.
+uint64_t FrontEnd::own_span() const {
+  const Mode &m = vtx_mode_.mode();
+  return vtx_mode_.frame_says_long_header() ? uint64_t(m.frame - (m.picture_from - 16)) : uint64_t(HEADER_SPAN);
 }
 
 // The VTX's status packets name its mode (told_mode): the frames go by it from the first two in a row on, and a frame
@@ -890,18 +909,8 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // stream_bits, on into the next frame's picture symbols before its header (mode.h TAIL_END)
   start_frame(s, picture);
   // A frame whose header was seen says its mode by its symbol 26 or 50 (mode.h): one that says another mode than the
-  // VTX's is given up there. One begun at a header seen from its first symbol (start_whole_) that says the VTX's mode
-  // by the run of the header's kind after it puts the frames' rhythm. After a lock or a move the frames' place is
-  // unknown (missing samples take whole symbols with them, which the cyclic prefix does not tell: a lost bank 5, the
-  // window moved by 250 samples), and the rhythm waited for two headers whole frames apart: until then a header-like
-  // run in the first frame's picture (a fade's turned symbols) began a frame of its own, 60 to 200 symbols into the
-  // true one, which went. MEASURED on the phone's recordings: as recorded 7 true frames went so (3 after a lock, 4
-  // after a move), none now (with noise to 8 dB 7 -> 2); the same whole frames in every condition (those frames come
-  // in rough stretches, as part frames), and 17 to 24 fewer dropped.
-  if (in_frame_ && !frame_sched_) {
-    if (!vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
-    else if (start_whole_ && vtx_mode_.frame_says_long_header()) rhythm_ = true;
-  }
+  // VTX's is given up there
+  if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
   const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return {};
   const bool noise = SymbolKinds::noise_alone(e.shares.inner);
