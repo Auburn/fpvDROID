@@ -244,7 +244,8 @@ static void where_pictures_are_taken_from() {
 // follows the noise, by the median of the last symbols' shares: at 8 dB the header's kind have 0.141 there, over the
 // fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the median. And a symbol
 // under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the symbols around it,
-// as the header's kind are.
+// as the header's kind are. And the signal is clean enough to learn where pictures begin from (quiet: mode.h
+// PictureStart) by the line, once the run's own symbols have made it, and not before.
 static void the_kinds_of_symbol() {
   constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
   hdz::SymbolKinds k(kLook);
@@ -279,6 +280,19 @@ static void the_kinds_of_symbol() {
   CHECK(k.faded_picture(60, 0.15f));
   k.reset();  // a new run of symbols: none of those came in it
   CHECK(!k.faded_picture(60, 0.15f));
+  // clean: once WIN symbols of the run have come (until then the line is partly the one reset() puts where a clean
+  // signal has it); not at 8 dB; nor in the first 60 symbols of a run at 8 dB, though the line is still the reset's
+  const int win = hdz::SymbolKinds::WIN;
+  CHECK(!k.quiet());
+  pictures(win - 1, 0.258f);
+  CHECK(!k.quiet());
+  pictures(1, 0.258f);
+  CHECK(k.quiet());
+  pictures(win, 0.327f);
+  CHECK(!k.quiet());
+  k.reset();
+  pictures(60, 0.327f);
+  CHECK(!k.quiet() && k.line() < 0.14f);
 }
 
 // A symbol's kind by how its cells lie (symbol_kind.h picture: `axes`, 16QAM -1, about -0.6 with noise; the header's

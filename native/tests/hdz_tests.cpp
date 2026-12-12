@@ -762,8 +762,9 @@ static void two_starts_as_recorded() {
 // of clean signal, in which the front end learns where its pictures begin (the transmitter's at 58, after 39 symbols
 // of the header's kind from the 19 its mode says), then half a second at 8 dB with the frames' symbols 20 to 34 3 dB
 // down, which draws those towards the inner points as noise draws a weak real VTX's (two_starts_as_recorded). The
-// frames of that half second come as right as 8 dB lets them: what was learned in the clean signal holds, and
-// nothing is learned from the noise. (Taken from 19, as they are before anything is learned, they came moved.)
+// frames of that half second come as right as 8 dB lets them: what was learned in the clean signal holds. (Taken from
+// 19, as they are before anything is learned, they came moved. Whether the noise teaches does not show here: with
+// SymbolKinds::quiet left out, the half second's frames are the same. kp_hdz_rules_tests holds quiet().)
 static void a_start_learned_and_kept_through_noise() {
   const hdz::Mode &m = hdz::k960x720p60;
   hdztx::Options o;
