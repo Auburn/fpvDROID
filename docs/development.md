@@ -853,7 +853,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   of a value's size moves the value by its place's worth of steps, a sign bit by twice the value (a size of 0 standing
   for something either side), a bit of the header (the code and the groups' widths, which move every field after them)
   by what such a bit does on average, a bit the block does not read by nothing; each at a chance of 0.2 (both bits of a
-  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (84 levels) keeps the
+  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (64 levels) keeps the
   pixels the frame before left there, for at most `kHideFrames` (2) frames in a row, so that nothing stands still for
   long; cells past the end of a cut-short stream count as doubted. Measured with main's decoder of 2026-12-12 (PR 67's
   values; the header bits' damage measured again on them) on rec-134602 (R8, 540p90 crop): its clean second (EVM −21.0
@@ -862,18 +862,20 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 
   | | EVM | held | flashes off → on | wrong content off → on | error off → on |
   |---|---|---|---|---|---|
-  | clean second | −21.0 dB | 2.4 % | 0.88 → 0.45 % | (the truth) | |
-  | + noise | −17.6 dB | 4.5 % | 1.21 → 0.49 % | 1.95 → 0.65 % | 5.12 → 4.46 |
-  | + noise | −16.0 dB | 5.7 % | 1.38 → 0.53 % | 2.61 → 0.97 % | 6.80 → 5.84 |
-  | + noise | −14.4 dB | 9.5 % | 1.83 → 0.58 % | 4.27 → 1.58 % | 9.89 → 8.29 |
-  | whole flight, 8 s | (weak) | 8.3 % | 1.90 → 0.59 % | | |
+  | clean second | −21.0 dB | 3.1 % | 0.88 → 0.43 % | (the truth) | |
+  | + noise | −17.6 dB | 5.9 % | 1.21 → 0.46 % | 1.95 → 0.63 % | 5.12 → 4.42 |
+  | + noise | −16.0 dB | 7.8 % | 1.38 → 0.49 % | 2.61 → 0.86 % | 6.80 → 5.90 |
+  | + noise | −14.4 dB | 12.8 % | 1.83 → 0.52 % | 4.27 → 1.67 % | 9.89 → 8.51 |
+  | whole flight, 8 s | (weak) | 10.3 % | 1.90 → 0.52 % | | |
 
   (Wrong content: blocks off by more than 48 from both the true frame and the one before, so a held block's frame of lag
   is not counted; error: mean abs luma against the true frame, lag and all.) On the flight the colour's flashes go from
-  2.90 to 1.01 %, the frames garbage almost all over from 18 to 2, and the units whose colour is wrong by over 40 for a
-  frame (against the 7-frame median with nothing held) from 91 to 35 a frame, but at the 52 units by the adapter's
-  centre that keep going wrong only from 7.8 to 6.7. Limits 112 and 64 hold 6.6 and 10.3 % of the flight's blocks for
-  0.68 and 0.52 % flashes. Against the goggles' DVR of the same flight, the 47 frames paired with it are its better
+  2.90 to 0.89 %, the frames garbage almost all over from 18 to 2, and the units whose colour is wrong by over 40 for a
+  frame (against the 7-frame median with nothing held) from 91 to 32 a frame, but at the 52 units by the adapter's
+  centre that keep going wrong only from 7.8 to 6.6. Limit 84 holds 8.3 % of the flight's blocks for 0.59 % luma and
+  1.01 % colour flashes, 112 holds 6.6 % for 0.68 %; at −14.4 dB 84 leaves less wrong content and error (1.58 %, 8.29)
+  for more flashes (0.58 %): 64 was chosen (2026-12-12) for the fewer flashes, at about a fifth more blocks held.
+  Against the goggles' DVR of the same flight, the 47 frames paired with it are its better
   received ones, where hiding now holds next to nothing (0.0 blocks a frame at 84, 0.4 at 64: the broken ones among
   those go from 98 to 48 levels off): per frame the picture is as near the DVR at every limit as with nothing held (mean
   error 9.16). What decided the rule (on the parse before PR 67): the sign bits are what shows when counted alike
@@ -887,14 +889,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   whole number of pilot cycles, so a bad carrier feeds the same blocks every frame, which were then held again and
   again), one running over the frames before; holding whole rows that are mostly doubted (the same as a lower limit).
   What it cannot hide: a frame whose stream slips (a symbol misjudged as carrying no cells, or the reverse, about 7 % of
-  frames at −14 dB) is garbage from there on, from cells each received cleanly. The cost, against main in the app's
-  arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602, one antenna): the equalizer +17 % (the doubts'
-  pass), the block decoder +23 % (the parse that counts damage, in units with a doubted cell) and the colour −7 % (the
-  kept blocks are not coloured), 7.4 % of the whole decode (Combine 4.4 %; rec-222057, the Pixel's 720p60: 4.9 %,
-  Combine 3.1 %). (A PC's x86 takes the damage a value at a time where arm64 takes four: its block decoder pays more.)
-  With it off, none (take_cells, the parse and the colour are main's instruction for instruction), and main's pictures
-  byte for byte (the flags are worked out only when it is on, and the parse that counts damage is a separate
-  instantiation). `hdz_replay --hide LEVELS` sets the limit (0: off).
+  frames at −14 dB) is garbage from there on, from cells each received cleanly. The cost (at 84), against main in the
+  app's arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602, one antenna): the equalizer +17 %
+  (the doubts' pass), the block decoder +23 % (the parse that counts damage, in units with a doubted cell) and the
+  colour −7 % (the kept blocks are not coloured), 7.4 % of the whole decode (Combine 4.4 %; rec-222057, the Pixel's
+  720p60: 4.9 %, Combine 3.1 %). (A PC's x86 takes the damage a value at a time where arm64 takes four: its block
+  decoder pays more.) With it off, none (take_cells, the parse and the colour are main's instruction for instruction),
+  and main's pictures byte for byte (the flags are worked out only when it is on, and the parse that counts damage is
+  a separate instantiation). `hdz_replay --hide LEVELS` sets the limit (0: off).
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, for as long as that core may run at 95 % of its top clock or more: once the
   phone holds it back for heat the thread is let off it, and put back when the clock has been whole for 5 s (the log

@@ -32,7 +32,7 @@ void chroma_coefficients(const uint8_t bits[36], int32_t out[64]);
 // long. Cells past the end of the stream count as doubted. Measured on the app's recordings (docs/development.md,
 // HDZero, "Hiding blocks received badly").
 constexpr int kHideFrames = 2;
-constexpr float kHideLimit = 84;  // levels of damage expected
+constexpr float kHideLimit = 64;  // levels of damage expected
 struct Hide {
   // Per 8 x 8 block of the picture, from rgbx's first (mode.w / 8 a row of 8 lines): frames in a row it has been kept
   // (at kHideFrames it is shown next, whatever its cells: so for a picture with nothing before it).
