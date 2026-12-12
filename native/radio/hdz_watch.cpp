@@ -219,7 +219,7 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
 // The level of the samples, a stretch at a time. Two antennas share the gain: it follows the stronger, or that one
 // would overload.
 std::optional<double> HdzWatch::read_level() {
-  // every 16th sample (the chip's DC, ~2.4 of 2048, is far under HdzGain::kLow)
+  // every 16th sample (the chip's DC, about 10 of 2048 on path A, is far under HdzGain::kLow)
   const auto add = [](const std::vector<int16_t> &iq, double &power) {
     for (size_t i = 0; i + 1 < iq.size(); i += 32) {
       const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;

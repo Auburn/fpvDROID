@@ -566,12 +566,13 @@ static void the_better_antenna() {
   CHECK(keep.worst >= 0.999);
 }
 
-// The adapter's own offset (its LO leak: path B's ~21 LSB, 12 dB over one carrier) sits at the samples' centre, which
-// the radio tunes to the 5 MHz grid: 1 MHz from R4's carrier it falls on data carriers, on R2 in the signal's empty
-// centre, where the front end reads the noise (a VTX is a little off its channel, 70 to 90 kHz in the phone's
-// recordings: there the offset is 3 carriers from the centre). The resampler takes it out of whatever it is given
-// (resample.h; Best's selector each antenna's own before it, select.h), so on every use of the antennas the frames,
-// their error and the antennas' signal over noise are those of the signal without it.
+// The adapter's own offset (its LO leak: about 10 LSB on path A and 6 on B in the phone's recordings; here twice that
+// or more, (21, -13) and (-17, 12)) sits at the samples' centre, which the radio tunes to the 5 MHz grid: 1 MHz from
+// R4's carrier it falls on data carriers, on R2 in the signal's empty centre, where the front end reads the noise (a
+// VTX is a little off its channel, 70 to 90 kHz in the phone's recordings: there the offset is 3 carriers from the
+// centre). The resampler takes it out of whatever it is given (resample.h; Best's selector each antenna's own before
+// it, select.h), so on every use of the antennas the frames, their error and the antennas' signal over noise are those
+// of the signal without it.
 static void the_adapters_offset() {
   for (const double channel_hz : {1e6, 0.0}) {
     for (const Ants ants : {Ants::A, Ants::Combine, Ants::Best}) {

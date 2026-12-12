@@ -328,7 +328,8 @@ struct Options {
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
   // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
-  // I and Q, in 12-bit ADC units. The 8812BU's path A has ~2.4, its path B ~21.
+  // I and Q, in 12-bit ADC units. The 8812BU's path A has about (-9, +4), its path B (+4.5, +3) in the phone's
+  // recordings (docs/development.md, HDZero, "The adapter's offset").
   std::complex<double> leak_a = 0, leak_b = 0;
   // The adapter's DC canceller on each antenna, as the 8812BU has it (a notch at the samples' 0 Hz, its signal 3 dB
   // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner

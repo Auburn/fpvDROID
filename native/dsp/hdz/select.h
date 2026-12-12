@@ -19,8 +19,9 @@ class AntennaSelect {
   // power's smoothing per block (0.8 ms)
   static constexpr float kWeakDb = 20, kStepDb = 1.5f, kSmooth = 1.f / 8;
   // a, b: the same `pairs` instants of each antenna as the adapter sent them (B not yet delayed), int16 I, Q.
-  // Leaves in `a` the receiving antenna's samples, its own offset taken out (B's is ~21 LSB, A's 2.4: a change of
-  // antenna would be a step the resampler's one running mean is wrong about for milliseconds); `b` is used as scratch.
+  // Leaves in `a` the receiving antenna's samples, its own offset taken out (A's is about (-9, +4) LSB and B's
+  // (+4.5, +3) in the phone's recordings: a change of antenna would be a step the resampler's one running mean is
+  // wrong about for milliseconds); `b` is used as scratch.
   // locked, reading_db: the front end's state now (Status::locked, Status::ant_snr_db[0]).
   // State carries across calls: any chunking gives the same output (for the same locked and reading_db).
   void process(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db);
