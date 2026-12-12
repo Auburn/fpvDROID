@@ -4,11 +4,13 @@
 > `FrontEnd::FrameFn`, `decode_frame` and `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
 > frame's symbols before its header (720p60 and 1080p30 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
 > stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
-> units grey; each frame comes 3 symbols (0.12 ms) later. And where the goggles' DVR cannot tell how their picture is
-> made (its HEVC keeps nothing that fine), the block decoder takes what looks best on the app's recordings
-> (`blocks.cpp`): the luma's zigzag coefficients 8 to 31 on 0.7 of kepyur's step (2867 for 4096: kepyur's leaves a
-> woven ripple over the picture, half the step is too smooth), and the colour evaluated at each pixel's place across
-> its 16 pixels instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
+> units grey; each frame comes 3 symbols (0.12 ms) later. And the block decoder (`blocks.cpp`) gives a block's bits
+> the values the goggles give them, found against a goggles' H.264 DVR of the same frames (docs/development.md
+> "HDZero block format"): a group's step goes by how many of the block's bits come before it (2048 or 4096 for the
+> luma's 8 to 15, 768 to 3072 for 16 to 23, 768 for 24 to 31; 160, 80 and 40 for the colour), where kepyur's has 4096
+> and 320 throughout; a size of 0 keeps its sign's side; bits past the block's end read 0; and the eight codes
+> kepyur's tables left unread are in them. And it evaluates the colour at each pixel's place across its 16 pixels
+> instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
 > pictures would not hold); the picture streams are the same but for the last units. Its notes below are kepyur's,
 > of 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
