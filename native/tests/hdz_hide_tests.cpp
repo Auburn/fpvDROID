@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "blocks.h"
+#include "doubt.h"
+#include "frontend.h"
 #include "hdz.h"
 #include "hdz_tests.h"
 #include "hdz_tx.h"
@@ -356,6 +358,32 @@ static void the_doubt_knows_a_bad_carrier() {
   CHECK(doubted < 0.02 * all);
 }
 
+// Each carrier's noise (doubt.h CarrierNoise) is measured on its picture cells alone. Of two carriers, one has a cell
+// in every other symbol only, and in the others (a pilot's or no cell) lies far from every point (40 times the
+// symbol's noise); the other's cells run 2.25 times worse than their symbols. After 4000 symbols (kCarrierEvery is
+// odd: the symbols measured alternate too), a cell of each 0.03 from its sign's line, clear of doubt by the symbol's
+// noise (t = 5.4): the second carrier's is doubted with its carrier counted, the first's not, and nothing else is.
+static void the_carrier_noise_is_its_cells() {
+  constexpr int NB = hdz::EqIn::NB;
+  const int pilot = 100, bad = 600;  // (bad: in the band's upper half, on scale[1])
+  const float scale[2] = {1, 1}, inv_mean = 100, u = 0.447f * inv_mean;  // (s2: 0.01 a cell)
+  std::vector<float> z(2 * NB, 0.447f);
+  std::vector<uint8_t> cell(NB, 1), c(NB);
+  hdz::CarrierNoise noise;
+  for (int s = 0; s < 4000; s++) {
+    cell[pilot] = s % 2;
+    z[2 * pilot] = z[2 * pilot + 1] = cell[pilot] ? 0.447f : 0.0f;
+    z[2 * bad] = 0.447f + 0.15f;
+    noise.add_doubts(z.data(), scale, cell.data(), inv_mean, u, c.data());
+  }
+  std::fill(c.begin(), c.end(), uint8_t(0));
+  cell[pilot] = 1;
+  z[2 * pilot] = z[2 * bad] = 0.03f;
+  noise.add_doubts(z.data(), scale, cell.data(), inv_mean, u, c.data());
+  CHECK((c[NB - 1 - bad] & hdz::kSignDoubtCarrier) && !(c[NB - 1 - pilot] & hdz::kSignDoubtCarrier));
+  CHECK(std::count(c.begin(), c.end(), uint8_t(0)) == NB - 1);
+}
+
 // The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden. On
 // a weak one (12 dB) it gives frames that it does not without (blocks kept from the frame before), the front end
 // giving it the cells' doubts. (The test card's flat blocks have few bits that matter, so it keeps few of them.)
@@ -393,6 +421,7 @@ int main(int argc, char **argv) {
   the_hides_memory();
   the_cells_doubt();
   the_doubt_knows_a_bad_carrier();
+  the_carrier_noise_is_its_cells();
   hiding_leaves_a_clean_picture();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
