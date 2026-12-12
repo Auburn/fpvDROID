@@ -234,6 +234,15 @@ watch's decoder, made with the watch's first block of samples and gone with the 
     logic, and they are other than 0 as often as the luma's 24 to 31 are on their low bits), and 16 to 31's low bit
     to better than a tenth (calm blocks, where they are sent, keep little of them in an H.264; the stream's own
     numbers say 16 to 23 and 24 to 31 share it). The zeros' values are right to about half a low bit.
+  - *Cost:* every group's values are worked out, a size of 0 by its sign, which took the block decoder (and the colour
+    after it, short of registers) 9 % more instructions a unit than kepyur's values on 540p90 crop, 7 % more on
+    1080p30 and the same on 720p60 (the NDK's clang for arm64, counted under qemu; on an LG G7 block decode +15 % and
+    +7 %). So on arm64 a block's values are worked out four at once (NEON: `four` in `blocks.cpp`, which `head` and
+    `group` call there; elsewhere one by one, to the same values: 2 million random blocks and the recordings' cells,
+    compared under qemu). With it the whole decode of a unit is 4 % under kepyur's values on 540p90 crop, 9 % under on
+    720p60 and 1 % over on 1080p30 (on the G7 the 40 MS/s review's first form of it took block decode 6-7 % under the
+    PR's own). The two halves of `head` and `group` must give the same values: the review's `ph.cpp` holds them
+    against each other (`logs/pr67-review` of the PR's worktree).
   - Not done: a deblocking filter (against that DVR it made the picture further from the goggles'). The colour, 8
     samples a row for 16 pixels, is evaluated at each pixel's place instead of every value twice.
   - The work is in `logs/dvr-compare` of the branch's worktree (not in the repository): `scripts/fmt` has the

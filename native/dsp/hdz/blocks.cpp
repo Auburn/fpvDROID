@@ -10,6 +10,10 @@
 #include "tables.h"
 #include "vec.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace hdz {
 
 namespace {
@@ -72,17 +76,46 @@ struct Zero {
   int32_t plus, minus;
 };
 constexpr Zero ZERO_NONE{0, 0};
-inline int32_t value(bool neg, int32_t mag, int32_t step, Zero zero) {
+[[maybe_unused]] inline int32_t value(bool neg, int32_t mag, int32_t step, Zero zero) {  // (arm64: four)
   const int32_t v = mag ? mag * step : neg ? zero.minus : zero.plus;
   return neg ? -v : v;
 }
+
+#if defined(__aarch64__)
+typedef int32_t i4 __attribute__((vector_size(16)));  // four lanes, as vec.h's f4
+
+// arm64: four values of a block at once (NEON), into out[0..3], each as value() has it: value k's sign is bit sb + k
+// of g (the first at the top; sb + 3 < 32), its size the w[k] bits from bit l[k] of g (l[k] + w[k] <= 64), its step
+// step[k], and a size of 0 stands for zp[k] or, with the sign set, zm[k]. Each size is cut by shifting its lane of g
+// left by l, keeping the top 32 bits and shifting them right by 32 - w (by 32, a width of 0, NEON's shift gives 0).
+// (Elsewhere head and group take the values one by one: four done lane by lane was slower, by a quarter with g++.)
+inline void four(uint64_t g, i4 l, i4 w, int sb, i4 step, i4 zp, i4 zm, int32_t *out) {
+  const uint64x2_t gg = vdupq_n_u64(g);
+  const int32x4_t ls = (int32x4_t)l;
+  const uint64x2_t lo = vshlq_u64(gg, vmovl_s32(vget_low_s32(ls))), hi = vshlq_u64(gg, vmovl_high_s32(ls));
+  const uint32x4_t top = vshrn_high_n_u64(vshrn_n_u64(lo, 32), hi, 32);
+  const int32x4_t mag = vreinterpretq_s32_u32(vshlq_u32(top, vsubq_s32((int32x4_t)w, vdupq_n_s32(32))));
+  const uint32x4_t bit = {1u << 31, 1u << 30, 1u << 29, 1u << 28};
+  const int32x4_t neg = vreinterpretq_s32_u32(vtstq_u32(vdupq_n_u32(uint32_t(g >> 32) << sb), bit));
+  const int32x4_t z = vbslq_s32(vreinterpretq_u32_s32(neg), (int32x4_t)zm, (int32x4_t)zp);
+  const int32x4_t v = vbslq_s32(vceqzq_s32(mag), z, vmulq_s32(mag, (int32x4_t)step));
+  vst1q_s32(out, vsubq_s32(veorq_s32(v, neg), neg));  // -v where the sign is set
+}
+#endif
 
 // A block's mean and its three level-1 values, into out[0..3]: their four sign bits from bit s, then their sizes one
 // after another, the mean's lw.L bits wide (step mean_step, a 0 is 0) and the others' lw.w (step, zero). Returns the
 // bit after them.
 inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Zero zero, int32_t *out) {
+#if defined(__aarch64__)
+  const i4 at = s + 4 + lw.L * i4{0, 1, 1, 1} + lw.w * i4{0, 0, 1, 2};
+  const i4 w = lw.L * i4{1, 0, 0, 0} + lw.w * i4{0, 1, 1, 1};
+  four(x.from(0), at, w, s, i4{mean_step, step, step, step}, i4{0, zero.plus, zero.plus, zero.plus},
+       i4{0, zero.minus, zero.minus, zero.minus}, out);
+#else
   out[0] = value(x.at(s), x.num(s + 4, lw.L), mean_step, ZERO_NONE);
   for (int k = 0; k < 3; k++) out[1 + k] = value(x.at(s + 1 + k), x.num(s + 4 + lw.L + k * lw.w, lw.w), step, zero);
+#endif
   return s + 4 + lw.L + 3 * lw.w;
 }
 
@@ -95,11 +128,22 @@ inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Ze
 inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int32_t step, Zero zero) {
   const bool sent = a + b != 0;
   const uint64_t g = x.from(p);
+#if defined(__aarch64__)
+  // (not sent: every size reads 0, and with no zero values comes out 0)
+  const i4 st = i4{} + step, zp = i4{} + (sent ? zero.plus : 0), zm = i4{} + (sent ? zero.minus : 0);
+  if (cnt == 4) {
+    four(g, 4 + a * i4{0, 1, 2, 2} + b * i4{0, 0, 0, 1}, a * i4{1, 1, 0, 0} + b * i4{0, 0, 1, 1}, 0, st, zp, zm, out);
+  } else {
+    four(g, 8 + a * i4{0, 1, 2, 3}, i4{} + a, 0, st, zp, zm, out);
+    four(g, 8 + 4 * a + b * i4{0, 1, 2, 3}, i4{} + b, 4, st, zp, zm, out + 4);
+  }
+#else
   for (int k = 0, at = cnt; k < cnt; k++) {
     const int w = k < cnt / 2 ? a : b;
     out[k] = sent ? value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero) : 0;
     at += w;
   }
+#endif
   return sent ? p + cnt + cnt / 2 * (a + b) : p;
 }
 
