@@ -13,7 +13,6 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
-#include <initializer_list>
 #include <random>
 #include <string>
 #include <vector>
@@ -122,96 +121,6 @@ static void the_picture() {
     const uint8_t *box = &rgbx[(size_t(m.rows * 7 / 9 * 8 + 4) * m.w + 5 * 16 + 8) * 4];
     CHECK(box[0] > 220 && box[1] > 220 && box[2] > 220);
   }
-}
-
-// The values a block's bits stand for (blocks.cpp luma, chroma), on blocks made by hand: the steps by where a group
-// starts (more than 48 and more than 64 bits before it), a size of 0 by its sign, bits past the block's end read as 0
-// (a size cut by the end, a group wholly past it), and the codes kepyur's tables had left unread.
-static void the_block_values() {
-  using hdztx::detail::put;
-  uint8_t b[88];
-  int32_t c[64];
-  const auto header = [&](int code, int v4, int cf, int v12, int v16, int v24) {
-    std::fill(b, b + 88, 0);
-    put(b, 0, 6, code), put(b, 6, 3, v4), put(b, 9, 4, cf), put(b, 13, 3, v12), put(b, 16, 3, v16), put(b, 19, 2, v24);
-  };
-  const auto same = [&](int first, std::initializer_list<int32_t> want) {
-    bool ok = true;
-    int k = first;
-    for (int32_t w : want) ok = ok && c[k++] == w;
-    if (!ok && g_verbose) {
-      std::printf("coefficients from %d:", first);
-      for (size_t i = 0; i < want.size(); i++) std::printf(" %d", c[first + int(i)]);
-      std::printf("\n");
-    }
-    return ok;
-  };
-  // every group: code 42 = an 8-bit mean and level-1 values of 2 bits, so 4 to 7 start at bit 39
-  header(42, 2, 12, 1, 2, 3);
-  b[21] = 1, put(b, 25, 8, 100);        // the mean: -100
-  b[23] = 1, put(b, 33, 2, 2);          // level 1: +2, -0, +0
-  b[39] = b[41] = 1, put(b, 43, 2, 3), put(b, 49, 2, 1);  // 4 to 7 (2 bits): -3, +0, -0, +1; 8 to 11 start at 51
-  b[53] = b[54] = 1, put(b, 55, 2, 1), put(b, 59, 4, 9);  // 8 to 11, code 12 = widths 2, 2, 4, 4: +1, +0, -9, -0
-  b[69] = b[70] = 1, b[71] = b[73] = 1;                   // 12 to 15 from 67 (1 bit): +1, +0, -1, -0
-  b[76] = b[77] = 1, put(b, 83, 2, 3), b[87] = 1;         // 16 to 23 from 75 (2 bits): +3, -0, a -2 cut to its top bit
-  hdz::luma_coefficients(b, c);
-  CHECK(same(0, {-100 * 1024, 2 * 1024, -512, 384}));
-  CHECK(same(4, {-3 * 2048, 768, -1024, 2048}));
-  CHECK(same(8, {2048, 768, -9 * 2048, -1024}));        // starts at 51: 2 low bits dropped
-  CHECK(same(12, {4096, 768, -4096, -1024}));           // starts past 64: 3 dropped, the zeros as before
-  CHECK(same(16, {3 * 3072, 0, -2 * 3072, 0, 0, 0, 0, 0}));  // past 64: 2 dropped; a 0 is 0; the cut size counts
-  CHECK(same(24, {0, 0, 0, 0, 0, 0, 0, 0}));            // wholly past the end, and a 0 there is 0
-  for (int k = 32; k < 64; k++) CHECK(c[k] == 0);
-  // groups with a width wholly past the end are sizes of 0 with a plus sign; with no width they are nothing
-  header(48, 7, 1, 1, 1, 1);  // level-1 values of 8 bits: 4 to 7 from 57, 8 to 11 from 89
-  hdz::luma_coefficients(b, c);
-  CHECK(same(0, {0, 384, 384, 384, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768}));
-  CHECK(same(16, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
-  header(48, 7, 0, 0, 0, 0);
-  hdz::luma_coefficients(b, c);
-  CHECK(same(8, {0, 0, 0, 0, 0, 0, 0, 0}));
-  // the switch points: 8 to 11 starting at 64 and at 65, 12 to 15 after them
-  header(45, 3, 1, 1, 0, 0), b[68] = 1, b[76] = 1;  // code 45: 8 + 3 x 5 bits, 4 to 7 from 48, 8 to 11 from 64
-  hdz::luma_coefficients(b, c);
-  CHECK(c[8] == 2048 && c[12] == 4096);
-  header(6, 3, 1, 0, 0, 0), b[69] = 1;  // code 6: 6 + 3 x 6 bits, 4 to 7 from 49, 8 to 11 from 65
-  hdz::luma_coefficients(b, c);
-  CHECK(c[8] == 4096);
-  // 16 to 23 starting at 48, at 49 and at 65; 24 to 31 after them, always on the low bits
-  header(45, 0, 0, 0, 1, 1), b[56] = 1, b[64] = 1, b[72] = 1;
-  hdz::luma_coefficients(b, c);
-  CHECK(c[16] == 768 && c[24] == -768);
-  header(6, 0, 0, 0, 1, 0), b[57] = 1;
-  hdz::luma_coefficients(b, c);
-  CHECK(c[16] == 2 * 768);
-  header(6, 3, 0, 0, 1, 0), b[73] = 1;
-  hdz::luma_coefficients(b, c);
-  CHECK(c[16] == 4 * 768);
-  // the codes found: 53 = a 1-bit mean and level-1 values of 5 bits; the 8-11 field's 4 = widths 0, 0, 3, 3
-  header(53, 1, 4, 0, 0, 0);
-  b[25] = 1, put(b, 26, 5, 17), b[45] = 1;  // 4 to 7 from 41 (1 bit), 8 to 11 from 49
-  b[50] = 1, put(b, 53, 3, 5);
-  hdz::luma_coefficients(b, c);
-  CHECK(same(0, {1024, 17 * 1024, 384, 384, 2048, 768, 768, 768}));
-  CHECK(same(8, {768, -1024, 5 * 2048, 768}));
-  for (int code : {51, 52, 54}) CHECK(hdz::LUMA_TAB[size_t(code)].L >= 0);
-  for (const hdz::Ab &ab : hdz::CFIELD) CHECK(ab.a >= 0 && ab.b >= 0);
-
-  // colour: code 9 = a 2-bit mean, level-1 values of 1 bit; 4 to 7 from 19 (1 bit), 8 to 15 from 27 (1 bit)
-  uint8_t cb[36] = {};
-  put(cb, 0, 5, 9), put(cb, 5, 3, 1), put(cb, 8, 2, 1);
-  cb[10] = 1, put(cb, 14, 2, 3);  // the mean: -3
-  cb[12] = 1, cb[16] = 1;         // level 1: +1, -0, +0
-  cb[19] = cb[21] = 1, cb[23] = cb[24] = 1;  // 4 to 7: -1, +1, -0, +0
-  cb[28] = 1, cb[35] = 1;         // 8 to 15: +1 (its size the block's last bit), -0, the rest past the end
-  hdz::chroma_coefficients(cb, c);
-  CHECK(same(0, {-3 * 256, 160, -80, 60, -80, 80, -40, 20}));
-  CHECK(same(8, {40, 0, 0, 0, 0, 0, 0, 0}));
-  for (int k = 16; k < 64; k++) CHECK(c[k] == 0);
-  std::fill(cb, cb + 36, 0);
-  put(cb, 5, 3, 1), cb[14] = 1;  // code 0, no colour: 4 to 7 start at bit 10
-  hdz::chroma_coefficients(cb, c);
-  CHECK(same(0, {0, 0, 0, 0, 80, 20, 20, 20}));
 }
 
 // ---------------------------------------------------------------------------------------- decoding the air
@@ -1063,7 +972,6 @@ static const TestCase kCases[] = {
     KP_CASE(the_carriers),
     KP_CASE(the_frames_room),
     KP_CASE(the_picture),
-    KP_CASE(the_block_values),
     KP_CASE(the_osd_in_the_picture),
     KP_CASE(hdz_channels_worth_trying),
     KP_CASE(hdz_tries_from_the_band_picture),

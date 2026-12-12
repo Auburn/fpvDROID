@@ -51,7 +51,7 @@ inline uint64_t gather8(const uint8_t *cells) {
 // before.
 template <int N>
 inline Bits block_bits(const uint8_t *cells) {
-  static_assert(N >= 8 && N <= 31, "a block's sign bits fit one word, its bits the 128");
+  static_assert(N >= 8 && N <= 32, "a block's sign bits fit one word, its bits the 128");
   uint64_t s = 0, m = 0;
   for (int c = 0; c + 8 <= N; c += 8) {
     const uint64_t g = gather8(cells + c);
@@ -66,28 +66,41 @@ inline Bits block_bits(const uint8_t *cells) {
   return {(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N)};
 }
 
-// A value from its sign bit and magnitude: sign x magnitude x step, and for a magnitude of 0 the value `zero` stands
-// for, by its sign (luma, below).
+// A value from its sign bit and size: sign x size x step, and for a size of 0 the value `zero` stands for, by its sign
+// (luma, below). ZERO_NONE: a 0 is 0.
 struct Zero {
   int32_t plus, minus;
 };
+constexpr Zero ZERO_NONE{0, 0};
 inline int32_t value(bool neg, int32_t mag, int32_t step, Zero zero) {
   const int32_t v = mag ? mag * step : neg ? zero.minus : zero.plus;
   return neg ? -v : v;
 }
 
-// A group of one block: cnt sign bits then cnt magnitudes of width v; a width of 0 means no group (its values 0).
-// Returns the next p. A group is at most 64 bits (8 values of 7), cut out of the stream once (zeros past the block's
-// end); no branches, because which groups a block has and how wide is as good as random (mispredicted branches were
-// a quarter of the block decoder's time).
-inline int group(const Bits &x, int p, int32_t *out, int first, int cnt, int v, int32_t step, Zero zero) {
+// A block's mean and its three level-1 values, into out[0..3]: their four sign bits from bit s, then their sizes one
+// after another, the mean's lw.L bits wide (step mean_step, a 0 is 0) and the others' lw.w (step, zero). Returns the
+// bit after them.
+inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Zero zero, int32_t *out) {
+  out[0] = value(x.at(s), x.num(s + 4, lw.L), mean_step, ZERO_NONE);
+  for (int k = 0; k < 3; k++) out[1 + k] = value(x.at(s + 1 + k), x.num(s + 4 + lw.L + k * lw.w, lw.w), step, zero);
+  return s + 4 + lw.L + 3 * lw.w;
+}
+
+// A group of one block's values, into out[0..cnt - 1] (cnt 4 or 8): cnt sign bits, then cnt sizes one after another,
+// those of the first half a bits wide and of the second half b (the luma's 8 to 11 have two widths, every other group
+// one: a = b). A group with no width is not sent: it has no bits and its values are 0. Returns the next p. A group is
+// at most 64 bits (8 values of 7), cut out of the stream once (zeros past the block's end); no branches, because
+// which groups a block has and how wide is as good as random (mispredicted branches were a quarter of the block
+// decoder's time).
+inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int32_t step, Zero zero) {
+  const bool sent = a + b != 0;
   const uint64_t g = x.from(p);
-  for (int k = 0; k < cnt; k++) {
-    const int a = cnt + k * v;  // of this magnitude, within the group
-    const int32_t val = value(g >> (63 - k) & 1, int32_t((g << a) >> 1 >> (63 - v)), step, zero);
-    out[first + k] = v ? val : 0;
+  for (int k = 0, at = cnt; k < cnt; k++) {
+    const int w = k < cnt / 2 ? a : b;
+    out[k] = sent ? value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero) : 0;
+    at += w;
   }
-  return v ? p + cnt + cnt * v : p;
+  return sent ? p + cnt + cnt / 2 * (a + b) : p;
 }
 
 // thumb's orthonormal 8-point DCT basis: d[k][n]; d2, the same patterns at the luma's width for the colour (its 8
@@ -179,39 +192,30 @@ namespace {
 // in 720p60 and 1080p30 as well, at the same bits 48 and 64 (1080p30's blocks are 76 bits).
 //
 // A size of 0 with low bits dropped is not a 0: the sign says which side. The goggles draw it as the middle of the
-// values a size of 0 covers at 2 dropped bits, +1.5 and -2 low bits (0 to 3, and -3 to -1), in either state of 8 to
-// 15; a size of m >= 1 as m steps. (Where no bits are dropped, 16 to 31, a 0 is a 0.)
+// values a size of 0 covers at the group's usual 2 dropped bits, +1.5 and -2 low bits (0 to 3, and -3 to -1), in
+// either state of 8 to 15; a size of m >= 1 as m steps. 16 to 31 usually drop none, and there a 0 is a 0 (16 to 23
+// too where they drop some).
 //
 // Bits past the block's end read 0, for a field that is cut and for one that lies wholly past it: a size cut by the
 // end counts with what it has (the DVR has 2 and 4 steps there, not 0), and a coefficient of a group with a width
 // whose bits are all past the end is a size of 0 with a plus sign (the DVR has about +1 low bit there, and 0 where
 // the group's width is 0).
 constexpr int32_t LOW_1 = 256, LOW = 512, LOW_HIGH = 768;
-constexpr Zero ZERO_1{LOW_1 * 3 / 2, LOW_1 * 2}, ZERO{LOW * 3 / 2, LOW * 2}, ZERO_NONE{0, 0};
+constexpr Zero ZERO_1{LOW_1 * 3 / 2, LOW_1 * 2}, ZERO{LOW * 3 / 2, LOW * 2};
 inline int32_t step_8(int p) { return p > 64 ? LOW << 3 : LOW << 2; }  // 8 to 11, 12 to 15, starting at bit p
 inline int32_t step_16(int p) { return p > 64 ? LOW_HIGH << 2 : p > 48 ? LOW_HIGH << 1 : LOW_HIGH; }  // 16 to 23
 
-// A luma block's 32 coefficients, zigzag order, 0 where not sent.
+// A luma block's 32 coefficients, zigzag order, 0 where not sent. Its first 21 bits are the code of its mean's and
+// level-1 values' widths (LUMA_TAB), then the widths of 4 to 7, 8 to 11 (two: CFIELD), 12 to 15, 16 to 23 and 24 to 31.
 void luma(const Bits &x, int32_t out[32]) {
-  const Lw lw = LUMA_TAB[x.num(0, 6)];
-  out[0] = (x.at(21) ? -1 : 1) * x.num(25, lw.L) * DC_STEP * 8;
-  for (int k = 0; k < 3; k++) out[1 + k] = value(x.at(22 + k), x.num(25 + lw.L + k * lw.w, lw.w), LOW_1 << 2, ZERO_1);
-  int p = 25 + lw.L + 3 * lw.w;
-  p = group(x, p, out, 4, 4, x.num(6, 3), LOW << 2, ZERO);
-  {  // 8 to 11: four signs, then the first two sizes of width a and the last two of b (0: a size of 0)
-    const Ab ab = CFIELD[x.num(9, 4)];
-    const int a = ab.a, b = ab.b, off[4] = {0, a, 2 * a, 2 * a + b}, wd[4] = {a, a, b, b};
-    const int32_t step = step_8(p);
-    const uint64_t g = x.from(p);
-    for (int k = 0; k < 4; k++) {
-      const int32_t val = value(g >> (63 - k) & 1, int32_t((g << (4 + off[k])) >> 1 >> (63 - wd[k])), step, ZERO);
-      out[8 + k] = a + b ? val : 0;
-    }
-    p += a + b ? 4 + 2 * a + 2 * b : 0;
-  }
-  p = group(x, p, out, 12, 4, x.num(13, 3), step_8(p), ZERO);
-  p = group(x, p, out, 16, 8, x.num(16, 3), step_16(p), ZERO_NONE);
-  group(x, p, out, 24, 8, x.num(19, 2), LOW_HIGH, ZERO_NONE);
+  const int w4 = x.num(6, 3), w12 = x.num(13, 3), w16 = x.num(16, 3), w24 = x.num(19, 2);
+  const Ab w8 = CFIELD[x.num(9, 4)];
+  int p = head(x, 21, LUMA_TAB[x.num(0, 6)], DC_STEP * 8, LOW_1 << 2, ZERO_1, out);
+  p = group(x, p, out + 4, 4, w4, w4, LOW << 2, ZERO);
+  p = group(x, p, out + 8, 4, w8.a, w8.b, step_8(p), ZERO);
+  p = group(x, p, out + 12, 4, w12, w12, step_8(p), ZERO);
+  p = group(x, p, out + 16, 8, w16, w16, step_16(p), ZERO_NONE);
+  group(x, p, out + 24, 8, w24, w24, LOW_HIGH, ZERO_NONE);
 }
 
 // A colour block's 16: its mean, the three level-1 values, 4 to 7 and 8 to 15, coded as the luma's with low bits of
@@ -223,15 +227,11 @@ void luma(const Bits &x, int32_t out[32]) {
 constexpr int32_t CLOW = 40;
 constexpr Zero CZERO_1{CLOW * 3 / 2, CLOW * 2}, CZERO_4{CLOW / 2, CLOW};
 void chroma(const Bits &x, int32_t out[16]) {
-  const int code = x.num(0, 5);
-  const Lw lw = LUMA_TAB[code];
-  const bool colour = code != 0;  // code 0: no mean, no level-1 values, no sign bits for them
-  out[0] = colour ? (x.at(10) ? -1 : 1) * x.num(14, lw.L) * CDC_STEP * 8 : 0;
-  for (int k = 0; k < 3; k++)
-    out[1 + k] = colour ? value(x.at(11 + k), x.num(14 + lw.L + k * lw.w, lw.w), CLOW << 2, CZERO_1) : 0;
-  int p = colour ? 14 + lw.L + 3 * lw.w : 10;
-  p = group(x, p, out, 4, 4, x.num(5, 3), CLOW << 1, CZERO_4);
-  group(x, p, out, 8, 8, x.num(8, 2), CLOW, ZERO_NONE);
+  const int code = x.num(0, 5), w4 = x.num(5, 3), w8 = x.num(8, 2);
+  const bool colour = code != 0;  // code 0: no mean or level-1 values (all 0), nor sign bits for them
+  int p = head(x, 10, colour ? LUMA_TAB[code] : Lw{0, 0}, CDC_STEP * 8, CLOW << 2, colour ? CZERO_1 : ZERO_NONE, out);
+  p = group(x, colour ? p : 10, out + 4, 4, w4, w4, CLOW << 1, CZERO_4);
+  group(x, p, out + 8, 8, w8, w8, CLOW, ZERO_NONE);
 }
 
 }  // namespace

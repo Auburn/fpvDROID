@@ -191,7 +191,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   90); the front end now keeps a frame open until its stream is whole, 3 symbols (0.12 ms) past its end. Measured on
   the app's recordings of a real VTX: those symbols' units parse, line up with where the frame before left off, and
   join its picture above them. The synthetic transmitter sends frames the same way.
-- **HDZero block format** (`native/dsp/hdz/blocks.cpp`, `tables.h`; fpvDROID's third change to the decoder): what a
+- **HDZero block format** (`native/dsp/hdz/blocks.cpp`, `tables.h`; fpvDROID's change to the block decoder): what a
   block's bits stand for, past what kepyur's notes had, worked out against a goggles' own recording of frames the
   phone also had off the air (an H.264 DVR, 540p90 crop, 36 Mbit/s, matched frame for frame; 250 000 blocks clear of
   the goggles' OSD and of blocks received plainly wrong). The link from this decoder's picture to the DVR's was
