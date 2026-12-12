@@ -44,8 +44,8 @@ static void hiding_badly_received_blocks() {
     hdz::decode_frame(m, b.data(), b.size(), B.data());
     // b's cells with doubts: unit u1's first luma block all doubted (its header and mean: kept), unit u2's colour (both
     // the unit's blocks kept), unit u3's second luma block's level bits (unread: shown), unit u4's first luma block's
-    // sign bits from cell 17 on (bits 34 on: unread), unit u5's first cell's (two header bits: 0.2 x 129 levels, under
-    // the limit), unit u6's second luma block's first eight cells' (16 header bits: 0.2 x 525, over it)
+    // sign bits from cell 17 on (bits 34 on: unread), unit u5's first cell's (two header bits: 0.2 x 132 levels, under
+    // the limit), unit u6's second luma block's first eight cells' (16 header bits: 0.2 x 626, over it)
     const uint8_t both = hdz::kSignDoubt | hdz::kLevelDoubt;
     const int r = m.rows / 2, u1 = 3, u2 = 7, u3 = 11, u4 = 15, u5 = 19, u6 = 23;
     const auto cell = [&](int u, int c) -> uint8_t & { return b[(size_t(r) * m.units + u) * U + c]; };

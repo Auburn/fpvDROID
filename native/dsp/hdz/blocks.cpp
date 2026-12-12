@@ -444,10 +444,11 @@ struct Damage {
   }
 };
 
-// Damage::levels' header: RMS levels, measured on rec-134602, each bit flipped in its blocks in turn.
-constexpr float LUMA_HEADER[21] = {68.0f, 61.3f, 48.8f, 37.3f, 35.0f, 26.6f, 86.1f, 31.0f, 19.7f, 14.6f, 10.0f,
-                                   12.6f, 13.7f, 43.0f, 9.6f,  7.4f,  19.2f, 5.5f,  4.6f,  1.4f,  1.5f};
-constexpr float CHROMA_HEADER[10] = {54.2f, 40.7f, 27.6f, 19.4f, 18.0f, 70.1f, 14.4f, 10.9f, 1.0f, 0.9f};
+// Damage::levels' header: RMS levels, measured on rec-134602 (its first 20 frames, every third unit), each bit flipped
+// in its blocks in turn.
+constexpr float LUMA_HEADER[21] = {70.5f, 61.9f, 53.5f, 42.3f, 43.9f, 34.7f, 94.9f, 41.1f, 25.9f, 20.9f, 14.2f,
+                                   16.7f, 15.0f, 67.2f, 13.6f, 9.3f,  15.4f, 3.6f,  2.4f,  0.2f,  0.2f};
+constexpr float CHROMA_HEADER[10] = {51.7f, 41.6f, 22.9f, 13.7f, 11.2f, 26.1f, 4.5f, 3.1f, 0.1f, 0.1f};
 // A coefficient -> levels, as the inverse DCT scales it (thumb's). The RMS change of a block's pixels for one unit of
 // a coefficient is an eighth of it (the inverse DCT is orthonormal).
 constexpr float LUMA_SCALE = 128.0f / 24576, CHROMA_SCALE = 127.0f / 1920;
