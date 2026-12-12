@@ -273,7 +273,18 @@ void HdzWatch::frontend_loop() {
   CorePin pin(_setup.fast_cores);
   pin.keep(_set.pin);
   std::shared_ptr<hdz::FrontEnd> fe;  // shared with the batches the equalizer thread still holds
-  hdz::Status st{};                   // fe's, after its last block (as made: no front end)
+  // fe's status, after every block: for the radio's status, of the moment as the rest of that is (the EVM and the
+  // antennas' signal are of the last few ms: a copy renewed every 0.1 s read another stretch of a fading signal, 3 to 8
+  // dB of EVM off on a phone's recording, and up to 9 frames short at 90 fps; 2026-12-10, LG G7 bench, where a lock and
+  // a copy a block cost nothing its profile could tell); and for Best's selector on the DSP thread (is the antenna in
+  // use weak?)
+  const auto publish = [this](const hdz::Status &st) {
+    {
+      std::lock_guard<std::mutex> l(_fm);
+      _stat = st;
+    }
+    _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
+  };
   Load load(_load_fe);
   auto t_prev = Clock::now(), t_look = t_prev;  // t_look: the thread's core, every 0.1 s
   bool deep = false;  // the queue is half full and that was logged
@@ -297,17 +308,7 @@ void HdzWatch::frontend_loop() {
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
-      st = fe->status();
-      // For the radio's status, after every block, as the rest of that status is of the moment it is asked: the EVM
-      // and the antennas' signal are of the last few ms, so a copy up to 0.1 s old (one renewed every 0.1 s) reads
-      // another stretch of a fading signal, 3 to 8 dB of EVM off on a phone's recording, and up to 9 frames short at
-      // 90 fps (2026-12-10, LG G7 bench). A lock and a copy a block: nothing the LG G7's profile can tell apart.
-      {
-        std::lock_guard<std::mutex> l(_fm);
-        _stat = st;
-      }
-      // for Best's selector on the DSP thread: is the antenna in use weak?
-      _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
+      publish(fe->status());
       load.add(since_s(ta));
       if (syms.empty()) {
         _epool.give(std::move(syms));
@@ -321,12 +322,7 @@ void HdzWatch::frontend_loop() {
       recycle(blk);
     } else if (fe) {  // no samples for a while (the stream stalled): the old front end and its status go
       fe.reset();
-      st = {};
-      {
-        std::lock_guard<std::mutex> l(_fm);
-        _stat = st;
-      }
-      _fe_locked = false, _fe_reading = 0;
+      publish(hdz::Status{});
     }
     if (since_s(t_look) >= 0.1) {
       t_look = Clock::now();
