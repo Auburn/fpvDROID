@@ -142,16 +142,16 @@ class SymbolKinds {
   // the stream of 5 of 540p90 crop's 4192 frames short (rec-134602, as recorded and with noise at four levels: a
   // picture symbol that a fade has turned is passed over by it) and gained none.
   //
-  // own():the share by the symbol's own power. Only the two rules that weigh how far over the line the share is ask
-  // for it (`over`: points on the axes of a symbol that is not loud, and a LOUDER symbol), so the front end works it
+  // own(): the share by the symbol's own power. Only the two rules that weigh how far over the line the share is ask
+  // for it (points on the axes of a symbol that is not loud: NEAR; a LOUDER symbol: FAR), so the front end works it
   // out for those symbols alone (FrontEnd::own_share), not in the equalizer's loop for every symbol.
   bool picture_cells(uint64_t s, const Shares &c, Place at, const std::invocable auto &own) const {
     if (c.axes < AXES_QAM) return true;
     if (at == Place::Before && c.axes > AXES_EDGE) return false;
     const float loud = loudness(s);
-    const auto over = [&] { return std::min(c.inner, own()) - line(); };
-    if (c.axes > AXES_ON && (loud >= LOUD_AXES || over() < NEAR)) return false;
-    if (loud >= LOUDER && over() < FAR) return false;  // (not asked twice: LOUDER > LOUD_AXES)
+    const bool on_axes = c.axes > AXES_ON;
+    if (on_axes && loud >= LOUD_AXES) return false;
+    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? NEAR : FAR)) return false;
     return c.inner >= line() || (at == Place::Inside && faded_picture(s, c.inner));
   }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
