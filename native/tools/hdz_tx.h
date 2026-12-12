@@ -366,6 +366,7 @@ public:
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
     if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
+    if (!_o.header_kind) _o.header_kind = [](int, int) { return false; };
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
@@ -466,8 +467,7 @@ private:
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame)) &&
-                       !(_o.header_kind && _o.header_kind(_frame, _fsym));
+    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame)) && !_o.header_kind(_frame, _fsym);
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};

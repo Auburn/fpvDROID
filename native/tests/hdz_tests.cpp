@@ -637,8 +637,8 @@ static void late_headers_keep_the_frames_place() {
   o.mode = &m;
   o.offset_hz = 1e6;
   o.snr_db = 35;
-  o.fade_a = [&m](double t) {
-    const hdztx::Place at = hdztx::place_at(m, t);
+  o.fade_a = [](double t) {
+    const hdztx::Place at = hdztx::place_at(hdz::k540p90crop, t);
     return (at.frame == 4 || at.frame == 5) && at.symbol >= 3 && at.symbol < 13 ? 0.001 : 1.0;
   };
   hdztx::Transmitter tx(o);
