@@ -307,7 +307,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   header's kind, as inside every picture) while the front end learns where its pictures begin, three picture symbols
   in a row, and after that from the earliest symbol that one in 256 of its frames' pictures began at, once 256 frames
   have taught (`PictureStart` in `mode.h`). A VTX keeps its format in flight, so what is learned stays for as long as
-  the mode does, through fades and lost locks, and only a frame whose header was seen in a clean signal teaches
+  the mode does, through fades and lost locks, and only a frame begun at its header, in a clean signal, teaches
   (`SymbolKinds::quiet`: the share's line, worked out from the symbols since the last lock or move alone, near its
   clean value): in noise a picture seems to begin early or late, and noise is when the floor is wanted. The earliest
   start and not the commonest: the median of the last 15 frames' starts, as a start was learned
@@ -677,7 +677,11 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   where its symbols' error is over -18 dB, which with `hdz_replay --snr` noise at 20 dB or less was every one of them,
   a sixth of the recording's frames. (The header that ended a symbol later was passed over as the frame's own;
   `start_frame`'s clause for it could not be reached.)
-  Three changes. 1080p30's pictures are taken from 34, the earliest they begin, as 540p90's are from 38. Before a
+  Three changes. 1080p30's pictures are taken from 34, the earliest they begin, as 540p90's are from 38. It stays a
+  measured mode (`PictureStart` learns nothing for it): set back to "from 19, learned", the learner found 34 on
+  rec-221735 eight times in a row (at its 256th frame that taught, after some 9 s), but 22 on the weak rec-214144
+  (some of 1080p30's symbols 20 to 34 are of neither kind); letting a frame begun on schedule teach once its header
+  shows a symbol later changed nothing learned on either. Before a
   frame's picture has begun, a symbol whose points lie on the axes (`axes` over 0.1) is the header's whatever its
   share and its loudness say (`Place::Before`): the header's last symbol has its own kind on one side only, so it is
   hardly louder than the symbols around it (1.07 x, where one of its kind alone inside the picture is 1.14), and with
@@ -690,27 +694,34 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   Measured on the phone's recordings rec-221735 and rec-214144 (1080p30), rec-213551 (720p60) and rec-134602 (540p90
   crop), 8 s each, as recorded and with noise at 20, 14, 10 and 8 dB (two seeds), 36 runs: frames given with their
   cells in place (the first cells taken at the picture's first symbol, as the recording's own symbols show it, and the
-  stream whole), on the main the change went onto (9fed9fc, with a symbol's kind by how its cells lie and the window
-  moved after missing samples) -> with it, as recorded and at the four levels: rec-221735 227 -> 234, 378 -> 468, 376
-  -> 466, 376 -> 466, 293 -> 376 (of 240 frames, and of 480 with noise); rec-214144 27 -> 31, 54 -> 62, 48 -> 56, 48
-  -> 54, 48 -> 54; rec-213551 104 and 189 as before, 140 -> 142, 51 -> 61, 26 -> 33; rec-134602 488 as before, 955 ->
-  962, 935 -> 942, 897 -> 912, 873 -> 875.
-  In all 6533 -> 6975, and frames given with their cells out of place 131 -> 12 (1080p30's 95 -> 0, 720p60's 22 -> 3:
+  stream whole), main 7e85302 -> with it, as recorded and at the four levels: rec-221735 227 -> 234, 378 -> 468, 376
+  -> 466, 375 -> 465, 293 -> 376 (of 240 frames, and of 480 with noise); rec-214144 27 -> 31, 54 -> 62, 48 -> 56, 48
+  -> 54, 48 -> 54; rec-213551 104 and 191 as before, 139 -> 143, 51 -> 63, 26 -> 33; rec-134602 489, 973 and 951 as
+  before, 901 -> 914, 877 -> 880.
+  In all 6576 -> 7007, and frames given with their cells out of place 136 -> 13 (1080p30's 95 -> 0, 720p60's 26 -> 3:
   the header's last symbols before its picture, taken for picture). Frames given at the frames' true starts as an
-  earlier measure has them (the whole header's pattern matched, which puts a late header's frame at its header): 6898
-  -> 7031, no recording or level fewer. Runs kept out of the choice: a third seed 2845 -> 3057 (out of place 58 -> 5),
-  both antennas combined 3681 -> 3866 (73 -> 13), two more 540p90 crop recordings (rec-134613, rec-134831) 2876 ->
-  2880 (24 -> 20), none fewer in any. The parts were measured apart on the main before #79 (dbf7357: 5756 in place, 59
-  out of place): the pictures from 34 alone 5747 (68), the header's rule alone 6003 (59), the pictures from 34 with
-  the line before the picture 5804 (11), all three 6051 (11), and there the final build's frames were the measured
-  rule's in all 36 runs, event for event. On the synthetic transmitter, which now sends 1080p30's late headers
+  earlier measure has them (the whole header's pattern matched, which puts a late header's frame at its header): 6999
+  -> 7102, no recording or level fewer. Runs kept out of the choice: a third seed 2875 -> 3078 (out of place 60 -> 6),
+  both antennas combined 3681 -> 3866 (73 -> 13), two more 540p90 crop recordings (rec-134613, rec-134831) 2885 ->
+  2890 (25 -> 22), none fewer in any. (On 9fed9fc, where the change was made: 6533 -> 6975 and 131 -> 12.) The parts
+  were measured apart on the main before #79 (dbf7357: 5756 in place, 59 out of place): the pictures from 34 alone
+  5747 (68), the header's rule alone 6003 (59), the pictures from 34 with the line before the picture 5804 (11), all
+  three 6051 (11), and there the final build's frames were the measured rule's in all 36 runs, event for event. On
+  7e85302, all but the line: 6666 in place and 354 out of place (rec-221735 at 8 dB 190 and 186 of 480), so the
+  pictures from 34 need it. The line stands before every mode's picture: on the three 540p90 crop recordings
+  (pictures from 55, begun at 55 or 56; 28 runs) 7 frames more in place and 8 fewer out of place, none fewer in any
+  run; on the Nano 90's (three 540p90 and one 540p60, from 38, begun at 38 or 39; each eight times in a row, Combine
+  and antenna A, noise from the first sample at 14 to 8 dB, three draws) the same frames from 12 dB up and on two of
+  the four at every level, and at 10 and 8 dB on the other two 0 to 8 fewer of about 680 static (over 30 % of their 8
+  x 8 blocks off the clean picture), none more. On the synthetic transmitter, which now sends 1080p30's late headers
   (through every other three cycles), at 14 dB the late frames no longer go (20 -> 23 frames of 27 sent), and with
   every fourth header late from the first frame on, the late frames come whole where they had 0.53 of their cells
   right clean and 0.30 at 8 dB (`kp_hdz_tests` `late_headers_as_recorded`; the line before the picture is
-  `kp_hdz_rules_tests`'). Cost: nothing in the per-carrier loops (on arm64 the same 34 loops of the same lengths but
-  `frame_symbol`'s own, 380 -> 405 instructions once a symbol; `hdz_replay --bench`, the best of 8 by turns on the
-  three modes' recordings against 9fed9fc: all stages together -2.7 %, +0.3 % and -0.4 %, the equalize stage -2.4 %,
-  0.0 % and 0.0 %, which is scatter).
+  `kp_hdz_rules_tests`'). Cost: nothing in the per-carrier loops (on arm64, against main 7e85302, every loop of
+  `equalize_symbol`, `equalize_in`, `take_cells` and `frame_symbol` the same length; `frame_symbol` 433 -> 445
+  instructions and `start_frame` 234 -> 250, once a symbol; `hdz_replay --bench`, the least of 10 by turns against
+  7e85302 on five recordings: the equalize stage within +0.6 % with g++ and 0.0 % with clang, all stages -0.6 to
+  +1.0 % and -0.4 to +0.2 %, which is scatter).
   Tried and left (on dbf7357). The frame moved to its header, the next frames' places taken from the longer gap: the
   same frames (6050 for 6051), with more to keep, and a header whose first symbol noise took for a picture symbol ends
   a symbol late too, where the frame is in place. A frame begun on schedule judged as the others are (noise alone), or
@@ -718,12 +729,12 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   1080p30's at 10 and 8 dB (302 -> 324, 139 -> 221); but on an input made too strong (rec-221735's samples times 3 to
   8 and limited, from 2 s to 4 s) it gave about 50 frames of garbage in those 2 s (0.11 of their cells right) where
   the -18 dB rule gives none, and those frames' symbols measure as a 14 dB signal's do (error -13 dB, share 0.28,
-  `axes` -0.52): nothing in a symbol tells them apart. So that rule stands, and on 9fed9fc with the change it still
-  gives up 191 frames begun on schedule with their cells in place over the 36 runs (1080p30 26, all at 8 dB; 720p60
-  47; 540p90 crop 118), where 6975 are given. The line before the picture at the picture's end as well: 5 of 540p90
-  crop's 4192 frames cut short, none gained. That line at 0.2: one frame more out of place at 8 dB. Not on a phone.
-  Measurements and scripts: `logs/sched` of the PR's worktree (`place.py` the measure, `layout.py` the frames'
-  layout).
+  `axes` -0.52): nothing in a symbol tells them apart. So that rule stands, and on 7e85302 with the change it still
+  gives up 188 frames begun on schedule with their cells in place over the 36 runs (1080p30 26, all at 8 dB; 720p60
+  46; 540p90 crop 116), where 7007 are given in place. The line before the picture at the picture's end as well: 5
+  of 540p90 crop's 4192 frames cut short, none gained. That line at 0.2: one frame more out of place at 8 dB. Not on a
+  phone. Measurements and scripts: `logs/sched` of the PR's worktree (`place.py` the measure, `layout.py` the frames'
+  layout) and its review's (`logs/pr88-review`).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from

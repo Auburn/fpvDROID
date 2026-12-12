@@ -316,19 +316,21 @@ class VtxMode {
 // against 31 to 41 taken from symbol 19 and 14 to 27 from the median of the last frames' starts, as a start was
 // learned then; and since a symbol's kind is told by how its cells lie, symbol_kind.h picture_cells, the frames that
 // came as static: 14 to 21 of the 60 given, against half to all of them from 19 and 17 to 59 from that median; and
-// since a symbol before the frame's picture has begun whose points lie on the axes is the header's, SymbolKinds::
+// since a symbol before the frame's picture has begun whose points lie on the axes is the header's, symbol_kind.h
 // Place::Before: on a 1080p30 recording with noise added to 8 dB the header's last symbol was taken for picture in
-// half the frames without it, in 1 of 100 with it; PLACEHOLDER-540P90). Taken
-// from a later symbol, every frame that begins earlier loses that symbol's cells and has the rest moved, noise or
-// not: from 39, 540p90's frames that begin at 38 (two or four in its cycle of 11) came as static, 9 to 19 a second,
-// and 540p60's two in 59; so the earliest start is the floor, even where it is rare. A VTX whose pictures begin
-// earlier than its mode's picture_from would have those frames cut the same way.
+// half the frames without it, in 1 of 100 with it; on the three 540p90 recordings and 540p60's, each eight times in
+// a row with noise from the first sample, three draws, on main 7e85302: the same frames from 12 dB up and on two of
+// them at every level, and at 10 and 8 dB on the other two 0 to 8 fewer of about 680 static, none more). Taken from
+// a later symbol, every frame that begins earlier loses that symbol's cells and has the rest moved, noise or not:
+// from 39, 540p90's frames that begin at 38 (two or four in its cycle of 11) came as static, 9 to 19 a second, and
+// 540p60's two in 59; so the earliest start is the floor, even where it is rare. A VTX whose pictures begin earlier
+// than its mode's picture_from would have those frames cut the same way.
 //
 // One whose picture_from was not measured (960x720p60) has its pictures taken from there (symbol 19) while the front
 // end learns where they begin, and after that from the earliest symbol a share of its frames' pictures began at (one
 // frame in SHARE, two at least), once ENOUGH frames have taught. A VTX does not change its format in flight, so what
-// is learned is kept for as long as the mode stands, through fades and lost locks, and a frame teaches only when its
-// header was seen and the signal is clean (SymbolKinds::quiet). In noise a picture seems to begin early or late
+// is learned is kept for as long as the mode stands, through fades and lost locks, and a frame teaches only when it
+// began at its header and the signal is clean (SymbolKinds::quiet). In noise a picture seems to begin early or late
 // (MEASURED on the 540p90 recording above: every frame's start told right clean and at 16 dB, one of 86 wrong at 14
 // dB, one of 81 at 12, 15 of 63 at 10, at ten symbols from 19 to 37), and noise is when the floor is wanted, not when
 // it can be found. The earliest start, the floor above, and not the commonest: learned as the median of the last 15
@@ -406,7 +408,7 @@ class PictureStart {
   // at these offsets as at those of the 48 bytes this was before; an 8-byte move once made two of them longer)
   uint16_t began_[SPAN] = {};    // how many frames' pictures began at each symbol from first_ on
   bool learn_ = false;           // from_ is learned (a mode whose picture_from was not measured)
-  bool header_ = false;          // the frame under way began at its header: its picture's beginning is learned from
+  bool header_ = false;          // the frame under way began at its header (frame_begins): it may teach
   int first_ = 0, from_ = 0;     // the mode's picture_from, and where its pictures are taken from
   int run_ = 0;                  // the frame's picture symbols in a row from its picture_from, up to 3
   unsigned n_ = 0;               // frames that have taught (the counts' sum)
