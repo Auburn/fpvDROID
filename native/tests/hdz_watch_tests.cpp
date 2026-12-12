@@ -378,6 +378,28 @@ static void a_watch_cut_short(const Banks &banks) {
   CHECK(frames >= 0);  // (it came back)
 }
 
+// Samples that stop, as when the stream stalls: once the front-end thread has waited 0.2 s for a block, its front end
+// goes and the status says so at once (no lock, no frames, no antenna's signal), where the next block would make a
+// new one.
+static void a_watch_whose_samples_stop(const Banks &banks) {
+  HdzWatch::Settings settings;
+  HdzWatch watch({kOffsetHz, Diversity::Combine, true}, settings, [](const Frame &) {});
+  play(watch, banks, 2);
+  const HdzWatch::Status during = watch.status();
+  HdzWatch::Status after = during;
+  for (int i = 0; i < 300 && after.fe.locked; i++) {  // (3 s at most)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    after = watch.status();
+  }
+  if (g_verbose)
+    std::printf("samples stop: during %s, %llu frames; after %s, %llu frames, signal %.1f / %.1f dB\n",
+                during.fe.locked ? "locked" : "unlocked", (unsigned long long)during.fe.frames,
+                after.fe.locked ? "locked" : "unlocked", (unsigned long long)after.fe.frames, after.snr_db[0],
+                after.snr_db[1]);
+  CHECK(during.fe.locked && during.fe.frames > 0);
+  CHECK(!after.fe.locked && after.fe.frames == 0 && after.snr_db[0] == 0 && after.snr_db[1] == 0);
+}
+
 // A watch before its first bank says so in the same keys.
 static void a_watch_not_yet_begun() {
   std::ostringstream o;
@@ -587,6 +609,7 @@ int main(int argc, char **argv) {
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
+  a_watch_whose_samples_stop(banks);
   std::printf("kp_hdz_watch_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
