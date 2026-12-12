@@ -1,17 +1,21 @@
-// kp_hdz_rules_tests: the rules the HDZero front end goes by, each by itself on numbers, no samples (ctest:
+// kp_hdz_rules_tests: the rules the HDZero decoder goes by, each by itself on numbers, no samples (ctest:
 // "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it,
-// where a mode's pictures are taken from (dsp/hdz/mode.h), and how a symbol's kind is told and whether it brings
-// picture cells (dsp/hdz/symbol_kind.h). The decoder as a whole on the synthetic transmitter is kp_hdz_tests'
-// (hdz_tests.cpp).
+// where a mode's pictures are taken from (dsp/hdz/mode.h), how a symbol's kind is told and whether it brings picture
+// cells (dsp/hdz/symbol_kind.h), and what a block's bits stand for (dsp/hdz/blocks.cpp). The decoder as a whole on
+// the synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
+#include "blocks.h"
 #include "hdz_tx.h"
 #include "mode.h"
 #include "symbol_kind.h"
+#include "tables.h"
 
 using namespace kp;
 
@@ -235,24 +239,33 @@ static void where_pictures_are_taken_from() {
   CHECK(p.from() == from + PS::SPAN - 1);
 }
 
-// How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
-// noise, by the median of the last symbols' shares of cells on the inner points: at 8 dB the header's kind have 0.141
-// there, over the fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the
-// median. And a symbol under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the
-// symbols around it, as the header's kind are.
+// How a symbol's kind is told by its share of cells on the inner points (symbol_kind.h), where how its cells lie
+// does not say (a_symbols_kind_by_how_its_cells_lie has that). The line between picture symbols and the header's kind
+// follows the noise, by the median of the last symbols' shares: at 8 dB the header's kind have 0.141 there, over the
+// fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the median. And a symbol
+// under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the symbols around it,
+// as the header's kind are.
 static void the_kinds_of_symbol() {
   constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
   hdz::SymbolKinds k(kLook);
   uint64_t s = 0;
-  const auto pictures = [&](int n, float share) {  // n symbols with that share: how many are picture symbols
+  // n symbols with that share, their cells lying neither way (a fade's dip): how many are picture symbols
+  const auto pictures = [&](int n, float share) {
     int got = 0;
-    for (int i = 0; i < n; i++) got += k.picture(s++, share);
+    for (int i = 0; i < n; i++) got += k.picture(s++, {.inner = share, .own = share, .axes = 0.0f});
     return got;
   };
   CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
   CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
   CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
   CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
+  // cells that lie as neither kind's (noise, or the front end's window off the symbols: about 0, whatever the share),
+  // against a picture symbol's with noise and the header's kind's
+  const auto neither = [](float axes, float share) {
+    return hdz::SymbolKinds::neither({.inner = share, .own = share, .axes = axes});
+  };
+  CHECK(neither(0.0f, 0.41f) && neither(-0.06f, 0.26f) && neither(0.2f, 0.48f));
+  CHECK(!neither(-0.6f, 0.29f) && !neither(-0.98f, 0.26f) && !neither(0.96f, 0.01f) && !neither(0.6f, 0.14f));
   // symbols as they come, each asked about kLook later (as the front end equalizes them): all as loud as each other
   // but the 50th
   bool first = true, quiet = false, under_fixed = true, loud = true;
@@ -268,13 +281,48 @@ static void the_kinds_of_symbol() {
   CHECK(!k.faded_picture(60, 0.15f));
 }
 
+// A symbol's kind by how its cells lie (symbol_kind.h picture: `axes`, 16QAM -1, about -0.6 with noise; the header's
+// kind's points on the axes +1), which comes before its share wherever it is sure: the header's kind whose share is
+// over the line (a fast fall of the signal, the running scale lagging: up to 1; a real VTX's header on rec-221735:
+// 0.15 with the line at 0.128), which the line alone took for picture symbols, so that the header's run of 13 was
+// not seen; and picture symbols whose share is under it (a fade's end), 13 of which began a frame where none was.
+// Where the lie does not say, the line. And the line itself is where it was: it goes by the shares alone.
+static void a_symbols_kind_by_how_its_cells_lie() {
+  constexpr int kLook = 15;
+  hdz::SymbolKinds k(kLook), by_share(kLook);
+  uint64_t s = 0;
+  const auto picture = [&](float share, float axes) {  // (the rule does not ask the share by the symbol's own power)
+    by_share.picture(s, {.inner = share, .own = share, .axes = 0.0f});  // the same shares, their lie unknown
+    return k.picture(s++, {.inner = share, .own = share, .axes = axes});
+  };
+  int clean = 0;  // clean picture symbols: the line at 0.129
+  for (int i = 0; i < 200; i++) clean += picture(0.258f, -0.9f);
+  CHECK(clean == 200 && std::fabs(k.line() - 0.129f) < 1e-4f);
+  // points on the axes are the header's kind: clean, in a fall (every point inside the inner square), with a share
+  // just over the line, and in noise (fewer of their cells by the axes: 0.6)
+  CHECK(!picture(0.003f, 0.99f) && !picture(0.99f, 0.96f) && !picture(0.152f, 0.98f) && !picture(0.141f, 0.6f));
+  CHECK(!picture(0.30f, 0.25f));  // (sure from 0.2: lower than the cells' rule asks, a_symbols_cells_by_how_they_lie)
+  // 16QAM's cells are a picture symbol's: a fade's end (the scale too small, no point inside), and in noise
+  CHECK(picture(0.0f, -0.7f) && picture(0.05f, -0.2f));
+  // neither: the line (a header's-kind symbol in a fade's dip is lost as before, noise alone is a picture symbol)
+  CHECK(picture(0.20f, 0.1f) && !picture(0.11f, 0.1f) && picture(0.43f, 0.0f) && !picture(0.05f, -0.1f));
+  // a header: 13 in a row of the header's kind, whatever their shares
+  int run = 0;
+  for (int i = 0; i < 13; i++) run += !picture(i % 2 ? 0.14f : 0.9f, 0.97f);
+  CHECK(run == 13);
+  // the line went by the shares alone: where it would be had none of them been told by its lie
+  for (int i = 0; i < 2 * hdz::SymbolKinds::WIN; i++) picture(i % 3 ? 0.30f : 0.02f, i % 3 ? -0.6f : 0.9f);
+  CHECK(k.line() == by_share.line() && k.line() > 0.129f);
+}
+
 // Whether a symbol inside a frame brings picture cells (symbol_kind.h picture_cells): first by how its cells lie
 // (`axes`: 16QAM -1, about -0.6 with noise; the header's kind's points on the axes +1), where the share's line and
 // the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture).
 static void a_symbols_cells_by_how_they_lie() {
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook);
-  for (uint64_t s = 0; s < 200; s++) k.picture(s, 0.258f);  // clean: the line at 0.129
+  // clean picture symbols: the line at 0.129
+  for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .own = 0.258f, .axes = -0.9f});
   CHECK(std::fabs(k.line() - 0.129f) < 1e-4f);
   // symbols as they come, each asked about kLook later (as the front end equalizes them): as loud as each other but 50
   // (1.3 x: the header's kind's) and 60 (1.12 x)
@@ -316,13 +364,105 @@ static void a_symbols_cells_by_how_they_lie() {
   CHECK(k.loudness(60) < 0 && cells(60, 0.20f, 0.2f) && !cells(60, 0.15f, 0.9f) && cells(60, 0.20f, -0.4f));
 }
 
+// The values a block's bits stand for (blocks.cpp luma, chroma), on blocks made by hand: the steps by where a group
+// starts (more than 48 and more than 64 bits before it), a size of 0 by its sign, bits past the block's end read as 0
+// (a size cut by the end, a group wholly past it), and the codes kepyur's tables had left unread.
+static void the_block_values() {
+  using hdztx::detail::put;
+  uint8_t b[88];
+  int32_t c[64];
+  const auto header = [&](int code, int v4, int cf, int v12, int v16, int v24) {
+    std::fill(b, b + 88, 0);
+    put(b, 0, 6, code), put(b, 6, 3, v4), put(b, 9, 4, cf), put(b, 13, 3, v12), put(b, 16, 3, v16), put(b, 19, 2, v24);
+  };
+  const auto same = [&](int first, std::initializer_list<int32_t> want) {
+    bool ok = true;
+    int k = first;
+    for (int32_t w : want) ok = ok && c[k++] == w;
+    if (!ok) {
+      std::fprintf(stderr, "coefficients from %d:", first);
+      for (size_t i = 0; i < want.size(); i++) std::fprintf(stderr, " %d", c[first + int(i)]);
+      std::fprintf(stderr, "\n");
+    }
+    return ok;
+  };
+  // every group: code 42 = an 8-bit mean and level-1 values of 2 bits, so 4 to 7 start at bit 39
+  header(42, 2, 12, 1, 2, 3);
+  b[21] = 1, put(b, 25, 8, 100);        // the mean: -100
+  b[23] = 1, put(b, 33, 2, 2);          // level 1: +2, -0, +0
+  b[39] = b[41] = 1, put(b, 43, 2, 3), put(b, 49, 2, 1);  // 4 to 7 (2 bits): -3, +0, -0, +1; 8 to 11 start at 51
+  b[53] = b[54] = 1, put(b, 55, 2, 1), put(b, 59, 4, 9);  // 8 to 11, code 12 = widths 2, 2, 4, 4: +1, +0, -9, -0
+  b[69] = b[70] = 1, b[71] = b[73] = 1;                   // 12 to 15 from 67 (1 bit): +1, +0, -1, -0
+  b[76] = b[77] = 1, put(b, 83, 2, 3), b[87] = 1;         // 16 to 23 from 75 (2 bits): +3, -0, a -2 cut to its top bit
+  hdz::luma_coefficients(b, c);
+  CHECK(same(0, {-100 * 1024, 2 * 1024, -512, 384}));
+  CHECK(same(4, {-3 * 2048, 768, -1024, 2048}));
+  CHECK(same(8, {2048, 768, -9 * 2048, -1024}));        // starts at 51: 2 low bits dropped
+  CHECK(same(12, {4096, 768, -4096, -1024}));           // starts past 64: 3 dropped, the zeros as before
+  CHECK(same(16, {3 * 3072, 0, -2 * 3072, 0, 0, 0, 0, 0}));  // past 64: 2 dropped; a 0 is 0; the cut size counts
+  CHECK(same(24, {0, 0, 0, 0, 0, 0, 0, 0}));            // wholly past the end, and a 0 there is 0
+  for (int k = 32; k < 64; k++) CHECK(c[k] == 0);
+  // groups with a width wholly past the end are sizes of 0 with a plus sign; with no width they are nothing
+  header(48, 7, 1, 1, 1, 1);  // level-1 values of 8 bits: 4 to 7 from 57, 8 to 11 from 89
+  hdz::luma_coefficients(b, c);
+  CHECK(same(0, {0, 384, 384, 384, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768}));
+  CHECK(same(16, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+  header(48, 7, 0, 0, 0, 0);
+  hdz::luma_coefficients(b, c);
+  CHECK(same(8, {0, 0, 0, 0, 0, 0, 0, 0}));
+  // the switch points: 8 to 11 starting at 64 and at 65, 12 to 15 after them
+  header(45, 3, 1, 1, 0, 0), b[68] = 1, b[76] = 1;  // code 45: 8 + 3 x 5 bits, 4 to 7 from 48, 8 to 11 from 64
+  hdz::luma_coefficients(b, c);
+  CHECK(c[8] == 2048 && c[12] == 4096);
+  header(6, 3, 1, 0, 0, 0), b[69] = 1;  // code 6: 6 + 3 x 6 bits, 4 to 7 from 49, 8 to 11 from 65
+  hdz::luma_coefficients(b, c);
+  CHECK(c[8] == 4096);
+  // 16 to 23 starting at 48, at 49 and at 65; 24 to 31 after them, always on the low bits
+  header(45, 0, 0, 0, 1, 1), b[56] = 1, b[64] = 1, b[72] = 1;
+  hdz::luma_coefficients(b, c);
+  CHECK(c[16] == 768 && c[24] == -768);
+  header(6, 0, 0, 0, 1, 0), b[57] = 1;
+  hdz::luma_coefficients(b, c);
+  CHECK(c[16] == 2 * 768);
+  header(6, 3, 0, 0, 1, 0), b[73] = 1;
+  hdz::luma_coefficients(b, c);
+  CHECK(c[16] == 4 * 768);
+  // the codes found: 53 = a 1-bit mean and level-1 values of 5 bits; the 8-11 field's 4 = widths 0, 0, 3, 3
+  header(53, 1, 4, 0, 0, 0);
+  b[25] = 1, put(b, 26, 5, 17), b[45] = 1;  // 4 to 7 from 41 (1 bit), 8 to 11 from 49
+  b[50] = 1, put(b, 53, 3, 5);
+  hdz::luma_coefficients(b, c);
+  CHECK(same(0, {1024, 17 * 1024, 384, 384, 2048, 768, 768, 768}));
+  CHECK(same(8, {768, -1024, 5 * 2048, 768}));
+  for (int code : {51, 52, 54}) CHECK(hdz::LUMA_TAB[size_t(code)].L >= 0);
+  for (const hdz::Ab &ab : hdz::CFIELD) CHECK(ab.a >= 0 && ab.b >= 0);
+
+  // colour: code 9 = a 2-bit mean, level-1 values of 1 bit; 4 to 7 from 19 (1 bit), 8 to 15 from 27 (1 bit)
+  uint8_t cb[36] = {};
+  put(cb, 0, 5, 9), put(cb, 5, 3, 1), put(cb, 8, 2, 1);
+  cb[10] = 1, put(cb, 14, 2, 3);  // the mean: -3
+  cb[12] = 1, cb[16] = 1;         // level 1: +1, -0, +0
+  cb[19] = cb[21] = 1, cb[23] = cb[24] = 1;  // 4 to 7: -1, +1, -0, +0
+  cb[28] = 1, cb[35] = 1;         // 8 to 15: +1 (its size the block's last bit), -0, the rest past the end
+  hdz::chroma_coefficients(cb, c);
+  CHECK(same(0, {-3 * 256, 160, -80, 60, -80, 80, -40, 20}));
+  CHECK(same(8, {40, 0, 0, 0, 0, 0, 0, 0}));
+  for (int k = 16; k < 64; k++) CHECK(c[k] == 0);
+  std::fill(cb, cb + 36, 0);
+  put(cb, 5, 3, 1), cb[14] = 1;  // code 0, no colour: 4 to 7 start at bit 10
+  hdz::chroma_coefficients(cb, c);
+  CHECK(same(0, {0, 0, 0, 0, 80, 20, 20, 20}));
+}
+
 int main() {
   the_vtx_says_its_mode();
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
   where_pictures_are_taken_from();
   the_kinds_of_symbol();
+  a_symbols_kind_by_how_its_cells_lie();
   a_symbols_cells_by_how_they_lie();
+  the_block_values();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
