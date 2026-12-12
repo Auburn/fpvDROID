@@ -1,17 +1,21 @@
-// kp_hdz_rules_tests: the rules the HDZero front end goes by, each by itself on numbers, no samples (ctest:
+// kp_hdz_rules_tests: the rules the HDZero decoder goes by, each by itself on numbers, no samples (ctest:
 // "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it,
-// where a mode's pictures are taken from (dsp/hdz/mode.h), and how a symbol's kind is told and whether it brings
-// picture cells (dsp/hdz/symbol_kind.h). The decoder as a whole on the synthetic transmitter is kp_hdz_tests'
-// (hdz_tests.cpp).
+// where a mode's pictures are taken from (dsp/hdz/mode.h), how a symbol's kind is told and whether it brings picture
+// cells (dsp/hdz/symbol_kind.h), and what a block's bits stand for (dsp/hdz/blocks.cpp). The decoder as a whole on
+// the synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
+#include "blocks.h"
 #include "hdz_tx.h"
 #include "mode.h"
 #include "symbol_kind.h"
+#include "tables.h"
 
 using namespace kp;
 
@@ -162,50 +166,77 @@ static void a_reading_votes_where_its_frame_ends() {
 }
 
 // Where a mode's pictures are taken from (mode.h PictureStart), and when a frame's has begun: at three picture symbols
-// in a row. A measured mode's are taken from its picture_from, wherever its frames' pictures begin (540p90's at 38 or
-// 39: learned, the median was 39 and cut those that begin at 38). One not measured (960x720p60) from its picture_from
-// until five frames' pictures have begun, then from the median of where the last ones began: a few begun early (noise)
-// do not move it, a frame begun on schedule, its header not seen, is not learned from, and what was learned goes with
-// the mode. (The synthetic transmitter's frames come whole at 8 dB with or without the learning, so kp_hdz_tests does
-// not show it.)
+// in a row. A measured mode's are taken from its picture_from, wherever its frames' pictures begin. One not measured
+// (960x720p60) from its picture_from until ENOUGH frames have taught where theirs begin, then from the earliest symbol
+// a SHARE-th of them began at: the earlier of two starts however few frames have it (540p90's 38 in 4 frames of 11,
+// 540p60's in 2 of 59: the median of the last 15, which this replaces, took the later and cut those frames), and not a
+// start one frame alone had. What it has learned stays for as long as the mode does: frames that do not teach (begun
+// on schedule, or in a signal that is not clean) change nothing, however many and wherever they begin; an earlier
+// start that shows later is taken at once, a later one only when the start it has is down to half a share; and it
+// goes with the mode.
 static void where_pictures_are_taken_from() {
+  using PS = hdz::PictureStart;
   // n frames of mode m whose pictures begin at symbol `at` (the symbols before it of the header's kind), as the front
   // end gives them: from the mode's picture_from on
-  const auto frames = [](hdz::PictureStart &p, const hdz::Mode &m, int n, int at, bool header = true) {
+  const auto frames = [](PS &p, const hdz::Mode &m, int n, int at, bool header = true, bool quiet = true) {
     for (int f = 0; f < n; f++) {
-      p.frame_begins();
-      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, header);
+      p.frame_begins(header);
+      for (int s = m.picture_from; s < at + 3; s++) p.symbol(s, s >= at, quiet);
     }
   };
   const hdz::Mode &p90 = hdz::k540p90, &wide = hdz::k960x720p60;
   CHECK(p90.measured && p90.picture_from == 38 && !wide.measured);
-  hdz::PictureStart p(p90);
-  frames(p, p90, 7, 39), frames(p, p90, 4, 38), frames(p, p90, 7, 39);  // its cycle of 11, and on
+  PS p(p90);
+  for (int cycle = 0; cycle < 40; cycle++) frames(p, p90, 4, 38), frames(p, p90, 7, 39);  // its cycle of 11
   CHECK(p.from() == 38);
   // begun: at the third picture symbol in a row, not at two and one after a symbol of the header's kind
-  p.frame_begins();
+  p.frame_begins(true);
   for (const int s : {38, 39}) p.symbol(s, true, true);
   p.symbol(40, false, true), p.symbol(41, true, true), p.symbol(42, true, true);
   CHECK(!p.begun());
   p.symbol(43, true, true);
   CHECK(p.begun());
-  p.frame_begins();
+  p.frame_begins(true);
   CHECK(!p.begun());
-  // not measured: learned
+
+  // not measured: learned, once enough frames have taught
+  const int from = wide.picture_from, enough = int(PS::ENOUGH);
   p.mode(wide);
-  CHECK(p.from() == wide.picture_from);
-  frames(p, wide, 4, 58);
-  CHECK(p.from() == wide.picture_from);  // four frames are too few
+  CHECK(p.from() == from);
+  frames(p, wide, 1, from);  // (one frame begun at the mode's picture_from itself, by noise: that is no start either)
+  frames(p, wide, enough - 2, 58);
+  CHECK(p.from() == from);
   frames(p, wide, 1, 58);
   CHECK(p.from() == 58);
-  frames(p, wide, 3, 30);  // noise began three early
+  // frames that do not teach change nothing, and one frame begun early (noise) is no start
+  frames(p, wide, 2000, 30, false), frames(p, wide, 2000, 30, true, false);  // (begun on schedule; not clean)
+  frames(p, wide, 1, 40);
   CHECK(p.from() == 58);
-  frames(p, wide, 40, 57, false);  // on schedule: may be a symbol off
+  // an earlier start is taken at once when two frames have it; the later is gone back to only when the earlier one's
+  // frames are down to half a share (here two frames of 6 x SHARE)
+  frames(p, wide, 1, 56);
   CHECK(p.from() == 58);
-  frames(p, wide, 8, 57);  // the last 15: eight at 57, four at 58, three at 30
+  frames(p, wide, 1, 56);
+  CHECK(p.from() == 56);
+  frames(p, wide, 6 * int(PS::SHARE) - enough - 5, 58);
+  CHECK(p.from() == 56);
+  frames(p, wide, 5, 58);
+  CHECK(p.from() == 58);
+  // two starts by turns: the earlier, from the first moment (the median took the later: 540p90's static frames)
+  p.mode(wide);
+  CHECK(p.from() == from);
+  for (int cycle = 0; cycle < 24; cycle++) frames(p, wide, 4, 57), frames(p, wide, 7, 58);  // 264 frames
   CHECK(p.from() == 57);
-  p.mode(p90), p.mode(wide);
-  CHECK(p.from() == wide.picture_from);
+  // ... and when few frames have it (2 in 59), through the counts' halving (FULL frames) and long after
+  p.mode(wide);
+  for (int i = 0; i < 5; i++) frames(p, wide, 2, 57), frames(p, wide, 57, 58);  // 295 frames
+  CHECK(p.from() == 57);
+  for (int i = 0; i < 3 * int(PS::FULL) / 59; i++) frames(p, wide, 2, 57), frames(p, wide, 57, 58);
+  CHECK(p.from() == 57);
+  // a start past the symbols counted is taken as the last of them
+  p.mode(wide);
+  frames(p, wide, enough, from + PS::SPAN + 6);
+  CHECK(p.from() == from + PS::SPAN - 1);
 }
 
 // How a symbol's kind is told by its share of cells on the inner points (symbol_kind.h), where how its cells lie
@@ -213,7 +244,8 @@ static void where_pictures_are_taken_from() {
 // follows the noise, by the median of the last symbols' shares: at 8 dB the header's kind have 0.141 there, over the
 // fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the median. And a symbol
 // under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the symbols around it,
-// as the header's kind are.
+// as the header's kind are. And the signal is clean enough to learn where pictures begin from (quiet: mode.h
+// PictureStart) by the line, once the run's own symbols have made it, and not before.
 static void the_kinds_of_symbol() {
   constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
   hdz::SymbolKinds k(kLook);
@@ -248,6 +280,19 @@ static void the_kinds_of_symbol() {
   CHECK(k.faded_picture(60, 0.15f));
   k.reset();  // a new run of symbols: none of those came in it
   CHECK(!k.faded_picture(60, 0.15f));
+  // clean: once WIN symbols of the run have come (until then the line is partly the one reset() puts where a clean
+  // signal has it); not at 8 dB; nor in the first 60 symbols of a run at 8 dB, though the line is still the reset's
+  const int win = hdz::SymbolKinds::WIN;
+  CHECK(!k.quiet());
+  pictures(win - 1, 0.258f);
+  CHECK(!k.quiet());
+  pictures(1, 0.258f);
+  CHECK(k.quiet());
+  pictures(win, 0.327f);
+  CHECK(!k.quiet());
+  k.reset();
+  pictures(60, 0.327f);
+  CHECK(!k.quiet() && k.line() < 0.14f);
 }
 
 // A symbol's kind by how its cells lie (symbol_kind.h picture: `axes`, 16QAM -1, about -0.6 with noise; the header's
@@ -286,8 +331,10 @@ static void a_symbols_kind_by_how_its_cells_lie() {
 
 // Whether a symbol inside a frame brings picture cells (symbol_kind.h picture_cells): first by how its cells lie
 // (`axes`: 16QAM -1, about -0.6 with noise; the header's kind's points on the axes +1), where the share's line and
-// the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture).
+// the loudness do not speak against it; else as before (the line, and faded_picture where inside the picture). Before
+// the frame's picture has begun, points on the axes alone make a symbol the header's.
 static void a_symbols_cells_by_how_they_lie() {
+  using Place = hdz::SymbolKinds::Place;
   constexpr int kLook = 15;
   hdz::SymbolKinds k(kLook);
   // clean picture symbols: the line at 0.129
@@ -302,7 +349,7 @@ static void a_symbols_cells_by_how_they_lie() {
   // a symbol inside the picture, its share by its own power the same as by the running scale (as it is outside a
   // fast fade)
   const auto cells = [&](uint64_t s, float share, float axes) {
-    return k.picture_cells(s, {.inner = share, .own = share, .axes = axes}, true);
+    return k.picture_cells(s, {.inner = share, .own = share, .axes = axes}, Place::Inside);
   };
   until(40);
   CHECK(std::fabs(k.loudness(40) - 1.0f) < 1e-4f);
@@ -314,13 +361,28 @@ static void a_symbols_cells_by_how_they_lie() {
   // which reads as the header's kind. Its share by its own power says the same; a fast fade's start, where the running
   // scale is too big and every symbol's points shrink into the inner square (the share 1 or near it), does not move
   // that one
-  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, {.inner = 0.20f, .own = 0.26f, .axes = 0.5f}, true));
-  CHECK(!k.picture_cells(40, {.inner = 0.28f, .own = 0.01f, .axes = 0.73f}, true));
-  CHECK(!k.picture_cells(40, {.inner = 0.99f, .own = 0.0f, .axes = 0.96f}, true));
+  CHECK(cells(40, 0.20f, 0.5f) && k.picture_cells(40, {.inner = 0.20f, .own = 0.26f, .axes = 0.5f}, Place::Inside));
+  CHECK(!k.picture_cells(40, {.inner = 0.28f, .own = 0.01f, .axes = 0.73f}, Place::Inside));
+  CHECK(!k.picture_cells(40, {.inner = 0.99f, .own = 0.0f, .axes = 0.96f}, Place::Inside));
   // not sure how they lie (a fade's dip, near 0): as before
   CHECK(cells(40, 0.20f, 0.2f) && !cells(40, 0.05f, 0.2f));  // (under the fixed line: not a picture symbol)
   CHECK(cells(40, 0.11f, 0.2f));  // faded_picture: inside the picture only
-  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.2f}, false));
+  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.2f}, Place::End));
+  // Before the frame's picture has begun: the header's last symbol as a 1080p30 recording had it with noise at 8 dB
+  // (its points on the axes +0.27 to +0.54, its share 0.01 to 0.05 over the line, 1.07 x as loud as the symbols
+  // around it, the picture's on one side) is the header's, where inside a picture or at its end the line has it; a
+  // turned 16QAM symbol's share does not make it the picture's there; and the picture's first symbol (-0.13 at the
+  // least of nine in ten) is the picture's, as is one whose cells lie nowhere in particular and whose share is over
+  // the line
+  for (const float axes : {0.27f, 0.43f, 0.54f}) {
+    const hdz::SymbolKinds::Shares last{.inner = k.line() + 0.04f, .own = k.line() + 0.04f, .axes = axes};
+    CHECK(!k.picture_cells(40, last, Place::Before));
+    CHECK(k.picture_cells(40, last, Place::Inside) && k.picture_cells(40, last, Place::End));
+  }
+  CHECK(!k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = 0.5f}, Place::Before));
+  CHECK(k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = -0.13f}, Place::Before));
+  CHECK(k.picture_cells(40, {.inner = 0.20f, .own = 0.20f, .axes = 0.05f}, Place::Before));
+  CHECK(!k.picture_cells(40, {.inner = 0.11f, .own = 0.11f, .axes = 0.05f}, Place::Before));  // (not a faded one there)
   until(50);
   CHECK(std::fabs(k.loudness(50) - 1.3f) < 1e-4f);
   CHECK(cells(50, 0.05f, -0.5f));  // 16QAM, however loud (a picture symbol whose neighbours have faded)
@@ -333,6 +395,96 @@ static void a_symbols_cells_by_how_they_lie() {
   CHECK(k.loudness(60) < 0 && cells(60, 0.20f, 0.2f) && !cells(60, 0.15f, 0.9f) && cells(60, 0.20f, -0.4f));
 }
 
+// The values a block's bits stand for (blocks.cpp luma, chroma), on blocks made by hand: the steps by where a group
+// starts (more than 48 and more than 64 bits before it), a size of 0 by its sign, bits past the block's end read as 0
+// (a size cut by the end, a group wholly past it), and the codes kepyur's tables had left unread.
+static void the_block_values() {
+  using hdztx::detail::put;
+  uint8_t b[88];
+  int32_t c[64];
+  const auto header = [&](int code, int v4, int cf, int v12, int v16, int v24) {
+    std::fill(b, b + 88, 0);
+    put(b, 0, 6, code), put(b, 6, 3, v4), put(b, 9, 4, cf), put(b, 13, 3, v12), put(b, 16, 3, v16), put(b, 19, 2, v24);
+  };
+  const auto same = [&](int first, std::initializer_list<int32_t> want) {
+    bool ok = true;
+    int k = first;
+    for (int32_t w : want) ok = ok && c[k++] == w;
+    if (!ok) {
+      std::fprintf(stderr, "coefficients from %d:", first);
+      for (size_t i = 0; i < want.size(); i++) std::fprintf(stderr, " %d", c[first + int(i)]);
+      std::fprintf(stderr, "\n");
+    }
+    return ok;
+  };
+  // every group: code 42 = an 8-bit mean and level-1 values of 2 bits, so 4 to 7 start at bit 39
+  header(42, 2, 12, 1, 2, 3);
+  b[21] = 1, put(b, 25, 8, 100);        // the mean: -100
+  b[23] = 1, put(b, 33, 2, 2);          // level 1: +2, -0, +0
+  b[39] = b[41] = 1, put(b, 43, 2, 3), put(b, 49, 2, 1);  // 4 to 7 (2 bits): -3, +0, -0, +1; 8 to 11 start at 51
+  b[53] = b[54] = 1, put(b, 55, 2, 1), put(b, 59, 4, 9);  // 8 to 11, code 12 = widths 2, 2, 4, 4: +1, +0, -9, -0
+  b[69] = b[70] = 1, b[71] = b[73] = 1;                   // 12 to 15 from 67 (1 bit): +1, +0, -1, -0
+  b[76] = b[77] = 1, put(b, 83, 2, 3), b[87] = 1;         // 16 to 23 from 75 (2 bits): +3, -0, a -2 cut to its top bit
+  hdz::luma_coefficients(b, c);
+  CHECK(same(0, {-100 * 1024, 2 * 1024, -512, 384}));
+  CHECK(same(4, {-3 * 2048, 768, -1024, 2048}));
+  CHECK(same(8, {2048, 768, -9 * 2048, -1024}));        // starts at 51: 2 low bits dropped
+  CHECK(same(12, {4096, 768, -4096, -1024}));           // starts past 64: 3 dropped, the zeros as before
+  CHECK(same(16, {3 * 3072, 0, -2 * 3072, 0, 0, 0, 0, 0}));  // past 64: 2 dropped; a 0 is 0; the cut size counts
+  CHECK(same(24, {0, 0, 0, 0, 0, 0, 0, 0}));            // wholly past the end, and a 0 there is 0
+  for (int k = 32; k < 64; k++) CHECK(c[k] == 0);
+  // groups with a width wholly past the end are sizes of 0 with a plus sign; with no width they are nothing
+  header(48, 7, 1, 1, 1, 1);  // level-1 values of 8 bits: 4 to 7 from 57, 8 to 11 from 89
+  hdz::luma_coefficients(b, c);
+  CHECK(same(0, {0, 384, 384, 384, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768, 768}));
+  CHECK(same(16, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+  header(48, 7, 0, 0, 0, 0);
+  hdz::luma_coefficients(b, c);
+  CHECK(same(8, {0, 0, 0, 0, 0, 0, 0, 0}));
+  // the switch points: 8 to 11 starting at 64 and at 65, 12 to 15 after them
+  header(45, 3, 1, 1, 0, 0), b[68] = 1, b[76] = 1;  // code 45: 8 + 3 x 5 bits, 4 to 7 from 48, 8 to 11 from 64
+  hdz::luma_coefficients(b, c);
+  CHECK(c[8] == 2048 && c[12] == 4096);
+  header(6, 3, 1, 0, 0, 0), b[69] = 1;  // code 6: 6 + 3 x 6 bits, 4 to 7 from 49, 8 to 11 from 65
+  hdz::luma_coefficients(b, c);
+  CHECK(c[8] == 4096);
+  // 16 to 23 starting at 48, at 49 and at 65; 24 to 31 after them, always on the low bits
+  header(45, 0, 0, 0, 1, 1), b[56] = 1, b[64] = 1, b[72] = 1;
+  hdz::luma_coefficients(b, c);
+  CHECK(c[16] == 768 && c[24] == -768);
+  header(6, 0, 0, 0, 1, 0), b[57] = 1;
+  hdz::luma_coefficients(b, c);
+  CHECK(c[16] == 2 * 768);
+  header(6, 3, 0, 0, 1, 0), b[73] = 1;
+  hdz::luma_coefficients(b, c);
+  CHECK(c[16] == 4 * 768);
+  // the codes found: 53 = a 1-bit mean and level-1 values of 5 bits; the 8-11 field's 4 = widths 0, 0, 3, 3
+  header(53, 1, 4, 0, 0, 0);
+  b[25] = 1, put(b, 26, 5, 17), b[45] = 1;  // 4 to 7 from 41 (1 bit), 8 to 11 from 49
+  b[50] = 1, put(b, 53, 3, 5);
+  hdz::luma_coefficients(b, c);
+  CHECK(same(0, {1024, 17 * 1024, 384, 384, 2048, 768, 768, 768}));
+  CHECK(same(8, {768, -1024, 5 * 2048, 768}));
+  for (int code : {51, 52, 54}) CHECK(hdz::LUMA_TAB[size_t(code)].L >= 0);
+  for (const hdz::Ab &ab : hdz::CFIELD) CHECK(ab.a >= 0 && ab.b >= 0);
+
+  // colour: code 9 = a 2-bit mean, level-1 values of 1 bit; 4 to 7 from 19 (1 bit), 8 to 15 from 27 (1 bit)
+  uint8_t cb[36] = {};
+  put(cb, 0, 5, 9), put(cb, 5, 3, 1), put(cb, 8, 2, 1);
+  cb[10] = 1, put(cb, 14, 2, 3);  // the mean: -3
+  cb[12] = 1, cb[16] = 1;         // level 1: +1, -0, +0
+  cb[19] = cb[21] = 1, cb[23] = cb[24] = 1;  // 4 to 7: -1, +1, -0, +0
+  cb[28] = 1, cb[35] = 1;         // 8 to 15: +1 (its size the block's last bit), -0, the rest past the end
+  hdz::chroma_coefficients(cb, c);
+  CHECK(same(0, {-3 * 256, 160, -80, 60, -80, 80, -40, 20}));
+  CHECK(same(8, {40, 0, 0, 0, 0, 0, 0, 0}));
+  for (int k = 16; k < 64; k++) CHECK(c[k] == 0);
+  std::fill(cb, cb + 36, 0);
+  put(cb, 5, 3, 1), cb[14] = 1;  // code 0, no colour: 4 to 7 start at bit 10
+  hdz::chroma_coefficients(cb, c);
+  CHECK(same(0, {0, 0, 0, 0, 80, 20, 20, 20}));
+}
+
 int main() {
   the_vtx_says_its_mode();
   the_modes_vote();
@@ -341,6 +493,7 @@ int main() {
   the_kinds_of_symbol();
   a_symbols_kind_by_how_its_cells_lie();
   a_symbols_cells_by_how_they_lie();
+  the_block_values();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

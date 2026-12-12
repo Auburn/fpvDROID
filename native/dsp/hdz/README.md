@@ -4,11 +4,13 @@
 > `FrontEnd::FrameFn`, `decode_frame` and `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
 > frame's symbols before its header (720p60 and 1080p30 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
 > stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
-> units grey; each frame comes 3 symbols (0.12 ms) later. And where the goggles' DVR cannot tell how their picture is
-> made (its HEVC keeps nothing that fine), the block decoder takes what looks best on the app's recordings
-> (`blocks.cpp`): the luma's zigzag coefficients 8 to 31 on 0.7 of kepyur's step (2867 for 4096: kepyur's leaves a
-> woven ripple over the picture, half the step is too smooth), and the colour evaluated at each pixel's place across
-> its 16 pixels instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
+> units grey; each frame comes 3 symbols (0.12 ms) later. And the block decoder (`blocks.cpp`) gives a block's bits
+> the values the goggles give them, found against a goggles' H.264 DVR of the same frames (docs/development.md
+> "HDZero block format"): a group's step goes by how many of the block's bits come before it (2048 or 4096 for the
+> luma's 8 to 15, 768 to 3072 for 16 to 23, 768 for 24 to 31; 160, 80 and 40 for the colour), where kepyur's has 4096
+> and 320 throughout; a size of 0 keeps its sign's side; bits past the block's end read 0; and the eight codes
+> kepyur's tables left unread are in them. And it evaluates the colour at each pixel's place across its 16 pixels
+> instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
 > pictures would not hold); the picture streams are the same but for the last units. Its notes below are kepyur's,
 > of 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
@@ -36,6 +38,19 @@
 > waited for two headers whole frames apart and a header-like run in that frame's picture began a frame of its own;
 > and a header late against the rhythm by no more than its mode's run of the header's kind is that frame's own,
 > seen late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break").
+>
+> The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
+> counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
+> neighbours. Unwrapping the channel's rotations through it took the wrong root now and then, and every carrier from
+> there to the band's centre was equalized upside down: on a 540p60 recording a grid of wrong blocks in every frame.
+> `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and in the narrow band unwraps along the
+> channel's mean turn from one comb carrier to the next. Measured in the same file, "The adapter's DC".
+>
+> The adapter's own offset (its LO leak, at the samples' 0 Hz) comes off in every `Resampler`, of whatever it is
+> given. kepyur's took it off only when asked (`remove_dc()`, "Two antennas" below), which it was with two antennas
+> combined: one antenna and the scan's HDZero try kept it, on the data carriers of six of the eight R channels and in
+> the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
+> selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
 
 # kepyur-hd native decoder
 

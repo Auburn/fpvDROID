@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "band.h"
+#include "channel.h"
 #include "fft.h"
 #include "hdz.h"
 #include "tables.h"
@@ -144,69 +145,6 @@ float corr_add(const float *__restrict x, const float *__restrict y, float *__re
   return pw;
 }
 
-// One antenna's channel as the equalizer's gain, from its scattered-pilot sums over the channel window. Per comb
-// carrier: amp (113, the last repeated) and the rotation (ur, ui); per carrier of the band (8 per comb gap, 896):
-// g = exp(-i rot) / amplitude, and with a2 the amplitude squared.
-void channel_gain(const float *h2r, const float *h2i, const float *cnt, float *amp, float *ur, float *ui, float *g_re, float *g_im, float *a2) {
-  // channel per comb carrier from the scattered pilots (z^2: their sign is unknown), interpolated over carriers:
-  // amplitude sqrt |h2| and rotation exp(i a / 2), a = arg h2 unwrapped over the carriers (np.unwrap), without
-  // atan2: the rotation is a square root of h2 / |h2|, and unwrapping keeps neighbouring angles within pi, so
-  // neighbouring rotations within pi / 2 of each other: of the two roots, the one nearer the last
-  // (everything per comb carrier is a plain float loop over all 112, so it vectorises)
-  for (int n = 0; n < 112; n++) {
-    const float hr = cnt[n] > 0 ? h2r[n] / cnt[n] : 1.0f, hi = cnt[n] > 0 ? h2i[n] / cnt[n] : 0.0f;
-    const float m = std::sqrt(hr * hr + hi * hi), c = m > 0 ? hr / m : 1.0f;
-    amp[n] = std::sqrt(m);
-    ur[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), ui[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), hi);  // the half angle
-  }
-  amp[112] = amp[111];
-  {
-    float pr = ur[0], pi = ui[0], sign = 1;  // a root on the far side of the last one (as that was found) flips this and the rest
-    for (int n = 1; n < 112; n++) {
-      const float d = ur[n] * pr + ui[n] * pi;
-      pr = ur[n], pi = ui[n];
-      sign = d < 0 ? -sign : sign;
-      ur[n] *= sign, ui[n] *= sign;
-    }
-  }
-  // linear in between comb carriers (np.interp), amplitude and angle: carrier i of a gap of 8 is multiplied by
-  // exp(-i rot) x step^i / amplitude
-  // step = exp(-i (rot[n + 1] - rot[n]) / 8): the 8th root of the turn to the next comb carrier (within pi / 2, so
-  // three half angles)
-  float sr[112], si[112];
-  for (int n = 0; n < 111; n++) sr[n] = ur[n + 1] * ur[n] + ui[n + 1] * ui[n], si[n] = ui[n + 1] * ur[n] - ur[n + 1] * ui[n];
-  sr[111] = 1, si[111] = 0;
-  for (int k = 0; k < 3; k++)
-    for (int n = 0; n < 112; n++) {
-      const float c = sr[n];
-      sr[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), si[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), si[n]);
-    }
-  // the gains of carriers 0-3 and 4-7 of every gap (the second four are the first times step^4), four at a time
-  // over the gaps, then laid out along the band
-  float lo_r[448], lo_i[448], hi_r[448], hi_i[448];
-  for (int n = 0; n < 112; n++) {
-    const float da = (amp[n + 1] - amp[n]) / 8, s1r = sr[n], s1i = -si[n];
-    const float s2r = s1r * s1r - s1i * s1i, s2i = 2 * s1r * s1i, s4r = s2r * s2r - s2i * s2i, s4i = 2 * s2r * s2i;
-    float pr = ur[n], pi = -ui[n];
-    for (int i = 0; i < 4; i++) {
-      const float qr = pr * s4r - pi * s4i, qi = pr * s4i + pi * s4r;
-      const float inv = 1.0f / (amp[n] + da * float(i) + 1e-30f), inv4 = 1.0f / (amp[n] + da * float(i + 4) + 1e-30f);
-      lo_r[4 * n + i] = pr * inv, lo_i[4 * n + i] = pi * inv, hi_r[4 * n + i] = qr * inv4, hi_i[4 * n + i] = qi * inv4;
-      const float t = pr * s1r - pi * s1i;
-      pi = pr * s1i + pi * s1r, pr = t;
-    }
-  }
-  for (int n = 0; n < 112; n++) {
-    std::memcpy(&g_re[8 * n], &lo_r[4 * n], 4 * sizeof(float)), std::memcpy(&g_re[8 * n + 4], &hi_r[4 * n], 4 * sizeof(float));
-    std::memcpy(&g_im[8 * n], &lo_i[4 * n], 4 * sizeof(float)), std::memcpy(&g_im[8 * n + 4], &hi_i[4 * n], 4 * sizeof(float));
-  }
-  if (a2)
-    for (int n = 0; n < 112; n++) {
-      const float da = (amp[n + 1] - amp[n]) / 8;
-      for (int i = 0; i < 8; i++) a2[8 * n + i] = (amp[n] + da * float(i)) * (amp[n] + da * float(i));
-    }
-}
-
 }  // namespace
 
 FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
@@ -244,9 +182,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM),
-      shown_mode_(&vtx_mode_.mode()) {
-  if (ants_ == 2) rs_.remove_dc(), rs_b_.remove_dc();  // (push only: push_resampled's caller has its own resamplers)
-}
+      shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
@@ -639,6 +575,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     if (sym_in_ > uint64_t(look_)) {
       out = sym_in_ - look_;
       in.ph = win_ph_[(out - 1) % avg_];
+      in.dc = float(-carrier_hz() / sp_);
       for (int n = 0; n < 112; n++) in.h2r[n] = float(h2_sum_[0][n].real()), in.h2i[n] = float(h2_sum_[0][n].imag()), in.cnt[n] = float(h2_cnt_[n]);
       if (ants_ == 2) {
         for (int n = 0; n < 112; n++) in.h2r_b[n] = float(h2_sum_[1][n].real()), in.h2i_b[n] = float(h2_sum_[1][n].imag());
@@ -680,7 +617,7 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = now();
-  const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
+  const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
   count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
   prof_.equalize += now() - t0;
@@ -701,6 +638,18 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
 // not fit the symbols since the last start. With one place left the next frame is started on schedule when its
 // header does not show: for FLY_MAX frames in a row at most, and only while the last frame read said the mode
 // (VtxMode::agreed).
+//
+// A header that ends a symbol after a frame was begun on schedule is that frame's: the frame stays where it began and
+// goes on as one whose header was seen (read for its mode, given in strips, judged as those are at its end). MEASURED
+// on rec-221735 (1080p30, 240 frames): the VTX's header comes a symbol late against its picture in the long frame of a
+// cycle through stretches of frames (mode.h), and a long frame comes after three frames now and then, not four (3
+// times), so with the cycle known such a frame is due while its header's run stands at 12: 38 frames as recorded. Begun
+// there its picture is where the mode has it (the schedule keeps the pictures' time through such a stretch), but as a
+// frame begun on schedule it came whole and never in strips, and was given up as noise wherever its symbols' error is
+// over -18 dB: with noise added at 20 dB or less every one of them, a sixth of the recording's frames. The frame is not
+// moved to the header: one whose header's first symbol noise took for a picture symbol ends a symbol late too, and is
+// where the schedule has it. (Moved, the next frames' places taken from the longer gap, the recordings gave the same
+// frames to within one in 6000.)
 void FrontEnd::start_frame(uint64_t s, bool picture) {
   special_run_ = picture ? 0 : special_run_ + 1;
   run_fresh_ = run_fresh_ && !picture;
@@ -708,13 +657,16 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   const int le = m.long_every, cyc = m.cycle();
   // where the frame would start, and how long after the last one's start (0: there was none since the lock)
   const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-  bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && gap < uint64_t(HEADER_SPAN));
+  bool seen = special_run_ == 13 && s >= 15;
+  if (seen && have_start_ && gap < uint64_t(HEADER_SPAN)) {  // within HEADER_SPAN of the last start: that frame's
+    if (gap == 1 && in_frame_ && frame_sched_) frame_sched_ = false, fly_ = 0;  // its own, a symbol late (above)
+    return;
+  }
   // A header where no frame can begin is noise's (a fade's end, samples that were zeros: kepyur MEASURED 125 such in 4 s
   // of a phone's recording, each a frame cut short and a frame of noise begun). Once the frames' rhythm is known
   // (rhythm_), such a header begins nothing, unless the header before it was such a one too and this one is whole
   // frames after that one: the frames have moved. Whole frames of any mode: a VTX set to another mode has its headers
-  // off the old mode's rhythm. (A frame started on schedule a symbol before its header shows was started a symbol
-  // early: the header has it.) A header late against the rhythm (beyond the long frames' symbols) by no more than its
+  // off the old mode's rhythm. A header late against the rhythm (beyond the long frames' symbols) by no more than its
   // 13 symbols can be, ending before the mode's first picture symbol (540p90 crop's run goes to symbol 54: 39 symbols)
   // is that frame's own header, its first symbols misread in a fade: it begins nothing, and is no sign that the frames
   // moved (missing samples move them sooner, not later). MEASURED on rec-134831 as recorded: two such headers 285
@@ -722,7 +674,7 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   // began none: two whole frames.
   const bool fits = whole_frames(gap, band_);
   bool moved = false;
-  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc) && !(frame_sched_ && gap == 1)) {
+  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc)) {
     const auto [n, over] = frames_in(m, gap);
     if (n >= 1 && over > 0 && over <= n / le + 1 + m.picture_from - 16) {  // late
       seen = false;
@@ -749,7 +701,7 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   fly_ = due ? fly_ + 1 : 0;
   frame_sched_ = due, frame_syms_ = frame_bad_ = frame_noise_ = 0;
   start_whole_ = !due && !run_fresh_;
-  picture_.frame_begins();
+  picture_.frame_begins(seen);
   if (in_frame_) dropped_++;
   in_frame_ = true, have_start_ = true;
   frame_start_ = start;
@@ -778,7 +730,7 @@ void FrontEnd::mode_changed() {
   picture_.mode(m);
 }
 
-FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
+FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc) {
   // the channel's gains once per pilot cycle (GAIN_EVERY): the window's sums gain and lose one pilot in 8 per comb
   // carrier over a cycle, and working the gains out was over half the equalizer's time
   const bool fresh = !gain_ok_ || s % GAIN_EVERY == 0;
@@ -791,7 +743,7 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   const float *z = reinterpret_cast<const float *>(eq_.data());
   float pw = 0;
   if (!sec) {
-    if (fresh) channel_gain(h2r, h2i, cnt, amp, ur, ui, g_re, g_im, nullptr);
+    if (fresh) channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, nullptr);
     const float *x = reinterpret_cast<const float *>(band), *sf = &LAY.scale_f[b0];
     float *o = reinterpret_cast<float *>(&eq_[b0]);
     for (int j = 0; j < nb; j++) {
@@ -809,8 +761,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
     float *const a2[2] = {gain_[0].a2, gain_[1].a2};
     if (fresh) {
-      channel_gain(h2r, h2i, cnt, amp, ur, ui, g_re, g_im, a2[0]);
-      channel_gain(sec->h2r, sec->h2i, cnt, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
+      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, a2[0]);
+      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
     }
     // an antenna without noise (a dead input: all zeros) has no signal either and its weight is 0 x a large number
     const float n0 = sec->noise[0], n1 = sec->noise[1], big = 1e9f / (std::max(n0, n1) + 1e-30f);
@@ -939,15 +891,17 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   const bool noise = SymbolKinds::noise_alone(e.shares.inner);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
-  picture_.symbol(int(s - frame_start_), picture, !frame_sched_);  // whether its picture has begun, and where
+  // whether its picture has begun, and where: learned from a frame begun at its header, in a clean signal
+  picture_.symbol(int(s - frame_start_), picture, kinds_.quiet());
   // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
   // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
   // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
   // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: noise can
-  // take the header's last symbols for picture; those from that one on stay open to it in a frame whose picture
-  // begins later).
-  const bool inside = picture_.begun() && s + 2 < frame_start_ + m.frame;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, inside))
+  // take the header's last symbols for picture; from that one on, in a frame whose picture begins later, a symbol
+  // whose points lie on the axes is the header's until the picture has begun: Place::Before).
+  using Place = SymbolKinds::Place;
+  const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
+  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at))
     take_cells(ph, e.scale);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
@@ -997,7 +951,7 @@ void FrontEnd::take_cells(int ph, const float *scale) {
 
 Status FrontEnd::status() const {
   const double evm = evm_acc_;
-  Status st{locked_, offset_hz_ + cfo_ + sp_, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
+  Status st{locked_, carrier_hz(), drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
             frames_, dropped_, frames_held_, {}, ants_, shown_mode_};
   for (int x = 0; x < ants_; x++) {
     const float sg = signal_[x], n = noise_[x];
