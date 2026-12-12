@@ -69,6 +69,8 @@ class FakeEngine : Engine {
     var hdzAspect: String? = null
     /** HDZero's OSD drawn into the picture, as last set; null: never. */
     var osdShown: Boolean? = null
+        private set
+    /** HDZero's blocks received badly hidden, as last set; null: never. */
     var hdzHide: Boolean? = null
         private set
     var reqHz = 0.0
