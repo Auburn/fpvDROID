@@ -12,6 +12,7 @@
 // wherever it is sure: for the symbol's kind (picture) and, inside a frame, for its cells (picture_cells).
 #pragma once
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -28,10 +29,10 @@ class SymbolKinds {
   // header's kind before it), inside the picture, or at its end (the frame's last two symbols and the next frame's
   // first, where the header's kind is around again).
   enum class Place : uint8_t { Before, Inside, End };
-  // What the equalizer measures of a symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol)
+  // What the equalizer measures of every symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol;
+  // the share by the symbol's own power, which picture_cells alone weighs, it works out only when asked)
   struct Shares {
-    float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale ...
-    float own;    // ... and by the symbol's own power, which a fast fall of the signal does not push up
+    float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale
     float axes;   // how they lie: 2 x the share within 22.5 degrees of an axis, less 1 (below)
   };
   // How they lie, `axes`: of the cells every phase carries, 2 x the share whose z^4 has a real part over 0 (within 22.5
@@ -140,12 +141,17 @@ class SymbolKinds {
   // over in none. Not at the picture's end, though the header's kind is around there too: tried there as well, it cut
   // the stream of 5 of 540p90 crop's 4192 frames short (rec-134602, as recorded and with noise at four levels: a
   // picture symbol that a fade has turned is passed over by it) and gained none.
-  bool picture_cells(uint64_t s, const Shares &c, Place at) const {
+  //
+  // own(): the share by the symbol's own power. Only the two rules that weigh how far over the line the share is ask
+  // for it (points on the axes of a symbol that is not loud: NEAR; a LOUDER symbol: FAR), so the front end works it
+  // out for those symbols alone (FrontEnd::own_share), not in the equalizer's loop for every symbol.
+  bool picture_cells(uint64_t s, const Shares &c, Place at, const std::invocable auto &own) const {
     if (c.axes < AXES_QAM) return true;
     if (at == Place::Before && c.axes > AXES_EDGE) return false;
-    const float loud = loudness(s), over = std::min(c.inner, c.own) - line();
-    if (c.axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
-    if (loud >= LOUDER && over < FAR) return false;
+    const float loud = loudness(s);
+    const bool on_axes = c.axes > AXES_ON;
+    if (on_axes && loud >= LOUD_AXES) return false;
+    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? NEAR : FAR)) return false;
     return c.inner >= line() || (at == Place::Inside && faded_picture(s, c.inner));
   }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
