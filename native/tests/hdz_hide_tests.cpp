@@ -1,6 +1,6 @@
 // kp_hdz_hide_tests: HDZero's blocks received badly, hidden (dsp/hdz/blocks.h Hide), on the synthetic transmitter
-// (tools/hdz_tx.h) (ctest: "hdz_hide"): which blocks the block decoder keeps and for how long, the cells' doubts as the
-// front end gives them, and a clean signal's pictures left as they are.
+// (tools/hdz_tx.h) (ctest: "hdz_hide"): which blocks the block decoder keeps and for how long, what a doubted bit
+// counts, the cells' doubts as the front end gives them, and a clean signal's pictures left as they are.
 //
 //   kp_hdz_hide_tests          every case; exits 1 if any fails
 //   kp_hdz_hide_tests -v       ... with each run's numbers
@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "blocks.h"
@@ -83,6 +84,65 @@ static void hiding_badly_received_blocks() {
     for (int x = 0; x < nb; x++) last_kept += same_block(out, A, m, m.rows - 1, x) && !same_block(A, B, m, m.rows - 1, x);
     CHECK(last_kept == 20);
     if (g_verbose) std::printf("hiding %s: kept as they should be\n", m.name);
+  }
+}
+
+// What a doubted bit counts, by what it would do to its block (blocks.cpp Damage), in every mode: each block against a
+// limit between the right count and a wrong one. A value's sign bit counts twice the value: a bright block's mean (size
+// 180 of 1024 a unit: 48 levels) is kept at 30, as it would not be at once the value (24), and a dim one's (size 30:
+// 8) is not. A bit of a size counts its place: the mean's top bit (17 levels) is kept at 10, its bottom bit (0.13) not.
+// A colour block's counts for both of its unit's halves: its mean's sign bit (Cb or Cr 100: 40 levels) keeps both at
+// 30. A level bit counts where it is read, as a sign bit does: a block whose 4 to 7 are 7 bits wide has their sizes in
+// its level bits from bit 2 N on, and the two of them at bits 52 and 53 (the third value's places 32 and 16, of a step
+// of 2048: 12.8 levels) keep it at 10, not at 30. (Its cell is 26 - N, whose sign bits come to less than 10 where they
+// are the header's: without the level bits laid out as they are, 720p60's and 1080p30's would not be kept.) The doubts
+// are on a cell's two sign bits but there: with the mean's sign bit 21 comes a header bit, 0.04 levels, with its top
+// size bit a level-1 value's sign, 0.1, and with Cb's or Cr's sign bit 10 a level-1 value's, 0.2.
+static void the_damage_a_bit_does() {
+  for (const hdz::Mode *mp : hdz::kModes) {
+    const hdz::Mode &m = *mp;
+    const int nb = m.w / 8, U = m.unit.cells(), LC = m.unit.luma, CC = m.unit.chroma, r = m.rows / 3;
+    const int ux = 2, uy = 6, us = 10, ut = 14, uz = 18, uw = 22, uv = 26;
+    hdztx::Picture pa = hdztx::test_card(0, m), pb = pa;
+    for (const int u : {ux, uy, us, ut, uz, uw, uv}) {
+      pa.y[r][2 * u] = pa.y[r][2 * u + 1] = 128, pa.cb[r][u] = pa.cr[r][u] = 0;  // (the picture before differs there)
+      pb.y[r][2 * u] = 248, pb.y[r][2 * u + 1] = 200, pb.cb[r][u] = pb.cr[r][u] = 20;
+    }
+    pb.y[r][2 * uy] = 148, pb.cb[r][uz] = 100, pb.cr[r][uw] = 100;
+    std::vector<uint8_t> a, b;
+    hdztx::encode(pa, m, a);
+    hdztx::encode(pb, m, b);
+    const size_t px = size_t(m.w) * m.h * 4;
+    std::vector<uint8_t> A(px), B(px), out(px);
+    const auto cell = [&](int u, int c) -> uint8_t & { return b[(size_t(r) * m.units + u) * U + c]; };
+    {  // uv's first luma block: code 40 (an 8-bit mean), 4 to 7 seven bits wide, every size 100
+      uint8_t lb[92] = {};
+      hdztx::detail::put(lb, 0, 6, 40), hdztx::detail::put(lb, 6, 3, 7), hdztx::detail::put(lb, 25, 8, 100);
+      for (int k = 0; k < 4; k++) hdztx::detail::put(lb, 37 + 7 * k, 7, 100);
+      for (int c = 0; c < LC; c++)
+        cell(uv, c) = uint8_t(lb[2 * c] | lb[2 * c + 1] << 1 | lb[2 * LC + 2 * c] << 2 | lb[2 * LC + 2 * c + 1] << 3);
+    }
+    hdz::decode_frame(m, a.data(), a.size(), A.data());
+    hdz::decode_frame(m, b.data(), b.size(), B.data());
+    cell(ux, 10) |= hdz::kSignDoubt, cell(uy, 10) |= hdz::kSignDoubt;  // the mean's sign, bit 21 (with header bit 20)
+    cell(us, 12) |= hdz::kSignDoubt, cell(ut, 16) |= hdz::kSignDoubt;  // its size's top bit 25, its bottom bit 32
+    cell(uz, 2 * LC + 5) |= hdz::kSignDoubt, cell(uw, 2 * LC + CC + 5) |= hdz::kSignDoubt;  // Cb's, Cr's sign, bit 10
+    cell(uv, 26 - LC) |= hdz::kLevelDoubt;  // its level bits 52 and 53
+    for (const auto &[limit, kept] : {std::pair<float, std::vector<int>>{30, {2 * ux, 2 * uz, 2 * uz + 1, 2 * uw, 2 * uw + 1}},
+                                      {10, {2 * ux, 2 * us, 2 * uz, 2 * uz + 1, 2 * uw, 2 * uw + 1, 2 * uv}}}) {
+      std::vector<uint8_t> held(size_t(m.rows) * nb, 0);
+      const hdz::Hide hide{held.data(), limit};
+      out = A;
+      hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
+      int wrong = 0;
+      for (int rr = 0; rr < m.rows; rr++)
+        for (int x = 0; x < nb; x++) {
+          const bool keep = rr == r && std::find(kept.begin(), kept.end(), x) != kept.end();
+          wrong += !same_block(out, keep ? A : B, m, rr, x) || (keep && same_block(A, B, m, rr, x));
+        }
+      CHECK(wrong == 0);
+    }
+    if (g_verbose) std::printf("damage %s: counted as it should be\n", m.name);
   }
 }
 
@@ -179,6 +239,7 @@ static void hiding_leaves_a_clean_picture() {
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   hiding_badly_received_blocks();
+  the_damage_a_bit_does();
   the_hides_memory();
   the_cells_doubt();
   hiding_leaves_a_clean_picture();
