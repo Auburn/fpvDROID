@@ -40,27 +40,24 @@ struct Profile {
 // is in the EqIn made for it then): the scattered pilots' sums over the window around it, its pilot phase. Or a
 // lock / unlock, in order with the symbols; or the window moved onto the symbols again after missing samples (`sym`:
 // the how-manyth time, FrontEnd::move_window).
-// With two antennas the second one's band and sums as well (the fields after the band; unset with one).
+// With two antennas the second one's band and sums as well (the fields after `band`; unset with one).
 struct EqIn {
   enum Kind : uint8_t { Symbol, Lock, Unlock, Moved };
   static constexpr int NB = 889, NC = 112;  // carriers -444 .. 444, comb carriers
   Kind kind;
   uint8_t ph;
-  uint64_t sym;  // which symbol since the lock the band is of
+  uint64_t sym;  // which symbol since the lock `band` is of
   float h2r[NC], h2i[NC], cnt[NC];
-  float band_f[2 * NB];  // the band, real and imaginary parts by turns: band()
+  union { std::complex<float> band[NB]; };  // (a union: EqIn())
   uint8_t ants;    // 1 or 2 (Symbol only)
   float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
-  float band_b_f[2 * NB];  // band_b()
-  // The bands as complex values. (Kept as plain floats: an array of std::complex is zeroed when it is made, which was
-  // 14 kB of zeros for every symbol the sync side made, 3 to 6 % of its thread on an LG G7.)
-  std::complex<float> *band() { return reinterpret_cast<std::complex<float> *>(band_f); }
-  const std::complex<float> *band() const { return reinterpret_cast<const std::complex<float> *>(band_f); }
-  std::complex<float> *band_b() { return reinterpret_cast<std::complex<float> *>(band_b_f); }
-  const std::complex<float> *band_b() const { return reinterpret_cast<const std::complex<float> *>(band_b_f); }
-  EqIn() {}  // nothing zeroed: 8.5 kB (17 kB with two antennas), 25 600 a second
+  union { std::complex<float> band_b[NB]; };
+  // Nothing set: 8.5 kB (17 kB with two antennas), 25 600 a second. The bands are each a union's member because an
+  // array of std::complex is zeroed when it is made (its constructor's), and a union's member is not made at all: as
+  // plain members they were 14 kB of zeros for every symbol the sync side made, 3 to 6 % of its thread on an LG G7.
+  EqIn() {}
 };
 
 class FrontEnd {

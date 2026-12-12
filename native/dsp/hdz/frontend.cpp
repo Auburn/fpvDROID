@@ -126,10 +126,9 @@ double now() { return std::chrono::duration<double>(std::chrono::steady_clock::n
 // A symbol's power as it came: over the band, of both antennas (SymbolKinds::came)
 float band_power(const EqIn &in) {
   float p = 0;
-  const cf *const a = in.band(), *const b = in.band_b();
-  for (int j = 0; j < EqIn::NB; j++) p += std::norm(a[j]);
+  for (int j = 0; j < EqIn::NB; j++) p += std::norm(in.band[j]);
   if (in.ants == 2)
-    for (int j = 0; j < EqIn::NB; j++) p += std::norm(b[j]);
+    for (int j = 0; j < EqIn::NB; j++) p += std::norm(in.band_b[j]);
   return p;
 }
 
@@ -494,8 +493,8 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // EqIn; e, ex[antenna]: the same, bin j at [j - B0] (a pointer B0 before the band would be outside the array)
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
-    cf *const e = in.band();
-    cf *const ex[2] = {e, ants_ == 2 ? in.band_b() : nullptr};
+    cf *const e = in.band;
+    cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
     {
       const int b0 = bin(-444), nb = bin(444) + 1 - b0, lo = N / 2 - b0;  // lo bins below the FFT's middle
       const double B = wph - g, A = -wph * (N / 2) - c - g * carrier(0);
@@ -604,9 +603,9 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) 
   const uint64_t s = in.sym - look_;
   const Seen &then = seen_[s % seen_.size()];
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
-  const SecondIn sec{then.in->band_b(), in.h2r_b, in.h2i_b, in.noise};
+  const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = timed ? now() : 0;
-  const Equalized e = equalize_symbol(s, then.in->band(), in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
+  const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
   count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
   if (timed) prof_.equalize += now() - t0;
