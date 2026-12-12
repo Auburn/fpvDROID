@@ -856,8 +856,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (84 levels) keeps the
   pixels the frame before left there, for at most `kHideFrames` (2) frames in a row, so that nothing stands still for
   long; cells past the end of a cut-short stream count as doubted. Measured with main's decoder of 2026-12-12 (PR 67's
-  values; the header bits' damage measured again on them) on rec-134602 (R8, 540p90 crop): its clean second (EVM
-  −21.0 dB) and the same with noise added; flashes are 8 × 8 blocks that jump by more than 48 levels from both neighbouring
+  values; the header bits' damage measured again on them) on rec-134602 (R8, 540p90 crop): its clean second (EVM −21.0
+  dB) and the same with noise added; flashes are 8 × 8 blocks that jump by more than 48 levels from both neighbouring
   frames while those agree (0.88 % of them on the clean second, some from natural motion):
 
   | | EVM | held | flashes off → on | wrong content off → on | error off → on |
@@ -887,14 +887,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   whole number of pilot cycles, so a bad carrier feeds the same blocks every frame, which were then held again and
   again), one running over the frames before; holding whole rows that are mostly doubted (the same as a lower limit).
   What it cannot hide: a frame whose stream slips (a symbol misjudged as carrying no cells, or the reverse, about 7 % of
-  frames at −14 dB) is garbage from there on, from cells each received cleanly. The cost, against main in the app's arm64
-  instructions (qemu), on a weak 540p90 crop recording (rec-134602, one antenna): the equalizer +17 % (the doubts'
+  frames at −14 dB) is garbage from there on, from cells each received cleanly. The cost, against main in the app's
+  arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602, one antenna): the equalizer +17 % (the doubts'
   pass), the block decoder +23 % (the parse that counts damage, in units with a doubted cell) and the colour −7 % (the
-  kept blocks are not coloured), 7.5 % of the whole decode (Combine 4.5 %; rec-222057, the Pixel's 720p60: 4.9 %);
-  PCTIMING. With it off, none (take_cells, the parse and the colour are main's instruction for instruction), and
-  main's pictures byte for byte (the flags are worked out only when it is on, and the parse that counts damage is a
-  separate instantiation).
-  `hdz_replay --hide LEVELS` sets the limit (0: off).
+  kept blocks are not coloured), 7.4 % of the whole decode (Combine 4.4 %; rec-222057, the Pixel's 720p60: 4.9 %,
+  Combine 3.1 %). (A PC's x86 takes the damage a value at a time where arm64 takes four: its block decoder pays more.)
+  With it off, none (take_cells, the parse and the colour are main's instruction for instruction), and main's pictures
+  byte for byte (the flags are worked out only when it is on, and the parse that counts damage is a separate
+  instantiation). `hdz_replay --hide LEVELS` sets the limit (0: off).
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, for as long as that core may run at 95 % of its top clock or more: once the
   phone holds it back for heat the thread is let off it, and put back when the clock has been whole for 5 s (the log
