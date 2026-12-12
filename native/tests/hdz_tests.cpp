@@ -580,17 +580,17 @@ static void the_adapters_offset() {
       o.snr_db = 30;
       o.b_gain = 0.8;
       const Run clean = decode(o, 0.3, ants, channel_hz);
-      o.dc_a = {21, -13}, o.dc_b = {-17, 12};
-      const Run dc = decode(o, 0.3, ants, channel_hz);
+      o.leak_a = {21, -13}, o.leak_b = {-17, 12};
+      const Run leak = decode(o, 0.3, ants, channel_hz);
       const std::string what = std::string(channel_hz ? "R4" : "R2") +
                                (ants == Ants::A ? ", one antenna" : ants == Ants::Combine ? ", combined" : ", best");
       show((what + ", no offset").c_str(), clean);
-      show((what + ", the adapter's offset").c_str(), dc);
-      CHECK(dc.frames >= clean.frames - 1);
-      CHECK(dc.worst >= 0.999);
-      CHECK(std::fabs(dc.st.evm_db - clean.st.evm_db) < 0.5);
-      CHECK(std::fabs(dc.st.ant_snr_db[0] - clean.st.ant_snr_db[0]) < 1);
-      CHECK(ants != Ants::Combine || std::fabs(dc.st.ant_snr_db[1] - clean.st.ant_snr_db[1]) < 1);
+      show((what + ", the adapter's offset").c_str(), leak);
+      CHECK(leak.frames >= clean.frames - 1);
+      CHECK(leak.worst >= 0.999);
+      CHECK(std::fabs(leak.st.evm_db - clean.st.evm_db) < 0.5);
+      CHECK(std::fabs(leak.st.ant_snr_db[0] - clean.st.ant_snr_db[0]) < 1);
+      CHECK(ants != Ants::Combine || std::fabs(leak.st.ant_snr_db[1] - clean.st.ant_snr_db[1]) < 1);
     }
   }
 }

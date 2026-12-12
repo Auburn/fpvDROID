@@ -19,12 +19,13 @@ class Resampler {
   // offset_hz: where the carrier sits in the input; the output has it at 0 Hz, at the band's rate (msps(band)).
   explicit Resampler(double offset_hz, Band band = Band::Wide);
   size_t capacity(size_t pairs) const { return pairs * up_ / DOWN + 2; }  // the most process writes for `pairs`
-  // Shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold capacity(pairs) values.
-  // State carries across calls: any chunking gives the same output. Returns the number of values written.
-  // The input's own offset comes off before the mixer: the mean of each whole BLOCK of inputs, as a running mean of
-  // the last 64, off the blocks after it. It is the adapter's (its LO leak: path A ~2.4 LSB, path B ~21, 12 dB over
-  // one carrier), which sits at the samples' centre: on the signal's data carriers on six of the eight R channels, in
-  // its empty centre, where the front end reads the noise, on the other two (README.md "The adapter's offset").
+  // Take the input's own offset out, shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold
+  // capacity(pairs) values. State carries across calls: any chunking gives the same output. Returns the number of
+  // values written.
+  // The offset is the adapter's (its LO leak: path A ~2.4 LSB, path B ~21, 12 dB over one carrier), at the samples'
+  // centre: on the signal's data carriers on six of the eight R channels, in its empty centre, where the front end
+  // reads the noise, on the other two (README.md "The adapter's offset"). What comes off is the mean of each whole
+  // BLOCK of inputs, as a running mean of the last 64, off the blocks after it.
   size_t process(const int16_t *iq, size_t pairs, std::complex<float> *out);
 
   static constexpr int DOWN = 40, TAPS = 24;  // the input's rate, MS/s; taps per polyphase branch

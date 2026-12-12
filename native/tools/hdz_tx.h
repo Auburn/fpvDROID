@@ -327,9 +327,9 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
-  // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre): I and Q, in 12-bit ADC
-  // units. The 8812BU's path A has ~2.4, its path B ~21.
-  std::complex<double> dc_a = 0, dc_b = 0;
+  // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
+  // I and Q, in 12-bit ADC units. The 8812BU's path A has ~2.4, its path B ~21.
+  std::complex<double> leak_a = 0, leak_b = 0;
   // The adapter's DC canceller on each antenna, as the 8812BU has it (a notch at the samples' 0 Hz, its signal 3 dB
   // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner
   // (Hz); 0: none.
@@ -385,12 +385,12 @@ public:
     float ga = 1, gb = 1;
     const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
     // An antenna's sample s with its noise, through the DC canceller (dc_notch_hz: what it has followed of the samples,
-    // dc, comes off them), with the adapter's offset on it, quantized into iq
-    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> offset, int16_t *iq) {
+    // dc, comes off them), with the adapter's leak on it, quantized into iq
+    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
       const double ni = nd(_rng), nq = nd(_rng);
       std::complex<double> x(s.real() + ni, s.imag() + nq);
       if (notch > 0) dc += notch * (x - dc), x -= dc;
-      iq[0] = quant(x.real() + offset.real()), iq[1] = quant(x.imag() + offset.imag());
+      iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
     };
     for (size_t i = 0; i < pairs; i++) {
       while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
@@ -401,8 +401,8 @@ public:
         gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      put(_clean[0] * osc * ga, _dc_a, _o.dc_a, a + 2 * i);
-      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.dc_b, b + 2 * i);
+      put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
+      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;

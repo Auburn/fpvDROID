@@ -83,12 +83,13 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
   while (pairs) {
     // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers
     const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
-    if (at == 0)  // the oscillator for the next BLOCK inputs, from the exact phase: it does not drift
+    if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
       ramp(osc_r_.data(), osc_i_.data(), BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
-    if (at == 0 && n_) {  // a whole BLOCK has been summed: its mean into the offset
-      const int k = std::min(++dc_blocks_, 64);
-      mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
-      sum_i_ = sum_q_ = 0, dc_blocks_ = k;
+      if (n_) {  // and the mean of the one before into the offset
+        const int k = std::min(++dc_blocks_, 64);
+        mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
+        sum_i_ = sum_q_ = 0, dc_blocks_ = k;
+      }
     }
     mix(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
