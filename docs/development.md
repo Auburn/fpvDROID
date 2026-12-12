@@ -510,6 +510,43 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   took 0.85 to 2.1 ms, and the equalizer's 12 to 33 us, where it took 0.32 to 0.98 ms (a PC, one antenna and Combine).
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
+- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`): the 8812BU's DC canceller leaves a
+  notch at the samples' 0 Hz, its signal 3 dB down at about ±50 kHz (measured on the recordings of 2026-12-05), and
+  the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The equalizer has the channel's
+  rotation per comb carrier from the scattered pilots squared (their signs are unknown), so it unwraps the square
+  roots from one comb carrier to the next; a comb carrier within a carrier or so of the notch is turned by up to 90
+  degrees against its neighbours, the unwrapping took the wrong root there now and then, and every carrier from there
+  to the band's centre was equalized upside down. On the one 540p60 recording (a Nano 90 in the narrow band,
+  pilot1-20261205-213904; the DC at carrier 114.9, a carrier under the comb carrier 116) that was a grid of wrong
+  blocks at the same places in every frame with any antenna setting, and antenna B alone gave no frame. The narrow
+  band sets it off: there the channel turns by -45 to -60 degrees from one comb carrier to the next (mostly the FFT
+  window's place in the prefix; -52 and -59 on that recording's antennas), so unwrapping against no turn had 30 to 45
+  degrees in hand on one side, and noise took the rest. Now the comb carrier within 1.5 carriers of the DC (where the
+  tuning and the carrier loop put it: `EqIn::dc`, minus `Status::carrier_hz` in carriers) is taken from its two
+  neighbours, each turned one gap towards it by the channel's mean turn (the comb carriers' turns squared, summed and
+  halved), and in the narrow band the unwrapping goes along that mean turn. In the wide band it stays against no turn
+  (along the turn moved 17 of 37 recorded cases there, most for the better but not all).
+  Measured on that recording (`hdz_replay --frames`; 8 x 8 blocks more than 12 levels off the run's median picture,
+  in frames not static), main 9fed9fc / with this: Combine 3.83 / 1.15 %, antenna A 7.58 / 1.29 %, Best 3.85 /
+  1.17 %, antenna B alone no frame (59 dropped) / 59 frames at 1.65 %; Combine with noise added to 14, 12, 10 and
+  8 dB 5.16 / 1.25, 5.98 / 1.66, 8.32 / 3.57 and 14.60 / 8.56 %. No frame is static in either; the wrong blocks left
+  fall at random places. EVM with Combine -22.9 / -24.7 dB, antenna A -8.1 / -14.0. In the wide band no recording
+  that decodes has a comb carrier that near its DC (the phone's and the Nano 90's: 2.5 to 3.8 carriers off), and
+  their pictures are main's byte for byte (42 cases: the three 540p90 recordings with Combine, A, Best and noise to
+  10 dB; the phone's of 2026-12-06, the modes' and the live Pixel ones, one antenna and both); a VTX 2 MHz from the
+  tuned centre puts its DC by the comb carrier 76 (R1 on 5658 tuned to 5660: 75.8). `kp_hdz_tests`
+  `the_adapters_dc_notch`: the synthetic transmitter through the adapter's canceller (`hdztx::Options::dc_notch_hz`,
+  40 kHz), the DC a carrier either side of a comb carrier in 540p60, and half a carrier and one carrier from one in
+  720p60, antenna A and Combine: every frame 0.99 of its cells right, where main's front end gives worst frames of
+  0.87 and 0.88 in 540p60 and 0.91 to 0.96 in 720p60 (8 of the 24 checks fail there).
+  Cost: the mean turn, worked out with the gains once a pilot cycle in the narrow band, and where a comb carrier is
+  filled in the wide (`channel_gain` takes about 1.4 us a time on a PC). `hdz_replay --bench` on a PC, least of 9 by
+  turns, main 9fed9fc / with this: the equalize stage 0.037 / 0.037 s for 3 s of 540p60 with antenna A, 0.054 /
+  0.055 s with Combine, and on the wide band's 540p90 crop, 540p90 and 720p60 recordings within 2 ms of 0.08 to
+  0.26 s (the bench's step is 1 ms). An earlier build of it with #75's change took 0.5 % more CPU on the LG G7 in a 540p60 Combine
+  watch. No setting: it is not a stage of its own. This code has not run on a phone, nor live on a 540p60 VTX (none
+  on hand). Measurements and scripts: the PR's (`logs/rev40/scratch/nb60` and `nb72` in the 40 MS/s review's
+  worktree) and its review's (`logs/pr77-review`).
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
@@ -557,8 +594,9 @@ How it is tested here: kepyur checked its decoder on recordings of a real VTX, w
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
 pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz.*", an
 entry a case) checks lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, fast
-fades, a channel 3 MHz off, Combine through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90
-told by the status packets, 540p60 in the narrow band), the band told before a lock, a VTX that changes mode, and one
+fades, a channel 3 MHz off, the adapter's DC notch beside a comb carrier, Combine through fades, Best on an antenna
+that goes dark, each mode (960x720p60 and 540p90 told by the status packets, 540p60 in the narrow band), the band told
+before a lock, a VTX that changes mode, and one
 whose status packet names a mode the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it,
 and one of a narrow VTX begun in the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch,
 both antennas; `--hdz-mode 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status
