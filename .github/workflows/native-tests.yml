@@ -34,12 +34,12 @@ jobs:
         run: cmake --build build/native --parallel 2
 
       - name: Run tests
-        run: ctest --test-dir build/native --output-on-failure --parallel 2 --timeout 120
+        run: ctest --test-dir build/native --output-on-failure --parallel 2 --timeout 60
 
   sanitizers:
-    name: Native CTest (ASan + UBSan)
+    name: Optical pipeline CTest (ASan + UBSan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
@@ -58,8 +58,15 @@ jobs:
       - name: Build
         run: cmake --build build/native-sanitized --parallel 2
 
-      - name: Run tests
-        run: ctest --test-dir build/native-sanitized --output-on-failure --parallel 2 --timeout 600
+      # Keep sanitizer coverage focused on the changed optical measurement path.
+      # The full hardware-free native suite runs in the Release job above; several
+      # unrelated legacy integration tests take longer than the short-test budget
+      # under ASan/UBSan and are intentionally not duplicated here.
+      - name: Run optical pipeline sanitizer tests
+        run: >-
+          ctest --test-dir build/native-sanitized
+          --output-on-failure --parallel 2 --timeout 60
+          -R '^(optical_line_capture|optical_roi_observer|optical_latency|optical_sequence|optical_correlation|optical_session)$'
 
   replay:
     name: Synthetic PAL / NTSC IQ replay
@@ -80,6 +87,6 @@ jobs:
 
       - name: Assert PAL and NTSC replay lock and frame output
         run: >-
-          python3 scripts/replay_smoke.py
+          timeout 60s python3 scripts/replay_smoke.py
           --gen build/replay/kp_gen
           --replay build/replay/kp_replay

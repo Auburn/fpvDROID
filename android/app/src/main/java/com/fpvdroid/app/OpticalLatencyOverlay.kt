@@ -111,7 +111,8 @@ internal class OpticalLatencyOverlay(
         captureSummary = "Decoder raster telemetry (all lines, 32 horizontal bins): $rowsSeen rows; " +
             "$synchronizedRows sync-locked; $validPixelRows with valid pixels; " +
             "$timestampedRows with both decoder timestamps; $dropped decoder drops. " +
-            "$frameCommits target frame commits; $presentationDrops commit-queue drops. Commit time is not scanout."
+            "$frameCommits target frame commits; $presentationDrops commit-queue drops. " +
+            "Presentation timestamp: unavailable (HWUI frame-commit proxy only, not scanout), so no latency value is produced."
         val summary = "$instructions\n\n$captureSummary"
         status.post { if (isAttachedToWindow) status.text = summary }
     }
