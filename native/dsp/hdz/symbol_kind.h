@@ -179,9 +179,26 @@ class SymbolKinds {
   // began within WIN symbols of a reset at every level, and at 12 and 10 dB those taught the only wrong starts (3, at
   // 21 and 26), where none of the 7691 frames that taught at those levels by their run's own line had one.
   bool quiet() const { return since_ == WIN && line() < QUIET; }
-  // Whether a symbol is noise alone: 0.43 of its cells on the inner points (samples that were zeros: all of them),
-  // where a picture symbol at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416).
-  static constexpr bool noise_alone(float share) { return share > NOISE; }
+  // Whether a symbol is noise alone (a frame or a strip mostly of such symbols is not given: FrontEnd::frame_symbol).
+  // By its share: 0.43 of its cells on the inner points (samples that were zeros: all of them), where a picture symbol
+  // at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416). Or by how its cells lie: noise's
+  // `axes` is 0 (+-0.037 over a symbol's 745 cells), a picture symbol's where the lock goes -0.11 (kp_hdz_tests'
+  // transmitter at 4 dB, frames 0.33 right; -0.12 on the phone's 540p90 recording with noise added to 6 dB).
+  // The share goes by the equalizer's running scale (64 symbols), and noise is only 0.01 over its line even where
+  // that scale is the noise's: in the first 150 symbols or so of a deep fade the scale lags the fall and noise's
+  // share is 0.27 to 0.35. So a frame a fade spoiled from its header on had about half its symbols noise by the share
+  // alone, and the sums' last places decided whether it was given. MEASURED on two_antennas_combined_through_fades
+  // (antenna A 40 dB down, the frame 0.17 right): 0.57 of them on x86, 0.49 as the app's arm64 build (fused
+  // multiply-adds), which gave it; with the fades 2 ms later x86 gave it in 8 draws of the noise of 8 (0.29 right). By
+  // the share or the lie 0.78 on both. The lie does not lag the scale; the share stays for what lies as 16QAM's:
+  // samples that were zeros, and a fall's symbols shrunk into the inner square (their levels wrong: going by the lie
+  // first gave frames main dropped with 0.07 of their cells right). Over the phone's recordings with noise added (14 to
+  // 6 dB, one antenna and Combine; 15 200 frames against the same recording's frames as recorded) 47 frames main gave
+  // are not given, 34 of them under 0.3 right and 1 over 0.5, as main's own line drops frames (131 of its 452 at 0.3 or
+  // more right, 39 over 0.5).
+  static constexpr bool noise_alone(const Shares &c) {
+    return c.inner > NOISE || (c.axes > AXES_NOISE && c.axes < AXES_KIND);
+  }
   // Whether a symbol's cells lie as neither kind's: not off the axes as 16QAM's (axes < AXES_QAM), not on them as the
   // header's kind's (axes > AXES_ON). So lies noise, and so lies every symbol when the front end's window is off the
   // symbols (two symbols' samples in one FFT; FrontEnd::track asks the cyclic prefix after a run of them). MEASURED on
@@ -202,6 +219,10 @@ class SymbolKinds {
   static constexpr float QUIET = 0.14f;  // quiet(): the line under this
   // `axes` sure of 16QAM's cells (picture, picture_cells), and of points on the axes for the symbol's kind (picture)
   static constexpr float AXES_QAM = -0.15f, AXES_KIND = 0.2f;
+  // noise_alone(): over this (and under AXES_KIND) a symbol's cells lie as noise's (86 % of noise alone's symbols, 4 %
+  // of a picture symbol's where the lock goes; a frame there 0.28 at most by the share or the lie, 0.25 with -0.02,
+  // 0.36 with -0.06)
+  static constexpr float AXES_NOISE = -0.04f;
   // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
   // symbol's share is at least; loud enough to be of the header's kind with points on the axes, and without; how far
   // over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun

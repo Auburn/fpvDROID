@@ -369,7 +369,10 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   kind inside the picture passed for picture and moved the rest of the frame's cells by a symbol. Now the line
   follows the noise (halfway between where picture symbols are, the median of the last 128 symbols, and where the
   others then are: kepyur's window is 64, too short for 540p90 crop's 52 header symbols in a row, whose frames then
-  stopped from 10 dB), a frame whose symbols are mostly noise alone is not given (the picture before stays),
+  stopped from 10 dB), a frame whose symbols are mostly noise alone is not given (the picture before stays; noise
+  alone by its share of inner points, or by its cells lying as noise's, which the equalizer's scale lagging a deep
+  fade does not move: `SymbolKinds::noise_alone`. By the share alone a frame a fade spoiled from its header on sat on
+  the line, and the app's arm64 build gave it where x86 did not),
   and a header off the frames' rhythm (a fade's end) starts nothing unless the next one agrees. Two changes to
   kepyur's: the rhythm rule waits for two headers whole frames apart (a lock's first header is often seen a symbol
   late, a real VTX's header running on past the 13 symbols that find it, and kepyur's rule then passed over the next

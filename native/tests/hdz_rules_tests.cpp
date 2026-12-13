@@ -259,7 +259,15 @@ static void the_kinds_of_symbol() {
   CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
   CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
   CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
-  CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
+  // noise alone: by its share (zeros: all on the inner points, lying as 16QAM's), or by its cells lying as noise's
+  // (a deep fade's first symbols, the running scale lagging: under the share's line); not a picture symbol where the
+  // lock goes, nor the header's kind
+  const auto noise = [](float share, float axes) {
+    return hdz::SymbolKinds::noise_alone({.inner = share, .axes = axes});
+  };
+  CHECK(noise(0.43f, 0.0f) && noise(1.0f, -1.0f) && noise(0.3f, 0.0f) && noise(0.27f, -0.03f) && noise(0.35f, 0.15f));
+  CHECK(!noise(0.37f, -0.11f) && !noise(0.33f, -0.05f) && !noise(0.26f, -0.98f) && !noise(0.1f, 0.96f));
+  CHECK(!noise(0.2f, 0.3f));
   // cells that lie as neither kind's (noise, or the front end's window off the symbols: about 0, whatever the share),
   // against a picture symbol's with noise and the header's kind's
   const auto neither = [](float axes, float share) {

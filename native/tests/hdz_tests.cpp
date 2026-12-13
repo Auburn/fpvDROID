@@ -294,7 +294,11 @@ static void a_vtx_switched_on() {
 
 // Two antennas through fades: each fades out (40 dB down for 40 ms, 5 ms in and out) while the other holds. Antenna A
 // alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
-// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost.
+// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost. Antenna A alone
+// also with its fades 1 and 2 ms later, where the frame each fade spoils has its header and 25 or 50 picture symbols
+// before the fall: noise from there on, and as much of it lagging the equalizer's scale as with the fades at the
+// frames' starts (SymbolKinds::noise_alone). Main 0ea3d68 gave that frame (0.23 and 0.29 of its cells right) in 7 and
+// 8 of 8 draws of the noise, and with the fades at the frames' starts (0.17) as the app's arm64 build.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -306,8 +310,11 @@ static void two_antennas_combined_through_fades() {
   o.offset_hz = 1e6;
   o.snr_db = 30;
   o.b_gain = 0.8;
-  o.fade_a = [&](double t) { return fade(t, 0.10); };
-  o.fade_b = [&](double t) { return fade(t, 0.20); };
+  const auto fades_from = [&](double later) {
+    o.fade_a = [fade, later](double t) { return fade(t, 0.10 + later); };
+    o.fade_b = [fade, later](double t) { return fade(t, 0.20 + later); };
+  };
+  fades_from(0);
   const double secs = 0.5;  // 30 frames sent; A fades at 0.10 and 0.30, B at 0.20 and 0.40
   const Run a = decode(o, secs, Ants::A), c = decode(o, secs, Ants::Combine);
   show("fades, A alone", a);
@@ -317,6 +324,13 @@ static void two_antennas_combined_through_fades() {
   CHECK(c.st.ants == 2);
   CHECK(a.frames <= c.frames - 4);
   CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
+  for (const double later : {1e-3, 2e-3}) {
+    fades_from(later);
+    const Run l = decode(o, secs, Ants::A);
+    show(later < 1.5e-3 ? "fades 1 ms later, A alone" : "fades 2 ms later, A alone", l);
+    CHECK(l.frames <= c.frames - 4);
+    CHECK(l.worst >= 0.99);
+  }
 }
 
 // The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
