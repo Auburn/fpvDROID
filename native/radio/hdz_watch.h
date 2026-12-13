@@ -60,6 +60,10 @@ public:
     // equalizer completes them (Frame::y0, y1), instead of whole once its last symbol is in. From the next batch of
     // symbols on.
     std::atomic<bool> strips{false};
+    // Blocks received badly keep the picture before for a frame or two instead of flashing, a colour block by itself a
+    // little longer (dsp/hdz/blocks.h Hide).
+    // From the next picture rows decoded.
+    std::atomic<bool> hide{true};
   };
   struct Setup {
     double shift_hz;     // where the carrier is in the stream, from its centre
@@ -145,7 +149,8 @@ private:
   // 27 MS/s samples on their way to the front end, one block per bank
   struct Block {
     std::vector<std::complex<float>> y, y_b;  // y_b: antenna B, the same length (empty with one antenna)
-    std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only)
+    std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only): kBLead
+                                              // values of room, then the bank
     double t_sampled = 0;                     // its bank's
   };
   // the front end's symbols on their way to the equalizer, one batch per block, with the front end that made them
@@ -170,6 +175,12 @@ private:
   bool two() const { return _setup.antennas == Diversity::Combine; }  // both antennas go through the decoder
   bool best() const { return _setup.antennas == Diversity::Best; }    // one at a time: _sel picks
   bool uses_b() const { return _setup.antennas != Diversity::Off; }   // either way, antenna B's samples are read
+  // Antenna B's bank sits in its vector (_iq_b, then Block::iq_b) after room for B's delay, so that with both antennas
+  // through the decoder B's thread has the delayed bank without moving it (hdz::AntennaPrep::process_ahead; Best reads
+  // B where it is). The room is 32 bytes where the delay takes 24: the unpack stores 32 bytes at a time, and with 24
+  // every second store would straddle two cache lines: 84 M cycles a second more on an LG G7's DSP thread.
+  static constexpr size_t kBLead = 16;
+  static_assert(kBLead >= 2 * hdz::AntennaPrep::SKEW);
   std::optional<double> read_level();
   void to_front_end(Block &&blk);
   void recycle(Block &blk);
@@ -186,7 +197,8 @@ private:
   // the DSP thread's (bank())
   hdz::Resampler _rs;
   hdz::AntennaSelect _sel;
-  std::vector<int16_t> _iq, _iq_b;        // the bank as int16 I, Q (the 12-bit value x 16), each antenna
+  std::vector<int16_t> _iq, _iq_b;        // the bank as int16 I, Q (the 12-bit value x 16), each antenna (B's from
+                                          // _iq_b[kBLead] on)
   hdz::BandProbe _probe;                  // while the front end has no lock: the band its samples show
   std::atomic<hdz::Band> _band;           // band()
   double _lv_power = 0, _lv_power_b = 0;  // sum of I^2 + Q^2 over the stretch so far, each antenna
@@ -210,8 +222,9 @@ private:
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};
+  mutable std::mutex _fm;  // _stat (a lock of its own: the decode thread holds _sm for each frame's copy of _osd)
+  hdz::Status _stat{};     // the front end's, after its last block (frontend_loop)
   mutable std::mutex _sm;  // the status's values below
-  hdz::Status _stat{};     // the front end's, every 0.1 s
   hdz::Osd _osd{};         // the data link's (the OSD screen), as the equalizer thread last had it
   double _level = 0, _level_a = 0, _level_b = 0;
 

@@ -156,10 +156,15 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   lines, [HDZero](#hdzero)). Where the phone's graphics
   allow it, each strip is drawn straight into the buffer the display is showing, past the compositor: on a Pixel
   8 Pro at 120 Hz the top line is then drawn 5 ms after the adapter took it, where the compositor shows it after
-  34 ms (the app's own readout), for a quarter of a core more. On other phones the strips go to the compositor
-  once a refresh. The Signal tab's numbers include the picture's delay, from the adapter taking its top and
-  bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
-  default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)).
+  34 ms (the app's own readout), for a quarter of a core more. Each strip's swap still hands that buffer to the
+  compositor, so that it and the display know it changed: with the compositor taking it at every refresh instead
+  (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
+  still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
+  the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
+  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
+  default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)). **HDZero hide bad blocks**
+  (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
+  two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
@@ -175,9 +180,14 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
-  `KP_DC` below), gain (automatic: a fixed gain the radio picks, turned down while a close transmitter overloads
-  the adapter and back up when there is room, `native/radio/gain_control.h`; or by hand), and a line of numbers
-  (USB speed, the gain in use, processing load, drops, restarts).
+  `KP_DC` below), gain (automatic: 30 dB, where a weak analog signal is clearest, back up at once when the stream
+  falls, and turned down 15 dB at a time after it has stood at the receiver's ceiling for a second, up to 4 s when
+  a step down was soon undone; held at 30 dB at 40 MS/s with tuning beside the channel, where the ceiling costs the
+  colour little, `native/radio/gain_control.h`; or by hand), and a line of numbers
+  (USB speed, the gain in use, processing load, drops, restarts). On an analog watch the line's `stream N counts` is
+  the size the gain goes by: the stronger antenna's samples, rms, less their DC line (the adapter's offset, about 10
+  counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
+  50 after 0.15 s (at once from 18).
 
 A scan marks a channel as found when a picture locks on the signal there. A strong analog transmitter close by (a
 quad on the table next to the phone) can show a copy of itself a few dB weaker beside it, whose picture locks too:
@@ -360,8 +370,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   a row show it (`BandProbe`, `HdzWatch::band`; the status's
   `"hdz":{"band":17}`). A narrow watch resamples to 17 MS/s from the
   same 40 (kepyur's resampler; its 20 MS/s input, a lighter stream, is not used here). Not run on a real VTX in any
-  of the three here. The VTX's other modes (1080p24, 720p50 and 30) are not decoded, and the symbols after their
-  headers do not tell them apart (before 1080p30 was decoded its frames read as 540p90 crop, and came out as noise).
+  of the three here (540p90 and 540p60 replayed from recordings only). The VTX's other modes (1080p24, 720p50 and 30)
+  are not decoded, and the symbols after their headers do not tell them apart (before 1080p30 was decoded its frames
+  read as 540p90 crop, and came out as noise).
   So the status byte vetoes: once the data link has a status packet
   naming one of those (`undecoded_mode`), the front end gives no frame on and counts them (`"hdz":{"held"}`;
   `hdz_replay` prints the count), the status names the VTX's mode instead, with no rate (`"std":"HDZero 1080p24"`,
@@ -394,7 +405,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   late, a real VTX's header running on past the 13 symbols that find it, and kepyur's rule then passed over the next
   real headers and gave the late one's frame of slipped cells), and a symbol between the old fixed line and the
   noise's is taken for picture unless it is louder than the two symbols each side of it, as the header's kind are
-  (QPSK on the 16QAM's corners, 2 dB): in a fast fade the equalizer's scale lags and picture symbols fell under the
+  (1.1 dB: see Stream slips): in a fast fade the equalizer's scale lags and picture symbols fell under the
   noise's line, cutting frames short. On the synthetic transmitter every frame after the lock comes, in each mode, to
   6 dB (at 8 dB with ~54 % of the cells right, as the noise allows; kepyur's gave 38 of 60 frames in 720p60, 15 of 90
   in 540p90 crop and 12 of 30 in 1080p30, with 15 to 30 % of their cells right). On the phone's
@@ -688,6 +699,161 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   not a stage of its own. Not run on a phone. Measurements and scripts: the PR's (`logs/dcall` in worktree
   thermo-nuclear-code-quality-pr-55-e4dfb1) and its reviews' (`logs/pr70-review` in worktrees
   thermo-nuclear-pr-70-af0ccd and thermo-nuclear-pr-78-485be7).
+- **Late headers** (1080p30: `k1080p30` in `mode.h`, `SymbolKinds::Place::Before`, `FrontEnd::start_frame`): a 1080p30
+  VTX's headers and its pictures keep the camera's time each by itself. Measured frame by frame on rec-221735 (240
+  frames) from how the symbols' cells lie, not from what the decoder took them for (the frame before's last cells, the
+  header's run of 13, the first of three 16QAM symbols in a row after it): through stretches of frames (8 cycles of
+  four, then 10 without, 11 with, 10 without, 9 with, 6 without, 6 with) the header of the frame that is long by the
+  pictures' count comes a symbol late, 853 symbols after the header before it, and its picture where the pictures'
+  cycle has it, 34 symbols from that header's start where it is else 35: 35 of 239 frames, each of the 34 whose next
+  frame shows it the long one (rec-214144, a weak signal: 10 of 79). Such a frame went wrong in one of two ways. Begun
+  at its header (a front end that locked inside such a stretch learns the frames' cycle from the late headers, and has
+  them on time), its picture was taken from 35: the first symbol's cells lost and the rest out of place, a frame of
+  static every fourth frame while the stretch lasts (as recorded 7 of rec-221735's 235 frames given, 4 of rec-214144's
+  31). Begun on schedule (a front end that knew the cycle before the stretch has the frame due while its header's run
+  stands at 12, a symbol before it ends: 38 of the 240 as recorded) its cells were in place, the schedule keeping the
+  pictures' time, but it stayed a frame begun on schedule: given whole and never in strips, and given up as noise
+  where its symbols' error is over -18 dB, which with `hdz_replay --snr` noise at 20 dB or less was every one of them,
+  a sixth of the recording's frames. (The header that ended a symbol later was passed over as the frame's own;
+  `start_frame`'s clause for it could not be reached.)
+  Three changes. 1080p30's pictures are taken from 34, the earliest they begin, as 540p90's are from 38. It stays a
+  measured mode (`PictureStart` learns nothing for it): set back to "from 19, learned", the learner found 34 on
+  rec-221735 eight times in a row (at its 256th frame that taught, after some 9 s), but 22 on the weak rec-214144
+  (some of 1080p30's symbols 20 to 34 are of neither kind); letting a frame begun on schedule teach once its header
+  shows a symbol later changed nothing learned on either. Before a
+  frame's picture has begun, a symbol whose points lie on the axes (`axes` over 0.1) is the header's whatever its
+  share and its loudness say (`Place::Before`): the header's last symbol has its own kind on one side only, so it is
+  hardly louder than the symbols around it (1.07 x, where one of its kind alone inside the picture is 1.14), and with
+  noise at 8 dB its points are under the cells' rule's 0.45 in over half the frames (+0.43, a tenth under +0.27) and
+  its share over the line in 64 %, so by the cells' rule it would bring picture cells in 223 of 416 frames (4 with the
+  new line, and the picture's first symbol, -0.23, passed over in none); taking the pictures from 34 without it cost
+  more at 8 dB than it gained (113 -> 79 frames in place, on the main before #79). And a header that ends a symbol
+  after a frame was begun on schedule is that frame's: the frame stays where it began and goes on as one whose header
+  was seen (read for its mode, given in strips, judged at its end as those are).
+  Measured on the phone's recordings rec-221735 and rec-214144 (1080p30), rec-213551 (720p60) and rec-134602 (540p90
+  crop), 8 s each, as recorded and with noise at 20, 14, 10 and 8 dB (two seeds), 36 runs: frames given with their
+  cells in place (the first cells taken at the picture's first symbol, as the recording's own symbols show it, and the
+  stream whole), main 7e85302 -> with it, as recorded and at the four levels: rec-221735 227 -> 234, 378 -> 468, 376
+  -> 466, 375 -> 465, 293 -> 376 (of 240 frames, and of 480 with noise); rec-214144 27 -> 31, 54 -> 62, 48 -> 56, 48
+  -> 54, 48 -> 54; rec-213551 104 and 191 as before, 139 -> 143, 51 -> 63, 26 -> 33; rec-134602 489, 973 and 951 as
+  before, 901 -> 914, 877 -> 880.
+  In all 6576 -> 7007, and frames given with their cells out of place 136 -> 13 (1080p30's 95 -> 0, 720p60's 26 -> 3:
+  the header's last symbols before its picture, taken for picture). Frames given at the frames' true starts as an
+  earlier measure has them (the whole header's pattern matched, which puts a late header's frame at its header): 6999
+  -> 7102, no recording or level fewer. Runs kept out of the choice: a third seed 2875 -> 3078 (out of place 60 -> 6),
+  both antennas combined 3681 -> 3866 (73 -> 13), two more 540p90 crop recordings (rec-134613, rec-134831) 2885 ->
+  2890 (25 -> 22), none fewer in any. (On 9fed9fc, where the change was made: 6533 -> 6975 and 131 -> 12.) The parts
+  were measured apart on the main before #79 (dbf7357: 5756 in place, 59 out of place): the pictures from 34 alone
+  5747 (68), the header's rule alone 6003 (59), the pictures from 34 with the line before the picture 5804 (11), all
+  three 6051 (11), and there the final build's frames were the measured rule's in all 36 runs, event for event. On
+  7e85302, all but the line: 6666 in place and 354 out of place (rec-221735 at 8 dB 190 and 186 of 480), so the
+  pictures from 34 need it. The line stands before every mode's picture: on the three 540p90 crop recordings
+  (pictures from 55, begun at 55 or 56; 28 runs) 7 frames more in place and 8 fewer out of place, none fewer in any
+  run; on the Nano 90's (three 540p90 and one 540p60, from 38, begun at 38 or 39; each eight times in a row, Combine
+  and antenna A, noise from the first sample at 14 to 8 dB, three draws) the same frames from 12 dB up and on two of
+  the four at every level, and at 10 and 8 dB on the other two 0 to 8 fewer of about 680 static (over 30 % of their 8
+  x 8 blocks off the clean picture), none more. On the synthetic transmitter, which now sends 1080p30's late headers
+  (through every other three cycles), at 14 dB the late frames no longer go (20 -> 23 frames of 27 sent), and with
+  every fourth header late from the first frame on, the late frames come whole where they had 0.53 of their cells
+  right clean and 0.30 at 8 dB (`kp_hdz_tests` `late_headers_as_recorded`; the line before the picture is
+  `kp_hdz_rules_tests`'). Cost: nothing in the per-carrier loops (on arm64, against main 7e85302, every loop of
+  `equalize_symbol`, `equalize_in`, `take_cells` and `frame_symbol` the same length; `frame_symbol` 433 -> 445
+  instructions and `start_frame` 234 -> 250, once a symbol; `hdz_replay --bench`, the least of 10 by turns against
+  7e85302 on five recordings: the equalize stage within +0.6 % with g++ and 0.0 % with clang, all stages -0.6 to
+  +1.0 % and -0.4 to +0.2 %, which is scatter).
+  Tried and left (on dbf7357). The frame moved to its header, the next frames' places taken from the longer gap: the
+  same frames (6050 for 6051), with more to keep, and a header whose first symbol noise took for a picture symbol ends
+  a symbol late too, where the frame is in place. A frame begun on schedule judged as the others are (noise alone), or
+  by twice the error of the last frame whose header was seen: 234 more frames in place over the runs, nearly all
+  1080p30's at 10 and 8 dB (302 -> 324, 139 -> 221); but on an input made too strong (rec-221735's samples times 3 to
+  8 and limited, from 2 s to 4 s) it gave about 50 frames of garbage in those 2 s (0.11 of their cells right) where
+  the -18 dB rule gives none, and those frames' symbols measure as a 14 dB signal's do (error -13 dB, share 0.28,
+  `axes` -0.52): nothing in a symbol tells them apart. So that rule stands, and on 7e85302 with the change it still
+  gives up 188 frames begun on schedule with their cells in place over the 36 runs (1080p30 26, all at 8 dB; 720p60
+  46; 540p90 crop 116), where 7007 are given in place. The line before the picture at the picture's end as well: 5
+  of 540p90 crop's 4192 frames cut short, none gained. That line at 0.2: one frame more out of place at 8 dB. Not on a
+  phone. Measurements and scripts: `logs/sched` of the PR's worktree (`place.py` the measure, `layout.py` the frames'
+  layout) and its review's (`logs/pr88-review`).
+- **The frames' place after a break** (`FrontEnd::own_span`, `late_header` in `frontend.cpp`,
+  `VtxMode::frame_says_long_header`): after a lock or a move the frames start over, the first header seen begins one,
+  and their rhythm waits for two headers whole frames apart. A move cannot keep the frames' place: missing samples take
+  whole symbols with them, which the cyclic prefix does not tell (on the phone's recordings, of 55 single moves between
+  two frames given, one of -250 samples skipped 5 symbols, a lost bank, -500 skipped 10, and only a move of +9 none).
+  Until the rhythm was known, a header-like run in the first frame's picture (a fade's turned symbols) began a frame of
+  its own, 60 to 200 symbols into the true one, which went: as recorded 7 such on main 9fed9fc (3 after a lock, 4 after
+  a move), 4 on main 29a84cd. Now a frame that says the VTX's mode by the run of the header's kind after its header
+  keeps the headers seen in its picture out, as its own (`own_span`: its length less `picture_from - 16` symbols, 245
+  in 540p90 crop and 834 in 1080p30, where any other frame keeps `HEADER_SPAN`, 55). Only 540p90 crop and 1080p30 can
+  say so, their run going on past the symbols the mode is read from: a frame begun at a run inside a picture reads as
+  720p60, so a 720p60 frame's word proves no header, nor does a frame of a mode the symbols do not tell. The word
+  proves the header, not its place to the symbol (a 540p90 crop frame reads as such begun up to 7 symbols late, a
+  1080p30 one up to 11), so the span ends where the next frame's header can come at the soonest should this one's have
+  been seen late, and the rhythm still waits for the next header. (The PR first had such a frame put the rhythm. On
+  main 29a84cd a frame begun two symbols early after a move, in rec-134602 with a bank lost every 0.7 s, then had the
+  next nine headers passed over as late, three of those frames whole, until a long frame's symbol took the offset in;
+  and #88's measure, Late headers above, lost frames in place: 7007 -> 7005 in its 36 runs, 3078 -> 3053 with a third
+  seed, 3866 -> 3842 with both antennas.) And a header late against the rhythm by no more than its 13 symbols can be,
+  ending before the mode's first picture symbol (`late_header`: 39 symbols past a long frame in 540p90 crop, 18 in
+  1080p30, 1 in 720p60, asserted), is the header of the frame at the rhythm's place, which began neither at a header
+  nor on schedule, its first symbols lost in a fade: it begins nothing, and is no sign that the frames moved (missing
+  samples bring them sooner, and no loss of whole banks that leaves the window on the symbols, 55, 110, ... banks in
+  the wide band, puts them late against the rhythm). It never meets Late headers' header a symbol after a start on
+  schedule, which is within that start's span. On main 9fed9fc two such headers 285 symbols apart in rec-134831 were
+  taken for moved frames, and the true headers of the next two frames began none (158 -> 160 whole frames); on main
+  29a84cd the seventeen recordings never take two late headers for moved frames, and the rule passes over 10 to 21
+  headers in each condition and changes no frame.
+  MEASURED on the seventeen recordings that decode (antenna A, whole), main 29a84cd against this, as recorded, with a
+  lost bank cut in every 0.7 s and with noise added to 14, 11 and 8 dB: frames given 2637, 2594, 2534, 2461 and 2273 ->
+  1, 1, 2, 0 and 1 more; whole frames 2386, 2345, 2276, 2109 and 1440 both, in every recording; dropped 5, 5, 5, 2 and 7
+  fewer; true frames given up for a later header 4 -> 0, 4 -> 0, 4 -> 1, 3 -> 1 and 10 -> 4; frames begun off the rhythm
+  (no frame given next to them whole frames away) 2, 3, 3, 2 and 4 both. The frames kept come in rough stretches after a
+  break, as part frames. #88's measure (frames given with their cells in place; 36 runs): 7007 in place and 13 out of
+  place both, the same in every run; a third seed 3078 both, both antennas 3866 both, rec-134613 and rec-134831 2890 ->
+  2891; no run fewer in place or more out of place. `kp_hdz_tests` `a_header_like_run_after_a_break` (540p90 crop and
+  1080p30, a run in the first two frames after a lost bank and after a burst of breaks that ends in a lock: both come,
+  where main's front end lost them), `what_a_frames_word_proves` (720p60: a frame begun at a run in a picture keeps no
+  header out, and the next frame comes; 540p90 crop: after a frame begun five symbols late the next frame comes) and
+  `late_headers_keep_the_frames_place` (two headers seen ten symbols late: the frame after them comes, where it did not;
+  then five symbols lost, and the moved frames are followed); the synthetic transmitter sends such runs
+  (`hdztx::Options::header_kind`). Each rule taken out fails a test, the late header's limits their static_assert.
+  `hdz_replay --frames` over #88's review's 42 cases in three builds (g++ with and without fast-math, clang) and 17
+  under qemu for arm64, main against this: the same in each but rec-134831 as recorded (a part frame more, 266 -> 262
+  dropped); rec-134613's frames the same, 395 -> 394 dropped. Cost: nothing per carrier. On arm64 (the NDK's clang, -O3
+  -ffast-math) every loop of `equalize_symbol`, `equalize_in`, `take_cells` and `frame_symbol` keeps its length;
+  `frame_symbol` is main's 445 instructions, `start_frame` 250 -> 282, and `own_span` 17 more when a header shows.
+  `hdz_replay --bench`, least of 8 by turns against main on five recordings: the equalize stage 0.0 to +0.6 % with g++
+  and -1.5 to 0.0 % with clang, where stages whose code is the same moved by up to 2.6 %: scatter. No setting. Not on a
+  phone. Measurements and scripts: the PR's (`logs/frame-rhythm` of its worktree) and its review's (`logs/pr92-review`).
+- **No signal** (`FrontEnd::acq_prefix` in `native/dsp/hdz/prefix.cpp`): with no HDZero signal on the channel (the VTX
+  off or out of range, an analog VTX on it, an HDZero one under the noise) the front end tries for a lock every 100
+  symbols, each try the cyclic prefix's sums over the last 200 (`cp_start`), so every sample was summed twice, and that
+  was nearly all its thread did. A try after one whose sums found no prefix now sums only its second 100 symbols, adds
+  the sums of the first 100 that the try before kept, and asks `cp_start` only where those come within a fiftieth of its
+  line (`LOOK_LINE`). The two differ by rounding alone (each place's sum is of up to 400 float products: 0.65 % of the
+  line at the very most, 0.02 % with the power spread over the period as noise's and a signal's is), so where `cp_start`
+  finds a prefix the look does too, and every lock is the one it was: the same try, the same carrier and window.
+  MEASURED against main (`fe_idle`: the front-end thread bank by bank as the app splits it, the least of several decodes
+  a bank, the two by turns, pinned; synthetic noise, the phone's recordings of an analog VTX on its channel and of its
+  empty channel, kp_gen's NTSC and PAL, the synthetic 720p60 and a real one under 0 dB): on an LG G7's big core (main
+  29a84cd, 0.6 s of each) 12.5 to 12.6 % -> 7.9 to 8.0 % with one antenna and 28.5 to 28.8 % -> 16.4 to 16.7 % with
+  Combine, and on 18262ec the same shares less (0.59 to 0.64 of main's, the phone warm); on a PC under other work
+  (18262ec) 2.0 to 3.0 % -> 1.4 to 2.3 % and 4.2 to 7.7 % -> 2.9 to 6.4 % (a bit over a quarter less; half of what is
+  left is the samples' copy into the ring). Where a prefix is found and the band's mask has no empty centre (an HDZero
+  signal 0 to 4.8 dB over the noise: 64 FFTs a try, about 5 % of the PC's core with one antenna and 10 % with Combine)
+  the next try asks `cp_start` straight away, as before, and costs what it did. The look against `cp_start` on every try
+  it made (20 496: the phone's recordings and the synthetic ones, with noise added to the line and past it): 3.3e-7 of
+  the line apart at the most, and no try passed over where `cp_start` found a prefix. Byte for byte, 80 cases (every
+  mode's synthetic VTX switched on after a second of its noise, the phone's recordings after a second of the phone's
+  empty channel, as recorded, under noise and losing a bank every 50 ms, one antenna and Combine): the strips through
+  the app's two threads with the status after every bank, and `hdz_replay --frames`, the same in four builds (g++,
+  clang, g++ without fast-math, and the NDK's arm64 under qemu in 28 of them, shorter). The simpler road, no look and a
+  try that finds no prefix moving the next a whole window on (each sample summed once too), is not main's: in 8 of the
+  80 cases (on 29a84cd) it locks again at other tries after a loss. `kp_hdz_tests` `a_vtx_switched_on`: a VTX switched
+  on after its noise is locked at the try a fresh front end locks at, in both bands, at two switch-on times a try apart
+  (a front end that skipped a window or more would lock a try late). A scan's try (30 ms of a channel) makes 6 tries:
+  the first asks `cp_start` and sums the next half, the other five look. No setting for it. Not run in the app on a
+  phone (the G7's figures are the front end alone). Scripts: `logs/fe-idle` of the PR's worktree and its review's
+  `logs/pr90-review`.
 - **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
   the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
@@ -696,6 +862,112 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   header not seen) comes whole, one given up after some of its strips leaves those on the screen, and a strip whose
   symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
   the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
+- **Hiding blocks received badly** (Picture's HDZero hide bad blocks, on by default: `HdzWatch::Settings::hide`,
+  `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
+  picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:
+  it flashes. The front end flags each cell's doubts in its byte's spare bits (`doubt.h` `kSignDoubt`, `kLevelDoubt`, a
+  pass of their own over the symbol's decisions): its less sure sign bit, and its less sure level bit, has a chance over
+  1 in 21 of being wrong (log-likelihood ratio under 3, from its distance to the decision line and the symbol's own
+  noise: its mean squared error to the nearest points, which the EVM sums anyway; the mean, because the noise has heavy
+  tails: 3.7 % of rec-134602's cells err by over 9 times the median). The block decoder counts, inside the parse of each
+  unit with a flagged cell, what each flagged bit would do to its block if wrong, as the RMS change of its pixels: a bit
+  of a value's size moves the value by its place's worth of steps, a sign bit by twice the value (a size of 0 standing
+  for something either side), a bit of the header (the code and the groups' widths, which move every field after them)
+  by what such a bit does on average, a bit the block does not read by nothing; each at a chance of 0.2 (both bits of a
+  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (64 levels) is shown as it
+  was last shown, decoded again from the cells the `Hide` keeps of each block: its luma for at most `kHideFrames` (2)
+  frames in a row, so that nothing stands still for long, and with it the unit's colour; a colour block is also kept by
+  itself (below); cells past the end of a cut-short stream count as doubted. Measured with main's decoder of 2026-12-12
+  (PR 67's values; the header bits' damage measured again on them) on rec-134602 (R8, 540p90 crop): its clean second
+  (EVM −21.0 dB) and the same with noise added; flashes are 8 × 8 blocks that jump by more than 48 levels from both
+  neighbouring frames while those agree (0.88 % of them on the clean second, some from natural motion):
+
+  | | EVM | held | flashes off → on | wrong content off → on | error off → on |
+  |---|---|---|---|---|---|
+  | clean second | −21.0 dB | 3.1 % | 0.88 → 0.43 % | (the truth) | |
+  | + noise | −17.6 dB | 5.9 % | 1.21 → 0.46 % | 1.95 → 0.63 % | 5.12 → 4.42 |
+  | + noise | −16.0 dB | 7.8 % | 1.38 → 0.49 % | 2.61 → 0.86 % | 6.80 → 5.90 |
+  | + noise | −14.4 dB | 12.8 % | 1.83 → 0.52 % | 4.27 → 1.67 % | 9.89 → 8.51 |
+  | whole flight, 8 s | (weak) | 10.3 % | 1.90 → 0.52 % | | |
+
+  (Wrong content: blocks off by more than 48 from both the true frame and the one before, so a held block's frame of lag
+  is not counted; error: mean abs luma against the true frame, lag and all.) On the flight the colour's flashes go from
+  2.90 to 0.89 %, the frames garbage almost all over from 18 to 2, and the units whose colour is wrong by over 40 for a
+  frame (against the 7-frame median with nothing held) from 91 to 32 a frame, but at the 52 units by the adapter's
+  centre that keep going wrong only from 7.8 to 6.6. Limit 84 holds 8.3 % of the flight's blocks for 0.59 % luma and
+  1.01 % colour flashes, 112 holds 6.6 % for 0.68 %; at −14.4 dB 84 leaves less wrong content and error (1.58 %, 8.29)
+  for more flashes (0.58 %): 64 was chosen (2026-12-12) for the fewer flashes, at about a fifth more blocks held.
+  Against the goggles' DVR of the same flight, the 47 frames paired with it are its better
+  received ones, where hiding now holds next to nothing (0.0 blocks a frame at 84, 0.4 at 64: the broken ones among
+  those go from 98 to 48 levels off): per frame the picture is as near the DVR at every limit as with nothing held (mean
+  error 9.16). What decided the rule (on the parse before PR 67): the sign bits are what shows when counted alike
+  (halves of units with a wrong sign bit held 95 % of the blocks off by more than 48 levels), but a bit's damage in its
+  own block decides it better still: counting the sign bits alike (the first version: more than 0.5 wrong sign bits
+  expected) held more blocks for more flashes (10.6 % for 1.25 % on the flight) and never brought the picture nearer the
+  truth than holding nothing; a table of each bit's average damage by its place, with or without the bits the block does
+  not read, did no better than counting alike; the damage from the parse did as well as flipping each bit and parsing
+  the block again. Finer doubts (two bits of chance each, or one flag per bit) did no better than the two flags. A noise
+  for each carrier marks the adapter's centre carriers by itself, but in 540p90 crop a frame is a whole number of pilot
+  cycles, so a bad carrier feeds the same blocks every frame, which were then held again and again: it counts for a
+  colour block kept by itself only (below). Tried and left: a noise running over the frames before; holding whole rows
+  that are mostly doubted (the same as a lower limit). What it cannot hide: a frame whose stream slips (a symbol
+  misjudged as carrying no cells, or the reverse, about 7 % of frames at −14 dB) is garbage from there on, from cells
+  each received cleanly.
+
+  A colour block by itself, and each carrier's own noise. What still got through was mostly colour, and not at random: a
+  unit's Cb or Cr block is 9 cells with its header in the first 5, and about 50 of them, always the same, went wrong in
+  13 to 20 % of the flight's frames against 2 % for the rest. Their cells lie on the six carriers at the adapter's own
+  centre (−82 to −77 on R8, 2 MHz from the signal's): with the adapter's offset removed those still run 4 to 9 times
+  their symbols' mean error, the two in the middle at under half their size (the chip's DC filter), and only a tenth to
+  a fifth of their cells are flagged by the symbol's noise. So:
+  - a colour block is kept by itself, the luma under it shown as it came, when its own damage is over `kHideColour`
+    (20), for up to `kHideColourFrames` (4): a colour a few frames old shows far less than a block that stands still;
+  - its damage for that is counted with its cells' doubts on their own carriers (`kSignDoubtCarrier`,
+    `kLevelDoubtCarrier`: the symbol's noise times how much worse the carrier runs than its symbols, as a running mean
+    over every ninth picture symbol, 1/64 of each, counted from 1.5 times; `doubt.h` `CarrierNoise`);
+  - a colour block that would be kept is shown all the same when it is within `kHideAgree` (20 levels, RMS) of the one
+    shown, or of the one that came the frame before: two receptions do not go wrong alike. A block on a bad carrier is
+    doubted in nearly every frame; kept blindly, what was shown when its turn came, as often wrong as any, stood for
+    frames.
+
+  On the flight with main's decoder of 2026-12-12 (colour flashes: blocks that jump by more than 48 in their worst
+  channel; wrong colour: units whose mean colour is over 40 from its median over 7 frames with nothing held, a frame, in
+  the 52 units that keep going wrong and in the other 2963, which counts a wrong colour that stays as the flashes do
+  not; the DVR's 46 frames paired with it: the mean error, where a kept block costs by lagging):
+
+  | | held | flashes | colour flashes | wrong colour: the 52, the rest | error against the DVR |
+  |---|---|---|---|---|---|
+  | nothing held | | 1.90 % | 2.90 % | 7.8, 91 | 9.00 |
+  | halves alone, at 84 | 8.3 % | 0.59 % | 1.01 % | 6.7, 35 | 9.00 |
+  | halves alone (the rule above, at 64) | 10.3 % | 0.52 % | 0.89 % | 6.6, 32 | 9.00 |
+  | + colour blocks by themselves, on their carriers' doubts, at 84 | 9.8 % | 0.59 % | 0.84 % | 4.7, 23 | 8.99 |
+  | the same at 64 (as built) | 11.7 % | 0.53 % | 0.75 % | 4.7, 21 | 8.99 |
+
+  With noise added to the clean second the colour flashes go from 0.86, 0.94 and 0.99 % (halves alone, at −17.6,
+  −16.0 and −14.4 dB) to 0.75, 0.78 and 0.80 %; the luma's, the wrong content and the error are those of the halves
+  alone. At the 52 units the wrong colour is three tenths less, not gone, and more of it comes in runs of three frames
+  or more than before (46 % of it, 28 % with halves alone): those carriers' noise is what a change to the adapter's DC
+  filter has to take away. What decided it (on the parse before PR 67): a colour block kept for 2 frames let one doubted
+  three frames running through on the third; every block on a limit of its own, the luma too, did worse, because noise
+  comes in bursts and a luma block in one is wrong although its own damage is small, which the unit's sum catches (a
+  frame of the flight with its lower rows in a burst: 41 blocks flashing against 21); the carriers' doubts given to the
+  halves' rule as well kept some 50 luma blocks on those carriers in over a quarter of the frames, for flashes of 0.52 %
+  instead of 0.54 %; without the test against the one shown and the one before, the carriers' doubts took four fifths of
+  those units' flashes away and none of their wrong colour (7.3 a frame, 70 % of it in runs); that test at 10 levels
+  changes nothing (a colour block that is right moves by more from frame to frame in a flight), at 45 wrong blocks pass
+  it, and without the carriers' doubts it adds nothing; taking the middle carriers' fixed loss of size out changed
+  nothing in the picture (their noise is what breaks the headers). Tried and left: holding a block whose mean or detail
+  jumps while its neighbours' do not (it halves the flashes but, against the DVR, keeps real changes more often than
+  errors); a block that declares more bits than it has (nearly every block does: the VTX cuts them off); holding a block
+  with more detail than a picture holds (12 a frame, which the colour blocks' rule now mostly has).
+
+  The cost (at 84), against main in the app's arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602,
+  one antenna): the equalizer +33 % (the flags, each carrier's noise), the block decoder +43 % (the damage's count, the
+  cells remembered, and a block that is kept or nearly so parsed again; the colour is main's again), 14 % of the whole
+  decode (Combine 8 %; rec-222057, the Pixel's 720p60: 11 %, Combine 7 %; halves alone were 7.4 %). With it off, none,
+  and main's pictures byte for byte (the flags and each carrier's noise are worked out only when it is on, and the parse
+  that counts damage is a separate instantiation). `hdz_replay --hide LEVELS` sets the limit and `--hide-colour LEVELS`
+  a colour block's own (0: off).
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, for as long as that core may run at 95 % of its top clock or more: once the
   phone holds it back for heat the thread is let off it, and put back when the clock has been whole for 5 s (the log
@@ -747,6 +1019,8 @@ and one of a narrow VTX begun in the wide band); `kp_sim` plays `kp_gen --hdz` r
 both antennas; `--hdz-mode 540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status
 packet). Of the data link the synthetic signal has the status packet alone (no recording of a real
 VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
+The front end's rules by themselves, on numbers and no samples, are `kp_hdz_rules_tests`' (ctest "hdz_rules"): the
+kind of a symbol and whether it brings picture cells, the mode the frames say and the vote on it, the status bytes.
 On the phone (2026-12-06) a VTX in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30
 are what those modes were measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the
 OSD as the app does) decodes such a recording on a PC.
@@ -795,7 +1069,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
   undone (on a carrier put through a model of the chip), the Spectrum tab's band
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
-  synthetic VTX, no hardware (`ctest`; `scripts/build-desktop.sh` runs them).
+  synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
   the NO SIGNAL card.
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
@@ -825,6 +1099,22 @@ scripts/build-web.sh          # build/web/site; serve it with: node web/serve.mj
 ```
 
 On Android, LGPL-2.1 libusb is built as a separate `libusb-1.0.so` shared object and packaged beside `libfpvdroid.so`; it is not statically copied into the app library. The APK verifier in `.github/workflows/android.yml` checks both that the shared object is present and that `libfpvdroid.so` has a dynamic dependency on it. A recipient can modify the pinned `third_party/libusb` source, rebuild the Android app with the documented toolchain, and sign the resulting APK with their own key. This is the project's intended LGPL-2.1 §6(b) shared-library relinking mechanism; retain interface compatibility and test the modified build. This technical description is not a legal opinion.
+
+`scripts/build-desktop.sh` builds the native unit tests too (`native/tests/`) and runs them. By themselves:
+
+```sh
+ctest --test-dir build/desktop -j "$(nproc)" --output-on-failure   # all of them, as many at once as the PC has cores
+ctest --test-dir build/desktop -j 12 -R '^hdz\.'                    # the HDZero decoder's cases alone
+build/desktop/kp_hdz_tests -v a_weak_signal                         # one case by itself, with its numbers (--list: the names)
+```
+
+Give ctest its `-j`: one after another the tests take about four minutes (most of it the synthetic HDZero
+transmitter making its signal), twelve at once half a minute. The two long programs, `kp_hdz_tests` and
+`kp_weak_signal_tests`, are a ctest entry a case for that (`hdz.a_weak_signal`, ...), each the program run with that
+case alone (`native/tests/cases.h`). A new case there is its function and a `KP_CASE` line in the program's table;
+ctest asks the program for its cases (`--list`) each time it runs. `kp_hdz_watch_tests` stays one entry: its watches
+run the radio's threads at the adapter's pace, one after another, and its 30 s are that half minute (ctest begins
+with it).
 
 The app's own code runs without a phone, in JVM tests (Robolectric) against a stand-in for the native side:
 the activity and the adapter's state machine through a failed start, a radio that dies or stalls, the USB 3
@@ -1050,6 +1340,7 @@ build/desktop/kp_gen rec/hdz60n --hdz --mhz 5769 --hdz-mode 540p60   # and in th
 build/desktop/hdz_replay rec-134602.cs16 --b rec-134602_b.cs16 --offset 2e6 --osd   # one of the app's recordings (offset: its .json's shift_hz)
 build/desktop/hdz_replay rec-134602.cs16 --offset 2e6 --frames --osd-font android/app/src/main/assets/osd/BTFL_000.bmp | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
 build/desktop/kp_hdz_tests -v   # the decoder on the synthetic VTX: each case's frames, cells as sent, carrier, clock, EVM
+build/desktop/kp_hdz_hide_tests -v   # ... and its blocks received badly, hidden: the doubted bits wrong, the blocks kept
 build/desktop/kp_live --watch 5769 --hdz --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -framerate 60 -fflags nobuffer -i -
 ```
 
