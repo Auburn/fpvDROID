@@ -255,6 +255,37 @@ template <int WD, int SENT, int DIAG, int VMAX>
     __builtin_memcpy(&q, coef + k, sizeof q);
     c[k / 4] = __builtin_convertvector(q, f4) * scale;
   }
+#if defined(__aarch64__)
+  // arm64: four columns at a time, both passes, so that their sums stay in registers (it has 32 of them; x86's 16
+  // would spill them, and a PC took 1 to 4 % longer so, where arm64 runs 5 to 7 % fewer instructions in the block
+  // decoder). The column groups two at a time: all at once, or one, ran 2 to 3 % more instructions.
+  // the patterns' values on lines 0 to 3, read once (a store to o could be one to DCT, for all the compiler knows)
+  f4 down[VMAX + 1];
+  for (int v = 0; v <= VMAX; v++) down[v] = load4(DCT.d[v]);
+#pragma GCC unroll 2
+  for (int n = 0; n < NV; n++) {
+    f4 sum[VMAX + 1];
+#pragma GCC unroll 8
+    for (int v = 0; v <= VMAX; v++) {
+      f4 acc = load4(h + 4 * n) * c[ZIGZAG_AT[v][0] / 4][ZIGZAG_AT[v][0] % 4];
+#pragma GCC unroll 8
+      for (int u = 1; u + v <= DIAG; u++)
+        if (const int k = ZIGZAG_AT[v][u]; k < SENT) acc += load4(h + u * WD + 4 * n) * c[k / 4][k % 4];
+      sum[v] = acc;
+    }
+#pragma GCC unroll 4
+    for (int i = 0; i < 4; i++) {
+      f4 even = sum[0] * down[0][i], odd = sum[1] * down[1][i];
+#pragma GCC unroll 4
+      for (int v = 2; v <= VMAX; v += 2) even += sum[v] * down[v][i];
+#pragma GCC unroll 4
+      for (int v = 3; v <= VMAX; v += 2) odd += sum[v] * down[v][i];
+      const f4 top = even + odd, bottom = even - odd;  // d[v][7 - i] = d[v][i], negated for odd v
+      __builtin_memcpy(o + i * stride + 4 * n, &top, sizeof top);
+      __builtin_memcpy(o + (7 - i) * stride + 4 * n, &bottom, sizeof bottom);
+    }
+  }
+#else
   f4 sum[VMAX + 1][NV];
 #pragma GCC unroll 8
   for (int v = 0; v <= VMAX; v++)
@@ -278,6 +309,7 @@ template <int WD, int SENT, int DIAG, int VMAX>
       __builtin_memcpy(o + i * stride + 4 * n, &top, sizeof top);
       __builtin_memcpy(o + (7 - i) * stride + 4 * n, &bottom, sizeof bottom);
     }
+#endif
 }
 
 // One line of a picture row to pixels: w (a multiple of 8) values of brightness - 128 and of the two colour
