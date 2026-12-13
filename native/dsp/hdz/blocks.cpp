@@ -415,16 +415,16 @@ void chroma(const Bits &x, int32_t out[16], D &dmg) {
 
 }  // namespace
 
-void luma_coefficients(const uint8_t bits[88], int32_t out[64]) {
+void luma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind) {
   std::memset(out, 0, 64 * sizeof(int32_t));
   NoDamage none;
-  luma(pack(bits, 88), out, none);
+  luma(pack(bits, 4 * kind.luma), out, none);
 }
 
-void chroma_coefficients(const uint8_t bits[36], int32_t out[64]) {
+void chroma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind) {
   std::memset(out, 0, 64 * sizeof(int32_t));
   NoDamage none;
-  chroma(pack(bits, 36), out, none);
+  chroma(pack(bits, 4 * kind.chroma), out, none);
 }
 
 void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof,

@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <random>
 #include <string>
+#include <vector>
 
 #include "blocks.h"
 #include "hdz_tx.h"
@@ -527,6 +529,113 @@ static void the_block_values() {
   CHECK(same(0, {0, 0, 0, 0, 80, 20, 20, 20}));
 }
 
+// The block format read plainly, bit by bit, with an if wherever it has a condition (blocks.cpp luma, chroma cut
+// whole stretches of the stream at once and have no branch): the reference for the_blocks_numbers.
+struct PlainBlock {
+  const uint8_t *bits;
+  int n;  // the block's bits; every bit past them reads 0
+  int bit(int i) const { return i < n ? bits[i] : 0; }
+  int num(int a, int w) const {
+    int v = 0;
+    for (int i = 0; i < w; i++) v = 2 * v + bit(a + i);
+    return v;
+  }
+  // A value: its sign at bit s, its size the w bits from bit at; size x step, a size of 0 standing for zp, or with
+  // the sign set for zm (0 and 0 where a 0 is 0); minus that with the sign set.
+  int32_t value(int s, int at, int w, int32_t step, int32_t zp, int32_t zm) const {
+    const int32_t size = num(at, w);
+    int32_t v = size * step;
+    if (size == 0) v = bit(s) ? zm : zp;
+    return bit(s) ? -v : v;
+  }
+  // A group from bit p: cnt signs, then cnt sizes, the first half of them a bits wide and the second half b. With
+  // no width it is not sent: no bits, its values 0. The next group's place.
+  int group(int p, int32_t *out, int cnt, int a, int b, int32_t step, int32_t zp, int32_t zm) const {
+    if (a + b == 0) return p;
+    int at = p + cnt;
+    for (int k = 0; k < cnt; k++) {
+      const int w = k < cnt / 2 ? a : b;
+      out[k] = value(p + k, at, w, step, zp, zm);
+      at += w;
+    }
+    return at;
+  }
+};
+
+// A luma block of n bits: its code (LUMA_TAB) and the groups' widths in the first 21 bits; the mean (steps of 1024,
+// a 0 is 0) and the three level-1 values (1024; a 0 +384 or -512), their four signs from bit 21; 4 to 7 (2048; +768
+// or -1024); 8 to 11 (CFIELD's two widths) and 12 to 15, as 4 to 7 but 4096 a step when they start past bit 64; 16
+// to 23 (768, 1536 past bit 48, 3072 past 64; a 0 is 0) and 24 to 31 (768).
+static void plain_luma(const uint8_t *bits, int n, int32_t out[64]) {
+  std::fill(out, out + 64, 0);
+  const PlainBlock x{bits, n};
+  const hdz::Lw lw = hdz::LUMA_TAB[size_t(x.num(0, 6))];
+  const hdz::Ab w8 = hdz::CFIELD[size_t(x.num(9, 4))];
+  const int w4 = x.num(6, 3), w12 = x.num(13, 3), w16 = x.num(16, 3), w24 = x.num(19, 2);
+  out[0] = x.value(21, 25, lw.L, hdz::DC_STEP * 8, 0, 0);
+  int p = 25 + lw.L;
+  for (int k = 0; k < 3; k++, p += lw.w) out[1 + k] = x.value(22 + k, p, lw.w, 1024, 384, 512);
+  p = x.group(p, out + 4, 4, w4, w4, 2048, 768, 1024);
+  p = x.group(p, out + 8, 4, w8.a, w8.b, p > 64 ? 4096 : 2048, 768, 1024);
+  p = x.group(p, out + 12, 4, w12, w12, p > 64 ? 4096 : 2048, 768, 1024);
+  p = x.group(p, out + 16, 8, w16, w16, p > 64 ? 3072 : p > 48 ? 1536 : 768, 0, 0);
+  x.group(p, out + 24, 8, w24, w24, 768, 0, 0);
+}
+
+// A colour block of n bits: its code and widths in the first 10; with code 0 no mean and no level-1 values (nor
+// their signs), else the mean (256 a step, a 0 is 0) and the level-1 values (160; +60 or -80), signs from bit 10;
+// 4 to 7 (80; +20 or -40) and 8 to 15 (40; a 0 is 0).
+static void plain_chroma(const uint8_t *bits, int n, int32_t out[64]) {
+  std::fill(out, out + 64, 0);
+  const PlainBlock x{bits, n};
+  const int code = x.num(0, 5), w4 = x.num(5, 3), w8 = x.num(8, 2);
+  int p = 10;
+  if (code != 0) {
+    const hdz::Lw lw = hdz::LUMA_TAB[size_t(code)];
+    out[0] = x.value(10, 14, lw.L, hdz::CDC_STEP * 8, 0, 0);
+    p = 14 + lw.L;
+    for (int k = 0; k < 3; k++, p += lw.w) out[1 + k] = x.value(11 + k, p, lw.w, 160, 60, 80);
+  }
+  p = x.group(p, out + 4, 4, w4, w4, 80, 20, 40);
+  x.group(p, out + 8, 8, w8, w8, 40, 0, 0);
+}
+
+// The numbers the decoder reads out of a block are the plain reading's, for blocks of random bits of each kind of
+// unit (their lengths: 76, 80, 88 and 92 luma bits, 32, 36 and 40 colour): every code and width, groups that are not
+// sent, that the block's end cuts, that begin past it.
+static void the_blocks_numbers() {
+  std::vector<hdz::Unit> kinds;  // the modes' kinds of unit, each once
+  for (const hdz::Mode *m : hdz::kModes)
+    if (std::find(kinds.begin(), kinds.end(), m->unit) == kinds.end()) kinds.push_back(m->unit);
+  constexpr int BLOCKS = 50000;
+  std::mt19937 rng(3);
+  for (const hdz::Unit &kind : kinds) {
+    int luma_wrong = 0, chroma_wrong = 0, last = 0, chroma_last = 0;
+    int32_t got[64], want[64];
+    for (int i = 0; i < BLOCKS; i++) {
+      // Random bits in the block, zeros after it. Every third block with few 1s among its first bits: small codes and
+      // widths, so that the later groups are reached.
+      uint8_t bits[128] = {};
+      for (int b = 0; b < 4 * kind.luma; b++) bits[b] = uint8_t(i % 3 == 0 && b < 21 ? rng() % 4 == 0 : rng() & 1);
+      hdz::luma_coefficients(bits, got, kind);
+      plain_luma(bits, 4 * kind.luma, want);
+      luma_wrong += !std::equal(got, got + 64, want);
+      last += want[31] != 0;
+      std::fill(bits + 4 * kind.chroma, bits + 128, 0);
+      hdz::chroma_coefficients(bits, got, kind);
+      plain_chroma(bits, 4 * kind.chroma, want);
+      chroma_wrong += !std::equal(got, got + 64, want);
+      chroma_last += want[15] != 0;
+    }
+    if (luma_wrong || chroma_wrong)
+      std::fprintf(stderr, "blocks of %d and %d bits: %d luma and %d colour blocks of %d read wrong\n", 4 * kind.luma,
+                   4 * kind.chroma, luma_wrong, chroma_wrong, BLOCKS);
+    CHECK(luma_wrong == 0);
+    CHECK(chroma_wrong == 0);
+    CHECK(last > BLOCKS / 1000 && chroma_last > BLOCKS / 1000);  // (the last group is read, to its last number)
+  }
+}
+
 int main() {
   the_vtx_says_its_mode();
   the_modes_vote();
@@ -537,6 +646,7 @@ int main() {
   a_symbols_cells_by_how_they_lie();
   the_share_by_its_own_power_where_weighed();
   the_block_values();
+  the_blocks_numbers();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
