@@ -150,9 +150,14 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
-  `KP_DC` below), gain (automatic: a fixed gain the radio picks, turned down while a close transmitter overloads
-  the adapter and back up when there is room, `native/radio/gain_control.h`; or by hand), and a line of numbers
-  (USB speed, the gain in use, processing load, drops, restarts).
+  `KP_DC` below), gain (automatic: 30 dB, where a weak analog signal is clearest, back up at once when the stream
+  falls, and turned down 15 dB at a time after it has stood at the receiver's ceiling for a second, up to 4 s when
+  a step down was soon undone; held at 30 dB at 40 MS/s with tuning beside the channel, where the ceiling costs the
+  colour little, `native/radio/gain_control.h`; or by hand), and a line of numbers
+  (USB speed, the gain in use, processing load, drops, restarts). On an analog watch the line's `stream N counts` is
+  the size the gain goes by: the stronger antenna's samples, rms, less their DC line (the adapter's offset, about 10
+  counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
+  50 (at once from 18).
 
 A scan marks a channel as found when a picture locks on the signal there. A strong analog transmitter close by (a
 quad on the table next to the phone) can show a copy of itself a few dB weaker beside it, whose picture locks too:
