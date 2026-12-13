@@ -1,8 +1,9 @@
 // kp_gain_tests: the analog Auto gain's rule (radio/gain_control.h) on traces of a carrier's level, through a model
-// of the receiver as the gain sees it (ctest: "gain"). Plain checks, no framework: each failed CHECK prints its line,
-// and the program's exit status says whether any did.
+// of the receiver as the gain sees it (ctest: "gain.CASE", an entry a case). Plain checks, no framework: each failed
+// CHECK prints its line, and the program's exit status says whether any did.
 //   kp_gain_tests --show   also every trace as a row of a table: its steps, and how long the gain was too low and
 //                          too high
+//   kp_gain_tests CASE...  those cases alone (--list names them; ctest has an entry a case: tests/cases.h)
 //
 // The model (MEASURED on a Pixel 8 Pro's RTL8812BU, 20 MS/s, 2026-12-10): a carrier of one size at any phase, the
 // input's noise grown with the gain (9.5 counts rms at 30 dB), the noise added after the gain (2.6), the limiter on I
@@ -34,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "cases.h"
 #include "gain_control.h"
 
 using namespace kp;
@@ -143,8 +145,10 @@ static double up_line() { return 20 * std::log10(GC::kUp * std::pow(10.0, GC::kR
 
 // A watch from t0 to t1 ms of the carrier at over(t) (dB, as Chain::bank; path B b_less dB under path A, or not in use
 // at all for b_less < 0; or at over_b(t)), a bank of n samples every 2 ms. The chip takes what was asked write_ms
-// later (< 0: never, a write lost), and stamps its banks with the gain they were taken at, none meanwhile. Returns
-// the steps (when, to what gain), and the time the gain was too low and too high (above).
+// later (< 0: never, a write lost), and stamps its banks with the gain they were taken at: the old gain for old_banks
+// banks after the ask (those queued before the write), then none until it has the new one. The stamps reach the rule
+// as the radio gives them, through StampedGain. Returns the steps (when, to what gain), and the time the gain was too
+// low and too high (above).
 struct Step {
   int64_t t;
   double db;
@@ -164,6 +168,7 @@ struct Watch {
   double b_less = -1;
   std::function<double(int64_t)> over_b, nb;
   int64_t write_ms = 4;
+  int old_banks = 0;  // (write_ms must cover them: they are taken before the chip has the new gain)
   bool round = false;
   double fs = 20e6, shift_hz = 2e6;
   int64_t fall_ms = -1;
@@ -178,7 +183,9 @@ static Run fly(GC &g, const std::function<double(int64_t)> &over, int64_t t0, in
   double chip = g.for_tune(true).db, pending = chip;
   int64_t apply_at = -1;
   bool mixed = false;
-  for (int64_t t = t0; t <= t1; t += 2) {
+  int since_ask = 0;
+  StampedGain stamps;
+  for (int64_t t = t0; t <= t1; t += 2, since_ask++) {
     if (apply_at >= 0 && t >= apply_at) chip = pending, apply_at = -1, mixed = false;
     const double o = over(t), nb = w.nb ? w.nb(t) : -300;
     ch.bank(a, w.n, o, chip, nb);
@@ -191,13 +198,16 @@ static Run fly(GC &g, const std::function<double(int64_t)> &over, int64_t t0, in
     const double stream = std::hypot(carrier, nb <= -200 ? 0.0 : size_of(nb) * gain);
     if (chip < GC::kTop && carrier < Chain::noise(chip) * std::pow(10.0, 15 / 20.0)) run.low_ms += 2;
     if (stream >= ceiling) run.high_ms += 2;
-    // the chip's stamp: wifi-sdr's 0.95 dB steps (30 -> 30.4, 15 -> 15.2), none while a write is under way
-    const double stamp = mixed ? -1 : std::lround(chip / 0.95) * 0.95;
+    // the chip's stamp: wifi-sdr's 0.95 dB steps (30 -> 30.4, 15 -> 15.2), the old gain for the banks queued before
+    // the write, none while it is under way
+    const double stamp = mixed && since_ask >= w.old_banks ? -1 : std::lround(chip / 0.95) * 0.95;
     const bool fell = w.fall_ms >= 0 && t >= w.fall_ms;
     g.stream_is(fell ? 20e6 : w.fs, fell ? 2e6 : w.shift_hz);
-    if (watch_bank(g, a.data(), two ? b.data() : nullptr, w.n, stamp, t)) {
+    const double at_db = stamps.of(stamp, 1, g.asked_db());
+    if (watch_bank(g, a.data(), two ? b.data() : nullptr, w.n, at_db, t)) {
       pending = g.for_tune(true).db;
       mixed = true;
+      since_ask = -1;
       apply_at = w.write_ms >= 0 ? t + w.write_ms : -1;
       run.steps.push_back({t, pending});
     }
@@ -294,7 +304,8 @@ static void gain_on_steady_signals() {
 // A fly-by: from -40 dB the level rises over 4 s, holds 1 s, falls back over 4 s and stays. A pass to -6 dB (under
 // the line) takes no step. To +5 (over the ceiling some 2.5 s): down after kDownMs, up on the way back. To +25: down
 // twice on the way in, up twice on the way out. A slow one to +12 (30 s up, 60 s, 30 s down): down two rungs on the way
-// in, up two on the way out. Never too low; over the ceiling kDownMs a rung; back at kTop each time.
+// in, up two on the way out. Too low a glance at most (the way out from +25 goes under the line between two
+// glances); over the ceiling kDownMs a rung; back at kTop each time.
 static void gain_on_a_fly_by() {
   for (double peak : {-6.0, 5.0, 25.0}) {
     const auto lvl = [peak](int64_t t) {
@@ -305,7 +316,7 @@ static void gain_on_a_fly_by() {
     GC g;
     const Run s = watch_of(fmt("fly-by to %+.0f dB and away (4 s, 1 s, 4 s)", peak), lvl, 40000, 5, {}, &g);
     const size_t rungs = peak < 0 ? 0 : peak < 10 ? 1 : 2;
-    CHECK(s.size() == 2 * rungs && g.picked_db() == GC::kTop && s.low_ms == 0);
+    CHECK(s.size() == 2 * rungs && g.picked_db() == GC::kTop && s.low_ms <= GC::kGlanceMs);
     CHECK(s.high_ms <= static_cast<int64_t>(rungs) * (GC::kDownMs + 100));
   }
   const auto slow = [](int64_t t) {
@@ -351,7 +362,7 @@ static void gain_through_deep_fades() {
     };
     GC g;
     const Run s = watch_of(c.name, lvl, 120000, 8, {}, &g);
-    CHECK(s.low_ms <= 30 && s.size() <= 2 * fades.size() + 2);
+    CHECK(s.low_ms <= 30 && s.size() <= fades.size() + 2);  // (the strong ones: 21 steps for some 32 fades)
     if (c.over < dl) CHECK(s.empty() && s.high_ms == 0);
   }
 }
@@ -374,7 +385,7 @@ static void gain_through_nulls() {
         if (t >= f.first && t < f.second) return lv - 20;
       return lv;
     }, 120000, 33);
-    CHECK(s.low_ms <= 300);
+    CHECK(s.low_ms <= 2 * GC::kGlanceMs + 10);
     CHECK(s.size() == (lv > dl + GC::kRung ? 2u : lv > dl ? 1u : 0u));
     if (!s.empty()) CHECK(s.back().t <= 4 * GC::kDownMs);
   }
@@ -489,7 +500,7 @@ static void gain_at_the_start() {
 }
 
 // The owner's wall: a quad at a low rung flown behind a wall, the level 25 dB (or 30) down within one bank, for 3 s,
-// then back. Up on the first glance at the collapse (kUpWindows readings for a drop that leaves the picture clean),
+// then back. Up on the first glance at the collapse (kUpReadings readings for a drop that leaves the picture clean),
 // two rungs from kLow when kTop has room: too low for no longer than two glances and the write; back down kDownMs
 // after the level is back, or the doubled wait (the step up undid the step down). A wall hit while the chip is slow to
 // take the write: too low that much longer.
@@ -512,7 +523,7 @@ static void gain_behind_a_wall() {
     size_t at = 0;
     while (at < s.size() && s[at].t < 20000) at++;
     CHECK(at >= 1 && s[at - 1].db == c.rung && at < s.size() && s[at].t >= 20000);
-    if (at < s.size()) CHECK(s[at].t <= 20000 + (GC::kUpWindows + 1) * GC::kWindowMs + 4);
+    if (at < s.size()) CHECK(s[at].t <= 20000 + (GC::kUpReadings + 1) * GC::kWindowMs + 4);
     // two rungs at once from kLow when the collapse leaves kTop room (+16 less 30 dB: 8 counts at kLow)
     if (at < s.size() && c.over == 16 && c.drop == 30)
       CHECK(s[at].db == GC::kTop && s[at].t <= 20000 + 2 * GC::kGlanceMs + 4);
@@ -550,9 +561,10 @@ static void gain_with_two_paths() {
   CHECK(s.size() == 1 && h.picked_db() == GC::kMid && h.size() > 600 && s.low_ms == 0);
 }
 
-// 40 MS/s: twice the samples a bank, and the limiter that keeps the samples round (the shape tells nothing): the same
-// rule, the same steps; the VTX next to the phone (px-close-40-30: 24 dB over) two rungs down, as at 20 MS/s; a weak
-// carrier with a neighbour in the stream goes by the stream (the rule cannot tell the two apart).
+// 40 MS/s (the model's banks twice as long: a real one is 8192 samples at any rate, half the time at 40 MS/s, and
+// a reading sums as many samples either way), and the limiter that keeps the samples round (the shape tells
+// nothing): the same rule, the same steps; the VTX next to the phone (px-close-40-30: 24 dB over) two rungs down, as
+// at 20 MS/s; a weak carrier with a neighbour in the stream goes by the stream (the rule cannot tell the two apart).
 static void gain_at_40_msps() {
   const auto lvl = [](int64_t t) {
     const double s = t / 1000.0;
@@ -682,6 +694,59 @@ static void gain_looks_a_bank_through_in_stretches() {
   }
 }
 
+// The chip's stamps as the radio reads them (StampedGain): a stamp on wifi-sdr's 0.95 dB steps is the gain asked, for
+// the rungs and every gain by hand; one far from the ask is its whole dB; a bank with none has the last stamped bank's
+// gain of its stream, and none at all in a stream not yet stamped. Then the rule fed as the radio feeds it after a
+// step: the old gain stamped on the banks queued before the write (1 or 100 of them), none while it is under way (3
+// or 50), then the new gain: one step is one step, too low no longer than the write takes.
+static void gain_reads_the_chips_stamps() {
+  StampedGain st;
+  CHECK(st.of(-1, 7, 30) < 0);  // a stream never stamped (the chip's own gain control)
+  for (int db = 0; db <= 49; db++) {
+    const double stamp = std::lround(db / 0.95) * 0.95;
+    CHECK(std::fabs(stamp - db) < GC::kStampDb && st.of(stamp, 1, db) == db);
+  }
+  CHECK(st.of(30.4, 2, 30) == 30 && st.of(-1, 2, 30) == 30);
+  CHECK(st.of(30.4, 2, 15) == 30 && st.of(-1, 2, 15) == 30);  // a step asked: the old gain until the new is stamped
+  CHECK(st.of(15.2, 2, 15) == 15 && st.of(-1, 2, 15) == 15);
+  CHECK(st.of(21.85, 2, 30) == 22);                             // far from the ask: its whole dB
+  CHECK(st.of(-1, 3, 15) < 0);                                  // a new stream, not stamped yet
+  for (int old : {1, 100})
+    for (int none : {3, 50}) {
+      Watch w;
+      w.old_banks = old;
+      w.write_ms = 2 * (old + none);
+      GC g, h;
+      const Run s =
+          watch_of(fmt("steady +24, old stamp %.0f banks, none %.0f", old, none), steady(24), 20000, 43, w, &g);
+      CHECK(s.size() == 2 && s[0].db == GC::kMid && s[1].db == GC::kLow && g.picked_db() == GC::kLow);
+      CHECK(s.size() == 2 && s[1].t - s[0].t >= GC::kDownMs);
+      const Run r = watch_of(fmt("wall at +16, old stamp %.0f banks, none %.0f", old, none),
+                             [](int64_t t) { return t >= 10000 && t < 13000 ? -9.0 : 16.0; }, 30000, 44, w, &h);
+      CHECK(r.size() == 4 && r[2].t >= 10000 && r[2].db == GC::kMid && h.picked_db() == GC::kLow);
+      CHECK(r.low_ms <= 2 * GC::kGlanceMs + w.write_ms + 6);
+    }
+}
+
+// Short dips of a strong signal (a turn, an arm in the way): 25 dB for 0.3 or 1 s, every 3 to 10 s from the fifth
+// second, at levels that need kMid (+9) or kLow (+24). In a dip the lower rung's picture stays clean (about 35 counts,
+// 22 dB over its noise), so the dips take no step: the rung for the level, found in the first seconds, is kept, never
+// a rung too high between dips.
+static void gain_with_short_dips() {
+  for (double lv : {9.0, 24.0})
+    for (const auto &d : {std::pair<int, int>{300, 3000}, {300, 6000}, {1000, 10000}}) {
+      GC g;
+      const std::string name =
+          fmt("%+.0f, 25 dB down ", lv) + fmt("%.1f s every %.0f s, 1 min", d.first / 1000.0, d.second / 1000.0);
+      const Run s = watch_of(
+          name, [lv, d](int64_t t) { return t >= 5000 && (t - 5000) % d.second < d.first ? lv - 25 : lv; }, 60000, 45,
+          {}, &g);
+      const size_t rungs = lv < 15 ? 1 : 2;
+      CHECK(s.size() == rungs && g.picked_db() == (rungs == 1 ? GC::kMid : GC::kLow));
+      CHECK(s.low_ms == 0 && s.high_ms <= static_cast<int64_t>(rungs) * (GC::kDownMs + 100));
+    }
+}
+
 // Whose the gain is. Left to the app: its pick for the carrier being watched, kept when that carrier is watched
 // again and forgotten for another; a scan has kScan. By hand: held for a watch and a scan alike, whatever the stream
 // does, and read whatever the banks' stamps. The app's control switched off (KP_APP_GAIN=0): the chip's own, unless
@@ -722,23 +787,28 @@ static void gain_is_the_apps_the_hands_or_the_chips() {
 }
 
 int main(int argc, char **argv) {
-  g_show = argc > 1 && std::strcmp(argv[1], "--show") == 0;
+  for (int i = 1; i < argc; i++) g_show = g_show || std::strcmp(argv[i], "--show") == 0;
+  static const TestCase cases[] = {
+      KP_CASE(gain_reads_the_level),
+      KP_CASE(gain_looks_a_bank_through_in_stretches),
+      KP_CASE(gain_on_steady_signals),
+      KP_CASE(gain_on_a_fly_by),
+      KP_CASE(gain_through_deep_fades),
+      KP_CASE(gain_through_nulls),
+      KP_CASE(gain_on_a_threshold),
+      KP_CASE(gain_on_swinging_levels),
+      KP_CASE(gain_at_the_start),
+      KP_CASE(gain_behind_a_wall),
+      KP_CASE(gain_with_a_late_write),
+      KP_CASE(gain_with_two_paths),
+      KP_CASE(gain_reads_the_chips_stamps),
+      KP_CASE(gain_with_short_dips),
+      KP_CASE(gain_at_40_msps),
+      KP_CASE(gain_held_at_40_msps_off_centre),
+      KP_CASE(gain_is_the_apps_the_hands_or_the_chips),
+  };
   if (g_show) std::printf("%-56s %3s  %7s  %7s   %s\n", "trace", "steps", "low s", "high s", "steps (s -> dB)");
-  gain_reads_the_level();
-  gain_looks_a_bank_through_in_stretches();
-  gain_on_steady_signals();
-  gain_on_a_fly_by();
-  gain_through_deep_fades();
-  gain_through_nulls();
-  gain_on_a_threshold();
-  gain_on_swinging_levels();
-  gain_at_the_start();
-  gain_behind_a_wall();
-  gain_with_a_late_write();
-  gain_with_two_paths();
-  gain_at_40_msps();
-  gain_held_at_40_msps_off_centre();
-  gain_is_the_apps_the_hands_or_the_chips();
+  run_cases(cases, argc, argv);
   std::printf("kp_gain_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

@@ -34,14 +34,21 @@
 // own noise is a fraction of a dB at any of these sizes; what a single look can be fooled by is a multipath null
 // (20 dB, 30 to 120 ms), and a null of a stream that the rung above would have over its ceiling (142 counts and over)
 // reads under kDeep only for streams within 2 dB of that, where a needless step up costs little colour.
-// Up soon: kUpWindows readings in a row (0.15 s) at most kUp. Three, because a null of up to 120 ms cannot fill three
-// readings, and a fade that lasts longer is followed. kUp is where the rung above has room (x 5.62: 281 counts, 9 dB
-// under kDown, so a stream that has just gone up does not stand near the line), and where the picture stops being
-// clean (24 dB over the noise: up to there the rung above takes the colour back from 20-50 % more noise to clean).
-// A higher line keeps more fade margin at a lower rung, but the glance already gives a collapse its step, and on the
-// test traces (native/tests/gain_tests.cpp) a line of 70, 100 or 140 cuts no time too low and only adds steps and
-// time over the ceiling: a strong signal (+9) with 20 dB fades 24 steps and 86 s over the ceiling in 2 min at 70,
-// against 1 step and 1 s at 50; a level swinging -8 / +8 dB (at 100) 4 to 50 steps in 10 min, against 1.
+// Up soon: kUpReadings readings in a row (1 s) at most kUp. A stream there is 15 to 24 dB over the rung's noise: a
+// picture a little noisier than clean, far from a crash, so this step is for the colour and can wait. A shorter wait
+// made a strong signal with short dips step with each of them, and the rung above then has it over the ceiling: at
+// three readings (0.15 s), on the tests' model with 25 dB dips of 0.3 s, a dip every 6 s took 100 steps in 5 min (the
+// wait down backed off to kDownMaxMs and over the ceiling 4 s of every 6), and a dip every 3 or 4 s held the gain a
+// rung too high for good (each dip starting the wait down again: over the ceiling 90 % of the time); at a second, 1
+// or 2 steps and 1 to 2 s over it. On the tests' other traces the second took 9 fewer steps and 141 s less over the
+// ceiling, the laps' and swings' steps up 0.85 s later, and 0.01 s more too low (a fly-by's way out: one glance before
+// kDeep). kUp is where the rung above has room (x 5.62: 281 counts, 9 dB under kDown, so a stream that has just gone
+// up does not stand near the line), and where the picture stops being clean (24 dB over the noise: up to there the
+// rung above takes the colour back from 20-50 % more noise to clean). A higher line keeps more fade margin at a lower
+// rung, but the glance already gives a collapse its step, and on the test traces (native/tests/gain_tests.cpp, with
+// three readings) a line of 70, 100 or 140 cut no time too low and only added steps and time over the ceiling: a
+// strong signal (+9) with 20 dB fades 24 steps and 86 s over the ceiling in 2 min at 70, against 1 step and 1 s at
+// 50; a level swinging -8 / +8 dB (at 100) 4 to 50 steps in 10 min, against 1.
 // Down after kDownMs: once the stream has stood at kDown or more for down_wait (kDownMs at first), readings under kDown
 // taking back kLeak times their time (a multipath null does not start the wait again), and a dip that the rung below
 // would answer with a step up starting it again: such a signal needs this rung. kDownMs is twenty readings, so a
@@ -144,7 +151,7 @@ public:
   static constexpr int64_t kGlanceMs = 10;  // a glance, for a collapse alone
   static constexpr float kDeep = 18;        // counts rms, less the DC line: the picture suffers, up at once
   static constexpr float kUp = 50;          // counts rms: the rung above has room (x 5.62: 281, 9 dB under kDown)
-  static constexpr int kUpWindows = 3;      // readings in a row at most kUp before the gain goes up
+  static constexpr int kUpReadings = 20;    // readings in a row at most kUp before the gain goes up (1 s)
   static constexpr float kDown = 800;       // counts rms: at the ceiling from here
   static constexpr int64_t kDownMs = 1000, kDownMaxMs = 4000;  // at the ceiling this long before a step down
   static constexpr int kLeak = 2;              // a reading under kDown takes back this many times its time
@@ -250,6 +257,30 @@ private:
   double _hz = 0;  // the carrier _c is of
   bool _held = false;  // stream_is()
   std::optional<HdzGain> _hdz;  // the pick of the HDZero watch that is on (none: an analog watch's, _c)
+};
+
+// The gain a watched bank was taken at, from the chip's stamps (wifi-sdr's BankMeta::gain_db, on its 0.95 dB steps):
+// the gain asked when the stamp is within GainControl::kStampDb of it, else the whole dB, as the gains asked are. A
+// bank with none (a change under way: from the write until the banks queued behind it have gone) has the last
+// stamped bank's of the same stream. wifi-sdr stamps the first bank of every stream, and goes on stamping the gain
+// from before a change until the write; so a bank taken before the chip has a new gain never reads as at it, and a
+// step is never answered twice (GainControl::watch reads only banks at its pick). The radio's DSP thread's.
+class StampedGain {
+public:
+  // A bank's stamp (< 0: none) and stream (wifi-sdr's generation), with the gain last asked for. The gain it was taken
+  // at, or -1: not known (no bank of this stream stamped yet: the chip's own gain control never stamps).
+  double of(double stamp, uint32_t gen, double asked) {
+    if (stamp >= 0) {
+      _db = std::fabs(stamp - asked) < GainControl::kStampDb ? asked : std::round(stamp);
+      _gen = gen;
+      return _db;
+    }
+    return _gen == gen ? _db : -1;
+  }
+
+private:
+  double _db = -1;      // the last stamped bank's gain
+  uint32_t _gen = ~0u;  // and its stream
 };
 
 }  // namespace kp

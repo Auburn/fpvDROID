@@ -143,7 +143,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
-  --time`), and path B is still watched for clipping. With Blind spot repair at work both paths are read and
+  --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
   repaired whole; without it, of the path not in use only the eighth that is judged is read (but for the live SNR's
   12 ms every half second). Off: antenna A alone. A phone that had the
   old switch saved gets Combine for on and Off for off), tune beside the channel (keeps the
@@ -157,7 +157,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (USB speed, the gain in use, processing load, drops, restarts). On an analog watch the line's `stream N counts` is
   the size the gain goes by: the stronger antenna's samples, rms, less their DC line (the adapter's offset, about 10
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
-  50 (at once from 18).
+  50 after a second (at once from 18).
 
 A scan marks a channel as found when a picture locks on the signal there. A strong analog transmitter close by (a
 quad on the table next to the phone) can show a copy of itself a few dB weaker beside it, whose picture locks too:

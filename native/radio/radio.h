@@ -207,7 +207,7 @@ private:
   void take_diversity(double fs);
   void watch_laid_out(const Bank &b, double at_db, bool repair, int64_t t_ms);
   void watch_from_words(const Bank &b, double at_db, int64_t t_ms);
-  double bank_gain(const Bank &b);
+  double repair_gain(double at_db) const;
   void watch_gain(const Bank &b, const GainControl::Looked &a, const GainControl::Looked *lb, double at_db,
                   int64_t t_ms);
   double write_watch_gain();
@@ -315,9 +315,7 @@ private:
   // (path_b(), watch_laid_out()).
   std::vector<cf> _iq, _iqb;
   bool _iqb_fresh = false;    // _iqb is this bank's
-  // the last bank's gain as stamped (bank_gain), and the stream it was of
-  double _stamped_db = -1;
-  uint32_t _stamped_gen = ~0u;
+  StampedGain _stamps;  // the gain each watched bank was taken at
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;

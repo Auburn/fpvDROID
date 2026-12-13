@@ -107,16 +107,16 @@ bool GainControl::watch(const Looked &a, const Looked *b, double at_db, int64_t 
     c.over_ms = 0;
     return false;
   }
-  // up: at once for a collapse, after kUpWindows readings in a row for a stream that the rung above has room for
+  // up: at once for a collapse, after kUpReadings readings in a row for a stream that the rung above has room for
   c.low_n = c.size <= kUp ? c.low_n + 1 : 0;
-  if (c.db < kTop && (c.size <= kDeep || c.low_n >= kUpWindows)) return step_up(t_ms);
+  if (c.db < kTop && (c.size <= kDeep || c.low_n >= kUpReadings)) return step_up(t_ms);
   // down: at the ceiling for c.down_wait, readings under it taking back kLeak times their time; a dip that the rung
   // below would answer with a step up starts the wait again
   if (c.down_ms >= 0 && t_ms - c.down_ms >= kBounceMs) c.down_wait = kDownMs, c.down_ms = -1;
   c.dip_n = c.size <= kUp * kGrown ? c.dip_n + 1 : 0;
   if (c.size >= kDown) c.over_ms += len;
   else c.over_ms = std::max<int64_t>(0, c.over_ms - kLeak * len);
-  if (c.dip_n >= kUpWindows || c.size <= kDeep * kGrown) c.over_ms = 0;
+  if (c.dip_n >= kUpReadings || c.size <= kDeep * kGrown) c.over_ms = 0;
   if (c.db <= kLow || c.over_ms < c.down_wait) return false;
   c.db -= kRung;
   c.down_ms = t_ms;
