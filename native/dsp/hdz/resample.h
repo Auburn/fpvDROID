@@ -21,12 +21,12 @@ class Resampler {
   // Float: 32-bit floats, four to a vector register. Every machine has it; the PC and the browser run it.
   // Half: 16-bit floats (IEEE half precision: 11 bits and an exponent), eight to a register, on an arm64 core that
   // has the arithmetic (ARMv8.2's FP16: the Cortex-A55 and A75 and Arm's cores since; found at run time). Half the
-  // multiplies and half the loads for the same samples, which is what the resampler costs a phone (an LG G7's core
-  // takes a 128-bit vector instruction a cycle, whatever it is). Its output is Float's within the rounding: 62 to
+  // multiplies and half the loads for the same samples, which is what the resampler costs a phone: its thread 14 to
+  // 16 % less on an LG G7, 25 % fewer cycles on a Pixel 8 Pro. Its output is Float's within the rounding: 62 to
   // 67 dB under the signal at any level, a dead antenna's noise and an empty channel's as well as the gain's 150 to
   // 245 of the ADC's 2048 (a float's error goes with the number). Elsewhere than arm64 the same arithmetic, to the
-  // bit, in plain C++: for the tests and the tools, 180 times slower than Float. NOT timed on a phone yet
-  // (docs/development.md, HDZero, "The resampler in 16-bit floats": counted and modelled).
+  // bit, in plain C++: for the tests and the tools, 180 times slower than Float (docs/development.md, HDZero, "The
+  // resampler in 16-bit floats").
   // Its oscillator is one table of GRID inputs made once (Float makes one a BLOCK: 3 % of a core), so Half is only
   // for an offset with a whole number of cycles in GRID inputs: a multiple of 10 kHz, as every channel is from the
   // radio's tuning (MHz both). A Resampler asked for Half at another offset, or on an arm64 core without it, is
@@ -58,6 +58,8 @@ class Resampler {
  private:
   template <int UP> size_t process_at(const int16_t *iq, size_t pairs, std::complex<float> *out);
   template <int UP> size_t process_half(const int16_t *iq, size_t pairs, std::complex<float> *out);
+  void take_block_mean();                                   // (both arithmetics': a BLOCK's bookkeeping)
+  template <class T> void keep_history(T *mix_r, T *mix_i);
   static std::atomic<int> default_;  // set_default's, or -1: the machine's
   const int up_;                             // the output's rate, MS/s (UP in the polyphase's terms)
   static constexpr int BLOCK = 4096;         // inputs per oscillator table; it is rebuilt at multiples of it

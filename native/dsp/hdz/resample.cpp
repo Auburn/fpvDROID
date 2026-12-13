@@ -193,6 +193,10 @@ bool Resampler::has_half() {
 #if defined(__aarch64__) && defined(__linux__)
   constexpr unsigned long fphp = 1ul << 9, asimdhp = 1ul << 10;  // <asm/hwcap.h>: FP16, scalar and vector
   return (getauxval(AT_HWCAP) & (fphp | asimdhp)) == (fphp | asimdhp);
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+  return true;  // (arm64 off Linux: built for cores that have it, as for an Apple one)
+#elif defined(__aarch64__)
+  return false;
 #else
   return true;  // (in plain C++)
 #endif
@@ -240,21 +244,17 @@ Resampler::Resampler(double offset_hz, Band band, Arithmetic arithmetic)
     sum += p[j];
   }
   // branch ph, tap k = prototype[ph + up_ * k]; stored so tap k multiplies the input k samples before the newest,
-  // reversed to line up with the delay line's oldest-first order; gain up_ / 32768 (zero stuffing, int16 scale)
-  // (Half: these x 8; fir_half has the int16 scale)
-  if (half_) h16_.resize(size_t(len));
-  else h_.resize(size_t(len));
+  // reversed to line up with the delay line's oldest-first order; gain up_ (zero stuffing)
+  std::vector<double> taps(p.size());
   for (int ph = 0; ph < up_; ph++)
-    for (int k = 0; k < TAPS; k++) {
-      const size_t at = size_t(ph) * TAPS + (TAPS - 1 - k);
-      const double tap = p[ph + up_ * k] * up_ / sum;
-      if (half_) h16_[at] = to_half(tap * 8);
-      else h_[at] = float(tap / 32768);
-    }
-  if (!half_) {
+    for (int k = 0; k < TAPS; k++) taps[size_t(ph) * TAPS + (TAPS - 1 - k)] = p[ph + up_ * k] * up_ / sum;
+  if (!half_) {  // the int16 scale in the taps
+    for (const double tap : taps) h_.push_back(float(tap / 32768));
     work_.resize(3 * STRIDE + BLOCK);
     return;
   }
+  // Half: the taps x 8 (fir_half has the int16 scale), and the oscillator's one table
+  for (const double tap : taps) h16_.push_back(to_half(tap * 8));
   work16_.resize(3 * STRIDE16 + BLOCK + 8);
   const long step = std::lround(turns) % GRID;  // input i's phase: i x step of GRID to a turn, exactly
   for (long i = 0, at = 0; i < GRID; i++, at = (at + step + GRID) % GRID) {
@@ -270,32 +270,20 @@ size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *
   return up_ == narrow ? process_at<narrow>(iq, pairs, out) : process_at<wide>(iq, pairs, out);
 }
 
-// process_at in Half's arithmetic (resample.h), its oscillator from the one table
-template <int UP>
-size_t Resampler::process_half(const int16_t *iq, size_t pairs, std::complex<float> *out) {
-  size_t n_out = 0;
-  uint16_t *const w = work16_.data(), *const mix_r = w + RE16, *const mix_i = w + IM16;
-  while (pairs) {
-    // mix up to the BLOCK's end or the table's, whichever is first
-    const size_t m = std::min({pairs, size_t(TAPS - 1 + BLOCK - fill_), size_t(GRID - osc_at_)});
-    if (fill_ == TAPS - 1 && n_) {  // a BLOCK begins: the mean of the one before into the offset
-      const int k = std::min(++dc_blocks_, 64);
-      mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
-      sum_i_ = sum_q_ = 0, dc_blocks_ = k;
-    }
-    mix_half(iq, w + OSC_R16 + osc_at_, w + OSC_I16 + osc_at_, mix_r + fill_, mix_i + fill_, int(m), mean_i_ / 16,
-             mean_q_ / 16, sum_i_, sum_q_);
-    fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
-    osc_at_ = (osc_at_ + int(m)) % GRID;
-    n_out += outputs_half<UP>(h16_.data(), mix_r, mix_i, fill_, t_, out + n_out);
-    if (fill_ == TAPS - 1 + BLOCK) {  // keep the last TAPS - 1 as history
-      std::copy(mix_r + BLOCK, mix_r + BLOCK + (TAPS - 1), mix_r);
-      std::copy(mix_i + BLOCK, mix_i + BLOCK + (TAPS - 1), mix_i);
-      t_ -= int64_t(UP) * BLOCK;
-      fill_ = TAPS - 1;
-    }
-  }
-  return n_out;
+// A BLOCK begins: the mean of the one before into the offset.
+void Resampler::take_block_mean() {
+  const int k = std::min(++dc_blocks_, 64);
+  mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
+  sum_i_ = sum_q_ = 0, dc_blocks_ = k;
+}
+
+// A BLOCK's inputs all mixed: its last TAPS - 1 kept as the next one's history.
+template <class T>
+void Resampler::keep_history(T *mix_r, T *mix_i) {
+  std::copy(mix_r + BLOCK, mix_r + BLOCK + (TAPS - 1), mix_r);
+  std::copy(mix_i + BLOCK, mix_i + BLOCK + (TAPS - 1), mix_i);
+  t_ -= int64_t(up_) * BLOCK;
+  fill_ = TAPS - 1;
 }
 
 template <int UP>
@@ -307,11 +295,7 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
     const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
     if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
       ramp(osc_r, osc_i, BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
-      if (n_) {  // and the mean of the one before into the offset
-        const int k = std::min(++dc_blocks_, 64);
-        mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
-        sum_i_ = sum_q_ = 0, dc_blocks_ = k;
-      }
+      if (n_) take_block_mean();
     }
     mix(iq, osc_r + at, osc_i + at, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
@@ -338,12 +322,26 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
       if (ph >= UP) ph -= UP, b++;
     }
     t_ = int64_t(b) * UP + ph;
-    if (fill_ == TAPS - 1 + BLOCK) {  // keep the last TAPS - 1 as history
-      std::copy(mix_r + BLOCK, mix_r + BLOCK + (TAPS - 1), mix_r);
-      std::copy(mix_i + BLOCK, mix_i + BLOCK + (TAPS - 1), mix_i);
-      t_ -= int64_t(UP) * (fill_ - (TAPS - 1));
-      fill_ = TAPS - 1;
-    }
+    if (fill_ == TAPS - 1 + BLOCK) keep_history(mix_r, mix_i);
+  }
+  return n_out;
+}
+
+// process_at in Half's arithmetic (resample.h), its oscillator from the one table
+template <int UP>
+size_t Resampler::process_half(const int16_t *iq, size_t pairs, std::complex<float> *out) {
+  size_t n_out = 0;
+  uint16_t *const w = work16_.data(), *const mix_r = w + RE16, *const mix_i = w + IM16;
+  while (pairs) {
+    // mix up to the BLOCK's end or the table's, whichever is first
+    const size_t m = std::min({pairs, size_t(TAPS - 1 + BLOCK - fill_), size_t(GRID - osc_at_)});
+    if (fill_ == TAPS - 1 && n_) take_block_mean();
+    mix_half(iq, w + OSC_R16 + osc_at_, w + OSC_I16 + osc_at_, mix_r + fill_, mix_i + fill_, int(m), mean_i_ / 16,
+             mean_q_ / 16, sum_i_, sum_q_);
+    fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
+    osc_at_ = (osc_at_ + int(m)) % GRID;
+    n_out += outputs_half<UP>(h16_.data(), mix_r, mix_i, fill_, t_, out + n_out);
+    if (fill_ == TAPS - 1 + BLOCK) keep_history(mix_r, mix_i);
   }
   return n_out;
 }
