@@ -318,25 +318,34 @@ template <int WD, int SENT, int DIAG, int VMAX>
 // clang for arm64 with the three levels narrowed to bytes and widened again. A function of its own, not inlined:
 // inside rows_of clang found no registers free for the five constants and made them anew at every pass.
 #if defined(__aarch64__)
-// One colour of eight pixels as bytes: the conversion to unsigned whole numbers truncates and puts what is below 0 at
-// 0, and each of the two narrowings holds what is above its range at the top of it, so that above 255 comes out 255.
-inline uint8x8_t levels8(f4 a, f4 b) {
-  return vqmovn_u16(vcombine_u16(vqmovn_u32(vcvtq_u32_f32((float32x4_t)a)), vqmovn_u32(vcvtq_u32_f32((float32x4_t)b))));
+// arm64: in 16-bit fixed point, eight values to a register in 1/32 levels. A float FIX_MAGIC larger than a value v
+// holds v in steps of 1/32, so the low 16 bits of the sum are v x 32 rounded (fixed8: no conversion instruction); the
+// weights' fractions by saturating multiplies (0.402, 0.344, 0.714, 0.772 x 2^15; their whole 1s are additions), the
+// clip to 0..255 by the narrowing shift. Values past +-1024 levels wrap: only a block of bit errors comes to them, and
+// it shows other noise than the float's clip would. Against the float loop: 2.3 % of the values a level off (the
+// inputs rounded to 1/32), 3.5 % fewer instructions in the block decoder; on an LG G7 the colour took 0.055 s for
+// 1.5 s of 540p90 against the float loop's 0.064.
+constexpr int FIX_BITS = 5;
+constexpr float FIX_MAGIC = 1.5f * float(1 << (23 - FIX_BITS));
+constexpr int16_t FIX_R = 13173, FIX_GB = 11272, FIX_GR = 23396, FIX_B = 25297;
+inline int16x8_t fixed8(const float *p, float32x4_t magic) {
+  return vuzp1q_s16(vreinterpretq_s16_f32(vaddq_f32(vld1q_f32(p), magic)),
+                    vreinterpretq_s16_f32(vaddq_f32(vld1q_f32(p + 4), magic)));
 }
 
-// Eight pixels a pass, with arm64's own instructions for what the vector type cannot say: the conversion that clips
-// (levels8) and the store that puts each pixel's four bytes together. The pointers step, so that no address is worked
-// out in the loop (with an index, seven instructions a pass go on the four of them): 35 instructions for 8 pixels. On
-// an LG G7 the colour takes 0.45 of the plain loop's time (0.064 s for 1.5 s of 540p90).
+// Eight pixels a pass, the store putting each pixel's four bytes together; the pointers step, so that no address is
+// worked out in the loop.
 [[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  const float32x4_t magic = vdupq_n_f32(FIX_MAGIC);
+  const int16x8_t mid = vdupq_n_s16(128 << FIX_BITS);
   uint8x8x4_t px;
   px.val[3] = vdup_n_u8(255);
   for (const float *const end = y + w; y != end; y += 8, cb += 8, cr += 8, out += 32) {
-    const f4 L0 = load4(y) + 128.0f, b0 = load4(cb), r0 = load4(cr);
-    const f4 L1 = load4(y + 4) + 128.0f, b1 = load4(cb + 4), r1 = load4(cr + 4);
-    px.val[0] = levels8(L0 + 1.402f * r0, L1 + 1.402f * r1);
-    px.val[1] = levels8(L0 - 0.344f * b0 - 0.714f * r0, L1 - 0.344f * b1 - 0.714f * r1);
-    px.val[2] = levels8(L0 + 1.772f * b0, L1 + 1.772f * b1);
+    const int16x8_t L = vqaddq_s16(fixed8(y, magic), mid), b = fixed8(cb, magic), r = fixed8(cr, magic);
+    px.val[0] = vqshrun_n_s16(vqaddq_s16(vqaddq_s16(L, r), vqdmulhq_n_s16(r, FIX_R)), FIX_BITS);
+    const int16x8_t g = vqsubq_s16(vqsubq_s16(L, vqdmulhq_n_s16(b, FIX_GB)), vqdmulhq_n_s16(r, FIX_GR));
+    px.val[1] = vqshrun_n_s16(g, FIX_BITS);
+    px.val[2] = vqshrun_n_s16(vqaddq_s16(vqaddq_s16(L, b), vqdmulhq_n_s16(b, FIX_B)), FIX_BITS);
     vst4_u8(out, px);  // R, G, B, 255, pixel by pixel
   }
 }
