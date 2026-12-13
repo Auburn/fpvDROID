@@ -31,9 +31,7 @@ public:
   // A filter that feeds back takes as long a sample as its feedback does, however little else is done: in a loop of
   // its own the sync path's low-pass cost as much as the notch chain's six sections together. So it rides in the
   // notch chain's spare lane (kepyur's, gilankpam/kepyur 3c9f51d); and with raw, where there is no chain to ride
-  // in, it goes four samples a step (FourAhead, biquad.h): the fours counted from the first sample of all, so that
-  // pieces cut anywhere a four ends give the same values, and what a piece has before its first four or behind
-  // its last a sample at a time.
+  // in, it goes four samples a step (FourAhead, biquad.h), the fours counted by the sample index R.w.
   void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings);
   // The sync path: its low-pass, and the last two samples it gave (a: the later), for the median.
   struct SyncPath {

@@ -1,8 +1,10 @@
 // fpvDROID decoder: second-order filter sections (RBJ designs), one at a time (Biquad), several side by side in
 // the lanes of a vector (BiquadN), and one section four samples a step (FourAhead).
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 #include "vec.h"
 
@@ -98,8 +100,8 @@ inline float mul_add(float a, float b, float c) {
 // For a section in a loop of its own: a sample at a time each output waits for the one before it through two
 // multiply-adds, and where little else is done with a sample that wait is what the sample costs. This way only the
 // state's step from one four to the next waits, two multiply-adds for four samples, and the rest is vectors' work
-// that waits for nothing: 20 instructions for four samples where a sample had 9. (The sync path's low-pass with the
-// comb filter on: 26 ms less of an LG G7's big core for a second of signal, 3.6 cycles a sample.)
+// that waits for nothing: 21 instructions for four samples on arm64 where a sample had 9. (The sync path's low-pass
+// with the comb filter on: 26 ms less of an LG G7's big core for a second of signal, 3.6 cycles a sample.)
 // It is the same filter in another order of arithmetic: its outputs are Biquad::run's to a few millionths of their
 // size, not to the last bit, and what the two differ by does not grow (the section is stable). The state is
 // Biquad's own, so samples may go through either way in turn.
@@ -133,8 +135,20 @@ struct FourAhead {
       hz[i] = load4(y);
     }
   }
-  // The next cnt samples of x (a whole number of fours) into y: from q's state, and on to it.
-  void run(Biquad &q, const float *x, size_t cnt, float *y) const {
+  // The next cnt samples of x into y, from q's state and on to it; x[0] is sample `at` of the stream. The fours are
+  // counted from the stream's first sample, and what a piece has before its first four or behind its last goes a
+  // sample at a time: so pieces cut wherever a four ends give the same values, and pieces cut elsewhere values as
+  // near Biquad::run's as ever.
+  void run(Biquad &q, const float *x, size_t cnt, float *y, uint64_t at) const {
+    const size_t head = std::min(cnt, static_cast<size_t>(-at & 3)), tail = (cnt - head) & 3;
+    for (size_t k = 0; k < head; k++) y[k] = q.run(x[k]);
+    fours(q, x + head, cnt - head - tail, y + head);
+    for (size_t k = cnt - tail; k < cnt; k++) y[k] = q.run(x[k]);
+  }
+
+private:
+  // ... cnt of them a whole number of fours
+  void fours(Biquad &q, const float *x, size_t cnt, float *y) const {
     const v4f h0 = hx[0], h1 = hx[1], h2 = hx[2], h3 = hx[3], h4 = hz[0], h5 = hz[1];
     const v4f s0 = sx[0], s1 = sx[1], s2 = sx[2], s3 = sx[3];
     const float a11 = sz[0][0], a12 = sz[0][1], a21 = sz[1][0], a22 = sz[1][1];

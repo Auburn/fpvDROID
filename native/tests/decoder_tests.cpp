@@ -907,16 +907,15 @@ static void the_sync_path_four_samples_a_step() {
     ahead.design(one);
     std::vector<float> y1(d.size()), y4(d.size());
     for (size_t i = 0; i < d.size(); i++) y1[i] = one.run(d[i]);
-    // (in runs of fours of many lengths, a sample of the section's own between them)
-    size_t at = 0;
-    for (size_t run = 4; at + run + 1 <= d.size(); run = run % 508 + 4) {
-      ahead.run(four, d.data() + at, run, y4.data() + at);
-      y4[at + run] = four.run(d[at + run]);
-      at += run + 1;
+    // (in pieces of every length from 1 to 511: the samples before a piece's first four and behind its last go
+    // through the section's own steps)
+    for (size_t at = 0, piece = 1; at < d.size(); at += piece, piece = piece % 511 + 1) {
+      const size_t n = std::min(piece, d.size() - at);
+      ahead.run(four, d.data() + at, n, y4.data() + at, at);
     }
     float worst = 0;
-    for (size_t i = 0; i < at; i++) worst = std::max(worst, std::fabs(y1[i] - y4[i]));
-    const bool ok = at > d.size() - 600 && worst < (fs == 20e6 ? kNear : kNearAnyRate);
+    for (size_t i = 0; i < d.size(); i++) worst = std::max(worst, std::fabs(y1[i] - y4[i]));
+    const bool ok = worst < (fs == 20e6 ? kNear : kNearAnyRate);
     CHECK(ok);
     if (shown(ok))
       std::fprintf(stderr, "  %.0f MS/s: four samples a step, %.2g MHz from one at a time at most\n", fs / 1e6,
