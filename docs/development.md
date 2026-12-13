@@ -966,7 +966,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   watch has none of them). The status's `decode_load` is the busiest of them, and the app's "can't keep up" advice
   follows it.
 - **Gain** (Auto): HDZero's OFDM must not overload the receiver, nor sit under the ADC's noise, so the gain follows
-  the samples' level, 85–260 rms aiming at 150, from 12 dB at the start of each watch (`native/radio/hdz_gain.h`,
+  the samples' level, 85–260 rms aiming at 150, from 12 dB at the start of each watch and no higher than 36 dB,
+  where the receiver's own noise already limits a weak signal (`native/radio/hdz_gain.h`,
   kepyur's measurements; `gain_control.h` has it as the app's pick for an HDZero watch). It is written to the chip
   while the stream runs, and a stretch is summed of the banks the chip took at the gain in use alone (their
   stamps), as analog's readings are. Manual gain holds.

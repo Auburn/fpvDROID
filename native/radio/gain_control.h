@@ -123,8 +123,8 @@ public:
   // An analog watch of the carrier at hz begins. Another carrier than the last one watched: AnalogGain::kTop again,
   // and nothing known of its level. The same one: the rung it had.
   void watch_started(double hz);
-  // An HDZero watch begins: the app's pick is HdzGain's until the next analog watch, from HdzGain::kStart, up to the
-  // receiver's top gain max_db. What is known of the analog carrier watched last stays.
+  // An HDZero watch begins: the app's pick is HdzGain's until the next analog watch, from HdzGain::kStart, up to
+  // HdzGain::kTop or the receiver's top gain max_db if that is less. What is known of the analog carrier watched last stays.
   void hdz_watch_started(double max_db) {
     _hdz.emplace(max_db);
     _hdz_level.restart();

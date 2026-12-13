@@ -507,7 +507,8 @@ static void queue_pop_gives_up_when_told_to_stop() {
 
 // --------------------------------------------------------------------------------------------- HdzGain
 // HDZero's gain follows the level: still inside kLow..kHigh; outside, towards kTarget in whole dB, at most kUp up and
-// kDown down; within the receiver's range. (Which stretches it is given is GainControl's: gain_of_an_hdzero_watch.)
+// kDown down; within the receiver's range, and no higher than kTop. (Which stretches it is given is GainControl's:
+// gain_of_an_hdzero_watch.)
 static void hdz_gain_follows_the_level() {
   HdzGain g(49);
   CHECK(g.gain() == HdzGain::kStart);
@@ -516,6 +517,9 @@ static void hdz_gain_follows_the_level() {
   CHECK(g.update(10) == 24);
   CHECK(g.update(1250) == 6);   // overloaded: kDown at most
   CHECK(g.update(270) == 1);    // just over kHigh: towards kTarget, 5.1 dB rounded
+  for (int i = 0; i < 20; i++) g.update(3);
+  CHECK(g.gain() == HdzGain::kTop);  // an empty channel: kTop, not the receiver's 49
+  CHECK(g.update(1250) == 18);       // a strong signal back: one change down, not three
   HdzGain top(30);
   for (int i = 0; i < 20; i++) top.update(5);
   CHECK(top.gain() == 30);     // no more than the receiver has
@@ -577,7 +581,8 @@ static void gain_of_an_hdzero_watch() {
   g.set_enabled(false);                                         // the chip's own gain control (KP_APP_GAIN=0)
   CHECK(!hdz_stretch(g, 10, -1, 4) && g.for_tune(true).chip && g.picked_db() == 36);
   g.set_enabled(true);
-  CHECK(hdz_stretch(g, 10, 36, 5) && g.for_tune(true).db == 42);  // the app's again: on from where it was
+  CHECK(!hdz_stretch(g, 10, 36, 5) && g.picked_db() == HdzGain::kTop);  // the app's again: at kTop, it stays there
+  CHECK(hdz_stretch(g, 1250, 36, 5) && g.for_tune(true).db == 18);       // and moves on from there
   g.hdz_watch_started(49);                                      // each HDZero watch starts at kStart
   CHECK(g.for_tune(true).db == HdzGain::kStart && hdz_stretch(g, 10, 12, 6) && g.picked_db() == 18);
   g.watch_started(5769e6);                                      // analog again

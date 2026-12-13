@@ -251,7 +251,7 @@ private:
   int _watch_rate = 1;
   Kind _watch_kind = Kind::Analog;   // what the watch decodes
   Kind _resume_kind = Kind::Analog;  // what the scan's _resume_hz is
-  double _gain_max = 0;              // the receiver's top gain (HDZero's follows the level up to it)
+  double _gain_max = 0;              // the receiver's top gain (HDZero's Auto is held under it, and under HdzGain::kTop)
   int _paths = 1;                    // the adapter's paths (2: antenna B is there)
   // 40 MS/s giving way to 20 MS/s in a watch. One for the process, like this Radio: open() clears a fallback, but
   // not its "no more falling back", nor a fallback because 40 MS/s never streamed. Locks for itself (taken inside
