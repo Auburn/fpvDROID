@@ -722,7 +722,13 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `hdz_replay --resampler half` on a PC shows what a phone's resampler gives (`--resampler float`: the 32-bit one on
   a phone), and `KP_HDZ_RESAMPLER=half|float` does the same for `kp_sim`; the radio's log says which a watch has
   (`HDZero's resampler in 16-bit floats`).
-  Cost, counted and modelled, NOT timed on a phone. Arm64 instructions an output under qemu (the app's flags, a bank a
+  Cost on the phones (2026-12-13, by turns against the same build with the 32-bit resampler; frames, EVM and fps the
+  same): LG G7, `hdz_replay --bench`'s resample stage 0.577 -> 0.488 s for 1.5 s of 720p60 (-14 to -15 % in three
+  modes, two antennas 1.158 -> 0.985 s), the live DSP thread 63.7 -> 53.4 % of a big core (-16 %), the status's load
+  resample 57-59 -> 42-46 %; Pixel 8 Pro live, the DSP thread 70.5 -> 54.6 G instructions and 29.5 -> 22.0 G cycles
+  (-23 %, -25 %). The model below expected about -30 % on the G7, which got half of it; the Pixel's cycles are the
+  model's.
+  Counted and modelled: arm64 instructions an output under qemu (the app's flags, a bank a
   call): 49.8 -> 36.9 in the wide band (-26 %), 56.2 -> 39.2 in the narrow (-30 %). Cycles an output by llvm-mca's
   tables for the mixer's and the filter's loops (no cache, the 32-bit path's oscillator tables left out): 31.9 ->
   17.5 with the Cortex-A57's, whose 128-bit operations are split in two as the G7's Cortex-A75 does them (-45 %; the

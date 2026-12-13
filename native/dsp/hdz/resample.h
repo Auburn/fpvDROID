@@ -21,8 +21,8 @@ class Resampler {
   // Float: 32-bit floats, four to a vector register. Every machine has it; the PC and the browser run it.
   // Half: 16-bit floats (IEEE half precision: 11 bits and an exponent), eight to a register, on an arm64 core that
   // has the arithmetic (ARMv8.2's FP16: the Cortex-A55 and A75 and Arm's cores since; found at run time). Half the
-  // multiplies and half the loads for the same samples, which is what the resampler costs a phone: its thread 14 to
-  // 16 % less on an LG G7, 25 % fewer cycles on a Pixel 8 Pro. Its output is Float's within the rounding: 62 to
+  // multiplies and half the loads for the same samples, which is what the resampler costs a phone: its thread takes
+  // 16 % less of an LG G7's core, 25 % fewer cycles on a Pixel 8 Pro. Its output is Float's within the rounding: 62 to
   // 67 dB under the signal at any level, a dead antenna's noise and an empty channel's as well as the gain's 150 to
   // 245 of the ADC's 2048 (a float's error goes with the number). Elsewhere than arm64 the same arithmetic, to the
   // bit, in plain C++: for the tests and the tools, 180 times slower than Float (docs/development.md, HDZero, "The
