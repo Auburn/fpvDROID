@@ -13,10 +13,12 @@
 #include <utility>
 #include <vector>
 
+#include "biquad.h"
 #include "decoder_tests.h"
 #include "deinterlace.h"
 #include "field_rhythm.h"
 #include "log.h"
+#include "picture_filters.h"
 #include "rings.h"
 #include "sync_levels.h"
 #include "video.h"
@@ -882,6 +884,74 @@ static void the_pieces_do_not_show_in_the_picture() {
   }
 }
 
+// With the comb filter the sync path's low-pass goes four samples a step (FourAhead): the same filter in another
+// order of arithmetic. Its outputs are the section's own, a sample at a time, to 5 millionths of a MHz at the
+// decoder's 20 MS/s (22 at 40 MS/s, where the section's state is larger against what it gives; the levels it is
+// read against are half a MHz and more apart), with a state the section's own steps go on from; and through
+// PictureFilters the sync path is that low-pass and the middle one of three, the same to the last bit however the
+// samples are cut into pieces where a four ends, and as near as that cut anywhere.
+static void the_sync_path_four_samples_a_step() {
+  // discriminator output as the sync path has it: a level, a pulse every so often, noise as large as both (MHz)
+  std::vector<float> d(200000);
+  unsigned seed = 12345;
+  for (size_t i = 0; i < d.size(); i++) {
+    seed = seed * 1664525u + 1013904223u;
+    d[i] = (i % 1271 < 94 ? -3.3f : -1.2f) + 5.f * (static_cast<float>(seed >> 8) / 16777216.f - 0.5f);
+  }
+  constexpr float kNear = 2e-5f, kNearAnyRate = 1e-4f;
+  for (const double fs : {10e6, 20e6, 40e6}) {
+    Biquad one, four;
+    one.design(1.0e6, fs);
+    four = one;
+    FourAhead ahead;
+    ahead.design(one);
+    std::vector<float> y1(d.size()), y4(d.size());
+    for (size_t i = 0; i < d.size(); i++) y1[i] = one.run(d[i]);
+    // (in runs of fours of many lengths, a sample of the section's own between them)
+    size_t at = 0;
+    for (size_t run = 4; at + run + 1 <= d.size(); run = run % 508 + 4) {
+      ahead.run(four, d.data() + at, run, y4.data() + at);
+      y4[at + run] = four.run(d[at + run]);
+      at += run + 1;
+    }
+    float worst = 0;
+    for (size_t i = 0; i < at; i++) worst = std::max(worst, std::fabs(y1[i] - y4[i]));
+    const bool ok = at > d.size() - 600 && worst < (fs == 20e6 ? kNear : kNearAnyRate);
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %.0f MS/s: four samples a step, %.2g MHz from one at a time at most\n", fs / 1e6,
+                   worst);
+  }
+  // through the filters, raw: in pieces of 512, of 300 (a four ends where each does) and of 301
+  const auto sync_of = [&](size_t piece) {
+    PictureFilters f(20e6, true);
+    SampleRings R;
+    std::vector<float> m(d.size());
+    for (size_t at = 0; at < d.size(); at += piece) {
+      const size_t n = std::min(piece, d.size() - at);
+      f.run(R, d.data() + at, n, m.data() + at, true, true);
+    }
+    return m;
+  };
+  const std::vector<float> m512 = sync_of(512), m300 = sync_of(300), m301 = sync_of(301);
+  CHECK(m512 == m300);
+  Biquad lp;
+  lp.design(1.0e6, 20e6);
+  float a = 0, b = 0, worst = 0, worst301 = 0;  // the last two of the low-pass (a: the later)
+  for (size_t i = 0; i < d.size(); i++) {
+    const float y = lp.run(d[i]);
+    const float mid = std::max(std::min(a, b), std::min(std::max(a, b), y));
+    b = a, a = y;
+    worst = std::max(worst, std::fabs(m512[i] - mid));
+    worst301 = std::max(worst301, std::fabs(m301[i] - mid));
+  }
+  const bool ok = worst < kNear && worst301 < kNear;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  the sync path with the comb filter: %.2g MHz from a sample at a time at most (pieces of "
+                 "301: %.2g)\n", worst, worst301);
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -906,6 +976,7 @@ int main() {
   a_third_of_the_burst_keeps_the_colour();
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
+  the_sync_path_four_samples_a_step();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
