@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Debug
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.view.Display
 import android.view.Gravity
@@ -66,17 +67,20 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private lateinit var hint: MenuHint
     private var opticalOverlay: OpticalLatencyOverlay? = null
     private var opticalWasMenuOpen = false
-    // Poll compact decoder telemetry only while the opt-in optical diagnostic is visible.
+    // Dense raster telemetry is drained away from the UI thread. The 2048-row batch is
+    // validated against a conservative 66 ms effective poll interval (33 ms delay + 33 ms work).
+    private var opticalPollThread: HandlerThread? = null
+    private var opticalPollHandler: Handler? = null
     private val opticalPoll = object : Runnable {
         override fun run() {
             val overlay = opticalOverlay ?: return
             try {
-                overlay.updateCapture(engine.opticalLines(128))
+                overlay.updateCapture(engine.opticalLines(2048))
             } catch (e: Exception) {
-                overlay.updateCaptureError()
+                ui.post { if (opticalOverlay === overlay) overlay.updateCaptureError() }
                 engine.log("optical: decoder telemetry poll failed ($e)")
             }
-            if (opticalOverlay === overlay) ui.postDelayed(this, 100L)
+            if (opticalOverlay === overlay) opticalPollHandler?.postDelayed(this, 33L)
         }
     }
     private lateinit var appOverlay: AppInfoOverlay
@@ -292,6 +296,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onDestroy() {
         if (opticalOverlay != null) stopOpticalLatencyPreview()
+        opticalPollHandler?.removeCallbacks(opticalPoll)
+        opticalPollThread?.quitSafely()
+        opticalPollThread = null
+        opticalPollHandler = null
         ui.removeCallbacksAndMessages(null)
         link.stop()
         super.onDestroy()
@@ -606,15 +614,23 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         opticalOverlay = overlay
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         engine.setOpticalCapture(true)
-        ui.removeCallbacks(opticalPoll)
-        ui.post(opticalPoll)
-        engine.log("optical: target preview opened; decoder telemetry enabled, measurement is not connected")
+        // Keep one serial consumer for the lifetime of this Activity. Reusing the same HandlerThread
+        // prevents an in-flight old poll from overlapping a new session and violating the SPSC queue contract.
+        if (opticalPollThread == null) {
+            val worker = HandlerThread("optical-telemetry").apply { start() }
+            opticalPollThread = worker
+            opticalPollHandler = Handler(worker.looper)
+        }
+        opticalPollHandler?.removeCallbacks(opticalPoll)
+        opticalPollHandler?.post(opticalPoll)
+        engine.log("optical: target preview opened; background decoder telemetry enabled, measurement is not connected")
     }
 
     private fun stopOpticalLatencyPreview() {
         val overlay = opticalOverlay ?: return
-        ui.removeCallbacks(opticalPoll)
+        opticalPollHandler?.removeCallbacks(opticalPoll)
         engine.setOpticalCapture(false)
+        // Keep the worker alive but idle: a later preview reuses the same serial consumer.
         overlay.stopSequence()
         root.removeView(overlay)
         opticalOverlay = null

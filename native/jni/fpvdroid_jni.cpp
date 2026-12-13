@@ -55,6 +55,8 @@ void file_sink(LogLevel l, const char *line) {
 std::unique_ptr<Screen> g_screen;
 std::unique_ptr<Radio> g_radio;
 OpticalLineCapture g_optical_lines;
+// Serializes JNI-side queue consumers and clear operations; decoder push remains the sole producer.
+std::mutex g_optical_line_poll_mutex;
 struct OpticalFrameCommit {
   int64_t commit_time_ns = 0;  // sampled from native steady_clock in the Android frame-commit callback
   int64_t frame_time_ns = 0;   // Choreographer's vsync/frame timeline timestamp
@@ -234,7 +236,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_close(JNIEnv *, jclass) {
   if (g_radio) g_radio->set_line_capture_enabled(false);
   g_optical_lines.set_enabled(false);
   if (g_radio) g_radio->close();
-  g_optical_lines.clear();
+  {
+    std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
+    g_optical_lines.clear();
+  }
   if (g_screen) g_screen->clear();
 }
 
@@ -372,6 +377,7 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclas
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOpticalCapture(JNIEnv *, jclass, jboolean enabled) {
+  std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
   if (g_radio) g_radio->set_line_capture_enabled(enabled);
   if (enabled) {
     OpticalLineSample discard;
@@ -413,14 +419,21 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_recordOpticalFrameCommit(
 // Drain at most max_rows compact decoded-line observations. The decode callback never enters JNI;
 // JSON formatting and allocation happen only on this caller/polling thread.
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_opticalLines(JNIEnv *env, jclass, jint max_rows) {
-  const size_t limit = static_cast<size_t>(std::clamp(max_rows, 1, 128));
+  const size_t limit = static_cast<size_t>(std::clamp(max_rows, 1, 4096));
+  // Pop under a short lock so setOpticalCapture's initial drain and Native.close's clear
+  // cannot become a second consumer or race the SPSC queue indices. Serialize after unlocking.
+  std::vector<OpticalLineSample> samples;
+  samples.reserve(limit);
+  {
+    std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
+    OpticalLineSample sample;
+    while (samples.size() < limit && g_optical_lines.pop(sample)) samples.push_back(sample);
+  }
+
   std::string out = "{\"dropped\":" + std::to_string(g_optical_lines.dropped()) + ",\"rows\":[";
-  OpticalLineSample sample;
-  bool comma = false;
-  size_t count = 0;
-  while (count < limit && g_optical_lines.pop(sample)) {
-    if (comma) out += ",";
-    comma = true;
+  for (size_t index = 0; index < samples.size(); ++index) {
+    if (index) out += ",";
+    const auto &sample = samples[index];
     out += "{\"streamGeneration\":" + std::to_string(sample.input_stream_generation) +
            ",\"decoderGeneration\":" + std::to_string(sample.decoder_instance_generation) +
            ",\"fieldSequence\":" + std::to_string(sample.field_sequence) +
@@ -436,7 +449,6 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_opticalLines(JNIEnv *env,
       out += std::to_string(sample.luma[i]);
     }
     out += "]}";
-    ++count;
   }
   out += "],\"presentations\":[";
   std::array<OpticalFrameCommit, kOpticalFrameCommitCapacity> presentation_batch{};

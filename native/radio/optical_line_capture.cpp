@@ -4,10 +4,8 @@ namespace kp {
 
 bool OpticalLineCapture::push(const CompletedLine &line) {
   if (!_enabled.load(std::memory_order_relaxed)) return false;
-  // This is a setup telemetry path, not a recorder: sample one in every sixteen decoded
-  // lines so a 256-entry queue can be drained comfortably by the Android UI poller.
-  constexpr uint64_t kLineSampleStride = 16;
-  if ((line.decoder_line_index % kLineSampleStride) != 0) return false;
+  // Keep every completed line: row identity and line timestamps are needed to distinguish first-pixel
+  // arrival from complete-ROI coverage. The queue is bounded and overflow is explicit.
   if (!line.pixels || line.width < static_cast<int>(OpticalLineSample::kLumaBins) ||
       line.width > 4096) {
     _dropped.fetch_add(1, std::memory_order_relaxed);
@@ -35,8 +33,8 @@ bool OpticalLineCapture::push(const CompletedLine &line) {
   sample.source_line_time_s = line.source_line_time_valid ? line.source_line_time_estimate : 0.0;
   sample.row_completion_time_s = line.row_completion_time_valid ? line.row_completion_time_estimate : 0.0;
 
-  // Frame pixels are byte-ordered RGBX. Average luminance in 16 horizontal bins so Android
-  // can locate a stable target patch without transporting or allocating a full decoded row.
+  // Frame pixels are byte-ordered RGBX. Thirty-two horizontal luma bins preserve enough spatial
+  // detail for coarse ROI classification while keeping the diagnostic record compact.
   for (size_t bin = 0; bin < OpticalLineSample::kLumaBins; ++bin) {
     const int begin = static_cast<int>((static_cast<int64_t>(line.width) * bin) /
                                        OpticalLineSample::kLumaBins);

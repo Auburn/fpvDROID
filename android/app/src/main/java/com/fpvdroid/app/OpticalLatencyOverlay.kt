@@ -29,7 +29,7 @@ internal class OpticalLatencyOverlay(
 ) : FrameLayout(context) {
     private val target = TargetView(context, onFrameCommit)
     private val instructions = "OPTICAL LOOPBACK SETUP\nAim the FPV camera at the screen. Keep the target visible; avoid reflections and hold still.\n\nFrame-commit timestamps are captured. They are not actual panel scanout timestamps, so no latency result is reported yet."
-    private var captureSummary = "Decoder telemetry: waiting for sampled lines."
+    private var captureSummary = "Decoder telemetry: waiting for decoded raster rows."
     private var generation: Pair<Long, Long>? = null
     private var rowsSeen = 0L
     private var synchronizedRows = 0L
@@ -108,16 +108,18 @@ internal class OpticalLatencyOverlay(
         if (presentations != null) frameCommits += presentations.length()
         presentationDrops = root.optLong("presentationDrops")
         val dropped = root.optLong("dropped")
-        captureSummary = "Decoder telemetry (1/16 line sample): $rowsSeen rows; " +
+        captureSummary = "Decoder raster telemetry (all lines, 32 horizontal bins): $rowsSeen rows; " +
             "$synchronizedRows sync-locked; $validPixelRows with valid pixels; " +
             "$timestampedRows with both decoder timestamps; $dropped decoder drops. " +
             "$frameCommits target frame commits; $presentationDrops commit-queue drops. Commit time is not scanout."
-        status.text = "$instructions\n\n$captureSummary"
+        val summary = "$instructions\n\n$captureSummary"
+        status.post { if (isAttachedToWindow) status.text = summary }
     }
 
     fun updateCaptureError() {
         captureSummary = "Decoder telemetry unavailable; no latency result is produced."
-        status.text = "$instructions\n\n$captureSummary"
+        val summary = "$instructions\n\n$captureSummary"
+        status.post { if (isAttachedToWindow) status.text = summary }
     }
 
     fun stopSequence() = target.stopSequence()
