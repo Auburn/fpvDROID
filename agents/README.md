@@ -1,26 +1,33 @@
-# Agent workspaces
+# Agent workflow
 
-Each active agent has an `orders/` and `results/` directory.
+Read [`AGENTS.md`](../AGENTS.md) before starting. It is the authoritative source for engineering, implementation, validation and Git rules.
 
-- `orders/`: scoped assignments, constraints and acceptance criteria.
-- `results/`: findings, test evidence and handoff reports.
+## Standard execution loop
 
-Current roles and assignments are maintained in [DISPATCH.md](DISPATCH.md):
-- ChatGPT Orchestrator: technical lead, implementation and integration.
-- ChatGPT Reviewer: independent CI, regression and merge-readiness verification.
-- Qwen Reviewer: independent DSP/fusion algorithm and code review.
-- One optional Claude contributor: combined hardware/receiver feasibility and upstream provenance/licensing research.
+1. **Understand:** inspect the issue/PR, branch and exact head, relevant code/docs/tests, CI configuration and existing work.
+2. **Plan:** convert the request into a complete, finite feature checklist. Identify dependencies, acceptance criteria, owners and likely file conflicts.
+3. **Implement all features:** complete the agreed end-to-end scope in dependency order, including integration, failure paths, lifecycle handling, diagnostics, documentation and regression tests. Do not stop at stubs or isolated helpers.
+4. **Stabilize:** after the feature checklist is implemented, run the relevant validation matrix. Fix every actionable failure and repeat failing checks plus regressions. Continue until all applicable checks pass.
+5. **Verify:** rerun the full required matrix on the final exact commit SHA. Separate source defects from verified service/environment or hardware blockers.
+6. **Handoff:** report checklist, changed paths, commit SHA, exact tests/results, fixes, blockers and next action using the format in `AGENTS.md`.
 
-The Orchestrator and Reviewer are the required execution path and must progress every milestone without waiting for another model. Qwen provides independent review. Claude is advisory and best-effort only; token exhaustion or inactivity is not a blocker.
+Targeted builds during implementation are encouraged to catch structural mistakes early. They do not replace the feature-complete phase or final stabilization pass. Never weaken checks to make CI green.
 
-Agent orders are handoffs, not proof that another AI has started or completed work. The orchestrator/user must explicitly assign each task in the relevant model session and verify its returned report or PR. Use the common handoff format in `AGENTS.md`. The repository is the shared source of truth.
+## Roles
 
-## Optional Claude quick start
+Current ownership and assignments are maintained in [`DISPATCH.md`](DISPATCH.md):
 
-The single optional Claude contributor combines the former two Claude assignments into one bounded research task. After checking out the relevant branch, start it with:
+- **ChatGPT Orchestrator:** task breakdown, implementation, integration and progress ownership.
+- **ChatGPT Reviewer:** independent exact-head CI, regression, licensing and merge-readiness verification.
+- **Qwen Reviewer:** independent DSP/fusion and code review when assigned.
+- **Claude Contributor:** optional, best-effort research only; never a critical-path dependency.
 
-```text
-/claude
-```
+The Orchestrator and Reviewer are the required execution path. Give each task one implementation owner; delegate bounded, independent research/review work rather than overlapping edits.
 
-The command lives in `.claude/commands/claude.md`. It covers hardware/receiver feasibility and upstream provenance/licensing. A concise partial report returned directly in chat is sufficient; a commit or PR is optional. Do not wait for Claude before continuing project work.
+## Agent orders and results
+
+- `orders/` contains scoped assignments, constraints and acceptance criteria.
+- `results/` contains evidence-backed findings and handoff reports.
+- An order is an assignment, not proof that an agent has started or completed it.
+- The repository is the shared source of truth. Record durable decisions and results in the relevant issue/PR or repository file.
+- Do not wait for an unavailable model session. Reclaim its work and continue.
