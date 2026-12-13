@@ -10,6 +10,7 @@
 #include "log.h"
 #include "receiver.h"
 #include "spectrum.h"
+#include "stream88xx.h"
 #include "thread_placement.h"
 
 namespace kp {
