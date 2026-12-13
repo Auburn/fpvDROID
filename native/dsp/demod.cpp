@@ -17,6 +17,7 @@ namespace kp {
 
 void FrontEnd::set_shift(double s) {
   _shift = s;
+  if (_chan) _chan->set_stream(_shift, _fs_in);  // (where the adapter's DC lies, for what it looks at)
   tune(_shift + (_chan ? _chan->centre() : 0.f) * 1e6);
 }
 
@@ -199,6 +200,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     _rot /= std::abs(_rot);
     // ... or with the channel filter what that makes of them
     if (_chan && ny > 0) {
+      _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
       const ChannelFilter::Stream f = _chan->run(fr, fq, ny);
       yr = f.r;
       yi = f.q;
