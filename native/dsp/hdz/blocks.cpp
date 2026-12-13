@@ -148,15 +148,19 @@ inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Ze
 // those of the first half a bits wide and of the second half b (the luma's 8 to 11 have two widths, every other group
 // one: a = b). A group with no width is not sent: it has no bits and its values are 0 (and so what dmg counts of
 // them). Returns the next p. A group is at most 64 bits (8 values of 7), cut out of the stream once (zeros past the
-// block's end); no branches, because which groups a block has and how wide is as good as random (mispredicted
-// branches were a quarter of the block decoder's time).
+// block's end); no branch for its values, because which groups a block has and how wide is as good as random
+// (mispredicted branches were a quarter of the block decoder's time). Whether it is sent at all is one: a group not
+// sent is not worked out, 2 to 10 % fewer arm64 instructions in the block decoder, at a branch that goes the other way
+// than for the block before 25 to 45 % of the time in 720p60 and 1080p30 pictures (less in 540p90's fuller blocks).
 template <class D>
 inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int32_t step, Zero zero, D &dmg) {
-  const bool sent = a + b != 0;
+  if (a + b == 0) {
+    std::memset(out, 0, size_t(cnt) * sizeof *out);
+    return p;
+  }
   const uint64_t g = x.from(p), d = dmg.word(p);
 #if defined(__aarch64__)
-  // (not sent: every size reads 0, and with no zero values comes out 0)
-  const i4 st = i4{} + step, zp = i4{} + (sent ? zero.plus : 0), zm = i4{} + (sent ? zero.minus : 0);
+  const i4 st = i4{} + step, zp = i4{} + zero.plus, zm = i4{} + zero.minus;
   if (cnt == 4) {
     const i4 l = 4 + a * i4{0, 1, 2, 2} + b * i4{0, 0, 0, 1}, w = a * i4{1, 1, 0, 0} + b * i4{0, 0, 1, 1};
     four(g, l, w, 0, st, zp, zm, out);
@@ -171,12 +175,12 @@ inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int3
 #else
   for (int k = 0, at = cnt; k < cnt; k++) {
     const int w = k < cnt / 2 ? a : b;
-    out[k] = sent ? value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero) : 0;
+    out[k] = value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero);
     dmg.value(d, k, at, w, step, out[k]);
     at += w;
   }
 #endif
-  return sent ? p + cnt + cnt / 2 * (a + b) : p;
+  return p + cnt + cnt / 2 * (a + b);
 }
 
 // The parse of a block with nothing in doubt (or with no Hide): nothing is counted, and none of it is in the code.
