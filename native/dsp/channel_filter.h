@@ -13,6 +13,25 @@
 // then. Out, the stream is only delayed by as much as the filter delays it, so that the picture does not step
 // sideways when it comes in. (What it does to the colour is undone in the picture: filter_colour.h.)
 //
+// fpvDROID: and while there is no lock, around a weak signal well off the middle of the stream. Under its threshold
+// an FM discriminator's output is pulled towards the middle of the band of noise it is given, the harder the
+// further the signal is from it. A VTX whose carrier sits 2 to 3 MHz under the frequency the stream is tuned to (a
+// channel picked without a scan, or a VTX that drifted) has its sync tip 6 to 8 MHz under the middle, where the
+// pull is strongest: the sync's depth folds from 1.3 MHz to 0.6 at 2 MHz off and to nothing at 3 (a G7 recording,
+// 2026-12-13, at 30 dB), and no acquisition ever finds it, though the same samples tuned to the carrier decode.
+// The noise there is as flat as anywhere in the band: nothing cuts the tip, the discriminator's noise pulls it.
+// The output's mean over a stretch is pulled likewise, but it shows which way the signal lies: so after each
+// acquisition that found nothing, a mean kAcqOff MHz or more off the middle puts the filter there, kMaxMhz wide,
+// and with the noise now around that the next mean is nearer the signal's own middle, and so on: in 0.2 to 0.3 s
+// it sits on the signal, and the sync is 1.5 MHz deep again (the same recording: 112 frames in 2 s, where tuned
+// to its carrier it has 116). Where the noise is all there is, the mean is the middle of its power, and the filter
+// climbs whatever slope the noise has: none at 20 MS/s, where the stream is tuned to the chip's middle, but at 40
+// MS/s the stream is tuned 7 MHz off it and the adapter's noise falls 5 dB towards the band's edges, so the mean
+// is 0.5 to 0.8 MHz towards the chip's middle, and the filter would walk there. So it goes no further than
+// kAcqReach, and with no lock after kAcqS it is given up, and not put in again for kAcqRestS: on a channel with
+// nothing on it, the filter is in for at most half of the time. A signal on its tuning, acquired at the first
+// stretch, as clean ones are, is decoded as it was to the bit.
+//
 // Two sides, as the front end has two (FrontEnd::demod, decode), each on its own thread: decode()'s says what is
 // wanted (steer), demod()'s does it (retune, run). What is wanted crosses from the one to the other whole.
 #pragma once
@@ -48,6 +67,8 @@ public:
     float tip, blank;  // the levels, MHz of discriminator output, the signal the right way up (sync_levels.h)
     float depth_ref;   // the sync depth of better times (MHz; 0: none yet)
     float sign = 1;    // the polarity: -1 for a signal that is upside down in the stream (sync at the high end)
+    uint64_t missed = 0;  // acquisitions that found nothing, so far
+    float missed_mean = 0;  // the mean of the last one's stretch of the sync path, MHz of the stream
   };
   // After every block (`seconds` of signal): in or out, by how noisy the decoder finds the sync, and how wide and
   // where, by the levels it has. In whole MHz and quarters of one, so that it is not retuned for nothing.
@@ -78,6 +99,10 @@ public:
 private:
   static constexpr float kOn = 24, kOff = 36, kDepths = 6, kMinMhz = 7, kMaxMhz = 13;
   static constexpr float kMinDepth = 1.0f;  // MHz: a sync depth below any transmitter's (they are 1.3 to 2.0)
+  // While acquiring (see above): a mean this far off the middle (MHz) puts the filter there, and none further than
+  // kAcqReach; the filter is given up after kAcqS without a lock, and not put in again for kAcqRestS.
+  static constexpr float kAcqOff = 0.5f, kAcqReach = 5.f;
+  static constexpr double kAcqS = 1.0, kAcqRestS = 1.0;
   static constexpr double kJudgeS = 0.1;    // in is judged over about this long,
   static constexpr double kLeaveS = 1.0;    // out again over about this long;
   static constexpr double kLostS = 1.0;     // out when the lock has been gone for this long;
@@ -94,6 +119,10 @@ private:
   // the filter's middle and the sync depth, both smoothed (_at_n: times measured); and the deepest sync depth seen
   NoisyLatch _noise{kOn, kOff};
   double _lost = 0;
+  uint64_t _missed = 0;  // Sync::missed as last seen
+  bool _acq_on = false;   // acquisition has the filter, for so long,
+  double _acq_for = 0;
+  double _acq_rest = 0;   // ... and may have it again once this is down to 0
   float _at = 0, _now = 0, _depth = 0;
   int _at_n = 0;
   // retune(), run(): the filter in use, its taps, the stream's last kHistory samples (I and Q), and a chunk
