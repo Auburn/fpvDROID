@@ -12,6 +12,12 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   const cf b = burst.mean;
   const float mag = std::abs(b);
   const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
+  // the bursts against the colour path's noise (NTSC; until kMin lines are in, the sync alone says)
+  _bn_lines = std::min(_bn_lines + 1, kLines);
+  const float ab = 1.f / static_cast<float>(_bn_lines);
+  _b2 += ab * (std::norm(b) - _b2);
+  _bn += ab * (burst.noise - _bn);
+  if (_bn_lines >= kMin) _bursts_clean = _b2 >= (_bursts_clean ? kBurstOff : kBurstOn) * _bn;
   const Way now = way();
   const bool mean = now == Way::mean;
   if (mean != _mean) {

@@ -461,6 +461,30 @@ static void a_moderately_noisy_signal_has_calm_colour() {
   CHECK(at({30}, true).share == 0);
 }
 
+// Line by line wants the bursts themselves clean too, not only the sync (BurstLock: behind the channel filter the
+// sync's snr rises much more than the colour's). A sync clean enough for line by line, and bursts of 0.25 MHz: with
+// a thirtieth of their power as the colour path's noise over them, line by line; as much noise as burst, averaged;
+// 2.5 times the noise, line by line still, having begun so (it goes under 2). PAL keeps line by line: it averages
+// nothing.
+static void the_colour_goes_by_its_bursts_as_well() {
+  const auto averaged = [](float noise, bool pal) {
+    BurstLock b(true);
+    b.set_std(pal);
+    for (int k = 0; k < 20; k++) b.sync_snr(40);
+    bool pal_v = false;
+    for (int64_t li = 0; li < 200; li++) b.line(Burst{std::polar(0.25f, 0.f), noise}, li, 1.5f, pal_v);
+    return b.averaging();
+  };
+  const bool clean = averaged(0.002f, false), snowy = averaged(0.0625f, false), between = averaged(0.025f, false),
+             pal = averaged(0.0625f, true);
+  const bool ok = !clean && snowy && !between && !pal;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  bursts 31 times the noise: %s; as much as the noise: %s; 2.5 times: %s; PAL as much: %s\n",
+                 clean ? "averaged" : "line by line", snowy ? "averaged" : "line by line",
+                 between ? "averaged" : "line by line", pal ? "averaged" : "line by line");
+}
+
 // A noisy signal keeps its colour. One line's burst is mostly noise then, and the decoder used to show no colour
 // (with the hold), or bands of wrong colour (without): now the bursts are averaged over many lines, and the
 // picture's colour is the clean signal's: the same hue, and the paler the larger the noise (a tenth of the clean
@@ -803,6 +827,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_block_missing_from_a_weak_signal),
     KP_CASE(a_clean_signal_reads_clean),
     KP_CASE(a_moderately_noisy_signal_has_calm_colour),
+    KP_CASE(the_colour_goes_by_its_bursts_as_well),
     KP_CASE(a_noisy_signal_keeps_its_colour),
     KP_CASE(a_noisy_signal_gets_a_channel_filter),
     KP_CASE(the_filter_takes_of_a_colour_by_its_brightness),
