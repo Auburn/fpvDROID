@@ -52,6 +52,11 @@
 > the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
 > selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
 >
+> On a phone the resampler counts in 16-bit floats (`Resampler::Arithmetic::Half`: eight samples to a NEON register,
+> half the multiplies and loads, where the core has ARMv8.2's FP16; the PC and the browser keep the 32-bit floats
+> below). Its output is the 32-bit one's within 62 to 67 dB at any level. `docs/development.md`, HDZero, "The
+> resampler in 16-bit floats".
+>
 > Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
 > bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,
 > `kLevelDoubt`; and the same two with the noise of the cell's own carrier counted, `kSignDoubtCarrier`,

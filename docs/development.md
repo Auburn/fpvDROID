@@ -686,6 +686,55 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   not a stage of its own. Not run on a phone. Measurements and scripts: the PR's (`logs/dcall` in worktree
   thermo-nuclear-code-quality-pr-55-e4dfb1) and its reviews' (`logs/pr70-review` in worktrees
   thermo-nuclear-pr-70-af0ccd and thermo-nuclear-pr-78-485be7).
+- **The resampler in 16-bit floats** (`native/dsp/hdz/resample.h`, `Resampler::Arithmetic::Half`): the resampler is
+  the largest part of an HDZero watch, on an LG G7 about 36 % of a big core for each antenna. Where a phone's cores have
+  ARMv8.2's FP16 (the Cortex-A55 and A75 and Arm's cores since; `Resampler::has_half` asks the kernel, whose
+  `/proc/cpuinfo` names it `fphp asimdhp`: the G7 and the Pixel 8 Pro both do) its mixer and its filter count in IEEE
+  16-bit floats, eight to a NEON register where 32-bit floats are four: 6 multiplies and 9 loads an output for 12 and
+  18, the samples made floats by one instruction for two, and the oscillator one table of 4000 inputs made once
+  (`GRID`: for an offset of whole 10 kHz, which every channel's is from the radio's tuning; the 32-bit path makes a
+  table every 4096 inputs, and takes any offset). A `Resampler` at another offset, or on a core without FP16, is the
+  32-bit one (`arithmetic()`); the PC and the browser run the 32-bit one too.
+  The numbers stay floats: the mixed samples are kept in the ADC's own steps and the taps times 8, so a sum of the
+  filter's is inside a 16-bit float's range at full scale (the test's largest: 0.0018 of full scale from the 32-bit
+  output) and no product of a small tap and a quiet sample comes under 2^-14, where a 16-bit float has fewer than
+  its 11 bits and some cores are slow; one multiply by 2^-14 brings the output to scale. MEASURED against the 32-bit
+  path's output (`rsb cmp`, 0.25 s each): 66.0 to 67.4 dB under it on antenna A of five recordings (levels 130 to 440
+  of the ADC's 2048), 65.5 on the dead antenna B's noise (level 8), 62.2 and 63.4 on an empty channel (levels 5 and 3):
+  the error goes with the number. (16-bit whole numbers, the 40 MS/s review's prototype and this change's first
+  form, were 60 to 70 dB at those levels and 28 to 36 on the quiet ones, since their error is one size; and a
+  Cortex-A76 has one integer multiplier, which takes a 128-bit multiply in two: by the model below they were 14 %
+  SLOWER than 32-bit floats there, 30 % faster on the G7's kind of core, where the prototype measured 21 %.)
+  Decoding is the 32-bit path's. `hdz_replay` over 110 cases of 2.5 s (kp_gen's three modes at 30, 14 and 8 dB; the
+  phones' 18 recordings with one antenna, Combine and Best, 17 of them with noise added to 14, 10 or 8 dB too), the
+  32-bit resampler / Half's bits: 9125 / 9126 frames, 2651 / 2659 dropped. The clean synthetic pictures are the same
+  byte for byte (the noisy ones differ in 0.03 to 0.8 % of their bytes); 92 cases have the same frames and drops,
+  and 18 differ by 1 to 4 frames either way, all of them the three weak flight recordings of 2026-12-06 (13:46 to
+  13:48) and `rec-213551` under added noise. Any difference of that size does that there: with white noise of
+  Half's size added to the 32-bit output instead, 8 seeds, those cases move as far (the others not at all), and
+  Half's frames are within those runs' range in 66 of 67 cases and over it in one. EVM is equal to 0.1 dB but for one
+  case's last reading (0.9 dB, at 8 dB of noise), the status's carrier to 1 Hz but in three weak cases (38 to 203 Hz).
+  As arm64 under qemu (35 cases of 1.2 s): 1653 / 1651 frames, 299 / 302 dropped, 3 cases differ.
+  Every machine gives the same bits: the arithmetic is IEEE's, each step rounded once, and off arm64 it is plain C++
+  of the same steps (`to_half`: for the tests and the tools, 180 times slower than the 32-bit path on a PC). The
+  output's md5 on four recordings is the same from g++, clang, g++ without fast-math and the NDK's arm64 build under
+  qemu, and `kp_hdz_tests` holds a sum of it (`the_resampler_is_the_same_on_every_machine`). So
+  `hdz_replay --resampler half` on a PC shows what a phone's resampler gives (`--resampler float`: the 32-bit one on
+  a phone), and `KP_HDZ_RESAMPLER=half|float` does the same for `kp_sim`; the radio's log says which a watch has
+  (`HDZero's resampler in 16-bit floats`).
+  Cost, counted and modelled, NOT timed on a phone. Arm64 instructions an output under qemu (the app's flags, a bank a
+  call): 49.8 -> 36.9 in the wide band (-26 %), 56.2 -> 39.2 in the narrow (-30 %). Cycles an output by llvm-mca's
+  tables for the mixer's and the filter's loops (no cache, the 32-bit path's oscillator tables left out): 31.9 ->
+  17.5 with the Cortex-A57's, whose 128-bit operations are split in two as the G7's Cortex-A75 does them (-45 %; the
+  whole numbers' -30 % by these tables was -21 % on the phone, so about two thirds of it is to be expected), 14.0 ->
+  11.6 with the Neoverse N1's (the Cortex-A76: -18 %), 12.0 -> 9.4 with the N2's (A710, near the Pixel 8's A715:
+  -22 %), 9.2 -> 7.2 with the V2's (the Pixel's X3: -22 %). On the wide cores the model is bound by how long one
+  output's chain of operations is (the last multiply costs them 1 cycle of those), on the G7's by how many there are.
+  No setting. `kp_hdz_tests`: `the_resampler_in_half_floats` (the two outputs apart by under -60 dB at levels 150, 245
+  and 10 in both bands, any chunking the same bits, full scale, the offsets the table cannot hold),
+  `the_decoder_on_the_half_float_resampler` (frames, cells, EVM, the status's carrier as with 32-bit floats; one
+  antenna clean and weak, two combined). Measurements and scripts: `logs/rev40/handovers/resample16` in worktree
+  thermo-nuclear-code-quality-pr43-0c364c.
 - **Late headers** (1080p30: `k1080p30` in `mode.h`, `SymbolKinds::Place::Before`, `FrontEnd::start_frame`): a 1080p30
   VTX's headers and its pictures keep the camera's time each by itself. Measured frame by frame on rec-221735 (240
   frames) from how the symbols' cells lie, not from what the decoder took them for (the frame before's last cells, the
