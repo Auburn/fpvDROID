@@ -116,15 +116,6 @@ static void the_picture() {
   }
 }
 
-// Stream bits `at` to `at + width - 1` of a block of n cells <- v, its first bit the most significant (blocks.h
-// unit_bits: the cells' low two bits are the block's first 2 n stream bits, their other two the next 2 n).
-static void put_bits(uint8_t *block, int n, int at, int width, uint32_t v) {
-  for (int i = 0; i < width; i++) {
-    const int b = at + i < 2 * n ? at + i : at + i - 2 * n, place = (at + i < 2 * n ? 0 : 2) + b % 2;
-    block[b / 2] = uint8_t((block[b / 2] & ~(1 << place)) | ((v >> (width - 1 - i)) & 1) << place);
-  }
-}
-
 // The block decoder's pixels one by one, in each mode: every block with its mean and its three level-1 values (the
 // coarsest ripples: across, down, and twice down), the brightness from below black to above white (the stream's
 // numbers reach further than the picture's levels) with each colour difference at either end and at nothing, the
@@ -153,39 +144,34 @@ static void the_pixels_and_their_clip() {
   std::mt19937 rng(11);
   for (const hdz::Mode *mp : hdz::kModes) {
     const hdz::Mode &m = *mp;
-    hdztx::Picture p;
-    for (int r = 0; r < m.rows; r++)
-      for (int u = 0; u < m.units; u++) {
-        const int k = r * m.units + u;
-        p.y[r][2 * u] = ys[k % 5], p.y[r][2 * u + 1] = ys[(k + 2) % 5];
-        p.cb[r][u] = cs[k / 5 % 3], p.cr[r][u] = cs[k / 15 % 3];
-      }
-    std::vector<uint8_t> cells;
-    hdztx::encode(p, m, cells);
-    // The transmitter's blocks have their means (hdz_tx.h luma_bits, chroma_bits: the mean's sign at bit 21, its
-    // size in the 8 bits from 25; for the colour at 10, and the 6 from 14). Here each also gets level-1 values: code
-    // 47 for the luma (three sizes of 7 bits after the mean's, signs at bits 22 to 24: 1024 a step, a 0 +384 or
-    // -512) and 26 for the colour (4 bits each, signs at 11 to 13: 160 a step, a 0 +60 or -80).
+    // Each block as the transmitter codes its mean (hdz_tx.h luma_bits, chroma_bits: the mean's sign at bit 21, its
+    // size in the 8 bits from 25; for the colour at 10, and the 6 from 14), with level-1 values too: code 47 for the
+    // luma (three sizes of 7 bits after the mean's, signs at bits 22 to 24: 1024 a step, a 0 +384 or -512) and 26 for
+    // the colour (4 bits each, signs at 11 to 13: 160 a step, a 0 +60 or -80).
+    std::vector<uint8_t> cells(m.stream());
     std::vector<Block> luma(size_t(m.rows) * m.units * 2), chroma(size_t(m.rows) * m.units * 2);
     for (int r = 0; r < m.rows; r++)
       for (int u = 0; u < m.units; u++) {
-        uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit.cells()];
+        const int n = r * m.units + u;
+        uint8_t *unit = &cells[size_t(n) * m.unit.cells()];
         for (int j = 0; j < 2; j++) {
-          const float y = p.y[r][2 * u + j], c = j ? p.cr[r][u] : p.cb[r][u];
-          Block &lb = luma[(size_t(r) * m.units + u) * 2 + j], &cb = chroma[(size_t(r) * m.units + u) * 2 + j];
+          const float y = ys[(n + 2 * j) % 5], c = j ? cs[n / 15 % 3] : cs[n / 5 % 3];
+          Block &lb = luma[size_t(n) * 2 + j], &cb = chroma[size_t(n) * 2 + j];
           lb.mean = (y < 128 ? -1 : 1) * std::min(255.0, std::round(std::fabs(y - 128) * 1.5)) * hdz::DC_STEP * 8;
           cb.mean = (c < 0 ? -1 : 1) * std::min(63.0, std::round(std::fabs(c) / (256.0 * 127 / 1920 / 8))) *
                     hdz::CDC_STEP * 8;
-          uint8_t *lcells = unit + m.unit.luma * j, *ccells = unit + 2 * m.unit.luma + m.unit.chroma * j;
-          put_bits(lcells, m.unit.luma, 0, 6, 47);
-          put_bits(ccells, m.unit.chroma, 0, 5, 26);
+          uint8_t lbits[92], cbits[40];
+          hdztx::detail::luma_bits(y, lbits), hdztx::detail::put(lbits, 0, 6, 47);
+          hdztx::detail::chroma_bits(c, cbits), hdztx::detail::put(cbits, 0, 5, 26);
           for (int k = 0; k < 3; k++) {
             const int ls = int(rng() % 128), lneg = rng() & 1, cs2 = int(rng() % 16), cneg = rng() & 1;
-            put_bits(lcells, m.unit.luma, 22 + k, 1, lneg), put_bits(lcells, m.unit.luma, 33 + 7 * k, 7, ls);
-            put_bits(ccells, m.unit.chroma, 11 + k, 1, cneg), put_bits(ccells, m.unit.chroma, 20 + 4 * k, 4, cs2);
+            lbits[22 + k] = uint8_t(lneg), hdztx::detail::put(lbits, 33 + 7 * k, 7, uint32_t(ls));
+            cbits[11 + k] = uint8_t(cneg), hdztx::detail::put(cbits, 20 + 4 * k, 4, uint32_t(cs2));
             lb.level1[k] = level1(ls, lneg, 1024, 384, 512);
             cb.level1[k] = level1(cs2, cneg, 160, 60, 80);
           }
+          hdztx::detail::put_block(lbits, m.unit.luma, unit + m.unit.luma * j);
+          hdztx::detail::put_block(cbits, m.unit.chroma, unit + 2 * m.unit.luma + m.unit.chroma * j);
         }
       }
     std::vector<uint8_t> rgbx(size_t(m.w) * m.h * 4);
