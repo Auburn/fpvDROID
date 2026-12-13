@@ -435,8 +435,23 @@ static void gain_on_a_threshold() {
 // A level swinging across a whole rung and back, for five or ten minutes: a swing over the ceiling for longer than
 // kDownMaxMs is followed, a step down at most kDownMaxMs into it and a step up as it ends; shorter ones are followed
 // until the wait has doubled past them, and then not at all. Never two steps the same way, never too low. Swings that
-// do not reach the up line (-8 / +8): a step down at most, at the first swing.
-static void gain_on_swinging_levels() {
+// do not reach the up line (-8 / +8): a step down at most, at the first swing. (Cases of half an hour or less of
+// traces each, so that ctest runs them side by side.)
+static void swing_across_a_rung(int64_t per) {
+  const Run s = watch_of(fmt("swinging -20 / +8 dB, %.0f s each, 10 min", per / 1000.0),
+                         [per](int64_t t) { return (t / per) % 2 ? -20.0 : 8.0; }, 600000, 39);
+  const int64_t cycles = 600000 / (2 * per) + 1;
+  CHECK(s.size() <= static_cast<size_t>(2 * cycles) && s.low_ms <= 50);
+  for (size_t k = 1; k < s.size(); k++) CHECK(s[k].db != s[k - 1].db);  // never two the same way
+  if (per > GC::kDownMaxMs) CHECK(s.high_ms <= cycles * (GC::kDownMaxMs + 100));
+  else CHECK(s.size() <= 6 && (s.empty() || s.back().t < 60000));
+}
+static void swing_under_the_up_line(int64_t per) {
+  const Run t = watch_of(fmt("swinging -8 / +8 dB, %.0f s each, 10 min", per / 1000.0),
+                         [per](int64_t t) { return (t / per) % 2 ? -8.0 : 8.0; }, 600000, 39);
+  CHECK(t.size() <= 1 && t.low_ms == 0);
+}
+static void gain_on_fast_swings() {
   {
     GC g;
     const Run s = watch_of("swinging -15 / +8 dB every 6 s, 5 min",
@@ -444,20 +459,21 @@ static void gain_on_swinging_levels() {
     CHECK(s.size() <= 2 * (300000 / 12000 + 1) && s.low_ms <= 50);
     CHECK(s.high_ms <= (300000 / 12000 + 1) * (GC::kDownMaxMs + 100));
   }
-  for (int64_t per : {2000, 12000, 25000, 45000, 70000}) {
-    const Run s = watch_of(fmt("swinging -20 / +8 dB, %.0f s each, 10 min", per / 1000.0),
-                           [per](int64_t t) { return (t / per) % 2 ? -20.0 : 8.0; }, 600000, 39);
-    const int64_t cycles = 600000 / (2 * per) + 1;
-    CHECK(s.size() <= static_cast<size_t>(2 * cycles) && s.low_ms <= 50);
-    for (size_t k = 1; k < s.size(); k++) CHECK(s[k].db != s[k - 1].db);  // never two the same way
-    if (per > GC::kDownMaxMs) CHECK(s.high_ms <= cycles * (GC::kDownMaxMs + 100));
-    else CHECK(s.size() <= 6 && (s.empty() || s.back().t < 60000));
-    const Run t = watch_of(fmt("swinging -8 / +8 dB, %.0f s each, 10 min", per / 1000.0),
-                           [per](int64_t t) { return (t / per) % 2 ? -8.0 : 8.0; }, 600000, 39);
-    CHECK(t.size() <= 1 && t.low_ms == 0);
-  }
-  // laps of a track past the pilot, at -20 dB and for 2 s at +8 (a rung's worth) or +15 (two): the first passes take
-  // a step down and back up, until the wait has doubled past a pass; then none
+  for (int64_t per : {2000, 12000}) swing_across_a_rung(per);
+}
+static void gain_on_slow_swings() {
+  for (int64_t per : {25000, 45000, 70000}) swing_across_a_rung(per);
+}
+static void gain_on_short_swings_under_the_up_line() {
+  for (int64_t per : {2000, 12000, 25000}) swing_under_the_up_line(per);
+}
+static void gain_on_long_swings_under_the_up_line() {
+  for (int64_t per : {45000, 70000}) swing_under_the_up_line(per);
+}
+
+// Laps of a track past the pilot, at -20 dB and for 2 s at +8 (a rung's worth) or +15 (two): the first passes take
+// a step down and back up, until the wait has doubled past a pass; then none.
+static void gain_on_laps() {
   for (double pass : {8.0, 15.0})
     for (int64_t lap : {8000, 20000}) {
       GC g;
@@ -796,7 +812,11 @@ int main(int argc, char **argv) {
       KP_CASE(gain_through_deep_fades),
       KP_CASE(gain_through_nulls),
       KP_CASE(gain_on_a_threshold),
-      KP_CASE(gain_on_swinging_levels),
+      KP_CASE(gain_on_fast_swings),
+      KP_CASE(gain_on_slow_swings),
+      KP_CASE(gain_on_short_swings_under_the_up_line),
+      KP_CASE(gain_on_long_swings_under_the_up_line),
+      KP_CASE(gain_on_laps),
       KP_CASE(gain_at_the_start),
       KP_CASE(gain_behind_a_wall),
       KP_CASE(gain_with_a_late_write),
