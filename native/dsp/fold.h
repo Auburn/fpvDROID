@@ -47,7 +47,10 @@ public:
   // So many microseconds, in bins
   int bins(double us) const { return static_cast<int>(std::lround(us * _us / _step)); }
   // The likeliest hsync that begins in bins [k0, k1], where there is one by its shape (pulse_at, edge_of) as deep
-  // as kMinDepth. How far it has to stand out of the noise is the caller's to say.
+  // as kMinDepth. How far it has to stand out of the noise is the caller's to say. A fold that does not wrap shows
+  // a pulse only by what lies in it: one is looked for no nearer to either end than what it is first judged by
+  // reaches (_lead, _trail), and an edge that could only be measured over a stretch that leaves the fold is none
+  // (edge_of).
   std::optional<FoldPulse> pulse(int k0, int k1);
 
 private:

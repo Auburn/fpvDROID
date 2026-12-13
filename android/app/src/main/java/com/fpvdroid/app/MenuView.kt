@@ -696,6 +696,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         p.addView(toggle("App information overlay", "Show channel, tuned frequency, signal SNR and decoded-video status over the live picture",
             s.appInfoOverlay) { s.appInfoOverlay = it })
+        p.addView(divider(context))
+        p.addView(toggle("HDZero hide bad blocks",
+            "Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing",
+            s.hdzHide) { s.hdzHide = it })
         return p
     }
 

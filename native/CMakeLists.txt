@@ -27,7 +27,7 @@ endif()
 # HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
 # __mulsc3) and float sums vectorise
 set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
-    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
+    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp dsp/hdz/prefix.cpp dsp/hdz/doubt.cpp)
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
 target_include_directories(hdz_dsp PUBLIC dsp/hdz)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
@@ -114,7 +114,7 @@ if(NOT ANDROID)
   endif()
 endif()
 
-# ---- unit tests (desktop only): ctest --test-dir <build dir> ----
+# ---- unit tests (desktop only): ctest --test-dir <build dir> -j <how many at once> ----
 if(NOT ANDROID)
   enable_testing()
   # Discover named cases in long-running native suites so ctest -j can schedule them independently.
@@ -246,6 +246,14 @@ if(NOT ANDROID)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(hdz kp_hdz_tests)
+  # ... and its blocks received badly, hidden (what the two share: tests/hdz_tests.h)
+  add_executable(kp_hdz_hide_tests tests/hdz_hide_tests.cpp)
+  target_include_directories(kp_hdz_hide_tests PRIVATE tools)
+  target_link_libraries(kp_hdz_hide_tests PRIVATE hdz_dsp)
+  target_compile_options(kp_hdz_hide_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME hdz_hide COMMAND kp_hdz_hide_tests)
+  # ... and the rules its front end goes by, each by itself on numbers: a symbol's kind (dsp/hdz/symbol_kind.h), the
+  # mode the frames and the VTX's status say (dsp/hdz/mode.h)
   add_executable(kp_hdz_rules_tests tests/hdz_rules_tests.cpp)
   target_include_directories(kp_hdz_rules_tests PRIVATE tools)
   target_link_libraries(kp_hdz_rules_tests PRIVATE hdz_dsp)
@@ -260,7 +268,9 @@ if(NOT ANDROID)
     target_link_libraries(kp_hdz_watch_tests PRIVATE fpvdroid_dsp hdz_dsp wsdrcore Threads::Threads)
     target_compile_options(kp_hdz_watch_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME hdz_watch COMMAND kp_hdz_watch_tests)
-    # The synthetic HDZero suite is substantially slower under ASan/UBSan; keep a per-test allowance.
+    # One entry, its watches one after another (each has the radio's threads, at the adapter's pace), and so the
+    # longest by half: about 30 s. ctest -j begins with it, in a build folder where it has not timed the tests yet too
+    # (there it begins them in this file's order, and all of them would wait on this one for 10 s more)
     set_tests_properties(hdz_watch PROPERTIES COST 30)
   endif()
   # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h)
