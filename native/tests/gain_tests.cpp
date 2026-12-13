@@ -304,8 +304,7 @@ static void gain_on_steady_signals() {
 // A fly-by: from -40 dB the level rises over 4 s, holds 1 s, falls back over 4 s and stays. A pass to -6 dB (under
 // the line) takes no step. To +5 (over the ceiling some 2.5 s): down after kDownMs, up on the way back. To +25: down
 // twice on the way in, up twice on the way out. A slow one to +12 (30 s up, 60 s, 30 s down): down two rungs on the way
-// in, up two on the way out. Too low a glance at most (the way out from +25 goes under the line between two
-// glances); over the ceiling kDownMs a rung; back at kTop each time.
+// in, up two on the way out. Never too low; over the ceiling kDownMs a rung; back at kTop each time.
 static void gain_on_a_fly_by() {
   for (double peak : {-6.0, 5.0, 25.0}) {
     const auto lvl = [peak](int64_t t) {
@@ -316,7 +315,7 @@ static void gain_on_a_fly_by() {
     GC g;
     const Run s = watch_of(fmt("fly-by to %+.0f dB and away (4 s, 1 s, 4 s)", peak), lvl, 40000, 5, {}, &g);
     const size_t rungs = peak < 0 ? 0 : peak < 10 ? 1 : 2;
-    CHECK(s.size() == 2 * rungs && g.picked_db() == GC::kTop && s.low_ms <= GC::kGlanceMs);
+    CHECK(s.size() == 2 * rungs && g.picked_db() == GC::kTop && s.low_ms == 0);
     CHECK(s.high_ms <= static_cast<int64_t>(rungs) * (GC::kDownMs + 100));
   }
   const auto slow = [](int64_t t) {
@@ -362,7 +361,7 @@ static void gain_through_deep_fades() {
     };
     GC g;
     const Run s = watch_of(c.name, lvl, 120000, 8, {}, &g);
-    CHECK(s.low_ms <= 30 && s.size() <= fades.size() + 2);  // (the strong ones: 21 steps for some 32 fades)
+    CHECK(s.low_ms <= 30 && s.size() <= fades.size() + 2);  // (the strong ones: 25 steps for some 32 fades)
     if (c.over < dl) CHECK(s.empty() && s.high_ms == 0);
   }
 }
@@ -745,21 +744,33 @@ static void gain_reads_the_chips_stamps() {
 }
 
 // Short dips of a strong signal (a turn, an arm in the way): 25 dB for 0.3 or 1 s, every 3 to 10 s from the fifth
-// second, at levels that need kMid (+9) or kLow (+24). In a dip the lower rung's picture stays clean (about 35 counts,
-// 22 dB over its noise), so the dips take no step: the rung for the level, found in the first seconds, is kept, never
-// a rung too high between dips.
+// second, at levels that need kMid (+9) or kLow (+24). In a dip the lower rung's picture is still clean (about 35
+// counts, 22 dB over its noise) but under kUp, so a dip that finds the gain at the level's rung takes it up
+// kUpReadings readings in, and the rung above has the level over the ceiling until the wait down has run (backing off
+// to kDownMaxMs). Never too low; such a dip's step up within kUpReadings readings and the write; a step down never
+// sooner than kDownMs after the step before it; at most a step up and one down a dip. What it costs (--show): a dip
+// every 6 s, 2 steps a dip and, once the wait has backed off, over the ceiling 4 s of every 6; a dip every 3 s, the
+// gain a rung too high from the second dip on (each dip starting the wait down again: 50 s of the minute over the
+// ceiling).
 static void gain_with_short_dips() {
   for (double lv : {9.0, 24.0})
-    for (const auto &d : {std::pair<int, int>{300, 3000}, {300, 6000}, {1000, 10000}}) {
+    for (const auto &d : {std::pair<int64_t, int64_t>{300, 3000}, {300, 6000}, {1000, 10000}}) {
       GC g;
       const std::string name =
           fmt("%+.0f, 25 dB down ", lv) + fmt("%.1f s every %.0f s, 1 min", d.first / 1000.0, d.second / 1000.0);
-      const Run s = watch_of(
-          name, [lv, d](int64_t t) { return t >= 5000 && (t - 5000) % d.second < d.first ? lv - 25 : lv; }, 60000, 45,
-          {}, &g);
-      const size_t rungs = lv < 15 ? 1 : 2;
-      CHECK(s.size() == rungs && g.picked_db() == (rungs == 1 ? GC::kMid : GC::kLow));
-      CHECK(s.low_ms == 0 && s.high_ms <= static_cast<int64_t>(rungs) * (GC::kDownMs + 100));
+      const auto in_dip = [d](int64_t t) { return t >= 5000 && (t - 5000) % d.second < d.first; };
+      const Run s = watch_of(name, [lv, in_dip](int64_t t) { return in_dip(t) ? lv - 25 : lv; }, 60000, 45, {}, &g);
+      const double rung = lv < 15 ? GC::kMid : GC::kLow;
+      const size_t dips = static_cast<size_t>((60000 - 5000) / d.second + 1);
+      CHECK(s.low_ms == 0 && s.size() <= (rung == GC::kMid ? 1 : 2) + 2 * dips);
+      for (size_t i = 1; i < s.size(); i++)
+        if (s[i].db < s[i - 1].db) CHECK(s[i].t - s[i - 1].t >= GC::kDownMs);
+      for (int64_t ts = 5000; ts < 60000; ts += d.second) {
+        size_t at = 0;
+        while (at < s.size() && s[at].t < ts) at++;
+        if (at == 0 || s[at - 1].db != rung) continue;
+        CHECK(at < s.size() && s[at].db > rung && s[at].t <= ts + (GC::kUpReadings + 1) * GC::kWindowMs + 4);
+      }
     }
 }
 

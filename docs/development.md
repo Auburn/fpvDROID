@@ -157,7 +157,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (USB speed, the gain in use, processing load, drops, restarts). On an analog watch the line's `stream N counts` is
   the size the gain goes by: the stronger antenna's samples, rms, less their DC line (the adapter's offset, about 10
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
-  50 after a second (at once from 18).
+  50 after 0.15 s (at once from 18).
 
 A scan marks a channel as found when a picture locks on the signal there. A strong analog transmitter close by (a
 quad on the table next to the phone) can show a copy of itself a few dB weaker beside it, whose picture locks too:

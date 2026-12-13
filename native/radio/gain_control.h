@@ -34,21 +34,20 @@
 // own noise is a fraction of a dB at any of these sizes; what a single look can be fooled by is a multipath null
 // (20 dB, 30 to 120 ms), and a null of a stream that the rung above would have over its ceiling (142 counts and over)
 // reads under kDeep only for streams within 2 dB of that, where a needless step up costs little colour.
-// Up soon: kUpReadings readings in a row (1 s) at most kUp. A stream there is 15 to 24 dB over the rung's noise: a
-// picture a little noisier than clean, far from a crash, so this step is for the colour and can wait. A shorter wait
-// made a strong signal with short dips step with each of them, and the rung above then has it over the ceiling: at
-// three readings (0.15 s), on the tests' model with 25 dB dips of 0.3 s, a dip every 6 s took 100 steps in 5 min (the
-// wait down backed off to kDownMaxMs and over the ceiling 4 s of every 6), and a dip every 3 or 4 s held the gain a
-// rung too high for good (each dip starting the wait down again: over the ceiling 90 % of the time); at a second, 1
-// or 2 steps and 1 to 2 s over it. On the tests' other traces the second took 9 fewer steps and 141 s less over the
-// ceiling, the laps' and swings' steps up 0.85 s later, and 0.01 s more too low (a fly-by's way out: one glance before
-// kDeep). kUp is where the rung above has room (x 5.62: 281 counts, 9 dB under kDown, so a stream that has just gone
-// up does not stand near the line), and where the picture stops being clean (24 dB over the noise: up to there the
-// rung above takes the colour back from 20-50 % more noise to clean). A higher line keeps more fade margin at a lower
-// rung, but the glance already gives a collapse its step, and on the test traces (native/tests/gain_tests.cpp, with
-// three readings) a line of 70, 100 or 140 cut no time too low and only added steps and time over the ceiling: a
-// strong signal (+9) with 20 dB fades 24 steps and 86 s over the ceiling in 2 min at 70, against 1 step and 1 s at
-// 50; a level swinging -8 / +8 dB (at 100) 4 to 50 steps in 10 min, against 1.
+// Up soon: kUpReadings readings in a row (0.15 s) at most kUp. Three, because a null of up to 120 ms cannot fill
+// three readings, and a fade that lasts longer is followed. What the quick step costs: a strong signal with short dips
+// steps up with each of them, and the rung above then has it over the ceiling until the wait down has run. On the
+// tests' model with 25 dB dips of 0.3 s, a dip every 6 s takes 2 steps a dip (the wait down backed off to kDownMaxMs:
+// over the ceiling 4 s of every 6), and a dip every 3 or 4 s holds the gain a rung too high (each dip starting the
+// wait down again: over the ceiling some 90 % of the time). That is colour noise, never a picture left at a low rung;
+// a wait of a second there took 1 or 2 steps in all, but stepped up 0.85 s later on the laps and swings. kUp is where
+// the rung above has room (x 5.62: 281 counts, 9 dB under kDown, so a stream that has just gone up does not stand
+// near the line), and where the picture stops being clean (24 dB over the noise: up to there the rung above takes
+// the colour back from 20-50 % more noise to clean). A higher line keeps more fade margin at a lower rung, but the
+// glance already gives a collapse its step, and on the test traces (native/tests/gain_tests.cpp) a line of 70, 100 or
+// 140 cuts no time too low and only adds steps and time over the ceiling: a strong signal (+9) with 20 dB fades 24
+// steps and 86 s over the ceiling in 2 min at 70, against 1 step and 1 s at 50; a level swinging -8 / +8 dB (at 100)
+// 4 to 50 steps in 10 min, against 1.
 // Down after kDownMs: once the stream has stood at kDown or more for down_wait (kDownMs at first), readings under kDown
 // taking back kLeak times their time (a multipath null does not start the wait again), and a dip that the rung below
 // would answer with a step up starting it again: such a signal needs this rung. kDownMs is twenty readings, so a
@@ -151,7 +150,7 @@ public:
   static constexpr int64_t kGlanceMs = 10;  // a glance, for a collapse alone
   static constexpr float kDeep = 18;        // counts rms, less the DC line: the picture suffers, up at once
   static constexpr float kUp = 50;          // counts rms: the rung above has room (x 5.62: 281, 9 dB under kDown)
-  static constexpr int kUpReadings = 20;    // readings in a row at most kUp before the gain goes up (1 s)
+  static constexpr int kUpReadings = 3;     // readings in a row at most kUp before the gain goes up (0.15 s)
   static constexpr float kDown = 800;       // counts rms: at the ceiling from here
   static constexpr int64_t kDownMs = 1000, kDownMaxMs = 4000;  // at the ceiling this long before a step down
   static constexpr int kLeak = 2;              // a reading under kDown takes back this many times its time
