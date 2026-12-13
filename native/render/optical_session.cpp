@@ -26,6 +26,8 @@ bool OpticalLatencySession::finish_run() {
   _finished = true;
   const auto first = _first.evaluate();
   const auto full = _full.evaluate();
+  _last_first = first;
+  _last_full = full;
   bool accepted = false;
   if (first.valid && _first_samples.add(first.delay_ms)) accepted = true;
   if (full.valid && _full_samples.add(full.delay_ms)) accepted = true;
@@ -43,6 +45,8 @@ void OpticalLatencySession::clear() {
   _first_samples.clear();
   _full_samples.clear();
   _completed_runs = 0;
+  _last_first = {};
+  _last_full = {};
   begin_next_run(0x6d2b79f5u);
 }
 OpticalMetricSummary OpticalLatencySession::metric(
@@ -57,6 +61,8 @@ OpticalSessionSummary OpticalLatencySession::summary() const {
   OpticalSessionSummary out;
   out.first_pixel = metric(_first, _first_samples);
   out.full_frame = metric(_full, _full_samples);
+  out.first_pixel.latest = _last_first;
+  out.full_frame.latest = _last_full;
   out.completed_runs = _completed_runs;
   return out;
 }

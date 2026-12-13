@@ -98,7 +98,13 @@ interface Engine {
     /** Drain compact decoded-line and target frame-commit telemetry. */
     fun opticalLines(maxRows: Int = 64): String = "{}"
     /** Record a target transition after Android reports its hardware-renderer frame commit. */
-    fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, commitTimeNs: Long) {}
+    fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean) {}
+    /** Start a bounded ROI measurement; row coordinates are field-local and bins span 32 horizontal luma bins. */
+    fun startOpticalMeasurement(rowBegin: Int, rowEnd: Int, binBegin: Int, binEnd: Int): Boolean = false
+    /** Finish the current run and return separate first-changed-row and full-ROI-per-field statistics as JSON. */
+    fun finishOpticalMeasurement(): String = "{}"
+    /** Discard an unfinished run and release its bounded measurement state. */
+    fun abortOpticalMeasurement() {}
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
     fun setSurface(surface: Surface?)
     /** Draw again (the Surface changed size). */
@@ -177,7 +183,10 @@ object Native : Engine {
     external override fun status(): String
     external override fun setOpticalCapture(enabled: Boolean)
     external override fun opticalLines(maxRows: Int): String
-    external override fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, commitTimeNs: Long)
+    external override fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean)
+    external override fun startOpticalMeasurement(rowBegin: Int, rowEnd: Int, binBegin: Int, binEnd: Int): Boolean
+    external override fun finishOpticalMeasurement(): String
+    external override fun abortOpticalMeasurement()
     external override fun setSurface(surface: Surface?)
     external override fun redraw()
     external override fun testCard(on: Boolean)

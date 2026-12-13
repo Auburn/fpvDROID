@@ -578,7 +578,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     /**
      * Show the optical target only while a decoded live picture is locked. The native inset remains the existing
      * receiver picture. This is intentionally a setup/sequence preview: no latency result is possible until
-     * actual display-presentation timestamps and ROI-classified decoded observations are joined.
+     * display presentation timestamps and ROI-classified decoded observations are joined.
      */
     private fun startOpticalLatencyPreview() {
         if (opticalOverlay != null) return
@@ -608,8 +608,14 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val insetH = (insetW * 9f / 16f).toInt()
         val margin = (16f * density + 0.5f).toInt()
         engine.setPreview(w - margin - insetW, h - margin - insetH, w - margin, h - margin, 8f * density)
-        val overlay = OpticalLatencyOverlay(this, { stopOpticalLatencyPreview() }) { white, frameTimeNs, commitTimeNs ->
-            engine.recordOpticalFrameCommit(white, frameTimeNs, commitTimeNs)
+        val overlay = OpticalLatencyOverlay(
+            this,
+            { stopOpticalLatencyPreview() },
+            { bounds -> engine.startOpticalMeasurement(bounds.rowBegin, bounds.rowEnd, bounds.binBegin, bounds.binEnd) },
+            { engine.abortOpticalMeasurement() },
+            { engine.finishOpticalMeasurement() },
+        ) { white, frameTimeNs, presentationTimeNs, presentFence ->
+            engine.recordOpticalFrameCommit(white, frameTimeNs, presentationTimeNs, presentFence)
         }
         opticalOverlay = overlay
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
@@ -623,12 +629,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         opticalPollHandler?.removeCallbacks(opticalPoll)
         opticalPollHandler?.post(opticalPoll)
-        engine.log("optical: target preview opened; background decoder telemetry enabled, measurement is not connected")
+        engine.log("optical: target preview opened; guided decoder-raster ROI alignment is required before measurement")
     }
 
     private fun stopOpticalLatencyPreview() {
         val overlay = opticalOverlay ?: return
         opticalPollHandler?.removeCallbacks(opticalPoll)
+        engine.abortOpticalMeasurement()
         engine.setOpticalCapture(false)
         // Keep the worker alive but idle: a later preview reuses the same serial consumer.
         overlay.stopSequence()

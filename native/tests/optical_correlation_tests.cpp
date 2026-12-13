@@ -69,7 +69,7 @@ bool test_periodic_pattern_is_ambiguous() {
     white = !white;
     if (!corr.add_transition(10.0 + i * 0.100, white)) return check(false, "periodic transition accepted");
   }
-  for (int i = 0; i < 500; ++i) {
+  for (int i = 0; i < 1500; ++i) {
     const double t = 10.5 + i * 0.020;
     const double source = t - 0.200;
     bool observed = false;
@@ -90,7 +90,7 @@ bool test_constant_feedback_does_not_make_a_result() {
     white = !white;
     if (!corr.add_transition(20.0 + i * 0.150, white)) return false;
   }
-  for (int i = 0; i < 500; ++i)
+  for (int i = 0; i < 1500; ++i)
     if (!corr.add_observation(21.0 + i * 0.020, false)) return false;
   const auto result = corr.evaluate();
   return check(!result.valid, "constant/no-target feedback cannot produce a latency");

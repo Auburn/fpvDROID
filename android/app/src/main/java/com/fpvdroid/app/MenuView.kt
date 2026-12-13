@@ -784,7 +784,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val optical = PillButton(context, "Open optical latency test").sized(dpi(220f)).apply {
             setOnClickListener { on.onOpticalLatencyTest() }
         }
-        p.addView(SettingRow(context, "Optical latency", "Show a black/white target with the live receiver picture inset. This is setup preview only; latency measurement is not yet available.", optical))
+        p.addView(SettingRow(context, "Optical latency", "Run a bounded black/white optical loopback test with the live receiver inset. Results are line-quantized and use a frame-commit proxy, not physical panel scanout.", optical))
         return p
     }
 

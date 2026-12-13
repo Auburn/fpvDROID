@@ -40,6 +40,108 @@ class MainActivityScenariosTest : AppHarness() {
 
     private fun call(name: String, vararg args: Any?) = Call(name, args.toList())
 
+    @Test
+    fun opticalLatencyDiagnosticStartsNativeRunAndAbortsSafely() {
+        running()
+        fake.locked = true
+        advance(500)
+        showTab("Signal")
+        layOut()
+        click(control("Open optical latency test"))
+
+        // The first target sequence is calibration, not a measurement run. Robolectric
+        // does not provide a hardware-accelerated frame-commit callback, so verify that the
+        // UI enters alignment without prematurely starting native measurement, then exercise
+        // the supported cancellation path.
+        val align = views().filterIsInstance<TextView>().firstOrNull { it.text == "Align camera ROI" }
+            ?: throw AssertionError("optical ROI alignment control was not shown")
+        assertEquals(call("setOpticalCapture", true), fake.last("setOpticalCapture"))
+        assertTrue(views().filterIsInstance<TextView>().any {
+            it.text.toString().contains("Do not use if you are photosensitive")
+        })
+        val rate = views().filterIsInstance<TextView>().first { it.text.toString().startsWith("Rate:") }
+        assertEquals("Rate: Standard (≤8 changes/s)", rate.text.toString())
+        assertTrue(rate.performClick())
+        assertEquals("Rate: Slow (≤4 changes/s)", rate.text.toString())
+        assertTrue(rate.performClick())
+        assertEquals("Rate: Standard (≤8 changes/s)", rate.text.toString())
+        assertTrue(align.performClick())
+        assertFalse("transition rate cannot change during a sequence", rate.isEnabled)
+        assertEquals("Aligning camera…", align.text.toString())
+        assertNull("native measurement must wait for successful ROI alignment", fake.last("startOpticalMeasurement"))
+
+        val stop = views().filterIsInstance<TextView>().firstOrNull { it.text == "Stop" }
+            ?: throw AssertionError("optical stop control was not shown")
+        assertTrue(stop.performClick())
+        assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
+        assertEquals(call("setOpticalCapture", false), fake.last("setOpticalCapture"))
+    }
+
+
+    @Test
+    fun opticalDiagnosticFailsClosedWhenHardwareAccelerationIsUnavailable() {
+        running()
+        fake.locked = true
+        advance(500)
+        showTab("Signal")
+        layOut()
+        click(control("Open optical latency test"))
+        val align = views().filterIsInstance<TextView>().first { it.text == "Align camera ROI" }
+        assertTrue(align.performClick())
+
+        // Robolectric may report a hardware-accelerated View while not dispatching the
+        // renderer's frame callbacks. Both conditions must fail closed within a bounded time.
+        looper.idleFor(Duration.ofMillis(2_500))
+        assertEquals("Retry ROI alignment", align.text.toString())
+        assertTrue(views().filterIsInstance<TextView>().any {
+            val message = it.text.toString()
+            message.contains("requires Android hardware acceleration") ||
+                message.contains("did not deliver an initial presentation callback") ||
+                message.contains("Presentation callback timed out") ||
+                message.contains("did not provide a valid presentation fence")
+        })
+        assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
+        assertTrue(align.isEnabled)
+    }
+
+    @Test
+    fun opticalDiagnosticAbortsWhenActivityMovesToBackground() {
+        running()
+        fake.locked = true
+        advance(500)
+        showTab("Signal")
+        layOut()
+        click(control("Open optical latency test"))
+        assertEquals(call("setOpticalCapture", true), fake.last("setOpticalCapture"))
+
+        controller.pause().stop()
+        settle()
+        assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
+        assertEquals(call("setOpticalCapture", false), fake.last("setOpticalCapture"))
+        assertTrue("the backdrop must be restored during diagnostic teardown", call("setBackdrop", false, true) in fake.calls("setBackdrop"))
+        assertFalse("the diagnostic overlay must be removed on stop",
+            views().any { it is TextView && it.text == "Stop" })
+    }
+
+    @Test
+    fun opticalDiagnosticAbortsWhenUsbSourceIsDetached() {
+        running()
+        fake.locked = true
+        advance(500)
+        showTab("Signal")
+        layOut()
+        click(control("Open optical latency test"))
+        val device = usb.deviceList.values.single()
+
+        unplug(device)
+        settle()
+        assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
+        assertEquals(call("setOpticalCapture", false), fake.last("setOpticalCapture"))
+        assertTrue("the backdrop must be restored during diagnostic teardown", call("setBackdrop", false, true) in fake.calls("setBackdrop"))
+        assertFalse("the diagnostic overlay must be removed after source loss",
+            views().any { it is TextView && it.text == "Stop" })
+    }
+
     // ------------------------------------------------------------------------------------------ 1. no adapter
     @Test
     fun launchWithNoAdapterShowsTheMenuAndAppliesTheDefaults() {

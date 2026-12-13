@@ -98,15 +98,25 @@ OpticalCorrelationResult OpticalSequenceCorrelator::evaluate() const {
   }
 
   if (best_delay < 0) return out;
+  // A field- or line-quantized observation stream can produce a flat top across
+  // adjacent delay candidates. Choosing the first candidate biases the estimate
+  // early by up to half that plateau; report its midpoint instead.
+  const unsigned best_index = static_cast<unsigned>(best_delay - _cfg.min_delay_ms) / _cfg.delay_step_ms;
+  unsigned plateau_end = best_index;
+  while (plateau_end + 1 < candidate_count &&
+         std::abs(scores[plateau_end + 1] - best_score) <= 1e-12)
+    ++plateau_end;
+  const double plateau_end_ms = _cfg.min_delay_ms + plateau_end * _cfg.delay_step_ms;
+  const double selected_delay_ms = (best_delay + plateau_end_ms) * 0.5;
   double second_score = -1;
   for (unsigned c = 0; c < candidate_count; ++c) {
     const int delay_ms = _cfg.min_delay_ms + static_cast<int>(c * _cfg.delay_step_ms);
-    if (std::abs(delay_ms - best_delay) <= _cfg.peak_exclusion_ms) continue;
+    if (std::abs(delay_ms - selected_delay_ms) <= _cfg.peak_exclusion_ms) continue;
     second_score = std::max(second_score, scores[c]);
   }
   const double margin = second_score < 0 ? 1.0 : best_score - second_score;
   out.samples = sample_count;
-  out.delay_ms = best_delay;
+  out.delay_ms = selected_delay_ms;
   out.agreement = best_score;
   out.peak_margin = margin;
   out.ambiguous = best_score >= _cfg.min_agreement && margin < _cfg.min_peak_margin;

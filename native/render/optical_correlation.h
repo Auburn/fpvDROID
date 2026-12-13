@@ -20,7 +20,7 @@ struct OpticalCorrelationResult {
 class OpticalSequenceCorrelator {
  public:
   static constexpr size_t kMaxTransitions = 128;
-  static constexpr size_t kMaxObservations = 512;
+  static constexpr size_t kMaxObservations = 2048;
 
   struct Config {
     uint16_t min_delay_ms = 20;

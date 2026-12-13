@@ -344,6 +344,19 @@ class FakeEngine : Engine {
     @Volatile var latencyJson = "{}"
     override fun latency(): String = latencyJson
     @Synchronized override fun testCard(on: Boolean) = rec("testCard", on)
+    @Synchronized override fun setOpticalCapture(enabled: Boolean) = rec("setOpticalCapture", enabled)
+    @Synchronized override fun opticalLines(maxRows: Int): String { rec("opticalLines", maxRows); return "{}" }
+    @Synchronized override fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean) =
+        rec("recordOpticalFrameCommit", white, frameTimeNs, presentationTimeNs, presentFence)
+    @Synchronized override fun startOpticalMeasurement(rowBegin: Int, rowEnd: Int, binBegin: Int, binEnd: Int): Boolean {
+        rec("startOpticalMeasurement", rowBegin, rowEnd, binBegin, binEnd)
+        return true
+    }
+    @Synchronized override fun finishOpticalMeasurement(): String {
+        rec("finishOpticalMeasurement")
+        return """{"accepted":true,"completedRuns":1,"firstChangedRow":{"valid":true,"samples":1,"medianMs":150.0,"madMs":2.0,"spread95Ms":5.92,"latestValid":true,"agreement":0.95,"peakMargin":0.1},"fullFrame":{"valid":true,"samples":1,"medianMs":170.0,"madMs":3.0,"spread95Ms":8.88,"latestValid":true,"agreement":0.94,"peakMargin":0.09}}"""
+    }
+    @Synchronized override fun abortOpticalMeasurement() = rec("abortOpticalMeasurement")
     @Synchronized override fun log(msg: String) = rec("log", msg)
     @Synchronized override fun holdPicture(ms: Int) = rec("holdPicture", ms)
 

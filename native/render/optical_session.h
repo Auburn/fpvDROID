@@ -39,6 +39,7 @@ class OpticalLatencySession {
   OpticalLatencySamples<> _first_samples;
   OpticalLatencySamples<> _full_samples;
   size_t _completed_runs = 0;
+  OpticalCorrelationResult _last_first{}, _last_full{};
   bool _valid = false;
   bool _finished = false;
   OpticalMetricSummary metric(const OpticalSequenceCorrelator &correlator,

@@ -16,7 +16,6 @@ struct OpticalRoiObservation {
   bool full_valid = false;   // every required ROI row agreed; time = latest row completion in the field
   bool full_white = false;
   double full_time_s = 0;
-  // Provenance identifies the completed field (which may be older than the line that triggered completion).
   uint64_t stream_generation = 0, decoder_generation = 0, field_sequence = 0;
   int8_t field_parity = -1;
 };
@@ -48,7 +47,7 @@ class OpticalRoiObserver {
   bool _valid = false;
   bool _have_field = false;
   uint64_t _stream = 0, _decoder = 0, _field = 0;
-  int8_t _field_parity = -1;
+  int _field_parity = -1;
   bool _field_parity_valid = false;
   std::bitset<kMaxRow> _seen;
   int _rows_seen = 0, _white_rows = 0, _black_rows = 0;

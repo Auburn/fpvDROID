@@ -9,9 +9,9 @@ OpticalRoiObserver::OpticalRoiObserver(Config config) : _cfg(config) {
   _valid = _cfg.row_begin >= 0 && _cfg.row_end > _cfg.row_begin && _cfg.row_end <= kMaxRow &&
            _cfg.bin_begin >= 0 && _cfg.bin_end > _cfg.bin_begin &&
            _cfg.bin_end <= static_cast<int>(OpticalLineSample::kLumaBins) &&
-           _cfg.black_max < _cfg.white_min && _cfg.min_rows >= 0;
-  if (_cfg.min_rows == 0) _cfg.min_rows = _cfg.row_end - _cfg.row_begin;
-  if (_cfg.min_rows < 0 || _cfg.min_rows > _cfg.row_end - _cfg.row_begin) _valid = false;
+           _cfg.black_max < _cfg.white_min;
+  if (_cfg.min_rows <= 0) _cfg.min_rows = _cfg.row_end - _cfg.row_begin;
+  if (_cfg.min_rows > _cfg.row_end - _cfg.row_begin) _valid = false;
 }
 
 void OpticalRoiObserver::clear_field() {
@@ -80,8 +80,7 @@ bool OpticalRoiObserver::flush(OpticalRoiObservation &out) {
   if (!_valid || !_have_field) return false;
   const bool produced = finish_field(out);
   _have_field = false;
-  // flush() ends a capture epoch. Do not let a later capture inherit the old
-  // image state, even if its first sample arrives before a new field boundary.
+  // A later capture must establish its own baseline image state.
   _has_prev = false;
   return produced;
 }
@@ -115,8 +114,8 @@ bool OpticalRoiObserver::push(const OpticalLineSample &line, OpticalRoiObservati
     if (line.picture_row >= _cfg.row_begin && line.picture_row < _cfg.row_end) ++_rejected;
     return finished;
   }
-  // Validity flags are necessary but not sufficient: reject corrupted/non-finite clock values and
-  // impossible completion-before-source ordering before they can enter the correlator.
+  // Decoder validity flags do not guarantee finite, correctly ordered clock values. Reject
+  // malformed timestamps before they can affect ROI coverage or the latency correlator.
   if (!std::isfinite(line.source_line_time_s) || !std::isfinite(line.row_completion_time_s) ||
       line.row_completion_time_s < line.source_line_time_s) {
     ++_rejected;

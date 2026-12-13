@@ -44,13 +44,22 @@ bool independent_metrics_and_summaries() {
              "both metrics produce independent summaries")) return false;
   if (!check(result.first_pixel.samples.count == 1 && result.full_frame.samples.count == 1,
              "each metric counts its own accepted run")) return false;
+  if (!check(result.first_pixel.latest.valid && result.full_frame.latest.valid,
+             "last-run correlation quality survives the automatic next-run reset")) return false;
   if (!check(std::abs(result.first_pixel.samples.median_ms - 120.0) <= 2.0,
              "first-pixel delay matches injected delay")) return false;
   if (!check(std::abs(result.full_frame.samples.median_ms - 160.0) <= 2.0,
              "full-frame delay matches injected delay")) return false;
   if (!check(result.full_frame.samples.median_ms > result.first_pixel.samples.median_ms,
              "full-frame remains distinct from first-pixel arrival")) return false;
-  return check(!session.finish_run() && result.completed_runs == 1,
+  if (!check(run_synthetic(session, 0.140, 0.180, 0x23456u), "second synthetic run accepted")) return false;
+  const auto repeated = session.summary();
+  if (!check(repeated.completed_runs == 2 && repeated.first_pixel.samples.count == 2 &&
+                 repeated.full_frame.samples.count == 2,
+             "repeated runs accumulate bounded independent samples")) return false;
+  if (!check(repeated.first_pixel.latest.valid && repeated.full_frame.latest.valid,
+             "latest correlation quality is retained for the most recent run")) return false;
+  return check(!session.finish_run() && repeated.completed_runs == 2,
                "a run cannot be committed twice");
 }
 bool constant_feedback_fails_closed() {
