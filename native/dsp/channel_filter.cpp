@@ -48,14 +48,23 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   // How wide: by the transmitter's sync depth, which is the deepest seen (a weak signal's only ever shrinks; the
   // smoothed one, or the noise in a weak signal's levels would make it deeper and deeper). And at least so wide that
   // it reaches the tip where the spectrum has it, the farthest lately too: its edge kTipRoomMhz beyond, where it
-  // takes half a dB off. That only ever widens the filter: where the tip lies in the adapter's DC (left out) the
-  // spectrum has the carrier ending short of it, and the levels know better. (Sized from the spectrum as from the
-  // levels, six depths of 1.75 from the middle to the tip, it went 2 MHz wider than the levels on a signal that had
-  // been well as it was, and the picture's noise 8 % up.)
+  // takes half a dB off. That only ever widens the filter. (Sized from the spectrum as from the levels, six depths of
+  // 1.75 from the middle to the tip, it went 2 MHz wider than the levels on a signal that had been well as it was,
+  // and the picture's noise 8 % up.)
+  // A tip in the adapter's DC is left out of the spectrum, which then has the carrier ending short of the DC. Where it
+  // does, on the tip's side, and the DC is no further from the filter's middle than a tip can be (kTipDepths of the
+  // deepest sync, kDeepestMhz), the tip is taken to be at the DC. (Recorded: a VTX on R4 watched on B3 at 40 MS/s,
+  // the chip at 5765 MHz, the tip 0.2 MHz under its DC: 7 MHz by the levels, the picture 56 pixels to the left.)
   const float decay = static_cast<float>(1 - seconds / 60);
   _depth = std::max({_depth * decay, _now, s.depth_ref});
   float reach = 0;
-  if (const Span sp = span(); sp.found()) reach = std::max(0.f, s.sign * (_at - (s.sign > 0 ? sp.lo : sp.hi)));
+  if (const Span sp = span(); sp.found()) {
+    float tip = s.sign > 0 ? sp.lo : sp.hi;
+    const float dc = static_cast<float>(-_shift_mhz);  // (set before the threads begin, FrontEnd::set_shift)
+    if ((_short_of_dc.load(std::memory_order_relaxed) & (s.sign > 0 ? 1 : 2)) && s.sign * (_at - dc) <= kTipDepths * kDeepestMhz)
+      tip = dc;
+    reach = std::max(0.f, s.sign * (_at - tip));
+  }
   _tip_reach = std::max(_tip_reach * decay, reach);
   // In: by how much of the last tenth of a second or so the sync was noisy; out: by how much of the last second it
   // was clean (NoisyLatch; noisy: the filter is in).
@@ -149,6 +158,7 @@ void ChannelFilter::read_span() {
   _windows = 0;
   const int m = static_cast<int>(_p.size());
   Span sp;
+  int short_of_dc = 0;  // the carrier ends short of the DC: bit 0 at its low end, bit 1 at its high end
   if (m >= 8) {
     // The noise: a low share of the bins (kSpecNoise), of all of them and of each side of the carrier's strongest
     // bin. Each side's own, where it is higher: the adapter's noise is not level across the band (at 40 MS/s it falls
@@ -188,11 +198,17 @@ void ChannelFilter::read_span() {
         int peak = last;
         for (int i = last - d; (i - b) * d >= 0 && std::fabs(_f[static_cast<size_t>(i)] - _f[static_cast<size_t>(last)]) <= kSpecPeakMhz; i -= d)
           if (_e[static_cast<size_t>(i)] > _e[static_cast<size_t>(peak)]) peak = i;
+        // (and whether it ended short of the adapter's DC that way: a tip in it is left out, and the carrier seems to
+        // end short of it; steer() judges whether it could be there)
+        const float dc = static_cast<float>(-_shift_mhz), half = static_cast<float>(kDcNotchHz / 1e6);
+        if ((dc - _f[static_cast<size_t>(b)]) * d > 0 && d * ((dc - d * half) - _f[static_cast<size_t>(last)]) >= 0)
+          short_of_dc |= d < 0 ? 1 : 2;
         return _f[static_cast<size_t>(peak)];
       };
       sp = Span{edge(-1), edge(+1)};
     }
   }
+  _short_of_dc.store(short_of_dc, std::memory_order_relaxed);
   _span.store(sp, std::memory_order_relaxed);
 }
 

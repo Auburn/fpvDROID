@@ -114,6 +114,9 @@ private:
   static constexpr double kLostS = 1.0;     // out when the lock has been gone for this long;
   static constexpr double kSmoothS = 0.3;   // and the filter's middle follows the levels over this long
   static constexpr float kTipRoomMhz = 1.25f;  // the filter's edge so far beyond the tip as the spectrum has it
+  // the filter's middle to the tip, in sync depths (as the levels place it), and the deepest sync a transmitter has
+  // (the deepest measured: 2.3 MHz)
+  static constexpr float kTipDepths = 1.75f, kDeepestMhz = 2.6f;
   // The spectrum (look): stretches of kSpecN samples (Hann), one every kSpecEvery, kSpecWindows of them summed (at
   // 20 MS/s a tenth of a second: steady to a bin from one to the next on the weakest signals measured). Where the
   // carrier goes: from its strongest bin outwards, the last bin over kSpecOver times the noise on that side (a low
@@ -124,7 +127,8 @@ private:
   // carrier: a gap of a MHz and more.) Then the strongest bin within kSpecPeakMhz back in from that last one: the
   // top of the hump, where the carrier rests. (By the last bin alone the tip came out further than it is, the more so
   // the stronger the signal: a filter 2 MHz wider than needed on signals 8 dB over the noise, 10 % more of it in the
-  // picture.) No bin kSpecFound times over the noise of the whole band: no carrier.
+  // picture.) Whether an end stopped short of the adapter's DC goes with it (_short_of_dc: a tip there is left out;
+  // steer() judges whether one could be). No bin kSpecFound times over the noise of the whole band: no carrier.
   static constexpr int kSpecN = 128, kSpecEvery = 8192, kSpecWindows = 256;
   static constexpr double kSpecOver = 0.5, kSpecFound = 1.0, kSpecRel = 0.03, kSpecNoise = 0.2, kSpecGapMhz = 2.0,
                           kSpecPeakMhz = 0.75;
@@ -160,6 +164,7 @@ private:
   std::vector<double> _pow;
   std::vector<float> _f, _p, _e, _sorted;
   std::atomic<Span> _span{};
+  std::atomic<int> _short_of_dc{0};  // read_span: the carrier ended short of the DC (bit 0: at lo, bit 1: at hi)
 };
 
 }  // namespace kp
