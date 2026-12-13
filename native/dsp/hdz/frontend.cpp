@@ -768,26 +768,43 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     // its signal over its noise there (|h|^2 / noise: maximal-ratio combining). Either channel comes from squared
     // pilots, so its sign is its own: the second antenna's sign against the first, per band half, is the one that
     // makes the two equalized halves agree (the data is the same in both).
+    // The weights are worked out with the gains, once per pilot cycle, and kept in them (weighted_): each antenna's
+    // gain times its weight's share q / (q0 + q1), q = |h|^2 / noise. A symbol is then two multiplies and a sum per
+    // carrier. The noise is a running mean of 64 symbols and the gains are a cycle's anyway, so a cycle's weights are
+    // as good as a symbol's own (the same PSNR against a known picture), for a divide per carrier less.
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
-    float *const a2[2] = {gain_[0].a2, gain_[1].a2};
+    Weighted &wt = weighted_;
     if (fresh) {
+      float *const a2[2] = {gain_[0].a2, gain_[1].a2};
       channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, a2[0]);
       channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
+      // an antenna without noise (a dead input: all zeros) has no signal either and its weight is 0 x a large number
+      const float n0 = sec->noise[0], n1 = sec->noise[1], big = 1e9f / (std::max(n0, n1) + 1e-30f);
+      const float w0 = n0 > 0 ? std::min(1 / n0, big) : big, w1 = n1 > 0 ? std::min(1 / n1, big) : big;
+      wt.w[0] = w0, wt.w[1] = w1;
+      for (int j = 0; j < 896; j++) {
+        const float q0 = a2[0][j] * w0, q1 = a2[1][j] * w1, inv = 1 / (q0 + q1 + 1e-30f);
+        const float k0 = q0 * inv, k1 = q1 * inv;
+        wt.g_re[0][j] = g_re[j] * k0, wt.g_im[0][j] = g_im[j] * k0;
+        wt.g_re[1][j] = g2_re[j] * k1, wt.g_im[1][j] = g2_im[j] * k1;
+        wt.sum2[j] = (q0 + q1) * (q0 + q1);
+      }
     }
-    // an antenna without noise (a dead input: all zeros) has no signal either and its weight is 0 x a large number
-    const float n0 = sec->noise[0], n1 = sec->noise[1], big = 1e9f / (std::max(n0, n1) + 1e-30f);
-    const float w0 = n0 > 0 ? std::min(1 / n0, big) : big, w1 = n1 > 0 ? std::min(1 / n1, big) : big;
-    float z0r[896], z0i[896], z1r[896], z1i[896], q0[896], q1[896];
-    const float *x0 = reinterpret_cast<const float *>(band), *x1 = reinterpret_cast<const float *>(sec->band), *sf = &LAY.scale_f[b0];
+    // each antenna's share of every carrier, then their agreement per half: the sum over its carriers of z0 conj(z1)
+    // q0 q1 (z: the antenna's carrier equalized; here as the two shares' product times the weights' sum squared)
+    float y0r[896], y0i[896], y1r[896], y1i[896];
+    const float *x0 = reinterpret_cast<const float *>(band), *x1 = reinterpret_cast<const float *>(sec->band);
+    const float *sf = &LAY.scale_f[b0];
+    const float *const p0r = wt.g_re[0], *const p0i = wt.g_im[0], *const p1r = wt.g_re[1], *const p1i = wt.g_im[1];
+    const float *const s2 = wt.sum2;
     float agree[2] = {0, 0};
     for (int half = 0; half < 2; half++) {
       float c = 0;
       for (int j = half ? mid - b0 : 0; j < (half ? nb : mid - b0); j++) {
         const float ar = x0[2 * j], ai = x0[2 * j + 1], br = x1[2 * j], bi = x1[2 * j + 1];
-        z0r[j] = ar * g_re[j] - ai * g_im[j], z0i[j] = ar * g_im[j] + ai * g_re[j];
-        z1r[j] = br * g2_re[j] - bi * g2_im[j], z1i[j] = br * g2_im[j] + bi * g2_re[j];
-        q0[j] = a2[0][j] * w0, q1[j] = a2[1][j] * w1;
-        c += (z0r[j] * z1r[j] + z0i[j] * z1i[j]) * q0[j] * q1[j];
+        y0r[j] = ar * p0r[j] - ai * p0i[j], y0i[j] = ar * p0i[j] + ai * p0r[j];
+        y1r[j] = br * p1r[j] - bi * p1i[j], y1i[j] = br * p1i[j] + bi * p1r[j];
+        c += (y0r[j] * y1r[j] + y0i[j] * y1i[j]) * s2[j];
       }
       agree[half] = c < 0 ? -1.0f : 1.0f;
     }
@@ -795,12 +812,12 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     for (int half = 0; half < 2; half++) {
       const float sg = agree[half];
       for (int j = half ? mid - b0 : 0; j < (half ? nb : mid - b0); j++) {
-        const float k0 = q0[j], k1 = q1[j] * sg, inv = 1 / (q0[j] + q1[j] + 1e-30f);
-        const float re = (k0 * z0r[j] + k1 * z1r[j]) * inv, im = (k0 * z0i[j] + k1 * z1i[j]) * inv;
+        const float re = y0r[j] + sg * y1r[j], im = y0i[j] + sg * y1i[j];
         o[2 * j] = re, o[2 * j + 1] = im;
         pw += sf[j] * (re * re + im * im);
       }
     }
+    const float w0 = wt.w[0], w1 = wt.w[1];  // (the data link's cells by the cycle's weights too)
     const float k0 = amp[dl_n] * amp[dl_n] * w0, k1 = amp2[dl_n] * amp2[dl_n] * w1 * agree[0], inv = 1 / (std::abs(k0) + std::abs(k1) + 1e-30f);
     const cf h0 = cf(ur[dl_n], -ui[dl_n]) * (k0 * inv / (amp[dl_n] + 1e-30f)), h1 = cf(ur2[dl_n], -ui2[dl_n]) * (k1 * inv / (amp2[dl_n] + 1e-30f));
     for (int i = 0; i < 3; i++) dl[i] = band[bin(-9 - i) - b0] * h0 + sec->band[bin(-9 - i) - b0] * h1;

@@ -291,6 +291,13 @@ class FrontEnd {
   // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
   // doubts are first asked for: without them nothing is where it was not)
   CarrierNoise carriers_;
+  // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
+  // the end, so that the members above stay where they were)
+  struct Weighted {
+    float g_re[2][896], g_im[2][896];  // each antenna's gain times its share of the weights, q / (q0 + q1)
+    float sum2[896];                   // the two weights' sum, squared
+    float w[2];                        // 1 / noise of each antenna, as it was then
+  } weighted_;
 };
 
 }  // namespace hdz
