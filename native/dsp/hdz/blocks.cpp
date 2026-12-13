@@ -254,12 +254,6 @@ template <int WD, int SENT, int DIAG, int VMAX>
     i4 q;
     __builtin_memcpy(&q, coef + k, sizeof q);
     c[k / 4] = __builtin_convertvector(q, f4) * scale;
-#if defined(__aarch64__)
-    // (an empty asm: the compiler sees no more of c than that it is there. Without it clang's fast-math summed the
-    // colour another way where the rows without a Hide inline this, 1 % of its values a few last places off and the
-    // pictures a level off here and there. It costs 20 instructions a unit.)
-    __asm__("" : "+w"(c[k / 4]));
-#endif
   }
   f4 sum[VMAX + 1][NV];
 #pragma GCC unroll 8
