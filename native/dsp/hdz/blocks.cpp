@@ -309,18 +309,21 @@ template <int WD, int SENT, int DIAG, int VMAX>
 // differences -> R, G, B, 255 bytes, each level the value clipped to 0..255 and truncated, as thumb has it
 // (astype(uint8)). Written out several pixels a pass: the plain loop over pixels the compilers do vectorise, but
 // clang for arm64 with the three levels narrowed to bytes and widened again. A function of its own, not inlined:
-// inside rows_of clang found no registers free for the five constants and made them anew at every pass.
+// inside rows_of clang found no registers free for the five constants and made them anew at every pass. The weights:
+// R = L + KR Cr, G = L - KGB Cb - KGR Cr, B = L + KB Cb.
+constexpr float KR = 1.402f, KGB = 0.344f, KGR = 0.714f, KB = 1.772f;
 #if defined(__aarch64__)
 // arm64: in 16-bit fixed point, eight values to a register in 1/32 levels. A float FIX_MAGIC larger than a value v
 // holds v in steps of 1/32, so the low 16 bits of the sum are v x 32 rounded (fixed8: no conversion instruction); the
-// weights' fractions by saturating multiplies (0.402, 0.344, 0.714, 0.772 x 2^15; their whole 1s are additions), the
-// clip to 0..255 by the narrowing shift. Values past +-1024 levels wrap: only a block of bit errors comes to them, and
-// it shows other noise than the float's clip would. Against the float loop: 2.3 % of the values a level off (the
-// inputs rounded to 1/32), 3.5 % fewer instructions in the block decoder; on an LG G7 the colour took 0.055 s for
-// 1.5 s of 540p90 against the float loop's 0.064.
+// weights' fractions by saturating multiplies (Q15: their whole 1s are additions), the clip to 0..255 by the
+// narrowing shift. Values past +-1024 levels wrap: only a block of bit errors comes to them, and it shows other noise
+// than the float's clip would. Against the float loop: 2.3 % of the values a level off (the inputs rounded to 1/32),
+// 3.5 % fewer instructions in the block decoder; on an LG G7 the colour took 0.055 s for 1.5 s of 540p90 against the
+// float loop's 0.064.
 constexpr int FIX_BITS = 5;
 constexpr float FIX_MAGIC = 1.5f * float(1 << (23 - FIX_BITS));
-constexpr int16_t FIX_R = 13173, FIX_GB = 11272, FIX_GR = 23396, FIX_B = 25297;
+constexpr int16_t q15(float x) { return int16_t(x * 32768 + 0.5f); }  // 0 <= x < 1
+constexpr int16_t FIX_R = q15(KR - 1), FIX_GB = q15(KGB), FIX_GR = q15(KGR), FIX_B = q15(KB - 1);
 inline int16x8_t fixed8(const float *p, float32x4_t magic) {
   return vuzp1q_s16(vreinterpretq_s16_f32(vaddq_f32(vld1q_f32(p), magic)),
                     vreinterpretq_s16_f32(vaddq_f32(vld1q_f32(p + 4), magic)));
@@ -355,7 +358,7 @@ inline i4 level(f4 v) {
 [[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
   for (int x = 0; x < w; x += 4) {
     const f4 L = load4(y + x) + 128.0f, b = load4(cb + x), r = load4(cr + x);
-    const i4 px = level(L + 1.402f * r) | level(L - 0.344f * b - 0.714f * r) << 8 | level(L + 1.772f * b) << 16 |
+    const i4 px = level(L + KR * r) | level(L - KGB * b - KGR * r) << 8 | level(L + KB * b) << 16 |
                   i4{-0x1000000, -0x1000000, -0x1000000, -0x1000000};
     // (the builtin, not std::memcpy: Android builds define _FORTIFY_SOURCE, whose checked memcpy is a call)
     __builtin_memcpy(out + 4 * x, &px, sizeof px);  // R, G, B, 255 in memory order (little-endian)
