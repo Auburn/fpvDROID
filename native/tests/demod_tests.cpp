@@ -215,7 +215,7 @@ static void the_channel_filter_cut_anywhere() {
     }
     float width = 0;
     const auto run = [&](const std::function<size_t()> &next) {
-      ChannelFilter f(fs, true);
+      ChannelFilter f(fs, fs, 0, true);
       const ChannelFilter::Sync s{false, 10.f, -4.f, -4.f + depth, depth, 1.f};
       for (int k = 0; k < 20; k++) f.steer(s, 0.1);
       f.retune();
@@ -299,12 +299,11 @@ static void the_channel_filter_reaches_a_deep_sync_tip() {
   };
   // what the spectrum shows of it, and how wide the filter then goes for the shrunk levels
   struct Seen {
-    ChannelFilter::Span span;
+    CarrierSpan::Span span;
     float width;
   };
   const auto seen = [&](bool carrier, float way, bool looked, double sh) {
-    ChannelFilter f(fs);
-    f.set_stream(sh, fs);
+    ChannelFilter f(fs, fs, sh);
     if (looked) {
       const auto [r, q] = stream(carrier, way, sh);
       for (size_t at = 0; at < r.size(); at += 4096)

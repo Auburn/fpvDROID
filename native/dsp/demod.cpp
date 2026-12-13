@@ -17,7 +17,6 @@ namespace kp {
 
 void FrontEnd::set_shift(double s) {
   _shift = s;
-  if (_chan) _chan->set_stream(_shift, _fs_in);  // (where the adapter's DC lies, for what it looks at)
   tune(_shift + (_chan ? _chan->centre() : 0.f) * 1e6);
 }
 
