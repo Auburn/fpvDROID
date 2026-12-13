@@ -39,7 +39,8 @@ struct Tx {
 static constexpr double kFs = 40e6, kUse = ScanPlan::kEdge;  // a step's sample rate and the span of it used
 
 // One retune's spectrum as the radio takes it: 40 MS/s, 1024 bins (fftshifted, dB), centred on the hardware centre
-// centre_hz, with a gain of its own (the chip's AGC), the RX filter rolling off past 17 MHz, and noise.
+// centre_hz, with a gain of its own (the chip's AGC), the chip's passband (its floor 3.5 dB down at +-16.5 MHz) and
+// noise.
 static std::vector<float> step_db(const std::vector<Tx> &air, double centre_hz, float gain, std::mt19937 &rng) {
   constexpr int kN = 1024;
   std::normal_distribution<float> noise(0, 1);
@@ -51,9 +52,7 @@ static std::vector<float> step_db(const std::vector<Tx> &air, double centre_hz, 
       const double x = (f - s.mhz) / (s.width_mhz / 2), lvl = std::pow(10.0, s.db / 10);
       p += s.flat ? (std::fabs(x) < 1 ? lvl : 0) : lvl * std::exp(-x * x * 1.6);
     }
-    double v = 10 * std::log10(p) + gain + 0.3 * noise(rng);
-    if (std::fabs(off) > 17e6) v -= (std::fabs(off) - 17e6) / 1e6 * 6;
-    db[i] = static_cast<float>(v);
+    db[i] = static_cast<float>(10 * std::log10(p) + gain + bw40_passband_db(off) + 0.3 * noise(rng));
   }
   return db;
 }
@@ -93,7 +92,9 @@ static const Carrier *at(const std::vector<Carrier> &cs, double mhz) {
 }
 
 // ---------------------------------------------------------------------------------------- the tests
-// Nothing on the air: the picture is the floor, everywhere (every step's gain taken out), and nothing is found.
+// Nothing on the air: the picture is the floor, everywhere (every step's gain and the chip's passband taken out), and
+// nothing is found. No dips at the steps' DC points, which the other grid's steps see 15 MHz off their centres, where
+// the passband is 2.8 dB down: left in, they read 2-2.5 dB under the bins around them.
 static void the_floor_is_flat_and_empty() {
   const BandMap map = swept({}, 4);
   double first = 0;
@@ -106,7 +107,13 @@ static void the_floor_is_flat_and_empty() {
     hi = std::max(hi, v);
   }
   CHECK(unseen == 0);   // the DC points of one pass are seen by the next
-  CHECK(lo > -3 && hi < 3);
+  CHECK(lo > -1 && hi < 1.5f);
+  float dip = 0;  // the deepest 1.5 MHz (3 bins) under the median of the 12 MHz around it
+  for (size_t i = 12; unseen == 0 && i + 15 <= db.size(); i++) {
+    std::vector<float> around(db.begin() + static_cast<long>(i) - 12, db.begin() + static_cast<long>(i) + 15);
+    dip = std::min(dip, (db[i] + db[i + 1] + db[i + 2]) / 3 - median_of(around));
+  }
+  CHECK(dip > -0.6f);
   CHECK(carriers_of(map).empty());
 }
 
@@ -197,7 +204,12 @@ static void cut_signals_whole_wide_and_slivers() {
   if (cut.size() == 2) {
     CHECK(!cut[0].cut_hi && std::fabs(cut[0].f1_hz + 11e6) < 0.3e6);  // 5741..5759: its top end
     CHECK(cut[1].cut_hi && std::fabs(cut[1].f0_hz - 11e6) < 0.3e6);   // 5781..5799: its bottom end
-    CHECK(std::fabs(cut[0].snr_db - 25) < 1.5 && std::fabs(cut[1].snr_db - 12) < 1.5);
+    // their levels, less the chip's passband over the part inside (11..16.5 MHz off: 1.1 to 3.5 dB down), which a
+    // scan step's spectrum keeps
+    for (int k = 0; k < 2; k++) {
+      const float db = k ? 12 : 25;
+      CHECK(cut[k].snr_db > db - 3.5f && cut[k].snr_db < db + 0.5f);
+    }
   }
 }
 

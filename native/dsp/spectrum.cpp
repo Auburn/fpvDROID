@@ -210,10 +210,30 @@ void TimedBins::forget(double lo_hz, double hi_hz, int64_t older_than_ms) {
 BandMap::BandMap(double lo_hz, double hi_hz, double bin_hz)
     : _bins(lo_hz, hi_hz, bin_hz), _db(static_cast<size_t>(_bins.size()), kNone) {}
 
-void BandMap::add(const std::vector<float> &sm, double fs, double centre_hz, double use_hz, int64_t now_ms) {
-  const int n = static_cast<int>(sm.size());
+float bw40_passband_db(double offset_hz) {
+  // 0, 0.5, .. 20 MHz
+  static constexpr float kDb[] = {0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   -0.1f, -0.1f, 0.1f,  0.2f,
+                                  0.1f,  0.1f,  0.f,   -0.1f, -0.3f, -0.6f, -0.8f, -1.0f, -1.1f, -1.2f, -1.1f,
+                                  -1.1f, -1.1f, -1.2f, -1.3f, -1.4f, -1.9f, -2.2f, -2.6f, -2.8f, -3.1f, -3.4f,
+                                  -3.5f, -3.6f, -3.8f, -4.3f, -4.7f, -5.2f, -5.7f, -5.9f};
+  constexpr int kLast = static_cast<int>(sizeof kDb / sizeof kDb[0]) - 1;
+  const double x = std::fabs(offset_hz) / 0.5e6;
+  const int i = static_cast<int>(x);
+  if (i >= kLast) return kDb[kLast];
+  const float f = static_cast<float>(x - i);
+  return kDb[i] + (kDb[i + 1] - kDb[i]) * f;
+}
+
+void BandMap::add(const std::vector<float> &smoothed, double fs, double centre_hz, double use_hz, int64_t now_ms) {
+  const int n = static_cast<int>(smoothed.size());
   if (n < 16 || fs <= 0) return;
   const double bin = fs / n;
+  // The chip's passband out (at 40 MS/s, the rate every retune is taken at): left in, an empty band's floor falls
+  // 3.5 dB from a step's centre to its edges, every step draws as a hump, and the DC points the next pass fills from
+  // its steps' edges, 15 MHz off their centres, as dips of 2-2.5 dB every 15 MHz.
+  std::vector<float> sm(smoothed);
+  if (std::fabs(fs - 40e6) < 1e3)
+    for (int i = 0; i < n; i++) sm[i] -= bw40_passband_db((i - n / 2) * bin);
   // the floor: the lower quartile of the part that is used (the RX filter's roll-off beyond it would pull it down)
   std::vector<float> in;
   for (int i = 0; i < n; i++)

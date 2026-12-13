@@ -58,6 +58,13 @@ private:
 // The chip's DC filter digs a notch this wide either side of a retune's centre: left out of what is measured there.
 constexpr double kDcNotchHz = 0.75e6;
 
+// The chip's passband at 40 MS/s (its BW40 filter): an empty band's floor at offset_hz from the hardware centre, dB
+// against its level near the centre. Flat to 7 MHz, -1.2 dB at 10, -2.2 at 14, -3.5 at 16.5 (ScanPlan::kEdge), -5.9
+// at 20 (0 within 3 MHz: what the DC point puts there is not the filter's). Measured 2026-12-13 on three empty-band
+// recordings of the Pixel 8 Pro's adapter at 15 dB, both sides alike; the LG G7's at 30-45 dB roll off the same
+// to 0.3 dB.
+float bw40_passband_db(double offset_hz);
+
 // A spectrum (Psd::db(), bins of bin_hz) median-smoothed over +-0.3 MHz: the DC line and narrow spurs taken out. What
 // every measure of a retune's spectrum reads: a sweep step smooths its spectrum once for all of them.
 std::vector<float> smooth_db(const std::vector<float> &db, double bin_hz);
@@ -132,8 +139,9 @@ public:
 
   BandMap(double lo_hz, double hi_hz, double bin_hz);
   // One retune's spectrum through smooth_db (Psd::db(): fftshifted, fs wide, centred on the hardware centre
-  // centre_hz). Its bins within +-use_hz of the centre go in, all but the DC point's (kDcNotchHz). A bin already seen
-  // in the last few seconds is averaged with the new value, so a burst of Wi-Fi does not flicker.
+  // centre_hz). Its bins within +-use_hz of the centre go in, all but the DC point's (kDcNotchHz), the chip's passband
+  // taken out at 40 MS/s (bw40_passband_db). A bin already seen in the last few seconds is averaged with the new
+  // value, so a burst of Wi-Fi does not flicker.
   void add(const std::vector<float> &smoothed, double fs, double centre_hz, double use_hz, int64_t now_ms);
   // Bins in lo..hi last seen before older_than_ms are forgotten.
   void forget(double lo_hz, double hi_hz, int64_t older_than_ms) { _bins.forget(lo_hz, hi_hz, older_than_ms); }
