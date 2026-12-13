@@ -16,6 +16,7 @@
 #include <functional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "band.h"
@@ -306,17 +307,17 @@ static void two_antennas_combined_through_fades() {
       db = std::min(db, -40 * std::clamp(std::min(t - s, s + 0.04 - t) / 0.005, 0.0, 1.0));
     return std::pow(10, db / 20);
   };
-  hdztx::Options o;
-  o.offset_hz = 1e6;
-  o.snr_db = 30;
-  o.b_gain = 0.8;
-  const auto fades_from = [&](double later) {
+  const auto fading = [fade](double later) {  // A fades at 0.10 and 0.30, B at 0.20 and 0.40, each `later` seconds on
+    hdztx::Options o;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.b_gain = 0.8;
     o.fade_a = [fade, later](double t) { return fade(t, 0.10 + later); };
     o.fade_b = [fade, later](double t) { return fade(t, 0.20 + later); };
+    return o;
   };
-  fades_from(0);
-  const double secs = 0.5;  // 30 frames sent; A fades at 0.10 and 0.30, B at 0.20 and 0.40
-  const Run a = decode(o, secs, Ants::A), c = decode(o, secs, Ants::Combine);
+  const double secs = 0.5;  // 30 frames sent
+  const Run a = decode(fading(0), secs, Ants::A), c = decode(fading(0), secs, Ants::Combine);
   show("fades, A alone", a);
   show("fades, combined", c);
   CHECK(c.frames >= 27);
@@ -324,10 +325,10 @@ static void two_antennas_combined_through_fades() {
   CHECK(c.st.ants == 2);
   CHECK(a.frames <= c.frames - 4);
   CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
-  for (const double later : {1e-3, 2e-3}) {
-    fades_from(later);
-    const Run l = decode(o, secs, Ants::A);
-    show(later < 1.5e-3 ? "fades 1 ms later, A alone" : "fades 2 ms later, A alone", l);
+  for (const auto &[later, what] :
+       {std::pair{1e-3, "fades 1 ms later, A alone"}, std::pair{2e-3, "fades 2 ms later, A alone"}}) {
+    const Run l = decode(fading(later), secs, Ants::A);
+    show(what, l);
     CHECK(l.frames <= c.frames - 4);
     CHECK(l.worst >= 0.99);
   }

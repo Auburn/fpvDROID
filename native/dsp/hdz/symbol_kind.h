@@ -179,23 +179,24 @@ class SymbolKinds {
   // began within WIN symbols of a reset at every level, and at 12 and 10 dB those taught the only wrong starts (3, at
   // 21 and 26), where none of the 7691 frames that taught at those levels by their run's own line had one.
   bool quiet() const { return since_ == WIN && line() < QUIET; }
-  // Whether a symbol is noise alone (a frame or a strip mostly of such symbols is not given: FrontEnd::frame_symbol).
-  // By its share: 0.43 of its cells on the inner points (samples that were zeros: all of them), where a picture symbol
-  // at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416). Or by how its cells lie: noise's
-  // `axes` is 0 (+-0.037 over a symbol's 745 cells), a picture symbol's where the lock goes -0.11 (kp_hdz_tests'
-  // transmitter at 4 dB, frames 0.33 right; -0.12 on the phone's 540p90 recording with noise added to 6 dB).
-  // The share goes by the equalizer's running scale (64 symbols), and noise is only 0.01 over its line even where
-  // that scale is the noise's: in the first 150 symbols or so of a deep fade the scale lags the fall and noise's
-  // share is 0.27 to 0.35. So a frame a fade spoiled from its header on had about half its symbols noise by the share
-  // alone, and the sums' last places decided whether it was given. MEASURED on two_antennas_combined_through_fades
-  // (antenna A 40 dB down, the frame 0.17 right): 0.57 of them on x86, 0.49 as the app's arm64 build (fused
-  // multiply-adds), which gave it; with the fades 2 ms later x86 gave it in 8 draws of the noise of 8 (0.29 right). By
-  // the share or the lie 0.78 on both. The lie does not lag the scale; the share stays for what lies as 16QAM's:
-  // samples that were zeros, and a fall's symbols shrunk into the inner square (their levels wrong: going by the lie
-  // first gave frames main dropped with 0.07 of their cells right). Over the phone's recordings with noise added (14 to
-  // 6 dB, one antenna and Combine; 15 200 frames against the same recording's frames as recorded) 47 frames main gave
-  // are not given, 34 of them under 0.3 right and 1 over 0.5, as main's own line drops frames (131 of its 452 at 0.3 or
-  // more right, 39 over 0.5).
+  // Whether a symbol is noise alone (a frame or a strip mostly of such symbols is not given: FrontEnd::frame_symbol),
+  // by its share or by how its cells lie:
+  // - its share: 0.43 of its cells on the inner points (samples that were zeros: all of them), where a picture symbol
+  //   at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416). The share goes by the
+  //   equalizer's running scale (64 symbols), and noise is only 0.01 over its line even where that scale is the
+  //   noise's: in the first 150 symbols or so of a deep fade the scale lags the fall and noise's share is 0.27 to 0.35.
+  // - its lie, which no scale moves: noise's `axes` is 0 (+-0.037 over a symbol's 745 cells), a picture symbol's where
+  //   the lock goes -0.11 (kp_hdz_tests' transmitter at 4 dB, frames 0.33 right; -0.12 on the phone's 540p90
+  //   recording with noise added to 6 dB). Noise that lies as 16QAM's is the share's alone: samples that were zeros,
+  //   and a fall's symbols shrunk into the inner square (their levels wrong: going by the lie alone wherever it says
+  //   16QAM gave frames with 0.07 of their cells right).
+  // By the share alone a frame a fade spoiled from its header on had about half its symbols noise, and the sums' last
+  // places decided whether it was given. MEASURED on two_antennas_combined_through_fades (antenna A 40 dB down, the
+  // frame 0.17 right): 0.57 of them on x86, 0.49 as the app's arm64 build (fused multiply-adds), which gave it; with
+  // the fades 2 ms later x86 gave it in 8 draws of the noise of 8 (0.29 right). By either, 0.78 on both. Over the
+  // phone's recordings with noise added (14 to 6 dB, one antenna and Combine; 15 200 frames against the same
+  // recording's frames as recorded) the lie drops 47 frames the share alone gave, 34 of them under 0.3 right and 1
+  // over 0.5, as the share's own line drops frames (131 of its 452 at 0.3 or more right, 39 over 0.5).
   static constexpr bool noise_alone(const Shares &c) {
     return c.inner > NOISE || (c.axes > AXES_NOISE && c.axes < AXES_KIND);
   }
