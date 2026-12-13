@@ -527,27 +527,29 @@ static void hdz_gain_follows_the_level() {
 // --------------------------------------------------------------------------------------------- GainControl
 using GC = GainControl;
 
-// A stretch of the HDZero watch as the radio gives it to the gain: a bank for each of `dbs`, stamped by the chip with
-// that gain as wifi-sdr does (its 0.95 dB steps; < 0: none), of stream gen, the last one with the stretch's level rms.
-// True: the app's pick has changed.
+// A bank of the HDZero watch as the radio gives it to the gain: a quarter of HdzGain::kStretchS of samples at the
+// level rms on antenna A, stamped by the chip with the gain db as wifi-sdr does (its 0.95 dB steps; < 0: none), of
+// stream gen. True: the app's pick has changed.
+static bool hdz_bank(GC &g, double rms, double db, uint32_t gen = 1) {
+  const size_t quarter = static_cast<size_t>(std::ceil(HdzGain::kStretchS * 40e6 / 4));
+  const double stamp = db < 0 ? -1 : std::lround(db / 0.95) * 0.95;
+  return g.hdz_bank({40e6, 0, stamp, gen}, {rms * rms * static_cast<double>(quarter) / 16, 0, quarter});
+}
+// A bank for each of dbs; a whole stretch of them at db.
 static bool hdz_banks(GC &g, double rms, std::initializer_list<double> dbs, uint32_t gen = 1) {
   bool changed = false;
-  size_t k = 0;
-  for (const double db : dbs) {
-    const double stamp = db < 0 ? -1 : std::lround(db / 0.95) * 0.95;
-    const std::optional<double> level = ++k == dbs.size() ? std::optional<double>(rms) : std::nullopt;
-    changed = g.hdz_bank({40e6, 0, stamp, gen}, level) || changed;
-  }
+  for (const double db : dbs) changed = hdz_bank(g, rms, db, gen) || changed;
   return changed;
 }
 static bool hdz_stretch(GC &g, double rms, double db, uint32_t gen = 1) {
   return hdz_banks(g, rms, {db, db, db, db}, gen);
 }
 
-// An HDZero watch: the app's pick is HdzGain's, which follows the level of the stretches the chip took wholly at the
-// pick (its banks' stamps): not the one a change falls in, nor any while a write is held up or under way, nor any of a
-// stream never stamped. By hand, or with the chip's own gain control, the level moves nothing; the next analog watch
-// has its own pick again, with what it knew of its carrier.
+// An HDZero watch: the app's pick is HdzGain's, which follows the level of a stretch summed of the banks the chip
+// took at the pick alone (their stamps), as an analog reading is: not those taken before a change, nor while a write
+// is held up or under way, nor any of a stream never stamped, nor the hand's gain after a switch back to Auto. By
+// hand, or with the chip's own gain control, the level moves nothing and the stretch starts again; the next analog
+// watch has its own pick again, with what it knew of its carrier.
 static void gain_of_an_hdzero_watch() {
   GC g;
   g.watch_started(5769e6);
@@ -555,28 +557,47 @@ static void gain_of_an_hdzero_watch() {
   g.hdz_watch_started(49);
   CHECK(g.for_tune(true).db == HdzGain::kStart && g.asked_db() == HdzGain::kStart && !g.for_tune(true).chip);
   CHECK(!hdz_stretch(g, 150, 12));                              // in range: no change
-  CHECK(hdz_stretch(g, 10, 12) && g.for_tune(true).db == 18);   // too weak: up (HdzGain::kUp at most)
-  CHECK(!hdz_banks(g, 10, {12, 12, 18, 18}));                   // the stretch the change falls in: not read
-  CHECK(hdz_stretch(g, 10, 18) && g.for_tune(true).db == 24);   // the next, wholly at 18: read
-  for (int k = 0; k < 3; k++) CHECK(!hdz_stretch(g, 10, 18));   // a write held up three stretches: not read
-  CHECK(!hdz_banks(g, 10, {18, -1, -1, 24}));                   // none while it is under way: the gain before it
-  CHECK(g.picked_db() == 24);
-  CHECK(hdz_stretch(g, 10, 24) && g.for_tune(true).db == 30);   // the chip at 24: read
-  CHECK(!hdz_stretch(g, 10, -1, 2) && g.picked_db() == 30);     // a stream not stamped: not read
+  CHECK(!hdz_banks(g, 10, {12, 12, 12}));                       // too weak, but not a stretch yet
+  CHECK(hdz_bank(g, 10, 12) && g.for_tune(true).db == 18);      // the stretch's last bank: up (HdzGain::kUp at most)
+  CHECK(!hdz_banks(g, 10, {12, 12, -1}));                       // banks queued before the write, none during it
+  CHECK(!hdz_banks(g, 10, {18, 18, 18}));                       // the new gain's: a stretch from the first of them
+  CHECK(hdz_bank(g, 10, 18) && g.for_tune(true).db == 24);
+  for (int k = 0; k < 3; k++) CHECK(!hdz_stretch(g, 10, 18));   // a write held up three stretches: none of it read
+  CHECK(!hdz_banks(g, 10, {-1, -1, 24, 24, 24}) && g.picked_db() == 24);  // none while under way: the gain before
+  CHECK(hdz_bank(g, 10, 24) && g.for_tune(true).db == 30);
+  CHECK(!hdz_stretch(g, 10, -1, 2) && !hdz_stretch(g, 10, -1, 2) && g.picked_db() == 30);  // a stream not stamped
   CHECK(g.for_tune(false).db == GC::kScan);                     // a scan step: not the watch's pick
+  CHECK(!hdz_banks(g, 10, {30, 30}, 3));                        // half a stretch, then the gain by hand:
   g.set_by_hand(40);
-  CHECK(!hdz_stretch(g, 10, 40, 3) && g.for_tune(true).db == 40);  // by hand: held, and the pick stays where it was
+  CHECK(!hdz_stretch(g, 10, 40, 3) && g.for_tune(true).db == 40);  // held, and the pick stays where it was
   g.set_by_hand(-1);
   CHECK(g.for_tune(true).db == 30);
-  CHECK(!hdz_banks(g, 10, {40, 40, 30, 30}, 3));                // the hand's gain until the chip has the pick
+  CHECK(!hdz_banks(g, 10, {40, 40, 30, 30}, 3));                // the hand's gain not read, nor the half from before
+  CHECK(hdz_banks(g, 10, {30, 30}, 3) && g.for_tune(true).db == 36);
   g.set_enabled(false);                                         // the chip's own gain control (KP_APP_GAIN=0)
-  CHECK(!hdz_stretch(g, 10, -1, 4) && g.for_tune(true).chip && g.picked_db() == 30);
+  CHECK(!hdz_stretch(g, 10, -1, 4) && g.for_tune(true).chip && g.picked_db() == 36);
   g.set_enabled(true);
-  CHECK(hdz_stretch(g, 10, 30, 5) && g.for_tune(true).db == 36);  // the app's again: on from where it was
+  CHECK(hdz_stretch(g, 10, 36, 5) && g.for_tune(true).db == 42);  // the app's again: on from where it was
   g.hdz_watch_started(49);                                      // each HDZero watch starts at kStart
   CHECK(g.for_tune(true).db == HdzGain::kStart && hdz_stretch(g, 10, 12, 6) && g.picked_db() == 18);
   g.watch_started(5769e6);                                      // analog again
   CHECK(g.for_tune(true).db == AnalogGain::kTop && !hdz_stretch(g, 10, 30, 7) && g.picked_db() == AnalogGain::kTop);
+}
+
+// The level as HdzLevel sums it, bank by bank: each antenna's rms over a stretch of kStretchS of samples, the stronger
+// one's for the gain; nothing before the stretch is whole, and the next begins after it.
+static void hdz_level_sums_a_stretch() {
+  HdzLevel lv;
+  const size_t bank = 8192, banks = static_cast<size_t>(std::ceil(HdzGain::kStretchS * 40e6 / bank));
+  for (size_t k = 0; k + 1 < banks; k++) {
+    lv.add({100.0 * 100 * bank / 16, 200.0 * 200 * bank / 16, bank});
+    CHECK(!lv.stretch(40e6));
+  }
+  lv.add({100.0 * 100 * bank / 16, 200.0 * 200 * bank / 16, bank});
+  const std::optional<HdzLevel::Read> r = lv.stretch(40e6);
+  CHECK(r && std::fabs(r->a - 100) < 1e-9 && std::fabs(r->b - 200) < 1e-9 && r->rms() == r->b);
+  lv.add({1, 0, bank});
+  CHECK(!lv.stretch(40e6));
 }
 
 // ----------------------------------------------------------------------------------------- Recording
@@ -1375,6 +1396,7 @@ int main(int argc, char **argv) {
   }
   hdz_gain_follows_the_level();
   gain_of_an_hdzero_watch();
+  hdz_level_sums_a_stretch();
   decoder_helps_one_row_each();
   decoder_helps_start_on();
   decoder_helps_by_name();

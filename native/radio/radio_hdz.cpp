@@ -68,13 +68,13 @@ void Radio::handle_watch_hdz(Bank &b) {
   blocks_lost(b, now_ms());  // what the stream lost while the phone was busy, for late_busy
 }
 
-// A bank of the HDZero watch, and its level when it ended a stretch: the gain follows the level while it is left to
-// the app, from stretches the chip took wholly at the gain in use (GainControl::hdz_bank, hdz_gain.h).
-void Radio::hdz_gain(const Bank &b, std::optional<double> level) {
+// A bank of the HDZero watch and its level sums: the gain follows the level while it is left to the app, a stretch
+// of the banks the chip took at the gain in use at a time (GainControl::hdz_bank, hdz_gain.h).
+void Radio::hdz_gain(const Bank &b, const HdzLevel::Looked &l) {
   const double before = _gain.asked_db();
-  if (!_gain.hdz_bank({b.fs, b.shift_hz, b.gain_db, b.gen}, level)) return;
+  if (!_gain.hdz_bank({b.fs, b.shift_hz, b.gain_db, b.gen}, l)) return;
   const double db = write_watch_gain();
-  KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, *level);
+  KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, _gain.hdz_read());
 }
 
 // The HDZero watch that was on, if one was, is over: its decoder goes, and its threads with it. Out of the status's

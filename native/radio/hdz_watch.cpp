@@ -183,9 +183,9 @@ HdzWatch::~HdzWatch() {
 }
 
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
-std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
+HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
   unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
-  const std::optional<double> level = read_level();
+  const HdzLevel::Looked level = read_level();
   const size_t pairs = _iq.size() / 2;
   int16_t *const iq_b = uses_b() ? _iq_b.data() + kBLead : nullptr;
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
@@ -212,27 +212,27 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
   return level;
 }
 
-// The level of the samples, a stretch at a time. Two antennas share the gain: it follows the stronger, or that one
-// would overload.
-std::optional<double> HdzWatch::read_level() {
+// The bank's level sums (HdzLevel), into the status's stretch.
+HdzLevel::Looked HdzWatch::read_level() {
   // every 16th sample (the chip's DC, about 10 of 2048 on path A, is far under HdzGain::kLow)
-  const auto add = [](const int16_t *iq, size_t values, double &power) {
+  const auto power = [](const int16_t *iq, size_t values) {
+    double p = 0;
     for (size_t i = 0; i + 1 < values; i += 32) {
       const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
-      power += a * a + q * q;
+      p += a * a + q * q;
     }
+    return p;
   };
-  add(_iq.data(), _iq.size(), _lv_power);
-  if (uses_b()) add(_iq_b.data() + kBLead, _iq.size(), _lv_power_b);
-  _lv_samples += _iq.size() / 2;
-  if (_lv_samples < HdzGain::kStretchS * kFs) return std::nullopt;
-  const double n = static_cast<double>(_lv_samples) / 16;
-  const double rms_a = std::sqrt(_lv_power / n), rms_b = std::sqrt(_lv_power_b / n), rms = std::max(rms_a, rms_b);
-  _lv_power = _lv_power_b = 0;
-  _lv_samples = 0;
-  std::lock_guard<std::mutex> l(_sm);
-  _level = rms, _level_a = rms_a, _level_b = rms_b;
-  return rms;
+  HdzLevel::Looked l;
+  l.power_a = power(_iq.data(), _iq.size());
+  if (uses_b()) l.power_b = power(_iq_b.data() + kBLead, _iq.size());
+  l.samples = _iq.size() / 2;
+  _lv.add(l);
+  if (const std::optional<HdzLevel::Read> r = _lv.stretch(kFs)) {
+    std::lock_guard<std::mutex> lk(_sm);
+    _level = r->rms(), _level_a = r->a, _level_b = r->b;
+  }
+  return l;
 }
 
 void HdzWatch::to_front_end(Block &&blk) {

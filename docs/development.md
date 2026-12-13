@@ -968,8 +968,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 - **Gain** (Auto): HDZero's OFDM must not overload the receiver, nor sit under the ADC's noise, so the gain follows
   the samples' level, 85–260 rms aiming at 150, from 12 dB at the start of each watch (`native/radio/hdz_gain.h`,
   kepyur's measurements; `gain_control.h` has it as the app's pick for an HDZero watch). It is written to the chip
-  while the stream runs, and a stretch is read only when the chip took all of its banks at the gain in use (their
-  stamps), as analog's are. Manual gain holds.
+  while the stream runs, and a stretch is summed of the banks the chip took at the gain in use alone (their
+  stamps), as analog's readings are. Manual gain holds.
 - **Diversity**: Off is antenna A; Combine is the decoder's own, carrier by carrier with each antenna's channel
   and noise; Best is one antenna at a time through the one-antenna decoder, leaving the one in use only while it
   reads under 20 dB (`native/dsp/hdz/select.h`). A change makes a new decoder (it locks in a frame or two); the

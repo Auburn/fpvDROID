@@ -127,7 +127,7 @@ public:
   // receiver's top gain max_db. What is known of the analog carrier watched last stays.
   void hdz_watch_started(double max_db) {
     _hdz.emplace(max_db);
-    _hdz_mixed = false;
+    _hdz_level.restart();
   }
   // What the receiver is to be given: at a tune, and after watch() has said true. watching: for the carrier being
   // watched; otherwise for a scan, a sweep or the stream test.
@@ -144,11 +144,11 @@ public:
   // there (held()); a change either way starts the reading over. The stream is read whoever has the gain (size());
   // while the gain is the app's, only banks at its pick are, and it is only then ever moved.
   bool watch(const BankSeen &s, const LevelReading::Looked &a, const LevelReading::Looked *b, int64_t t_ms);
-  // A bank of the HDZero watch as the chip gave it, with the level HdzWatch::bank() read when this bank ended a
-  // stretch (rms: HdzGain::update). True: the app's pick has changed, as watch() says it. A stretch is read only when
-  // the chip took every one of its banks at the pick: one with banks of the gain before a change, or of a gain the
-  // chip has not taken yet, is not. Like the analog pick it only moves while the gain is the app's.
-  bool hdz_bank(const BankSeen &s, std::optional<double> level);
+  // A bank of the HDZero watch as the chip gave it, with its level sums (HdzWatch::bank()). True: the app's pick has
+  // changed, as watch() says it. As an analog reading, the stretch the pick follows (HdzGain::update) is of banks the
+  // chip took at the pick alone, and it only moves while the gain is the app's (the stretch starts again meanwhile).
+  bool hdz_bank(const BankSeen &s, const HdzLevel::Looked &l);
+  double hdz_read() const { return _hdz_read; }  // the last HDZero stretch hdz_bank() gave HdzGain (rms)
   // The gain the last bank given to watch() was taken at, or with no stamp to go by (the chip's own gain control)
   // the one asked: what Blind spot repair is told.
   double bank_db() const { return _bank_db >= 0 ? _bank_db : asked_db(); }
@@ -178,7 +178,8 @@ private:
   StampedGain _stamps;   // the gain each watched bank was taken at
   double _bank_db = -1;  // the last one's (< 0: not known)
   std::optional<HdzGain> _hdz;  // the pick of the HDZero watch that is on (none: an analog watch's, _rule)
-  bool _hdz_mixed = false;      // a bank of its stretch under way was not taken at its pick
+  HdzLevel _hdz_level;          // its stretch under way, of banks at its pick
+  double _hdz_read = 0;         // hdz_read()
 };
 
 }  // namespace kp

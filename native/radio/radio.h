@@ -236,7 +236,7 @@ private:
   // step; then the scan ends (finish_scan).
   void begin_watch_hdz(double hz);
   void handle_watch_hdz(Bank &b);
-  void hdz_gain(const Bank &b, std::optional<double> level);
+  void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
   void end_hdz();
   bool start_hdz_steps();
   void handle_scan_hdz(Bank &b);

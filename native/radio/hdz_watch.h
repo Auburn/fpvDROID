@@ -35,6 +35,7 @@
 #include "band.h"
 #include "diversity.h"
 #include "hdz.h"
+#include "hdz_gain.h"
 #include "osd_draw.h"
 #include "resample.h"
 #include "select.h"
@@ -123,9 +124,8 @@ public:
 
   const Setup &setup() const { return _setup; }
   // DSP thread: one bank of the watch (64-bit words, both paths in each: wifi-sdr stream88xx.h), its last sample taken
-  // at t_sampled. Returns the samples' level (rms in 12-bit ADC units, the stronger antenna's) each time another
-  // HdzGain::kStretchS of them is in: what the gain follows (hdz_gain.h).
-  std::optional<double> bank(const std::vector<uint8_t> &words, double t_sampled);
+  // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
+  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled);
   Status status() const;  // any thread
   // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
   // dropped_fe + dropped_eq + dropped_decode). Any thread.
@@ -181,7 +181,7 @@ private:
   // every second store would straddle two cache lines: 84 M cycles a second more on an LG G7's DSP thread.
   static constexpr size_t kBLead = 16;
   static_assert(kBLead >= 2 * hdz::AntennaPrep::SKEW);
-  std::optional<double> read_level();
+  HdzLevel::Looked read_level();
   void to_front_end(Block &&blk);
   void recycle(Block &blk);
   void resample_b_loop();
@@ -201,8 +201,7 @@ private:
                                           // _iq_b[kBLead] on)
   hdz::BandProbe _probe;                  // while the front end has no lock: the band its samples show
   std::atomic<hdz::Band> _band;           // band()
-  double _lv_power = 0, _lv_power_b = 0;  // sum of I^2 + Q^2 over the stretch so far, each antenna
-  size_t _lv_samples = 0;
+  HdzLevel _lv;                           // the status's level, a stretch at a time
 
   // from thread to thread, and the buffers that go round with each queue
   ThreadQueue<Block> _bq{kBQueue};        // to antenna B's resampler: the one the DSP thread waits for

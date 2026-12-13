@@ -6,14 +6,16 @@
 // receiver overloads (clean at rms 411, overloaded at 810, and an overloaded receiver limits near 1250, so the level it
 // shows is never above the true one). So the gain follows the level of the samples (rms, 12-bit ADC units): every
 // stretch of 100 ms outside kLow..kHigh moves it towards kTarget in whole dB, at most kUp up and kDown down. Every
-// HDZero watch starts at kStart. Which stretches are read is GainControl's: only one the chip took wholly at the gain
-// in use (its banks' stamps), so not the one a change falls in, nor any while the chip has not taken it.
+// HDZero watch starts at kStart. A stretch is summed bank by bank (HdzLevel); the gain's own is GainControl's, of the
+// banks the chip took at the gain in use (their stamps), as an analog reading is.
 //
 // GainControl has it as the app's pick for an HDZero watch (gain_control.h: whose the gain is, is the same for both
 // systems). The DSP thread's alone; plain values in and out, so that it is tested without an adapter.
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <optional>
 
 namespace kp {
 
@@ -36,6 +38,40 @@ public:
 
 private:
   double _gain, _max;
+};
+
+// HDZero's level a stretch at a time, summed bank by bank: each antenna's I^2 + Q^2 over every 16th sample (12-bit ADC
+// units), until HdzGain::kStretchS of samples are in. The gain's (GainControl) and the status's (HdzWatch) are each
+// one of these.
+class HdzLevel {
+public:
+  // A bank's sums, each antenna's (B's 0 when it is not used), and its samples.
+  struct Looked {
+    double power_a = 0, power_b = 0;
+    size_t samples = 0;
+  };
+  // A stretch's level: each antenna's rms. The gain follows the stronger, or that one would overload.
+  struct Read {
+    double a, b;
+    double rms() const { return std::max(a, b); }
+  };
+  void add(const Looked &l) {
+    _sum.power_a += l.power_a;
+    _sum.power_b += l.power_b;
+    _sum.samples += l.samples;
+  }
+  // The stretch, once kStretchS of samples of a stream of fs are in; the next one begins.
+  std::optional<Read> stretch(double fs) {
+    if (_sum.samples < HdzGain::kStretchS * fs) return std::nullopt;
+    const double n = static_cast<double>(_sum.samples) / 16;
+    const Read r{std::sqrt(_sum.power_a / n), std::sqrt(_sum.power_b / n)};
+    _sum = {};
+    return r;
+  }
+  void restart() { _sum = {}; }
+
+private:
+  Looked _sum;
 };
 
 }  // namespace kp
