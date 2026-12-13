@@ -17,7 +17,7 @@ jobs:
   ctest:
     name: Native CMake / CTest (hardware-free)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -34,12 +34,12 @@ jobs:
         run: cmake --build build/native --parallel 2
 
       - name: Run tests
-        run: ctest --test-dir build/native --output-on-failure --parallel 2 --timeout 60
+        run: ctest --test-dir build/native --output-on-failure --parallel 2 --timeout 120
 
   sanitizers:
-    name: Optical pipeline CTest (ASan + UBSan)
+    name: Full native CTest (ASan + UBSan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 90
     env:
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
@@ -58,15 +58,10 @@ jobs:
       - name: Build
         run: cmake --build build/native-sanitized --parallel 2
 
-      # Keep sanitizer coverage focused on the changed optical measurement path.
-      # The full hardware-free native suite runs in the Release job above; several
-      # unrelated legacy integration tests take longer than the short-test budget
-      # under ASan/UBSan and are intentionally not duplicated here.
-      - name: Run optical pipeline sanitizer tests
-        run: >-
-          ctest --test-dir build/native-sanitized
-          --output-on-failure --parallel 2 --timeout 60
-          -R '^(optical_line_capture|optical_roi_observer|optical_latency|optical_sequence|optical_correlation|optical_session)$'
+      # Run the complete registered test suite under both sanitizers. A longer
+      # per-test and job budget avoids silently dropping legacy integration tests.
+      - name: Run full sanitizer test suite
+        run: ctest --test-dir build/native-sanitized --output-on-failure --parallel 2 --timeout 1800
 
   replay:
     name: Synthetic PAL / NTSC IQ replay
@@ -87,6 +82,6 @@ jobs:
 
       - name: Assert PAL and NTSC replay lock and frame output
         run: >-
-          timeout 60s python3 scripts/replay_smoke.py
+          python3 scripts/replay_smoke.py
           --gen build/replay/kp_gen
           --replay build/replay/kp_replay
