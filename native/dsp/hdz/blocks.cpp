@@ -194,11 +194,9 @@ struct NoDamage {
 // samples a row span 16 pixels): each pixel's value at its place, sample n's centre lying between pixels 2n and 2n + 1,
 // so the colour runs smoothly across a unit (kepyur's, and thumb's, had every value twice). How the goggles widen the
 // colour their DVR cannot show (its own colour coding wipes out detail that fine), so this is the way that looks
-// best; it costs nothing (the same table, other values). at[v][u]: the zigzag place of vertical frequency v,
-// horizontal u.
+// best; it costs nothing (the same table, other values).
 struct Dct {
   float d[8][8], d2[8][16];
-  uint8_t at[8][8];
   Dct() {
     const auto basis = [](int k, double n) {  // pattern k at sample place n
       return float(std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0)));
@@ -207,38 +205,81 @@ struct Dct {
       for (int n = 0; n < 8; n++) d[k][n] = basis(k, n);
       for (int m = 0; m < 16; m++) d2[k][m] = basis(k, (m - 0.5) / 2);
     }
-    for (int k = 0; k < 64; k++) at[ZIGZAG[k].v][ZIGZAG[k].u] = uint8_t(k);
   }
 };
 
 const Dct DCT;
 
+// The zigzag place of vertical frequency v, horizontal u (tables.h ZIGZAG the other way round).
+constexpr std::array<std::array<uint8_t, 8>, 8> ZIGZAG_AT = [] {
+  std::array<std::array<uint8_t, 8>, 8> at{};
+  for (int k = 0; k < 64; k++) at[ZIGZAG[k].v][ZIGZAG[k].u] = uint8_t(k);
+  return at;
+}();
+
+// Whether a block's first `sent` zigzag coefficients all lie in the corner horizontal + vertical frequency <= diag,
+// vertical <= vmax.
+constexpr bool in_corner(int sent, int diag, int vmax) {
+  for (int k = 0; k < sent; k++)
+    if (ZIGZAG[k].v + ZIGZAG[k].u > diag || ZIGZAG[k].v > vmax) return false;
+  return true;
+}
+
+// Whether those coefficients have the one of horizontal frequency 0 for every vertical frequency up to vmax.
+constexpr bool has_each_first(int sent, int vmax) {
+  for (int v = 0; v <= vmax; v++)
+    if (ZIGZAG_AT[v][0] >= sent) return false;
+  return true;
+}
+
 // thumb._idct of a block's first SENT zigzag coefficients (all it can carry) x scale, to 8 lines of WD values,
 // `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the
 // block: horizontal + vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the
 // sum of its coefficients' patterns, WD values), then down: line i and line 7 - i are the even vertical frequencies'
-// sum plus and minus the odd ones'. Every place of the corner is done, zero or not: skipping the zeros costs more in
-// mispredicted branches than doing them. Always inlined: with two kinds of unit (rows_of) clang left it a function,
-// its stride no longer a constant, a tenth slower.
+// sum plus and minus the odd ones'. Every coefficient sent is done, zero or not: skipping the zeros costs more in
+// mispredicted branches than doing them. Which coefficient goes with which pattern is known when compiled
+// (ZIGZAG_AT), so the first pass is written out (the unroll pragmas: clang and GCC both take them), each product a
+// pattern times one lane of a register of coefficients; with the places read from a table filled at start-up the
+// block decoder ran a third more instructions on arm64 (and took a sixth longer on an LG G7). Always inlined: with
+// two kinds of unit (rows_of) clang left it a function, its stride no longer a constant, a tenth slower.
 template <int WD, int SENT, int DIAG, int VMAX>
 [[gnu::always_inline]] inline void idct(const int32_t *coef, float scale, float *o, ptrdiff_t stride) {
+  static_assert(in_corner(SENT, DIAG, VMAX), "the sums below reach every coefficient sent");
+  static_assert(has_each_first(SENT, VMAX), "each sum's first term, taken unasked, is a coefficient sent");
+  static_assert(SENT % 4 == 0, "the coefficients fill whole registers");
   constexpr int NV = WD / 4;
   const float *h = WD == 8 ? &DCT.d[0][0] : &DCT.d2[0][0];
-  float c[64];
-  for (int k = 0; k < SENT; k++) c[k] = float(coef[k]) * scale;
-  for (int k = SENT; k < 64; k++) c[k] = 0;  // places of the corner past the last coefficient sent
+  f4 c[SENT / 4];  // coefficient k x scale: lane k % 4 of c[k / 4]
+  for (int k = 0; k < SENT; k += 4) {
+    i4 q;
+    __builtin_memcpy(&q, coef + k, sizeof q);
+    c[k / 4] = __builtin_convertvector(q, f4) * scale;
+#if defined(__aarch64__)
+    // (an empty asm: the compiler sees no more of c than that it is there. Without it clang's fast-math summed the
+    // colour another way where the rows without a Hide inline this, 1 % of its values a few last places off and the
+    // pictures a level off here and there. It costs 20 instructions a unit.)
+    __asm__("" : "+w"(c[k / 4]));
+#endif
+  }
   f4 sum[VMAX + 1][NV];
+#pragma GCC unroll 8
   for (int v = 0; v <= VMAX; v++)
+#pragma GCC unroll 8
     for (int n = 0; n < NV; n++) {
-      f4 acc = load4(h + 4 * n) * c[DCT.at[v][0]];
-      for (int u = 1; u + v <= DIAG; u++) acc += load4(h + u * WD + 4 * n) * c[DCT.at[v][u]];
+      f4 acc = load4(h + 4 * n) * c[ZIGZAG_AT[v][0] / 4][ZIGZAG_AT[v][0] % 4];
+#pragma GCC unroll 8
+      for (int u = 1; u + v <= DIAG; u++)
+        if (const int k = ZIGZAG_AT[v][u]; k < SENT) acc += load4(h + u * WD + 4 * n) * c[k / 4][k % 4];
       sum[v][n] = acc;
     }
+  // the patterns' values on lines 0 to 3, read once (a store to o could be one to DCT, for all the compiler knows)
+  f4 down[VMAX + 1];
+  for (int v = 0; v <= VMAX; v++) down[v] = load4(DCT.d[v]);
   for (int i = 0; i < 4; i++)
     for (int n = 0; n < NV; n++) {
-      f4 even = sum[0][n] * DCT.d[0][i], odd = sum[1][n] * DCT.d[1][i];
-      for (int v = 2; v <= VMAX; v += 2) even += sum[v][n] * DCT.d[v][i];
-      for (int v = 3; v <= VMAX; v += 2) odd += sum[v][n] * DCT.d[v][i];
+      f4 even = sum[0][n] * down[0][i], odd = sum[1][n] * down[1][i];
+      for (int v = 2; v <= VMAX; v += 2) even += sum[v][n] * down[v][i];
+      for (int v = 3; v <= VMAX; v += 2) odd += sum[v][n] * down[v][i];
       const f4 top = even + odd, bottom = even - odd;  // d[v][7 - i] = d[v][i], negated for odd v
       __builtin_memcpy(o + i * stride + 4 * n, &top, sizeof top);
       __builtin_memcpy(o + (7 - i) * stride + 4 * n, &bottom, sizeof bottom);

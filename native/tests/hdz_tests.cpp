@@ -116,6 +116,107 @@ static void the_picture() {
   }
 }
 
+// Stream bits `at` to `at + width - 1` of a block of n cells <- v, its first bit the most significant (blocks.h
+// unit_bits: the cells' low two bits are the block's first 2 n stream bits, their other two the next 2 n).
+static void put_bits(uint8_t *block, int n, int at, int width, uint32_t v) {
+  for (int i = 0; i < width; i++) {
+    const int b = at + i < 2 * n ? at + i : at + i - 2 * n, place = (at + i < 2 * n ? 0 : 2) + b % 2;
+    block[b / 2] = uint8_t((block[b / 2] & ~(1 << place)) | ((v >> (width - 1 - i)) & 1) << place);
+  }
+}
+
+// The block decoder's pixels one by one, in each mode: every block with its mean and its three level-1 values (the
+// coarsest ripples: across, down, and twice down), the brightness from below black to above white (the stream's
+// numbers reach further than the picture's levels) with each colour difference at either end and at nothing, the
+// level-1 values of any size and sign, a size of 0 among them. Every pixel is the level those values come to, worked
+// out here from the DCT's patterns themselves in double precision; what falls below 0 is 0, what rises above 255 is
+// 255.
+static void the_pixels_and_their_clip() {
+  static const float ys[] = {-42, 0, 128, 255, 298}, cs[] = {-133, 0, 133};
+  // pattern k of the 8-point DCT at sample place n (blocks.cpp Dct); the colour's 8 samples a row lie at the luma's
+  // places (m - 0.5) / 2
+  const auto basis = [](int k, double n) {
+    return std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0));
+  };
+  struct Block {
+    double mean, level1[3];  // the coefficients (0, 0); (0, 1), (1, 0), (2, 0): down, across
+    double at(const decltype(basis) &b, int i, double n) const {
+      return mean * b(0, i) * b(0, n) + level1[0] * b(0, i) * b(1, n) + level1[1] * b(1, i) * b(0, n) +
+             level1[2] * b(2, i) * b(0, n);
+    }
+  };
+  // A level-1 value (blocks.cpp luma, chroma): a size s of `step`, and a size of 0 by its sign +zp or -zm.
+  const auto level1 = [](int s, bool neg, double step, double zp, double zm) {
+    const double v = s ? s * step : neg ? zm : zp;
+    return neg ? -v : v;
+  };
+  std::mt19937 rng(11);
+  for (const hdz::Mode *mp : hdz::kModes) {
+    const hdz::Mode &m = *mp;
+    hdztx::Picture p;
+    for (int r = 0; r < m.rows; r++)
+      for (int u = 0; u < m.units; u++) {
+        const int k = r * m.units + u;
+        p.y[r][2 * u] = ys[k % 5], p.y[r][2 * u + 1] = ys[(k + 2) % 5];
+        p.cb[r][u] = cs[k / 5 % 3], p.cr[r][u] = cs[k / 15 % 3];
+      }
+    std::vector<uint8_t> cells;
+    hdztx::encode(p, m, cells);
+    // The transmitter's blocks have their means (hdz_tx.h luma_bits, chroma_bits: the mean's sign at bit 21, its
+    // size in the 8 bits from 25; for the colour at 10, and the 6 from 14). Here each also gets level-1 values: code
+    // 47 for the luma (three sizes of 7 bits after the mean's, signs at bits 22 to 24: 1024 a step, a 0 +384 or
+    // -512) and 26 for the colour (4 bits each, signs at 11 to 13: 160 a step, a 0 +60 or -80).
+    std::vector<Block> luma(size_t(m.rows) * m.units * 2), chroma(size_t(m.rows) * m.units * 2);
+    for (int r = 0; r < m.rows; r++)
+      for (int u = 0; u < m.units; u++) {
+        uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit.cells()];
+        for (int j = 0; j < 2; j++) {
+          const float y = p.y[r][2 * u + j], c = j ? p.cr[r][u] : p.cb[r][u];
+          Block &lb = luma[(size_t(r) * m.units + u) * 2 + j], &cb = chroma[(size_t(r) * m.units + u) * 2 + j];
+          lb.mean = (y < 128 ? -1 : 1) * std::min(255.0, std::round(std::fabs(y - 128) * 1.5)) * hdz::DC_STEP * 8;
+          cb.mean = (c < 0 ? -1 : 1) * std::min(63.0, std::round(std::fabs(c) / (256.0 * 127 / 1920 / 8))) *
+                    hdz::CDC_STEP * 8;
+          uint8_t *lcells = unit + m.unit.luma * j, *ccells = unit + 2 * m.unit.luma + m.unit.chroma * j;
+          put_bits(lcells, m.unit.luma, 0, 6, 47);
+          put_bits(ccells, m.unit.chroma, 0, 5, 26);
+          for (int k = 0; k < 3; k++) {
+            const int ls = int(rng() % 128), lneg = rng() & 1, cs2 = int(rng() % 16), cneg = rng() & 1;
+            put_bits(lcells, m.unit.luma, 22 + k, 1, lneg), put_bits(lcells, m.unit.luma, 33 + 7 * k, 7, ls);
+            put_bits(ccells, m.unit.chroma, 11 + k, 1, cneg), put_bits(ccells, m.unit.chroma, 20 + 4 * k, 4, cs2);
+            lb.level1[k] = level1(ls, lneg, 1024, 384, 512);
+            cb.level1[k] = level1(cs2, cneg, 160, 60, 80);
+          }
+        }
+      }
+    std::vector<uint8_t> rgbx(size_t(m.w) * m.h * 4);
+    hdz::decode_frame(m, cells.data(), cells.size(), rgbx.data());
+    double worst = 0;
+    int below = 0, above = 0, unclipped = 0, not_opaque = 0;
+    for (int y = 0; y < m.rows * 8; y++)
+      for (int x = 0; x < m.w; x++) {
+        const size_t unit = size_t(y / 8) * m.units + x / 16;
+        const double at = (x % 16 - 0.5) / 2;  // this pixel among the colour's samples
+        const double L = 128 + luma[unit * 2 + x / 8 % 2].at(basis, y % 8, x % 8) * 128 / 24576;
+        const double cb = chroma[unit * 2].at(basis, y % 8, at) * 127 / 1920,
+                     cr = chroma[unit * 2 + 1].at(basis, y % 8, at) * 127 / 1920;
+        const double want[3] = {L + 1.402 * cr, L - 0.344 * cb - 0.714 * cr, L + 1.772 * cb};
+        const uint8_t *px = &rgbx[(size_t(y) * m.w + x) * 4];
+        for (int c = 0; c < 3; c++) {
+          worst = std::max(worst, std::fabs(std::floor(std::clamp(want[c], 0.0, 255.0)) - px[c]));
+          if (want[c] <= -1) below++, unclipped += px[c] != 0;
+          if (want[c] >= 256) above++, unclipped += px[c] != 255;
+        }
+        not_opaque += px[3] != 255;
+      }
+    if (g_verbose)
+      std::printf("pixels %s: worst %.0f levels off, %d values below 0, %d above 255, %d of them not held\n", m.name,
+                  worst, below, above, unclipped);
+    CHECK(worst <= 1);  // (a value within the float sums' last places of a whole number may land either side)
+    CHECK(below > m.w && above > m.w && unclipped == 0);
+    CHECK(not_opaque == 0);
+  }
+}
+
 // ---------------------------------------------------------------------------------------- decoding the air
 
 enum class Ants { A, Combine, Best };
@@ -1336,6 +1437,7 @@ static const TestCase kCases[] = {
     KP_CASE(the_carriers),
     KP_CASE(the_frames_room),
     KP_CASE(the_picture),
+    KP_CASE(the_pixels_and_their_clip),
     KP_CASE(the_osd_in_the_picture),
     KP_CASE(hdz_channels_worth_trying),
     KP_CASE(hdz_tries_from_the_band_picture),
