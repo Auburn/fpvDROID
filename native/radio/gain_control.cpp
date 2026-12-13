@@ -1,5 +1,7 @@
 #include "gain_control.h"
 
+#include <utility>
+
 namespace kp {
 
 void GainControl::watch_started(double hz) {
@@ -43,7 +45,7 @@ bool GainControl::watch(const BankSeen &s, const LevelReading::Looked &a, const 
     return true;
   }
   // while the gain is the app's, only banks the chip took at its pick
-  if (ours && !(_bank_db >= 0 && std::fabs(_bank_db - _rule.db()) < StampedGain::kStampDb)) return false;
+  if (ours && !at(_rule.db())) return false;
   _level.add(a, b, t_ms);
   // the glance: a collapse of the stream answered without waiting for the reading to end
   if (const std::optional<float> g = _level.glance(t_ms); g && ours && _rule.glanced(*g, t_ms)) {
@@ -61,6 +63,15 @@ bool GainControl::watch(const BankSeen &s, const LevelReading::Looked &a, const 
   if (!_rule.read(r->size, r->len, t_ms)) return false;
   changed();
   return true;
+}
+
+bool GainControl::hdz_bank(const BankSeen &s, std::optional<double> level) {
+  _bank_db = _stamps.of(s.stamp, s.gen, asked_db());
+  if (!_hdz) return false;
+  if (!at(_hdz->gain())) _hdz_mixed = true;
+  if (!level || std::exchange(_hdz_mixed, false) || !ours()) return false;
+  const double before = _hdz->gain();
+  return _hdz->update(*level) != before;
 }
 
 // The pick has changed, or the stream is a new one: what was read goes.

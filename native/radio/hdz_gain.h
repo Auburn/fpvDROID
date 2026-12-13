@@ -5,8 +5,9 @@
 // little gain a weak signal sits under the ADC's own noise (about 2.4 rms whatever the gain), with too much the
 // receiver overloads (clean at rms 411, overloaded at 810, and an overloaded receiver limits near 1250, so the level it
 // shows is never above the true one). So the gain follows the level of the samples (rms, 12-bit ADC units): every
-// stretch of 100 ms outside kLow..kHigh moves it towards kTarget in whole dB, at most kUp up and kDown down, and the
-// stretch after a change is not read (it holds samples of both gains). Every HDZero watch starts at kStart.
+// stretch of 100 ms outside kLow..kHigh moves it towards kTarget in whole dB, at most kUp up and kDown down. Every
+// HDZero watch starts at kStart. Which stretches are read is GainControl's: only one the chip took wholly at the gain
+// in use (its banks' stamps), so not the one a change falls in, nor any while the chip has not taken it.
 //
 // GainControl has it as the app's pick for an HDZero watch (gain_control.h: whose the gain is, is the same for both
 // systems). The DSP thread's alone; plain values in and out, so that it is tested without an adapter.
@@ -27,21 +28,14 @@ public:
   explicit HdzGain(double max_db = 0) : _gain(std::min(kStart, max_db)), _max(max_db) {}
   // One stretch's level; returns the gain to use from now on.
   double update(double rms) {
-    if (_skip) {
-      _skip = false;
-      return _gain;
-    }
     if (rms >= kLow && rms <= kHigh) return _gain;
     const double want = 20 * std::log10(kTarget / std::max(rms, 1e-3));
-    const double g = std::clamp(_gain + std::round(std::clamp(want, -kDown, kUp)), 0.0, _max);
-    _skip = g != _gain;
-    return _gain = g;
+    return _gain = std::clamp(_gain + std::round(std::clamp(want, -kDown, kUp)), 0.0, _max);
   }
   double gain() const { return _gain; }
 
 private:
   double _gain, _max;
-  bool _skip = false;
 };
 
 }  // namespace kp

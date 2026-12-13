@@ -60,7 +60,7 @@ void Radio::handle_watch_hdz(Bank &b) {
     _iqb_fresh = false;
     record_bank(b);
   }
-  if (const std::optional<double> level = _hdz->bank(b.data, b.t_sampled)) hdz_gain(*level);
+  hdz_gain(b, _hdz->bank(b.data, b.t_sampled));
   if (const hdz::Band band = _hdz->band(); band != _hdz->setup().band) {  // the VTX is in the other band: made again
     KP_LOGI("radio: HDZero in the %s band", hdz::band_name(band));
     _hdz_band = band;
@@ -68,13 +68,13 @@ void Radio::handle_watch_hdz(Bank &b) {
   blocks_lost(b, now_ms());  // what the stream lost while the phone was busy, for late_busy
 }
 
-// The HDZero watch's level, another stretch on: the gain follows it while it is left to the app (GainControl,
-// hdz_gain.h).
-void Radio::hdz_gain(double level) {
+// A bank of the HDZero watch, and its level when it ended a stretch: the gain follows the level while it is left to
+// the app, from stretches the chip took wholly at the gain in use (GainControl::hdz_bank, hdz_gain.h).
+void Radio::hdz_gain(const Bank &b, std::optional<double> level) {
   const double before = _gain.asked_db();
-  if (!_gain.hdz_level(level)) return;
+  if (!_gain.hdz_bank({b.fs, b.shift_hz, b.gain_db, b.gen}, level)) return;
   const double db = write_watch_gain();
-  KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, level);
+  KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, *level);
 }
 
 // The HDZero watch that was on, if one was, is over: its decoder goes, and its threads with it. Out of the status's
