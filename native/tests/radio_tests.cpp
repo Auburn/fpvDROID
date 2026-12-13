@@ -533,7 +533,7 @@ using GC = GainControl;
 static void gain_of_an_hdzero_watch() {
   GC g;
   g.watch_started(5769e6);
-  CHECK(g.for_tune(true).db == GC::kTop);
+  CHECK(g.for_tune(true).db == AnalogGain::kTop);
   g.hdz_watch_started(49);
   CHECK(g.for_tune(true).db == HdzGain::kStart && g.asked_db() == HdzGain::kStart && !g.for_tune(true).chip);
   CHECK(!g.hdz_level(150));                              // in range: no change
@@ -551,7 +551,7 @@ static void gain_of_an_hdzero_watch() {
   g.hdz_watch_started(49);                               // each HDZero watch starts at kStart
   CHECK(g.for_tune(true).db == HdzGain::kStart);
   g.watch_started(5769e6);                               // analog again
-  CHECK(g.for_tune(true).db == GC::kTop && !g.hdz_level(10) && g.picked_db() == GC::kTop);
+  CHECK(g.for_tune(true).db == AnalogGain::kTop && !g.hdz_level(10) && g.picked_db() == AnalogGain::kTop);
 }
 
 // ----------------------------------------------------------------------------------------- Recording

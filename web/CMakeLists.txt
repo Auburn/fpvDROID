@@ -42,7 +42,8 @@ target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math)
 set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")
 # usb_abort.cpp: WebUSB cannot cancel a transfer; a stopped stream's reads are aborted instead (--wrap)
 add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radio.cpp
-  ${ROOT}/native/radio/radio_hdz.cpp ${ROOT}/native/radio/radio_status.cpp
+  ${ROOT}/native/radio/radio_hdz.cpp ${ROOT}/native/radio/radio_status.cpp ${ROOT}/native/radio/radio_watch.cpp
+  ${ROOT}/native/radio/analog_gain.cpp
   ${ROOT}/native/radio/blind_spot_repair.cpp ${ROOT}/native/radio/combine.cpp
   ${ROOT}/native/radio/fallback_policy.cpp
   ${ROOT}/native/radio/frame_gate.cpp ${ROOT}/native/radio/gain_control.cpp ${ROOT}/native/radio/pilots.cpp

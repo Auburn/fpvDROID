@@ -153,7 +153,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `KP_DC` below), gain (automatic: 30 dB, where a weak analog signal is clearest, back up at once when the stream
   falls, and turned down 15 dB at a time after it has stood at the receiver's ceiling for a second, up to 4 s when
   a step down was soon undone; held at 30 dB at 40 MS/s with tuning beside the channel, where the ceiling costs the
-  colour little, `native/radio/gain_control.h`; or by hand), and a line of numbers
+  colour little, `native/radio/analog_gain.h` and `gain_control.h`, how its numbers were chosen
+  `docs/analog-gain.md`; or by hand), and a line of numbers
   (USB speed, the gain in use, processing load, drops, restarts). On an analog watch the line's `stream N counts` is
   the size the gain goes by: the stronger antenna's samples, rms, less their DC line (the adapter's offset, about 10
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
@@ -1041,7 +1042,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
-- `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
+- `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
+  watch's banks, from both antennas to the decode thread (`radio_watch.cpp`); the gain, whose it is and how a change
+  reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
   combining (`combine.cpp`; its estimate of signal and noise, and the reading it takes of a signal too weak for
   that, `m2m4.h`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
   screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
