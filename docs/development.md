@@ -38,18 +38,23 @@ and is intended for testing.
 
 ### libusb and LGPL-2.1
 
-The APK contains `libusb-1.0.so` separately from `libfpvdroid.so`. The latter has a dynamic
-dependency on the former, but Android's package-private native-library directory means this fact
-alone does not establish that a recipient can replace the library at runtime. No non-rooted
-device/emulator substitution test is currently claimed.
+The APK contains `libusb-1.0.so` separately from `libfpvdroid.so`, with a dynamic
+dependency and a matching shared library for each packaged ABI. The Android workflow also tests
+runtime replacement: it builds a modified, interface-compatible `libusb-1.0.so` from the pinned
+source, substitutes it into the x86_64 APK, installs that APK on an API 35 x86_64 Android emulator,
+and runs `LibusbRuntimeSubstitutionTest.modifiedSharedLibraryLoadsAndInitializes`. The test passed
+in workflow run [49138957137](https://github.com/Piroman1200/Analog-SDR-FPV/actions/runs/49138957137)
+on 2026-12-13. This verifies the tested emulator/package configuration, not every physical Android
+device or Android version. A fork-built release APK and physical-device compatibility remain
+separate release-readiness checks.
 
 The reproducible modification path is to change the pinned `third_party/libusb` source, rebuild
 the app with the same toolchain, and sign the resulting APK with a key controlled by the builder.
 The corresponding-source workflow artifact includes the recursively checked-out libusb and app
 sources, nested submodules, local patches, and a manifest of exact repository/submodule commits.
 The APK artifact is distributed with `THIRD_PARTY_NOTICES.md`, the full LGPL-2.1 text, and the
-project/third-party notices. This documents the source-and-relink route; it is not a legal opinion
-or a claim that runtime substitution has been proven on Android.
+project/third-party notices. This records the source-and-relink route and the emulator validation;
+it is not a legal opinion or a claim of universal physical-device compatibility.
 
 ## The app
 

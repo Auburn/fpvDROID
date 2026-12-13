@@ -14,6 +14,16 @@ independent third-party components. Exact pins and source-path provenance are tr
   `License: GPL-2.0`. The upstream maintainer later added the full GPLv2 license text in commit
   `2cef29216dfdeafba510336e1cdebe052e5902cc`. The root `LICENSE` in this fork is that GPLv2
   text; the README declares `GPL-2.0-only`.
+- **Auburn/fpvDROID upstream synchronization** — eight upstream commits on
+  `Auburn/fpvDROID` `main`, from base `5c881b44bdfdddbe3c94f30bffd0a396674791ba` through
+  tip `7e8530294adb0c41509a32423248addaa61a8511`. The synchronization imports HDZero symbol/DC
+  recovery and picture-start changes, antenna-offset correction, analog DSP optimizations, USB
+  framing recovery and thread placement. Some files are direct upstream matches; others are
+  fork-specific three-way adaptations. The exact eight commits, merge-base/tree method and
+  adapted-file distinctions are recorded in [docs/upstream-provenance.md](docs/upstream-provenance.md).
+  The upstream README and `THIRD_PARTY_NOTICES.md` declare fpvDROID GPL-2.0 and wifi-sdr
+  GPL-2.0-only. The fork's contribution PR #97 was closed without merge; it is not upstream
+  acceptance.
 - **Play RX** — GPL-2.0 code adapted into the decoder, radio and stream patches. The importing
   commits are `da6c4f34bc2bffa8dfee1501ce58ba74814b9f22` (picture processing) and
   `79d7afa56891b7297b2fef47342b3778f1c60a75` (diversity, tuning and stream changes). Relevant
@@ -111,12 +121,16 @@ independent third-party components. Exact pins and source-path provenance are tr
   `15a7ebb4d426c5ce196684347d2b7cafad862626` (version 1.0.29), under GNU LGPL version 2.1.
   The upstream `COPYING` file is retained in the submodule. The Android build compiles libusb as a separate `libusb-1.0.so` shared library and packages it beside
   `libfpvdroid.so`; the app library records a dynamic dependency on it. CI checks the matching
-  shared object for every packaged app ABI. Debug distribution artifacts include this notice register
-  and the full LGPL-2.1 text. Because Android package-private native-library loading has not yet been
-  demonstrated to accept a user-substituted library on a non-rooted device, this project does not
-  claim that §6(b)'s runtime substitution test has passed. The supported verification/relink path is
-  to modify the pinned libusb source, rebuild the APK, and re-sign it; see `docs/development.md`.
-  A device/emulator substitution test remains a release-readiness item.
+  shared object for every packaged app ABI. The Android workflow also builds a modified,
+  interface-compatible `libusb-1.0.so` from the pinned source, substitutes it into the x86_64 APK,
+  installs the APK on an API 35 x86_64 Android emulator, and passes
+  `LibusbRuntimeSubstitutionTest.modifiedSharedLibraryLoadsAndInitializes` (workflow run
+  [49138957137](https://github.com/Piroman1200/Analog-SDR-FPV/actions/runs/49138957137),
+  2026-12-13). This verifies the tested emulator/package configuration only; it is not a claim
+  about every physical Android device or Android version. A fork-built release APK and
+  physical-device compatibility remain separate release-readiness checks. Debug distribution artifacts include this
+  notice register and the full LGPL-2.1 text. The supported modification path remains to change the
+  pinned libusb source, rebuild the APK, and re-sign it; see `docs/development.md`.
 - **HDZero OSD font** — `android/app/src/main/assets/osd/BTFL_000.bmp`, the Betaflight OSD font
   from [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle)
   (`mkapp/app/resource/OSD/FC/BTFL_000.bmp`), unmodified. Its blob matches the upstream file;
