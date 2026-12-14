@@ -3,7 +3,7 @@
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
 // its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two, each with
 // the adapter's own offset on the samples; in each of the VTX modes it takes (mode.h), and a VTX that changes mode;
-// and the VTX's status byte for its mode.
+// the VTX's status byte for its mode; and the resampler in 16-bit floats, as a phone runs it, against the 32-bit one.
 //
 //   kp_hdz_tests              every case; exits 1 if any fails
 //   kp_hdz_tests -v           ... with each run's numbers
@@ -16,6 +16,7 @@
 #include <functional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "band.h"
@@ -113,6 +114,93 @@ static void the_picture() {
     // and the box is where the card puts it (rows 70 to 77 of 720p60's 90): white on the ramp
     const uint8_t *box = &rgbx[(size_t(m.rows * 7 / 9 * 8 + 4) * m.w + 5 * 16 + 8) * 4];
     CHECK(box[0] > 220 && box[1] > 220 && box[2] > 220);
+  }
+}
+
+// The block decoder's pixels one by one, in each mode: every block with its mean and its three level-1 values (the
+// coarsest ripples: across, down, and twice down), the brightness from below black to above white (the stream's
+// numbers reach further than the picture's levels) with each colour difference at either end and at nothing, the
+// level-1 values of any size and sign, a size of 0 among them. Every pixel is the level those values come to, worked
+// out here from the DCT's patterns themselves in double precision; what falls below 0 is 0, what rises above 255 is
+// 255.
+static void the_pixels_and_their_clip() {
+  static const float ys[] = {-42, 0, 128, 255, 298}, cs[] = {-133, 0, 133};
+  // pattern k of the 8-point DCT at sample place n (blocks.cpp Dct); the colour's 8 samples a row lie at the luma's
+  // places (m - 0.5) / 2
+  const auto basis = [](int k, double n) {
+    return std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0));
+  };
+  struct Block {
+    double mean, level1[3];  // the coefficients (0, 0); (0, 1), (1, 0), (2, 0): down, across
+    double at(const decltype(basis) &b, int i, double n) const {
+      return mean * b(0, i) * b(0, n) + level1[0] * b(0, i) * b(1, n) + level1[1] * b(1, i) * b(0, n) +
+             level1[2] * b(2, i) * b(0, n);
+    }
+  };
+  // A level-1 value (blocks.cpp luma, chroma): a size s of `step`, and a size of 0 by its sign +zp or -zm.
+  const auto level1 = [](int s, bool neg, double step, double zp, double zm) {
+    const double v = s ? s * step : neg ? zm : zp;
+    return neg ? -v : v;
+  };
+  std::mt19937 rng(11);
+  for (const hdz::Mode *mp : hdz::kModes) {
+    const hdz::Mode &m = *mp;
+    // Each block as the transmitter codes its mean (hdz_tx.h luma_bits, chroma_bits: the mean's sign at bit 21, its
+    // size in the 8 bits from 25; for the colour at 10, and the 6 from 14), with level-1 values too: code 47 for the
+    // luma (three sizes of 7 bits after the mean's, signs at bits 22 to 24: 1024 a step, a 0 +384 or -512) and 26 for
+    // the colour (4 bits each, signs at 11 to 13: 160 a step, a 0 +60 or -80).
+    std::vector<uint8_t> cells(m.stream());
+    std::vector<Block> luma(size_t(m.rows) * m.units * 2), chroma(size_t(m.rows) * m.units * 2);
+    for (int r = 0; r < m.rows; r++)
+      for (int u = 0; u < m.units; u++) {
+        const int n = r * m.units + u;
+        uint8_t *unit = &cells[size_t(n) * m.unit.cells()];
+        for (int j = 0; j < 2; j++) {
+          const float y = ys[(n + 2 * j) % 5], c = j ? cs[n / 15 % 3] : cs[n / 5 % 3];
+          Block &lb = luma[size_t(n) * 2 + j], &cb = chroma[size_t(n) * 2 + j];
+          lb.mean = (y < 128 ? -1 : 1) * std::min(255.0, std::round(std::fabs(y - 128) * 1.5)) * hdz::DC_STEP * 8;
+          cb.mean = (c < 0 ? -1 : 1) * std::min(63.0, std::round(std::fabs(c) / (256.0 * 127 / 1920 / 8))) *
+                    hdz::CDC_STEP * 8;
+          uint8_t lbits[92], cbits[40];
+          hdztx::detail::luma_bits(y, lbits), hdztx::detail::put(lbits, 0, 6, 47);
+          hdztx::detail::chroma_bits(c, cbits), hdztx::detail::put(cbits, 0, 5, 26);
+          for (int k = 0; k < 3; k++) {
+            const int ls = int(rng() % 128), lneg = rng() & 1, cs2 = int(rng() % 16), cneg = rng() & 1;
+            lbits[22 + k] = uint8_t(lneg), hdztx::detail::put(lbits, 33 + 7 * k, 7, uint32_t(ls));
+            cbits[11 + k] = uint8_t(cneg), hdztx::detail::put(cbits, 20 + 4 * k, 4, uint32_t(cs2));
+            lb.level1[k] = level1(ls, lneg, 1024, 384, 512);
+            cb.level1[k] = level1(cs2, cneg, 160, 60, 80);
+          }
+          hdztx::detail::put_block(lbits, m.unit.luma, unit + m.unit.luma * j);
+          hdztx::detail::put_block(cbits, m.unit.chroma, unit + 2 * m.unit.luma + m.unit.chroma * j);
+        }
+      }
+    std::vector<uint8_t> rgbx(size_t(m.w) * m.h * 4);
+    hdz::decode_frame(m, cells.data(), cells.size(), rgbx.data());
+    double worst = 0;
+    int below = 0, above = 0, unclipped = 0, not_opaque = 0;
+    for (int y = 0; y < m.rows * 8; y++)
+      for (int x = 0; x < m.w; x++) {
+        const size_t unit = size_t(y / 8) * m.units + x / 16;
+        const double at = (x % 16 - 0.5) / 2;  // this pixel among the colour's samples
+        const double L = 128 + luma[unit * 2 + x / 8 % 2].at(basis, y % 8, x % 8) * 128 / 24576;
+        const double cb = chroma[unit * 2].at(basis, y % 8, at) * 127 / 1920,
+                     cr = chroma[unit * 2 + 1].at(basis, y % 8, at) * 127 / 1920;
+        const double want[3] = {L + 1.402 * cr, L - 0.344 * cb - 0.714 * cr, L + 1.772 * cb};
+        const uint8_t *px = &rgbx[(size_t(y) * m.w + x) * 4];
+        for (int c = 0; c < 3; c++) {
+          worst = std::max(worst, std::fabs(std::floor(std::clamp(want[c], 0.0, 255.0)) - px[c]));
+          if (want[c] <= -1) below++, unclipped += px[c] != 0;
+          if (want[c] >= 256) above++, unclipped += px[c] != 255;
+        }
+        not_opaque += px[3] != 255;
+      }
+    if (g_verbose)
+      std::printf("pixels %s: worst %.0f levels off, %d values below 0, %d above 255, %d of them not held\n", m.name,
+                  worst, below, above, unclipped);
+    CHECK(worst <= 1);  // (a value within the float sums' last places of a whole number may land either side)
+    CHECK(below > m.w && above > m.w && unclipped == 0);
+    CHECK(not_opaque == 0);
   }
 }
 
@@ -294,7 +382,11 @@ static void a_vtx_switched_on() {
 
 // Two antennas through fades: each fades out (40 dB down for 40 ms, 5 ms in and out) while the other holds. Antenna A
 // alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
-// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost.
+// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost. Antenna A alone
+// also with its fades 1 and 2 ms later, where the frame each fade spoils has its header and 25 or 50 picture symbols
+// before the fall: noise from there on, and as much of it lagging the equalizer's scale as with the fades at the
+// frames' starts (SymbolKinds::noise_alone). Main 0ea3d68 gave that frame (0.23 and 0.29 of its cells right) in 7 and
+// 8 of 8 draws of the noise, and with the fades at the frames' starts (0.17) as the app's arm64 build.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -302,14 +394,17 @@ static void two_antennas_combined_through_fades() {
       db = std::min(db, -40 * std::clamp(std::min(t - s, s + 0.04 - t) / 0.005, 0.0, 1.0));
     return std::pow(10, db / 20);
   };
-  hdztx::Options o;
-  o.offset_hz = 1e6;
-  o.snr_db = 30;
-  o.b_gain = 0.8;
-  o.fade_a = [&](double t) { return fade(t, 0.10); };
-  o.fade_b = [&](double t) { return fade(t, 0.20); };
-  const double secs = 0.5;  // 30 frames sent; A fades at 0.10 and 0.30, B at 0.20 and 0.40
-  const Run a = decode(o, secs, Ants::A), c = decode(o, secs, Ants::Combine);
+  const auto fading = [fade](double later) {  // A fades at 0.10 and 0.30, B at 0.20 and 0.40, each `later` seconds on
+    hdztx::Options o;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.b_gain = 0.8;
+    o.fade_a = [fade, later](double t) { return fade(t, 0.10 + later); };
+    o.fade_b = [fade, later](double t) { return fade(t, 0.20 + later); };
+    return o;
+  };
+  const double secs = 0.5;  // 30 frames sent
+  const Run a = decode(fading(0), secs, Ants::A), c = decode(fading(0), secs, Ants::Combine);
   show("fades, A alone", a);
   show("fades, combined", c);
   CHECK(c.frames >= 27);
@@ -317,6 +412,40 @@ static void two_antennas_combined_through_fades() {
   CHECK(c.st.ants == 2);
   CHECK(a.frames <= c.frames - 4);
   CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
+  for (const auto &[later, what] :
+       {std::pair{1e-3, "fades 1 ms later, A alone"}, std::pair{2e-3, "fades 2 ms later, A alone"}}) {
+    const Run l = decode(fading(later), secs, Ants::A);
+    show(what, l);
+    CHECK(l.frames <= c.frames - 4);
+    CHECK(l.worst >= 0.99);
+  }
+}
+
+// Combined, the antennas are weighed carrier by carrier by their signal over their noise, the weights worked out with
+// the channel's gains once a pilot cycle (mrc.h). A weak signal: an antenna 12 dB weaker than the other adds a little
+// to it and takes nothing from it, and one with nothing on it but its noise (an antenna broken off), or with nothing
+// at all (its input dead: zeros, no noise to weigh it by), costs the other nothing. (MEASURED here: of the cells, 0.87
+// right from A alone, 0.88 combined with the weaker B; with an equal share of each antenna's equalized carriers 0.53,
+// with the shares the wrong way round 0.29.)
+static void combined_by_each_antennas_signal() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 14;
+  const Run a = decode(o, 0.3, Ants::A);
+  o.b_gain = 0.25;
+  const Run weak = decode(o, 0.3, Ants::Combine);
+  o.fade_b = [](double) { return 0.0; };
+  const Run noise = decode(o, 0.3, Ants::Combine);
+  o.b_dead = true;
+  const Run dead = decode(o, 0.3, Ants::Combine);
+  show("14 dB, A alone", a);
+  show("14 dB, B 12 dB weaker, combined", weak);
+  show("14 dB, B its noise alone, combined", noise);
+  show("14 dB, B zeros, combined", dead);
+  CHECK(a.frames >= 12);
+  CHECK(weak.frames >= a.frames && weak.mean >= a.mean);
+  CHECK(noise.frames >= a.frames - 1 && noise.mean >= a.mean - 0.005);
+  CHECK(dead.frames >= a.frames - 1 && dead.mean >= a.mean - 0.005);
 }
 
 // The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
@@ -792,6 +921,144 @@ static void the_adapters_offset() {
       CHECK(ants != Ants::Combine || std::fabs(leak.st.ant_snr_db[1] - clean.st.ant_snr_db[1]) < 1);
     }
   }
+}
+
+// The resampler's two arithmetics (resample.h): Float, and Half, which the phones run. A transmitter's samples
+// through both; what Half's output differs from Float's by, dB under Float's.
+struct TwoResampled {
+  std::vector<std::complex<float>> flt, half;
+  double db() const {
+    double err = 0, sig = 0;
+    for (size_t i = 0; i < flt.size(); i++) err += std::norm(half[i] - flt[i]), sig += std::norm(flt[i]);
+    return 10 * std::log10(err / sig);
+  }
+};
+static std::vector<std::complex<float>> resampled(hdz::Resampler &&rs, const std::vector<int16_t> &iq, size_t chunk) {
+  std::vector<std::complex<float>> y(rs.capacity(iq.size() / 2) + 2 * (iq.size() / 2 / chunk + 1));
+  size_t n = 0;
+  for (size_t at = 0; at < iq.size() / 2; at += chunk)
+    n += rs.process(&iq[2 * at], std::min(chunk, iq.size() / 2 - at), &y[n]);
+  y.resize(n);
+  return y;
+}
+static TwoResampled both_arithmetics(const std::vector<int16_t> &iq, double offset_hz, hdz::Band band) {
+  using A = hdz::Resampler::Arithmetic;
+  return {resampled(hdz::Resampler(offset_hz, band, A::Float), iq, 8192),
+          resampled(hdz::Resampler(offset_hz, band, A::Half), iq, 8192)};
+}
+static bool same_bits(const std::vector<std::complex<float>> &a, const std::vector<std::complex<float>> &b) {
+  return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) == 0;
+}
+static bool no_half() {  // (an arm64 core before ARMv8.2)
+  if (!hdz::Resampler::has_half()) std::printf("this machine has no 16-bit floats: Half is not tested\n");
+  return !hdz::Resampler::has_half();
+}
+
+// Half gives Float's output within its rounding, and as near at any level: the gain's 150, its ceiling, a dead
+// antenna's noise; in both bands, with the adapter's offset on the samples; the same whatever the chunks (odd ones
+// too: its mixer works eight at a time); an input at full scale stays inside a 16-bit float; and at an offset its
+// oscillator's table cannot hold, the Resampler is Float.
+static void the_resampler_in_half_floats() {
+  using A = hdz::Resampler::Arithmetic;
+  if (no_half()) return;
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p60})
+    for (const double level : {150.0, 245.0, 10.0}) {
+      hdztx::Options o;
+      o.mode = mode;
+      o.offset_hz = mode == &hdz::k720p60 ? 1e6 : -2e6;
+      o.level = level;
+      o.leak_a = {21, -13};
+      hdztx::Transmitter tx(o);
+      std::vector<int16_t> iq(2 * 200000);  // 5 ms (off a PC's plain C++, Half takes 100 times as long)
+      tx.next(iq.data(), nullptr, iq.size() / 2);
+      const TwoResampled y = both_arithmetics(iq, o.offset_hz, mode->band);
+      if (g_verbose) std::printf("%s, level %.0f: half floats %.1f dB from float\n", mode->name, level, y.db());
+      CHECK(y.half.size() == y.flt.size());
+      CHECK(y.db() < -60);  // (-63 to -68 dB)
+      for (const size_t chunk : {size_t(200000), size_t(7)})
+        CHECK(same_bits(resampled(hdz::Resampler(o.offset_hz, mode->band, A::Half), iq, chunk), y.half));
+    }
+  // full scale, turning slowly, and its corners (the mixed samples are 1.4 times the range there)
+  std::vector<int16_t> iq(2 * 20000);
+  for (size_t i = 0; i < iq.size() / 2; i++) {
+    const double a = 2 * M_PI * 30e3 * double(i) / 40e6;
+    iq[2 * i] = int16_t(std::lround(32767 * std::cos(a))), iq[2 * i + 1] = int16_t(std::lround(32767 * std::sin(a)));
+  }
+  for (size_t i = 0; i < 2000; i++) iq[2 * i] = iq[2 * i + 1] = i < 1000 ? 32767 : -32768;
+  const TwoResampled y = both_arithmetics(iq, 1e6, hdz::Band::Wide);
+  double worst = 0;
+  for (size_t i = 0; i < y.flt.size(); i++) worst = std::max<double>(worst, std::abs(y.half[i] - y.flt[i]));
+  if (g_verbose) std::printf("full scale: half floats at most %.4f from float (full scale: 1)\n", worst);
+  CHECK(worst < 0.004);
+  // 1 MHz and 10 kHz are whole turns of the table, 1234 Hz is not
+  CHECK(hdz::Resampler(1e6, hdz::Band::Wide, A::Half).arithmetic() == A::Half);
+  CHECK(hdz::Resampler(-2.34e6, hdz::Band::Narrow, A::Half).arithmetic() == A::Half);
+  CHECK(hdz::Resampler(1e6, hdz::Band::Wide, A::Float).arithmetic() == A::Float);
+  CHECK(hdz::Resampler(1e6 + 1234, hdz::Band::Wide, A::Half).arithmetic() == A::Float);
+  CHECK(same_bits(resampled(hdz::Resampler(1e6 + 1234, hdz::Band::Wide, A::Half), iq, 8192),
+                  resampled(hdz::Resampler(1e6 + 1234, hdz::Band::Wide, A::Float), iq, 8192)));
+}
+
+// Half's arithmetic is IEEE's, each step rounded once, so every machine gives the same bits: NEON's FP16 instructions
+// on a phone (and under qemu), plain C++ on a PC. Held to that by its output's sum over samples that are whole numbers
+// themselves (quiet ones, as the gain keeps them, at full scale; with an offset; odd chunks), in both bands.
+static void the_resampler_is_the_same_on_every_machine() {
+  if (no_half()) return;
+  std::vector<int16_t> iq(2 * 60000);
+  uint32_t seed = 1;
+  for (size_t i = 0; i < iq.size(); i++) {
+    seed = seed * 1664525u + 1013904223u;
+    const int v = int(seed >> 16) - 32768, shift = i < 40000 ? 9 : i < 80000 ? 3 : 0;  // +-64, +-4096, the whole range
+    iq[i] = int16_t(std::clamp(v / (1 << shift) + (i % 2 ? -208 : 336), -32768, 32767));
+  }
+  const auto sum_of = [&](double offset_hz, hdz::Band band) {
+    uint64_t h = 1469598103934665603ull;  // FNV-1a of the output's bytes
+    for (const size_t chunk : {size_t(8192), size_t(1001)}) {
+      const auto y = resampled(hdz::Resampler(offset_hz, band, hdz::Resampler::Arithmetic::Half), iq, chunk);
+      const auto *bytes = reinterpret_cast<const unsigned char *>(y.data());
+      for (size_t i = 0; i < y.size() * sizeof y[0]; i++) h = (h ^ bytes[i]) * 1099511628211ull;
+    }
+    return h;
+  };
+  const uint64_t wide = sum_of(2e6, hdz::Band::Wide), narrow = sum_of(-1e6, hdz::Band::Narrow);
+  if (g_verbose) std::printf("half floats' sums: wide %016llx, narrow %016llx\n", (unsigned long long)wide,
+                             (unsigned long long)narrow);
+  CHECK(wide == 0x7a7ec62340f5d7dbull);
+  CHECK(narrow == 0xd3e624f2fe6da303ull);
+}
+
+// The decoder on Half's samples, as a phone runs it: the frames, their cells, the error and the carrier it reports
+// are Float's, on a clean signal, a weak one off its channel, and two antennas combined, the adapter's offset on all.
+static void the_decoder_on_the_half_float_resampler() {
+  using A = hdz::Resampler::Arithmetic;
+  if (no_half()) return;
+  const A machines = hdz::Resampler::default_arithmetic();
+  struct Case {
+    const char *what;
+    double offset_hz, decoder_hz, snr_db;
+    Ants ants;
+  };
+  for (const Case &c : {Case{"clean", 1e6, 1e6, 35, Ants::A}, Case{"14 dB, 40 kHz off", -2.3e6, -2.34e6, 14, Ants::A},
+                        Case{"combined", 2e6 + 70e3, 2e6, 25, Ants::Combine}}) {
+    hdztx::Options o;
+    o.offset_hz = c.offset_hz, o.snr_db = c.snr_db;
+    o.leak_a = {21, -13}, o.leak_b = {-17, 12};
+    Run r[2];
+    for (const A a : {A::Float, A::Half}) {
+      hdz::Resampler::set_default(a);
+      r[a == A::Half] = decode(o, 0.15, c.ants, c.decoder_hz);  // 9 frames sent
+      show((std::string(c.what) + (a == A::Half ? ", half floats" : ", float")).c_str(), r[a == A::Half]);
+    }
+    const Run &flt = r[0], &half = r[1];
+    CHECK(half.st.locked && half.frames >= 6);
+    CHECK(half.frames == flt.frames);
+    CHECK(half.mean >= flt.mean - 0.01);
+    CHECK(std::fabs(half.st.evm_db - flt.st.evm_db) < 0.2);
+    CHECK(std::fabs(half.st.carrier_hz - c.offset_hz) < 2e3);  // where the VTX is, not where the decoder was told
+    CHECK(std::fabs(half.st.carrier_hz - flt.st.carrier_hz) < 100);
+    CHECK(std::fabs(half.st.ant_snr_db[0] - flt.st.ant_snr_db[0]) < 0.3);
+  }
+  hdz::Resampler::set_default(machines);
 }
 
 // Which HDZero channels a scan tries: those whose middle the scan saw mostly kHdzMinDb over the floor, and those it saw
@@ -1336,6 +1603,7 @@ static const TestCase kCases[] = {
     KP_CASE(the_carriers),
     KP_CASE(the_frames_room),
     KP_CASE(the_picture),
+    KP_CASE(the_pixels_and_their_clip),
     KP_CASE(the_osd_in_the_picture),
     KP_CASE(hdz_channels_worth_trying),
     KP_CASE(hdz_tries_from_the_band_picture),
@@ -1363,9 +1631,13 @@ static const TestCase kCases[] = {
     KP_CASE(nothing_there),
     KP_CASE(a_vtx_switched_on),
     KP_CASE(two_antennas_combined_through_fades),
+    KP_CASE(combined_by_each_antennas_signal),
     KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_better_antenna),
     KP_CASE(the_adapters_offset),
+    KP_CASE(the_resampler_in_half_floats),
+    KP_CASE(the_resampler_is_the_same_on_every_machine),
+    KP_CASE(the_decoder_on_the_half_float_resampler),
 };
 
 int main(int argc, char **argv) {
