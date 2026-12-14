@@ -52,6 +52,11 @@
 > the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
 > selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
 >
+> On a phone the resampler counts in 16-bit floats (`Resampler::Arithmetic::Half`: eight samples to a NEON register,
+> half the multiplies and loads, where the core has ARMv8.2's FP16; the PC and the browser keep the 32-bit floats
+> below). Its output is the 32-bit one's within 62 to 67 dB at any level. `docs/development.md`, HDZero, "The
+> resampler in 16-bit floats".
+>
 > Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
 > bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,
 > `kLevelDoubt`; and the same two with the noise of the cell's own carrier counted, `kSignDoubtCarrier`,
@@ -591,9 +596,10 @@ above uses. `FrontEnd(offset, avg, 2)` / `hdz_replay --b` decode the two togethe
   common: one set of loops, driven by the sum of both antennas' prefix correlation and continual pilots (each pilot
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
 - The equalizer finds each antenna's channel from its own scattered pilots, equalizes each, and averages the two
-  per carrier weighted by |h|² / noise (maximal-ratio combining). The noise is each antenna's power on the empty
-  centre carriers. A channel from squared pilots has a sign of its own: B's sign against A's, per band half, is
-  the one that makes the two equalized halves agree.
+  per carrier weighted by |h|² / noise (maximal-ratio combining, `mrc.h`: the weights worked out with the gains,
+  once per pilot cycle). The noise is each antenna's power on the empty centre carriers. A channel from squared
+  pilots has a sign of its own: B's sign against A's, per band half, is the one that makes the two equalized halves
+  agree.
 
 Recordings of 2026-11-24 (T4U on the PC, R2, gain 30, VTX 3 m away behind things; `spike/rec/ab-r2-*`), frames
 decoded, `--offset 0`:

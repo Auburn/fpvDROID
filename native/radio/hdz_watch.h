@@ -122,6 +122,8 @@ public:
   HdzWatch &operator=(const HdzWatch &) = delete;
 
   const Setup &setup() const { return _setup; }
+  // Whether its resamplers count in 16-bit floats (hdz::Resampler::Arithmetic::Half: a phone's), for the log.
+  bool half_floats() const { return _rs.arithmetic() == hdz::Resampler::Arithmetic::Half; }
   // DSP thread: one bank of the watch (64-bit words, both paths in each: wifi-sdr stream88xx.h), its last sample taken
   // at t_sampled. Returns the samples' level (rms in 12-bit ADC units, the stronger antenna's) each time another
   // HdzGain::kStretchS of them is in: what the gain follows (hdz_gain.h).

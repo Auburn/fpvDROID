@@ -764,43 +764,19 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     const cf h = cf(ur[dl_n], -ui[dl_n]) / (amp[dl_n] + 1e-30f);
     for (int i = 0; i < 3; i++) dl[i] = band[bin(-9 - i) - b0] * h;
   } else {
-    // Two antennas: each equalized by its own channel, then the two averaged carrier by carrier, each weighted by
-    // its signal over its noise there (|h|^2 / noise: maximal-ratio combining). Either channel comes from squared
-    // pilots, so its sign is its own: the second antenna's sign against the first, per band half, is the one that
-    // makes the two equalized halves agree (the data is the same in both).
+    // Two antennas: combined carrier by carrier, each weighted by its signal over its noise there, by weights worked
+    // out with the gains (mrc.h)
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
-    float *const a2[2] = {gain_[0].a2, gain_[1].a2};
     if (fresh) {
-      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, a2[0]);
-      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, a2[1]);
+      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, gain_[0].a2);
+      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, gain_[1].a2);
+      const float *const gr[2] = {g_re, g2_re}, *const gi[2] = {g_im, g2_im}, *const a2[2] = {gain_[0].a2, gain_[1].a2};
+      mrc_.weigh(gr, gi, a2, sec->noise);
     }
-    // an antenna without noise (a dead input: all zeros) has no signal either and its weight is 0 x a large number
-    const float n0 = sec->noise[0], n1 = sec->noise[1], big = 1e9f / (std::max(n0, n1) + 1e-30f);
-    const float w0 = n0 > 0 ? std::min(1 / n0, big) : big, w1 = n1 > 0 ? std::min(1 / n1, big) : big;
-    float z0r[896], z0i[896], z1r[896], z1i[896], q0[896], q1[896];
-    const float *x0 = reinterpret_cast<const float *>(band), *x1 = reinterpret_cast<const float *>(sec->band), *sf = &LAY.scale_f[b0];
-    float agree[2] = {0, 0};
-    for (int half = 0; half < 2; half++) {
-      float c = 0;
-      for (int j = half ? mid - b0 : 0; j < (half ? nb : mid - b0); j++) {
-        const float ar = x0[2 * j], ai = x0[2 * j + 1], br = x1[2 * j], bi = x1[2 * j + 1];
-        z0r[j] = ar * g_re[j] - ai * g_im[j], z0i[j] = ar * g_im[j] + ai * g_re[j];
-        z1r[j] = br * g2_re[j] - bi * g2_im[j], z1i[j] = br * g2_im[j] + bi * g2_re[j];
-        q0[j] = a2[0][j] * w0, q1[j] = a2[1][j] * w1;
-        c += (z0r[j] * z1r[j] + z0i[j] * z1i[j]) * q0[j] * q1[j];
-      }
-      agree[half] = c < 0 ? -1.0f : 1.0f;
-    }
-    float *o = reinterpret_cast<float *>(&eq_[b0]);
-    for (int half = 0; half < 2; half++) {
-      const float sg = agree[half];
-      for (int j = half ? mid - b0 : 0; j < (half ? nb : mid - b0); j++) {
-        const float k0 = q0[j], k1 = q1[j] * sg, inv = 1 / (q0[j] + q1[j] + 1e-30f);
-        const float re = (k0 * z0r[j] + k1 * z1r[j]) * inv, im = (k0 * z0i[j] + k1 * z1i[j]) * inv;
-        o[2 * j] = re, o[2 * j + 1] = im;
-        pw += sf[j] * (re * re + im * im);
-      }
-    }
+    float agree[2];
+    pw = mrc_.symbol(reinterpret_cast<const float *>(band), reinterpret_cast<const float *>(sec->band), &LAY.scale_f[b0],
+                     mid - b0, nb, reinterpret_cast<float *>(&eq_[b0]), agree);
+    const float w0 = mrc_.w[0], w1 = mrc_.w[1];  // (the data link's cells by the cycle's weights too)
     const float k0 = amp[dl_n] * amp[dl_n] * w0, k1 = amp2[dl_n] * amp2[dl_n] * w1 * agree[0], inv = 1 / (std::abs(k0) + std::abs(k1) + 1e-30f);
     const cf h0 = cf(ur[dl_n], -ui[dl_n]) * (k0 * inv / (amp[dl_n] + 1e-30f)), h1 = cf(ur2[dl_n], -ui2[dl_n]) * (k1 * inv / (amp2[dl_n] + 1e-30f));
     for (int i = 0; i < 3; i++) dl[i] = band[bin(-9 - i) - b0] * h0 + sec->band[bin(-9 - i) - b0] * h1;
