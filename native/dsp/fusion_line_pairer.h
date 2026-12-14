@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include "video.h"
 
@@ -18,6 +19,7 @@ struct FusionLineRecord {
   int width = 0;
   bool pal = false;
   int field_parity = -1;
+  uint64_t field_sequence = 0;
   int64_t picture_row = -1;
   bool pal_v_switched = false;
   bool samples_valid = false;
@@ -28,6 +30,7 @@ struct FusionLineRecord {
   uint64_t decoder_generation = 0;
   double source_time_s = 0;
   double completion_time_s = 0;
+  double arrival_time_s = 0;  // host steady-clock callback arrival; used only for freshness/fallback
   bool valid = false;
 };
 
@@ -37,7 +40,7 @@ template <size_t Capacity>
 class FusionLineQueue {
   static_assert(Capacity >= 2);
  public:
-  bool push(const CompletedLine &line) noexcept {
+  bool push(const CompletedLine &line, double arrival_time_s = std::numeric_limits<double>::quiet_NaN()) noexcept {
     // Generation is control-plane metadata, not row payload. Observe it before validating the
     // payload so even a malformed first callback after a restart flushes rows from the old
     // decoder epoch. Otherwise an invalid restart row could leave stale rows pairable.
@@ -62,14 +65,19 @@ class FusionLineQueue {
         !std::isfinite(line.row_completion_time_estimate) ||
         line.row_completion_time_estimate < line.source_line_time_estimate) {
       _invalid.fetch_add(1, std::memory_order_relaxed);
+      _invalid_payload.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
     // Decoder callbacks are ordered. Reject time regressions within one runtime generation:
     // otherwise the pairer can mistake an old row for the oldest pending row and discard good data.
-    if (_producer_has_time &&
-        (line.source_line_time_estimate < _producer_last_source_time ||
-         line.row_completion_time_estimate < _producer_last_completion_time)) {
+    if (_producer_has_time && line.source_line_time_estimate < _producer_last_source_time) {
       _invalid.fetch_add(1, std::memory_order_relaxed);
+      _source_time_regressions.fetch_add(1, std::memory_order_relaxed);
+      return false;
+    }
+    if (_producer_has_time && line.row_completion_time_estimate < _producer_last_completion_time) {
+      _invalid.fetch_add(1, std::memory_order_relaxed);
+      _completion_time_regressions.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
     // Track every valid callback, including rows rejected for capacity, so a later callback
@@ -88,6 +96,7 @@ class FusionLineQueue {
     slot.record.width = line.width;
     slot.record.pal = line.pal;
     slot.record.field_parity = line.field_parity;
+    slot.record.field_sequence = line.field_sequence;
     slot.record.picture_row = line.picture_row;
     slot.record.pal_v_switched = line.pal_v_switched;
     slot.record.samples_valid = line.samples_valid;
@@ -98,6 +107,7 @@ class FusionLineQueue {
     slot.record.decoder_generation = line.decoder_instance_generation;
     slot.record.source_time_s = line.source_line_time_estimate;
     slot.record.completion_time_s = line.row_completion_time_estimate;
+    slot.record.arrival_time_s = arrival_time_s;  // NaN means caller supplied no common host-clock arrival time
     slot.record.valid = true;
     _head.store(head + 1, std::memory_order_release);
     return true;
@@ -113,6 +123,13 @@ class FusionLineQueue {
     if (tail != _head.load(std::memory_order_acquire))
       _tail.store(tail + 1, std::memory_order_release);
   }
+  // Consume a borrowed front row only if its producer generation stayed stable while
+  // the consumer staged it. A false result means the caller must discard staged output.
+  bool pop_if_generation_epoch(uint64_t expected_epoch) noexcept {
+    if (generation_epoch() != expected_epoch) return false;
+    pop();
+    return generation_epoch() == expected_epoch;
+  }
   size_t size() const noexcept {
     const size_t h = _head.load(std::memory_order_acquire);
     const size_t t = _tail.load(std::memory_order_acquire);
@@ -120,6 +137,9 @@ class FusionLineQueue {
   }
   uint64_t overflow_count() const noexcept { return _overflow.load(std::memory_order_relaxed); }
   uint64_t invalid_count() const noexcept { return _invalid.load(std::memory_order_relaxed); }
+  uint64_t invalid_payload_count() const noexcept { return _invalid_payload.load(std::memory_order_relaxed); }
+  uint64_t source_time_regression_count() const noexcept { return _source_time_regressions.load(std::memory_order_relaxed); }
+  uint64_t completion_time_regression_count() const noexcept { return _completion_time_regressions.load(std::memory_order_relaxed); }
   // Changes as soon as the producer observes a new stream/decoder generation, even if its row
   // cannot be enqueued. The consumer uses this out-of-band signal to flush stale queued rows.
   uint64_t generation_epoch() const noexcept { return _generation_epoch.load(std::memory_order_acquire); }
@@ -134,7 +154,8 @@ class FusionLineQueue {
   bool _producer_generation_known = false, _producer_has_time = false;
   alignas(64) std::atomic<size_t> _head{0};
   alignas(64) std::atomic<size_t> _tail{0};
-  std::atomic<uint64_t> _overflow{0}, _invalid{0};
+  std::atomic<uint64_t> _overflow{0}, _invalid{0}, _invalid_payload{0};
+  std::atomic<uint64_t> _source_time_regressions{0}, _completion_time_regressions{0};
   std::atomic<uint64_t> _generation_epoch{0};
 };
 
@@ -161,6 +182,10 @@ struct FusionLinePair {
   double common_time_b_s = 0;
   double skew_s = 0;
   double uncertainty_s = 0;
+  // Completion timestamps are mapped into the same B source-clock domain as common_time_*.
+  // Host callback-arrival timestamps remain the separate freshness clock.
+  double common_completion_time_a_s = 0;
+  double common_completion_time_b_s = 0;
 };
 
 // Called only by the fusion consumer. Pair pointers remain valid until consume_pair() returns.
@@ -212,41 +237,53 @@ class FusionLinePairer {
       }
       const double ta = _clock.to_common(a->source_time_s);
       const double tb = b->source_time_s;
-      // Source-line time establishes row correspondence, but it is not the time at which
-      // the completed row became available. Freshness/future checks must use completion time
-      // (mapped through the same clock transform), otherwise a row with an old source-line
-      // timestamp and a future/stale completion timestamp can be accepted as current.
+      // Keep source-origin and row-completion timestamps in the calibrated B clock domain.
+      // The latter supplies the quality estimator's 'now'; host arrival is used only below
+      // for freshness and must never be mixed with receiver-local timestamps.
       const double completion_a = _clock.to_common(a->completion_time_s);
       const double completion_b = b->completion_time_s;
+      const double arrival_a = a->arrival_time_s;
+      const double arrival_b = b->arrival_time_s;
       if (!std::isfinite(ta) || !std::isfinite(tb) ||
-          !std::isfinite(completion_a) || !std::isfinite(completion_b)) {
+          !std::isfinite(completion_a) || !std::isfinite(completion_b) ||
+          !std::isfinite(arrival_a) || !std::isfinite(arrival_b)) {
         _a.pop(); _b.pop();
         return FusionPairStatus::InvalidClock;
       }
-      const bool a_completion_invalid =
-          now_s - completion_a > _cfg.max_age_s ||
-          completion_a > now_s + _cfg.max_skew_s;
-      const bool b_completion_invalid =
-          now_s - completion_b > _cfg.max_age_s ||
-          completion_b > now_s + _cfg.max_skew_s;
-      if (a_completion_invalid || b_completion_invalid) {
-        if (a_completion_invalid) _a.pop();
-        if (b_completion_invalid) _b.pop();
-        return FusionPairStatus::DroppedSkew;
-      }
-      // Source-line time may intentionally precede completion by the decoder's comb-row
-      // delay. Do not apply the queue freshness limit to that origin timestamp; completion
-      // time above is the age of the available row. Source time still must not be in the future.
-      if (ta > now_s + _cfg.max_skew_s || tb > now_s + _cfg.max_skew_s) {
-        if (ta > now_s + _cfg.max_skew_s) _a.pop();
-        if (tb > now_s + _cfg.max_skew_s) _b.pop();
+      // Source timestamps are compared only after the explicit A-to-B calibration.
+      // Freshness and future checks use host callback-arrival timestamps, never a
+      // receiver-local source clock compared directly with the host's steady clock.
+      const bool a_arrival_invalid =
+          now_s - arrival_a > _cfg.max_age_s ||
+          arrival_a > now_s + _cfg.max_skew_s;
+      const bool b_arrival_invalid =
+          now_s - arrival_b > _cfg.max_age_s ||
+          arrival_b > now_s + _cfg.max_skew_s;
+      if (a_arrival_invalid || b_arrival_invalid) {
+        if (a_arrival_invalid) _a.pop();
+        if (b_arrival_invalid) _b.pop();
         return FusionPairStatus::DroppedSkew;
       }
       if (a->pal != b->pal || a->field_parity != b->field_parity ||
           a->picture_row != b->picture_row || a->pal_v_switched != b->pal_v_switched ||
           a->width != b->width) {
-        // The older row cannot become a match for the row at the other queue's head.
-        if (ta <= tb) _a.pop(); else _b.pop();
+        // When both heads are in the same video standard/parity/width and their calibrated
+        // source times are still within the pairing window, a small row-index mismatch is
+        // a dropped/late callback inside one field. The row index is then the reliable
+        // ordering signal: do not let residual clock-fit error discard the ahead lane and
+        // move the two queues farther out of phase. For different fields (same parity can
+        // recur two fields later), or a larger time separation, use calibrated time instead.
+        const bool same_field_window = a->pal == b->pal &&
+            a->field_parity == b->field_parity &&
+            a->pal_v_switched == b->pal_v_switched &&
+            a->width == b->width &&
+            std::abs(ta - tb) <= _cfg.max_skew_s + _clock.uncertainty_s;
+        if (same_field_window && a->picture_row != b->picture_row) {
+          if (a->picture_row < b->picture_row) _a.pop(); else _b.pop();
+        } else {
+          // The older calibrated row cannot become a match for the row at the other head.
+          if (ta <= tb) _a.pop(); else _b.pop();
+        }
         return FusionPairStatus::DroppedMismatch;
       }
       const double skew = ta - tb;
@@ -257,7 +294,7 @@ class FusionLinePairer {
       // A producer can restart while the pair is being checked. Recheck immediately before
       // exposing borrowed row pointers so a concurrent generation boundary cannot leak stale data.
       if (generation_epoch_changed()) return FusionPairStatus::DroppedMismatch;
-      out = {a, b, ta, tb, skew, _clock.uncertainty_s};
+      out = {a, b, ta, tb, skew, _clock.uncertainty_s, completion_a, completion_b};
       _pair_pending = true;
       return FusionPairStatus::Pair;
     }

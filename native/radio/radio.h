@@ -9,8 +9,10 @@
 // (github.com/scerstt/PlayRX, GPL-2.0), a Windows receiver built on kepyur. HDZero is kepyur's own (its decoder is
 // dsp/hdz, its half of the radio hdz_watch.h).
 #pragma once
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -29,6 +31,8 @@
 #include "diversity.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
+#include "../dsp/fusion_frame_assembler.h"
+#include "../dsp/fusion_line_runtime.h"
 #include "gain_control.h"
 #include "hdz_scan.h"
 #include "hdz_watch.h"
@@ -48,6 +52,15 @@ struct BankMeta;
 }
 
 namespace kp {
+
+struct FusionDecodeContext {
+  explicit FusionDecodeContext(FrameSink sink)
+      : runtime(FusionClockCalibration{}), output_sink(std::move(sink)) { assembler.prepare(DecoderOpts{}.width); }
+  fusion::FusionLineRuntime runtime;
+  fusion::FusionFieldAssembler assembler;
+  FrameSink output_sink;
+  std::array<uint32_t, kFusionLineMaxWidth> output{};
+};
 
 class Radio {
 public:
@@ -102,8 +115,9 @@ public:
   void set_line_capture_enabled(bool on) { _line_capture_enabled.store(on, std::memory_order_relaxed); }
   // The hardware centre off-centre tuning picks for a pilot at hz, streaming at fs.
   static double offset_centre(double hz, double fs);
-  // Two-antenna video (diversity.h). Takes effect at once (no retune; HDZero starts its decoder again, which locks
-  // within a frame or two). Off by default.
+  // Antenna handling. Off/Combine/Best retain the legacy pre-demodulator path. Fusion independently decodes
+  // the two same-frequency antenna observations and combines completed rows; it is not a second RF tuner.
+  // Takes effect on the next bank, without retuning. Off by default.
   void set_diversity(Diversity d) { _diversity = d; }
   // HDZero's OSD, drawn into its pictures (osd_draw.h): the font (0xAARRGGBB pixels, w x h; false: too small), and
   // whether it is drawn (on by default; without a font it is not). Any thread, at once.
@@ -125,6 +139,13 @@ public:
   struct ComboStatus {
     Diversity mode = Diversity::Off;
     Combiner::Stats s;  // the last second; the time offset between the paths as of its end (none while Off)
+  };
+  struct FusionStatus {
+    bool active = false;
+    FusionClockLockState clock_state = FusionClockLockState::Unlocked;
+    size_t queue_depth_a = 0, queue_depth_b = 0;
+    uint64_t overflow_a = 0, overflow_b = 0;
+    fusion::FusionRuntimeDiagnostics diagnostics{};
   };
   ComboStatus combine_status();
   // Debug switches (the app's "env" extra: KP_CONCEAL, KP_FAST_CPUS, KP_APP_GAIN and the decoder's helps,
@@ -223,6 +244,7 @@ private:
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   void demod_for_decoder(bool gap, double t_sampled);
+  void demod_for_fusion_decoders(bool gap, double t_sampled);
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
@@ -313,6 +335,9 @@ private:
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
   std::shared_ptr<FrontEnd> _fe;
+  std::shared_ptr<FrontEnd> _fe_b;  // independent antenna-B decoder, enabled only in fusion mode
+  std::shared_ptr<FusionDecodeContext> _fusion_context;
+  LineSinkIdentity _line_identity_b{};
   uint32_t _watch_gen = ~0u;  // the stream the watch's last bank was of (either system's; none yet: ~0)
   uint64_t _watch_seq = 0;  // the last bank this watch took (with _watch_gen: does the next one follow on from it?)
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
@@ -332,10 +357,13 @@ private:
   // two-antenna video
   std::atomic<Diversity> _diversity{Diversity::Off};
   Diversity _bank_diversity = Diversity::Off;  // _diversity as the bank in hand took it (take_diversity)
-  bool both_paths() const { return _bank_diversity != Diversity::Off; }  // path B is in use
+  bool both_paths() const { return _bank_diversity == Diversity::Combine || _bank_diversity == Diversity::Best; }  // combiner path B
+  bool fusion_paths() const { return _bank_diversity == Diversity::Fusion; }  // independent same-frequency decoders
   Combiner _combiner;
   int64_t _comb_t0_ms = 0;
   ComboStatus _comb_status;  // under _m
+  FusionStatus _fusion_status;  // published by the decode worker, read under _m
+  int64_t _fusion_status_t_ms = 0;  // decode worker only
   // scan, and sweep
   Steps _steps;  // the retunes of the scan or of the sweep's pass, and the capture of the one under way
   ScanPlan _scan;  // the scan's plan, and its extra steps for signals its steps see cut by an edge

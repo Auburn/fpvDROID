@@ -39,4 +39,43 @@ class RadioStatusTest {
         assertEquals(12L, high.video!!.staticNoiseLines)
         assertEquals(1.0f, high.video!!.lockFraction, 0.0f)
     }
+
+    @Test
+    fun fusionDiagnosticsAreParsedAndSanitized() {
+        val status = RadioStatus.parse("""{"fusion":{
+            "active":true,"clock_state":"locked","queue_a":3,"queue_b":2,"overflow_a":4,"overflow_b":0,
+            "fused_rows":1200,"fallback_a_rows":18,"fallback_b_rows":9,
+            "pair_rejections":3,"skew_rejections":2,"mismatch_rejections":1,"invalid_clock_rejections":4,"holdover_rejections":6,
+            "fallback_wait_expiries":8,"fallback_without_eligible_source":9,"registration_fallbacks":5,
+            "pair_age_a_ms":1.2,"pair_age_b_ms":1.4,"clock_offset_us":3000,"registration_rejections":5,"stale_fallback_rejections":7,
+            "pair_skew_us":42.5,"maximum_pair_skew_us":110.0,"clock_drift_ppm":145,
+            "clock_uncertainty_valid":true,"clock_uncertainty_us":8.5,"clock_observations":90,
+            "registration_valid":true,"registration_confidence":0.82
+        }}""")
+        val fusion = status.fusion!!
+        assertEquals(true, fusion.active)
+        assertEquals("locked", fusion.clockState)
+        assertEquals(3, fusion.queueA)
+        assertEquals(4L, fusion.overflowA)
+        assertEquals(1200L, fusion.fusedRows)
+        assertEquals(18L, fusion.fallbackARows)
+        assertEquals(42.5, fusion.pairSkewUs, 0.001)
+        assertEquals(2L, fusion.skewRejections)
+        assertEquals(8L, fusion.fallbackWaitExpiries)
+        assertEquals(3000.0, fusion.clockOffsetUs, 0.001)
+        assertEquals(145.0, fusion.clockDriftPpm, 0.001)
+        assertEquals(true, fusion.clockUncertaintyValid)
+        assertEquals(0.82f, fusion.registrationConfidence, 0.001f)
+    }
+
+    @Test
+    fun absentFusionDiagnosticsRemainOptional() {
+        assertEquals(null, RadioStatus.parse("""{"mode":"watch"}""").fusion)
+    }
+
+    @Test
+    fun unknownFusionClockStateFailsClosedToUnlocked() {
+        val fusion = RadioStatus.parse("""{"fusion":{"active":true,"clock_state":"broken"}}""").fusion!!
+        assertEquals("unlocked", fusion.clockState)
+    }
 }

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <map>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -273,6 +274,75 @@ static void an_unused_line_sink_is_pixel_neutral() {
   }
 }
 
+// Two independent FrontEnds must keep their own line/field flywheels, comb history and callback identity.
+// Interleave their decode calls to model two decoder workers sharing a host without sharing decoder state.
+static void independent_frontends_keep_independent_decoder_state() {
+  const Signal ntsc = video(0.28, [](int64_t line) { return line * 0.0002; }, nullptr, kNtscTv);
+  const Signal pal = video(0.28, [](int64_t line) { return -line * 0.00015; }, nullptr, kPalTv);
+  PictureOpts ntsc_picture;
+  PictureOpts pal_picture;
+  pal_picture.comb = true;
+
+  const auto standalone = [](const Signal &signal, const PictureOpts &picture) {
+    std::vector<std::vector<uint8_t>> frames;
+    FrontEnd fe(kFs, 0, [&](const Frame &f) {
+      if (f.finished())
+        frames.emplace_back(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4);
+    }, DecoderOpts{}, picture);
+    feed(fe, signal);
+    return std::pair{std::move(frames), fe.stats()};
+  };
+  const auto ntsc_reference = standalone(ntsc, ntsc_picture);
+  const auto pal_reference = standalone(pal, pal_picture);
+
+  std::vector<std::vector<uint8_t>> ntsc_frames, pal_frames;
+  size_t ntsc_lines = 0, pal_lines = 0;
+  FrontEnd ntsc_fe(kFs, 0, [&](const Frame &f) {
+    if (f.finished())
+      ntsc_frames.emplace_back(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4);
+  }, DecoderOpts{}, ntsc_picture, [&](const CompletedLine &line) {
+    CHECK(line.identity_valid && line.input_stream_generation == 101 &&
+          line.decoder_instance_generation == 201);
+    CHECK(!line.pal);
+    ++ntsc_lines;
+  }, LineSinkIdentity{101, 201, true});
+  FrontEnd pal_fe(kFs, 0, [&](const Frame &f) {
+    if (f.finished())
+      pal_frames.emplace_back(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4);
+  }, DecoderOpts{}, pal_picture, [&](const CompletedLine &line) {
+    CHECK(line.identity_valid && line.input_stream_generation == 102 &&
+          line.decoder_instance_generation == 202);
+    CHECK(line.pal);
+    ++pal_lines;
+  }, LineSinkIdentity{102, 202, true});
+
+  std::vector<float> ntsc_block, pal_block;
+  constexpr size_t kBlock = 4096;
+  for (size_t at = 0; at < ntsc.d.size() || at < pal.d.size(); at += kBlock) {
+    if (at < ntsc.d.size()) {
+      const size_t count = std::min(kBlock, ntsc.d.size() - at);
+      ntsc_block.assign(ntsc.d.begin() + at, ntsc.d.begin() + at + count);
+      ntsc_fe.decode(ntsc_block, kT0 + static_cast<double>(at + count - 1) / kFs);
+    }
+    if (at < pal.d.size()) {
+      const size_t count = std::min(kBlock, pal.d.size() - at);
+      pal_block.assign(pal.d.begin() + at, pal.d.begin() + at + count);
+      pal_fe.decode(pal_block, kT0 + static_cast<double>(at + count - 1) / kFs);
+    }
+  }
+
+  const DecoderStats ntsc_stats = ntsc_fe.stats(), pal_stats = pal_fe.stats();
+  CHECK(ntsc_stats.acquisitions == 1 && ntsc_stats.losses == 0);
+  CHECK(pal_stats.acquisitions == 1 && pal_stats.losses == 0);
+  CHECK(std::string_view(ntsc_stats.std_name) == kNtscTv.std.name);
+  CHECK(std::string_view(pal_stats.std_name) == kPalTv.std.name);
+  CHECK(ntsc_frames == ntsc_reference.first);
+  CHECK(pal_frames == pal_reference.first);
+  CHECK(ntsc_stats.frames == ntsc_reference.second.frames);
+  CHECK(pal_stats.frames == pal_reference.second.frames);
+  CHECK(ntsc_lines > 100 && pal_lines > 100);
+}
+
 int main() {
   completed_lines_keep_the_delayed_rows_metadata();
   notch_reports_missing_ring_samples();
@@ -280,6 +350,7 @@ int main() {
   source_time_is_invariant_to_rate_and_block_size();
   runtime_generation_change_discards_pending_comb_rows();
   an_unused_line_sink_is_pixel_neutral();
+  independent_frontends_keep_independent_decoder_state();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

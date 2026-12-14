@@ -58,6 +58,42 @@ class RadioStatus private constructor(s: JSONObject) {
         val snrC = o.num("snr_c")
     }
 
+    /** Live diagnostics for the independent same-frequency A/B fusion runtime. */
+    class Fusion(o: JSONObject) {
+        val active = o.optBoolean("active")
+        val clockState = o.optString("clock_state", "unlocked").let { state ->
+            state.takeIf { it in setOf("unlocked", "acquiring", "locked", "holdover") } ?: "unlocked"
+        }
+        val queueA = o.optInt("queue_a").coerceAtLeast(0)
+        val queueB = o.optInt("queue_b").coerceAtLeast(0)
+        val overflowA = o.optLong("overflow_a").coerceAtLeast(0L)
+        val overflowB = o.optLong("overflow_b").coerceAtLeast(0L)
+        val fusedRows = o.optLong("fused_rows").coerceAtLeast(0L)
+        val fallbackARows = o.optLong("fallback_a_rows").coerceAtLeast(0L)
+        val fallbackBRows = o.optLong("fallback_b_rows").coerceAtLeast(0L)
+        val pairRejections = o.optLong("pair_rejections").coerceAtLeast(0L)
+        val skewRejections = o.optLong("skew_rejections").coerceAtLeast(0L)
+        val mismatchRejections = o.optLong("mismatch_rejections").coerceAtLeast(0L)
+        val invalidClockRejections = o.optLong("invalid_clock_rejections").coerceAtLeast(0L)
+        val holdoverRejections = o.optLong("holdover_rejections").coerceAtLeast(0L)
+        val fallbackWaitExpiries = o.optLong("fallback_wait_expiries").coerceAtLeast(0L)
+        val fallbackWithoutSource = o.optLong("fallback_without_eligible_source").coerceAtLeast(0L)
+        val registrationFallbacks = o.optLong("registration_fallbacks").coerceAtLeast(0L)
+        val pairAgeAMs = o.num("pair_age_a_ms")
+        val pairAgeBMs = o.num("pair_age_b_ms")
+        val clockOffsetUs = o.num("clock_offset_us")
+        val registrationRejections = o.optLong("registration_rejections").coerceAtLeast(0L)
+        val staleRejections = o.optLong("stale_fallback_rejections").coerceAtLeast(0L)
+        val pairSkewUs = o.num("pair_skew_us")
+        val maximumPairSkewUs = o.num("maximum_pair_skew_us")
+        val clockDriftPpm = o.num("clock_drift_ppm")
+        val clockUncertaintyValid = o.optBoolean("clock_uncertainty_valid")
+        val clockUncertaintyUs = o.num("clock_uncertainty_us")
+        val clockObservations = o.optLong("clock_observations").coerceAtLeast(0L)
+        val registrationValid = o.optBoolean("registration_valid")
+        val registrationConfidence = o.num("registration_confidence").toFloat().coerceIn(0f, 1f)
+    }
+
     /** A stream test: how far it has got, or with [done] its result. */
     class Test(o: JSONObject) {
         val done = o.optBoolean("done")
@@ -138,6 +174,8 @@ class RadioStatus private constructor(s: JSONObject) {
      */
     val undecodedMode: String? = s.optJSONObject("hdz")?.takeUnless { it.optBoolean("decoded", true) }?.optString("mode")
     val antennas: Antennas? = s.optJSONObject("antennas")?.let { Antennas(it) }
+    /** null when the native build predates Fusion diagnostics. */
+    val fusion: Fusion? = s.optJSONObject("fusion")?.let { Fusion(it) }
 
     // the scan
     val scanStep = s.optInt("scan_step")

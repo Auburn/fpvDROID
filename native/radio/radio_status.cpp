@@ -91,6 +91,43 @@ std::string Radio::status_json() {
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
+  const char *fusion_clock_state = "unlocked";
+  switch (_fusion_status.clock_state) {
+    case FusionClockLockState::Unlocked: fusion_clock_state = "unlocked"; break;
+    case FusionClockLockState::Acquiring: fusion_clock_state = "acquiring"; break;
+    case FusionClockLockState::Locked: fusion_clock_state = "locked"; break;
+    case FusionClockLockState::Holdover: fusion_clock_state = "holdover"; break;
+  }
+  const auto &fd = _fusion_status.diagnostics;
+  o << ",\"fusion\":{\"active\":" << (_fusion_status.active ? "true" : "false")
+    << ",\"clock_state\":" << jstr(fusion_clock_state)
+    << ",\"queue_a\":" << _fusion_status.queue_depth_a << ",\"queue_b\":" << _fusion_status.queue_depth_b
+    << ",\"overflow_a\":" << _fusion_status.overflow_a << ",\"overflow_b\":" << _fusion_status.overflow_b
+    << ",\"fused_rows\":" << fd.fused_rows << ",\"fallback_a_rows\":" << fd.fallback_a_rows
+    << ",\"fallback_b_rows\":" << fd.fallback_b_rows << ",\"no_output_rows\":" << fd.no_output_rows
+    << ",\"fallback_wait_expiries\":" << fd.fallback_wait_expiries
+    << ",\"fallback_without_eligible_source\":" << fd.fallback_without_eligible_source
+    << ",\"stale_fallback_rejections\":" << fd.stale_fallback_rejections
+    << ",\"holdover_rejections\":" << fd.holdover_rejections
+    << ",\"pair_rejections\":" << fd.pair_rejections
+    << ",\"skew_rejections\":" << fd.skew_rejections
+    << ",\"mismatch_rejections\":" << fd.mismatch_rejections
+    << ",\"invalid_clock_rejections\":" << fd.invalid_clock_rejections
+    << ",\"registration_rejections\":" << fd.registration_rejections
+    << ",\"registration_fallbacks\":" << fd.registration_fallbacks
+    << ",\"pair_skew_us\":" << num(fd.last_pair_skew_s * 1e6)
+    << ",\"maximum_pair_skew_us\":" << num(fd.maximum_absolute_pair_skew_s * 1e6)
+    << ",\"pair_age_a_ms\":" << num(fd.last_pair_age_a_s * 1e3)
+    << ",\"pair_age_b_ms\":" << num(fd.last_pair_age_b_s * 1e3)
+    << ",\"clock_offset_us\":" << num(fd.last_clock_offset_s * 1e6)
+    << ",\"clock_drift_ppm\":" << num(fd.last_clock_drift_ppm)
+    << ",\"clock_uncertainty_valid\":" << (fd.clock_observations > 0 && std::isfinite(fd.last_clock_uncertainty_s) ? "true" : "false")
+    << ",\"clock_uncertainty_us\":" << num(fd.last_clock_uncertainty_s * 1e6)
+    << ",\"clock_observations\":" << fd.clock_observations
+    << ",\"clock_rejections\":" << fd.clock_rejections
+    << ",\"registration_valid\":" << (fd.last_registration_valid ? "true" : "false")
+    << ",\"registration_confidence\":" << num(fd.last_registration_confidence)
+    << ",\"registration_error\":" << num(fd.last_registration_error) << "}";
   o << ",\"test\":" << (_test_result.empty() ? "null" : _test_result);
   o << ",\"pilots\":[";
   const auto &pilots = _pilots.list();

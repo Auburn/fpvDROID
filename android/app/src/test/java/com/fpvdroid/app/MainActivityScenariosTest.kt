@@ -452,6 +452,7 @@ class MainActivityScenariosTest : AppHarness() {
         val combine = call("setDiversity", Diversity.COMBINE.code)
         val best = call("setDiversity", Diversity.BEST.code)
         val off = call("setDiversity", Diversity.OFF.code)
+        val fusion = call("setDiversity", Diversity.FUSION.code)
 
         fake.clearCalls()
         pick(control("Sample rate") as Segmented, 1, 2)   // 20 MS/s
@@ -459,12 +460,12 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().rate40)
 
         fake.clearCalls()
-        pick(control("Diversity") as Segmented, 1, 3)   // Best
+        pick(control("Diversity") as Segmented, 1, 4)   // Best
         assertChanges(at20, auto, best, repair, call("setOffsetTuning", true))   // at once: no re-watch
         assertEquals(Diversity.BEST, savedSettings().diversity)
 
         fake.clearCalls()
-        pick(control("Diversity") as Segmented, 0, 3)   // Off
+        pick(control("Diversity") as Segmented, 0, 4)   // Off
         assertChanges(at20, auto, off, repair, call("setOffsetTuning", true))
         assertEquals(Diversity.OFF, savedSettings().diversity)
 
@@ -483,14 +484,63 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().blindSpotRepair)
 
         fake.clearCalls()
-        pick(control("Diversity") as Segmented, 2, 3)   // Combine again
+        pick(control("Diversity") as Segmented, 2, 4)   // Combine again
         assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
+
+        fake.clearCalls()
+        pick(control("Diversity") as Segmented, 3, 4)   // Fusion: independent decoders, same tuned channel
+        assertChanges(at40, auto, fusion, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertEquals(Diversity.FUSION, savedSettings().diversity)
+    }
+
+    @Test
+    fun fusionSelectionSurvivesActivityRecreationAndIsReappliedToTheEngine() {
+        running()
+        showTab("Signal")
+        pick(control("Diversity") as Segmented, 3, 4)
+        assertEquals(Diversity.FUSION, savedSettings().diversity)
+
+        fake.clearCalls()
+        controller.recreate()
+        settle()
+
+        assertEquals(Diversity.FUSION, savedSettings().diversity)
+        assertEquals(Diversity.FUSION.code, fake.calls("setDiversity").lastOrNull()?.args?.firstOrNull())
+    }
+
+    @Test
+    fun fusionSelectionIsReappliedAfterUsbDetachAndReattach() {
+        // Reopening should resume the saved channel (and therefore issue watch after applying Fusion),
+        // rather than performing the first-run scan used when no channel has ever been selected.
+        saveChannel(5760, 'F')
+        val d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        assertEquals(State.RUNNING, link.state)
+
+        showTab("Signal")
+        pick(control("Diversity") as Segmented, 3, 4)
+        assertEquals(Diversity.FUSION, savedSettings().diversity)
+        fake.clearCalls()
+
+        unplug(d)
+        settle()
+        assertEquals(State.NO_ADAPTER, link.state)
+        assertEquals(1, fake.count("close"))
+
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertEquals("the replacement adapter is opened once after the earlier calls were cleared", 1, fake.count("open"))
+        assertEquals(Diversity.FUSION.code, fake.calls("setDiversity").lastOrNull()?.args?.firstOrNull())
+        val applied = fake.calls.indexOfLast { it.name == "setDiversity" }
+        val watched = fake.calls.indexOfLast { it.name == "watch" }
+        assertTrue("Fusion must be restored before the channel is watched: ${fake.calls}", applied >= 0 && watched > applied)
     }
 
     /**
      * The Signal tab's line for the antennas: on Combine each and the two together (HDZero combines in its decoder, with
-     * no figure for the two), on Best each and the one in use, on Off none.
+     * no figure for the two), on Best each and the one in use, on Fusion independently decoded A/B, on Off none.
      */
     @Test
     fun theSignalTabSaysWhatDiversityMakesOfTheAntennas() {
@@ -508,6 +558,9 @@ class MainActivityScenariosTest : AppHarness() {
         fake.activeAntenna = 1
         advance(500)
         assertEquals("Antenna A 24 dB · B 19 dB · using B", antennas())
+        fake.diversity = "fusion"
+        advance(500)
+        assertEquals("Antenna A 24 dB · B 19 dB · independently decoded A/B", antennas())
         fake.diversity = "off"
         advance(500)
         assertNull(antennas())

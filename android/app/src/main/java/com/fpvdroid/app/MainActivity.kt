@@ -577,8 +577,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // ---------------------------------------------------------------------------------------- optical latency setup
     /**
      * Show the optical target only while a decoded live picture is locked. The native inset remains the existing
-     * receiver picture. This is intentionally a setup/sequence preview: no latency result is possible until
-     * display presentation timestamps and ROI-classified decoded observations are joined.
+     * receiver picture. This runs a bounded optical loopback sequence after decoder-raster ROI alignment. Results use a compositor
+     * present-fence timestamp where available, otherwise an explicitly labelled HWUI frame-commit proxy.
      */
     private fun startOpticalLatencyPreview() {
         if (opticalOverlay != null) return
@@ -952,13 +952,34 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             if (st.watchMsps > 0 && st.gainAuto) append(" · gain %.0f dB".format(st.gainDb))
             append(" · processing %.0f%%".format(st.load * 100))
             append(" · $dropped dropped · ${st.restarts} restarts")
-            if (mode == Mode.WATCH && locked) pictureDelay()?.let { append("\n").append(it) }
+            if (mode == Mode.WATCH && locked) pictureDelay()?.let {
+                append("\n").append(if (st.antennas?.diversity == Diversity.FUSION) "Callback-to-display: $it" else it)
+            }
+            st.fusion?.takeIf { it.active }?.let { f ->
+                append("\nFusion: ${f.fusedRows} fused · ${f.fallbackARows + f.fallbackBRows} fallback")
+                append(" · ${f.clockState} · queues ${f.queueA}/${f.queueB}")
+                append(" · skew ${"%.1f".format(f.pairSkewUs)} µs")
+                if (f.clockUncertaintyValid) {
+                    append(" · clock ±${"%.1f".format(f.clockUncertaintyUs)} µs")
+                    append(" · ${"%.0f".format(f.clockDriftPpm)} ppm")
+                } else append(" · clock acquiring")
+                if (f.registrationValid) append(" · registration ${"%.0f".format(f.registrationConfidence * 100)}%")
+                if (f.overflowA + f.overflowB > 0) append(" · queue overflows ${f.overflowA + f.overflowB}")
+                if (f.pairRejections + f.registrationRejections + f.staleRejections + f.skewRejections + f.mismatchRejections + f.invalidClockRejections + f.holdoverRejections > 0) {
+                    append("\nFusion rejects: ${f.pairRejections} pair · ${f.registrationRejections} registration · ${f.staleRejections} stale")
+                    append(" · ${f.skewRejections} skew · ${f.mismatchRejections} mismatch · ${f.invalidClockRejections} clock · ${f.holdoverRejections} holdover")
+                }
+                if (f.fallbackWaitExpiries + f.fallbackWithoutSource + f.registrationFallbacks > 0) {
+                    append("\nFallback: ${f.fallbackWaitExpiries} wait expiries · ${f.registrationFallbacks} registration · ${f.fallbackWithoutSource} no eligible source")
+                }
+            }
             st.antennas?.let { a ->
                 val each = "\nAntenna A %.0f dB · B %.0f dB".format(a.snrA, a.snrB)
                 when (a.diversity) {
                     // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
                     Diversity.COMBINE -> append(each).append(if (st.hdzero) " · combined" else " · together %.0f dB".format(a.snrC))
                     Diversity.BEST -> append(each).append(" · using ").append(if (a.active == 1) "B" else "A")
+                    Diversity.FUSION -> append(each).append(" · independently decoded A/B")
                     Diversity.OFF -> {}
                 }
             }
@@ -1049,7 +1070,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             when (antennas.diversity) {
                 Diversity.OFF -> "A"
                 Diversity.BEST -> if (antennas.active == 1) "B" else "A"
-                Diversity.COMBINE -> "Fusion"
+                Diversity.COMBINE -> "Combine"
+                Diversity.FUSION -> "A/B fusion"
             }
         } ?: "RX ?"
         val lines = mutableListOf("RX $receiver  ·  $channelLabel  ·  $frequency")
@@ -1068,7 +1090,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
         val delay = if (video?.locked == true) latestPictureDelayMs
             ?.takeIf { it.isFinite() && it > 0.0 }
-            ?.let { "delay ~%.0f ms".format(java.util.Locale.US, it) } else null
+            ?.let { if (st.antennas?.diversity == Diversity.FUSION) "callback→display ~%.0f ms".format(java.util.Locale.US, it) else "delay ~%.0f ms".format(java.util.Locale.US, it) } else null
         val lock = if (video?.locked == true) "VIDEO LOCKED" else "SEARCHING FOR VIDEO"
         lines += listOfNotNull(delay, lock).joinToString("  ·  ")
         appOverlay.showInfo(lines.joinToString("\n"))

@@ -67,6 +67,8 @@ bool register_score_and_fuse_pair(const FusionLinePair &pair,
                                   FusionLineProcessResult &result) noexcept {
   result = {};
   if (!pair.a || !pair.b || !std::isfinite(now_seconds) ||
+      !std::isfinite(pair.common_completion_time_a_s) ||
+      !std::isfinite(pair.common_completion_time_b_s) ||
       pair.a->width <= 0 || pair.a->width != pair.b->width ||
       pair.a->width > kFusionLineMaxWidth || pair.a->field_parity != pair.b->field_parity ||
       pair.a->picture_row != pair.b->picture_row || pair.a->pal != pair.b->pal ||
@@ -111,7 +113,10 @@ bool register_score_and_fuse_pair(const FusionLinePair &pair,
   fill(ma, *pair.a, pair.common_time_a_s);
   fill(mb, *pair.b, pair.common_time_b_s);
   QualityOptions options = quality_options;
-  options.now_seconds = now_seconds;
+  // Quality timestamps are in the calibrated B source-clock domain, not the host clock.
+  // The pairer independently enforces freshness using host callback-arrival timestamps.
+  options.now_seconds = std::max(pair.common_completion_time_a_s,
+                                 pair.common_completion_time_b_s);
 
   const std::size_t width = static_cast<std::size_t>(registration.overlap_width);
   const auto pixels_a = a.subspan(static_cast<std::size_t>(registration.overlap_x_a), width);
@@ -130,6 +135,7 @@ bool register_score_and_fuse_pair(const FusionLinePair &pair,
 
   result.valid = true;
   result.output_width = static_cast<int>(width);
+  result.overlap_x_a = registration.overlap_x_a;
   result.b_offset_pixels = registration.b_offset_pixels;
   result.registration_confidence = registration.confidence;
   result.registration_error = registration.mean_luma_error;

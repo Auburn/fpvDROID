@@ -38,7 +38,10 @@ void Radio::handle_watch_hdz(Bank &b) {
     req = _req_hz;
   }
   if (!b.tuned_to(req, kFs)) return;
-  const Diversity asked = _diversity.load(), div = _paths >= 2 ? asked : Diversity::Off;
+  const Diversity asked = _diversity.load();
+  const Diversity div = _paths >= 2 && asked != Diversity::Fusion ? asked : Diversity::Off;
+  if (asked == Diversity::Fusion)
+    KP_LOGW("radio: independent antenna fusion is analog-only; HDZero keeps its existing single decoder");
   if (!_hdz || _hdz->setup().shift_hz != b.shift_hz || _hdz->setup().antennas != div || _hdz->setup().band != _hdz_band) {
     end_hdz();
     if (div != asked) KP_LOGW("radio: HDZero on one antenna (the adapter has one path)");

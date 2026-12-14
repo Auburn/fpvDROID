@@ -42,6 +42,7 @@ struct FusionLineWorkspace {
 struct FusionLineProcessResult {
   bool valid = false;
   int output_width = 0;
+  int overlap_x_a = 0;
   int b_offset_pixels = 0;
   float registration_confidence = 0;
   float registration_error = 0;

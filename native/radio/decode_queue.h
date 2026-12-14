@@ -11,9 +11,13 @@
 
 namespace kp {
 
+struct FusionDecodeContext;
+
 struct DemodBlock {
   std::shared_ptr<FrontEnd> fe;  // the decoder it is for
   LineSinkIdentity line_identity{};  // runtime identity applied by the decode-thread owner
+  std::shared_ptr<FusionDecodeContext> fusion_context;  // non-null for independently decoded A/B fusion blocks
+  uint8_t fusion_path = 0;  // 0 = antenna A, 1 = antenna B
   std::vector<float> d;          // discriminator output
   bool gap = false;              // the stream lost samples before this block (a restart, a dropped bank)
   double t_sampled = 0;          // when its last sample was taken (steady clock, s; 0: not known)

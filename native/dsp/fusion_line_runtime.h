@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 #include "fusion_line_pipeline.h"
@@ -27,6 +28,13 @@ struct FusionRuntimeResult {
   FusionRuntimeOutput output = FusionRuntimeOutput::None;
   int width = 0;
   double source_age_seconds = 0;
+  bool pal = false;
+  int field_parity = -1;
+  uint64_t field_sequence = 0;
+  int64_t picture_row = -1;
+  uint64_t input_generation = 0;
+  uint64_t decoder_generation = 0;
+  double source_time_seconds = 0;
   FusionLineProcessResult fusion{};
 };
 
@@ -70,8 +78,12 @@ class FusionLineRuntime {
   explicit FusionLineRuntime(FusionClockCalibration a_to_b,
                              FusionRuntimeConfig config = {});
 
-  bool push_a(const CompletedLine &line) noexcept { return _a.push(line); }
-  bool push_b(const CompletedLine &line) noexcept { return _b.push(line); }
+  bool push_a(const CompletedLine &line, double arrival_time_s = std::numeric_limits<double>::quiet_NaN()) noexcept {
+    return _a.push(line, arrival_time_s);
+  }
+  bool push_b(const CompletedLine &line, double arrival_time_s = std::numeric_limits<double>::quiet_NaN()) noexcept {
+    return _b.push(line, arrival_time_s);
+  }
 
   // Returns None when no fresh, trustworthy row is available. Does not wait or allocate.
   FusionRuntimeResult process(double now_seconds, std::span<uint32_t> output) noexcept;
@@ -82,6 +94,12 @@ class FusionLineRuntime {
   size_t queue_depth_b() const noexcept { return _b.size(); }
   uint64_t overflow_a() const noexcept { return _a.overflow_count(); }
   uint64_t overflow_b() const noexcept { return _b.overflow_count(); }
+  uint64_t invalid_payload_a() const noexcept { return _a.invalid_payload_count(); }
+  uint64_t invalid_payload_b() const noexcept { return _b.invalid_payload_count(); }
+  uint64_t source_time_regressions_a() const noexcept { return _a.source_time_regression_count(); }
+  uint64_t source_time_regressions_b() const noexcept { return _b.source_time_regression_count(); }
+  uint64_t completion_time_regressions_a() const noexcept { return _a.completion_time_regression_count(); }
+  uint64_t completion_time_regressions_b() const noexcept { return _b.completion_time_regression_count(); }
 
  private:
   struct Candidate {
@@ -90,11 +108,12 @@ class FusionLineRuntime {
     bool valid = false;
   };
 
-  Candidate candidate(const FusionLineRecord *row, bool is_a, double now) const noexcept;
+  Candidate candidate(const FusionLineRecord *row, double now) const noexcept;
   bool copy_candidate(const Candidate &candidate, std::span<uint32_t> output,
                       FusionRuntimeResult &result, FusionRuntimeOutput source) noexcept;
   FusionRuntimeResult fallback(double now, std::span<uint32_t> output,
-                               bool force) noexcept;
+                               bool force, uint64_t expected_a_epoch,
+                               uint64_t expected_b_epoch) noexcept;
 
   FusionLineQueue<kQueueCapacity> _a;
   FusionLineQueue<kQueueCapacity> _b;

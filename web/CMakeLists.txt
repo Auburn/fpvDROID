@@ -30,6 +30,13 @@ add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/
             ${ROOT}/native/dsp/sync_levels.cpp ${ROOT}/native/dsp/vert_sync.cpp ${ROOT}/native/dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC ${ROOT}/native/dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math)
+
+add_library(fpvdroid_fusion STATIC ${ROOT}/native/dsp/fusion.cpp ${ROOT}/native/dsp/fusion_quality.cpp
+  ${ROOT}/native/dsp/fusion_line_pairer.cpp ${ROOT}/native/dsp/fusion_line_pipeline.cpp
+  ${ROOT}/native/dsp/fusion_line_runtime.cpp ${ROOT}/native/dsp/fusion_live_clock_lock.cpp)
+target_include_directories(fpvdroid_fusion PUBLIC ${ROOT}/native/dsp)
+target_compile_options(fpvdroid_fusion PRIVATE -O2 -Wall -Wextra)
+
 # HDZero's decoder (native/dsp/hdz): built in, as the radio has it, though the page never asks for an HDZero watch
 # (it needs 40 MS/s, which WebUSB cannot carry)
 add_library(hdz_dsp STATIC ${ROOT}/native/dsp/hdz/tables.cpp ${ROOT}/native/dsp/hdz/blocks.cpp
@@ -51,7 +58,7 @@ add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radi
   ${ROOT}/native/radio/hdz_scan.cpp ${ROOT}/native/radio/hdz_watch.cpp ${ROOT}/native/radio/osd_draw.cpp)
 target_include_directories(fpvdroid PRIVATE ${ROOT}/native/radio)
 target_compile_options(fpvdroid PRIVATE -O2 -Wall)
-target_link_libraries(fpvdroid fpvdroid_dsp hdz_dsp wsdrcore)
+target_link_libraries(fpvdroid fpvdroid_dsp fpvdroid_fusion hdz_dsp wsdrcore)
 target_link_directories(fpvdroid PRIVATE ${LIBUSB_PREFIX}/lib)
 # A fixed heap (growth + pthreads slows every heap access), a thread pool (the radio starts ~6, and up to 6 more
 # for as long as it watches HDZero), 1 MB stacks.

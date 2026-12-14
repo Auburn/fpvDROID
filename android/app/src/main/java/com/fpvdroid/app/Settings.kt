@@ -51,7 +51,7 @@ object Channels {
  * What a watch does with the adapter's two antennas (native Radio::set_diversity, by [code]): antenna A alone, both
  * combined, or the cleaner one at a time, for less processing than combining. In the Signal tab's order.
  */
-enum class Diversity(val code: Int) { OFF(0), BEST(2), COMBINE(1) }
+enum class Diversity(val code: Int) { OFF(0), BEST(2), COMBINE(1), FUSION(3) }
 
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
