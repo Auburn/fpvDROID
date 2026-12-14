@@ -338,6 +338,8 @@ struct Options {
   // with noise of its own.
   double b_gain = 1, b_phase = 0.7;
   int b_lead = 6;
+  // B's input dead: its samples all zeros, signal and noise (its noise is drawn all the same, so A's is as with B live)
+  bool b_dead = false;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
   // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
@@ -424,7 +426,10 @@ public:
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
       put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
-      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
+      if (b) {
+        put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
+        if (_o.b_dead) b[2 * i] = b[2 * i + 1] = 0;
+      }
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;
