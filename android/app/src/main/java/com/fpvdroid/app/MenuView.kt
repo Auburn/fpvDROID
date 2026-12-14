@@ -356,7 +356,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 setOnClickListener { showTab(which) }
             }
             tabViews += t
-            rail.addView(t, LinearLayout.LayoutParams(-1, dpi(42f)).apply { topMargin = if (i == 0) 0 else dpi(2f) })
+            rail.addView(t, LinearLayout.LayoutParams(-1, dpi(TAB_DP)).apply { topMargin = if (i == 0) 0 else dpi(TAB_GAP_DP) })
         }
         val above = ScrollView(context).apply {
             isVerticalFadingEdgeEnabled = true
@@ -383,9 +383,16 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         return whole
     }
 
-    /** The rail on a screen [height] px tall inside its padding: lower tabs when it is short. */
+    /**
+     * The rail [height] px tall inside its padding: the tabs as low as they have to be (down to [TAB_MIN_DP]) for the
+     * preview under them to take the picture's own shape at the rail's width.
+     */
     private fun fitRail(height: Int) {
-        val tab = dpi(if (height < dpi(SHORT_DP - 40f)) 36f else 42f)
+        val width = dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight
+        val picture = (width / s.aspect).roundToInt()
+        val n = tabViews.size
+        val spare = height - picture - dpi(PREVIEW_GAP_DP) - (n - 1) * dpi(TAB_GAP_DP)
+        val tab = (spare / n).coerceIn(dpi(TAB_MIN_DP), dpi(TAB_DP))
         for (t in tabViews) if (t.layoutParams.height != tab) t.layoutParams.height = tab
     }
 
@@ -828,6 +835,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val PEEK_MS = 150L
         const val OPEN_MS = 240L
         const val CLOSE_MS = 200L
+        /** A tab's height (dp), the least it takes when the preview wants the room, and the gap between two. */
+        const val TAB_DP = 42f
+        const val TAB_MIN_DP = 30f
+        const val TAB_GAP_DP = 2f
         /** The preview is no lower than this (dp), and sits at least this far below the tabs. */
         const val PREVIEW_MIN_DP = 64f
         const val PREVIEW_GAP_DP = 8f
