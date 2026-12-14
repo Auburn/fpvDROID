@@ -894,8 +894,8 @@ static void the_resampler_is_the_same_on_every_machine() {
   const uint64_t wide = sum_of(2e6, hdz::Band::Wide), narrow = sum_of(-1e6, hdz::Band::Narrow);
   if (g_verbose) std::printf("half floats' sums: wide %016llx, narrow %016llx\n", (unsigned long long)wide,
                              (unsigned long long)narrow);
-  CHECK(wide == 0x562a07f3fa5e38afull);
-  CHECK(narrow == 0x4bb4e055b012ac33ull);
+  CHECK(wide == 0x7a7ec62340f5d7dbull);
+  CHECK(narrow == 0xd3e624f2fe6da303ull);
 }
 
 // The decoder on Half's samples, as a phone runs it: the frames, their cells, the error and the carrier it reports

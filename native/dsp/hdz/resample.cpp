@@ -98,14 +98,14 @@ KP_HALF_INLINE void store8h(uint16_t *p, float16x8_t v) { vst1q_u16(p, vreinterp
   return bits & 0x8000 ? -v : v;
 }
 
-// Half's mixer: (xr, xi)[i] = (iq[i] / 16 - (di, dq)) * (cr, ci)[i], and the input's I and Q added to si, sq. On
+// Half's mixer: (xr, xi)[i] = (iq[i] / 2048 - (di, dq)) * (cr, ci)[i], and the input's I and Q added to si, sq. On
 // arm64 it reads the oscillator and writes the mixed samples up to 7 values past n (their arrays have the room).
 #if defined(__aarch64__)
 KP_HALF_INLINE void mix8h(const int16_t *iq, const uint16_t *cr, const uint16_t *ci, uint16_t *xr, uint16_t *xi,
                           float16x8_t di, float16x8_t dq, int32x4_t &sa, int32x4_t &sb) {
   const int16x8x2_t v = vld2q_s16(iq);
   sa = vpadalq_s16(sa, v.val[0]), sb = vpadalq_s16(sb, v.val[1]);
-  const float16x8_t a = vsubq_f16(vcvtq_n_f16_s16(v.val[0], 4), di), b = vsubq_f16(vcvtq_n_f16_s16(v.val[1], 4), dq);
+  const float16x8_t a = vsubq_f16(vcvtq_n_f16_s16(v.val[0], 11), di), b = vsubq_f16(vcvtq_n_f16_s16(v.val[1], 11), dq);
   const float16x8_t c = load8h(cr), s = load8h(ci);
   store8h(xr, vfmsq_f16(vmulq_f16(a, c), b, s));
   store8h(xi, vfmaq_f16(vmulq_f16(a, s), b, c));
@@ -130,8 +130,8 @@ KP_HALF_CODE void mix_half(const int16_t *__restrict iq, const uint16_t *__restr
   const double hi = from_half(to_half(di)), hq = from_half(to_half(dq));
   for (int i = 0; i < n; i++) {
     si += iq[2 * i], sq += iq[2 * i + 1];
-    const double a = from_half(to_half(from_half(to_half(iq[2 * i] / 16.0)) - hi));
-    const double b = from_half(to_half(from_half(to_half(iq[2 * i + 1] / 16.0)) - hq));
+    const double a = from_half(to_half(from_half(to_half(iq[2 * i] / 2048.0)) - hi));
+    const double b = from_half(to_half(from_half(to_half(iq[2 * i + 1] / 2048.0)) - hq));
     const double c = from_half(cr[i]), s = from_half(ci[i]);
     xr[i] = to_half(from_half(to_half(a * c)) - b * s), xi[i] = to_half(from_half(to_half(a * s)) + b * c);
   }
@@ -141,8 +141,8 @@ KP_HALF_CODE void mix_half(const int16_t *__restrict iq, const uint16_t *__restr
 // Half's filter: one output from a branch's TAPS taps h and the TAPS mixed samples (xr, xi) they meet. Eight sums
 // of three products side by side, the middle taps' first (the large ones: a small tap's product alone may be too
 // small for a 16-bit float to hold whole, added to the sum it is not rounded by itself), added up two and two as
-// 16-bit floats, the last two as 32-bit, and brought to the output's scale (resample.h: the taps are x 8, the mixed
-// samples / 16, the output / 32768).
+// 16-bit floats, the last two as 32-bit: at the output's scale already (resample.h: the mixed samples / 2048, the
+// taps / 16, the output / 32768).
 KP_HALF_INLINE void fir_half(const uint16_t *h, const uint16_t *xr, const uint16_t *xi, std::complex<float> *out) {
   static_assert(Resampler::TAPS == 24);
 #if defined(__aarch64__)
@@ -152,7 +152,7 @@ KP_HALF_INLINE void fir_half(const uint16_t *h, const uint16_t *xr, const uint16
   re = vfmaq_f16(re, h2, load8h(xr + 16)), im = vfmaq_f16(im, h2, load8h(xi + 16));
   const float16x8_t s = vpaddq_f16(re, im);                             // re's four pairs, im's four
   const float32x4_t q = vcvt_f32_f16(vget_low_f16(vpaddq_f16(s, s)));  // re's two halves, im's two
-  const float32x2_t y = vmul_n_f32(vget_low_f32(vpaddq_f32(q, q)), 0x1p-14f);
+  const float32x2_t y = vget_low_f32(vpaddq_f32(q, q));
   __builtin_memcpy(static_cast<void *>(out), &y, sizeof *out);
 #else
   const auto half_of = [&](const uint16_t *x, int j) {  // (lanes j to j + 3 added up)
@@ -164,7 +164,7 @@ KP_HALF_INLINE void fir_half(const uint16_t *h, const uint16_t *xr, const uint16
     }
     return float(from_half(to_half(from_half(to_half(lane[0] + lane[1])) + from_half(to_half(lane[2] + lane[3])))));
   };
-  *out = {(half_of(xr, 0) + half_of(xr, 4)) * 0x1p-14f, (half_of(xi, 0) + half_of(xi, 4)) * 0x1p-14f};
+  *out = {half_of(xr, 0) + half_of(xr, 4), half_of(xi, 0) + half_of(xi, 4)};
 #endif
 }
 
@@ -253,8 +253,8 @@ Resampler::Resampler(double offset_hz, Band band, Arithmetic arithmetic)
     work_.resize(3 * STRIDE + BLOCK);
     return;
   }
-  // Half: the taps x 8 (fir_half has the int16 scale), and the oscillator's one table
-  for (const double tap : taps) h16_.push_back(to_half(tap * 8));
+  // Half: the taps / 16 (the mixer's / 2048 has the rest of the int16 scale), and the oscillator's one table
+  for (const double tap : taps) h16_.push_back(to_half(tap / 16));
   work16_.resize(3 * STRIDE16 + BLOCK + 8);
   const long step = std::lround(turns) % GRID;  // input i's phase: i x step of GRID to a turn, exactly
   for (long i = 0, at = 0; i < GRID; i++, at = (at + step + GRID) % GRID) {
@@ -341,8 +341,8 @@ size_t Resampler::process_half(const int16_t *iq, size_t pairs, std::complex<flo
     // mix up to the BLOCK's end or the table's, whichever is first
     const size_t m = std::min({pairs, size_t(TAPS - 1 + BLOCK - fill_), size_t(GRID - osc_at_)});
     if (fill_ == TAPS - 1 && n_) take_block_mean();
-    mix_half(iq, w + OSC_R16 + osc_at_, w + OSC_I16 + osc_at_, mix_r + fill_, mix_i + fill_, int(m), mean_i_ / 16,
-             mean_q_ / 16, sum_i_, sum_q_);
+    mix_half(iq, w + OSC_R16 + osc_at_, w + OSC_I16 + osc_at_, mix_r + fill_, mix_i + fill_, int(m), mean_i_ / 2048,
+             mean_q_ / 2048, sum_i_, sum_q_);
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
     osc_at_ = (osc_at_ + int(m)) % GRID;
     n_out += outputs_half<UP>(h16_.data(), mix_r, mix_i, fill_, t_, out + n_out);

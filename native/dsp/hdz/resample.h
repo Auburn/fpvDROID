@@ -76,9 +76,11 @@ class Resampler {
   // Half's own: the taps and the same four arrays as 16-bit floats (kept as their bits), each array again a quarter
   // page further into its page (and 8 values of room after each: the mixer works 8 at a time). The oscillator is one
   // table of GRID inputs, made once and gone round and round (osc_at_: the next input's place in it). The mixed
-  // samples are the input / 16 (the ADC's own steps: 2048 at full scale) and the taps x 8: a sum of the filter's
-  // then stays inside a 16-bit float (65504) at full scale, and neither a small tap nor its product with a quiet
-  // sample comes under 2^-14, where a 16-bit float keeps fewer than its 11 bits and some cores take longer over it.
+  // samples are the input / 2048 (full scale 16) and the taps / 16, so the filter's sums come out at the output's
+  // scale with no multiply after them. A quiet antenna's products with the small taps, and the window's smallest
+  // taps themselves (22 of 648, 10 of 408 narrow), are under 2^-14, where a 16-bit float keeps fewer than its 11
+  // bits: measured, the output is as near Float's as with every number above it (a dead antenna -65.5 dB either
+  // way), and an LG G7's Cortex-A75 and A55 take no longer over them (docs/development.md).
   static constexpr int STRIDE16 = 4096 + 512;
   static constexpr int OSC_R16 = 0, OSC_I16 = STRIDE16;
   static constexpr int RE16 = 2 * STRIDE16 - (TAPS - 1), IM16 = 3 * STRIDE16 - (TAPS - 1);

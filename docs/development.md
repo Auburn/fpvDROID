@@ -695,17 +695,23 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   (`GRID`: for an offset of whole 10 kHz, which every channel's is from the radio's tuning; the 32-bit path makes a
   table every 4096 inputs, and takes any offset). A `Resampler` at another offset, or on a core without FP16, is the
   32-bit one (`arithmetic()`); the PC and the browser run the 32-bit one too.
-  The numbers stay floats: the mixed samples are kept in the ADC's own steps and the taps times 8, so a sum of the
-  filter's is inside a 16-bit float's range at full scale (the test's largest: 0.0018 of full scale from the 32-bit
-  output) and no product of a small tap and a quiet sample comes under 2^-14, where a 16-bit float has fewer than
-  its 11 bits and some cores are slow; one multiply by 2^-14 brings the output to scale. MEASURED against the 32-bit
+  The numbers stay floats: the mixed samples are the input / 2048 and the taps / 16, so the filter's sums come out
+  at the output's scale with no multiply after them, far inside a 16-bit float's range at full scale (the test's
+  largest: 0.0018 of full scale from the 32-bit output). A quiet antenna's products with the small taps, and the
+  window's smallest taps (22 of 648, 10 of 408 narrow), are under 2^-14, where a 16-bit float has fewer than its 11
+  bits. The PR's first form kept every product over it (the samples in the ADC's steps, the taps times 8, one
+  multiply by 2^-14 at the end); its review dropped that multiply (2026-12-14): the same dB against the 32-bit output
+  to 0.1 on the four recordings compared (a dead antenna included), the same frames, drops, EVM and carrier in 11
+  decoding cases, pictures 57 to 111 dB from the first form's; and on an LG G7, timed by turns, no slower on a dead
+  antenna or an empty channel than on a live one, on its Cortex-A75 and A55: 5 to 6 % faster on the A55, about the
+  same on the A75 (llvm-mca: about a tenth on the Pixel's cores, not timed). MEASURED against the 32-bit
   path's output (`rsb cmp`, 0.25 s each): 66.0 to 67.4 dB under it on antenna A of five recordings (levels 130 to 440
   of the ADC's 2048), 65.5 on the dead antenna B's noise (level 8), 62.2 and 63.4 on an empty channel (levels 5 and 3):
   the error goes with the number. (16-bit whole numbers, the 40 MS/s review's prototype and this change's first
   form, were 60 to 70 dB at those levels and 28 to 36 on the quiet ones, since their error is one size; and a
   Cortex-A76 has one integer multiplier, which takes a 128-bit multiply in two: by the model below they were 14 %
   SLOWER than 32-bit floats there, 30 % faster on the G7's kind of core, where the prototype measured 21 %.)
-  Decoding is the 32-bit path's. `hdz_replay` over 110 cases of 2.5 s (kp_gen's three modes at 30, 14 and 8 dB; the
+  Decoding is the 32-bit path's (measured with the first form). `hdz_replay` over 110 cases of 2.5 s (kp_gen's three modes at 30, 14 and 8 dB; the
   phones' 18 recordings with one antenna, Combine and Best, 17 of them with noise added to 14, 10 or 8 dB too), the
   32-bit resampler / Half's bits: 9125 / 9126 frames, 2651 / 2659 dropped. The clean synthetic pictures are the same
   byte for byte (the noisy ones differ in 0.03 to 0.8 % of their bytes); 92 cases have the same frames and drops,
@@ -722,20 +728,21 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `hdz_replay --resampler half` on a PC shows what a phone's resampler gives (`--resampler float`: the 32-bit one on
   a phone), and `KP_HDZ_RESAMPLER=half|float` does the same for `kp_sim`; the radio's log says which a watch has
   (`HDZero's resampler in 16-bit floats`).
-  Cost on the phones (2026-12-13, by turns against the same build with the 32-bit resampler; frames, EVM and fps the
-  same): LG G7, `hdz_replay --bench`'s resample stage 0.577 -> 0.488 s for 1.5 s of 720p60 (-14 to -15 % in three
+  Cost on the phones (2026-12-13, the first form, by turns against the same build with the 32-bit resampler; frames,
+  EVM and fps the same): LG G7, `hdz_replay --bench`'s resample stage 0.577 -> 0.488 s for 1.5 s of 720p60 (-14 to -15 % in three
   modes, two antennas 1.158 -> 0.985 s), the live DSP thread 63.7 -> 53.4 % of a big core (-16 %), the status's load
   resample 57-59 -> 42-46 %; Pixel 8 Pro live, the DSP thread 70.5 -> 54.6 G instructions and 29.5 -> 22.0 G cycles
   (-23 %, -25 %). The model below expected about -30 % on the G7, which got half of it; the Pixel's cycles are the
   model's.
-  Counted and modelled: arm64 instructions an output under qemu (the app's flags, a bank a
-  call): 49.8 -> 36.9 in the wide band (-26 %), 56.2 -> 39.2 in the narrow (-30 %). Cycles an output by llvm-mca's
-  tables for the mixer's and the filter's loops (no cache, the 32-bit path's oscillator tables left out): 31.9 ->
-  17.5 with the Cortex-A57's, whose 128-bit operations are split in two as the G7's Cortex-A75 does them (-45 %; the
-  whole numbers' -30 % by these tables was -21 % on the phone, so about two thirds of it is to be expected), 14.0 ->
-  11.6 with the Neoverse N1's (the Cortex-A76: -18 %), 12.0 -> 9.4 with the N2's (A710, near the Pixel 8's A715:
-  -22 %), 9.2 -> 7.2 with the V2's (the Pixel's X3: -22 %). On the wide cores the model is bound by how long one
-  output's chain of operations is (the last multiply costs them 1 cycle of those), on the G7's by how many there are.
+  Counted and modelled: arm64 instructions an output under qemu (the app's flags, a bank a call): 49.8 -> 35.9 in
+  the wide band (-28 %), 56.2 -> 38.2 in the narrow (-32 %). Cycles an output by llvm-mca's tables for the mixer's and
+  the filter's loops (no cache, the 32-bit path's oscillator tables left out): 31.9 -> 17.4 with the Cortex-A57's,
+  whose 128-bit operations are split in two as the G7's Cortex-A75 does them (-45 %; the whole numbers' -30 % by
+  these tables was -21 % on the phone, and the first form's -45 % was -16 % of the DSP thread), 86.0 -> 59.7 with the
+  A55's (-31 %), 14.0 -> 10.6 with the Neoverse N1's (the Cortex-A76: -25 %), 12.0 -> 8.3 with the N2's (A710, near
+  the Pixel 8's A715: -31 %), 9.2 -> 6.5 with the V2's (the Pixel's X3: -30 %). On the wide cores the model is bound
+  by how long one output's chain of operations is (the first form's last multiply cost them a cycle of those), on
+  the G7's by how many there are.
   No setting. `kp_hdz_tests`: `the_resampler_in_half_floats` (the two outputs apart by under -60 dB at levels 150, 245
   and 10 in both bands, any chunking the same bits, full scale, the offsets the table cannot hold),
   `the_decoder_on_the_half_float_resampler` (frames, cells, EVM, the status's carrier as with 32-bit floats; one
