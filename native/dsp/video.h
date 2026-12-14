@@ -69,6 +69,7 @@ struct DecoderStats {
   // depth of better times (MHz; 0: none yet), which a weak signal does not show (its levels shrink together).
   float sync_snr = 0, depth_ref = 0;
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
+  float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
 };
 
