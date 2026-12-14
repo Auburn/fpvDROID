@@ -4,13 +4,16 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
@@ -50,9 +53,20 @@ object Skin {
     }
 }
 
-fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+/**
+ * How much larger than on a phone the app draws everything: 1 on a phone; on a tablet, as much as makes the menu,
+ * laid out as on a phone ([MenuView.HEIGHT_DP] high, with some room round it), fill the screen's short side, up to
+ * twice. Every size the app gives (dp, sp, words) goes through it, so a tablet shows the phone's menu larger rather
+ * than a phone-sized one in the middle of its screen. (From Piroman1200/Analog-SDR-FPV PR 144.)
+ */
+val Resources.uiScale: Float
+    get() = ((configuration.smallestScreenWidthDp - 32f) / MenuView.HEIGHT_DP).coerceIn(1f, 2f)
+
+fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v * resources.uiScale, resources.displayMetrics)
 fun View.dpi(v: Float): Int = dp(v).roundToInt()
-fun View.sp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+fun View.sp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v * resources.uiScale, resources.displayMetrics)
+/** Words [size] sp high, at the app's scale. */
+fun TextView.textSp(size: Float) = setTextSize(TypedValue.COMPLEX_UNIT_SP, size * resources.uiScale)
 
 fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeWidth: Int = 0) = GradientDrawable().apply {
     setColor(color)
@@ -62,7 +76,7 @@ fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeWidth: Int = 0) = 
 
 fun label(ctx: Context, text: String, size: Float, color: Int, medium: Boolean = false) = TextView(ctx).apply {
     this.text = text
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+    textSp(size)
     setTextColor(color)
     typeface = if (medium) Skin.MEDIUM else Skin.REGULAR
     includeFontPadding = false
@@ -76,7 +90,7 @@ fun TextView.overPicture() = apply { setShadowLayer(dp(3f), 0f, dp(1f), Color.ar
 class PillButton(ctx: Context, text: String, private val primary: Boolean = false) : TextView(ctx) {
     init {
         this.text = text
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        textSp(14f)
         typeface = Skin.MEDIUM
         gravity = Gravity.CENTER
         includeFontPadding = false
@@ -103,14 +117,66 @@ class PillButton(ctx: Context, text: String, private val primary: Boolean = fals
 }
 
 /**
- * The picture, small, at the foot of the menu's rail: a hole the native screen draws the picture into (or NO
- * SIGNAL), with nothing of its own but a hairline and the sign of a full-screen button. Tapping it closes the menu.
- * It makes the hole itself, as a SurfaceView does: it clears whatever was drawn under it (the rail's panel), so
- * that the window is see-through there, wherever the tile is laid out.
+ * The rail's panel, with a rounded hole where the preview is ([hole]: in the panel's own pixels), so the window is
+ * see-through there and the native screen's picture shows. The hole is left out of what is filled; nothing is
+ * cleared. (The preview used to clear the panel under it with PorterDuff.CLEAR, which on a tablet was seen to turn
+ * the whole window white as a page scrolled: Piroman1200/Analog-SDR-FPV issue 149, PR 155.)
+ */
+class RailPanel(private val fill: Int, private val stroke: Int, private val radius: Float, strokeWidth: Float) : Drawable() {
+    private val path = Path()
+    private val outer = RectF()
+    private val hole = RectF()
+    private var holeRadius = 0f
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = stroke
+        style = Paint.Style.STROKE
+        this.strokeWidth = strokeWidth
+    }
+
+    fun hole(left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
+        if (hole.left == left && hole.top == top && hole.right == right && hole.bottom == bottom && holeRadius == radius) return
+        hole.set(left, top, right, bottom)
+        holeRadius = radius
+        invalidateSelf()
+    }
+
+    override fun draw(canvas: Canvas) {
+        outer.set(bounds)
+        path.rewind()
+        path.fillType = Path.FillType.EVEN_ODD   // (after the rewind, which sets it back): the hole left out
+        path.addRoundRect(outer, radius, radius, Path.Direction.CW)
+        if (!hole.isEmpty) path.addRoundRect(hole, holeRadius, holeRadius, Path.Direction.CW)
+        canvas.drawPath(path, fillPaint)
+        // the hairline inside the edge, as a GradientDrawable draws its stroke
+        val half = strokePaint.strokeWidth / 2
+        outer.inset(half, half)
+        canvas.drawRoundRect(outer, radius - half, radius - half, strokePaint)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        fillPaint.alpha = Color.alpha(fill) * alpha / 255
+        strokePaint.alpha = Color.alpha(stroke) * alpha / 255
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        fillPaint.colorFilter = colorFilter
+        strokePaint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * The picture, small, at the foot of the menu's rail: over the hole in the rail's panel ([RailPanel]) the native
+ * screen draws the picture into (or NO SIGNAL), with nothing of its own but a hairline and the sign of a full-screen
+ * button. Tapping it closes the menu.
  */
 class PreviewTile(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
     private val box = RectF()
     /** Its corners' radius: the rail's less the rail's padding, so that the two curves run side by side. */
     val radius: Float get() = dp(RADIUS_DP)
@@ -125,8 +191,6 @@ class PreviewTile(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        box.set(0f, 0f, w, h)
-        c.drawRoundRect(box, radius, radius, clear)
         val half = dp(0.5f)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
@@ -166,7 +230,7 @@ class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
     init {
         text = caption
         setAllCaps(true)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        textSp(13f)
         typeface = Skin.MEDIUM
         letterSpacing = 0.22f
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),

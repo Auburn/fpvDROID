@@ -826,7 +826,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     // ---------------------------------------------------------------------------------------- UI
-    private fun dp(v: Float) = v * resources.displayMetrics.density
+    private fun dp(v: Float) = v * resources.displayMetrics.density * resources.uiScale
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {

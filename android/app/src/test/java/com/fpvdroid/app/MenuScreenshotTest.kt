@@ -11,6 +11,9 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -23,7 +26,7 @@ import java.io.File
 /**
  * Renders [MenuView] off screen to PNGs, for looking at the menu without a device.
  * The menu is laid over black, as the screen behind it is, with a stand-in for the picture where the preview is
- * (on the phone the native screen draws the real one there, through the hole the preview clears in the window).
+ * (on the phone the native screen draws the real one there, through the hole in the rail's panel).
  *
  *   gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTest -Pshots=/some/dir
  *
@@ -371,6 +374,81 @@ class MenuScreenshotTest {
     // ---------------------------------------------------------------- tablet, 2560 x 1600 at 320 dpi
     @Test @Config(qualifiers = TABLET)
     fun tabletChannel() = shoot("tablet_channel", Tab.CHANNEL, live, 2560, 1600, tuned)
+
+    @Test @Config(qualifiers = TABLET)
+    fun tabletSignal() = shoot("tablet_signal", Tab.SIGNAL, live, 2560, 1600, { tuned(); diversity = Diversity.OFF })
+
+    /** A phone draws at the sizes given; a tablet as much larger as fills its height with the menu. */
+    @Test @Config(qualifiers = PHONE)
+    fun phoneDrawsAtItsOwnSize() = assertEquals(1f, Robolectric.buildActivity(Activity::class.java).setup().get().resources.uiScale)
+
+    @Test @Config(qualifiers = SMALL)
+    fun smallPhoneDrawsAtItsOwnSize() = assertEquals(1f, Robolectric.buildActivity(Activity::class.java).setup().get().resources.uiScale)
+
+    @Test @Config(qualifiers = TABLET)
+    fun tabletDrawsLarger() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        assertEquals((800f - 32f) / MenuView.HEIGHT_DP, activity.resources.uiScale, 1e-4f)
+        val menu = MenuView(activity, Settings(activity.getSharedPreferences("scale", Context.MODE_PRIVATE)), Quiet())
+        activity.setContentView(menu)
+        layout(menu, 2560, 1600)
+        // the menu fills the tablet's height, as it fills a phone's
+        val group = (menu as ViewGroup).getChildAt(0)
+        assertTrue("menu ${group.height} px high on a 1600 px screen", group.height > 1450)
+    }
+
+    /** The rail's panel is see-through in its hole, and only there, with nothing cleared under it. */
+    @Test
+    fun railPanelHole() {
+        val panel = RailPanel(Color.RED, Color.WHITE, 18f, 2f)
+        panel.setBounds(0, 0, 200, 100)
+        panel.hole(40f, 20f, 160f, 80f, 12f)
+        val bitmap = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.BLUE)   // what was under the panel shows through the hole
+        panel.draw(Canvas(bitmap))
+        assertEquals(Color.RED, bitmap.getPixel(10, 50))
+        assertEquals(Color.BLUE, bitmap.getPixel(100, 50))
+    }
+
+    /**
+     * Where the listener is told the preview is, as the menu slides open and closed: where it is on screen, the slide
+     * included, not where the layout alone puts it (Piroman1200/Analog-SDR-FPV PR 154). Robolectric runs the slide to
+     * its end at once, so the rail is moved by hand as a frame of it would move it.
+     */
+    @Test @Config(qualifiers = TABLET)
+    fun previewFollowsTheSlide() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val quiet = Quiet()
+        val menu = MenuView(activity, Settings(activity.getSharedPreferences("slide", Context.MODE_PRIVATE)), quiet)
+        activity.setContentView(menu)
+        layout(menu, 2560, 1600)
+        shadowOf(Looper.getMainLooper()).idle()
+        fun find(v: View): PreviewTile? = v as? PreviewTile
+            ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        val preview = find(menu)!!
+        fun told(why: String) {
+            val m = IntArray(2)
+            val p = IntArray(2)
+            menu.getLocationInWindow(m)
+            preview.getLocationInWindow(p)
+            assertEquals("$why: top", (p[1] - m[1]).toFloat(), quiet.preview.top, 0.5f)
+            assertEquals("$why: left", (p[0] - m[0]).toFloat(), quiet.preview.left, 0.5f)
+            assertEquals("$why: bottom", (p[1] - m[1] + preview.height).toFloat(), quiet.preview.bottom, 0.5f)
+        }
+        told("open")
+        val still = quiet.preview.top
+        menu.body.translationY = 20f   // a frame of the slide
+        menu.placePreview()
+        told("sliding")
+        assertEquals(still + 20f, quiet.preview.top, 0.5f)
+        menu.close()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(MenuView.CLOSE_MS + 60))
+        told("closed")
+        menu.open()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(MenuView.OPEN_MS + 60))
+        told("opened")
+        assertEquals(still, quiet.preview.top, 0.5f)
+    }
 
     companion object {
         const val PHONE = "w914dp-h411dp-land-420dpi"
