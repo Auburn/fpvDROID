@@ -7,7 +7,7 @@ fpvDROID turns an Android phone into an FPV VRX. Plug a cheap USB Wi-Fi adapter 
 
 Glass to glass latency, measured with a 240fps camera:
 - 9ms first pixel
-- 15ms average
+- 17ms average
 
 ![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/12f6ec39-aa7e-4cf1-b296-7af7aaf47928)
 
