@@ -200,7 +200,7 @@ static void noisy_by_how_much_of_the_time() {
 // of a second of a noisy sync, out only when the sync has been clean for about a second. A sync that is noisy for
 // 0.2 s and clean for 0.3 s, over and over (a signal at the edge), keeps the filter in all through.
 static void the_channel_filter_stays_through_a_wavering_sync() {
-  ChannelFilter f(kFs);
+  ChannelFilter f(kFs, kFs, 0);
   const double block = 65536 / kFs;
   auto feed = [&](float snr, double seconds) {
     for (double t = 0; t < seconds; t += block) f.steer({false, snr, kTip, kBlank, kBlank - kTip}, block);
@@ -647,7 +647,7 @@ static void the_filter_takes_of_a_colour_by_its_brightness() {
   for (const VideoStd *std_ : {&kNtsc, &kPal})
     for (const float depth : {1.3f, 2.0f}) {
       // a noisy sync brings the filter in: six sync depths wide, its middle 1.75 depths above the tip (here 0.5)
-      ChannelFilter f(kFs);
+      ChannelFilter f(kFs, kFs, 0);
       const float tip = 0.5f - 1.75f * depth;
       for (int i = 0; i < 100; i++) f.steer({false, 15, tip, tip + depth, depth}, 65536 / kFs);
       f.retune();
@@ -780,7 +780,7 @@ static void a_signal_upside_down_is_the_same_picture() {
   // ... and the filter's middle by itself: 1.75 sync depths above the tip for an upright signal, at minus that
   // for one upside down
   for (const float sign : {+1.f, -1.f}) {
-    ChannelFilter f(kFs);
+    ChannelFilter f(kFs, kFs, 0);
     for (int i = 0; i < 100; i++) f.steer({false, 15, -1.f, 1.f, 2.f, sign}, 65536 / kFs);
     f.retune();
     CHECK(f.in_use().width == 12 && f.in_use().centre == sign * 2.5f);

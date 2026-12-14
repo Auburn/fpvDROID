@@ -96,6 +96,8 @@ nix-shell --run 'cd spike && python3 export_ref.py r1-g12 colours gratings-22 ed
 ```
 
 `spike/gen_tables.py` writes `dsp/tables.cpp` (checked in) from the Python's tables and `spike/xor_pattern.npy`.
+`ZIGZAG` is kept out of it: it is a constant in `tables.h` (the inverse DCT's sums are written out over it), to be
+taken out of a `tables.cpp` made anew.
 
 `ffmpeg` / `ffplay` from the user profile need `LD_LIBRARY_PATH` unset on this PC.
 
