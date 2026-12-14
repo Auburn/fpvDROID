@@ -923,7 +923,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
   const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return {};
-  const bool noise = SymbolKinds::noise_alone(e.shares.inner);
+  const bool noise = SymbolKinds::noise_alone(e.shares);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
   // whether its picture has begun, and where: learned from a frame begun at its header, in a clean signal
