@@ -2,7 +2,8 @@
 // or fetched by the combiner from the bank's words), read for the gain (analog_gain.h, gain_control.h), repaired
 // (blind_spot_repair.h), combined (combine.h) and through the discriminator on to the decode thread. What the two
 // systems' watches share (the bank's test, a restarted stream, the gain's write, the debug recording, the lost
-// blocks, the live SNR) is radio.cpp's; HDZero's half is radio_hdz.cpp.
+// blocks, the live SNR) is radio.cpp's, but for a bank's path unpacked whole (unpack, path_b: here with the unpacking
+// they share), which the debug recording asks for in either; HDZero's half is radio_hdz.cpp.
 #include <algorithm>
 #include <cstring>
 #include <mutex>

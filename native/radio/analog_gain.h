@@ -151,7 +151,7 @@ private:
   // The step-up test, as it is for a stream `scale` times smaller (a rung down: kGrown): at once at most kDeep,
   // or after kUpReadings readings in a row (counted in `run`) at most kUp.
   static bool wants_up(float size, float scale, int &run);
-  bool step_up(float size, int64_t t_ms);
+  void step_up(float size, int64_t t_ms);
 
   double _db = kTop;
   int _low_n = 0;                // readings in a row at most kUp
