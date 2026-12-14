@@ -87,11 +87,18 @@ bool AnalogGain::wants_up(float size, float scale, int &run) {
   return size <= kDeep * scale || run >= kUpReadings;
 }
 
-bool AnalogGain::glanced(float size, int64_t t_ms) { return _db < kTop && size <= kDeep && step_up(size, t_ms); }
+bool AnalogGain::glanced(float size, int64_t t_ms) {
+  if (_db >= kTop || size > kDeep) return false;
+  step_up(size, t_ms);
+  return true;
+}
 
 bool AnalogGain::read(float size, int64_t len, int64_t t_ms) {
   // up: at once for a collapse, after kUpReadings readings in a row for a stream that the rung above has room for
-  if (wants_up(size, 1, _low_n) && _db < kTop) return step_up(size, t_ms);
+  if (wants_up(size, 1, _low_n) && _db < kTop) {
+    step_up(size, t_ms);
+    return true;
+  }
   // down: at the ceiling for _down_wait, readings under it taking back kLeak times their time; a dip that the rung
   // below would answer with a step up starts the wait again
   if (_down_ms >= 0 && t_ms - _down_ms >= kBounceMs) _down_wait = kDownMs, _down_ms = -1;
@@ -107,12 +114,11 @@ bool AnalogGain::read(float size, int64_t len, int64_t t_ms) {
 
 // Up from a reading (or glance) of `size`: one rung, or two from kLow when even kTop would have room. A step up that
 // undoes a step down within kBounceMs doubles the wait before the next step down.
-bool AnalogGain::step_up(float size, int64_t t_ms) {
+void AnalogGain::step_up(float size, int64_t t_ms) {
   if (_down_ms >= 0 && t_ms - _down_ms < kBounceMs) _down_wait = std::min(2 * _down_wait, kDownMaxMs);
   _down_ms = -1;
   _db += kRung;
   if (_db < kTop && size * kGrown <= kUp) _db += kRung;
-  return true;
 }
 
 bool AnalogGain::to_top() {
