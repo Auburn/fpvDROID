@@ -13,11 +13,12 @@ namespace hdz {
 // 44-52, Cr = 53-61): per block the sign bits cell by cell (I then Q), then the inner/outer bits the same way.
 void unit_bits(const uint8_t *cells, uint8_t luma[2][88], uint8_t chroma[2][36]);
 
-// 88 / 36 stream bits (0 or 1) -> 64 DCT coefficients in zigzag order: exact integers, the luma's first 32 and the
+// A block's stream bits (0 or 1) -> 64 DCT coefficients in zigzag order: exact integers, the luma's first 32 and the
 // colour's first 16, 0 where not sent. (thumb.luma_coefficients / chroma_coefficients for the means only: the other
-// values are as the goggles draw them, blocks.cpp luma.)
-void luma_coefficients(const uint8_t bits[88], int32_t out[64]);
-void chroma_coefficients(const uint8_t bits[36], int32_t out[64]);
+// values are as the goggles draw them, blocks.cpp luma.) A block of a unit of `kind`: 4 x kind.luma or 4 x
+// kind.chroma bits (720p60's: 88 and 36), past which every bit reads 0, as decode_rows reads that kind's blocks.
+void luma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind);
+void chroma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind);
 
 // Hiding what was received badly. Every block is coded alone and the picture has no error correction, so a wrong bit
 // spoils one block of one frame and nothing else: a block decoded from cells the radio was unsure of flashes for a

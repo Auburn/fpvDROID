@@ -12,6 +12,7 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
   _lp_luma.design(3.0e6, fs, 0.54);
   _lp_luma2.design(3.0e6, fs, 1.31);
   _sync.lp.design(1.0e6, fs);
+  _sync_four.design(_sync.lp);
 }
 
 void PictureFilters::set_std(const VideoStd &s) {
@@ -146,7 +147,7 @@ void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync
   lp[0] = _sync.b, lp[1] = _sync.a;
   if (raw) {
     Biquad ls = _sync.lp;
-    for (size_t k = 0; k < cnt; k++) lp[k + 2] = ls.run(d[k]);
+    _sync_four.run(ls, d, cnt, lp + 2, R.w);
     _sync.lp = ls;
     if (rings) R.put_raw(d, cnt);
     else R.w += cnt;

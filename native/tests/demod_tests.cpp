@@ -215,7 +215,7 @@ static void the_channel_filter_cut_anywhere() {
     }
     float width = 0;
     const auto run = [&](const std::function<size_t()> &next) {
-      ChannelFilter f(fs, true);
+      ChannelFilter f(fs, fs, 0, true);
       const ChannelFilter::Sync s{false, 10.f, -4.f, -4.f + depth, depth, 1.f};
       for (int k = 0; k < 20; k++) f.steer(s, 0.1);
       f.retune();
@@ -264,11 +264,82 @@ static void the_channel_filter_cut_anywhere() {
   }
 }
 
+// A weak signal's levels are pulled towards the middle of the band, and the sync depth they give is too shallow:
+// sized by that alone, the filter is narrow enough to take the sync tip off a transmitter that swings wide (see
+// channel_filter.h). The spectrum shows where the carrier goes, noise or not. A carrier with its sync tip 4.3 MHz
+// under its middle (blanking 2 MHz under, the picture up to 3.4 over), the noise as strong as half of it (3 dB under
+// it in 20 MHz), the stream's own 0 Hz with the adapter's DC on it 2 MHz under the carrier: the spectrum has the tip
+// and the top where they are; levels that read 1.15 MHz deep alone ask for 7 MHz (their middle 0.4 MHz over the
+// carrier's), with the spectrum 12 (its edge 1.25 MHz beyond the tip). The same upside down. Noise alone shows no
+// carrier, and the filter is as wide as the levels say. With the adapter's DC on the tip (left out of the spectrum)
+// the tip is taken to be at the DC, and the filter is 11 MHz.
+static void the_channel_filter_reaches_a_deep_sync_tip() {
+  constexpr double fs = 20e6, shift = 2e6;
+  constexpr float tip = -4.3f, blank = -2.0f, black = -1.5f, white = 3.4f;
+  const ChannelFilter::Sync shrunk{false, 10.f, -1.6f, -0.45f, 0.f, 1.f};  // noisy, 1.15 MHz deep
+  // The mixed stream as look() gets it (the carrier's middle at 0), 0.15 s of it: a line of 1271 samples (63.55 us),
+  // its hsync 4.7 us, then 4.7 us of blanking, then the picture from black to white.
+  const auto stream = [&](bool carrier, float way, double sh) {
+    const size_t n = static_cast<size_t>(0.15 * fs);  // (a tenth of a second is one look)
+    std::vector<float> r(n), q(n);
+    Random rng{0x853c49e6748fea9bull};
+    double ph = 0;
+    for (size_t i = 0; i < n; i++) {
+      const double t = static_cast<double>(i % 1271) / fs * 1e6;
+      const double mhz = t < 4.7 ? tip : t < 9.4 ? blank : black + (white - black) * (t - 9.4) / (63.55 - 9.4);
+      ph = std::remainder(ph + 2 * M_PI * way * mhz * 1e6 / fs, 2 * M_PI);
+      const double a = carrier ? kSize : 0;
+      const double dc = 2 * M_PI * -sh / fs * static_cast<double>(i);  // (the adapter's DC, where the stream's 0 Hz is)
+      // the noise: Gaussian (Box-Muller), as strong as half the carrier
+      const double u1 = std::max(rng.uniform(), 1e-12), u2 = rng.uniform(), g = kSize / 2 * std::sqrt(-2 * std::log(u1));
+      r[i] = static_cast<float>(a * std::cos(ph) + 0.2 * kSize * std::cos(dc) + g * std::cos(2 * M_PI * u2));
+      q[i] = static_cast<float>(a * std::sin(ph) + 0.2 * kSize * std::sin(dc) + g * std::sin(2 * M_PI * u2));
+    }
+    return std::pair(r, q);
+  };
+  // what the spectrum shows of it, and how wide the filter then goes for the shrunk levels
+  struct Seen {
+    CarrierSpan::Span span;
+    float width;
+  };
+  const auto seen = [&](bool carrier, float way, bool looked, double sh) {
+    ChannelFilter f(fs, fs, sh);
+    if (looked) {
+      const auto [r, q] = stream(carrier, way, sh);
+      for (size_t at = 0; at < r.size(); at += 4096)
+        f.look(r.data() + at, q.data() + at, static_cast<int>(std::min<size_t>(4096, r.size() - at)));
+    }
+    ChannelFilter::Sync s = shrunk;
+    s.sign = way;
+    for (int k = 0; k < 20; k++) f.steer(s, 0.1);
+    f.retune();
+    return Seen{f.span(), f.in_use().width};
+  };
+  const Seen levels_alone = seen(true, 1, false, shift), up = seen(true, 1, true, shift), down = seen(true, -1, true, shift),
+             none = seen(false, 1, true, shift);
+  // the stream's own 0 Hz (the adapter's DC, left out) 0.3 MHz above the tip: the carrier ends short of it, and the tip
+  // is taken to be at the DC (4.4 MHz from the levels' middle: a tip can be that deep)
+  const Seen hidden = seen(true, 1, true, 4.0e6);
+  const bool ok = levels_alone.width == 7 && up.span.found() && std::fabs(up.span.lo - tip) < 0.5f &&
+                  up.span.hi > white - 0.6f && up.span.hi < white + 0.5f && up.width == 12 && down.span.found() &&
+                  std::fabs(down.span.hi + tip) < 0.5f && down.span.lo < -white + 0.6f && down.width == 12 &&
+                  !none.span.found() && none.width == 7 && hidden.span.found() &&
+                  hidden.width == 11;
+  CHECK(ok);
+  if (shown(ok))
+    std::printf("a sync tip at %.1f MHz under 3 dB of noise: the spectrum has the carrier from %.2f to %.2f MHz (upside down "
+                "%.2f to %.2f; noise alone: %s), the filter %.0f MHz wide (%.0f upside down; by the levels alone %.0f, "
+                "noise alone %.0f); the tip in the DC: the carrier from %.2f MHz, the filter %.0f MHz wide\n",
+                tip, up.span.lo, up.span.hi, down.span.lo, down.span.hi, none.span.found() ? "a carrier" : "none", up.width,
+                down.width, levels_alone.width, none.width, hidden.span.lo, hidden.width);
+}
+
 int main() {
   a_carrier_reads_its_distance();
   a_moving_carrier_is_followed();
   the_stream_cut_anywhere();
   the_channel_filter_cut_anywhere();
+  the_channel_filter_reaches_a_deep_sync_tip();
   std::printf("demod: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

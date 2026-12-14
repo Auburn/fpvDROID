@@ -123,6 +123,8 @@ public:
   HdzWatch &operator=(const HdzWatch &) = delete;
 
   const Setup &setup() const { return _setup; }
+  // Whether its resamplers count in 16-bit floats (hdz::Resampler::Arithmetic::Half: a phone's), for the log.
+  bool half_floats() const { return _rs.arithmetic() == hdz::Resampler::Arithmetic::Half; }
   // DSP thread: one bank of the watch (64-bit words, both paths in each: wifi-sdr stream88xx.h), its last sample taken
   // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
   HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled);

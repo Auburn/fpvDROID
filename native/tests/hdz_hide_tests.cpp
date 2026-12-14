@@ -203,8 +203,7 @@ static void the_damage_a_bit_does() {
       uint8_t lb[92] = {};
       hdztx::detail::put(lb, 0, 6, 40), hdztx::detail::put(lb, 6, 3, 7), hdztx::detail::put(lb, 25, 8, 100);
       for (int k = 0; k < 4; k++) hdztx::detail::put(lb, 37 + 7 * k, 7, 100);
-      for (int c = 0; c < LC; c++)
-        cell(uv, c) = uint8_t(lb[2 * c] | lb[2 * c + 1] << 1 | lb[2 * LC + 2 * c] << 2 | lb[2 * LC + 2 * c + 1] << 3);
+      hdztx::detail::put_block(lb, LC, &cell(uv, 0));
     }
     hdz::decode_frame(m, a.data(), a.size(), A.data());
     hdz::decode_frame(m, b.data(), b.size(), B.data());

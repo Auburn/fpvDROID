@@ -135,6 +135,11 @@ inline void chroma_bits(float c, uint8_t bits[40]) {
   bits[10] = c < 0;
   put(bits, 14, 6, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(c) / (256.0 * 127 / 1920 / 8)), 0, 63)));
 }
+// A block of n cells from its stream bits: cell c = sign bits 2c, 2c + 1 and inner/outer bits 2n + 2c, 2n + 2c + 1.
+inline void put_block(const uint8_t *bits, int n, uint8_t *to) {
+  for (int c = 0; c < n; c++)
+    to[c] = uint8_t(bits[2 * c] | bits[2 * c + 1] << 1 | bits[2 * n + 2 * c] << 2 | bits[2 * n + 2 * c + 1] << 3);
+}
 }  // namespace detail
 
 // The picture as its frame's stream of cells (m.stream(), 4 bits each), as the decoder's block parse reads them:
@@ -143,21 +148,16 @@ inline void chroma_bits(float c, uint8_t bits[40]) {
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
   cells.assign(m.stream(), 0);
   uint8_t lb[92], cb[40];
-  // block of n cells from its bits: cell c = sign bits 2c, 2c + 1 and inner/outer bits 2n + 2c, 2n + 2c + 1
-  const auto put_block = [](const uint8_t *bits, int n, uint8_t *to) {
-    for (int c = 0; c < n; c++)
-      to[c] = uint8_t(bits[2 * c] | bits[2 * c + 1] << 1 | bits[2 * n + 2 * c] << 2 | bits[2 * n + 2 * c + 1] << 3);
-  };
   for (int r = 0; r < m.rows; r++)
     for (int u = 0; u < m.units; u++) {
       uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit.cells()];
       for (int j = 0; j < 2; j++) {
         detail::luma_bits(p.y[r][2 * u + j], lb);
-        put_block(lb, m.unit.luma, unit + m.unit.luma * j);
+        detail::put_block(lb, m.unit.luma, unit + m.unit.luma * j);
       }
       for (int h = 0; h < 2; h++) {
         detail::chroma_bits(h ? p.cr[r][u] : p.cb[r][u], cb);
-        put_block(cb, m.unit.chroma, unit + 2 * m.unit.luma + m.unit.chroma * h);
+        detail::put_block(cb, m.unit.chroma, unit + 2 * m.unit.luma + m.unit.chroma * h);
       }
     }
 }
@@ -338,6 +338,8 @@ struct Options {
   // with noise of its own.
   double b_gain = 1, b_phase = 0.7;
   int b_lead = 6;
+  // B's input dead: its samples all zeros, signal and noise (its noise is drawn all the same, so A's is as with B live)
+  bool b_dead = false;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
   // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
@@ -424,7 +426,10 @@ public:
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
       put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
-      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
+      if (b) {
+        put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
+        if (_o.b_dead) b[2 * i] = b[2 * i + 1] = 0;
+      }
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;
