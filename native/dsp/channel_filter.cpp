@@ -11,8 +11,8 @@
 
 namespace kp {
 
-ChannelFilter::ChannelFilter(double fs, bool always_in)
-    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f) {}
+ChannelFilter::ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in)
+    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f), _carrier(fs, fs_in, shift_hz) {}
 
 void ChannelFilter::steer(const Sync &s, double seconds) {
   Shape want = _want.load(std::memory_order_relaxed);
@@ -86,8 +86,14 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   _at += sm * (at - _at);
   _now += sm * (depth - _now);
   // How wide: by the transmitter's sync depth, which is the deepest seen (a weak signal's only ever shrinks; the
-  // smoothed one, or the noise in a weak signal's levels would make it deeper and deeper)
-  _depth = std::max({_depth * static_cast<float>(1 - seconds / 60), _now, s.depth_ref});
+  // smoothed one, or the noise in a weak signal's levels would make it deeper and deeper). And at least so wide that
+  // it reaches the tip where the spectrum has it, the farthest lately too: its edge kTipRoomMhz beyond, where it
+  // takes half a dB off. That only ever widens the filter. (Sized from the spectrum as from the levels, six depths of
+  // 1.75 from the middle to the tip, it went 2 MHz wider than the levels on a signal that had been well as it was,
+  // and the picture's noise 8 % up.)
+  const float decay = static_cast<float>(1 - seconds / 60);
+  _depth = std::max({_depth * decay, _now, s.depth_ref});
+  _tip_reach = std::max(_tip_reach * decay, tip_reach(s.sign));
   // In: by how much of the last tenth of a second or so the sync was noisy; out: by how much of the last second it
   // was clean (NoisyLatch; noisy: the filter is in).
   const bool noisy = _noise.update(s.snr, static_cast<float>(std::min(1.0, seconds / kJudgeS)),
@@ -101,10 +107,26 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   }
   // (no depth worth the name seen yet: as wide as for the transmitter that swings widest, which costs the others
   // some of the gain and breaks no picture)
-  const float w = _depth >= kMinDepth ? std::clamp(std::round(kDepths * _depth), kMinMhz, kMaxMhz) : kMaxMhz;
+  const float by_levels = _depth >= kMinDepth ? std::clamp(std::round(kDepths * _depth), kMinMhz, kMaxMhz) : kMaxMhz;
+  const float by_spectrum = _tip_reach > 0 ? std::min(std::round(2 * (_tip_reach + kTipRoomMhz)), kMaxMhz) : 0.f;
+  const float w = std::max(by_levels, by_spectrum);
   if (width <= 0 || std::fabs(w - width) >= 2) want.width = w;
   if (width <= 0 || std::fabs(_at - want.centre) > 0.5f) want.centre = std::round(_at * 4) / 4;
   _want.store(want, std::memory_order_relaxed);
+}
+
+// A tip in the adapter's DC is left out of the spectrum, which then has the carrier stopping short of the DC (the DC
+// further out than its end). Where it does on the tip's side, and the DC is no further from the filter's middle than a
+// tip can be (kTipDepths of the deepest sync, kDeepestMhz), the tip is taken to be at the DC. (Recorded: a VTX on R4
+// watched on B3 at 40 MS/s, the chip at 5765 MHz, the tip 0.2 MHz under its DC: 7 MHz by the levels, the picture 56
+// pixels to the left.) 0: the spectrum shows no carrier.
+float ChannelFilter::tip_reach(float sign) const {
+  const CarrierSpan::Span sp = _carrier.span();
+  if (!sp.found()) return 0;
+  const float dc = _carrier.dc();
+  float tip = sign > 0 ? sp.lo : sp.hi;
+  if (sign * (tip - dc) > 0 && sign * (_at - dc) <= kTipDepths * kDeepestMhz) tip = dc;
+  return std::max(0.f, sign * (_at - tip));
 }
 
 void ChannelFilter::taps(float width, double fs, float h[kTaps]) {
@@ -128,6 +150,7 @@ bool ChannelFilter::retune() {
   _changes.fetch_add(1, std::memory_order_relaxed);
   if (w > 0) taps(w, _fs, _h);
   _used.store({w, c}, std::memory_order_relaxed);
+  _carrier.restart();  // (the mixer moves with the middle, and the spectrum summed so far with it)
   return true;
 }
 
