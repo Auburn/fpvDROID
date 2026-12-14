@@ -21,10 +21,11 @@
 // half on the G7's recordings) and the colour path's noise much less: a signal 8 dB over the noise came out of the
 // averaging at a sync snr of 16 with its bursts no stronger than the noise over them, and up to a fifth of its
 // pixels turned into coloured snow. So line by line also wants the bursts themselves clean (NTSC): their power over
-// the colour path's noise, over the last kLines lines, kBurstOn and over to begin with, and it stays while it is over
-// kBurstOff. (Where line by line is right, 10 and more: a fair signal at a sync snr of 30, 11; clean ones 40 to 180.
-// The snowy ones, 0.7 to 1.5.)
+// the colour path's noise, over the last kLines lines, at least kBurstOff; once under it, kBurstOn to be clean again.
+// (Until kMin lines are in, the sync alone says.) Where line by line is right it is 10 and more: a fair signal at a
+// sync snr of 30, 11; clean ones 40 to 180. The snowy ones, 0.7 to 1.5.
 #pragma once
+#include <algorithm>
 #include <complex>
 #include <cstdint>
 
@@ -72,9 +73,7 @@ public:
     _good = 0;
     _last_line = -1;
     _snr = 0;
-    _b2 = _bn = 0;
-    _bn_lines = 0;
-    _bursts_clean = true;
+    _bursts = {};
   }
   // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). The burst of a signal whose sync is
   // noisier than kSnrOff is not one to take colour from line by line: its phase is mostly the noise's. Judged over
@@ -98,13 +97,15 @@ public:
 
 private:
   // What a line's burst is taken for.
-  //  each: the reference follows every burst (the sync is clean);
-  //  cut:  the same, and there is no colour to be had (the sync is noisy);
-  //  mean: the sync is noisy, and the reference follows the mean of many lines' bursts (see above).
+  //  each: the reference follows every burst (the sync is clean, and the bursts too where they could be averaged);
+  //  cut:  the same, and there is no colour to be had (the sync is noisy, and the bursts cannot be averaged);
+  //  mean: the reference follows the mean of many lines' bursts (see above): NTSC with the hold, the sync noisy or the
+  //        bursts not clean.
   enum class Way { each, cut, mean };
   Way way() const {
-    const bool clean = !_noise.noisy && (_pal || _bursts_clean || !_can_average);
-    return clean ? Way::each : _can_average && !_pal ? Way::mean : Way::cut;
+    const bool can_mean = _can_average && !_pal;
+    const bool each = !_noise.noisy && (!can_mean || _bursts.clean);
+    return each ? Way::each : can_mean ? Way::mean : Way::cut;
   }
 
   static constexpr float kSnrOff = 12, kSnrOn = 16;
@@ -113,6 +114,20 @@ private:
   static constexpr double kStep = 0.05, kDrift = 0.0005;
   static constexpr float kNoise = 0.3f;
   static constexpr float kBurstOn = 3, kBurstOff = 2;  // the bursts' power over the colour path's noise (see above)
+  // The bursts' power and the colour path's noise over them, each the mean of the last kLines lines (of `lines` so
+  // far), and whether that is clean enough for line by line (see above).
+  struct BurstsOverNoise {
+    float power = 0, noise = 0;
+    int lines = 0;
+    bool clean = true;
+    void add(std::complex<float> b, float line_noise) {
+      lines = std::min(lines + 1, kLines);
+      const float a = 1.f / static_cast<float>(lines);
+      power += a * (std::norm(b) - power);
+      noise += a * (line_noise - noise);
+      if (lines >= kMin) clean = power >= (clean ? kBurstOff : kBurstOn) * noise;
+    }
+  };
   static constexpr Calm kMeanCalm{0.1f, 3};  // Way::mean's colour is drawn this calm
   // A moderately noisy signal's colour, line by line still (Way::each), is drawn calm too (NTSC), the more the
   // noisier the sync: not at all at a sync snr of kEachHi and over, at the most (kEachCalm) at kEachLo and under.
@@ -137,11 +152,7 @@ private:
   float _snr = 0;                // the sync's snr lately (0: not known)
   bool _on = false;
   int _good = 0;                 // the colour killer's count: up with a good burst, down two with a bad one
-  // the bursts' power and the colour path's noise over them, the mean of the last kLines lines (of _bn_lines so
-  // far), and whether that is clean enough for line by line
-  float _b2 = 0, _bn = 0;
-  int _bn_lines = 0;
-  bool _bursts_clean = true;
+  BurstsOverNoise _bursts;
   // Way::mean
   bool _mean = false;            // the last burst was taken that way
   std::complex<float> _z{};      // the mean of the last kLines bursts, against the reference ...
