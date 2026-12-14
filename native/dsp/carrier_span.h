@@ -72,11 +72,13 @@ private:
   const float _dc;
   const std::unique_ptr<Fft> _fft;
   const std::vector<float> _win;
-  // the stretch being filled and how much of it is, samples to the next stretch, its bins, and the spectrum so far
-  // (in the mixer's frame: started again when the mixer moves) and of how many stretches
-  std::array<std::complex<float>, kN> _buf, _bins;
-  int _fill = 0, _skip = 0, _windows = 0;
+  // the spectrum so far (in the mixer's frame: started again when the mixer moves) and of how many stretches, the
+  // stretch being filled and how much of it is, samples to the next stretch, and its bins. (The sum first: within
+  // reach of arm64's paired loads and stores from the object's start. Behind the stretch's 2 KiB it was summed into
+  // a load and a store at a time, five instructions more for every eight bins.)
   std::array<double, kN> _pow{};
+  int _windows = 0, _fill = 0, _skip = 0;
+  std::array<std::complex<float>, kN> _buf, _bins;
   std::atomic<Span> _span{};
 };
 
