@@ -30,7 +30,7 @@ namespace kp {
 class ScanPlan {
 public:
   static constexpr double kStep = 20e6;
-  static constexpr double kEdge = 16.5e6;  // usable +- span at 40 MS/s (BW40 DFIR is flat to ~17 MHz)
+  static constexpr double kEdge = 16.5e6;  // usable +- span at 40 MS/s (BW40 filter 3.5 dB down: bw40_passband_db)
   static constexpr double kGrid = 5e6;     // the chip puts each hardware centre on this grid
   // An extra step is centred so that this much either side of the middle of the signal fits (the widest hump
   // find_step_signals takes), or, for a signal of which only one end was seen, this far inside that end. The chip

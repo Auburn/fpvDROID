@@ -93,6 +93,20 @@ std::vector<float> Psd::db() const {
   return out;
 }
 
+float bw40_passband_db(double offset_hz) {
+  // 0, 0.5, .. 20 MHz
+  static constexpr float kDb[] = {0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   -0.1f, -0.1f, 0.1f,  0.2f,
+                                  0.1f,  0.1f,  0.f,   -0.1f, -0.3f, -0.6f, -0.8f, -1.0f, -1.1f, -1.2f, -1.1f,
+                                  -1.1f, -1.1f, -1.2f, -1.3f, -1.4f, -1.9f, -2.2f, -2.6f, -2.8f, -3.1f, -3.4f,
+                                  -3.5f, -3.6f, -3.8f, -4.3f, -4.7f, -5.2f, -5.7f, -5.9f};
+  constexpr int kLast = static_cast<int>(std::size(kDb)) - 1;
+  const double x = std::fabs(offset_hz) / 0.5e6;
+  const int i = static_cast<int>(x);
+  if (i >= kLast) return kDb[kLast];
+  const float f = static_cast<float>(x - i);
+  return kDb[i] + (kDb[i + 1] - kDb[i]) * f;
+}
+
 std::vector<float> smooth_db(const std::vector<float> &db, double bin_hz) {
   const int n = static_cast<int>(db.size());
   const int hw = std::max(2, static_cast<int>(0.3e6 / bin_hz));
@@ -190,6 +204,16 @@ constexpr int64_t kAverageMs = 5000;  // a bin seen this recently is averaged wi
 constexpr double kBridgeHz = 3e6;     // the widest gap get() fills in
 constexpr size_t kAnchorBins = 4;     // overlap with fresh bins needed to carry their floor over (2 MHz)
 constexpr float kAnchorDb = 3.f;      // ... and how far under this step's own quartile it has to be
+
+// A retune's spectrum (fftshifted, fs wide, centred on the hardware centre) with the chip's passband taken out: at
+// 40 MS/s, the rate every scan and sweep step is taken at (bw40_passband_db); at another rate, as it is.
+std::vector<float> passband_out(std::vector<float> db, double fs) {
+  if (fs != 40e6) return db;
+  const int n = static_cast<int>(db.size());
+  const double bin = fs / n;
+  for (int i = 0; i < n; i++) db[i] -= bw40_passband_db((i - n / 2) * bin);
+  return db;
+}
 }  // namespace
 
 TimedBins::TimedBins(double lo_hz, double hi_hz, double bin_hz)
@@ -210,30 +234,14 @@ void TimedBins::forget(double lo_hz, double hi_hz, int64_t older_than_ms) {
 BandMap::BandMap(double lo_hz, double hi_hz, double bin_hz)
     : _bins(lo_hz, hi_hz, bin_hz), _db(static_cast<size_t>(_bins.size()), kNone) {}
 
-float bw40_passband_db(double offset_hz) {
-  // 0, 0.5, .. 20 MHz
-  static constexpr float kDb[] = {0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   0.f,   -0.1f, -0.1f, 0.1f,  0.2f,
-                                  0.1f,  0.1f,  0.f,   -0.1f, -0.3f, -0.6f, -0.8f, -1.0f, -1.1f, -1.2f, -1.1f,
-                                  -1.1f, -1.1f, -1.2f, -1.3f, -1.4f, -1.9f, -2.2f, -2.6f, -2.8f, -3.1f, -3.4f,
-                                  -3.5f, -3.6f, -3.8f, -4.3f, -4.7f, -5.2f, -5.7f, -5.9f};
-  constexpr int kLast = static_cast<int>(sizeof kDb / sizeof kDb[0]) - 1;
-  const double x = std::fabs(offset_hz) / 0.5e6;
-  const int i = static_cast<int>(x);
-  if (i >= kLast) return kDb[kLast];
-  const float f = static_cast<float>(x - i);
-  return kDb[i] + (kDb[i + 1] - kDb[i]) * f;
-}
-
 void BandMap::add(const std::vector<float> &smoothed, double fs, double centre_hz, double use_hz, int64_t now_ms) {
   const int n = static_cast<int>(smoothed.size());
   if (n < 16 || fs <= 0) return;
   const double bin = fs / n;
-  // The chip's passband out (at 40 MS/s, the rate every retune is taken at): left in, an empty band's floor falls
-  // 3.5 dB from a step's centre to its edges, every step draws as a hump, and the DC points the next pass fills from
-  // its steps' edges, 15 MHz off their centres, as dips of 2-2.5 dB every 15 MHz.
-  std::vector<float> sm(smoothed);
-  if (std::fabs(fs - 40e6) < 1e3)
-    for (int i = 0; i < n; i++) sm[i] -= bw40_passband_db((i - n / 2) * bin);
+  // Left in, the chip's passband would make an empty band's floor fall 3.5 dB from a step's centre to its edges: every
+  // step would draw as a hump, and the DC points the next pass fills from its steps' edges, 15 MHz off their centres,
+  // as dips of 2-2.5 dB every 15 MHz.
+  const std::vector<float> sm = passband_out(smoothed, fs);
   // the floor: the lower quartile of the part that is used (the RX filter's roll-off beyond it would pull it down)
   std::vector<float> in;
   for (int i = 0; i < n; i++)

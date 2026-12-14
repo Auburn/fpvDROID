@@ -108,7 +108,7 @@ static void the_floor_is_flat_and_empty() {
   }
   CHECK(unseen == 0);   // the DC points of one pass are seen by the next
   CHECK(lo > -1 && hi < 1.5f);
-  float dip = 0;  // the deepest 1.5 MHz (3 bins) under the median of the 12 MHz around it
+  float dip = 0;  // the deepest 1.5 MHz (3 bins) under the median of the 13.5 MHz (27 bins) around it
   for (size_t i = 12; unseen == 0 && i + 15 <= db.size(); i++) {
     std::vector<float> around(db.begin() + static_cast<long>(i) - 12, db.begin() + static_cast<long>(i) + 15);
     dip = std::min(dip, (db[i] + db[i + 1] + db[i + 2]) / 3 - median_of(around));

@@ -59,10 +59,11 @@ private:
 constexpr double kDcNotchHz = 0.75e6;
 
 // The chip's passband at 40 MS/s (its BW40 filter): an empty band's floor at offset_hz from the hardware centre, dB
-// against its level near the centre. Flat to 7 MHz, -1.2 dB at 10, -2.2 at 14, -3.5 at 16.5 (ScanPlan::kEdge), -5.9
-// at 20 (0 within 3 MHz: what the DC point puts there is not the filter's). Measured 2026-12-13 on three empty-band
-// recordings of the Pixel 8 Pro's adapter at 15 dB, both sides alike; the LG G7's at 30-45 dB roll off the same
-// to 0.3 dB.
+// against its level at 3.5-7 MHz. Flat to 7 MHz, -1.2 dB at 10, -2.2 at 14, -3.5 at 16.5 (ScanPlan::kEdge), -5.9 at
+// 20. 0 within 3 MHz: the floor rises there towards the DC point (+0.3 dB at 2 MHz, +1 at 1), which is not the
+// filter's, and is left in. Measured 2026-12-13 on three empty-band recordings of the Pixel 8 Pro's adapter at 15 dB:
+// the mean of both sides (the upper reads up to 0.6 dB under the lower past 7 MHz); the LG G7's at 30-45 dB roll off
+// the same to 0.3 dB.
 float bw40_passband_db(double offset_hz);
 
 // A spectrum (Psd::db(), bins of bin_hz) median-smoothed over +-0.3 MHz: the DC line and narrow spurs taken out. What
