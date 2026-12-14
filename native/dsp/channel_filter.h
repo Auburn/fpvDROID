@@ -21,9 +21,9 @@
 // drawn 4.7 us late, the picture 63 pixels to the left. The spectrum shows the tip where it is, whatever the noise
 // (carrier_span.h), and the filter is made at least wide enough to reach that (steer).
 //
-// fpvDROID: and while there is no lock, around a weak signal well off the middle of the stream. Under its threshold
-// an FM discriminator's output is pulled towards the middle of the band of noise it is given, the harder the
-// further the signal is from it. A VTX whose carrier sits 2 to 3 MHz under the frequency the stream is tuned to (a
+// The filter goes in while there is no lock too, around a weak signal well off the middle of the stream. Under its
+// threshold an FM discriminator's output is pulled towards the middle of the band of noise it is given, the harder
+// the further the signal is from it. A VTX whose carrier sits 2 to 3 MHz under the frequency the stream is tuned to (a
 // channel picked without a scan, or a VTX that drifted) has its sync tip 6 to 8 MHz under the middle, where the
 // pull is strongest: the sync's depth folds from 1.3 MHz to 0.6 at 2 MHz off and to nothing at 3 (a G7 recording,
 // 2026-12-13, at 30 dB), and no acquisition ever finds it, though the same samples tuned to the carrier decode.
@@ -36,7 +36,7 @@
 // climbs whatever slope the noise has: none at 20 MS/s, where the stream is tuned to the chip's middle, but at 40
 // MS/s the stream is tuned 7 MHz off it and the adapter's noise falls 5 dB towards the band's edges, so the mean
 // is 0.5 to 0.8 MHz towards the chip's middle, and the filter would walk there. So it goes no further than
-// kAcqReach, and with no lock after kAcqS it is given up, and not put in again for kAcqRestS: on a channel with
+// kAcqReach, and with no lock after kAcqGiveUpS it is given up, and not put in again for kAcqRestS: on a channel with
 // nothing on it, the filter is in for at most half of the time. A signal on its tuning, acquired at the first
 // stretch, as clean ones are, is decoded as it was to the bit.
 //
@@ -117,9 +117,10 @@ private:
   static constexpr float kOn = 24, kOff = 36, kDepths = 6, kMinMhz = 7, kMaxMhz = 13;
   static constexpr float kMinDepth = 1.0f;  // MHz: a sync depth below any transmitter's (they are 1.3 to 2.0)
   // While acquiring (see above): a mean this far off the middle (MHz) puts the filter there, and none further than
-  // kAcqReach; the filter is given up after kAcqS without a lock, and not put in again for kAcqRestS.
+  // kAcqReach; the filter is given up after kAcqGiveUpS without a lock, and not put in again for kAcqRestS. (Not
+  // acquire.h's kAcqS: that is how long a stretch is.)
   static constexpr float kAcqOff = 0.5f, kAcqReach = 5.f;
-  static constexpr double kAcqS = 1.0, kAcqRestS = 1.0;
+  static constexpr double kAcqGiveUpS = 1.0, kAcqRestS = 1.0;
   static constexpr double kJudgeS = 0.1;    // in is judged over about this long,
   static constexpr double kLeaveS = 1.0;    // out again over about this long;
   static constexpr double kLostS = 1.0;     // out when the lock has been gone for this long;
@@ -130,6 +131,8 @@ private:
   static constexpr float kTipDepths = 1.75f, kDeepestMhz = 2.6f;
 
   void fir(const float *s, int n, std::vector<float> &out) const;
+  bool steer_acquiring(const Sync &s, double seconds, Shape &want);  // steer() while acquiring
+  void out(Shape &want);                                              // steer(): the filter out
   float tip_reach(float sign) const;  // steer(): from the filter's middle out to the tip where the spectrum has it
 
   double _fs;
@@ -141,10 +144,13 @@ private:
   // the filter's middle and the sync depth, both smoothed (_at_n: times measured); and the deepest sync depth seen
   NoisyLatch _noise{kOn, kOff};
   double _lost = 0;
-  uint64_t _missed = 0;  // Sync::missed as last seen
-  bool _acq_on = false;   // acquisition has the filter, for so long,
-  double _acq_for = 0;
-  double _acq_rest = 0;   // ... and may have it again once this is down to 0
+  // steer_acquiring(): Sync::missed as last seen; whether acquisition has the filter, and for how long; and how long
+  // until it may have it again (at 0 and under)
+  struct Acquiring {
+    uint64_t missed = 0;
+    bool on = false;
+    double on_for = 0, rest = 0;
+  } _acq;
   float _at = 0, _now = 0, _depth = 0, _tip_reach = 0;  // (_tip_reach: the farthest tip_reach() lately)
   int _at_n = 0;
   // retune(), run(): the filter in use, its taps, the stream's last kHistory samples (I and Q), and a chunk

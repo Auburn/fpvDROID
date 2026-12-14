@@ -18,60 +18,15 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   Shape want = _want.load(std::memory_order_relaxed);
   const float width = want.width;
   if (s.snr <= 0) {
-    // fpvDROID: while acquiring, the filter where the mean of the last stretch that found nothing says the signal
-    // lies (see the header). Begun by a mean kAcqOff or more off the middle; given up, and not begun again for
-    // kAcqRestS, when it would go further than kAcqReach or has gone on for kAcqS without a lock.
-    if (s.acquiring) {
-      _acq_rest -= seconds;
-      if (_acq_on) _acq_for += seconds;
-      if (s.missed != _missed) {
-        _missed = s.missed;
-        const float m = s.missed_mean;
-        if (_acq_on && (std::fabs(m) > kAcqReach || _acq_for > kAcqS)) {
-          KP_LOGD("channel filter: acquisition's filter given up (mean %+.2f MHz, %.1f s)", m, _acq_for);
-          _acq_on = false;
-          _acq_rest = kAcqRestS;
-          want.width = 0;
-          _want.store(want, std::memory_order_relaxed);
-          _at_n = 0;
-          _noise.reset();
-          return;
-        }
-        if (_acq_on || (_acq_rest <= 0 && std::fabs(m) >= kAcqOff && std::fabs(m) <= kAcqReach)) {
-          if (!_acq_on) _acq_for = 0;
-          _acq_on = true;
-          _lost = 0;
-          const float c = std::round(m * 4) / 4;
-          if (width <= 0 || c != want.centre) {
-            // In, as wide as for the transmitter that swings widest, and taken for a noisy sync, so that it stays in
-            // once a lock comes, until the sync has been clean for a while. (One in from the lock before keeps its
-            // width, and its place where that is the mean's.)
-            if (width <= 0) {
-              want.width = kMaxMhz;
-              _noise.set_noisy();
-            }
-            want.centre = c;
-            _want.store(want, std::memory_order_relaxed);
-            _at_n = 0;
-            KP_LOGD("channel filter: acquisition puts it at %+.2f MHz", c);
-          }
-          return;
-        }
-      }
-      if (_acq_on) return;  // (and the rule below is not this filter's)
-    }
+    // While acquiring, the filter may be where the stretches that found nothing say the signal lies.
+    if (s.acquiring && steer_acquiring(s, seconds, want)) return;
     // No lock, or no levels yet. The filter stays as it is, which a weak signal needs to be found again; but not
     // for long, in case it is the filter that is in the way.
-    if (s.acquiring && width > 0 && (_lost += seconds) > kLostS) {
-      want.width = 0;
-      _want.store(want, std::memory_order_relaxed);
-      _at_n = 0;
-      _noise.reset();
-    }
+    if (s.acquiring && width > 0 && (_lost += seconds) > kLostS) out(want);
     return;
   }
   _lost = 0;
-  _acq_on = false;  // (the lock's levels steer from here on)
+  _acq.on = false;  // (the lock's levels steer from here on)
   // Where the middle of the signal's swing is: 1.75 sync depths above the tip, with the tip and the depth as the
   // decoder has them now. A weak signal's levels are not the transmitter's: they are pulled towards the middle of
   // whatever band reaches the discriminator, which is the filter's own middle once it is in, and the depth
@@ -113,6 +68,54 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   if (width <= 0 || std::fabs(w - width) >= 2) want.width = w;
   if (width <= 0 || std::fabs(_at - want.centre) > 0.5f) want.centre = std::round(_at * 4) / 4;
   _want.store(want, std::memory_order_relaxed);
+}
+
+// While acquiring: the filter where the mean of the last stretch that found nothing says the signal lies (see the
+// header). Begun by a mean kAcqOff or more off the middle; given up, and not begun again for kAcqRestS, when it would
+// go further than kAcqReach or has gone on for kAcqGiveUpS without a lock. True: it has the filter (and the rule for a
+// lost lock is not its).
+bool ChannelFilter::steer_acquiring(const Sync &s, double seconds, Shape &want) {
+  _acq.rest -= seconds;
+  if (_acq.on) _acq.on_for += seconds;
+  if (s.missed == _acq.missed) return _acq.on;  // (no stretch has ended since)
+  _acq.missed = s.missed;
+  const float m = s.missed_mean;
+  if (_acq.on && (std::fabs(m) > kAcqReach || _acq.on_for > kAcqGiveUpS)) {
+    KP_LOGD("channel filter: acquisition's filter given up (mean %+.2f MHz, %.1f s)", m, _acq.on_for);
+    _acq.on = false;
+    _acq.rest = kAcqRestS;
+    out(want);
+    return true;
+  }
+  if (!_acq.on) {
+    if (_acq.rest > 0 || std::fabs(m) < kAcqOff || std::fabs(m) > kAcqReach) return false;
+    _acq.on = true;
+    _acq.on_for = 0;
+  }
+  _lost = 0;
+  const float c = std::round(m * 4) / 4;
+  if (want.width <= 0 || c != want.centre) {
+    // In, as wide as for the transmitter that swings widest, and taken for a noisy sync, so that it stays in once a
+    // lock comes, until the sync has been clean for a while. (One in from the lock before keeps its width, and its
+    // place where that is the mean's.)
+    if (want.width <= 0) {
+      want.width = kMaxMhz;
+      _noise.set_noisy();
+    }
+    want.centre = c;
+    _want.store(want, std::memory_order_relaxed);
+    _at_n = 0;
+    KP_LOGD("channel filter: acquisition puts it at %+.2f MHz", c);
+  }
+  return true;
+}
+
+// Out; the levels and the sync's noise are measured afresh when it comes in again.
+void ChannelFilter::out(Shape &want) {
+  want.width = 0;
+  _want.store(want, std::memory_order_relaxed);
+  _at_n = 0;
+  _noise.reset();
 }
 
 // A tip in the adapter's DC is left out of the spectrum, which then has the carrier stopping short of the DC (the DC
