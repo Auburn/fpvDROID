@@ -108,7 +108,7 @@ std::vector<cf> &Radio::path_b(const Bank &b) {
 // The watched stream read for its level (GainControl): what was looked through of the bank's path A, and of its
 // path B when both antennas are in use (they share the gain; null: A alone).
 void Radio::watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms) {
-  if (!_gain.watch({b.fs, b.shift_hz, b.gain_db, b.gen}, a, lb, t_ms)) return;
+  if (!_gain.watch(b.seen(), a, lb, t_ms)) return;
   const double before = _gain.asked_db();
   const double db = write_watch_gain();
   if (_gain.held())
