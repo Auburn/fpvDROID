@@ -49,6 +49,7 @@ void Radio::handle_watch_hdz(Bank &b) {
             _hdz_band == hdz::Band::Narrow ? ", narrow band" : "");
     auto made = std::make_unique<HdzWatch>(HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band},
                                            _hdz_settings, _gate.sink());
+    KP_LOGI("radio: HDZero's resampler in %s floats", made->half_floats() ? "16-bit" : "32-bit");
     std::lock_guard<std::mutex> l(_m);
     _hdz = std::move(made);
   } else if (b.gen != _watch_gen) {
@@ -60,7 +61,7 @@ void Radio::handle_watch_hdz(Bank &b) {
     _iqb_fresh = false;
     record_bank(b);
   }
-  if (const std::optional<double> level = _hdz->bank(b.data, b.t_sampled)) hdz_gain(*level);
+  hdz_gain(b, _hdz->bank(b.data, b.t_sampled));
   if (const hdz::Band band = _hdz->band(); band != _hdz->setup().band) {  // the VTX is in the other band: made again
     KP_LOGI("radio: HDZero in the %s band", hdz::band_name(band));
     _hdz_band = band;
@@ -68,13 +69,13 @@ void Radio::handle_watch_hdz(Bank &b) {
   blocks_lost(b, now_ms());  // what the stream lost while the phone was busy, for late_busy
 }
 
-// The HDZero watch's level, another stretch on: the gain follows it while it is left to the app (GainControl,
-// hdz_gain.h).
-void Radio::hdz_gain(double level) {
+// A bank of the HDZero watch and its level sums: the gain follows the level while it is left to the app, a stretch
+// of the banks the chip took at the gain in use at a time (GainControl::hdz_bank, hdz_gain.h).
+void Radio::hdz_gain(const Bank &b, const HdzLevel::Looked &l) {
   const double before = _gain.asked_db();
-  if (!_gain.hdz_level(level)) return;
+  if (!_gain.hdz_bank(b.seen(), l)) return;
   const double db = write_watch_gain();
-  KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, level);
+  KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, _gain.hdz_read());
 }
 
 // The HDZero watch that was on, if one was, is over: its decoder goes, and its threads with it. Out of the status's

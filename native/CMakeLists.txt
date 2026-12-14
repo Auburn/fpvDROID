@@ -9,10 +9,11 @@ set(FPVDROID_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
-add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/channel_filter.cpp
-            dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp
-            dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp dsp/picture_filters.cpp dsp/spectrum.cpp
-            dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/vert_sync.cpp dsp/log.cpp)
+add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
+            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp
+            dsp/filter_colour.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
+            dsp/picture_filters.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp
+            dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)
@@ -64,8 +65,8 @@ if(FPVDROID_RADIO)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
   # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/blind_spot_repair.cpp
-      radio/combine.cpp
+  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/radio_watch.cpp
+      radio/analog_gain.cpp radio/blind_spot_repair.cpp radio/combine.cpp
       radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
       radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp
       radio/thread_placement.cpp)
@@ -122,14 +123,14 @@ if(NOT ANDROID)
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/recording.cpp
-                 radio/steps.cpp)
+                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp
+                 radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
   # the analog Auto gain's rule on level traces, through a model of the receiver's limiter
-  add_executable(kp_gain_tests tests/gain_tests.cpp radio/gain_control.cpp)
+  add_executable(kp_gain_tests tests/gain_tests.cpp radio/analog_gain.cpp radio/gain_control.cpp)
   target_include_directories(kp_gain_tests PRIVATE radio)
   target_compile_options(kp_gain_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(gain kp_gain_tests)

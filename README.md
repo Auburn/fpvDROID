@@ -1,10 +1,13 @@
+[![discord](https://img.shields.io/discord/1579541820348567585?logo=discord "Discord")](https://discord.gg/3shCmk8Fq2)
+[![GitHub Downloads (all assets, latest release)](https://img.shields.io/github/downloads/Auburn/fpvDROID/latest/total)](https://github.com/Auburn/fpvDROID/releases/latest)
+
 # fpvDROID
 
 fpvDROID turns an Android phone into an FPV VRX. Plug a cheap USB Wi-Fi adapter with the RTL8812BU chip into the phone, and watch 5.8Ghz analog or HDZero video feeds.
 
 Glass to glass latency, measured with a 240fps camera:
 - 9ms first pixel
-- 15ms average
+- 17ms average
 
 ![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/12f6ec39-aa7e-4cf1-b296-7af7aaf47928)
 

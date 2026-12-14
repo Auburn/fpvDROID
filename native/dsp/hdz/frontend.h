@@ -12,6 +12,7 @@
 #include "datalink.h"
 #include "doubt.h"
 #include "mode.h"
+#include "mrc.h"
 #include "resample.h"
 #include "symbol_kind.h"
 
@@ -291,6 +292,9 @@ class FrontEnd {
   // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
   // doubts are first asked for: without them nothing is where it was not)
   CarrierNoise carriers_;
+  // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
+  // the end, so that the members above stay where they were)
+  Mrc mrc_;
 };
 
 }  // namespace hdz

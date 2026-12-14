@@ -184,6 +184,8 @@ private:
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
+    // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
+    GainControl::BankSeen seen() const { return {fs, shift_hz, gain_db, gen}; }
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
@@ -198,18 +200,16 @@ private:
   void begin_scan();
   void begin_sweep();
   void begin_test();
-  // a watched bank of an analog watch, step by step (handle_watch)
+  // a watched bank of an analog watch, step by step (radio_watch.cpp)
   void handle_watch(Bank &b);
   void new_front_end(const Bank &b);
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void take_diversity(double fs);
-  void watch_laid_out(const Bank &b, double at_db, bool repair, int64_t t_ms);
-  void watch_from_words(const Bank &b, double at_db, int64_t t_ms);
-  double repair_gain(double at_db) const;
-  void watch_gain(const Bank &b, const GainControl::Looked &a, const GainControl::Looked *lb, double at_db,
-                  int64_t t_ms);
+  void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
+  void watch_from_words(const Bank &b, int64_t t_ms);
+  void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
   double write_watch_gain();
   std::vector<cf> &path_b(const Bank &b);
   void record_bank(const Bank &b);
@@ -229,7 +229,7 @@ private:
   void scan_step_done();
   void finish_scan();
   void add_spectrum(const std::vector<float> &db, double centre_hz);
-  static void unpack(const Bank &b, Path path, std::vector<cf> &out, GainControl::Looked *looked = nullptr);
+  static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
 
@@ -238,7 +238,7 @@ private:
   // step; then the scan ends (finish_scan).
   void begin_watch_hdz(double hz);
   void handle_watch_hdz(Bank &b);
-  void hdz_gain(double level);
+  void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
   void end_hdz();
   bool start_hdz_steps();
   void handle_scan_hdz(Bank &b);
@@ -253,7 +253,7 @@ private:
   int _watch_rate = 1;
   Kind _watch_kind = Kind::Analog;   // what the watch decodes
   Kind _resume_kind = Kind::Analog;  // what the scan's _resume_hz is
-  double _gain_max = 0;              // the receiver's top gain (HDZero's follows the level up to it)
+  double _gain_max = 0;              // the receiver's top gain (HDZero's Auto goes no higher, nor past HdzGain::kTop)
   int _paths = 1;                    // the adapter's paths (2: antenna B is there)
   // 40 MS/s giving way to 20 MS/s in a watch. One for the process, like this Radio: open() clears a fallback, but
   // not its "no more falling back", nor a fallback because 40 MS/s never streamed. Locks for itself (taken inside
@@ -315,7 +315,6 @@ private:
   // (path_b(), watch_laid_out()).
   std::vector<cf> _iq, _iqb;
   bool _iqb_fresh = false;    // _iqb is this bank's
-  StampedGain _stamps;  // the gain each watched bank was taken at
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;

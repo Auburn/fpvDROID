@@ -110,6 +110,7 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
     return q.blocks >= 64 || q.batches >= 64 || (wait_for_decoder && q.frames > 0);
   };
   Played played;
+  HdzLevel level;  // the banks' level, a stretch at a time, as the gain reads it
   const auto t0 = Clock::now();
   Clock::duration waited{};
   bool waits = true;  // until a wait of 2 s was not enough
@@ -126,7 +127,8 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
         waited += Clock::now() - tw;
       }
       const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-      if (const std::optional<double> lv = watch.bank(bank, now)) played.levels++, played.level = *lv;
+      level.add(watch.bank(bank, now));
+      if (const std::optional<HdzLevel::Read> lv = level.stretch(40e6)) played.levels++, played.level = lv->rms();
     }
   played.waited_s = std::chrono::duration<double>(waited).count();
   return played;

@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
 #include <sstream>
 #include <stdexcept>
 
@@ -54,74 +53,6 @@ std::vector<float> spectrum_db(const std::vector<cf> &x) {
   psd.add(x.data(), x.size());
   return psd.db();
 }
-
-// n of a bank's 64-bit words at p as samples of one path: its I in the 12 bits from kShift up, its Q in the next 12
-// (la_i / la_q). (The shift a constant: with it a variable the loop shifts every word once more.)
-template <int kShift>
-void unpack_words(const uint8_t *p, size_t n, cf *out) {
-  for (size_t i = 0; i < n; i++) {
-    uint64_t w;
-    std::memcpy(&w, p + 8 * i, 8);
-    w >>= kShift;
-    out[i] = cf(static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w)));
-  }
-}
-
-// The same of path A (0: I [11:0], Q [23:12]) or path B (1: the same 24 bits up, kDmaBothPaths8822b).
-void unpack_path(int path, const uint8_t *p, size_t n, cf *out) {
-  if (path)
-    unpack_words<24>(p, n, out);
-  else
-    unpack_words<0>(p, n, out);
-}
-
-// A watched bank's words as the combiner's two paths (Combiner::Paths): a stretch of a path is unpacked when the
-// combiner asks for it. On the way the gain's watch has its samples of each path looked through
-// (GainControl::look): every one of them once and in the bank's order, whatever the combiner asks for twice or not
-// at all (in select mode it leaves most of the path it does not use alone).
-class BankPaths final : public Combiner::Paths {
-public:
-  BankPaths(const uint8_t *words, size_t ns) : _words(words), _ns(ns) {}
-  void fetch(int path, size_t from, size_t n, cf *out) override {
-    unpack_path(path, _words + 8 * from, n, out);
-    if (from + n <= _seen[path]) return;  // (looked through before)
-    look_up_to(path, from);
-    const size_t next = to_look_at(_seen[path]);
-    if (next < from + n) GainControl::look(out + (next - from), from + n - next, _looked[path]);
-    _seen[path] = from + n;
-  }
-  // What the gain's watch reads of a path, once the combiner has had the bank.
-  const GainControl::Looked &looked(int path) {
-    look_up_to(path, _ns);
-    return _looked[path];
-  }
-
-private:
-  static constexpr size_t kStride = GainControl::kStride;
-  // The first sample from `at` on that the gain's watch looks at.
-  static size_t to_look_at(size_t at) { return (at + kStride - 1) / kStride * kStride; }
-  // The path looked through up to sample `to`, where the combiner did not ask for what lies before it: the
-  // samples to look at picked out of the words (kSome: those of one of select mode's blocks at a time).
-  void look_up_to(int path, size_t to) {
-    constexpr size_t kSome = Combiner::kBlock / kStride;
-    uint8_t words[8 * kSome];
-    float picked[2 * kSome];  // (floats: nothing fills them first, as it would samples)
-    cf *const some = reinterpret_cast<cf *>(picked);
-    size_t i = to_look_at(_seen[path]);
-    while (i < to) {
-      size_t k = 0;
-      for (; k < kSome && i < to; k++, i += kStride) std::memcpy(words + 8 * k, _words + 8 * i, 8);
-      unpack_path(path, words, k, some);
-      GainControl::look(some, k, _looked[path], 1);
-    }
-    _seen[path] = std::max(_seen[path], to);
-  }
-
-  const uint8_t *_words;
-  size_t _ns;  // samples in the bank
-  GainControl::Looked _looked[2];
-  size_t _seen[2] = {0, 0};  // how far into the bank each path is looked through
-};
 
 // The receiver's reason for stopping, as the fallback rules know it (they build without wifi-sdr).
 FallbackPolicy::Stopped stopped_of(wsdr::RxGaveUp g) {
@@ -385,24 +316,6 @@ Radio::ComboStatus Radio::combine_status() {
   return _comb_status;
 }
 
-// One path's samples out of a bank's 64-bit words, laid out whole (unpack_words). looked: with what the clipping
-// watch reads of them (GainControl::look).
-void Radio::unpack(const Bank &b, Path path, std::vector<cf> &out, GainControl::Looked *looked) {
-  const size_t ns = b.data.size() / 8;
-  out.resize(ns);
-  unpack_path(path, b.data.data(), ns, out.data());
-  if (looked) GainControl::look(out.data(), ns, *looked);
-}
-
-// Path B of the bank in hand, unpacked the first time something asks for it (combining, a recording).
-std::vector<cf> &Radio::path_b(const Bank &b) {
-  if (!_iqb_fresh) {
-    unpack(b, kPathB, _iqb);
-    _iqb_fresh = true;
-  }
-  return _iqb;
-}
-
 // The debug recording's share of a watched bank (path A of it is in _iq): both paths as they came in, path B
 // unpacked only while a recording writes it.
 void Radio::record_bank(const Bank &b) {
@@ -618,27 +531,6 @@ void Radio::fall_back(double hz) {
   tune(hz, 2, true);  // as a watch: off-centre tuning picks the centre for 20 MS/s
 }
 
-// The gain Blind spot repair is told for a bank: the one it was taken at, or with no stamp to go by (the chip's own
-// gain control) the one asked.
-double Radio::repair_gain(double at_db) const { return at_db >= 0 ? at_db : _gain.asked_db(); }
-
-// The watched stream read for its level (GainControl): what was looked through of the bank's path A, and of its
-// path B when both antennas are in use (they share the gain; null: A alone), at the gain the bank was taken at (< 0:
-// not known).
-void Radio::watch_gain(const Bank &b, const GainControl::Looked &a, const GainControl::Looked *lb, double at_db,
-                       int64_t t_ms) {
-  _gain.stream_is(b.fs, b.shift_hz);
-  if (!_gain.watch(a, lb, at_db, t_ms)) return;
-  const double before = _gain.asked_db();
-  const double db = write_watch_gain();
-  if (_gain.held())
-    KP_LOGI("radio: gain to %.0f dB, held there: %.0f MS/s with the carrier %.1f MHz off the stream's centre", db,
-            b.fs / 1e6, b.shift_hz / 1e6);
-  else
-    KP_LOGI("radio: gain to %.0f dB: the stream %s (size %.0f counts)", db,
-            db < before ? "is at the receiver's ceiling" : "has room for more", _gain.size());
-}
-
 // The app's pick for the watch has changed (GainControl): it goes to the receiver as the gain alone, which it writes
 // to the chip while the stream runs (patches/README.md): nothing restarts and no samples are lost, at most the line
 // the change falls in shows it. Returns the gain, dB.
@@ -670,125 +562,6 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, i
   _snr_t_ms = now_ms();
   std::lock_guard<std::mutex> l(_m);
   _snr_db = snr;
-}
-
-// One bank of a watch: both antennas' samples in, a block of discriminator output on to the decode thread.
-void Radio::handle_watch(Bank &b) {
-  double req;
-  int req_rate;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    req = _req_hz;
-    req_rate = _req_rate;
-  }
-  if (!b.tuned_to(req, wsdr::Receiver::rate_of(req_rate))) return;  // (the rate: a fallback's change of it)
-  const int64_t t = now_ms();
-  // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
-  bool give_up = false;
-  if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) new_front_end(b);
-  else if (b.gen != _watch_gen) give_up = stream_restarted(b, t);
-  if (give_up || blocks_lost(b, t)) {
-    fall_back(req);
-    return;
-  }
-  // After a restart, or banks lost on the way here, this bank does not follow on from the last one.
-  const bool gap = b.gen != _watch_gen || b.seq != _watch_seq + 1;
-  _watch_gen = b.gen;
-  _watch_seq = b.seq;
-  _iqb_fresh = false;
-  take_diversity(b.fs);
-  if (gap) _combiner.cut();  // (it must not delay a path with samples from before the hole)
-  // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
-  // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, a recording,
-  // the repair. The rest of the time the combiner takes both paths from the bank's words itself.
-  const double at_db = _stamps.of(b.gain_db, b.gen, _gain.asked_db());  // (< 0: not known)
-  const bool repair = _repair.wanted(b.shift_hz);
-  if (both_paths() && !repair && !snr_due(t) && !_rec.wanted())
-    watch_from_words(b, at_db, t);
-  else
-    watch_laid_out(b, at_db, repair, t);
-  note_combiner(b.fs, t);
-  demod_for_decoder(gap, b.t_sampled);
-}
-
-// A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read
-// and changed there by what wants them so, and then combined: path B lined up and turned into step with A, and both
-// weighted by their SNR (Combine) or the cleaner of the two taken (Best), in place of A in _iq. at_db: the gain the
-// bank was taken at (StampedGain; < 0: not known). repair: Blind spot repair is at work on this bank.
-void Radio::watch_laid_out(const Bank &b, double at_db, bool repair, int64_t t_ms) {
-  GainControl::Looked looked[2];
-  unpack(b, kPathA, _iq, &looked[kPathA]);
-  const bool both = both_paths();
-  if (both) {
-    unpack(b, kPathB, _iqb, &looked[kPathB]);
-    _iqb_fresh = true;
-  }
-  watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, at_db, t_ms);
-  measure_snr(_iq, b.fs, b.shift_hz, t_ms);  // path A, as without combining
-  record_bank(b);
-  // the chip's DC filter undone on each path in use, ahead of the combiner, at the gain the bank was taken at
-  _repair.bank({b.fs, b.shift_hz, repair_gain(at_db)}, repair, t_ms, _iq, both ? &_iqb : nullptr);
-  if (both) _combiner.process(_iq.data(), _iqb.data(), std::min(_iq.size(), _iqb.size()));
-}
-
-// A watched bank of both antennas where nothing wants its paths laid out: the combiner has each block of them from
-// the bank's words as it gets to it (BankPaths), and makes the same stream of them in _iq, to the bit. Laid out
-// first, a 40 MS/s bank's two paths are 128 KiB of floats that go out to the next cache and come back for the
-// combiner, and Best has seven eighths of the path it does not use unpacked for nothing. MEASURED on an LG G7 at
-// 40 MS/s, the DSP thread's share of its time at work: Combine 0.745 -> 0.731, Best 0.604 -> 0.587.
-void Radio::watch_from_words(const Bank &b, double at_db, int64_t t_ms) {
-  const size_t ns = b.data.size() / 8;
-  _iq.resize(ns);
-  BankPaths paths(b.data.data(), ns);
-  _combiner.process(paths, _iq.data(), ns);
-  const GainControl::Looked &a = paths.looked(kPathA);
-  watch_gain(b, a, &paths.looked(kPathB), at_db, t_ms);
-  // (the repair is not at work: its stages are only told the gain)
-  _repair.bank({b.fs, b.shift_hz, repair_gain(at_db)}, false, t_ms, _iq, nullptr);
-}
-
-// The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
-// by the same. A change starts the combiner afresh.
-void Radio::take_diversity(double fs) {
-  const Diversity d = _diversity.load();
-  if (d == _bank_diversity) return;
-  _bank_diversity = d;
-  _combiner.reset(fs, d == Diversity::Best);
-  KP_LOGI("radio: video antennas %s", d == Diversity::Combine ? "A + B combined"
-                                      : d == Diversity::Best  ? "the cleaner of A and B"
-                                                              : "A only");
-}
-
-// Once a second: the combiner's numbers for the status.
-void Radio::note_combiner(double fs, int64_t t_ms) {
-  if (t_ms - _comb_t0_ms < 1000) return;
-  _comb_t0_ms = t_ms;
-  const bool comb = both_paths();
-  ComboStatus cs;
-  cs.mode = _bank_diversity;
-  if (comb) cs.s = _combiner.take_stats();
-  bool news;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    news = comb && (_comb_status.mode == Diversity::Off || cs.s.lag != _comb_status.s.lag ||
-                    cs.s.lag_measured != _comb_status.s.lag_measured);
-    _comb_status = cs;
-  }
-  if (news)
-    KP_LOGI("radio: antenna B taken as %d samples (%.0f ns) ahead of A, %s", cs.s.lag, cs.s.lag / fs * 1e9,
-            cs.s.lag_measured ? "measured" : "none until measured");
-}
-
-// _iq through the discriminator (this thread's half of the work), then on to the decode thread. gap: the frames
-// around this block are torn (FrameGate). t_sampled: when its last sample was taken.
-void Radio::demod_for_decoder(bool gap, double t_sampled) {
-  DemodBlock blk = _decq.blank();
-  blk.fe = _fe;
-  blk.gap = gap;
-  blk.t_sampled = t_sampled;
-  _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
-  _fe->demod(_iq.data(), _iq.size(), blk.d);
-  _decq.push(std::move(blk));
 }
 
 void Radio::decode_loop() {

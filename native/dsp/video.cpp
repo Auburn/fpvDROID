@@ -86,7 +86,7 @@ public:
 
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   ChannelFilter::Sync sync() const {
-    return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign};
+    return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
   }
   // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block): what
   // it took of the colour is given back, unless that is switched off (DecoderOpts::filter_colour).
@@ -187,6 +187,8 @@ private:
   std::vector<float> acq;  // acquisition's stretch of the sync path (kAcqS)
   size_t acq_n = 0;
   bool acquiring = true;
+  uint64_t acq_missed = 0;  // fpvDROID: acquisitions that found nothing, and the mean of the last one's stretch (MHz):
+  float acq_mean = 0;       // where the signal lies, for the channel filter (channel_filter.h)
   UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
   std::vector<uint8_t> fieldA, fieldB, frame;
   Deinterlacer deint;
@@ -519,6 +521,14 @@ private:
     if (acquiring && o.hold)
       if (const std::optional<FoldLock> got = acquire_by_fold(acq, acq_n, fs, levels.sign, o.std_force, std_, hold.period()))
         acquired_by_fold(*got);
+    if (acquiring) {
+      double sum = 0;  // (every fourth sample: the sync path is a 1 MHz low-pass)
+      size_t k = 0;
+      for (size_t i = 0; i < acq_n; i += 4, k++) sum += acq[i];
+      acq_mean = k ? static_cast<float>(sum / static_cast<double>(k)) : 0.f;
+      acq_missed++;
+      KP_LOGD("video acq: nothing found; the stretch's mean %+.2f MHz", acq_mean);
+    }
     acq_n = 0;
   }
 
@@ -866,7 +876,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   }
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);
+  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
   set_shift(shift_hz);
 }
 
@@ -879,6 +889,7 @@ DecoderStats FrontEnd::stats() const {
   DecoderStats s = _dec->stats();
   if (_chan) {
     s.filter_mhz = _chan->width();
+    s.filter_centre = _chan->in_use().centre;
     s.filter_changes = _chan->changes();
   }
   return s;

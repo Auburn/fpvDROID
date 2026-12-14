@@ -1,6 +1,6 @@
-// kp_gain_tests: the analog Auto gain's rule (radio/gain_control.h) on traces of a carrier's level, through a model
-// of the receiver as the gain sees it (ctest: "gain.CASE", an entry a case). Plain checks, no framework: each failed
-// CHECK prints its line, and the program's exit status says whether any did.
+// kp_gain_tests: the analog Auto gain's rule (radio/analog_gain.h, gain_control.h) on traces of a carrier's level,
+// through a model of the receiver as the gain sees it (ctest: "gain.CASE", an entry a case). Plain checks, no
+// framework: each failed CHECK prints its line, and the program's exit status says whether any did.
 //   kp_gain_tests --show   also every trace as a row of a table: its steps, and how long the gain was too low and
 //                          too high
 //   kp_gain_tests CASE...  those cases alone (--list names them; ctest has an entry a case: tests/cases.h)
@@ -41,6 +41,8 @@
 using namespace kp;
 using cf = std::complex<float>;
 using GC = GainControl;
+using AG = AnalogGain;
+using LR = LevelReading;
 
 static int g_checks = 0, g_failed = 0;
 static bool g_show = false;
@@ -54,13 +56,17 @@ static bool g_show = false;
   } while (0)
 
 // A bank of n samples of each path in use (b: null for path A alone) given to the watch as the radio gives it: each
-// path looked through at once (GainControl::look), at the gain at_db, at t.
-static bool watch_bank(GC &g, const cf *a, const cf *b, size_t n, double at_db, int64_t t) {
-  GC::Looked la, lb;
-  GC::look(a, n, la);
-  if (b) GC::look(b, n, lb);
-  return g.watch(la, b ? &lb : nullptr, at_db, t);
+// path looked through at once (LevelReading::look), the bank as s says, at t.
+static bool watch_bank(GC &g, const cf *a, const cf *b, size_t n, const GC::BankSeen &s, int64_t t) {
+  LR::Looked la, lb;
+  LR::look(a, n, la);
+  if (b) LR::look(b, n, lb);
+  return g.watch(s, la, b ? &lb : nullptr, t);
 }
+
+// A bank of 20 MS/s with the carrier 2 MHz off its 0 Hz (off-centre tuning's centre at that rate), with the chip's
+// stamp (< 0: none), of stream gen.
+static GC::BankSeen stamped(double stamp, uint32_t gen = 1) { return {20e6, 2e6, stamp, gen}; }
 
 // ------------------------------------------------------------------------------------------------ the receiver
 
@@ -93,7 +99,7 @@ static double limited_size(double s, bool round) {
 // The carrier's size whose stream reads kDown: at the ceiling from here.
 static double ceiling_carrier(bool round) {
   double lo = 100, hi = 5000;
-  for (int k = 0; k < 40; k++) (limited_size((lo + hi) / 2, round) < GC::kDown ? lo : hi) = (lo + hi) / 2;
+  for (int k = 0; k < 40; k++) (limited_size((lo + hi) / 2, round) < AG::kDown ? lo : hi) = (lo + hi) / 2;
   return lo;
 }
 
@@ -114,14 +120,14 @@ struct Chain {
     return std::sqrt(in * in + kAfterNoise * kAfterNoise);
   }
   // A bank of n samples of a carrier at `over` (dB over 1250 at 30 dB; <= -200: none), and of a neighbour in the
-  // same stream at `nb` (its own phase), at the chip's gain db. Only every GC::kStride-th sample is made: the rest
+  // same stream at `nb` (its own phase), at the chip's gain db. Only every LR::kStride-th sample is made: the rest
   // are never looked at.
   void bank(std::vector<cf> &v, size_t n, double over, double db, double nb = -300) {
     v.assign(n, cf(0, 0));
     const float g = static_cast<float>(std::pow(10.0, (db - 30) / 20));
     const float s1 = over <= -200 ? 0.f : size_of(over) * g, s2 = nb <= -200 ? 0.f : size_of(nb) * g;
     const float in_n = kInNoise30 * g / 1.4142f, after_n = kAfterNoise / 1.4142f;
-    for (size_t k = 0; k < n; k += GC::kStride) {
+    for (size_t k = 0; k < n; k += LR::kStride) {
       const uint32_t r = rng(), r2 = s2 > 0 ? rng() : 0;
       const float a = ph[r & 0xffff], b = ph[r2 & 0xffff];
       const float ni = nd[(r >> 16) & 0xffff], nq = nd[(r >> 8) & 0xffff];
@@ -141,14 +147,14 @@ struct Chain {
 // The level (dB, as Chain::bank) at which the model's stream at kTop reads kDown: the down line. And the up line: the
 // level at which the stream at kMid reads kUp, so at kTop kUp grown by the rung.
 static double down_line() { return 20 * std::log10(ceiling_carrier(false) / 1250); }
-static double up_line() { return 20 * std::log10(GC::kUp * std::pow(10.0, GC::kRung / 20) / 1250); }
+static double up_line() { return 20 * std::log10(AG::kUp * std::pow(10.0, AG::kRung / 20) / 1250); }
 
 // A watch from t0 to t1 ms of the carrier at over(t) (dB, as Chain::bank; path B b_less dB under path A, or not in use
 // at all for b_less < 0; or at over_b(t)), a bank of n samples every 2 ms. The chip takes what was asked write_ms
 // later (< 0: never, a write lost), and stamps its banks with the gain they were taken at: the old gain for old_banks
 // banks after the ask (those queued before the write), then none until it has the new one. The stamps reach the rule
-// as the radio gives them, through StampedGain. Returns the steps (when, to what gain), and the time the gain was too
-// low and too high (above).
+// as the radio gives them, with the bank (GainControl::watch). Returns the steps (when, to what gain), and the time the
+// gain was too low and too high (above).
 struct Step {
   int64_t t;
   double db;
@@ -184,7 +190,6 @@ static Run fly(GC &g, const std::function<double(int64_t)> &over, int64_t t0, in
   int64_t apply_at = -1;
   bool mixed = false;
   int since_ask = 0;
-  StampedGain stamps;
   for (int64_t t = t0; t <= t1; t += 2, since_ask++) {
     if (apply_at >= 0 && t >= apply_at) chip = pending, apply_at = -1, mixed = false;
     const double o = over(t), nb = w.nb ? w.nb(t) : -300;
@@ -196,15 +201,14 @@ static Run fly(GC &g, const std::function<double(int64_t)> &over, int64_t t0, in
     const double gain = std::pow(10.0, (chip - 30) / 20), top = std::max(o, ob);
     const double carrier = top <= -200 ? 0 : size_of(top) * gain;
     const double stream = std::hypot(carrier, nb <= -200 ? 0.0 : size_of(nb) * gain);
-    if (chip < GC::kTop && carrier < Chain::noise(chip) * std::pow(10.0, 15 / 20.0)) run.low_ms += 2;
+    if (chip < AG::kTop && carrier < Chain::noise(chip) * std::pow(10.0, 15 / 20.0)) run.low_ms += 2;
     if (stream >= ceiling) run.high_ms += 2;
     // the chip's stamp: wifi-sdr's 0.95 dB steps (30 -> 30.4, 15 -> 15.2), the old gain for the banks queued before
     // the write, none while it is under way
     const double stamp = mixed && since_ask >= w.old_banks ? -1 : std::lround(chip / 0.95) * 0.95;
     const bool fell = w.fall_ms >= 0 && t >= w.fall_ms;
-    g.stream_is(fell ? 20e6 : w.fs, fell ? 2e6 : w.shift_hz);
-    const double at_db = stamps.of(stamp, 1, g.asked_db());
-    if (watch_bank(g, a.data(), two ? b.data() : nullptr, w.n, at_db, t)) {
+    const GC::BankSeen seen{fell ? 20e6 : w.fs, fell ? 2e6 : w.shift_hz, stamp, 1};
+    if (watch_bank(g, a.data(), two ? b.data() : nullptr, w.n, seen, t)) {
       pending = g.for_tune(true).db;
       mixed = true;
       since_ask = -1;
@@ -259,7 +263,8 @@ static void gain_reads_the_level() {
     const size_t n = round ? 16384 : 8192;
     const auto at = [&](double over, double db, int64_t from, int64_t to) {
       g.set_by_hand(db);  // read, not moved
-      for (int64_t t = from; t <= to; t += 2) ch.bank(v, n, over, db), watch_bank(g, v.data(), nullptr, n, db, t);
+      for (int64_t t = from; t <= to; t += 2)
+        ch.bank(v, n, over, db), watch_bank(g, v.data(), nullptr, n, stamped(db), t);
     };
     // a carrier at the noise, at 15 dB: 3.5 counts rms less the DC line (10 with it)
     at(-42, 15, 0, 300);
@@ -267,18 +272,18 @@ static void gain_reads_the_level() {
     at(-6, 30, 302, 600);  // 627 counts: in the linear part, kept at kTop
     CHECK(g.size() > 560 && g.size() < 700);
     at(2.7, 30, 602, 900);  // px-20-30's carrier: at the ceiling
-    CHECK(g.size() > GC::kDown && g.size() < 1350);
+    CHECK(g.size() > AG::kDown && g.size() < 1350);
     at(24, 30, 902, 1200);  // the close VTX: at the ceiling (the model's I and Q each at theirs: up to 1800)
-    CHECK(g.size() > GC::kDown && g.size() < 1850);
+    CHECK(g.size() > AG::kDown && g.size() < 1850);
     at(9, 15, 1202, 1500);  // px-20-40's carrier at 15 dB: under the line, and with no room for kTop
-    CHECK(g.size() > 540 && g.size() < GC::kDown);
+    CHECK(g.size() > 540 && g.size() < AG::kDown);
   }
-  const double dl = down_line(), ul = up_line(), grown = std::pow(10.0, GC::kRung / 20);
+  const double dl = down_line(), ul = up_line(), grown = std::pow(10.0, AG::kRung / 20);
   if (g_show) std::printf("down line %+.1f dB, up line %+.1f dB (over 1250 at 30 dB)\n", dl, ul);
   CHECK(dl > -5 && dl < -3 && dl - ul > 8.5 && dl - ul < 10);
   const double suffers = std::pow(10.0, 15 / 20.0);
-  CHECK(GC::kDeep >= Chain::noise(GC::kMid) * suffers && GC::kDeep >= Chain::noise(GC::kLow) * suffers);
-  CHECK(GC::kUp >= GC::kDeep * std::pow(10.0, 8.5 / 20) && GC::kUp * grown * std::pow(10.0, 8.5 / 20) <= GC::kDown);
+  CHECK(AG::kDeep >= Chain::noise(AG::kMid) * suffers && AG::kDeep >= Chain::noise(AG::kLow) * suffers);
+  CHECK(AG::kUp >= AG::kDeep * std::pow(10.0, 8.5 / 20) && AG::kUp * grown * std::pow(10.0, 8.5 / 20) <= AG::kDown);
 }
 
 // Steady signals: a weak one, none at all, a middling one and a strong one under the line stay at kTop for a minute,
@@ -292,13 +297,13 @@ static void gain_on_steady_signals() {
   for (double o : {3.0, 9.0}) {
     GC g;
     const Run s = watch_of(fmt("steady %+.0f dB", o), steady(o), 60000, 3, {}, &g);
-    CHECK(s.size() == 1 && s[0].t >= GC::kDownMs && s[0].t <= GC::kDownMs + 150 && g.picked_db() == GC::kMid);
-    CHECK(s.low_ms == 0 && s.high_ms <= GC::kDownMs + 160);
+    CHECK(s.size() == 1 && s[0].t >= AG::kDownMs && s[0].t <= AG::kDownMs + 150 && g.picked_db() == AG::kMid);
+    CHECK(s.low_ms == 0 && s.high_ms <= AG::kDownMs + 160);
   }
   GC g;
   const Run s = watch_of("steady +24 dB (the VTX next to the phone)", steady(24), 60000, 4, {}, &g);
-  CHECK(s.size() == 2 && s[1].t <= 2 * GC::kDownMs + 300 && g.picked_db() == GC::kLow);
-  CHECK(s.low_ms == 0 && s.high_ms <= 2 * GC::kDownMs + 300);
+  CHECK(s.size() == 2 && s[1].t <= 2 * AG::kDownMs + 300 && g.picked_db() == AG::kLow);
+  CHECK(s.low_ms == 0 && s.high_ms <= 2 * AG::kDownMs + 300);
 }
 
 // A fly-by: from -40 dB the level rises over 4 s, holds 1 s, falls back over 4 s and stays. A pass to -6 dB (under
@@ -315,8 +320,8 @@ static void gain_on_a_fly_by() {
     GC g;
     const Run s = watch_of(fmt("fly-by to %+.0f dB and away (4 s, 1 s, 4 s)", peak), lvl, 40000, 5, {}, &g);
     const size_t rungs = peak < 0 ? 0 : peak < 10 ? 1 : 2;
-    CHECK(s.size() == 2 * rungs && g.picked_db() == GC::kTop && s.low_ms == 0);
-    CHECK(s.high_ms <= static_cast<int64_t>(rungs) * (GC::kDownMs + 100));
+    CHECK(s.size() == 2 * rungs && g.picked_db() == AG::kTop && s.low_ms == 0);
+    CHECK(s.high_ms <= static_cast<int64_t>(rungs) * (AG::kDownMs + 100));
   }
   const auto slow = [](int64_t t) {
     const double s = t / 1000.0;
@@ -325,7 +330,7 @@ static void gain_on_a_fly_by() {
   };
   GC g;
   const Run s = watch_of("slow fly-by -30 -> +12 dB (30 s, 60 s, 30 s)", slow, 150000, 6, {}, &g);
-  CHECK(s.size() == 4 && g.picked_db() == GC::kTop && s.low_ms == 0);
+  CHECK(s.size() == 4 && g.picked_db() == AG::kTop && s.low_ms == 0);
 }
 
 // Deep fades, 20 dB for 0.1 to 2 s at random, 2.5 to 5 s apart, for two minutes: on a weak signal, a middling one, one
@@ -344,7 +349,7 @@ static void gain_through_deep_fades() {
                {9, "fades 20 dB, strong +9"},
                {15, "fades 20 dB, strong +15"},
                {20, "fades 20 dB, strong +20"},
-               {ul - GC::kRung + 2.5, "fades 20 dB, at kMid 2.5 dB over its up line"}};
+               {ul - AG::kRung + 2.5, "fades 20 dB, at kMid 2.5 dB over its up line"}};
   for (const Case &c : cases) {
     std::mt19937 rng(7);
     std::uniform_real_distribution<double> len(100, 2000), gap(2500, 5000);
@@ -384,9 +389,9 @@ static void gain_through_nulls() {
         if (t >= f.first && t < f.second) return lv - 20;
       return lv;
     }, 120000, 33);
-    CHECK(s.low_ms <= 2 * GC::kGlanceMs + 10);
-    CHECK(s.size() == (lv > dl + GC::kRung ? 2u : lv > dl ? 1u : 0u));
-    if (!s.empty()) CHECK(s.back().t <= 4 * GC::kDownMs);
+    CHECK(s.low_ms <= 2 * LR::kGlanceMs + 10);
+    CHECK(s.size() == (lv > dl + AG::kRung ? 2u : lv > dl ? 1u : 0u));
+    if (!s.empty()) CHECK(s.back().t <= 4 * AG::kDownMs);
   }
 }
 
@@ -411,7 +416,7 @@ static void gain_on_a_threshold() {
     GC g;
     const auto lvl = [&](int64_t t) { return t < 10000 ? 9.0 : noisy(ul)(t); };
     const Run s = watch_of("+9 for 10 s, then on the up line, +-1.5 dB, 2 min", lvl, 120000, 11, {}, &g);
-    CHECK(s.size() == 2 && s[0].db == GC::kMid && g.picked_db() == GC::kTop && s.low_ms == 0);
+    CHECK(s.size() == 2 && s[0].db == AG::kMid && g.picked_db() == AG::kTop && s.low_ms == 0);
   }
   {
     const auto lvl = [&](int64_t t) {
@@ -442,7 +447,7 @@ static void swing_across_a_rung(int64_t per) {
   const int64_t cycles = 600000 / (2 * per) + 1;
   CHECK(s.size() <= static_cast<size_t>(2 * cycles) && s.low_ms <= 50);
   for (size_t k = 1; k < s.size(); k++) CHECK(s[k].db != s[k - 1].db);  // never two the same way
-  if (per > GC::kDownMaxMs) CHECK(s.high_ms <= cycles * (GC::kDownMaxMs + 100));
+  if (per > AG::kDownMaxMs) CHECK(s.high_ms <= cycles * (AG::kDownMaxMs + 100));
   else CHECK(s.size() <= 6 && (s.empty() || s.back().t < 60000));
 }
 static void swing_under_the_up_line(int64_t per) {
@@ -456,7 +461,7 @@ static void gain_on_fast_swings() {
     const Run s = watch_of("swinging -15 / +8 dB every 6 s, 5 min",
                            [](int64_t t) { return (t / 6000) % 2 ? -15.0 : 8.0; }, 300000, 12, {}, &g);
     CHECK(s.size() <= 2 * (300000 / 12000 + 1) && s.low_ms <= 50);
-    CHECK(s.high_ms <= (300000 / 12000 + 1) * (GC::kDownMaxMs + 100));
+    CHECK(s.high_ms <= (300000 / 12000 + 1) * (AG::kDownMaxMs + 100));
   }
   for (int64_t per : {2000, 12000}) swing_across_a_rung(per);
 }
@@ -478,8 +483,8 @@ static void gain_on_laps() {
       GC g;
       const Run s = watch_of(fmt("laps: %+.0f dB for 2 s every %.0f s, 5 min", pass, lap / 1000.0),
                              [lap, pass](int64_t t) { return (t % lap) < 2000 ? pass : -20.0; }, 300000, 41, {}, &g);
-      CHECK(s.size() <= 6 && (s.empty() || s.back().t < 3 * lap) && g.picked_db() == GC::kTop);
-      CHECK(s.low_ms <= 2 * GC::kGlanceMs + 10);
+      CHECK(s.size() <= 6 && (s.empty() || s.back().t < 3 * lap) && g.picked_db() == AG::kTop);
+      CHECK(s.low_ms <= 2 * LR::kGlanceMs + 10);
     }
 }
 
@@ -490,26 +495,26 @@ static void gain_on_laps() {
 static void gain_at_the_start() {
   GC g;
   g.watch_started(5917e6);
-  CHECK(g.for_tune(true).db == GC::kTop && g.for_tune(false).db == GC::kScan);
+  CHECK(g.for_tune(true).db == AG::kTop && g.for_tune(false).db == GC::kScan);
   Run s = fly(g, steady(9), 0, 5000, 13);
-  CHECK(s.size() == 1 && s[0].t <= GC::kDownMs + 150 && g.picked_db() == GC::kMid);
+  CHECK(s.size() == 1 && s[0].t <= AG::kDownMs + 150 && g.picked_db() == AG::kMid);
   g.watch_started(5917.3e6);  // the same carrier: a setting changed, a fallback to 20 MS/s
-  CHECK(g.for_tune(true).db == GC::kMid);
+  CHECK(g.for_tune(true).db == AG::kMid);
   s = fly(g, steady(9), 6000, 10000, 14);
   CHECK(s.empty());
   g.watch_started(5880e6);
-  CHECK(g.for_tune(true).db == GC::kTop);
+  CHECK(g.for_tune(true).db == AG::kTop);
   for (double lv : {3.0, 9.0, 24.0, 35.0}) {
     s = watch_of(fmt("nothing, then a VTX on at %+.0f dB at 10 s, 60 s", lv),
                  [lv](int64_t t) { return t < 10000 ? -300.0 : lv; }, 60000, 34);
-    CHECK(s.size() == (lv > 20 ? 2u : 1u) && s[0].t >= 10000 + GC::kDownMs);
-    CHECK(!s.empty() && s.back().t <= 10000 + static_cast<int64_t>(s.size()) * (GC::kDownMs + 150) && s.low_ms == 0);
+    CHECK(s.size() == (lv > 20 ? 2u : 1u) && s[0].t >= 10000 + AG::kDownMs);
+    CHECK(!s.empty() && s.back().t <= 10000 + static_cast<int64_t>(s.size()) * (AG::kDownMs + 150) && s.low_ms == 0);
   }
   for (int64_t gap : {3000, 6000, 12000}) {
     GC h;
     s = watch_of(fmt("+9 dB, gone for %.0f s at 20 s, 60 s", gap / 1000.0),
                  [gap](int64_t t) { return t >= 20000 && t < 20000 + gap ? -300.0 : 9.0; }, 60000, 35, {}, &h);
-    CHECK(s.size() == 3 && s[1].db == GC::kTop && s[1].t <= 20000 + 30 && h.picked_db() == GC::kMid);
+    CHECK(s.size() == 3 && s[1].db == AG::kTop && s[1].t <= 20000 + 30 && h.picked_db() == AG::kMid);
     CHECK(s.low_ms <= 30);
   }
 }
@@ -524,8 +529,8 @@ static void gain_behind_a_wall() {
     double over, drop;
     double rung;
     int64_t write_ms;
-  } cases[] = {{5, 25, GC::kMid, 4},  {8, 25, GC::kMid, 4},   {16, 25, GC::kLow, 4},  {20, 25, GC::kLow, 4},
-               {20, 30, GC::kLow, 4}, {16, 30, GC::kLow, 4},  {16, 25, GC::kLow, 50}, {16, 25, GC::kLow, 250}};
+  } cases[] = {{5, 25, AG::kMid, 4},  {8, 25, AG::kMid, 4},   {16, 25, AG::kLow, 4},  {20, 25, AG::kLow, 4},
+               {20, 30, AG::kLow, 4}, {16, 30, AG::kLow, 4},  {16, 25, AG::kLow, 50}, {16, 25, AG::kLow, 250}};
   for (const Case &c : cases) {
     Watch w;
     w.write_ms = c.write_ms;
@@ -538,11 +543,11 @@ static void gain_behind_a_wall() {
     size_t at = 0;
     while (at < s.size() && s[at].t < 20000) at++;
     CHECK(at >= 1 && s[at - 1].db == c.rung && at < s.size() && s[at].t >= 20000);
-    if (at < s.size()) CHECK(s[at].t <= 20000 + (GC::kUpReadings + 1) * GC::kWindowMs + 4);
+    if (at < s.size()) CHECK(s[at].t <= 20000 + (AG::kUpReadings + 1) * LR::kWindowMs + 4);
     // two rungs at once from kLow when the collapse leaves kTop room (+16 less 30 dB: 8 counts at kLow)
     if (at < s.size() && c.over == 16 && c.drop == 30)
-      CHECK(s[at].db == GC::kTop && s[at].t <= 20000 + 2 * GC::kGlanceMs + 4);
-    CHECK(s.low_ms <= 2 * GC::kGlanceMs + c.write_ms + 6 && g.picked_db() == c.rung);
+      CHECK(s[at].db == AG::kTop && s[at].t <= 20000 + 2 * LR::kGlanceMs + 4);
+    CHECK(s.low_ms <= 2 * LR::kGlanceMs + c.write_ms + 6 && g.picked_db() == c.rung);
   }
 }
 
@@ -555,10 +560,10 @@ static void gain_with_a_late_write() {
     GC g, h;
     Run s = watch_of(fmt("steady +9, the chip takes the write after %.0f ms", static_cast<double>(w)), steady(9), 30000,
                      37, wa, &g);
-    CHECK(s.size() == 1 && g.picked_db() == GC::kMid && s.low_ms == 0);
+    CHECK(s.size() == 1 && g.picked_db() == AG::kMid && s.low_ms == 0);
     s = watch_of(fmt("steady +24, the chip takes the write after %.0f ms", static_cast<double>(w)), steady(24), 30000,
                  38, wa, &h);
-    CHECK(s.size() == (w < 0 ? 1u : 2u) && h.picked_db() == (w < 0 ? GC::kMid : GC::kLow) && s.low_ms == 0);
+    CHECK(s.size() == (w < 0 ? 1u : 2u) && h.picked_db() == (w < 0 ? AG::kMid : AG::kLow) && s.low_ms == 0);
   }
 }
 
@@ -569,11 +574,11 @@ static void gain_with_two_paths() {
   w.b_less = 10;
   CHECK(watch_of("A -6 dB, B 10 dB under", steady(-6), 20000, 15, w).empty());
   GC g, h;
-  CHECK(watch_of("A +9 dB, B 10 dB under", steady(9), 20000, 16, w, &g).size() == 1 && g.picked_db() == GC::kMid);
+  CHECK(watch_of("A +9 dB, B 10 dB under", steady(9), 20000, 16, w, &g).size() == 1 && g.picked_db() == AG::kMid);
   Watch wb;
   wb.over_b = steady(9);
   const Run s = watch_of("A -30 dB, B +9 dB", steady(-30), 20000, 17, wb, &h);
-  CHECK(s.size() == 1 && h.picked_db() == GC::kMid && h.size() > 600 && s.low_ms == 0);
+  CHECK(s.size() == 1 && h.picked_db() == AG::kMid && h.size() > 600 && s.low_ms == 0);
 }
 
 // 40 MS/s (the model's banks twice as long: a real one is 8192 samples at any rate, half the time at 40 MS/s, and
@@ -596,7 +601,7 @@ static void gain_at_40_msps() {
   {
     GC g;
     CHECK(watch_of("steady +24 at 40 MS/s on centre", steady(24), 20000, 19, w40, &g).size() == 2 &&
-          g.picked_db() == GC::kLow);
+          g.picked_db() == AG::kLow);
   }
   CHECK(watch_of("steady -6 at 40 MS/s on centre", steady(-6), 20000, 19, w40).empty());
   for (double nb : {-10.0, 9.0, 24.0}) {
@@ -604,7 +609,7 @@ static void gain_at_40_msps() {
     wn.nb = steady(nb);
     GC g;
     watch_of(fmt("weak -42 with a neighbour at %+.0f dB (40 MS/s on centre)", nb), steady(-42), 60000, 36, wn, &g);
-    CHECK(g.picked_db() == (nb < 0 ? GC::kTop : nb < 20 ? GC::kMid : GC::kLow));
+    CHECK(g.picked_db() == (nb < 0 ? AG::kTop : nb < 20 ? AG::kMid : AG::kLow));
   }
 }
 
@@ -620,7 +625,7 @@ static void gain_held_at_40_msps_off_centre() {
   for (double o : {-42.0, 9.0, 24.0, 35.0}) {
     GC g;
     const Run s = watch_of(fmt("steady %+.0f dB at 40 MS/s, 7 MHz off: held", o), steady(o), 60000, 50, w, &g);
-    CHECK(s.empty() && g.picked_db() == GC::kTop && g.held() && s.low_ms == 0);
+    CHECK(s.empty() && g.picked_db() == AG::kTop && g.held() && s.low_ms == 0);
   }
   {
     const auto pass = [](int64_t t) {
@@ -638,16 +643,16 @@ static void gain_held_at_40_msps_off_centre() {
     f.fall_ms = 20000;
     GC g;
     const Run s = watch_of("steady +24, 40 MS/s 7 MHz off, fallback to 20 at 20 s", steady(24), 60000, 53, f, &g);
-    CHECK(s.size() == 2 && s[0].t >= 20000 + GC::kDownMs && s[1].t <= 20000 + 2 * GC::kDownMs + 300);
-    CHECK(g.picked_db() == GC::kLow && !g.held() && s.low_ms == 0);
+    CHECK(s.size() == 2 && s[0].t >= 20000 + AG::kDownMs && s[1].t <= 20000 + 2 * AG::kDownMs + 300);
+    CHECK(g.picked_db() == AG::kLow && !g.held() && s.low_ms == 0);
   }
   {
     GC g;
     Run s = watch_of("steady +24 at 20 MS/s, then watched at 40 MS/s 7 MHz off", steady(24), 20000, 54, {}, &g);
-    CHECK(s.size() == 2 && g.picked_db() == GC::kLow);
+    CHECK(s.size() == 2 && g.picked_db() == AG::kLow);
     g.watch_started(5917e6);  // the same carrier
     s = fly(g, steady(24), 20002, 40000, 55, w);
-    CHECK(s.size() == 1 && s[0].db == GC::kTop && s[0].t <= 20002 && g.held() && g.picked_db() == GC::kTop);
+    CHECK(s.size() == 1 && s[0].db == AG::kTop && s[0].t <= 20002 && g.held() && g.picked_db() == AG::kTop);
   }
   for (double sh : {GC::kHoldHz - 0.5e6, -(GC::kHoldHz - 0.5e6), GC::kHoldHz, -GC::kHoldHz, 8.5e6, -8.5e6}) {
     Watch v = w;
@@ -655,7 +660,7 @@ static void gain_held_at_40_msps_off_centre() {
     GC g;
     const Run s = watch_of(fmt("steady +24 at 40 MS/s, %+.1f MHz off", sh / 1e6), steady(24), 20000, 56, v, &g);
     const bool held = std::fabs(sh) >= GC::kHoldHz;
-    CHECK(g.held() == held && s.size() == (held ? 0u : 2u) && g.picked_db() == (held ? GC::kTop : GC::kLow));
+    CHECK(g.held() == held && s.size() == (held ? 0u : 2u) && g.picked_db() == (held ? AG::kTop : AG::kLow));
   }
   {
     Watch v;
@@ -684,27 +689,27 @@ static void gain_looks_a_bank_through_in_stretches() {
   std::mt19937 rng(24);
   std::normal_distribution<float> nd(0, 300);
   for (auto &x : bank) x = cf(nd(rng) - 9.4f, nd(rng) + 1.9f);  // every sample, not every kStride-th
-  GC::Looked whole, stretches;
-  GC::look(bank.data(), bank.size(), whole);
+  LR::Looked whole, stretches;
+  LR::look(bank.data(), bank.size(), whole);
   for (size_t at = 0; at < bank.size(); at += 1000)  // (a whole number of kStride samples each)
-    GC::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), stretches);
+    LR::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), stretches);
   CHECK(whole.s1r == stretches.s1r && whole.s1i == stretches.s1i && whole.s2 == stretches.s2 && whole.s2 > 0);
-  CHECK(whole.n == stretches.n && whole.n == bank.size() / GC::kStride);
+  CHECK(whole.n == stretches.n && whole.n == bank.size() / LR::kStride);
   std::vector<cf> picked;
-  for (size_t i = 0; i < bank.size(); i += GC::kStride) picked.push_back(bank[i]);
-  GC::Looked of_picked;
-  GC::look(picked.data(), 500, of_picked, 1);
-  GC::look(picked.data() + 500, picked.size() - 500, of_picked, 1);
+  for (size_t i = 0; i < bank.size(); i += LR::kStride) picked.push_back(bank[i]);
+  LR::Looked of_picked;
+  LR::look(picked.data(), 500, of_picked, 1);
+  LR::look(picked.data() + 500, picked.size() - 500, of_picked, 1);
   CHECK(whole.s1r == of_picked.s1r && whole.s1i == of_picked.s1i && whole.s2 == of_picked.s2 &&
         whole.n == of_picked.n);
   GC at_once, by_stretches;
   for (int64_t t = 0; t <= 400; t += 2) {
     ch.bank(bank, bank.size(), 3, 30);
-    GC::Looked l;
+    LR::Looked l;
     for (size_t at = 0; at < bank.size(); at += 1000)
-      GC::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), l);
-    const bool a = watch_bank(at_once, bank.data(), nullptr, bank.size(), 30, t);
-    const bool b = by_stretches.watch(l, nullptr, 30, t);
+      LR::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), l);
+    const bool a = watch_bank(at_once, bank.data(), nullptr, bank.size(), stamped(30), t);
+    const bool b = by_stretches.watch(stamped(30), l, nullptr, t);
     CHECK(a == b && at_once.size() == by_stretches.size() && at_once.picked_db() == by_stretches.picked_db());
   }
 }
@@ -719,7 +724,7 @@ static void gain_reads_the_chips_stamps() {
   CHECK(st.of(-1, 7, 30) < 0);  // a stream never stamped (the chip's own gain control)
   for (int db = 0; db <= 49; db++) {
     const double stamp = std::lround(db / 0.95) * 0.95;
-    CHECK(std::fabs(stamp - db) < GC::kStampDb && st.of(stamp, 1, db) == db);
+    CHECK(std::fabs(stamp - db) < StampedGain::kStampDb && st.of(stamp, 1, db) == db);
   }
   CHECK(st.of(30.4, 2, 30) == 30 && st.of(-1, 2, 30) == 30);
   CHECK(st.of(30.4, 2, 15) == 30 && st.of(-1, 2, 15) == 30);  // a step asked: the old gain until the new is stamped
@@ -734,12 +739,12 @@ static void gain_reads_the_chips_stamps() {
       GC g, h;
       const Run s =
           watch_of(fmt("steady +24, old stamp %.0f banks, none %.0f", old, none), steady(24), 20000, 43, w, &g);
-      CHECK(s.size() == 2 && s[0].db == GC::kMid && s[1].db == GC::kLow && g.picked_db() == GC::kLow);
-      CHECK(s.size() == 2 && s[1].t - s[0].t >= GC::kDownMs);
+      CHECK(s.size() == 2 && s[0].db == AG::kMid && s[1].db == AG::kLow && g.picked_db() == AG::kLow);
+      CHECK(s.size() == 2 && s[1].t - s[0].t >= AG::kDownMs);
       const Run r = watch_of(fmt("wall at +16, old stamp %.0f banks, none %.0f", old, none),
                              [](int64_t t) { return t >= 10000 && t < 13000 ? -9.0 : 16.0; }, 30000, 44, w, &h);
-      CHECK(r.size() == 4 && r[2].t >= 10000 && r[2].db == GC::kMid && h.picked_db() == GC::kLow);
-      CHECK(r.low_ms <= 2 * GC::kGlanceMs + w.write_ms + 6);
+      CHECK(r.size() == 4 && r[2].t >= 10000 && r[2].db == AG::kMid && h.picked_db() == AG::kLow);
+      CHECK(r.low_ms <= 2 * LR::kGlanceMs + w.write_ms + 6);
     }
 }
 
@@ -760,16 +765,16 @@ static void gain_with_short_dips() {
           fmt("%+.0f, 25 dB down ", lv) + fmt("%.1f s every %.0f s, 1 min", d.first / 1000.0, d.second / 1000.0);
       const auto in_dip = [d](int64_t t) { return t >= 5000 && (t - 5000) % d.second < d.first; };
       const Run s = watch_of(name, [lv, in_dip](int64_t t) { return in_dip(t) ? lv - 25 : lv; }, 60000, 45, {}, &g);
-      const double rung = lv < 15 ? GC::kMid : GC::kLow;
+      const double rung = lv < 15 ? AG::kMid : AG::kLow;
       const size_t dips = static_cast<size_t>((60000 - 5000) / d.second + 1);
-      CHECK(s.low_ms == 0 && s.size() <= (rung == GC::kMid ? 1 : 2) + 2 * dips);
+      CHECK(s.low_ms == 0 && s.size() <= (rung == AG::kMid ? 1 : 2) + 2 * dips);
       for (size_t i = 1; i < s.size(); i++)
-        if (s[i].db < s[i - 1].db) CHECK(s[i].t - s[i - 1].t >= GC::kDownMs);
+        if (s[i].db < s[i - 1].db) CHECK(s[i].t - s[i - 1].t >= AG::kDownMs);
       for (int64_t ts = 5000; ts < 60000; ts += d.second) {
         size_t at = 0;
         while (at < s.size() && s[at].t < ts) at++;
         if (at == 0 || s[at - 1].db != rung) continue;
-        CHECK(at < s.size() && s[at].db > rung && s[at].t <= ts + (GC::kUpReadings + 1) * GC::kWindowMs + 4);
+        CHECK(at < s.size() && s[at].db > rung && s[at].t <= ts + (AG::kUpReadings + 1) * LR::kWindowMs + 4);
       }
     }
 }
@@ -781,35 +786,36 @@ static void gain_with_short_dips() {
 static void gain_is_the_apps_the_hands_or_the_chips() {
   GC g;
   g.watch_started(5800e6);
-  CHECK(g.automatic() && !g.for_tune(true).chip && g.for_tune(true).db == GC::kTop);
+  CHECK(g.automatic() && !g.for_tune(true).chip && g.for_tune(true).db == AG::kTop);
   CHECK(fly(g, steady(9), 0, 5000, 19).size() == 1);
-  CHECK(g.for_tune(true).db == GC::kMid && g.asked_db() == GC::kMid);
+  CHECK(g.for_tune(true).db == AG::kMid && g.asked_db() == AG::kMid);
   CHECK(g.for_tune(false).db == GC::kScan && g.asked_db() == GC::kScan);  // a scan
   g.watch_started(5800.4e6);  // the same carrier watched again (a setting changed, a fallback)
-  CHECK(g.for_tune(true).db == GC::kMid);
+  CHECK(g.for_tune(true).db == AG::kMid);
   // by hand: the stream is read, the gain is not moved (left to the app, this one would have it back up)
   CHECK(g.set_by_hand(22) && !g.set_by_hand(22) && !g.automatic());
   CHECK(g.for_tune(true).db == 22 && g.for_tune(false).db == 22 && !g.for_tune(true).chip && g.asked_db() == 22);
-  CHECK(fly(g, steady(-42), 6000, 26000, 20).empty() && g.picked_db() == GC::kMid);
+  CHECK(fly(g, steady(-42), 6000, 26000, 20).empty() && g.picked_db() == AG::kMid);
   CHECK(g.size() > 4 && g.size() < 9);
   std::vector<cf> v(8192, cf(500, 0));
-  for (int64_t t = 26100; t <= 26600; t += 50) watch_bank(g, v.data(), nullptr, v.size(), -1, t);
+  for (int64_t t = 26100; t <= 26600; t += 50) watch_bank(g, v.data(), nullptr, v.size(), stamped(-1, 2), t);
   CHECK(g.size() < 1);  // no stamp (the chip's own control): still read, and a DC line alone reads 0
-  CHECK(g.set_by_hand(-1) && g.automatic() && g.for_tune(true).db == GC::kMid);
+  CHECK(g.set_by_hand(-1) && g.automatic() && g.for_tune(true).db == AG::kMid);
   // left to the app, banks not at its pick are not read: neither the collapse of a stream at another gain, nor any
   // bank without a stamp
   std::vector<cf> none;
   Chain(3).bank(none, 8192, -300, 30);
-  for (int64_t t = 27000; t <= 28000; t += 2) CHECK(!watch_bank(g, none.data(), nullptr, none.size(), 30, t));
-  for (int64_t t = 28002; t <= 29000; t += 2) CHECK(!watch_bank(g, none.data(), nullptr, none.size(), -1, t));
-  CHECK(g.picked_db() == GC::kMid);
+  for (int64_t t = 27000; t <= 28000; t += 2) CHECK(!watch_bank(g, none.data(), nullptr, none.size(), stamped(30), t));
+  for (int64_t t = 28002; t <= 29000; t += 2)
+    CHECK(!watch_bank(g, none.data(), nullptr, none.size(), stamped(-1, 2), t));
+  CHECK(g.picked_db() == AG::kMid);
   // another carrier starts over
   g.watch_started(5740e6);
-  CHECK(g.for_tune(true).db == GC::kTop && fly(g, steady(-6), 30000, 40000, 21).empty());
+  CHECK(g.for_tune(true).db == AG::kTop && fly(g, steady(-6), 30000, 40000, 21).empty());
   // the app's control off: the chip's own, and a stream at the ceiling moves nothing
   g.set_enabled(false);
   CHECK(g.automatic() && g.for_tune(true).chip && g.for_tune(false).chip);
-  CHECK(fly(g, steady(9), 50000, 55000, 22).empty() && g.picked_db() == GC::kTop && g.size() > GC::kDown);
+  CHECK(fly(g, steady(9), 50000, 55000, 22).empty() && g.picked_db() == AG::kTop && g.size() > AG::kDown);
   CHECK(g.set_by_hand(20) && !g.for_tune(true).chip && g.for_tune(true).db == 20);
 }
 
