@@ -58,8 +58,8 @@ class Resampler {
  private:
   template <int UP> size_t process_at(const int16_t *iq, size_t pairs, std::complex<float> *out);
   template <int UP> size_t process_half(const int16_t *iq, size_t pairs, std::complex<float> *out);
-  void take_block_mean();                                   // (both arithmetics': a BLOCK's bookkeeping)
-  template <class T> void keep_history(T *mix_r, T *mix_i);
+  void take_block_mean();                                   // (a BLOCK's bookkeeping: process_at has the first
+  template <class T> void keep_history(T *mix_r, T *mix_i);  // written out, for g++)
   static std::atomic<int> default_;  // set_default's, or -1: the machine's
   const int up_;                             // the output's rate, MS/s (UP in the polyphase's terms)
   static constexpr int BLOCK = 4096;         // inputs per oscillator table; it is rebuilt at multiples of it

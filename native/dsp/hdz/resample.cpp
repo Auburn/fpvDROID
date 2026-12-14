@@ -295,7 +295,12 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
     const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
     if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
       ramp(osc_r, osc_i, BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
-      if (n_) take_block_mean();
+      if (n_) {  // and the mean of the one before into the offset: take_block_mean(), written out (called here, g++
+                 // keeps `out` on the stack in the output loop below: an extra load an output, 1 % on the PC)
+        const int k = std::min(++dc_blocks_, 64);
+        mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
+        sum_i_ = sum_q_ = 0, dc_blocks_ = k;
+      }
     }
     mix(iq, osc_r + at, osc_i + at, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
