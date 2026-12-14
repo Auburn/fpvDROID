@@ -66,19 +66,20 @@ bool GainControl::watch(const BankSeen &s, const LevelReading::Looked &a, const 
 bool GainControl::hdz_bank(const BankSeen &s, const HdzLevel::Looked &l) {
   _bank_db = _stamps.of(s.stamp, s.gen, asked_db());
   if (!_hdz) return false;
+  Hdz &h = *_hdz;
   // by hand or the chip's own: never moved, and the stretch starts again with the next bank that is the app's
   if (!ours()) {
-    _hdz_level.restart();
+    h.level.restart();
     return false;
   }
   // only banks the chip took at the pick
-  if (!at(_hdz->gain())) return false;
-  _hdz_level.add(l);
-  const std::optional<HdzLevel::Read> r = _hdz_level.stretch(s.fs);
+  if (!at(h.pick.gain())) return false;
+  h.level.add(l);
+  const std::optional<HdzLevel::Read> r = h.level.stretch(s.fs);
   if (!r) return false;
-  _hdz_read = r->rms();
-  const double before = _hdz->gain();
-  return _hdz->update(_hdz_read) != before;  // (a change ends a stretch: the next begins with the new gain's banks)
+  h.read = r->rms();
+  const double before = h.pick.gain();
+  return h.pick.update(h.read) != before;  // (a change ends a stretch: the next begins with the new gain's banks)
 }
 
 // The pick has changed, or the stream is a new one: what was read goes.

@@ -214,19 +214,7 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
 
 // The bank's level sums (HdzLevel), into the status's stretch.
 HdzLevel::Looked HdzWatch::read_level() {
-  // every 16th sample (the chip's DC, about 10 of 2048 on path A, is far under HdzGain::kLow)
-  const auto power = [](const int16_t *iq, size_t values) {
-    double p = 0;
-    for (size_t i = 0; i + 1 < values; i += 32) {
-      const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
-      p += a * a + q * q;
-    }
-    return p;
-  };
-  HdzLevel::Looked l;
-  l.power_a = power(_iq.data(), _iq.size());
-  if (uses_b()) l.power_b = power(_iq_b.data() + kBLead, _iq.size());
-  l.samples = _iq.size() / 2;
+  const HdzLevel::Looked l = HdzLevel::look(_iq.data(), uses_b() ? _iq_b.data() + kBLead : nullptr, _iq.size() / 2);
   _lv.add(l);
   if (const std::optional<HdzLevel::Read> r = _lv.stretch(kFs)) {
     std::lock_guard<std::mutex> lk(_sm);

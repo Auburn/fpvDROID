@@ -537,7 +537,7 @@ using GC = GainControl;
 static bool hdz_bank(GC &g, double rms, double db, uint32_t gen = 1) {
   const size_t quarter = static_cast<size_t>(std::ceil(HdzGain::kStretchS * 40e6 / 4));
   const double stamp = db < 0 ? -1 : std::lround(db / 0.95) * 0.95;
-  return g.hdz_bank({40e6, 0, stamp, gen}, {rms * rms * static_cast<double>(quarter) / 16, 0, quarter});
+  return g.hdz_bank({40e6, 0, stamp, gen}, {rms * rms * static_cast<double>(quarter) / HdzLevel::kStride, 0, quarter});
 }
 // A bank for each of dbs; a whole stretch of them at db.
 static bool hdz_banks(GC &g, double rms, std::initializer_list<double> dbs, uint32_t gen = 1) {
@@ -590,19 +590,30 @@ static void gain_of_an_hdzero_watch() {
 }
 
 // The level as HdzLevel sums it, bank by bank: each antenna's rms over a stretch of kStretchS of samples, the stronger
-// one's for the gain; nothing before the stretch is whole, and the next begins after it.
+// one's for the gain; nothing before the stretch is whole, and the next begins after it. A bank's sums as look() makes
+// them of the samples (every kStride-th, in 12-bit units) read back as their rms.
 static void hdz_level_sums_a_stretch() {
   HdzLevel lv;
   const size_t bank = 8192, banks = static_cast<size_t>(std::ceil(HdzGain::kStretchS * 40e6 / bank));
+  const double looked = static_cast<double>(bank) / HdzLevel::kStride;
   for (size_t k = 0; k + 1 < banks; k++) {
-    lv.add({100.0 * 100 * bank / 16, 200.0 * 200 * bank / 16, bank});
+    lv.add({100.0 * 100 * looked, 200.0 * 200 * looked, bank});
     CHECK(!lv.stretch(40e6));
   }
-  lv.add({100.0 * 100 * bank / 16, 200.0 * 200 * bank / 16, bank});
+  lv.add({100.0 * 100 * looked, 200.0 * 200 * looked, bank});
   const std::optional<HdzLevel::Read> r = lv.stretch(40e6);
   CHECK(r && std::fabs(r->a - 100) < 1e-9 && std::fabs(r->b - 200) < 1e-9 && r->rms() == r->b);
   lv.add({1, 0, bank});
   CHECK(!lv.stretch(40e6));
+  // A: I 60, Q 80 (rms 100) on the samples looked at, 0 between them; B: I and Q -1600 (rms 1600 x sqrt 2)
+  std::vector<int16_t> a(2 * bank, 0), b(2 * bank, -1600 * 16);
+  for (size_t i = 0; i < bank; i += HdzLevel::kStride) a[2 * i] = 60 * 16, a[2 * i + 1] = 80 * 16;
+  const HdzLevel::Looked alone = HdzLevel::look(a.data(), nullptr, bank);
+  CHECK(alone.samples == bank && alone.power_a > 0 && alone.power_b == 0);
+  HdzLevel by_look;
+  for (size_t k = 0; k < banks; k++) by_look.add(HdzLevel::look(a.data(), b.data(), bank));
+  const std::optional<HdzLevel::Read> rl = by_look.stretch(40e6);
+  CHECK(rl && std::fabs(rl->a - 100) < 1e-9 && std::fabs(rl->b - 1600 * std::sqrt(2.0)) < 1e-6);
 }
 
 // ----------------------------------------------------------------------------------------- Recording

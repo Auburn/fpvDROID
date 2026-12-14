@@ -184,6 +184,8 @@ private:
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
+    // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
+    GainControl::BankSeen seen() const { return {fs, shift_hz, gain_db, gen}; }
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at

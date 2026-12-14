@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace kp {
@@ -46,11 +47,13 @@ private:
   double _gain, _max;
 };
 
-// HDZero's level a stretch at a time, summed bank by bank: each antenna's I^2 + Q^2 over every 16th sample (12-bit ADC
-// units), until HdzGain::kStretchS of samples are in. The gain's (GainControl) and the status's (HdzWatch) are each
-// one of these.
+// HDZero's level a stretch at a time, summed bank by bank: each antenna's I^2 + Q^2 over every kStride-th sample (12-bit
+// ADC units), until HdzGain::kStretchS of samples are in. The gain's (GainControl) and the status's (HdzWatch) are each
+// one of these; HdzWatch sums each bank once (look) for both.
 class HdzLevel {
 public:
+  // Every so many samples are looked at (the chip's DC, about 10 of 2048 on path A, is far under HdzGain::kLow).
+  static constexpr size_t kStride = 16;
   // A bank's sums, each antenna's (B's 0 when it is not used), and its samples.
   struct Looked {
     double power_a = 0, power_b = 0;
@@ -61,6 +64,15 @@ public:
     double a, b;
     double rms() const { return std::max(a, b); }
   };
+  // A bank's sums: the pairs (I, Q) of antenna A at a and of antenna B at b (null: A alone), as int16 of the 12-bit
+  // value x 16 (HdzWatch's unpacking).
+  static Looked look(const int16_t *a, const int16_t *b, size_t pairs) {
+    Looked l;
+    l.power_a = power(a, 2 * pairs);
+    if (b) l.power_b = power(b, 2 * pairs);
+    l.samples = pairs;
+    return l;
+  }
   void add(const Looked &l) {
     _sum.power_a += l.power_a;
     _sum.power_b += l.power_b;
@@ -69,7 +81,7 @@ public:
   // The stretch, once kStretchS of samples of a stream of fs are in; the next one begins.
   std::optional<Read> stretch(double fs) {
     if (_sum.samples < HdzGain::kStretchS * fs) return std::nullopt;
-    const double n = static_cast<double>(_sum.samples) / 16;
+    const double n = static_cast<double>(_sum.samples) / kStride;
     const Read r{std::sqrt(_sum.power_a / n), std::sqrt(_sum.power_b / n)};
     _sum = {};
     return r;
@@ -77,6 +89,16 @@ public:
   void restart() { _sum = {}; }
 
 private:
+  // I^2 + Q^2 of every kStride-th of the pairs in `values` int16
+  static double power(const int16_t *iq, size_t values) {
+    double p = 0;
+    for (size_t i = 0; i + 1 < values; i += 2 * kStride) {
+      const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
+      p += a * a + q * q;
+    }
+    return p;
+  }
+
   Looked _sum;
 };
 

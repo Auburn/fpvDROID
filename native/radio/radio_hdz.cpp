@@ -72,7 +72,7 @@ void Radio::handle_watch_hdz(Bank &b) {
 // of the banks the chip took at the gain in use at a time (GainControl::hdz_bank, hdz_gain.h).
 void Radio::hdz_gain(const Bank &b, const HdzLevel::Looked &l) {
   const double before = _gain.asked_db();
-  if (!_gain.hdz_bank({b.fs, b.shift_hz, b.gain_db, b.gen}, l)) return;
+  if (!_gain.hdz_bank(b.seen(), l)) return;
   const double db = write_watch_gain();
   KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, _gain.hdz_read());
 }
