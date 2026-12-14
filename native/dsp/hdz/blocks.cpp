@@ -148,15 +148,19 @@ inline int head(const Bits &x, int s, Lw lw, int32_t mean_step, int32_t step, Ze
 // those of the first half a bits wide and of the second half b (the luma's 8 to 11 have two widths, every other group
 // one: a = b). A group with no width is not sent: it has no bits and its values are 0 (and so what dmg counts of
 // them). Returns the next p. A group is at most 64 bits (8 values of 7), cut out of the stream once (zeros past the
-// block's end); no branches, because which groups a block has and how wide is as good as random (mispredicted
-// branches were a quarter of the block decoder's time).
+// block's end); no branch for its values, because which groups a block has and how wide is as good as random
+// (mispredicted branches were a quarter of the block decoder's time). Whether it is sent at all is one: a group not
+// sent is not worked out, 2 to 10 % fewer arm64 instructions in the block decoder, at a branch that goes the other way
+// than for the block before 25 to 45 % of the time in 720p60 and 1080p30 pictures (less in 540p90's fuller blocks).
 template <class D>
 inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int32_t step, Zero zero, D &dmg) {
-  const bool sent = a + b != 0;
+  if (a + b == 0) {
+    std::memset(out, 0, size_t(cnt) * sizeof *out);
+    return p;
+  }
   const uint64_t g = x.from(p), d = dmg.word(p);
 #if defined(__aarch64__)
-  // (not sent: every size reads 0, and with no zero values comes out 0)
-  const i4 st = i4{} + step, zp = i4{} + (sent ? zero.plus : 0), zm = i4{} + (sent ? zero.minus : 0);
+  const i4 st = i4{} + step, zp = i4{} + zero.plus, zm = i4{} + zero.minus;
   if (cnt == 4) {
     const i4 l = 4 + a * i4{0, 1, 2, 2} + b * i4{0, 0, 0, 1}, w = a * i4{1, 1, 0, 0} + b * i4{0, 0, 1, 1};
     four(g, l, w, 0, st, zp, zm, out);
@@ -171,12 +175,12 @@ inline int group(const Bits &x, int p, int32_t *out, int cnt, int a, int b, int3
 #else
   for (int k = 0, at = cnt; k < cnt; k++) {
     const int w = k < cnt / 2 ? a : b;
-    out[k] = sent ? value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero) : 0;
+    out[k] = value(g >> (63 - k) & 1, int32_t((g << at) >> 1 >> (63 - w)), step, zero);
     dmg.value(d, k, at, w, step, out[k]);
     at += w;
   }
 #endif
-  return sent ? p + cnt + cnt / 2 * (a + b) : p;
+  return p + cnt + cnt / 2 * (a + b);
 }
 
 // The parse of a block with nothing in doubt (or with no Hide): nothing is counted, and none of it is in the code.
@@ -194,11 +198,9 @@ struct NoDamage {
 // samples a row span 16 pixels): each pixel's value at its place, sample n's centre lying between pixels 2n and 2n + 1,
 // so the colour runs smoothly across a unit (kepyur's, and thumb's, had every value twice). How the goggles widen the
 // colour their DVR cannot show (its own colour coding wipes out detail that fine), so this is the way that looks
-// best; it costs nothing (the same table, other values). at[v][u]: the zigzag place of vertical frequency v,
-// horizontal u.
+// best; it costs nothing (the same table, other values).
 struct Dct {
   float d[8][8], d2[8][16];
-  uint8_t at[8][8];
   Dct() {
     const auto basis = [](int k, double n) {  // pattern k at sample place n
       return float(std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0)));
@@ -207,69 +209,139 @@ struct Dct {
       for (int n = 0; n < 8; n++) d[k][n] = basis(k, n);
       for (int m = 0; m < 16; m++) d2[k][m] = basis(k, (m - 0.5) / 2);
     }
-    for (int k = 0; k < 64; k++) at[ZIGZAG[k].v][ZIGZAG[k].u] = uint8_t(k);
   }
 };
 
 const Dct DCT;
 
+// The zigzag place of vertical frequency v, horizontal u (tables.h ZIGZAG the other way round).
+constexpr std::array<std::array<uint8_t, 8>, 8> ZIGZAG_AT = [] {
+  std::array<std::array<uint8_t, 8>, 8> at{};
+  for (int k = 0; k < 64; k++) at[ZIGZAG[k].v][ZIGZAG[k].u] = uint8_t(k);
+  return at;
+}();
+
+// Whether a block's first `sent` zigzag coefficients all lie in the corner horizontal + vertical frequency <= diag,
+// vertical <= vmax.
+constexpr bool in_corner(int sent, int diag, int vmax) {
+  for (int k = 0; k < sent; k++)
+    if (ZIGZAG[k].v + ZIGZAG[k].u > diag || ZIGZAG[k].v > vmax) return false;
+  return true;
+}
+
+// Whether those coefficients have the one of horizontal frequency 0 for every vertical frequency up to vmax.
+constexpr bool has_each_first(int sent, int vmax) {
+  for (int v = 0; v <= vmax; v++)
+    if (ZIGZAG_AT[v][0] >= sent) return false;
+  return true;
+}
+
 // thumb._idct of a block's first SENT zigzag coefficients (all it can carry) x scale, to 8 lines of WD values,
 // `stride` apart: WD = 8, or 16 for the colour at the luma's width (Dct d2). The coefficients sit in a corner of the
 // block: horizontal + vertical frequency <= DIAG, vertical <= VMAX. Along the lines first (per vertical frequency the
 // sum of its coefficients' patterns, WD values), then down: line i and line 7 - i are the even vertical frequencies'
-// sum plus and minus the odd ones'. Every place of the corner is done, zero or not: skipping the zeros costs more in
-// mispredicted branches than doing them. Always inlined: with two kinds of unit (rows_of) clang left it a function,
-// its stride no longer a constant, a tenth slower.
+// sum plus and minus the odd ones'. Every coefficient sent is done, zero or not: skipping the zeros costs more in
+// mispredicted branches than doing them. Which coefficient goes with which pattern is known when compiled
+// (ZIGZAG_AT), so the first pass is written out (the unroll pragmas: clang and GCC both take them), each product a
+// pattern times one lane of a register of coefficients; with the places read from a table filled at start-up the
+// block decoder ran a third more instructions on arm64 (and took a sixth longer on an LG G7). Always inlined: with
+// two kinds of unit (rows_of) clang left it a function, its stride no longer a constant, a tenth slower.
 template <int WD, int SENT, int DIAG, int VMAX>
 [[gnu::always_inline]] inline void idct(const int32_t *coef, float scale, float *o, ptrdiff_t stride) {
+  static_assert(in_corner(SENT, DIAG, VMAX), "the sums below reach every coefficient sent");
+  static_assert(has_each_first(SENT, VMAX), "each sum's first term, taken unasked, is a coefficient sent");
+  static_assert(SENT % 4 == 0, "the coefficients fill whole registers");
   constexpr int NV = WD / 4;
   const float *h = WD == 8 ? &DCT.d[0][0] : &DCT.d2[0][0];
-  float c[64];
-  for (int k = 0; k < SENT; k++) c[k] = float(coef[k]) * scale;
-  for (int k = SENT; k < 64; k++) c[k] = 0;  // places of the corner past the last coefficient sent
-  f4 sum[VMAX + 1][NV];
+  f4 c[SENT / 4];  // coefficient k x scale: lane k % 4 of c[k / 4]
+  for (int k = 0; k < SENT; k += 4) {
+    i4 q;
+    __builtin_memcpy(&q, coef + k, sizeof q);
+    c[k / 4] = __builtin_convertvector(q, f4) * scale;
+  }
+  // the patterns' values on lines 0 to 3, read once (a store to o could be one to DCT, for all the compiler knows)
+  f4 down[VMAX + 1];
+  for (int v = 0; v <= VMAX; v++) down[v] = load4(DCT.d[v]);
+  // along the lines: vertical frequency v's sum of its coefficients' patterns, on columns 4n to 4n + 3
+  const auto along = [&](int v, int n) __attribute__((always_inline)) {
+    f4 acc = load4(h + 4 * n) * c[ZIGZAG_AT[v][0] / 4][ZIGZAG_AT[v][0] % 4];
+#pragma GCC unroll 8
+    for (int u = 1; u + v <= DIAG; u++)
+      if (const int k = ZIGZAG_AT[v][u]; k < SENT) acc += load4(h + u * WD + 4 * n) * c[k / 4][k % 4];
+    return acc;
+  };
+  // down: lines i and 7 - i of columns 4n to 4n + 3, from their sums
+  const auto lines = [&](int i, int n, const f4 (&sum)[VMAX + 1]) __attribute__((always_inline)) {
+    f4 even = sum[0] * down[0][i], odd = sum[1] * down[1][i];
+#pragma GCC unroll 4
+    for (int v = 2; v <= VMAX; v += 2) even += sum[v] * down[v][i];
+#pragma GCC unroll 4
+    for (int v = 3; v <= VMAX; v += 2) odd += sum[v] * down[v][i];
+    const f4 top = even + odd, bottom = even - odd;  // d[v][7 - i] = d[v][i], negated for odd v
+    __builtin_memcpy(o + i * stride + 4 * n, &top, sizeof top);
+    __builtin_memcpy(o + (7 - i) * stride + 4 * n, &bottom, sizeof bottom);
+  };
+#if defined(__aarch64__)
+  // arm64: both passes for four columns before the next four, so that their sums stay in registers (it has 32 of
+  // them; x86's 16 would spill them, and a PC took 1 to 4 % longer so, where arm64 runs 5 to 7 % fewer instructions in
+  // the block decoder). The column groups two at a time: all at once, or one, ran 2 to 3 % more instructions.
+#pragma GCC unroll 2
+  for (int n = 0; n < NV; n++) {
+    f4 sum[VMAX + 1];
+#pragma GCC unroll 8
+    for (int v = 0; v <= VMAX; v++) sum[v] = along(v, n);
+#pragma GCC unroll 4
+    for (int i = 0; i < 4; i++) lines(i, n, sum);
+  }
+#else
+  // elsewhere every column's sums first, then the lines
+  f4 sum[NV][VMAX + 1];
+#pragma GCC unroll 8
   for (int v = 0; v <= VMAX; v++)
-    for (int n = 0; n < NV; n++) {
-      f4 acc = load4(h + 4 * n) * c[DCT.at[v][0]];
-      for (int u = 1; u + v <= DIAG; u++) acc += load4(h + u * WD + 4 * n) * c[DCT.at[v][u]];
-      sum[v][n] = acc;
-    }
+#pragma GCC unroll 8
+    for (int n = 0; n < NV; n++) sum[n][v] = along(v, n);
   for (int i = 0; i < 4; i++)
-    for (int n = 0; n < NV; n++) {
-      f4 even = sum[0][n] * DCT.d[0][i], odd = sum[1][n] * DCT.d[1][i];
-      for (int v = 2; v <= VMAX; v += 2) even += sum[v][n] * DCT.d[v][i];
-      for (int v = 3; v <= VMAX; v += 2) odd += sum[v][n] * DCT.d[v][i];
-      const f4 top = even + odd, bottom = even - odd;  // d[v][7 - i] = d[v][i], negated for odd v
-      __builtin_memcpy(o + i * stride + 4 * n, &top, sizeof top);
-      __builtin_memcpy(o + (7 - i) * stride + 4 * n, &bottom, sizeof bottom);
-    }
+    for (int n = 0; n < NV; n++) lines(i, n, sum[n]);
+#endif
 }
 
 // One line of a picture row to pixels: w (a multiple of 8) values of brightness - 128 and of the two colour
 // differences -> R, G, B, 255 bytes, each level the value clipped to 0..255 and truncated, as thumb has it
 // (astype(uint8)). Written out several pixels a pass: the plain loop over pixels the compilers do vectorise, but
 // clang for arm64 with the three levels narrowed to bytes and widened again. A function of its own, not inlined:
-// inside rows_of clang found no registers free for the five constants and made them anew at every pass.
+// inside rows_of clang found no registers free for the five constants and made them anew at every pass. The weights:
+// R = L + KR Cr, G = L - KGB Cb - KGR Cr, B = L + KB Cb.
+constexpr float KR = 1.402f, KGB = 0.344f, KGR = 0.714f, KB = 1.772f;
 #if defined(__aarch64__)
-// One colour of eight pixels as bytes: the conversion to unsigned whole numbers truncates and puts what is below 0 at
-// 0, and each of the two narrowings holds what is above its range at the top of it, so that above 255 comes out 255.
-inline uint8x8_t levels8(f4 a, f4 b) {
-  return vqmovn_u16(vcombine_u16(vqmovn_u32(vcvtq_u32_f32((float32x4_t)a)), vqmovn_u32(vcvtq_u32_f32((float32x4_t)b))));
+// arm64: in 16-bit fixed point, eight values to a register in 1/32 levels. A float FIX_MAGIC larger than a value v
+// holds v in steps of 1/32, so the low 16 bits of the sum are v x 32 rounded (fixed8: no conversion instruction); the
+// weights' fractions by saturating multiplies (Q15: their whole 1s are additions), the clip to 0..255 by the
+// narrowing shift. Values past +-1024 levels wrap: only a block of bit errors comes to them, and it shows other noise
+// than the float's clip would. Against the float loop: 2.3 % of the values a level off (the inputs rounded to 1/32),
+// 3.5 % fewer instructions in the block decoder; on an LG G7 the colour took 0.055 s for 1.5 s of 540p90 against the
+// float loop's 0.064.
+constexpr int FIX_BITS = 5;
+constexpr float FIX_MAGIC = 1.5f * float(1 << (23 - FIX_BITS));
+constexpr int16_t q15(float x) { return int16_t(x * 32768 + 0.5f); }  // 0 <= x < 1
+constexpr int16_t FIX_R = q15(KR - 1), FIX_GB = q15(KGB), FIX_GR = q15(KGR), FIX_B = q15(KB - 1);
+inline int16x8_t fixed8(const float *p, float32x4_t magic) {
+  return vuzp1q_s16(vreinterpretq_s16_f32(vaddq_f32(vld1q_f32(p), magic)),
+                    vreinterpretq_s16_f32(vaddq_f32(vld1q_f32(p + 4), magic)));
 }
 
-// Eight pixels a pass, with arm64's own instructions for what the vector type cannot say: the conversion that clips
-// (levels8) and the store that puts each pixel's four bytes together. The pointers step, so that no address is worked
-// out in the loop (with an index, seven instructions a pass go on the four of them): 35 instructions for 8 pixels. On
-// an LG G7 the colour takes 0.45 of the plain loop's time (0.064 s for 1.5 s of 540p90).
+// Eight pixels a pass, the store putting each pixel's four bytes together; the pointers step, so that no address is
+// worked out in the loop.
 [[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
+  const float32x4_t magic = vdupq_n_f32(FIX_MAGIC);
+  const int16x8_t mid = vdupq_n_s16(128 << FIX_BITS);
   uint8x8x4_t px;
   px.val[3] = vdup_n_u8(255);
   for (const float *const end = y + w; y != end; y += 8, cb += 8, cr += 8, out += 32) {
-    const f4 L0 = load4(y) + 128.0f, b0 = load4(cb), r0 = load4(cr);
-    const f4 L1 = load4(y + 4) + 128.0f, b1 = load4(cb + 4), r1 = load4(cr + 4);
-    px.val[0] = levels8(L0 + 1.402f * r0, L1 + 1.402f * r1);
-    px.val[1] = levels8(L0 - 0.344f * b0 - 0.714f * r0, L1 - 0.344f * b1 - 0.714f * r1);
-    px.val[2] = levels8(L0 + 1.772f * b0, L1 + 1.772f * b1);
+    const int16x8_t L = vqaddq_s16(fixed8(y, magic), mid), b = fixed8(cb, magic), r = fixed8(cr, magic);
+    px.val[0] = vqshrun_n_s16(vqaddq_s16(vqaddq_s16(L, r), vqdmulhq_n_s16(r, FIX_R)), FIX_BITS);
+    const int16x8_t g = vqsubq_s16(vqsubq_s16(L, vqdmulhq_n_s16(b, FIX_GB)), vqdmulhq_n_s16(r, FIX_GR));
+    px.val[1] = vqshrun_n_s16(g, FIX_BITS);
+    px.val[2] = vqshrun_n_s16(vqaddq_s16(vqaddq_s16(L, b), vqdmulhq_n_s16(b, FIX_B)), FIX_BITS);
     vst4_u8(out, px);  // R, G, B, 255, pixel by pixel
   }
 }
@@ -286,7 +358,7 @@ inline i4 level(f4 v) {
 [[gnu::noinline]] void colour_line(const float *y, const float *cb, const float *cr, uint8_t *out, int w) {
   for (int x = 0; x < w; x += 4) {
     const f4 L = load4(y + x) + 128.0f, b = load4(cb + x), r = load4(cr + x);
-    const i4 px = level(L + 1.402f * r) | level(L - 0.344f * b - 0.714f * r) << 8 | level(L + 1.772f * b) << 16 |
+    const i4 px = level(L + KR * r) | level(L - KGB * b - KGR * r) << 8 | level(L + KB * b) << 16 |
                   i4{-0x1000000, -0x1000000, -0x1000000, -0x1000000};
     // (the builtin, not std::memcpy: Android builds define _FORTIFY_SOURCE, whose checked memcpy is a call)
     __builtin_memcpy(out + 4 * x, &px, sizeof px);  // R, G, B, 255 in memory order (little-endian)
@@ -374,16 +446,16 @@ void chroma(const Bits &x, int32_t out[16], D &dmg) {
 
 }  // namespace
 
-void luma_coefficients(const uint8_t bits[88], int32_t out[64]) {
+void luma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind) {
   std::memset(out, 0, 64 * sizeof(int32_t));
   NoDamage none;
-  luma(pack(bits, 88), out, none);
+  luma(pack(bits, 4 * kind.luma), out, none);
 }
 
-void chroma_coefficients(const uint8_t bits[36], int32_t out[64]) {
+void chroma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind) {
   std::memset(out, 0, 64 * sizeof(int32_t));
   NoDamage none;
-  chroma(pack(bits, 36), out, none);
+  chroma(pack(bits, 4 * kind.chroma), out, none);
 }
 
 void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof,
