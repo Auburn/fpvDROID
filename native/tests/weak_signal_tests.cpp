@@ -461,6 +461,30 @@ static void a_moderately_noisy_signal_has_calm_colour() {
   CHECK(at({30}, true).share == 0);
 }
 
+// Line by line wants the bursts themselves clean too, not only the sync (BurstLock: behind the channel filter the
+// sync's snr rises much more than the colour's). A sync clean enough for line by line, and bursts of 0.25 MHz: with
+// a thirtieth of their power as the colour path's noise over them, line by line; as much noise as burst, averaged;
+// 2.5 times the noise, line by line still, having begun so (it goes under 2). PAL keeps line by line: it averages
+// nothing.
+static void the_colour_goes_by_its_bursts_as_well() {
+  const auto averaged = [](float noise, bool pal) {
+    BurstLock b(true);
+    b.set_std(pal);
+    for (int k = 0; k < 20; k++) b.sync_snr(40);
+    bool pal_v = false;
+    for (int64_t li = 0; li < 200; li++) b.line(Burst{std::polar(0.25f, 0.f), noise}, li, 1.5f, pal_v);
+    return b.averaging();
+  };
+  const bool clean = averaged(0.002f, false), snowy = averaged(0.0625f, false), between = averaged(0.025f, false),
+             pal = averaged(0.0625f, true);
+  const bool ok = !clean && snowy && !between && !pal;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  bursts 31 times the noise: %s; as much as the noise: %s; 2.5 times: %s; PAL as much: %s\n",
+                 clean ? "averaged" : "line by line", snowy ? "averaged" : "line by line",
+                 between ? "averaged" : "line by line", pal ? "averaged" : "line by line");
+}
+
 // A noisy signal keeps its colour. One line's burst is mostly noise then, and the decoder used to show no colour
 // (with the hold), or bands of wrong colour (without): now the bursts are averaged over many lines, and the
 // picture's colour is the clean signal's: the same hue, and the paler the larger the noise (a tenth of the clean
@@ -581,6 +605,77 @@ static void a_noisy_signal_gets_a_channel_filter() {
                      with.st.tip, with.st.blank, without.st.tip, without.st.blank, with.st.sync_snr,
                      without.st.sync_snr, with.pics.size(), without.pics.size(), (unsigned long long)with.st.losses);
     }
+  }
+}
+
+// A weak signal whose carrier sits 3 MHz under the frequency the stream is tuned to (channel_filter.h: the
+// discriminator's noise pulls its sync tip up to the blanking), with a VTX's levels (the sync tip 4.3 MHz under the
+// carrier, the blanking 2: the test signal's swing is narrower, and its tip 2 under the tuning is no trouble), the
+// carrier 1 and 3 dB over the noise of the whole stream. Without the filter there acquisition never found it, at
+// either. It is acquired within half a second, nine of its pictures in ten begin where they do with the stream
+// tuned to its carrier, to two microseconds (not a sync's length late, 4.7, nor a line off: at 1 dB a picture's start
+// wanders by up to 1.8 through the width the spectrum gives the filter, channel_filter.h), and at least half as many
+// of its lines find their hsync. And where there is only noise, with its power off the middle (as at 40 MS/s, where the
+// stream is tuned 7 MHz off the chip's middle, and the adapter's noise is stronger there): the filter goes no
+// further than 5 MHz after it, and is out for about half of the time at least.
+static void a_weak_signal_under_its_tuning_is_acquired() {
+  Signal s = moving_stripes(1.2);
+  for (float &v : s.d) v = 1.15f * v - 2.f;
+  const double us = 1e-6, off = 3;
+  for (const double cnr : {1.0, 3.0}) {
+    const std::vector<cf> x = on_a_carrier(s, cnr, -off);
+    const Watched at = watch(x, -off), under = watch(x, 0);
+    size_t placed = 0;
+    for (const Picture &g : under.pics) {
+      double best = 1e9;
+      for (const Picture &c : at.pics) best = std::min(best, std::fabs(c.times.t_first - g.times.t_first));
+      if (best < 2 * us) placed++;
+    }
+    const size_t want = at.pics.size() - static_cast<size_t>(0.5 * 60);  // (half a second's pictures late at most)
+    const bool ok = under.st.acquisitions == 1 && under.st.losses == 0 && under.pics.size() >= want &&
+                    placed * 10 >= under.pics.size() * 9 && under.st.lines_locked * 2 >= at.st.lines_locked;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %.0f dB, the carrier %.0f MHz under the tuning: %zu pictures, %zu of them in place (tuned to "
+                   "it: %zu), lines locked %llu (tuned to it: %llu), %llu acquisitions, %llu losses\n", cnr, off,
+                   under.pics.size(), placed, at.pics.size(), (unsigned long long)under.st.lines_locked,
+                   (unsigned long long)at.st.lines_locked, (unsigned long long)under.st.acquisitions,
+                   (unsigned long long)under.st.losses);
+  }
+  {
+    // noise alone, its power 8 MHz over the middle: white noise and as much again in a band 4 MHz wide around there
+    const size_t n = static_cast<size_t>(3.0 * kFs);
+    std::vector<cf> x(n);
+    Noise noise{0x9e3779b97f4a7c15ull};
+    float br = 0, bi = 0;
+    const double a = 1 - 2 * M_PI * 2e6 / kFs;  // (a one-pole low-pass, 2 MHz to its corner)
+    for (size_t i = 0; i < n; i++) {
+      const auto [r, q] = noise.normal2(1.0);
+      const auto [r2, q2] = noise.normal2(1.0);
+      br = static_cast<float>(a * br + (1 - a) * r2 * 4);
+      bi = static_cast<float>(a * bi + (1 - a) * q2 * 4);
+      const double ph = 2 * M_PI * 8e6 / kFs * static_cast<double>(i);
+      x[i] = cf(static_cast<float>(r), static_cast<float>(q)) +
+             cf(br, bi) * cf(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
+    }
+    FrontEnd fe(kFs, 0, [](const Frame &) {}, DecoderOpts{}, PictureOpts{});
+    std::vector<float> d;
+    size_t blocks = 0, in = 0;
+    float furthest = 0;
+    for (size_t at = 0; at < n; at += 4096) {
+      const size_t m = std::min<size_t>(4096, n - at);
+      fe.demod(x.data() + at, m, d);
+      fe.decode(d, kT0 + static_cast<double>(at + m - 1) / kFs);
+      blocks++;
+      if (fe.stats().filter_mhz > 0) in++;
+      furthest = std::max(furthest, std::fabs(fe.stats().filter_centre));
+    }
+    const bool ok = fe.stats().acquisitions == 0 && furthest <= 5.f && in > 0 && in * 10 <= blocks * 6;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  noise alone, its power off the middle: the filter in for %zu of %zu blocks, at most %.2f "
+                   "MHz off the middle, %llu acquisitions\n", in, blocks, furthest,
+                   (unsigned long long)fe.stats().acquisitions);
   }
 }
 
@@ -803,8 +898,10 @@ static const TestCase kCases[] = {
     KP_CASE(a_block_missing_from_a_weak_signal),
     KP_CASE(a_clean_signal_reads_clean),
     KP_CASE(a_moderately_noisy_signal_has_calm_colour),
+    KP_CASE(the_colour_goes_by_its_bursts_as_well),
     KP_CASE(a_noisy_signal_keeps_its_colour),
     KP_CASE(a_noisy_signal_gets_a_channel_filter),
+    KP_CASE(a_weak_signal_under_its_tuning_is_acquired),
     KP_CASE(the_filter_takes_of_a_colour_by_its_brightness),
     KP_CASE(the_colour_is_evened_out_behind_the_filter),
     KP_CASE(a_signal_upside_down_is_the_same_picture),
