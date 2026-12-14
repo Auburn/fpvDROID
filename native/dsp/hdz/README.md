@@ -591,9 +591,10 @@ above uses. `FrontEnd(offset, avg, 2)` / `hdz_replay --b` decode the two togethe
   common: one set of loops, driven by the sum of both antennas' prefix correlation and continual pilots (each pilot
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
 - The equalizer finds each antenna's channel from its own scattered pilots, equalizes each, and averages the two
-  per carrier weighted by |h|² / noise (maximal-ratio combining). The noise is each antenna's power on the empty
-  centre carriers. A channel from squared pilots has a sign of its own: B's sign against A's, per band half, is
-  the one that makes the two equalized halves agree.
+  per carrier weighted by |h|² / noise (maximal-ratio combining, `mrc.h`: the weights worked out with the gains,
+  once per pilot cycle). The noise is each antenna's power on the empty centre carriers. A channel from squared
+  pilots has a sign of its own: B's sign against A's, per band half, is the one that makes the two equalized halves
+  agree.
 
 Recordings of 2026-11-24 (T4U on the PC, R2, gain 30, VTX 3 m away behind things; `spike/rec/ab-r2-*`), frames
 decoded, `--offset 0`:

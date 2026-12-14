@@ -220,9 +220,7 @@ struct Run {
 
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
 // each antenna's samples as the bank unpacks them, the decoder told where the channel is (decoder_offset_hz).
-// b_zeros: antenna B's samples all zeros (its input dead), signal and noise.
-static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN,
-                  bool b_zeros = false) {
+static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN) {
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
   hdz::FrontEnd fe(std::isnan(decoder_offset_hz) ? o.offset_hz : decoder_offset_hz, 8, ants == Ants::Combine ? 2 : 1,
@@ -244,7 +242,6 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
   for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kBank) {
     tx.next(a.data(), two ? b.data() : nullptr, kBank);
-    if (b_zeros) std::fill(b.begin(), b.end(), int16_t(0));
     if (ants == Ants::Combine) {
       prep.process(b.data(), kBank);
       fe.push(a.data(), kBank, on_frame, b.data());
@@ -425,11 +422,11 @@ static void two_antennas_combined_through_fades() {
 }
 
 // Combined, the antennas are weighed carrier by carrier by their signal over their noise, the weights worked out with
-// the channel's gains once a pilot cycle (FrontEnd::equalize_symbol). A weak signal: an antenna 12 dB weaker than the
-// other adds a little to it and takes nothing from it, and one with nothing on it but its noise (an antenna broken
-// off), or with nothing at all (its input dead: zeros, no noise to weigh it by), costs the other nothing. (MEASURED
-// here: of the cells, 0.87 right from A alone, 0.88 combined with the weaker B; with an equal share of each antenna's
-// equalized carriers 0.53, with the shares the wrong way round 0.29.)
+// the channel's gains once a pilot cycle (mrc.h). A weak signal: an antenna 12 dB weaker than the other adds a little
+// to it and takes nothing from it, and one with nothing on it but its noise (an antenna broken off), or with nothing
+// at all (its input dead: zeros, no noise to weigh it by), costs the other nothing. (MEASURED here: of the cells, 0.87
+// right from A alone, 0.88 combined with the weaker B; with an equal share of each antenna's equalized carriers 0.53,
+// with the shares the wrong way round 0.29.)
 static void combined_by_each_antennas_signal() {
   hdztx::Options o;
   o.offset_hz = 1e6;
@@ -439,7 +436,8 @@ static void combined_by_each_antennas_signal() {
   const Run weak = decode(o, 0.3, Ants::Combine);
   o.fade_b = [](double) { return 0.0; };
   const Run noise = decode(o, 0.3, Ants::Combine);
-  const Run dead = decode(o, 0.3, Ants::Combine, NAN, true);
+  o.b_dead = true;
+  const Run dead = decode(o, 0.3, Ants::Combine);
   show("14 dB, A alone", a);
   show("14 dB, B 12 dB weaker, combined", weak);
   show("14 dB, B its noise alone, combined", noise);
