@@ -2,16 +2,18 @@ package com.fpvdroid.app
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.view.View
-import android.view.ViewGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,7 +23,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 import java.io.File
+import java.time.Duration
+import kotlin.math.roundToInt
 
 /**
  * Renders [MenuView] off screen to PNGs, for looking at the menu without a device.
@@ -80,9 +85,17 @@ class MenuScreenshotTest {
         stats = "USB 3 · 40 MS/s · processing 46% · 0 dropped · 0 restarts",
     )
 
+    /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
+    class MenuActivity : Activity() {
+        override fun attachBaseContext(base: Context) {
+            super.attachBaseContext(base)
+            drawLargerOnATablet()
+        }
+    }
+
     private fun shoot(name: String, tab: Tab, state: MenuState, w: Int, h: Int, setup: Settings.() -> Unit = {},
                       then: (MenuView) -> Unit = {}) {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
         val prefs = activity.getSharedPreferences("t-$name", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val settings = Settings(prefs).apply(setup)
@@ -97,7 +110,7 @@ class MenuScreenshotTest {
         layout(menu, w, h)
         then(menu)
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))   // let a fade finish
-        // the menu on its own, as the window has it (see-through where the preview cleared its hole), then over the
+        // the menu on its own, as the window has it (see-through in the rail panel's hole), then over the
         // black screen and the stand-in, as the compositor lays the window over the video
         val window = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         window.eraseColor(Color.TRANSPARENT)
@@ -378,81 +391,96 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = TABLET)
     fun tabletSignal() = shoot("tablet_signal", Tab.SIGNAL, live, 2560, 1600, { tuned(); diversity = Diversity.OFF })
 
-    /** A phone draws at the sizes given; a tablet as much larger as fills its height with the menu. */
-    @Test @Config(qualifiers = PHONE)
-    fun phoneDrawsAtItsOwnSize() = assertEquals(1f, Robolectric.buildActivity(Activity::class.java).setup().get().resources.uiScale)
+    // ---------------------------------------------------------------- an unfolded foldable, 2152 x 2076 at 390 dpi
+    @Test @Config(qualifiers = FOLD)
+    fun foldChannel() = shoot("fold_channel", Tab.CHANNEL, live, 2152, 2076, tuned)
 
-    @Test @Config(qualifiers = SMALL)
-    fun smallPhoneDrawsAtItsOwnSize() = assertEquals(1f, Robolectric.buildActivity(Activity::class.java).setup().get().resources.uiScale)
+    @Test @Config(qualifiers = FOLD)
+    fun foldSignal() = shoot("fold_signal", Tab.SIGNAL, live, 2152, 2076, tuned)
 
-    @Test @Config(qualifiers = TABLET)
-    fun tabletDrawsLarger() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        assertEquals((800f - 32f) / MenuView.HEIGHT_DP, activity.resources.uiScale, 1e-4f)
-        val menu = MenuView(activity, Settings(activity.getSharedPreferences("scale", Context.MODE_PRIVATE)), Quiet())
-        activity.setContentView(menu)
-        layout(menu, 2560, 1600)
-        // the menu fills the tablet's height, as it fills a phone's
-        val group = (menu as ViewGroup).getChildAt(0)
-        assertTrue("menu ${group.height} px high on a 1600 px screen", group.height > 1450)
+    /** A phone draws at the sizes given; a tablet as much larger as the menu has room for, both ways. */
+    @Test
+    fun scaleOfEachScreen() {
+        fun scale(w: Int, h: Int) = uiScale(Configuration().apply {
+            screenWidthDp = w
+            screenHeightDp = h
+            smallestScreenWidthDp = minOf(w, h)
+        })
+        assertEquals("a small phone", 1f, scale(800, 360))
+        assertEquals("a large one", 1f, scale(997, 448))
+        assertEquals("a tablet: its height", 768f / 470f, scale(1280, 800), 1e-4f)
+        assertEquals("a 4:3 tablet: its width", 1024f / 760f, scale(1024, 768), 1e-4f)
+        assertEquals("a foldable, nearly square: its width", 883f / 760f, scale(883, 851), 1e-4f)
+        assertEquals("a television: no more than twice", 2f, scale(1920, 1080))
     }
 
-    /** The rail's panel is see-through in its hole, and only there, with nothing cleared under it. */
+    /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
     @Test
-    fun railPanelHole() {
-        val panel = RailPanel(Color.RED, Color.WHITE, 18f, 2f)
-        panel.setBounds(0, 0, 200, 100)
-        panel.hole(40f, 20f, 160f, 80f, 12f)
-        val bitmap = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.BLUE)   // what was under the panel shows through the hole
-        panel.draw(Canvas(bitmap))
-        assertEquals(Color.RED, bitmap.getPixel(10, 50))
-        assertEquals(Color.BLUE, bitmap.getPixel(100, 50))
+    fun railPanelIsTheCardsWithAHole() {
+        fun drawn(d: Drawable) = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).also {
+            it.eraseColor(Color.BLUE)
+            d.setBounds(0, 0, 200, 100)
+            d.draw(Canvas(it))
+        }
+        val rail = drawn(RailPanel(Skin.PANEL, 22f, Skin.STROKE, 3).apply { hole(Rect(40, 20, 160, 80), 14f) })
+        val card = drawn(rounded(Skin.PANEL, 22f, Skin.STROKE, 3))
+        val levels = listOf<(Int) -> Int>(Color::red, Color::green, Color::blue, Color::alpha)
+        for (y in 0 until 100) for (x in 0 until 200) if (x !in 39..160 || y !in 19..80) for (of in levels)   // (2: a corner's edge)
+            assertEquals("at $x, $y", of(card.getPixel(x, y)).toFloat(), of(rail.getPixel(x, y)).toFloat(), 2f)
+        assertEquals("the hole's top edge", Color.BLUE, rail.getPixel(100, 20))
+        assertEquals("the hole's left edge", Color.BLUE, rail.getPixel(40, 50))
+        assertEquals("its corner is round", Skin.PANEL, rail.getPixel(40, 20))
     }
 
     /**
-     * Where the listener is told the preview is, as the menu slides open and closed: where it is on screen, the slide
-     * included, not where the layout alone puts it (Piroman1200/Analog-SDR-FPV PR 154). Robolectric runs the slide to
-     * its end at once, so the rail is moved by hand as a frame of it would move it.
+     * Every frame of the menu's slide, open or closed, the listener hears where the preview is on the screen then, not
+     * where the layout alone puts it (Piroman1200/Analog-SDR-FPV PR 154): once a frame, and with no layout.
      */
-    @Test @Config(qualifiers = TABLET)
+    @Test @Config(qualifiers = PHONE)
     fun previewFollowsTheSlide() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        val quiet = Quiet()
-        val menu = MenuView(activity, Settings(activity.getSharedPreferences("slide", Context.MODE_PRIVATE)), quiet)
+        ShadowChoreographer.setPaused(true)   // frames come as the clock moves on, so the slide can be stepped through
+        ShadowChoreographer.setFrameDelay(FRAME)
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val told = ArrayList<Int>()
+        val menu = MenuView(activity, Settings(activity), object : MenuView.Listener by Quiet() {
+            override fun onPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) { told += top }
+        })
         activity.setContentView(menu)
-        layout(menu, 2560, 1600)
-        shadowOf(Looper.getMainLooper()).idle()
-        fun find(v: View): PreviewTile? = v as? PreviewTile
-            ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
-        val preview = find(menu)!!
-        fun told(why: String) {
-            val m = IntArray(2)
-            val p = IntArray(2)
-            menu.getLocationInWindow(m)
-            preview.getLocationInWindow(p)
-            assertEquals("$why: top", (p[1] - m[1]).toFloat(), quiet.preview.top, 0.5f)
-            assertEquals("$why: left", (p[0] - m[0]).toFloat(), quiet.preview.left, 0.5f)
-            assertEquals("$why: bottom", (p[1] - m[1] + preview.height).toFloat(), quiet.preview.bottom, 0.5f)
+        shadowOf(Looper.getMainLooper()).idleFor(FRAME)
+        val open = told.last()
+        val closed = open + menu.dpi(MenuView.SLIDE_DP)
+        var layouts = 0
+        menu.body.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layouts++ }
+
+        fun slide(ms: Long, start: () -> Unit): List<Int> {
+            start()
+            shadowOf(Looper.getMainLooper()).idleFor(FRAME)   // what else opening and closing changes is laid out here
+            told.clear()
+            layouts = 0
+            repeat((ms / FRAME.toMillis()).toInt() + 2) {
+                val before = told.size
+                shadowOf(Looper.getMainLooper()).idleFor(FRAME)
+                assertTrue("at most one a frame", told.size - before <= 1)
+                assertEquals("where it is drawn", open + menu.body.translationY.roundToInt(), told.last())
+            }
+            assertEquals("layouts", 0, layouts)
+            return told.toList()
         }
-        told("open")
-        val still = quiet.preview.top
-        menu.body.translationY = 20f   // a frame of the slide
-        menu.placePreview()
-        told("sliding")
-        assertEquals(still + 20f, quiet.preview.top, 0.5f)
-        menu.close()
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(MenuView.CLOSE_MS + 60))
-        told("closed")
-        menu.open()
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(MenuView.OPEN_MS + 60))
-        told("opened")
-        assertEquals(still, quiet.preview.top, 0.5f)
+        val down = slide(MenuView.CLOSE_MS) { menu.close() }
+        assertEquals(closed, down.last())
+        assertEquals(down.sorted(), down)
+        assertTrue("$down", down.size >= 5)
+        val up = slide(MenuView.OPEN_MS) { menu.open() }
+        assertEquals(open, up.last())
+        assertEquals(up.sortedDescending(), up)
+        assertTrue("$up", up.size >= 5)
     }
 
     companion object {
         const val PHONE = "w914dp-h411dp-land-420dpi"
         const val SMALL = "w800dp-h360dp-land-xhdpi"
         const val TABLET = "w1280dp-h800dp-land-xhdpi"
+        const val FOLD = "w883dp-h851dp-land-390dpi"
+        private val FRAME = Duration.ofMillis(16)
     }
 }

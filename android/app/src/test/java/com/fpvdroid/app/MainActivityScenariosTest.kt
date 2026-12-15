@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Duration
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** The one screen, against the fake native side: what it shows, and what it asks of the engine. */
 @RunWith(RobolectricTestRunner::class)
@@ -31,6 +32,23 @@ class MainActivityScenariosTest : AppHarness() {
         launch()
         assertEquals(State.RUNNING, link.state)
         advance(300)
+    }
+
+    /** A tablet (the Lenovo TB336FU's 1280 x 800 dp) shows the phone's menu larger, filling its height. */
+    @Test @Config(qualifiers = MenuScreenshotTest.TABLET)
+    fun aTabletDrawsTheWholeAppLarger() {
+        launch()
+        assertEquals((320 * 768f / 470f).roundToInt(), activity.resources.configuration.densityDpi)
+        assertEquals(activity.resources.displayMetrics.density, menu.resources.displayMetrics.density)
+        assertEquals("the menu's height, of the screen's 1600 px", 1536f, menu.getChildAt(0).height.toFloat(), 2f)
+        assertEquals("the words too", 13.5f * 2f * 768f / 470f, menu.statusTitle.textSize, 0.1f)
+    }
+
+    /** ... and a phone nothing but its own sizes. */
+    @Test
+    fun aPhoneKeepsItsOwnDensity() {
+        launch()
+        assertEquals(app.resources.displayMetrics.density, activity.resources.displayMetrics.density)
     }
 
     /** The engine calls that change something, since the last [FakeEngine.clearCalls]. */

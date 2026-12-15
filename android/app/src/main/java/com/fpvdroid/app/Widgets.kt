@@ -4,19 +4,20 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Resources
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -24,6 +25,8 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The menu's look: white on dark panels over a black screen, one accent colour. */
@@ -54,19 +57,30 @@ object Skin {
 }
 
 /**
- * How much larger than on a phone the app draws everything: 1 on a phone; on a tablet, as much as makes the menu,
- * laid out as on a phone ([MenuView.HEIGHT_DP] high, with some room round it), fill the screen's short side, up to
- * twice. Every size the app gives (dp, sp, words) goes through it, so a tablet shows the phone's menu larger rather
- * than a phone-sized one in the middle of its screen. (From Piroman1200/Analog-SDR-FPV PR 144.)
+ * How much larger than on a phone everything is drawn on [screen]: 1 on a phone; on a tablet, as much as has the
+ * menu, laid out as on a phone ([MenuView.HEIGHT_DP] high and no narrower than [MenuView.LEAST_WIDTH_DP]), fill it
+ * with some room above and below, up to twice. (From Piroman1200/Analog-SDR-FPV PR 144.)
  */
-val Resources.uiScale: Float
-    get() = ((configuration.smallestScreenWidthDp - 32f) / MenuView.HEIGHT_DP).coerceIn(1f, 2f)
+fun uiScale(screen: Configuration): Float = min(
+    (screen.smallestScreenWidthDp - 32f) / MenuView.HEIGHT_DP,
+    max(screen.screenWidthDp, screen.screenHeightDp) / MenuView.LEAST_WIDTH_DP,
+).coerceIn(1f, 2f)
 
-fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v * resources.uiScale, resources.displayMetrics)
+/**
+ * Draws what this activity shows [uiScale] times larger, by raising its density: every dp and sp in it is then so
+ * much larger, the words' and the dialogs' too, and a tablet shows the phone's menu larger rather than a phone-sized
+ * one in the middle of its screen. On a phone nothing is changed. It has to be called from the activity's
+ * attachBaseContext (later, its sizes have been read), and the scale is then that for as long as the activity lives.
+ */
+fun ContextThemeWrapper.drawLargerOnATablet() {
+    val screen = baseContext.resources.configuration
+    val scale = uiScale(screen)
+    if (scale > 1f) applyOverrideConfiguration(Configuration().apply { densityDpi = (screen.densityDpi * scale).roundToInt() })
+}
+
+fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 fun View.dpi(v: Float): Int = dp(v).roundToInt()
-fun View.sp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v * resources.uiScale, resources.displayMetrics)
-/** Words [size] sp high, at the app's scale. */
-fun TextView.textSp(size: Float) = setTextSize(TypedValue.COMPLEX_UNIT_SP, size * resources.uiScale)
+fun View.sp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
 
 fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeWidth: Int = 0) = GradientDrawable().apply {
     setColor(color)
@@ -76,7 +90,7 @@ fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeWidth: Int = 0) = 
 
 fun label(ctx: Context, text: String, size: Float, color: Int, medium: Boolean = false) = TextView(ctx).apply {
     this.text = text
-    textSp(size)
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
     setTextColor(color)
     typeface = if (medium) Skin.MEDIUM else Skin.REGULAR
     includeFontPadding = false
@@ -90,7 +104,7 @@ fun TextView.overPicture() = apply { setShadowLayer(dp(3f), 0f, dp(1f), Color.ar
 class PillButton(ctx: Context, text: String, private val primary: Boolean = false) : TextView(ctx) {
     init {
         this.text = text
-        textSp(14f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         typeface = Skin.MEDIUM
         gravity = Gravity.CENTER
         includeFontPadding = false
@@ -117,52 +131,50 @@ class PillButton(ctx: Context, text: String, private val primary: Boolean = fals
 }
 
 /**
- * The rail's panel, with a rounded hole where the preview is ([hole]: in the panel's own pixels), so the window is
- * see-through there and the native screen's picture shows. The hole is left out of what is filled; nothing is
- * cleared. (The preview used to clear the panel under it with PorterDuff.CLEAR, which on a tablet was seen to turn
- * the whole window white as a page scrolled: Piroman1200/Analog-SDR-FPV issue 149, PR 155.)
+ * The rail's panel: what [rounded] draws, with a rounded [hole] left out of it where the preview is, so that the
+ * window is see-through there and the native screen's picture shows. Nothing is cleared: the preview used to clear
+ * the panel under it (PorterDuff.CLEAR), which on a tablet was seen to turn the whole window white as a page
+ * scrolled (Piroman1200/Analog-SDR-FPV issue 149, PR 155).
  */
-class RailPanel(private val fill: Int, private val stroke: Int, private val radius: Float, strokeWidth: Float) : Drawable() {
-    private val path = Path()
-    private val outer = RectF()
+class RailPanel(private val color: Int, private val radius: Float, private val stroke: Int, strokeWidth: Int) : Drawable() {
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).also { it.color = color }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).also {
+        it.color = stroke
+        it.style = Paint.Style.STROKE
+        it.strokeWidth = strokeWidth.toFloat()
+    }
+    private val panel = RectF()
     private val hole = RectF()
     private var holeRadius = 0f
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = stroke
-        style = Paint.Style.STROKE
-        this.strokeWidth = strokeWidth
-    }
 
-    fun hole(left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
-        if (hole.left == left && hole.top == top && hole.right == right && hole.bottom == bottom && holeRadius == radius) return
-        hole.set(left, top, right, bottom)
+    /** Where the hole is, in the panel's own pixels, and its corners' radius. Drawn again only if that is news. */
+    fun hole(at: Rect, radius: Float) {
+        val to = RectF(at)
+        if (to == hole && radius == holeRadius) return
+        hole.set(to)
         holeRadius = radius
         invalidateSelf()
     }
 
-    override fun draw(canvas: Canvas) {
-        outer.set(bounds)
-        path.rewind()
-        path.fillType = Path.FillType.EVEN_ODD   // (after the rewind, which sets it back): the hole left out
-        path.addRoundRect(outer, radius, radius, Path.Direction.CW)
-        if (!hole.isEmpty) path.addRoundRect(hole, holeRadius, holeRadius, Path.Direction.CW)
-        canvas.drawPath(path, fillPaint)
-        // the hairline inside the edge, as a GradientDrawable draws its stroke
-        val half = strokePaint.strokeWidth / 2
-        outer.inset(half, half)
-        canvas.drawRoundRect(outer, radius - half, radius - half, strokePaint)
+    override fun onBoundsChange(bounds: Rect) {
+        panel.set(bounds)
+        panel.inset(strokePaint.strokeWidth / 2, strokePaint.strokeWidth / 2)   // the hairline inside the edge
+    }
+
+    override fun draw(c: Canvas) {
+        c.drawDoubleRoundRect(panel, radius, radius, hole, holeRadius, holeRadius, fillPaint)
+        c.drawRoundRect(panel, radius, radius, strokePaint)
     }
 
     override fun setAlpha(alpha: Int) {
-        fillPaint.alpha = Color.alpha(fill) * alpha / 255
+        fillPaint.alpha = Color.alpha(color) * alpha / 255
         strokePaint.alpha = Color.alpha(stroke) * alpha / 255
         invalidateSelf()
     }
 
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        fillPaint.colorFilter = colorFilter
-        strokePaint.colorFilter = colorFilter
+    override fun setColorFilter(filter: ColorFilter?) {
+        fillPaint.colorFilter = filter
+        strokePaint.colorFilter = filter
         invalidateSelf()
     }
 
@@ -230,7 +242,7 @@ class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
     init {
         text = caption
         setAllCaps(true)
-        textSp(13f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Skin.MEDIUM
         letterSpacing = 0.22f
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),

@@ -111,6 +111,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val testResults = mutableListOf<String>()
     private var testRequested = false
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        drawLargerOnATablet()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -826,7 +831,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     // ---------------------------------------------------------------------------------------- UI
-    private fun dp(v: Float) = v * resources.displayMetrics.density * resources.uiScale
+    private fun dp(v: Float) = v * resources.displayMetrics.density
 
     @SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {
