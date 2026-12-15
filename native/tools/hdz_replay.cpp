@@ -65,6 +65,8 @@ struct Args {
   int avg = 8;
   std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
+  int strips = 0;  // --strips ROWS: draw as the app does with Vsync off; with --frames, one picture per strip
+  double lose = 0;  // --lose: banks lost a second, stood in for and marked as the app does (hdz_watch.cpp fill_lost)
   bool frames = false, bench = false, osd = false, select = false;
   float hide = hdz::kHideLimit;  // --hide, levels (blocks.h Hide::limit); 0: none hidden
   float hide_colour = hdz::kHideColour;  // --hide-colour, levels (Hide::colour)
@@ -150,6 +152,7 @@ int replay(const Args &a) {
   hdz::AntennaSelect sel;
   uint64_t on_b = 0, chunks = 0;
   hdz::Decoder dec({a.offset, a.avg, ants, band_of_recording(a), a.hide, a.hide_colour});
+  dec.set_strips(a.strips);
   hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * a.chunk), buf_b(in_b ? 2 * a.chunk : 0);
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
@@ -169,7 +172,8 @@ int replay(const Args &a) {
   uint64_t left = uint64_t(std::min(a.seconds * 40e6, 1e18));
   double wall = 0;
   size_t got;
-  std::mt19937 rng(1);
+  std::mt19937 rng(1), lose_rng(7);
+  int losing = 0;
   std::normal_distribution<float> gauss(0.f, 1.f);
   float noise_sd = -1;  // --snr: per I and Q, from the first chunk
   const auto add_noise = [&](int16_t *x, size_t n) {
@@ -200,6 +204,14 @@ int replay(const Args &a) {
       }
     }
     const int16_t *b = in_b && !a.select ? buf_b.data() : nullptr;
+    if (a.lose > 0 && (losing > 0 || std::generate_canonical<double, 32>(lose_rng) < a.lose / 2 * double(got) / 40e6)) {
+      losing = losing > 0 ? losing - 1 : int(lose_rng() % 3);  // one to three banks in a row
+      for (size_t i = 0; i < 2 * got; i++) {
+        buf[i] = lose_rng() & 1 ? 16 : -16;
+        if (b) buf_b[i] = lose_rng() & 1 ? 16 : -16;
+      }
+      dec.mark_lost(got * 27 / 40);
+    }
     const auto t0 = std::chrono::steady_clock::now();
     dec.push(buf.data(), got, on_frame, b);
     wall += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -281,6 +293,8 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--start")) a.start = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--seconds")) a.seconds = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--avg")) a.avg = std::atoi(argv[++i]);
+      else if (more && !std::strcmp(argv[i], "--strips")) a.strips = std::atoi(argv[++i]);
+      else if (more && !std::strcmp(argv[i], "--lose")) a.lose = std::atof(argv[++i]), a.chunk = 8192;
       else if (more && !std::strcmp(argv[i], "--snr")) a.snr = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--band")) {
         const int msps = std::atoi(argv[++i]);
