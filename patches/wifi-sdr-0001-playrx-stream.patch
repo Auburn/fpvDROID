@@ -122,10 +122,10 @@ index f094e12..5149bce 100644
      __atomic_store_n(&_done[_head % static_cast<uint64_t>(_ring)], 0, __ATOMIC_RELEASE);
      _head++;
 diff --git a/src/fw/stream8822b.S b/src/fw/stream8822b.S
-index 0e6f157..57ae2d4 100644
+index 0e6f157..6f664cf 100644
 --- a/src/fw/stream8822b.S
 +++ b/src/fw/stream8822b.S
-@@ -27,9 +27,12 @@
+@@ -27,9 +27,13 @@
  #   +0x00 magic 0x57535431 ("WST1")  +0x04 seq (banks shipped)   +0x08 state (1 = running)
  #   +0x0C target5 (current bank)     +0x10 t_arm (us)           *+0x14 arm LA (0 = synthetic)
  #  *+0x18 period5                   *+0x1C guard5               *+0x20 data descriptor word 0
@@ -133,6 +133,7 @@ index 0e6f157..57ae2d4 100644
 +#  *+0x24 gapped (1) / continuous (0)  *+0x28 us a request may stay pending before an RX DMA pulse (0: never)
 +#   +0x2C when the request in hand was written (us)             *+0x30 RX DMA pulses given (seeded 0)
 +#  *+0x34 a bank that would start more than this after due is skipped (fifths; 0: never)  *+0x38 banks skipped
++#   +0x200 bank bytes [0, 128), on their way to the trailer
  #  *+0x100, +0x140 bank 0 / 1 records: +0 bank CPU base, +4 + 8k {descriptor CPU addr, request}
 -# Trailer payload (RX SRAM, CPU 0xb8701018): 128 B prefix, then seq, target5, start5, end5.
 +# Trailer payload (RX SRAM, CPU 0xb8701018): 128 B prefix, then seq, target5, start5, end5, pulses, when each
@@ -140,20 +141,27 @@ index 0e6f157..57ae2d4 100644
          .set    noreorder
          .set    mips16
  
-@@ -46,12 +49,43 @@
+@@ -45,13 +49,53 @@
+         addu    $2, $2, $3
          .endm
  
-         # Write the C2H request in v0 and wait for the engine to take the packet (clobbers v0, v1).
+-        # Write the C2H request in v0 and wait for the engine to take the packet (clobbers v0, v1).
+-        .macro  SEND
++        # Write the C2H request in v0 (clobbers v1).
++        .macro  REQUEST
+         sw      $2, 0x294($17)
++        lw      $3, 0x568($17)
++        sw      $3, 0x2c($16)           # when the request was written (us)
++        .endm
++
++        # Wait for the engine to take the requested packet (clobbers v0, v1).
 +        #
 +        # fpvDROID: on some USB 3 hosts the engine now and then never takes a request (the C2H wedge, FINDINGS §4:
 +        # 0x294 BIT16 stays set). Switching the RX DMA enables in REG_CR (0x100 bits 1 and 3) off and on lets it
 +        # go again (measured from the host on a wedged chip: fpvDROID's wedge lab). So a request still pending
 +        # +0x28 us after it was written gets that pulse, counted at +0x30, and the wait starts over. A limit of
 +        # 0 waits for ever, as before. The engine takes a 16 KiB packet in 38..49 us.
-         .macro  SEND
-         sw      $2, 0x294($17)
-+        lw      $3, 0x568($17)
-+        sw      $3, 0x2c($16)           # when the request was written (us)
++        .macro  TAKEN
  99:     lw      $2, 0x294($17)
          lui     $3, 1
          and     $2, $3
@@ -182,10 +190,15 @@ index 0e6f157..57ae2d4 100644
 +        sw      $3, 0x2c($16)
 +        b       99b
 +97:
++        .endm
++
++        .macro  SEND
++        REQUEST
++        TAKEN
          .endm
  
          .text
-@@ -91,6 +125,30 @@ bank:   lw      $3, 0x24($16)
+@@ -91,6 +135,30 @@ bank:   lw      $3, 0x24($16)
          addu    $2, $2, $4
          sw      $2, 0x0c($16)           # target5 = now5 + period5 + guard5
  5:      lw      $5, 0x0c($16)           # a1 = target5
@@ -216,10 +229,57 @@ index 0e6f157..57ae2d4 100644
  2:      NOW5
          subu    $2, $2, $5
          slti    $2, 0                   # T = now5 < target5
-@@ -132,6 +190,11 @@ bank:   lw      $3, 0x24($16)
+@@ -108,14 +176,16 @@ bank:   lw      $3, 0x24($16)
+         sw      $4, 8($6)               # start5
+ 
+         lw      $4, 0($7)               # a0 = bank CPU base
+-        LI32    $6, 0xb8701018          # a2 = trailer prefix
+-        li      $5, 32
+-3:      lw      $2, 0($4)
+-        sw      $2, 0($6)
+-        addiu   $4, 4
+-        addiu   $6, 4
+-        addiu   $5, -1
+-        bnez    $5, 3b
++        # The prefix to DMEM, unrolled: what is done here delays every packet of the bank. A store to DMEM is cheap,
++        # one to the trailer (RX SRAM) takes the bus: that copy waits until packet 0 is in flight (below). After
++        # wifi-sdr 71d5c91, which measured the bank shipping ~3 us sooner at 40 MS/s.
++        LI32    $6, 0x80201200          # a2 = the prefix's place in DMEM
++        .set    off, 0
++        .rept   32
++        lw      $2, off($4)
++        sw      $2, off($6)
++        .set    off, off + 4
++        .endr
+ 
+         move    $4, $7
+         addiu   $4, 4                   # a0 = &record.chunk[0]
+@@ -125,13 +195,31 @@ bank:   lw      $3, 0x24($16)
+         sw      $2, 0($6)               # length | OWN
+         li      $2, 0
+         sw      $2, 4($6)
+-        sw      $2, 12($6)
++        sw      $5, 12($6)              # the packets left, this one among them (4..1): which part of the bank it is
+         sw      $2, 16($6)
+         sw      $2, 20($6)
+         lui     $2, 0x1000
          sw      $2, 8($6)               # byte 11 = 0x10: C2H
          lw      $2, 4($4)
-         SEND
+-        SEND
++        REQUEST
++        cmpi    $5, 4
++        btnez   7f
++        LI32    $6, 0x80201200          # packet 0 is in flight: the prefix on to the trailer meanwhile
++        LI32    $3, 0xb8701018
++        li      $5, 32
++8:      lw      $2, 0($6)
++        sw      $2, 0($3)
++        addiu   $6, 4
++        addiu   $3, 4
++        addiu   $5, -1
++        bnez    $5, 8b
++        li      $5, 4
++7:      TAKEN
 +        NOW5                            # fpvDROID: when this packet was taken, for the host's deadline
 +        sll     $6, $5, 2               # a2 = 4 * packets left, 4..1
 +        LI32    $3, 0xb87010bc          # trailer stamps + 36
@@ -228,7 +288,7 @@ index 0e6f157..57ae2d4 100644
          addiu   $4, 8
          addiu   $5, -1
          bnez    $5, 4b
-@@ -139,6 +202,10 @@ bank:   lw      $3, 0x24($16)
+@@ -139,6 +227,10 @@ bank:   lw      $3, 0x24($16)
          NOW5
          LI32    $6, 0xb8701098
          sw      $2, 12($6)              # end5
@@ -240,7 +300,7 @@ index 0e6f157..57ae2d4 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 5cb18c1..7995924 100644
+index 5cb18c1..c03e8c7 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,7 @@
@@ -335,7 +395,7 @@ index 5cb18c1..7995924 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -346,13 +376,50 @@ void Receiver::worker() {
+@@ -346,13 +376,56 @@ void Receiver::worker() {
      c.la.rate_sel = cur.rate_sel;
      // >= 20 MS/s needs ~13 ms of posted URBs; the 8812CU wants ~100 ms (FINDINGS §4)
      c.depth = cur.depth > 0 ? std::min(cur.depth, 1024) : _caps.cu || cur.rate_sel <= 2 ? 256 : 64;
@@ -347,12 +407,18 @@ index 5cb18c1..7995924 100644
 +    //    wedge, the pulse can only fall on a packet that is merely slow, which then comes out in pieces.
 +    // The measurements are in fpvDROID's patches/c2h-wedge.md. WSDR_WEDGE_US sets the wait instead, from the first
 +    // run on and on any host (0: no pulse).
-+    c.unwedge_us = kAndroid && wedge_seen && !_caps.cu && _s->superspeed() ? 100 : 0;
++    // fpvDROID: 55, not 100 (2026-12-14, an S25 Ultra at 40 MS/s: a bank has 30 us to spare, so every 100 us wait cost
++    // banks: about 110 lost a second, 23 at 55 us, 13 at 50; at 45 packets that were only slow were cut, 800 a second).
++    c.unwedge_us = kAndroid && wedge_seen && !_caps.cu && _s->superspeed() ? 55 : 0;
 +    if (const char *e = std::getenv("WSDR_WEDGE_US"))
 +      c.unwedge_us = static_cast<unsigned>(std::max(0, std::atoi(e)));
 +    // fpvDROID: WSDR_SKIP=0 has the onboard program ship late banks too (StreamCfg::skip_late)
 +    if (const char *e = std::getenv("WSDR_SKIP"))
 +      c.skip_late = std::atoi(e) != 0;
++    // fpvDROID: a bank with a packet short or lost is kept, with zeros in its place (StreamCfg::keep_short; WSDR_KEEPSHORT=0 drops it)
++    c.keep_short = true;
++    if (const char *e = std::getenv("WSDR_KEEPSHORT"))
++      c.keep_short = std::atoi(e) != 0;
      c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
      c.la.no_cca = !cur.agc;
 -    // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
@@ -388,7 +454,7 @@ index 5cb18c1..7995924 100644
      c.live_igi = live_gain(cur, step >= 0) ? &_live_igi : nullptr;
      c.gain_retries = &_gain_retries;
      BankMeta meta;
-@@ -377,6 +444,16 @@ void Receiver::worker() {
+@@ -377,6 +450,16 @@ void Receiver::worker() {
        _st.gapped = c.gapped;
        _st.state = RxState::Streaming;
      }
@@ -405,7 +471,7 @@ index 5cb18c1..7995924 100644
      bool clean_start = false;
      // A sweep step ends once dwell_s of samples has been delivered (gapped: of wall time, as its banks
      // are separate captures).
-@@ -388,19 +465,35 @@ void Receiver::worker() {
+@@ -388,19 +471,35 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -441,7 +507,7 @@ index 5cb18c1..7995924 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -430,6 +523,13 @@ void Receiver::worker() {
+@@ -430,6 +529,13 @@ void Receiver::worker() {
          _sweep_pass++;
        }
      }
@@ -455,7 +521,7 @@ index 5cb18c1..7995924 100644
      if (step_done && gap_s > 0 && !_restart && _active)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -437,12 +537,27 @@ void Receiver::worker() {
+@@ -437,12 +543,27 @@ void Receiver::worker() {
      // The count and the reason change together: a status() read between them would show a new
      // restart with the old (or no) text, and the reason is the only record of why.
      RxState next = RxState::Starting;
@@ -483,7 +549,7 @@ index 5cb18c1..7995924 100644
        why = "stream keeps failing: " + ss.error;
      }
      {
-@@ -451,6 +566,9 @@ void Receiver::worker() {
+@@ -451,6 +572,9 @@ void Receiver::worker() {
        _st.state = next;
        _st.error = why;
        _st.last_fault = why;
@@ -493,7 +559,7 @@ index 5cb18c1..7995924 100644
      }
      if (next != RxState::Starting)
        break;
-@@ -478,7 +596,11 @@ void Receiver::worker() {
+@@ -478,7 +602,11 @@ void Receiver::worker() {
        }
        continue;
      }
@@ -674,7 +740,7 @@ index 80ea25f..7284d3e 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 47ef788..77863db 100644
+index 47ef788..b436daa 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -4,10 +4,13 @@
@@ -691,7 +757,15 @@ index 47ef788..77863db 100644
  
  #include "bulkin88xx.h"
  #include "c2h88xx.h"
-@@ -32,9 +35,58 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -19,6 +22,7 @@ namespace wsdr {
+ namespace {
+ using clk = std::chrono::steady_clock;
+ 
++constexpr uint32_t kGuestStateOff = 0xA100, kGuestRecOff = 0xA200, kGuestCallOff = 0xA020;
+ constexpr uint32_t kStateOff = 0x1000;  // DMEM offset of the program's state block
+ constexpr uint32_t kRecOff = 0x1100;    // bank records (0x40 apart)
+ constexpr uint32_t kMagic = 0x57535431u;
+@@ -32,9 +36,58 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -750,7 +824,7 @@ index 47ef788..77863db 100644
  void desc(uint8_t *d, size_t payload) {
    std::memset(d, 0, 24);
    d[0] = static_cast<uint8_t>(payload & 0xFF);
-@@ -58,23 +110,497 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
+@@ -58,23 +111,600 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
  }
  
  // Where the CPU program got to, for a missed first packet: its DMEM state block (magic, seq, state,
@@ -813,6 +887,7 @@ index 47ef788..77863db 100644
 +    : _c(c), _st(st), _period5(512u << c.la.rate_sel), _guard5(c.guard_us * 5),
 +      _lost_limit(std::max<uint32_t>(8, kLostRunUs * 5 / _period5)), _bank(Stream8822b::kBankBytes),
 +      _mend(2 * kFull), _had(std::max<uint32_t>(64, kLostSpanUs * 5 / _period5)) {
++  _keep_short = c.keep_short;
 +  desc(_data_desc, Stream8822b::kChunk);
 +  desc(_trl_desc, Stream8822b::kTrailerPayload);
 +}
@@ -883,7 +958,10 @@ index 47ef788..77863db 100644
 +void BankAssembler::mid_drop(const std::string &why) {
 +  lost(1);
 +  _st.mid_drops++;
-+  if (_st.mid_drops <= 4 || _st.mid_drops % 50 == 0)
++  static const bool droplog = std::getenv("WSDR_DROPLOG") != nullptr;  // (a study: every drop, with its reason)
++  if (droplog)
++    std::fprintf(stderr, "stream: DROP %u %s\n", _seq, why.c_str());
++  else if (_st.mid_drops <= 4 || _st.mid_drops % 50 == 0)
 +    std::fprintf(stderr, "stream: bank %u %s, dropped (%u this run)\n", _seq, why.c_str(), _st.mid_drops);
 +}
 +
@@ -900,8 +978,59 @@ index 47ef788..77863db 100644
 +}
 +
 +// A packet of the bank in hand came short of its end, so the bank cannot be completed.
++// fpvDROID: a bank whose one packet lost its last 1016 bytes (127 samples, 6 us of the bank's 410) was dropped whole.
++// MEASURED on the S25 Ultra at 20 MS/s with the transfers logged: every burst the code gave up on had such a hole
++// in it, and 14,546 without one none. A hole that short the code over the tones takes as noise, and the receiver
++// takes a symbol with a hole in it as missing: so the bank is kept.
++void BankAssembler::salvage(const uint8_t *desc_and_samples, int have) {
++  if (!_keep_short) {
++    drop_cut();
++    _part++;
++    return;
++  }
++  _st.cut++;
++  uint8_t *to = _bank.data() + chunk_off(_part);
++  const int got = std::max(0, std::min(have - 24, static_cast<int>(Stream8822b::kChunk)));
++  std::memcpy(to, desc_and_samples + 24, static_cast<size_t>(got));
++  std::memset(to + got, 0, Stream8822b::kChunk - static_cast<size_t>(got));
++  if (++_salvaged <= 4 || _salvaged % 50 == 0)
++    std::fprintf(stderr, "stream: bank %u part %d: the packet came %d bytes short, kept with a hole (%u such this run)\n", _seq,
++                 _part, static_cast<int>(Stream8822b::kChunk) - got, _salvaged);
++  _part++;
++}
++
++// fpvDROID: the onboard program writes in each data packet's descriptor which part of the bank it is (word 3: the
++// packets left, 4 for the first). A packet lost on the way used to cost the whole bank, 205 us of samples for 51 lost:
++// now the others stand in their places and zeros in its (StreamCfg::keep_short).
++void BankAssembler::skip_to(int part) {
++  while (_part < part) {
++    std::memset(_bank.data() + chunk_off(_part), 0, Stream8822b::kChunk);
++    _part++, _holes++;
++    if (++_holed <= 4 || _holed % 50 == 0)
++      std::fprintf(stderr, "stream: bank %u part %d: lost, zeros in its place (%u such this run)\n", _seq, _part - 1,
++                   _holed);
++  }
++}
++
++void BankAssembler::place(const uint8_t *desc) {
++  uint32_t left;
++  std::memcpy(&left, desc + 12, 4);
++  if (left < 1 || left > 4) return;  // (a program that does not number them)
++  _numbered = true;
++  if (_keep_short) skip_to(4 - static_cast<int>(left));
++}
++
 +void BankAssembler::drop_cut() {
 +  _st.cut++;
++  static const bool xferlog = std::getenv("WSDR_XFERLOG") != nullptr;
++  if (xferlog && _xdumps++ < 60) {
++    std::fprintf(stderr, "stream: XFER CUT bank %u part %d, the last transfers, oldest first:\n", _seq, _part);
++    for (size_t i = 0; i < 14; i++) {
++      const Xf &x = _xr[(_xn + i) % 14];
++      std::fprintf(stderr, "stream: XFER   bank %u part %d len %d: %02x.%02x.%02x.%02x.%02x.%02x.%02x.%02x.%02x.%02x.%02x.%02x\n", x.seq, x.part,
++                   x.len, x.head[0], x.head[1], x.head[2], x.head[3], x.head[4], x.head[5], x.head[6], x.head[7], x.head[8], x.head[9], x.head[10], x.head[11]);
++    }
++  }
 +  drop("part " + std::to_string(_part) + " cut short");
 +}
 +
@@ -942,6 +1071,9 @@ index 47ef788..77863db 100644
 +  if (is == Is::Skipped) {
 +    // The onboard program skipped banks it was too late for, and counts them in the trailer: this is the bank
 +    // after them, in step and on time again. Dropped banks to the caller, but none of this side's (lost()).
++    static const bool droplog = std::getenv("WSDR_DROPLOG") != nullptr;
++    if (droplog)
++      std::fprintf(stderr, "stream: DROP %u skipped %u by the chip (too late)\n", ts.seq - jump, jump);
 +    if (ts.skipped <= 8 || ts.skipped % 500 < jump)
 +      std::fprintf(stderr, "stream: bank %u: the chip skipped %u bank(s) it was too late for (%u this run)\n",
 +                   ts.seq, jump, ts.skipped);
@@ -1020,6 +1152,32 @@ index 47ef788..77863db 100644
 +  _bi.late_us = static_cast<int32_t>(ts.start5 - ts.target5) / 5.0;
 +  _bi.ship_us = static_cast<int32_t>(ts.end5 - ts.start5) / 5.0;
 +  _bi.end_us = end5 / 5.0;
++  // fpvDROID: WSDR_STEPS=1 says every 5 s where a bank's time goes, by the chip's clock: its wait to start (the bank
++  // before still going out), each of its four packets until the host had taken it, and how many ran over. A bank has
++  // 204.8 us at 40 MS/s.
++  static const bool steps = std::getenv("WSDR_STEPS") != nullptr;
++  if (steps) {
++    static double wait = 0, part[4] = {}, total = 0;
++    static unsigned n = 0, over = 0, slow[4] = {};
++    int32_t from = static_cast<int32_t>(ts.start5 - ts.target5);
++    wait += from / 5.0;
++    for (int k = 0; k < 4; k++) {
++      const int32_t to = static_cast<int32_t>((k < 3 ? ts.taken5[k] : ts.end5) - ts.target5);
++      const double us = (to - from) / 5.0;
++      part[k] += us, slow[k] += us > 100;
++      from = to;
++    }
++    total += end5 / 5.0, over += end5 / 5.0 > 200;
++    if (++n == 24000) {
++      std::fprintf(stderr,
++                   "stream: STEPS wait %.0f us, packets %.0f %.0f %.0f %.0f us (over 100 us: %u %u %u %u), done %.0f us "
++                   "after due, over 200 us: %u of %u\n",
++                   wait / n, part[0] / n, part[1] / n, part[2] / n, part[3] / n, slow[0], slow[1], slow[2], slow[3],
++                   total / n, over, n);
++      wait = total = 0, n = over = 0;
++      for (int k = 0; k < 4; k++) part[k] = 0, slow[k] = 0;
++    }
++  }
 +  // fpvDROID: late is a part that started after the ADC came back to it, or a bank that ended after the ADC
 +  // came back to its end (adc_back5). Before, late was a bank that ended after the ADC came back to its
 +  // first byte: that dropped every bank of a host whose banks take a little longer to go out (an LG G7+ at
@@ -1086,7 +1244,7 @@ index 47ef788..77863db 100644
 +  }
 +  _seen[b] = true;
 +  _seq++;
-+  _part = 0;
++  _part = _holes = 0;
 +  _late = _counted = _untrailed = false;
 +  _strays_here = 0;
 +  _bi = BankInfo{};
@@ -1094,6 +1252,13 @@ index 47ef788..77863db 100644
 +}
 +
 +bool BankAssembler::feed(const uint8_t *data, int len) {
++  static const bool xferlog = std::getenv("WSDR_XFERLOG") != nullptr;
++  if (xferlog) {
++    Xf &x = _xr[_xn++ % 14];
++    x.seq = _seq, x.part = _part, x.len = len;
++    std::memset(x.head, 0, sizeof x.head);
++    std::memcpy(x.head, data, size_t(std::min(len, 12)));
++  }
 +  // fpvDROID: a data packet can come with K bytes before it, K a multiple of the 1024-byte USB packet: a full
 +  // 16384-byte transfer with the packet's descriptor at K, and one of K - 8 bytes with the rest. Two things do
 +  // that (MEASURED on a Pixel 8 Pro at 20 MS/s; 10 of the odd ones recorded, the stream in step after each):
@@ -1115,13 +1280,15 @@ index 47ef788..77863db 100644
 +      // (the second only ever with K = 15360, and not at a bank's last data packet, which the trailer follows)
 +      if (k != kCut || _part == 3 ||
 +          std::memcmp(_mend.data(), _mend.data() + k, static_cast<size_t>(kFull - k)) == 0) {
++        place(_mend.data() + k);
 +        _st.mended++; // its own start, then all of it
 +        if (k != 8192 && (++_odd_k <= 4 || _odd_k % 50 == 0))
 +          std::fprintf(stderr, "stream: bank %u part %d: the packet came with its first %d bytes twice, put back "
 +                               "together (%u such this run)\n", _seq, _part, k, _odd_k);
 +      } else { // the packet before, cut short, then this one: the next part
-+        drop_cut();
-+        _part++;
++        place(_mend.data());
++        salvage(_mend.data(), k);
++        place(_mend.data() + k);
 +      }
 +      std::memcpy(_bank.data() + chunk_off(_part), _mend.data() + k + 24, Stream8822b::kChunk);
 +      _part++;
@@ -1154,7 +1321,9 @@ index 47ef788..77863db 100644
 +  }
 +  if (tail) {
 +    if (_part < 4 && std::memcmp(data, _data_desc, 12) == 0) {
-+      drop_cut();
++      place(data);
++      if (_part == 3 && _keep_short) salvage(data, before);  // (the bank's last packet, cut short: the trailer is the bank's all the same)
++      else drop_cut();
 +    } else {
 +      stray(data, before);
 +      drop("came with " + std::to_string(before) + " bytes before its trailer");
@@ -1167,6 +1336,9 @@ index 47ef788..77863db 100644
 +  // Play League: mid-run the same overrun is dropped too (see mid_drop), once per bank.
 +  // fpvDROID: its number is read all the same, where it says how far the stream has got: a short bank often
 +  // follows banks that went by unseen, and the count is then right for the bank after it.
++  // fpvDROID: the last part or two lost, and the others numbered: zeros in their places, and the bank is handed on
++  if (is_trailer && _keep_short && _numbered && _part >= 2 && _part < 4) skip_to(4);
++  if (is_trailer && _holes > 2) _part = 4 - _holes;  // (three of the four lost: that is no bank)
 +  if (_part < 4 && is_trailer) {
 +    const bool at_start = _seq < kStartGraceBanks; // (by the count as it stood: banks skipped before it are not)
 +    TrailerStamps ts;
@@ -1205,7 +1377,11 @@ index 47ef788..77863db 100644
 +  // signals among them, 351,558 packets: none began with even the two samples that the packet before it began
 +  // with (fpvDROID's patches/c2h-wedge.md, "A framing fault costs its bank").
 +  if (_part >= 1 && len == kData && std::memcmp(data, _data_desc, 12) == 0 &&
-+      std::memcmp(data + 24, _bank.data() + chunk_off(_part - 1), Stream8822b::kChunk) == 0) {
++      std::memcmp(data + 24, _bank.data() + chunk_off(_part - 1), Stream8822b::kChunk) == 0 &&
++      // (one value all through is not a packet sent again: while the adapter itself transmits, its receiver gives
++      // one constant sample, 876 us at a time. MEASURED (2026-12-12): 29 % of a recording with replies going out,
++      // and about 30 % of an fpvOS run's banks were dropped as short.)
++      std::memcmp(data + 24, data + 28, Stream8822b::kChunk - 4) != 0) {
 +    if (++_again <= 4 || _again % 50 == 0)
 +      std::fprintf(stderr, "stream: bank %u part %d: the packet before it came again, skipped (%u such this run)\n",
 +                   _seq, _part, _again);
@@ -1244,6 +1420,7 @@ index 47ef788..77863db 100644
 +      mid_drop("part " + std::to_string(_part) + " overwritten (" + hex12(data) + ")");
 +    _late = true;
 +  }
++  place(data);
 +  std::memcpy(_bank.data() + chunk_off(_part), data + 24, Stream8822b::kChunk);
 +  _part++;
 +  return false;
@@ -1252,7 +1429,7 @@ index 47ef788..77863db 100644
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
                               const std::atomic<bool> *stop) {
    StreamStats st;
-@@ -87,14 +613,22 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -87,14 +717,22 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    La8822b la(r);
    Cpu8822b cpu(r);
    InOrderReader rd(_s.handle(), _s.context(), _c.depth);
@@ -1277,7 +1454,33 @@ index 47ef788..77863db 100644
    const auto t0 = clk::now();
    // Live gain. While the streamer runs the chip executes most register writes with the data of the last
    // control-IN transfer instead of the data sent (MEASURED: a blind write landed about 1 time in 5), so a
-@@ -210,8 +744,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -177,8 +815,24 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     return mixed ? -1 : live_applied;
+   };
+   // The whole start sequence; repeatable (load() halts and platform-resets the CPU first).
++  const bool guest = _c.guest != nullptr;
++  const uint32_t state_off = guest ? kGuestStateOff : kStateOff, rec_off = guest ? kGuestRecOff : kRecOff;
++  const auto stop_program = [&] {
++    if (!guest) return cpu.halt();
++    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // (a guest has returned after guest_banks)
++  };
+   const auto start = [&](bool rxdma_cycle = false) {
+-    cpu.load(stream8822b_bin, stream8822b_bin_len);
++    if (!guest) {
++      cpu.load(stream8822b_bin, stream8822b_bin_len);
++    } else {
++      std::vector<uint8_t> img(_c.guest, _c.guest + _c.guest_len);
++      img.resize((img.size() + 7) & ~size_t(7), 0);
++      r.sram_write(Cpu8822b::kStageImem, img.data(), img.size());
++      const uint16_t mcu = r.r16(0x0080);
++      r.w16(0x0080, static_cast<uint16_t>(mcu | 1));  // download enable: IMEM is closed without it
++      r.ddma(Cpu8822b::kStageImem, _c.guest_at, static_cast<uint32_t>(img.size()));
++      r.w16(0x0080, mcu);
++    }
+     // MEASURED (2026-11-30, USB 3, ~1 per 25-90 s at any rate): the MAC RX DMA can wedge mid-transfer;
+     // bulk-IN then gets nothing, and a CPU reload does not bring it back (a re-open did). Cycling
+     // RXDMA_EN (REG_CR bit 3) with the CPU halted does: 6 of 6 (`wsdr_probe stallfix`); HCI_RXDMA_EN
+@@ -210,10 +864,14 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      std::memcpy(trl, trl_desc, 24);
      r.sram_write(kTrailerOcp, trl, sizeof trl);
  
@@ -1286,21 +1489,41 @@ index 47ef788..77863db 100644
 +    // fpvDROID: five more words: the wait before an RX DMA pulse (StreamCfg::unwedge_us, 0 for none), the
 +    // program's own note of when a request was written, its count of pulses, how late a bank may start before the
 +    // program skips it (skip5), and its count of banks skipped
-+    uint32_t state[15] = {0, 0, 0, 0, 0, _c.synthetic ? 0u : 1u, period5, static_cast<uint32_t>(guard5), 0,
++    uint32_t state[16] = {0, 0, 0, 0, 0, _c.synthetic ? 0u : 1u, period5, static_cast<uint32_t>(guard5), 0,
 +                          _c.gapped ? 1u : 0u, _c.unwedge_us, 0, 0, skip5, 0};
      std::memcpy(&state[8], data_desc, 4);
-     cpu.dmem_write(kStateOff, state, sizeof state);
+-    cpu.dmem_write(kStateOff, state, sizeof state);
++    state[15] = guest ? _c.guest_banks : 0u;
++    cpu.dmem_write(state_off, state, sizeof state);
      uint32_t rec[2][16] = {};
-@@ -233,7 +770,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     for (int b = 0; b < 2; b++) {
+       rec[b][0] = kBankCpu[b];
+@@ -223,7 +881,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+         rec[b][2 + 2 * k] = c2h_request(kBankC2h[b] + d);
+       }
+     }
+-    cpu.dmem_write(kRecOff, rec, sizeof rec);
++    cpu.dmem_write(rec_off, rec, sizeof rec);
+     { // the last SRAM access before the CPU starts: it leaves the debug window on the table's page
+       uint8_t tab[256];
+       for (int i = 0; i < 256; i++)
+@@ -233,8 +891,13 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
  
      rd.start();
      st.depth = static_cast<unsigned>(rd.depth());
 -    rd.drain(30);
+-    cpu.start();
 +    rd.drain(10);  // fpvDROID: was 30 ms; a packet ships in ~40 us (see the Receiver's pause between starts)
-     cpu.start();
++    if (!guest) {
++      cpu.start();
++    } else {
++      const uint32_t entry = (0x80000000u + _c.guest_at) | 1;
++      cpu.dmem_write(kGuestCallOff, &entry, 4);
++    }
      // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
      // arm) until the host itself reads the MAC block; a read of 0x0003 or 0x0080 does not release it.
-@@ -264,105 +801,64 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     // MEASURED: a stalled CPU armed exactly at the host's next 0x0568 read, ~20 ms later; polling
+@@ -264,105 +927,64 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -1416,7 +1639,7 @@ index 47ef788..77863db 100644
 +        if (retry) {
 +          std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
 +          st.start_retries++;
-+          cpu.halt();
++          stop_program();
 +          rd.stop();
 +          start(true);
 +          continue;
@@ -1457,7 +1680,12 @@ index 47ef788..77863db 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -374,6 +870,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -370,10 +992,16 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+   }
+   st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
+   try {
+-    cpu.halt();
++    stop_program();
    } catch (...) {
    }
    rd.stop();
@@ -1471,7 +1699,7 @@ index 47ef788..77863db 100644
    if (rx)
      rx->restore();
 diff --git a/src/stream88xx.h b/src/stream88xx.h
-index 3fa9e4e..dba2aaa 100644
+index 3fa9e4e..b4f6c55 100644
 --- a/src/stream88xx.h
 +++ b/src/stream88xx.h
 @@ -5,7 +5,8 @@
@@ -1484,7 +1712,7 @@ index 3fa9e4e..dba2aaa 100644
  //   timing    the CPU's own stamps: shipping must end before the ADC re-enters the bank
  //   staleness live data: the descriptors and the last-sample sentinel the CPU wrote last revolution
  //             must have been overwritten by the ADC (if not, that part of the bank is old data);
-@@ -37,6 +38,21 @@ struct StreamCfg {
+@@ -37,6 +38,30 @@ struct StreamCfg {
    // "Gain changes while streaming"). Stream8822c ignores it.
    const std::atomic<int> *live_igi = nullptr;
    std::atomic<unsigned> *gain_retries = nullptr; // counts the transfers of it the chip refused (each is sent again)
@@ -1493,6 +1721,9 @@ index 3fa9e4e..dba2aaa 100644
 +  // engine takes a 16 KiB packet in 38..49 us on USB 3 and in ~350 us on USB 2, where it never wedges: for USB 3
 +  // only. 0: the program waits for ever, as upstream. on_unwedge: called on the stream thread for each such pulse.
 +  unsigned unwedge_us = 0;
++  // fpvDROID: a data packet that came short is kept with a hole of zeros instead of dropping its bank. For a reader
++  // that takes a hole as missing (the fpvOS one); analog and HDZero were not tried with it and drop the bank.
++  bool keep_short = false;
 +  std::function<void()> on_unwedge;
 +  // fpvDROID: the onboard program does not ship a bank it would start too late to go out whole before the ADC comes
 +  // back to it, and the next one goes on time (counted in StreamStats::skipped and as dropped banks).
@@ -1503,10 +1734,16 @@ index 3fa9e4e..dba2aaa 100644
 +  std::function<void(bool at_start)> on_drop;
 +  // fpvDROID: the reader times its resubmits and its passes through libusb (BankInfo::submit_ns, pass_ns)
 +  bool time_reader = false;
++  // fpvDROID study: run the program as a guest of the running vendor firmware (ar_txtest): written to IMEM at
++  // guest_at and called through its idle loop's mailbox, the processor neither loaded afresh nor halted.
++  const uint8_t *guest = nullptr;
++  size_t guest_len = 0;
++  uint32_t guest_at = 0;
++  uint32_t guest_banks = 0;  // it returns by itself after this many: nothing is written to the chip while it runs
  };
  
  struct BankInfo {
-@@ -49,27 +65,58 @@ struct BankInfo {
+@@ -49,27 +74,58 @@ struct BankInfo {
    bool pattern_bad = false; // synthetic: payload differs from the fill pattern
    int igi = -1;            // fixed gain the bank was captured at, both paths (-1: chip AGC, or a live
                             // gain change may be part-way through the bank)
@@ -1567,7 +1804,7 @@ index 3fa9e4e..dba2aaa 100644
  
    Stream8822b(Session &s, const StreamCfg &c) : _s(s), _c(c) {}
    double fs() const { return 80e6 / (1u << _c.la.rate_sel); }
-@@ -84,6 +131,97 @@ private:
+@@ -84,6 +140,112 @@ private:
    StreamCfg _c;
  };
  
@@ -1646,6 +1883,21 @@ index 3fa9e4e..dba2aaa 100644
 +  BankInfo _bi, _out;
 +  uint32_t _seq = 0;
 +  int _part = 0;
++  // (a study, WSDR_XFERLOG: the last transfers fed, shown when a packet is found cut short)
++  struct Xf { uint32_t seq; int part, len; uint8_t head[12]; };
++  Xf _xr[14] = {};
++  size_t _xn = 0;
++  int _xdumps = 0;
++  uint32_t _salvaged = 0;
++  bool _keep_short = false;
++  // A data packet that came short of its end (the chip, nothing pulsed): what came is kept, the rest left zero, and
++  // the bank goes on. `have`: the bytes from the descriptor on.
++  void salvage(const uint8_t *desc_and_samples, int have);
++  void place(const uint8_t *desc);  // parts lost before the packet with this descriptor: zeros in their places
++  void skip_to(int part);
++  bool _numbered = false;           // the onboard program numbers its packets
++  uint32_t _holed = 0;
++  int _holes = 0;  // ... parts of the bank in hand
 +  bool _late = false;      // the bank in hand is dropped already: its packets are still read, to stay in step
 +  bool _held = false;      // _mend has a full transfer that may be a packet's start come twice
 +  bool _untrailed = false; // the bank before ended without its trailer, or on one that could not be placed: where

@@ -31,6 +31,11 @@ web bulk-IN reader). What fpvDROID relies on wifi-sdr itself for, beside the pat
 
 ## fpvDROID's additions to the wifi-sdr patch
 
+- **A lost packet costs its quarter, not the bank** (2026-12-15). The onboard program writes each data packet's place
+  in its descriptor (word 3); a bank short of up to two packets is handed on with zeros in their places
+  (`StreamCfg::keep_short`, on by default; `WSDR_KEEPSHORT=0` drops it). And after wifi-sdr 71d5c91 the bank's prefix
+  goes on to the trailer while packet 0 is in flight.
+
 Their comments are marked `fpvDROID:`. How each was found, and what it measured on the phones, is in
 [c2h-wedge.md](c2h-wedge.md).
 
@@ -38,6 +43,10 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   (through `StreamCfg::on_drop`), and `BankMeta::seq` steps over them. Without that nothing above the stream
   could tell that banks were missing: a run that keeps dropping one now and then never ends, so never returns
   its `StreamStats`.
+- **A lost trailer no longer ends a run.** Where an overrun lost a bank's trailer, the data packets are skipped up to
+  the next one and the banks up to it are dropped. After wifi-sdr's 3ef114e
+  ([snokvist/wifi-sdr](https://github.com/snokvist/wifi-sdr)), which tested its version by injecting the fault;
+  this one has not met a real or injected one.
 - **The C2H wedge is freed without opening the adapter again.** On some USB 3 hosts the chip's C2H engine stops
   taking requests (wifi-sdr's FINDINGS §4). The onboard program (`src/fw/stream8822b.S`, `SEND`) switches the
   RX DMA enables off and on when a request has been pending for `StreamCfg::unwedge_us`: 100 us on Android at
