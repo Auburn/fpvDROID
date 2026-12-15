@@ -96,6 +96,14 @@ class RadioStatusTest {
     }
 
     @Test
+    fun antennaRssiUsesTheNativeUnavailableFloorExactly() {
+        val antennas = RadioStatus.parse("""{"antennas":{"snr_a":-90.0,"snr_b":-89.9,"snr_c":-99.0}}""").antennas!!
+        assertEquals(null, antennas.snrA)
+        assertEquals(-89.9, antennas.snrB!!, 0.001)
+        assertEquals(null, antennas.snrC)
+    }
+
+    @Test
     fun absentFusionDiagnosticsRemainOptional() {
         assertEquals(null, RadioStatus.parse("""{"mode":"watch"}""").fusion)
     }

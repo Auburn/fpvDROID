@@ -143,7 +143,7 @@ class SpectrumView(ctx: Context) : View(ctx) {
     private val plotBottom get() = height - under
     private val plotTop get() = dp(1f)
 
-    private fun xOf(mhz: Double): Float {
+    internal fun xOf(mhz: Double): Float {
         val (lo, hi) = span
         return ((mhz - lo) / (hi - lo) * width).toFloat()
     }
@@ -153,7 +153,7 @@ class SpectrumView(ctx: Context) : View(ctx) {
         return lo + x / width.coerceAtLeast(1) * (hi - lo).toDouble()
     }
 
-    private fun yOf(db: Float): Float {
+    internal fun yOf(db: Float): Float {
         val top = plotTop + dp(10f)
         val t = ((db - BOTTOM_DB) / (topDb - BOTTOM_DB)).coerceIn(0f, 1.04f)
         return plotBottom - t * (plotBottom - top)

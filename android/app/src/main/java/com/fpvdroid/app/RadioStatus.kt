@@ -63,7 +63,10 @@ class RadioStatus private constructor(s: JSONObject) {
     class Fusion(o: JSONObject) {
         val active = o.optBoolean("active")
         val clockState = o.optString("clock_state", "unlocked").let { state ->
-            state.takeIf { it in setOf("unlocked", "acquiring", "locked", "holdover") } ?: "unlocked"
+            when (state) {
+                "unlocked", "acquiring", "locked", "holdover" -> state
+                else -> "unlocked"
+            }
         }
         val queueA = o.optInt("queue_a").coerceAtLeast(0)
         val queueB = o.optInt("queue_b").coerceAtLeast(0)
