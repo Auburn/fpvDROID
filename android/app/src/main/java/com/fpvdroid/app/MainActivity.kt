@@ -713,7 +713,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         mode = Mode.WATCH
         retuneCandidateStartedAt = android.os.SystemClock.elapsedRealtime()
         retuneCandidateWindow.start(retuneCandidateStartedAt)
-        menu.setRetuneStatus("Checking %.2f MHz".format(frequencyHz / 1e6), true)
+        menu.setRetuneStatus(
+            "Checking %.2f MHz".format(frequencyHz / 1e6),
+            true,
+            sweepPositionMhz = frequencyHz / 1e6,
+        )
     }
 
     private fun processRetune(st: RadioStatus) {

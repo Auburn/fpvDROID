@@ -883,8 +883,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     // ------------------------------------------------------------------------------------------ state
-    fun setRetuneStatus(message: String, busy: Boolean, selectedFrequencyMhz: Double? = null) =
-        spectrumPage.setRetuneStatus(message, busy, selectedFrequencyMhz)
+    fun setRetuneStatus(
+        message: String,
+        busy: Boolean,
+        selectedFrequencyMhz: Double? = null,
+        sweepPositionMhz: Double? = null,
+    ) = spectrumPage.setRetuneStatus(message, busy, selectedFrequencyMhz, sweepPositionMhz)
 
     fun clearRetuneSelection() = spectrumPage.clearRetuneSelection()
 

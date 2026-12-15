@@ -41,6 +41,12 @@ class SpectrumView(ctx: Context) : View(ctx) {
     /** The channel being watched, if it is one of [plan]'s (MHz; 0: none). */
     var chosenMhz = 0.0
         set(v) { if (field != v) { field = v; names = null; invalidate() } }
+    /** Live retune candidate, independent of the persistent centre/final selection marker. */
+    var sweepPositionMhz: Double? = null
+        set(v) {
+            val next = v?.takeIf { it.isFinite() && it > 0.0 }
+            if (field != next) { field = next; invalidate() }
+        }
     private val span get() = plan.span
     /** Said in the middle of the graph while there is nothing to draw. */
     var emptyText = ""
@@ -64,6 +70,12 @@ class SpectrumView(ctx: Context) : View(ctx) {
         typeface = Skin.MEDIUM; textSize = sp(11f); color = Skin.WIFI; textAlign = Paint.Align.CENTER
     }
     private val wifiEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1f) }
+    private val sweepMarker = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2f)
+        color = Skin.WIFI
+        pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(3f)), 0f)
+    }
     private val dashes = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
     private val box = RectF()
     private val trace = Path()
@@ -207,6 +219,7 @@ class SpectrumView(ctx: Context) : View(ctx) {
         // the spectrum: a filled line, broken where nothing has been seen
         if (sp != null && !sp.empty) drawTrace(c, sp, bottom)
         else if (emptyText.isNotEmpty()) c.drawText(emptyText, w / 2, (plotTop + bottom) / 2 - (middle.descent() + middle.ascent()) / 2, middle)
+        drawSweepPosition(c, bottom, w)
         drawWifiNames(c)
         c.restore()
         paint.style = Paint.Style.STROKE
@@ -225,6 +238,24 @@ class SpectrumView(ctx: Context) : View(ctx) {
             if (x - half >= 0 && x + half <= w) c.drawText("$f", x, height - dp(3f), small)
             f += 50
         }
+    }
+
+    /** The moving candidate is deliberately styled apart from the solid selected centre/best marker. */
+    private fun drawSweepPosition(c: Canvas, bottom: Float, width: Float) {
+        val mhz = sweepPositionMhz ?: return
+        val (lo, hi) = span
+        if (mhz < lo || mhz > hi) return
+        val x = xOf(mhz)
+        c.drawLine(x, plotTop, x, bottom, sweepMarker)
+        val label = "SWEEP"
+        val half = wifiText.measureText(label) / 2f + dp(5f)
+        val cx = x.coerceIn(half + dp(2f), max(half + dp(2f), width - half - dp(2f)))
+        box.set(cx - half, plotTop + dp(5f), cx + half, plotTop + dp(22f))
+        paint.color = Skin.alpha(Skin.PANEL, 230)
+        c.drawRoundRect(box, box.height() / 2f, box.height() / 2f, paint)
+        wifiText.color = Skin.WIFI
+        c.drawText(label, cx, box.centerY() - (wifiText.descent() + wifiText.ascent()) / 2f, wifiText)
+        wifiText.color = Skin.WIFI
     }
 
     private fun drawTrace(c: Canvas, sp: Spectrum, bottom: Float) {

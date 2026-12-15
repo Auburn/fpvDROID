@@ -186,17 +186,26 @@ internal class SpectrumPage(
         selectedRetuneMhz = 0.0
         retuneStatus = ""
         retuneBusy = false
+        graph.sweepPositionMhz = null
         updateRetuneControls()
     }
 
     /** Called by the activity as the one-shot retune progresses or finishes. */
-    fun setRetuneStatus(message: String, busy: Boolean, selectedFrequencyMhz: Double? = null) {
+    fun setRetuneStatus(
+        message: String,
+        busy: Boolean,
+        selectedFrequencyMhz: Double? = null,
+        sweepPositionMhz: Double? = null,
+    ) {
         retuneStatus = message
         retuneBusy = busy
         selectedFrequencyMhz?.takeIf { it.isFinite() && it > 0.0 }?.let {
             selectedRetuneMhz = it
             graph.chosenMhz = it
         }
+        // Called from MainActivity's UI-thread status processing. A null value clears the transient marker
+        // on completion, cancellation, manual interruption, or a failed lifecycle transition.
+        graph.sweepPositionMhz = sweepPositionMhz
         updateRetuneControls()
     }
 

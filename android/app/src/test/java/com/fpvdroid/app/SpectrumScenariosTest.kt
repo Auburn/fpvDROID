@@ -4,6 +4,7 @@ import com.fpvdroid.app.FakeEngine.Call
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,6 +140,27 @@ class SpectrumScenariosTest : AppHarness() {
 
     // ------------------------------------------------------------------------------------------ what it shows
     @Test
+    fun liveRetuneMarkerMovesInEitherDirectionWithoutChangingTheSelectedCentre() {
+        running()
+        showTab("Spectrum")
+        val g = graph
+        g.chosenMhz = 5769.2
+        g.sweepPositionMhz = 5768.2
+        assertEquals(5768.2, g.sweepPositionMhz!!, 0.000001)
+        assertEquals(5769.2, g.chosenMhz, 0.000001)
+
+        // The live marker is a presentation of the current candidate, not a monotonic counter:
+        // bounded plans or future scan strategies may visit candidates in either direction.
+        g.sweepPositionMhz = 5770.2
+        assertEquals(5770.2, g.sweepPositionMhz!!, 0.000001)
+        g.sweepPositionMhz = 5767.2
+        assertEquals(5767.2, g.sweepPositionMhz!!, 0.000001)
+        assertEquals(5769.2, g.chosenMhz, 0.000001)
+        g.sweepPositionMhz = null
+        assertNull(g.sweepPositionMhz)
+    }
+
+    @Test
     fun selectingFoundAnalogFrequencyDoesNotTuneUntilRetuneIsPressed() {
         running()
         fake.carriers += Carrier(5769.2, 12.0, 31f)   // R4
@@ -160,12 +182,16 @@ class SpectrumScenariosTest : AppHarness() {
         fake.staticNoise = 0.12
         click(pill("Retune"))
         assertEquals(call("watch", 5768.2e6, true), fake.last("watch"))
+        assertEquals("the live marker follows the first evaluated candidate", 5768.2, graph.sweepPositionMhz!!, 0.000001)
+        assertEquals("the selected centre remains independent", 5769.2, graph.chosenMhz, 0.000001)
         advanceUntil("best retune candidate", 20_000) {
             views(menu).any { it is android.widget.TextView && it.isShown &&
                 it.text.toString().contains("Best picture:") }
         }
         assertEquals("watch", fake.mode)
         assertEquals(5768.2, savedSettings().exactFrequencyMhz, 0.000001)
+        assertNull("transient sweep marker is cleared after completion", graph.sweepPositionMhz)
+        assertEquals(5768.2, graph.chosenMhz, 0.000001)
         assertTrue(views(menu).any { it is android.widget.TextView && it.isShown &&
             it.text.toString().contains("Best picture: 5768.20 MHz") })
         assertEquals(listOf("5712", "R4"), used())   // the last spectrum sweep remains visible
@@ -244,6 +270,7 @@ class SpectrumScenariosTest : AppHarness() {
         showTab("Channel")
         assertEquals(call("watch", 5769.2e6, true), fake.last("watch"))
         assertEquals("watch", fake.mode)
+        assertNull("interruption clears the transient marker", graph.sweepPositionMhz)
     }
 
     @Test
