@@ -159,7 +159,7 @@ class FpvosScenariosTest : MenuScenarioSteps() {
         pickFpvos()
         layOut()
         val opens = called("open").size
-        pick(control("Link width") as Segmented, 1, 2)
+        pick(control("Link width") as Segmented, 1, 3)
         advance(500)
         assertTrue(savedSettings().fpvosWide)
         assertTrue(fake.fpvosWide)
@@ -168,7 +168,7 @@ class FpvosScenariosTest : MenuScenarioSteps() {
         val said = called("fpvosSet").size
         click(tile("CH1"))
         assertEquals(said, called("fpvosSet").size)
-        pick(control("Link width") as Segmented, 0, 2)
+        pick(control("Link width") as Segmented, 0, 3)
         advance(500)
         assertFalse(fake.fpvosWide)
     }

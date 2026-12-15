@@ -77,7 +77,9 @@ class Settings(private val prefs: SharedPreferences) {
     // fpvOS: an air unit received by the adapter alone, in place of analog and HDZero
     var fpvos by pref("channel_fpvos", false)
     var fpvosMhz by pref("fpvos_mhz", 5839)                  // 0: look for the air unit
-    var fpvosWide by pref("fpvos_wide", false)               // a 10 MHz link (CH11 alone)
+    // the link's width in MHz: 5, 10 (CH11 alone) or 20; an older install's "fpvos_wide" (10 MHz) is taken over
+    var fpvosWidth by pref("fpvos_width", if (prefs.getBoolean("fpvos_wide", false)) 10 else 5)
+    val fpvosWide get() = fpvosWidth == 10                   // the receiver's 10 MHz mode (20 MHz is not received yet)
     var fpvosPower by pref("fpvos_power", 0)                 // the air unit's transmit power; 0: as it is
     var fpvosShare by pref("fpvos_share", -1)                // its share of the link for the picture: 0 low delay, 2 more picture; -1: as it is
     var fpvosStandby by pref("fpvos_standby", -1)            // its low power while disarmed: 0, 1; -1: as it is

@@ -629,34 +629,40 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         row.addView(bindButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)).apply { marginStart = dpi(10f) })
         row.addView(findText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(14f) })
         p.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(SCAN_TOP_DP) })
-        val powers = listOf(0, 25, 100, 150, 200)
-        val power = SettingRow(context, "Air unit's power", "In mW. Keep: as the air unit has it",
-            Segmented(context, powers.map { if (it == 0) "Keep" else "$it" }, powers.indexOf(s.fpvosPower).coerceAtLeast(0)) { i ->
-                s.fpvosPower = powers[i]
-                on.onFpvos()
-            }.apply { label = "Air unit's power" })
-        val standby = SettingRow(context, "Standby while disarmed", "Low power until armed: cooler, with less reach",
-            Segmented(context, listOf("Keep", "Off", "On"), s.fpvosStandby + 1) { i ->
-                s.fpvosStandby = i - 1
-                on.onFpvos()
-            }.apply { label = "Standby while disarmed" })
-        val shares = listOf(-1, 0, 2)
-        val share = SettingRow(context, "Video share", "More picture: about a fifth more video, a little more delay. Keep: as the air unit has it",
-            Segmented(context, listOf("Keep", "Low delay", "More picture"), shares.indexOf(s.fpvosShare).coerceAtLeast(0)) { i ->
-                s.fpvosShare = shares[i]
-                on.onFpvos()
-            }.apply { label = "Video share" })
-        val width = SettingRow(context, "Link width", "10 MHz: CH11 only; set the air unit up from a PC first",
-            Segmented(context, listOf("5 MHz", "10 MHz"), if (s.fpvosWide) 1 else 0) { i ->
-                if (s.fpvosWide == (i == 1)) return@Segmented
-                s.fpvosWide = i == 1
+        val above = divider(context)
+        fpvosRows = listOf(
+            row,
+            fpvosRow("Link width", "10 MHz: CH11 only. 20 MHz can be asked for but not received yet. Set the air unit up from a PC first",
+                WIDTHS.map { "$it MHz" }, WIDTHS.indexOf(s.fpvosWidth).coerceAtLeast(0)) { i ->
+                if (s.fpvosWidth == WIDTHS[i]) return@fpvosRow
+                s.fpvosWidth = WIDTHS[i]
                 syncChannel()
                 on.onFpvosWidth()
-            }.apply { label = "Link width" })
-        val above = divider(context)
-        fpvosRows = listOf(row, width, above, power, divider(context), standby, divider(context), share)
+            },
+            above,
+            fpvosRow("Air unit's power", "In mW. Keep: as the air unit has it",
+                POWERS.map { if (it == 0) "Keep" else "$it" }, POWERS.indexOf(s.fpvosPower).coerceAtLeast(0)) { i ->
+                s.fpvosPower = POWERS[i]
+                on.onFpvos()
+            },
+            divider(context),
+            fpvosRow("Standby while disarmed", "Low power until armed: cooler, with less reach",
+                listOf("Keep", "Off", "On"), s.fpvosStandby + 1) { i ->
+                s.fpvosStandby = i - 1
+                on.onFpvos()
+            },
+            divider(context),
+            fpvosRow("Video share", "More picture: about a fifth more video, a little more delay. Keep: as the air unit has it",
+                listOf("Keep", "Low delay", "More picture"), SHARES.indexOf(s.fpvosShare).coerceAtLeast(0)) { i ->
+                s.fpvosShare = SHARES[i]
+                on.onFpvos()
+            })
         for (v in fpvosRows.drop(1)) p.addView(v)
     }
+
+    /** One of the air unit's settings: a title and a hint, with the options to pick from ([onPick] gets the index). */
+    private fun fpvosRow(title: String, hint: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) =
+        SettingRow(context, title, hint, Segmented(context, options, selected, onPick).apply { label = title })
 
     private fun buildRecordingPage(): View = page().apply {
         addView(SettingRow(context, "Auto-record", "Start after a second of picture",
@@ -899,6 +905,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private fun <T : View> T.sized(width: Int): T = apply { layoutParams = LinearLayout.LayoutParams(width, dpi(38f)) }
 
     companion object {
+        private val WIDTHS = listOf(5, 10, 20)       // the link's width, MHz
+        private val POWERS = listOf(0, 25, 100, 150, 200) // the air unit's power, mW; 0: as it is
+        private val SHARES = listOf(-1, 0, 2)            // video share: as it is, low delay, more picture
         /** What Max screen Hz says of itself; the screen's rate now goes under it ([showScreenHz]). */
         const val MAX_HZ_WORDS = "Force max screen refresh rate, minimises latency"
         const val RAIL_DP = 204f

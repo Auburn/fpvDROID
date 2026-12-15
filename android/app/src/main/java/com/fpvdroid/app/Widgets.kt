@@ -226,7 +226,9 @@ class Segmented(ctx: Context, private val labels: List<String>, selected: Int, p
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        val want = labels.size * dpi(56f)
+        // every segment as wide as the longest label needs (with room around it), but not under 56 dp
+        val seg = maxOf(dpi(56f).toFloat(), (labels.maxOf { text.measureText(it) }) + dpi(22f))
+        val want = (labels.size * seg).toInt() + dpi(6f)
         setMeasuredDimension(resolveSize(want, w), resolveSize(dpi(38f), h))
     }
 
