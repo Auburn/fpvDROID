@@ -54,6 +54,38 @@ bool FusionLineRuntime::copy_candidate(const Candidate &c, std::span<uint32_t> o
   return true;
 }
 
+void FusionLineRuntime::record_contribution(double now_seconds, uint64_t a_pixels,
+                                                   uint64_t b_pixels) noexcept {
+  if (!std::isfinite(now_seconds) || now_seconds < 0.0) return;
+  constexpr int64_t kBuckets = static_cast<int64_t>(kContributionBuckets);
+  const int64_t slot = static_cast<int64_t>(std::floor(now_seconds * 100.0));
+  const int64_t oldest_slot = slot - (kBuckets - 1);
+  if (_next_contribution_slot < 0) _next_contribution_slot = std::max<int64_t>(0, oldest_slot);
+  while (_next_contribution_slot < oldest_slot) {
+    auto &expired = _contribution_buckets[static_cast<std::size_t>(_next_contribution_slot % kBuckets)];
+    if (expired.slot == _next_contribution_slot) {
+      _diagnostics.window_a_pixels -= expired.a_pixels;
+      _diagnostics.window_b_pixels -= expired.b_pixels;
+      expired = ContributionBucket{};
+    }
+    ++_next_contribution_slot;
+  }
+  auto &bucket = _contribution_buckets[static_cast<std::size_t>(slot % kBuckets)];
+  if (bucket.slot != slot) {
+    // Normally the expiry loop has already cleared this slot. Keep the totals sound if
+    // the monotonic clock advances by more than one full window between calls.
+    if (bucket.slot >= 0) {
+      _diagnostics.window_a_pixels -= bucket.a_pixels;
+      _diagnostics.window_b_pixels -= bucket.b_pixels;
+    }
+    bucket = ContributionBucket{slot, 0, 0};
+  }
+  bucket.a_pixels += a_pixels;
+  bucket.b_pixels += b_pixels;
+  _diagnostics.window_a_pixels += a_pixels;
+  _diagnostics.window_b_pixels += b_pixels;
+}
+
 FusionRuntimeResult FusionLineRuntime::fallback(double now, std::span<uint32_t> output,
                                                 bool force, uint64_t expected_a_epoch,
                                                 uint64_t expected_b_epoch) noexcept {
@@ -110,12 +142,20 @@ FusionRuntimeResult FusionLineRuntime::fallback(double now, std::span<uint32_t> 
     return {};
   std::copy_n(_staging.begin(), result.width, output.begin());
   result.source_age_seconds = now - chosen.common_completion_time;
-  if (choose_a) ++_diagnostics.fallback_a_rows;
-  else ++_diagnostics.fallback_b_rows;
+  if (choose_a) {
+    ++_diagnostics.fallback_a_rows;
+    _diagnostics.fallback_a_pixels += static_cast<uint64_t>(result.width);
+  } else {
+    ++_diagnostics.fallback_b_rows;
+    _diagnostics.fallback_b_pixels += static_cast<uint64_t>(result.width);
+  }
+  record_contribution(now, choose_a ? static_cast<uint64_t>(result.width) : 0,
+                      choose_a ? 0 : static_cast<uint64_t>(result.width));
   return result;
 }
 
 FusionRuntimeResult FusionLineRuntime::process(double now, std::span<uint32_t> output) noexcept {
+  record_contribution(now, 0, 0);  // expire old samples even when this call emits no row
   FusionRuntimeResult none{};
   if (!std::isfinite(now) || output.empty()) {
     ++_diagnostics.no_output_rows;
@@ -188,8 +228,15 @@ FusionRuntimeResult FusionLineRuntime::process(double now, std::span<uint32_t> o
           }
           std::copy_n(_staging.begin(), result.width, output.begin());
           result.source_age_seconds = now - chosen.common_completion_time;
-          if (choose_a) ++_diagnostics.fallback_a_rows;
-          else ++_diagnostics.fallback_b_rows;
+          if (choose_a) {
+            ++_diagnostics.fallback_a_rows;
+            _diagnostics.fallback_a_pixels += static_cast<uint64_t>(result.width);
+          } else {
+            ++_diagnostics.fallback_b_rows;
+            _diagnostics.fallback_b_pixels += static_cast<uint64_t>(result.width);
+          }
+          record_contribution(now, choose_a ? static_cast<uint64_t>(result.width) : 0,
+                              choose_a ? 0 : static_cast<uint64_t>(result.width));
           return result;
         }
       } else {
@@ -321,6 +368,16 @@ FusionRuntimeResult FusionLineRuntime::process(double now, std::span<uint32_t> o
         return none;
       }
       ++_diagnostics.fused_rows;
+      // The unregistered margins are copied from A; the overlap is attributed using
+      // the selector's actual region decisions, not a synthetic A/B split.
+      const uint64_t overlap = static_cast<uint64_t>(processed.output_width);
+      const uint64_t full_width = static_cast<uint64_t>(width);
+      const uint64_t margins_from_a = full_width > overlap ? full_width - overlap : 0;
+      _diagnostics.fused_a_pixels += static_cast<uint64_t>(processed.selected_a_pixels) + margins_from_a;
+      _diagnostics.fused_b_pixels += static_cast<uint64_t>(processed.selected_b_pixels);
+      record_contribution(now,
+          static_cast<uint64_t>(processed.selected_a_pixels) + margins_from_a,
+          static_cast<uint64_t>(processed.selected_b_pixels));
       return result;
     }
 
@@ -346,8 +403,15 @@ FusionRuntimeResult FusionLineRuntime::process(double now, std::span<uint32_t> o
         ++_diagnostics.no_output_rows;
         return none;
       }
-      if (choose_a) ++_diagnostics.fallback_a_rows;
-      else ++_diagnostics.fallback_b_rows;
+      if (choose_a) {
+        ++_diagnostics.fallback_a_rows;
+        _diagnostics.fallback_a_pixels += static_cast<uint64_t>(chosen.row->width);
+      } else {
+        ++_diagnostics.fallback_b_rows;
+        _diagnostics.fallback_b_pixels += static_cast<uint64_t>(chosen.row->width);
+      }
+      record_contribution(now, choose_a ? static_cast<uint64_t>(chosen.row->width) : 0,
+                          choose_a ? 0 : static_cast<uint64_t>(chosen.row->width));
       return result;
     }
     if (!_pairer.consume_pair()) ++_diagnostics.pair_rejections;

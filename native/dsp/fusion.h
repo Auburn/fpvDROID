@@ -38,6 +38,10 @@ public:
   void prepare(std::size_t width);
   void reset();
 
+  // Number of output pixels currently selected from source 0 (A) or 1 (B).
+  // The count reflects the selector's actual per-region decisions for its last row.
+  std::size_t selected_pixels(int source) const noexcept;
+
 private:
   struct RegionState {
     int selected = -1;

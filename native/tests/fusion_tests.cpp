@@ -39,8 +39,39 @@ bool test_region_widths() {
       const uint32_t expected = region % 2 == 0 ? a[x] : b[x];
       if (!check(output[x] == expected, "wrong source selected or final partial region mishandled")) return false;
     }
+    if (region_pixels == 4) {
+      if (!check(selector.selected_pixels(0) == 20, "A contribution must count its selected pixels")) return false;
+      if (!check(selector.selected_pixels(1) == 17, "B contribution must include the partial final region")) return false;
+    }
   }
   return true;
+}
+
+bool test_contribution_counts_for_a_only_b_only_and_balanced() {
+  constexpr std::size_t width = 16;
+  std::array<uint32_t, width> a{}, b{}, output{};
+  a.fill(0x11223344u);
+  b.fill(0x55667788u);
+  std::array<float, 4> qa{0.9f, 0.1f, 0.9f, 0.1f};
+  std::array<float, 4> qb{0.1f, 0.9f, 0.1f, 0.9f};
+  std::array<uint8_t, 4> all{1, 1, 1, 1};
+  std::array<uint8_t, 4> none{0, 0, 0, 0};
+
+  RegionSelector only_a({4, 0.05f, 1});
+  if (!check(only_a.fuse({a, qa, all}, {b, qb, none}, output), "A-only contribution input accepted")) return false;
+  if (!check(only_a.selected_pixels(0) == width && only_a.selected_pixels(1) == 0,
+             "missing B data attributes all eligible output pixels to A")) return false;
+
+  RegionSelector only_b({4, 0.05f, 1});
+  if (!check(only_b.fuse({a, qa, none}, {b, qb, all}, output), "B-only contribution input accepted")) return false;
+  if (!check(only_b.selected_pixels(0) == 0 && only_b.selected_pixels(1) == width,
+             "missing A data attributes all eligible output pixels to B")) return false;
+
+  RegionSelector balanced({4, 0.05f, 1});
+  if (!check(balanced.fuse({a, qa, all}, {b, qb, all}, output), "balanced contribution input accepted")) return false;
+  return check(balanced.selected_pixels(0) == width / 2 &&
+               balanced.selected_pixels(1) == width / 2,
+               "balanced selector decisions report 50/50 pixel contribution");
 }
 
 bool test_eligibility_and_invalid_quality() {
@@ -163,7 +194,8 @@ bool test_bad_input_does_not_write_output() {
 } // namespace
 
 int main() {
-  if (!test_region_widths() || !test_eligibility_and_invalid_quality() ||
+  if (!test_region_widths() || !test_contribution_counts_for_a_only_b_only_and_balanced() ||
+      !test_eligibility_and_invalid_quality() ||
       !test_hysteresis_and_reset() || !test_aliased_source_and_output() ||
       !test_bad_input_does_not_write_output()) return 1;
   std::cout << "Fusion region selector tests passed\n";

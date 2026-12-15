@@ -64,23 +64,28 @@ bool test_wait_then_single_source_fallback() {
   std::array<uint32_t, 720> pixels{};
   pixels.fill(0x00112233u);
   std::array<uint32_t, 720> output{};
-  if (!check(runtime.push_b(line(pixels, 10.0, 10.0002, 1), 10.0002), "enqueue B line")) return false;
+  if (!check(runtime.push_b(line(pixels, 0.001, 0.0012, 1), 0.0012), "enqueue B line")) return false;
 
-  auto early = runtime.process(10.001, output);
+  auto early = runtime.process(0.002, output);
   if (!check(early.output == kp::fusion::FusionRuntimeOutput::None,
              "wait briefly for the other channel")) return false;
 
-  auto late = runtime.process(10.005, output);
+  auto late = runtime.process(0.005, output);
   if (!check(late.output == kp::fusion::FusionRuntimeOutput::SingleB,
              "fallback to B after bounded pairing wait")) return false;
   if (!check(late.width == 720 && output[0] == pixels[0],
              "fallback copies complete source row")) return false;
   const auto &diag = runtime.diagnostics();
   if (!check(diag.fallback_b_rows == 1, "B fallback is counted")) return false;
+  if (!check(diag.fallback_b_pixels == 720, "B fallback contributes its full output row width")) return false;
+  if (!check(diag.window_b_pixels == 720, "B fallback appears in the live contribution window")) return false;
   if (!check(diag.fallback_wait_expiries == 1, "bounded wait expiry is counted")) return false;
   if (!check(std::abs(diag.last_clock_offset_s - 0.001) < 1e-12 &&
              std::abs(diag.last_clock_uncertainty_s - 0.0001) < 1e-12,
              "active clock calibration is exposed")) return false;
+  runtime.process(1.2, output);  // no new row; the previous one-second sample must expire
+  if (!check(runtime.diagnostics().window_b_pixels == 0,
+             "stale source contribution expires after the one-second window")) return false;
   return true;
 }
 
@@ -139,6 +144,8 @@ bool test_successful_pair_reports_registration_confidence() {
              "registration error is exposed")) return false;
   if (!check(result.output == kp::fusion::FusionRuntimeOutput::Fused,
              "textured corresponding rows fuse successfully")) return false;
+  if (!check(diag.fused_a_pixels + diag.fused_b_pixels == static_cast<uint64_t>(result.width),
+             "fused contribution counts include overlap selection and A-owned margins")) return false;
   return check(std::abs(result.source_time_seconds - 20.0003) < 1e-9,
                "fused frame timestamp uses common host callback-arrival time");
 }
@@ -266,8 +273,10 @@ bool test_a_fallback_uses_host_arrival_not_source_clock() {
              "A becomes eligible after the bounded wait using callback arrival time")) return false;
   return check(late.width == 720 && output[0] == pixels[0] &&
                std::abs(late.source_time_seconds - 60.0002) < 1e-9 &&
-               runtime.diagnostics().fallback_a_rows == 1,
-               "A fallback is copied, host-timestamped and counted");
+               runtime.diagnostics().fallback_a_rows == 1 &&
+               runtime.diagnostics().fallback_a_pixels == 720 &&
+               runtime.diagnostics().window_a_pixels == 720,
+               "A fallback is copied, host-timestamped and counted in the live window");
 }
 bool test_thirty_minute_mixed_fusion_and_fallback_soak_stays_bounded() {
   kp::fusion::FusionLineRuntime runtime({0.0001, 0.0, 0.0, 0.0001, true});

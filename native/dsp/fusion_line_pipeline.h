@@ -50,6 +50,9 @@ struct FusionLineProcessResult {
   double pair_uncertainty_s = 0;
   // Registration can succeed even when the subsequent quality gate rejects fusion.
   bool registration_valid = false;
+  // Exact source pixel counts selected for the last fused overlap row.
+  std::size_t selected_a_pixels = 0;
+  std::size_t selected_b_pixels = 0;
 };
 
 // Processes one already-paired row. The output is the registered overlap, left-aligned at x=0.

@@ -53,9 +53,10 @@ class RadioStatus private constructor(s: JSONObject) {
     class Antennas(o: JSONObject) {
         val diversity = o.optString("diversity").let { d -> Diversity.entries.firstOrNull { it.name.equals(d, ignoreCase = true) } } ?: Diversity.OFF
         val active = o.optInt("active")
-        val snrA = o.num("snr_a")
-        val snrB = o.num("snr_b")
-        val snrC = o.num("snr_c")
+        // The native receiver uses -99 dB as an unavailable sentinel, not a measured level.
+        val snrA: Double? = o.optDouble("snr_a", Double.NaN).takeIf { it.isFinite() && it > -90.0 }
+        val snrB: Double? = o.optDouble("snr_b", Double.NaN).takeIf { it.isFinite() && it > -90.0 }
+        val snrC: Double? = o.optDouble("snr_c", Double.NaN).takeIf { it.isFinite() && it > -90.0 }
     }
 
     /** Live diagnostics for the independent same-frequency A/B fusion runtime. */
@@ -71,6 +72,18 @@ class RadioStatus private constructor(s: JSONObject) {
         val fusedRows = o.optLong("fused_rows").coerceAtLeast(0L)
         val fallbackARows = o.optLong("fallback_a_rows").coerceAtLeast(0L)
         val fallbackBRows = o.optLong("fallback_b_rows").coerceAtLeast(0L)
+        val fusedAPixels = o.optLong("fused_a_pixels").coerceAtLeast(0L)
+        val fusedBPixels = o.optLong("fused_b_pixels").coerceAtLeast(0L)
+        val fallbackAPixels = o.optLong("fallback_a_pixels").coerceAtLeast(0L)
+        val fallbackBPixels = o.optLong("fallback_b_pixels").coerceAtLeast(0L)
+        val contributionWindowMs = o.optLong("contribution_window_ms", 1000L).coerceIn(100L, 5000L)
+        val windowAPixels = o.optLong("window_a_pixels").coerceAtLeast(0L)
+        val windowBPixels = o.optLong("window_b_pixels").coerceAtLeast(0L)
+        val contributionAPixels: Double = windowAPixels.toDouble()
+        val contributionBPixels: Double = windowBPixels.toDouble()
+        val contributionTotalPixels: Double = contributionAPixels + contributionBPixels
+        val contributionAPercent: Double? = if (contributionTotalPixels > 0.0) contributionAPixels * 100.0 / contributionTotalPixels else null
+        val contributionBPercent: Double? = if (contributionTotalPixels > 0.0) contributionBPixels * 100.0 / contributionTotalPixels else null
         val pairRejections = o.optLong("pair_rejections").coerceAtLeast(0L)
         val skewRejections = o.optLong("skew_rejections").coerceAtLeast(0L)
         val mismatchRejections = o.optLong("mismatch_rejections").coerceAtLeast(0L)

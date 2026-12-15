@@ -952,10 +952,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             append(" · processing %.0f%%".format(st.load * 100))
             append(" · $dropped dropped · ${st.restarts} restarts")
             if (mode == Mode.WATCH && locked) pictureDelay()?.let {
-                append("\n").append(if (st.antennas?.diversity == Diversity.FUSION) "Callback-to-display: $it" else it)
+                append("\n").append(it)
             }
             st.fusion?.takeIf { it.active }?.let { f ->
                 append("\nFusion: ${f.fusedRows} fused · ${f.fallbackARows + f.fallbackBRows} fallback")
+                if (f.contributionAPercent != null && f.contributionBPercent != null) {
+                    append("\nFusion output contribution (last ${f.contributionWindowMs} ms): A ${"%.1f".format(f.contributionAPercent)}% / B ${"%.1f".format(f.contributionBPercent)}%")
+                } else append("\nFusion output contribution: N/A (no output pixels yet)")
                 append(" · ${f.clockState} · queues ${f.queueA}/${f.queueB}")
                 append(" · skew ${"%.1f".format(f.pairSkewUs)} µs")
                 if (f.clockUncertaintyValid) {
@@ -973,10 +976,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 }
             }
             st.antennas?.let { a ->
-                val each = "\nAntenna A %.0f dB · B %.0f dB".format(a.snrA, a.snrB)
+                val each = "\nAntenna A %s · B %s".format(
+                    a.snrA?.let { "%.0f dB".format(it) } ?: "N/A",
+                    a.snrB?.let { "%.0f dB".format(it) } ?: "N/A")
                 when (a.diversity) {
                     // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
-                    Diversity.COMBINE -> append(each).append(if (st.hdzero) " · combined" else " · together %.0f dB".format(a.snrC))
+                    Diversity.COMBINE -> append(each).append(if (st.hdzero) " · combined" else " · together ${a.snrC?.let { "%.0f dB".format(it) } ?: "N/A"}")
                     Diversity.BEST -> append(each).append(" · using ").append(if (a.active == 1) "B" else "A")
                     Diversity.FUSION -> append(each).append(" · independently decoded A/B")
                     Diversity.OFF -> {}
@@ -1089,7 +1094,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
         val delay = if (video?.locked == true) latestPictureDelayMs
             ?.takeIf { it.isFinite() && it > 0.0 }
-            ?.let { if (st.antennas?.diversity == Diversity.FUSION) "callback→display ~%.0f ms".format(java.util.Locale.US, it) else "delay ~%.0f ms".format(java.util.Locale.US, it) } else null
+            ?.let { if (st.antennas?.diversity == Diversity.FUSION) "pipeline estimate ~%.0f ms (adapter line capture→display; steady clock, median over ~1 s; not end-to-end)".format(java.util.Locale.US, it) else "delay ~%.0f ms".format(java.util.Locale.US, it) } else null
         val lock = if (video?.locked == true) "VIDEO LOCKED" else "SEARCHING FOR VIDEO"
         lines += listOfNotNull(delay, lock).joinToString("  ·  ")
         appOverlay.showInfo(lines.joinToString("\n"))
@@ -1207,13 +1212,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun pictureDelay(): String? {
         val d = try { PictureDelay.parse(engine.latency()) } catch (e: org.json.JSONException) { return null }
         // as far along as the display lets it be measured
-        val (ends, how) = d.shown?.let { it to "" }
-            ?: d.expected?.let { it to if (d.front) ", drawn straight to the screen" else "" }
-            ?: d.queued?.let { it to ", before the display" }
+        val (ends, how) = d.shown?.let { it to ", display-reported presentation time" }
+            ?: d.expected?.let { it to if (d.front) ", front-buffer draw + half-refresh estimate" else ", compositor estimate" }
+            ?: d.queued?.let { it to ", timestamp ends at display queue handoff" }
             ?: run { latestPictureDelayMs = null; return null }
         latestPictureDelayMs = ends.topMs.takeIf { it.isFinite() && it > 0.0 }
         val hz = if (d.refreshHz > 0) " · %.0f Hz display".format(d.refreshHz) else ""
-        return "Picture delay %.0f ms at the top, %.0f at the bottom".format(ends.topMs, ends.bottomMs) + how + hz
+        return "Adapter line capture→display pipeline (steady clock; median, ~1 s): %.0f ms top, %.0f ms bottom".format(ends.topMs, ends.bottomMs) + how + hz + " (not end-to-end)"
     }
 
     // ---------------------------------------------------------------------------------------- UI

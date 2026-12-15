@@ -31,6 +31,12 @@ std::string Radio::status_json() {
   // A JSON number or nothing: a nan or inf printed as it comes is not JSON, and a reader may choke on it or,
   // worse, take it for a string (Android's does).
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
+  const auto snr = [](double v) {
+    if (!std::isfinite(v) || v <= -90.0) return std::string("null");
+    std::ostringstream value;
+    value << v;
+    return value.str();
+  };
   static const char *modes[] = {"idle", "scan", "watch", "test", "sweep"};
   const int64_t t = now_ms();
   // late_busy: of stream_dropped (every block the adapter's stream gave up on since open()), those of the watch
@@ -86,8 +92,8 @@ std::string Radio::status_json() {
     // "diversity": "off", "combine" or "best"; "active", "switches": in Best, the path in use (0 = A, 1 = B) and the
     // changes of path in the last second
     o << ",\"antennas\":{\"diversity\":" << jstr(diversity_name(_comb_status.mode)) << ",\"active\":" << d.active
-      << ",\"switches\":" << d.switches << ",\"snr_a\":" << num(d.snr_a_db)
-      << ",\"snr_b\":" << num(d.snr_b_db) << ",\"snr_c\":" << num(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
+      << ",\"switches\":" << d.switches << ",\"snr_a\":" << snr(d.snr_a_db)
+      << ",\"snr_b\":" << snr(d.snr_b_db) << ",\"snr_c\":" << snr(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
@@ -104,7 +110,11 @@ std::string Radio::status_json() {
     << ",\"queue_a\":" << _fusion_status.queue_depth_a << ",\"queue_b\":" << _fusion_status.queue_depth_b
     << ",\"overflow_a\":" << _fusion_status.overflow_a << ",\"overflow_b\":" << _fusion_status.overflow_b
     << ",\"fused_rows\":" << fd.fused_rows << ",\"fallback_a_rows\":" << fd.fallback_a_rows
-    << ",\"fallback_b_rows\":" << fd.fallback_b_rows << ",\"no_output_rows\":" << fd.no_output_rows
+    << ",\"fallback_b_rows\":" << fd.fallback_b_rows
+    << ",\"fused_a_pixels\":" << fd.fused_a_pixels << ",\"fused_b_pixels\":" << fd.fused_b_pixels
+    << ",\"fallback_a_pixels\":" << fd.fallback_a_pixels << ",\"fallback_b_pixels\":" << fd.fallback_b_pixels
+    << ",\"window_a_pixels\":" << fd.window_a_pixels << ",\"window_b_pixels\":" << fd.window_b_pixels
+    << ",\"contribution_window_ms\":1000,\"no_output_rows\":" << fd.no_output_rows
     << ",\"fallback_wait_expiries\":" << fd.fallback_wait_expiries
     << ",\"fallback_without_eligible_source\":" << fd.fallback_without_eligible_source
     << ",\"stale_fallback_rejections\":" << fd.stale_fallback_rejections

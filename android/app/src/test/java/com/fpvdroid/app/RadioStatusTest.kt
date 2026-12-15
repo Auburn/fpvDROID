@@ -69,6 +69,33 @@ class RadioStatusTest {
     }
 
     @Test
+    fun unavailableAntennaRssiIsNotPresentedAsARealMeasurement() {
+        val antennas = RadioStatus.parse("""{"antennas":{"diversity":"fusion","snr_a":-99,"snr_b":24.6,"snr_c":"NaN"}}""").antennas!!
+        assertEquals(null, antennas.snrA)
+        assertEquals(24.6, antennas.snrB!!, 0.001)
+        assertEquals(null, antennas.snrC)
+    }
+
+    @Test
+    fun missingAntennaRssiAndContributionRemainUnavailable() {
+        val status = RadioStatus.parse("""{"antennas":{"diversity":"fusion"},"fusion":{"active":true}}""")
+        assertEquals(null, status.antennas!!.snrA)
+        assertEquals(null, status.antennas!!.snrB)
+        assertEquals(null, status.fusion!!.contributionAPercent)
+        assertEquals(null, status.fusion!!.contributionBPercent)
+    }
+
+    @Test
+    fun fusionContributionPercentagesUseMeasuredOutputPixels() {
+        val fusion = RadioStatus.parse("""{"fusion":{"active":true,"fused_a_pixels":650,"fused_b_pixels":350,"fallback_a_pixels":100,"fallback_b_pixels":100,"window_a_pixels":750,"window_b_pixels":450,"contribution_window_ms":1000}}""").fusion!!
+        assertEquals(750.0, fusion.contributionAPixels, 0.001)
+        assertEquals(450.0, fusion.contributionBPixels, 0.001)
+        assertEquals(62.5, fusion.contributionAPercent!!, 0.001)
+        assertEquals(1000L, fusion.contributionWindowMs)
+        assertEquals(37.5, fusion.contributionBPercent!!, 0.001)
+    }
+
+    @Test
     fun absentFusionDiagnosticsRemainOptional() {
         assertEquals(null, RadioStatus.parse("""{"mode":"watch"}""").fusion)
     }

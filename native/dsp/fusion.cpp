@@ -28,6 +28,18 @@ void RegionSelector::reset() {
   _regions.clear();
 }
 
+std::size_t RegionSelector::selected_pixels(int source) const noexcept {
+  if ((source != 0 && source != 1) || _width == 0) return 0;
+  const std::size_t region_pixels = static_cast<std::size_t>(_options.region_pixels);
+  std::size_t selected = 0;
+  for (std::size_t r = 0; r < _regions.size(); ++r) {
+    if (_regions[r].selected != source) continue;
+    const std::size_t x0 = r * region_pixels;
+    selected += std::min(region_pixels, _width - x0);
+  }
+  return selected;
+}
+
 bool RegionSelector::fuse(const SourceLine &a, const SourceLine &b, std::span<uint32_t> output) {
   const std::size_t width = output.size();
   if (width == 0 || a.pixels.size() < width || b.pixels.size() < width) return false;

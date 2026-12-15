@@ -51,7 +51,9 @@ bool test_pair_processing(){
   pairer.consume_pair();
   return check(ok&&result.valid,"registered quality-scored pair fuses")&&
          check(result.b_offset_pixels==3,"processor reports registration offset")&&
-         check(result.output_width==704,"processor emits common registered overlap");
+         check(result.output_width==704,"processor emits common registered overlap")&&
+         check(result.selected_a_pixels + result.selected_b_pixels == 704,
+               "per-source selected pixel counts cover the fused overlap");
 }
 bool test_unrelated_host_and_source_clock_epochs(){
   kp::FusionLineQueue<4> qa,qb;

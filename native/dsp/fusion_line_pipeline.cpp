@@ -132,6 +132,8 @@ bool register_score_and_fuse_pair(const FusionLinePair &pair,
       std::span<uint8_t>(workspace.eligible_b).first(regions)};
   if (!score_and_fuse_lines(selector, pixels_a, ma, pixels_b, mb, options, scratch, output.first(width)))
     return false;
+  result.selected_a_pixels = selector.selected_pixels(0);
+  result.selected_b_pixels = selector.selected_pixels(1);
 
   result.valid = true;
   result.output_width = static_cast<int>(width);
