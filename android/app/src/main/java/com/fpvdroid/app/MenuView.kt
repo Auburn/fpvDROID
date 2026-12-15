@@ -262,11 +262,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      */
     override fun onMeasure(w: Int, h: Int) {
         val lp = group.layoutParams
-        lp.width = min(MeasureSpec.getSize(w), dpi(1010f))
-        // Use the tablet viewport instead of forcing the page into a phone-sized 470 dp card. Keep an 80 dp
-        // margin on large screens, retain the old minimum on medium screens, and never exceed 720 dp.
-        val availableHeight = MeasureSpec.getSize(h)
-        lp.height = min(availableHeight, min(dpi(720f), max(dpi(470f), availableHeight - dpi(80f))))
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        // Phones retain the compact 470 dp layout. Tablets use the available height and a wider card,
+        // so their larger pages do not inherit a phone-sized viewport and force needless scrolling.
+        lp.width = min(MeasureSpec.getSize(w), dpi(if (tablet) 1400f else 1010f))
+        lp.height = min(MeasureSpec.getSize(h), if (tablet) MeasureSpec.getSize(h) else dpi(470f))
         // the margin round the menu (the status's line inside it at the top): less of it on a short screen, where
         // every line counts, and above and below a third less again than at the sides
         val base = dpi(if (lp.height < dpi(SHORT_DP)) 12f else 18f)
@@ -319,6 +319,16 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         }
     }
 
+    /** Reapply the menu's canonical preview rectangle after a temporary diagnostic overlay changes it. */
+    fun restorePreviewPosition() {
+        if (preview.width <= 0 || preview.height <= 0) {
+            requestLayout()
+            post { if (isAttachedToWindow) restorePreviewPosition() }
+            return
+        }
+        updatePreviewPosition(force = true)
+    }
+
     // ------------------------------------------------------------------------------------------ open, closed
     /** The rail and the card come up under the status line (which stays where it is, if it was showing). */
     fun open() {
@@ -332,8 +342,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         body.translationY = dp(10f)
         updatePreviewPosition()
         body.animate().alpha(1f).translationY(0f).setDuration(OPEN_MS).setInterpolator(DecelerateInterpolator(1.5f))
-            .setUpdateListener { updatePreviewPosition(force = true) }
-            .withEndAction { updatePreviewPosition(force = true) }.start()
+            .setUpdateListener { updatePreviewPosition() }
+            .withEndAction { updatePreviewPosition() }.start()
     }
 
     /** The rail and the card go; the status line stays in its place while it has something to say. */
@@ -345,7 +355,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         render(state)
         body.animate().cancel()
         body.animate().alpha(0f).translationY(dp(10f)).setDuration(CLOSE_MS).setInterpolator(DecelerateInterpolator(1.5f))
-            .setUpdateListener { updatePreviewPosition() }
+            .setUpdateListener { updatePreviewPosition(force = true) }
             .withEndAction { body.visibility = View.INVISIBLE; updatePreviewPosition(force = true) }.start()   // not GONE: the preview keeps its place
     }
 
@@ -393,7 +403,14 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The rail on a screen [height] px tall inside its padding: lower tabs when it is short. */
     private fun fitRail(height: Int) {
-        val tab = dpi(if (height < dpi(SHORT_DP - 40f)) 36f else 42f)
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val tabDp = if (tablet) {
+            // Let the five navigation targets grow on tall tablet layouts instead of leaving
+            // the rail with phone-sized touch targets and a large unused vertical gap.
+            ((height / resources.displayMetrics.density - PREVIEW_MIN_DP - PREVIEW_GAP_DP) /
+                Tab.entries.size).coerceIn(48f, 72f)
+        } else if (height < dpi(SHORT_DP - 40f)) 36f else 42f
+        val tab = dpi(tabDp)
         for (t in tabViews) if (t.layoutParams.height != tab) t.layoutParams.height = tab
     }
 

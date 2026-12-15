@@ -1,9 +1,9 @@
 package com.fpvdroid.app
 
 /**
- * Finds the largest contiguous decoded-raster region that actually follows the alternating
- * black/white calibration target. A cell is usable only after observing both target states
- * with at least [MIN_CONTRAST] luma levels of separation.
+ * Finds the largest contiguous decoded-raster region that follows the alternating dark/light
+ * grey calibration target. A cell is usable only after observing both target states with at
+ * least [MIN_CONTRAST] luma levels of separation.
  *
  * Coordinates are decoder field-local rows and the 32 luma bins emitted by native capture.
  * No assumed PAL/NTSC row origin or hard-coded inset position is used.
@@ -27,8 +27,8 @@ internal class OpticalRoiAlignment {
             minimum[row][bin] = minOf(minimum[row][bin], value)
             maximum[row][bin] = maxOf(maximum[row][bin], value)
             samples[row][bin]++
-            if (value <= BLACK_MAX) blackSamples[row][bin]++
-            if (value >= WHITE_MIN) whiteSamples[row][bin]++
+            if (value <= DARK_MAX) blackSamples[row][bin]++
+            if (value >= LIGHT_MIN) whiteSamples[row][bin]++
         }
     }
 
@@ -85,8 +85,9 @@ internal class OpticalRoiAlignment {
         const val MIN_CONTRAST = 48
         const val MIN_SAMPLES = 8
         const val MIN_STATE_SAMPLES = 3
-        const val BLACK_MAX = 80
-        const val WHITE_MIN = 176
+        // Match the optical target's 72/184 grey levels; avoid requiring true black or white.
+        const val DARK_MAX = 112
+        const val LIGHT_MIN = 144
         const val MIN_ROWS = 12
         const val MIN_BINS = 4
     }

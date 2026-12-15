@@ -613,6 +613,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             { bounds -> engine.startOpticalMeasurement(bounds.rowBegin, bounds.rowEnd, bounds.binBegin, bounds.binEnd) },
             { engine.abortOpticalMeasurement() },
             { engine.finishOpticalMeasurement() },
+            { stopOpticalLatencyPreview() },
         ) { white, frameTimeNs, presentationTimeNs, presentFence ->
             engine.recordOpticalFrameCommit(white, frameTimeNs, presentationTimeNs, presentFence)
         }
@@ -647,6 +648,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         } else {
             tellRefresh()
         }
+        // The optical target temporarily moves the native preview; restore the menu's measured rectangle.
+        menu.restorePreviewPosition()
         opticalWasMenuOpen = false
         refresh()
     }

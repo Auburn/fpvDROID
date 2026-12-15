@@ -29,18 +29,21 @@ internal class OpticalCallbackGeneration {
 /**
  * Opt-in optical target preview. The transparent lower-right aperture reveals the native live-video inset.
  *
- * Captures a SurfaceFlinger present-fence signal for each target transition on API 35+ when available. Older or
- * unsupported devices use the HWUI frame-commit callback; native code refuses to mix timestamp sources in one run.
+ * Captures a SurfaceFlinger present-fence signal for each target transition on API 35+ when available. If the
+ * device cannot provide a valid fence, the same run falls back to the HWUI frame-commit proxy. Native code refuses
+ * to mix timestamp sources in one run. The target uses moderate grey levels on a neutral-grey field to avoid
+ * full-screen black/white flashes and reduce glare/reflection sensitivity.
  */
 internal class OpticalLatencyOverlay(
     context: Context,
     private val onStartMeasurement: (OpticalRoiAlignment.Bounds) -> Boolean,
     private val onAbortMeasurement: () -> Unit,
     private val onFinishMeasurement: () -> String,
+    private val onExit: () -> Unit,
     private val onFrameCommit: (white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean) -> Unit,
 ) : FrameLayout(context) {
     private val target = TargetView(context, onFrameCommit, ::completeRun, ::handleRunError)
-    private val instructions = "OPTICAL LOOPBACK TEST\nWARNING: the black/white target flashes at a capped rate (no faster than 8 state changes per second). Do not use if you are photosensitive; stop at any time.\nAim the camera at the centre of the screen. Keep the black/white target filling the camera view; avoid reflections and hold still. The lower-right inset is masked from the target.\n\nFirst run performs automatic ROI alignment from decoded black/white contrast; keep the camera still until it finishes. The detected region is then used for measurement. Each phase is bounded to 112 presented transitions (typically about 35 seconds at standard rate, longer at slow rate); press Stop at any time to finalize early. First-change timing is line-quantized; full-frame completion requires two adjacent opposite-parity fields. API 35+ uses a SurfaceFlinger present fence when available; older devices use an explicitly labelled HWUI commit proxy."
+    private val instructions = "OPTICAL LOOPBACK TEST\nThe central target alternates between dark and light grey (not black/white); the rest of the screen stays neutral grey. This avoids full-screen flashes and reduces glare from a bright white field or reflections in a black screen. Do not use if photosensitive; stop at any time.\nAim the camera at the central target and hold still. The lower-right live-video inset is masked from the target.\n\nFirst run performs automatic ROI alignment from the target's grey-level contrast. Each phase is bounded to 112 presented transitions; press Stop to finalize early. First-change timing is line-quantized; full-frame completion requires two adjacent opposite-parity fields. API 35+ uses a valid SurfaceFlinger present fence when available and falls back to an explicitly labelled HWUI frame-commit proxy if the fence is unavailable."
     private var captureSummary = "Decoder telemetry: waiting for decoded raster rows."
     @Volatile private var generation: Pair<Long, Long>? = null
     private var rowsSeen = 0L
@@ -59,13 +62,13 @@ internal class OpticalLatencyOverlay(
     private val status = TextView(context).apply {
         text = "$instructions\n\n$captureSummary"
         setTextColor(Color.WHITE)
-        textSize = 14f
+        textSize = 14f * UiScale.factor(context)
         setPadding(dp(16), dp(12), dp(16), dp(12))
         setBackgroundColor(0xCC101418.toInt())
     }
     private val start = TextView(context).apply {
         text = "Start"
-        textSize = 15f
+        textSize = 15f * UiScale.factor(context)
         setTextColor(Skin.ON_LIGHT)
         gravity = android.view.Gravity.CENTER
         setPadding(dp(18), dp(12), dp(18), dp(12))
@@ -114,9 +117,23 @@ internal class OpticalLatencyOverlay(
         }
     }
     private var slowRate = false
+    private val exit = TextView(context).apply {
+        text = "Exit test"
+        textSize = 14f * UiScale.factor(context)
+        setTextColor(Color.WHITE)
+        gravity = android.view.Gravity.CENTER
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        background = rounded(0xCC303840.toInt(), dp(16f))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener {
+            target.stopSequence()
+            onExit()
+        }
+    }
     private val rate = TextView(context).apply {
         text = "Rate: Standard (≤8 changes/s)"
-        textSize = 14f
+        textSize = 14f * UiScale.factor(context)
         setTextColor(Color.WHITE)
         gravity = android.view.Gravity.CENTER
         setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -138,6 +155,8 @@ internal class OpticalLatencyOverlay(
             .apply { leftMargin = dp(16); bottomMargin = dp(18) })
         addView(rate, LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL)
             .apply { bottomMargin = dp(18) })
+        addView(exit, LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.END)
+            .apply { topMargin = dp(16); rightMargin = dp(16) })
     }
 
     private fun handleRunError(message: String) {
@@ -362,7 +381,7 @@ internal class OpticalLatencyOverlay(
 
     fun stopSequence() { target.stopSequence() }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    private fun dp(value: Int) = (value * resources.displayMetrics.density * UiScale.factor(context) + 0.5f).toInt()
 
     private class TargetView(
         context: Context,
@@ -376,7 +395,8 @@ internal class OpticalLatencyOverlay(
             xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
         }
         private val inset = RectF()
-        private var white = true
+        private val targetRect = RectF()
+        private var white = false
         private var running = false
         val isRunning: Boolean get() = running
         private var slowRate = false
@@ -479,7 +499,14 @@ internal class OpticalLatencyOverlay(
                                     // A transaction-completion callback timestamp is not an HWUI
                                     // frame-commit timestamp. Never relabel callback dispatch time
                                     // as a presentation proxy when the fence is unavailable.
-                                    failRun("SurfaceFlinger did not provide a valid presentation fence. No latency result was produced; retry the measurement.")
+                                    // Fence completion is available, but this device did not expose a usable
+                                    // presentation timestamp. Do not fail after the first visible transition:
+                                    // obtain a real HWUI frame-commit callback on a subsequent draw instead.
+                                    viewTreeObserver.registerFrameCommitCallback {
+                                        if (!running || !isAttachedToWindow || !callbackGeneration.isCurrent(callbackRunGeneration)) return@registerFrameCommitCallback
+                                        accepted(System.nanoTime(), false)
+                                    }
+                                    postInvalidateOnAnimation()
                                 }
                             }
                             pendingSurfaceTransaction = transaction
@@ -559,7 +586,7 @@ internal class OpticalLatencyOverlay(
             handler.removeCallbacks(transition)
             handler.removeCallbacks(transitionWatchdog)
             handler.removeCallbacks(startupWatchdog)
-            white = true
+            white = false
             invalidate()
             return usedPresentFence
         }
@@ -570,7 +597,13 @@ internal class OpticalLatencyOverlay(
             val h = height.toFloat()
             // Isolate CLEAR to this view's layer so the native SurfaceView remains visible through the inset.
             val layer = canvas.saveLayer(0f, 0f, w, h, null)
-            canvas.drawColor(if (white) Color.WHITE else Color.BLACK)
+            canvas.drawColor(Color.rgb(128, 128, 128))
+            // Only the central target changes state. A neutral-grey surround avoids the
+            // full-screen luminance step that caused a visible flash and reflected ambient objects.
+            targetRect.set(w * 0.12f, h * 0.12f, w * 0.78f, h * 0.78f)
+            paint.style = Paint.Style.FILL
+            paint.color = if (white) Color.rgb(184, 184, 184) else Color.rgb(72, 72, 72)
+            canvas.drawRoundRect(targetRect, dp(12).toFloat(), dp(12).toFloat(), paint)
             val iw = min(w * 0.30f, h * 0.46f)
             val ih = iw * 9f / 16f
             val margin = dp(16)
@@ -583,12 +616,12 @@ internal class OpticalLatencyOverlay(
             paint.color = Color.WHITE
             canvas.drawRoundRect(inset, dp(8).toFloat(), dp(8).toFloat(), paint)
             paint.style = Paint.Style.FILL
-            paint.color = if (white) Color.BLACK else Color.WHITE
+            paint.color = Color.WHITE
             paint.textSize = dp(16).toFloat()
-            canvas.drawText(if (running) "PRBS target preview" else "Static target", dp(18).toFloat(),
+            canvas.drawText(if (running) "GREY-LEVEL PRBS TARGET" else "STATIC GREY TARGET", dp(18).toFloat(),
                 height - dp(86).toFloat(), paint)
         }
 
-        private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+        private fun dp(value: Int) = (value * resources.displayMetrics.density * UiScale.factor(context) + 0.5f).toInt()
     }
 }
