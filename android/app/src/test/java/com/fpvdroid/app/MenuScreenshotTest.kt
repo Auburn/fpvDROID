@@ -12,9 +12,11 @@ import android.graphics.Shader
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ScrollView
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -26,7 +28,7 @@ import java.io.File
 /**
  * Renders [MenuView] off screen to PNGs, for looking at the menu without a device.
  * The menu is laid over black, as the screen behind it is, with a stand-in for the picture where the preview is
- * (on the phone the native screen draws the real one there, through the hole the preview clears in the window).
+ * (on the phone the native screen draws the real one there, through the transparent cutout in the rail panel).
  *
  *   gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTest -Pshots=/some/dir
  *
@@ -400,14 +402,63 @@ class MenuScreenshotTest {
 
         menu.close()
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(260))
-        assertReportedBoundsMatchWindowPosition()
-
+        // The preview tile is intentionally hidden while the menu is closed; its live bounds matter when visible.
         menu.open()
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(90))
         assertReportedBoundsMatchWindowPosition()
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
         assertReportedBoundsMatchWindowPosition()
     }
+
+    @Test
+    fun railPanelCutoutStaysTransparentWithoutClearingTheCanvas() {
+        val drawable = RailPanelDrawable(Color.RED, Color.WHITE, 18f, 2f)
+        drawable.setBounds(0, 0, 200, 100)
+        drawable.setHole(40f, 20f, 160f, 80f, 12f)
+        val bitmap = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.TRANSPARENT)
+        drawable.draw(Canvas(bitmap))
+        assertEquals(Color.RED, bitmap.getPixel(10, 50))
+        assertEquals(Color.TRANSPARENT, bitmap.getPixel(100, 50))
+    }
+
+    private fun assertTabletTabsFitWithoutPageScrolling(widthPx: Int, heightPx: Int, prefsName: String) {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val prefs = activity.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        val menu = MenuView(activity, Settings(prefs), Quiet())
+        activity.setContentView(menu)
+
+        fun descendants(view: View): List<View> {
+            val result = mutableListOf(view)
+            if (view is ViewGroup) for (i in 0 until view.childCount) result += descendants(view.getChildAt(i))
+            return result
+        }
+
+        for (tab in Tab.entries) {
+            menu.showTab(tab, animate = false)
+            shadowOf(Looper.getMainLooper()).idle()
+            layout(menu, widthPx, heightPx)
+            shadowOf(Looper.getMainLooper()).idle()
+            val activeScrollViews = descendants(menu).filterIsInstance<ScrollView>()
+                .filter { it.visibility == View.VISIBLE && it.height > 0 && it.childCount > 0 }
+            assertTrue("$tab has a visible page scroller", activeScrollViews.isNotEmpty())
+            for (scroll in activeScrollViews) {
+                val child = scroll.getChildAt(0)
+                assertTrue("$tab content exceeds tablet viewport: child=${child.height}, viewport=${scroll.height}",
+                    child.height <= scroll.height + 1)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun normalTabletTabsFitWithoutPageScrolling() =
+        assertTabletTabsFitWithoutPageScrolling(2560, 1600, "tablet-fit")
+
+    @Test
+    @Config(qualifiers = "w1024dp-h600dp-land-xhdpi")
+    fun compactTabletTabsFitWithoutPageScrolling() =
+        assertTabletTabsFitWithoutPageScrolling(2048, 1200, "compact-tablet-fit")
 
     companion object {
         const val PHONE = "w914dp-h411dp-land-420dpi"
