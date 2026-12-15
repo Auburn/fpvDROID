@@ -425,8 +425,11 @@ class MenuScreenshotTest {
         val rail = drawn(RailPanel(Skin.PANEL, 22f, Skin.STROKE, 3).apply { hole(Rect(40, 20, 160, 80), 14f) })
         val card = drawn(rounded(Skin.PANEL, 22f, Skin.STROKE, 3))
         val levels = listOf<(Int) -> Int>(Color::red, Color::green, Color::blue, Color::alpha)
-        for (y in 0 until 100) for (x in 0 until 200) if (x !in 39..160 || y !in 19..80) for (of in levels)   // (2: a corner's edge)
-            assertEquals("at $x, $y", of(card.getPixel(x, y)).toFloat(), of(rail.getPixel(x, y)).toFloat(), 2f)
+        for (y in 0 until 100) for (x in 0 until 200) if (x !in 39..160 || y !in 19..80) {
+            // to the level, but on the round of a corner: a ring's is smoothed a little differently from a plain shape's
+            val off = if ((x < 24 || x >= 176) && (y < 24 || y >= 76)) 16f else 0f
+            for (of in levels) assertEquals("at $x, $y", of(card.getPixel(x, y)).toFloat(), of(rail.getPixel(x, y)).toFloat(), off)
+        }
         assertEquals("the hole's top edge", Color.BLUE, rail.getPixel(100, 20))
         assertEquals("the hole's left edge", Color.BLUE, rail.getPixel(40, 50))
         assertEquals("its corner is round", Skin.PANEL, rail.getPixel(40, 20))
