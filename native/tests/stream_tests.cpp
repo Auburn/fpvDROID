@@ -344,6 +344,41 @@ static void short_bank() {
   CHECK(r.drops == 1 && r.st.mid_drops == 0 && r.st.start_late_skips == 1);
 }
 
+// Numbered packets (the onboard program's descriptor word 3): a part lost on the way leaves zeros in its own place and
+// the bank is handed on, whichever part it was; two lost likewise; with fewer than two come, the bank is dropped.
+static void part_lost() {
+  for (int lost : {0x1, 0x2, 0x4, 0x8, 0x5, 0xc, 0x7}) {
+    Stream s;
+    s.whole(10);
+    for (int k = 0; k < 4; k++) {
+      if (lost >> k & 1) continue;
+      Xfer p = s.part(k);
+      p[12] = static_cast<uint8_t>(4 - k);
+      s.put(p);
+    }
+    s.put(s.trl());
+    s.done();
+    s.whole(10);
+    wsdr::StreamStats st;
+    wsdr::StreamCfg c;
+    c.la.rate_sel = 1, c.guard_us = 4, c.keep_short = true;
+    BankAssembler as(c, st);
+    Banks got;
+    bool right = true;
+    for (const Xfer &t : s.x) {
+      if (!as.feed(t.data(), static_cast<int>(t.size()))) continue;
+      const uint32_t n = as.info().seq;
+      got.push_back(n);
+      std::vector<uint8_t> want = s.bytes_of(n);
+      for (int k = 0; k < 4; k++)
+        if (n == 10 && (lost >> k & 1)) std::memset(&want[kPrefix + static_cast<size_t>(k) * kChunk], 0, kChunk);
+      right &= std::memcmp(as.bank(), want.data(), kBankBytes) == 0;
+    }
+    const bool kept = __builtin_popcount(static_cast<unsigned>(lost)) <= 2;
+    CHECK(right && got == range(0, 21, kept ? Banks{} : Banks{10}));
+  }
+}
+
 // A packet freed by the onboard program's pulse comes with its first K bytes twice (K = 8192 for a wedged one;
 // 6144, 13312, 14336 and others where the pulse fell on a packet that was only slow): put back together, and the
 // pulse is counted from the trailer.
@@ -1423,6 +1458,7 @@ int main() {
   whole_stream();
   synthetic_pattern();
   short_bank();
+  part_lost();
   packet_twice();
   packet_cut();
   chip_skips();
