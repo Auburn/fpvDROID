@@ -238,6 +238,9 @@ void Radio::tune(double hz, int rate_sel, bool watching, Kind kind) {
     s.centre = watching && kind == Kind::Analog && _offset ? offset_centre(hz, wsdr::Receiver::rate_of(rate_sel)) : 0;
     s.depth = posted_transfers(watching && rate_sel == 1 && _superspeed);
   }
+  // (a test: KP_HDZ_OFF_MHZ puts the hardware centre that far under the HDZero channel, to see what moves with the
+  // chip's centre)
+  if (const char *e = std::getenv("KP_HDZ_OFF_MHZ"); e && watching && kind != Kind::Analog) s.centre = hz - std::atof(e) * 1e6;
   if (s.centre > 0)
     KP_LOGI("radio: hardware centre %.0f MHz (pilot %+.1f MHz beside it)", s.centre / 1e6, (hz - s.centre) / 1e6);
   s.rate_sel = rate_sel;

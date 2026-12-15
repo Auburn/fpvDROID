@@ -1,3 +1,4 @@
+#include "blocks.h"
 #include "frontend.h"
 
 #include <algorithm>
@@ -605,6 +606,8 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) 
   if (!then.in || then.sym != s) return;  // its band was lost on the way (equalize_gap)
   const SecondIn sec{then.in->band_b, in.h2r_b, in.h2i_b, in.noise};
   const double t0 = timed ? now() : 0;
+  dc_k_ = then.in->dc;
+  off_grid.store(std::fabs(dc_k_) > 6, std::memory_order_relaxed);
   const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
   count_unread(s, e.shares);
   const Rows rows = frame_symbol(s, in.ph, e);
@@ -952,6 +955,20 @@ void FrontEnd::take_cells(int ph, const float *scale, float err) {
     add_doubts(z + 2 * B0, MID - B0, scale[0], u, c + (END - MID));
     add_doubts(z + 2 * MID, END - MID, scale[1], u, c);
     carriers_.add_doubts(z + 2 * B0, scale, DATA_CELL[ph] + B0, inv_mean, u, c);
+    // Off the 5 MHz grid the adapter's DC sits on a data carrier, and the dip around it leaves its neighbours weak:
+    // a decision there this close to a boundary (0, +-0.67) is suspect (blocks.cpp hide_units). On the grid it falls
+    // in the empty centre. From Open58 (github.com/fredericktky/Open58, GPL-2.0).
+    constexpr float UNSURE_W = 3.5f, UNSURE_MARGIN = 0.12f, UNSURE_CENTRE = 6;
+    if (std::fabs(dc_k_) > UNSURE_CENTRE) {
+      const int lo = std::max(B0, bin(int(std::ceil(dc_k_ - UNSURE_W))));
+      const int hi = std::min(END - 1, bin(int(std::floor(dc_k_ + UNSURE_W))));
+      for (int j = lo; j <= hi; j++) {
+        if (j == MID) continue;
+        const float k = scale[j < MID ? 0 : 1], ar = std::fabs(z[2 * j] * k), ai = std::fabs(z[2 * j + 1] * k);
+        if (std::min({ar, std::fabs(ar - 0.67f), ai, std::fabs(ai - 0.67f)}) < UNSURE_MARGIN)
+          c[END - 1 - j] |= kSignDoubt | kLevelDoubt | kSignDoubtCarrier | uint8_t(kSignDoubtCarrier << 1);
+      }
+    }
   }
   const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
   uint8_t *const out = cells_.data() + n_cells_;

@@ -1,5 +1,6 @@
 // Block decoder: picture stream (one byte per cell) -> DCT coefficients -> frame. Port of spike/thumb.py.
 #pragma once
+#include <atomic>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -45,6 +46,10 @@ void chroma_coefficients(const uint8_t *bits, int32_t out[64], const Unit &kind)
 // that is right moves by more than 10 from frame to frame in a flight; at 45 wrong ones pass for it.)
 // Cells past the end of the stream count as doubted. Measured on the app's recordings (docs/development.md, HDZero,
 // "Hiding blocks received badly").
+// Whether the channel is off the adapter's 5 MHz grid (its DC on a data carrier): the edge check (blocks.cpp
+// hide_units) runs only then. On the grid it has nothing to find, and on ordinary noisy blocks it added speckle
+// (tripled it on three R7 recordings). Set by the front end, read where blocks are drawn.
+inline std::atomic<bool> off_grid{false};
 constexpr int kHideFrames = 2, kHideColourFrames = 4;
 constexpr float kHideLimit = 64, kHideColour = 20;  // levels of damage expected
 constexpr float kHideAgree = 20;                    // levels apart, RMS
