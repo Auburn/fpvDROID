@@ -742,14 +742,20 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
           for (int c = 0; c < U && !suspect[u]; c++)
             if ((unit[c] & kSuspect) == kSuspect) suspect[u] = any_suspect = true;
       }
-      if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
+      bool never = false;
+      if constexpr (HIDE) never = at + U > n_cells;
+      if (never) {  // the unit's cells never came (lost samples, a stream cut short): what was last shown there
+        unit = hide->shown + size_t(U) * (size_t(r) * units + u);
+      } else if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
         std::memset(pad, HIDE ? kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier : 0, U);
         if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
         unit = pad;
       }
       float *const y = &Y[0][u * 16], *const cb = &Cb[0][u * 16], *const cr = &Cr[0][u * 16];
       UnitParse p;
-      if constexpr (!HIDE) {
+      if (never) {
+        unit_of<K, NoDamage>(unit, y, cb, cr, p);
+      } else if constexpr (!HIDE) {
         unit_of<K, NoDamage>(unit, y, cb, cr, p);
       } else {  // (the damage is counted where a cell of the unit is doubted: on a clean signal, nowhere)
         const Doubts d = doubts_of<U>(unit);

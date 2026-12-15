@@ -61,7 +61,7 @@ void Radio::handle_watch_hdz(Bank &b) {
     _iqb_fresh = false;
     record_bank(b);
   }
-  hdz_gain(b, _hdz->bank(b.data, b.t_sampled));
+  hdz_gain(b, _hdz->bank(b.data, b.t_sampled, b.seq));
   if (const hdz::Band band = _hdz->band(); band != _hdz->setup().band) {  // the VTX is in the other band: made again
     KP_LOGI("radio: HDZero in the %s band", hdz::band_name(band));
     _hdz_band = band;

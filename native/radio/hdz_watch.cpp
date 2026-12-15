@@ -183,7 +183,8 @@ HdzWatch::~HdzWatch() {
 }
 
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
-HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
+HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint32_t seq) {
+  fill_lost(seq, words.size() / 8, t_sampled);
   unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
   const HdzLevel::Looked level = read_level();
   const size_t pairs = _iq.size() / 2;
@@ -197,8 +198,40 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
   // the band the samples show (dsp/hdz/band.h), and band() tells the radio to make the watch again for it
   if (_fe_locked) _probe.locked();
   else _band = _probe.push(_band, _iq.data(), iq_b, pairs);
+  send_bank(pairs, t_sampled);
+  return level;
+}
+
+void HdzWatch::fill_lost(uint32_t seq, size_t pairs, double t_sampled) {
+  static const bool on = [] {
+    const char *e = std::getenv("KP_HDZ_FILL");  // (0: lost banks are left out, as they were)
+    return !e || std::atoi(e) != 0;
+  }();
+  const uint32_t lost = seq - _next_seq;
+  const bool had = _have_seq;
+  _have_seq = true, _next_seq = seq + 1;
+  if (!on || !had || lost == 0 || lost > 16) return;  // (a longer hole, or the stream started over: a new lock)
+  uint32_t r = seq * 2654435761u + 1;
+  const auto faint = [&r](int16_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) r = r * 1664525u + 1013904223u, p[i] = static_cast<int16_t>(r >> 31 ? 16 : -16);
+  };
+  for (uint32_t k = 0; k < lost; k++) {
+    _iq.resize(2 * pairs);
+    faint(_iq.data(), _iq.size());
+    if (uses_b()) {
+      _iq_b.resize(kBLead + 2 * pairs);
+      faint(_iq_b.data() + kBLead, 2 * pairs);
+    }
+    send_bank(pairs, t_sampled, true);
+  }
+  _filled += lost;
+  if (_filled % 256 < lost) KP_LOGI("radio: hdz %llu lost banks stood in for", static_cast<unsigned long long>(_filled));
+}
+
+void HdzWatch::send_bank(size_t pairs, double t_sampled, bool lost) {
   Block blk;
   blk.t_sampled = t_sampled;
+  blk.lost = lost;
   blk.y = _ypool.take();
   blk.y.resize(_rs.capacity(pairs));
   blk.y.resize(_rs.process(_iq.data(), pairs, blk.y.data()));
@@ -209,7 +242,6 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
   } else {
     to_front_end(std::move(blk));
   }
-  return level;
 }
 
 // The bank's level sums (HdzLevel), into the status's stretch.
@@ -299,6 +331,7 @@ void HdzWatch::frontend_loop() {
       if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band);
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
+      if (blk.lost) fe->mark_lost(blk.y.size());
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
       publish(fe->status());
       load.add(since_s(ta));

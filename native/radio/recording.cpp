@@ -29,6 +29,7 @@ void Recording::bank(const Stream &s, const std::vector<cf> &a, const PathB &pat
   const size_t ns = std::min<uint64_t>(a.size(), _left);
   std::vector<int16_t> buf;
   write_cs16(_a, a, ns, buf);
+  if (_seq) std::fwrite(&s.seq, 4, 1, _seq);
   if (_b) write_cs16(_b, path_b(), ns, buf);
   _left -= ns;
   _samples += ns;
@@ -44,6 +45,7 @@ bool Recording::wanted() {
 void Recording::close() {
   if (_a) std::fclose(_a), _a = nullptr;
   if (_b) std::fclose(_b), _b = nullptr;
+  if (_seq) std::fclose(_seq), _seq = nullptr;
 }
 
 // Takes up a request made with request(). False: there is none, or its file cannot be written.
@@ -65,6 +67,7 @@ bool Recording::begin(const Stream &s) {
   std::setvbuf(_a, nullptr, _IOFBF, 1 << 20);
   _b = std::fopen((prefix + "_b.cs16").c_str(), "wb");
   if (_b) std::setvbuf(_b, nullptr, _IOFBF, 1 << 20);
+  _seq = std::fopen((prefix + ".seq").c_str(), "wb");
   _prefix = prefix;
   _left = static_cast<uint64_t>(secs * s.fs);
   _samples = 0;
@@ -77,6 +80,7 @@ bool Recording::begin(const Stream &s) {
 void Recording::end(double gain_db) {
   std::fclose(_a);
   _a = nullptr;
+  if (_seq) std::fclose(_seq), _seq = nullptr;
   const bool with_b = _b != nullptr;
   if (_b) std::fclose(_b), _b = nullptr;
   const std::string base = _prefix.substr(_prefix.find_last_of("/\\") + 1);
