@@ -186,6 +186,7 @@ HdzWatch::~HdzWatch() {
 HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint32_t seq) {
   fill_lost(seq, words.size() / 8, t_sampled);
   unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
+  blank_stale(words, seq);
   const HdzLevel::Looked level = read_level();
   const size_t pairs = _iq.size() / 2;
   int16_t *const iq_b = uses_b() ? _iq_b.data() + kBLead : nullptr;
@@ -200,6 +201,44 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
   else _band = _probe.push(_band, _iq.data(), iq_b, pairs);
   send_bank(pairs, t_sampled);
   return level;
+}
+
+// A bank that was still going out when the ADC came back to it comes, two banks later, with stretches at its start
+// that the ADC's samples never reached: the samples of the bank two before, again. (MEASURED, rec-204034, S25 Ultra:
+// 1.8 % of the banks, 87 a second, some 19 us of old samples spread over the first 29 us.) They are blanked: an erasure
+// costs the symbol less than another symbol's signal does, and its error marks its cells doubted. A sample is old when
+// its word, both antennas in it, is the one of the bank two before: noise never repeats. KP_HDZ_STALE=0 leaves them.
+void HdzWatch::blank_stale(const std::vector<uint8_t> &words, uint32_t seq) {
+  static const bool on = [] {
+    const char *e = std::getenv("KP_HDZ_STALE");
+    return !e || std::atoi(e) != 0;
+  }();
+  constexpr size_t kLook = 4096, kLeast = 40;  // samples from the bank's start; fewer equal ones are chance
+  if (!on || words.size() < 8 * kLook) return;
+  std::vector<uint64_t> &was = _start[seq & 3];
+  std::vector<uint64_t> &two = _start[(seq - 2) & 3];
+  if (_start_seq[(seq - 2) & 3] == seq - 2 && two.size() == kLook) {
+    size_t equal = 0;
+    for (size_t i = 0; i < kLook; i++) {
+      uint64_t w;
+      std::memcpy(&w, words.data() + 8 * i, 8);
+      equal += w == two[i];
+    }
+    if (equal >= kLeast) {
+      int16_t *const b = uses_b() ? _iq_b.data() + kBLead : nullptr;
+      for (size_t i = 0; i < kLook; i++) {
+        uint64_t w;
+        std::memcpy(&w, words.data() + 8 * i, 8);
+        if (w != two[i]) continue;
+        _iq[2 * i] = _iq[2 * i + 1] = 0;
+        if (b) b[2 * i] = b[2 * i + 1] = 0;
+      }
+      if (++_stale % 512 == 0) KP_LOGI("radio: hdz %llu banks with old samples blanked", static_cast<unsigned long long>(_stale));
+    }
+  }
+  was.resize(kLook);
+  std::memcpy(was.data(), words.data(), 8 * kLook);  // (as received: what the chip's buffer holds)
+  _start_seq[seq & 3] = seq;
 }
 
 void HdzWatch::fill_lost(uint32_t seq, size_t pairs, double t_sampled) {
