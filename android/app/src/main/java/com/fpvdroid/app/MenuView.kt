@@ -27,7 +27,7 @@ enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 
 /** The menu's tabs, in the rail's order. */
 enum class Tab(val title: String) {
-    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal")
+    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal"), RECORDING("Recording")
 }
 
 /** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
@@ -44,6 +44,8 @@ data class MenuState(
     val action: String? = null,
     /** The picture is locked: the preview shows it, and the headline gives way to it (the dot stays). */
     val locked: Boolean = false,
+    /** Along the bottom of the picture while the menu is closed (fpvOS: the link and the air unit); "": nothing. */
+    val foot: String = "",
     /** The radio is up: picking a channel and scanning do something now. */
     val radioReady: Boolean = false,
     val scanning: Boolean = false,
@@ -58,6 +60,13 @@ data class MenuState(
     val sweeping: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
+    /** A picture enables Record. Once started, Stop stays available through a loss of it. */
+    val recordStd: String = "",
+    val recording: Boolean = false,
+    val saving: Boolean = false,
+    /** fpvOS: seconds of binding left (0: not binding), and whether the files for it are there. */
+    val bindLeft: Int = 0,
+    val canBind: Boolean = false,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -70,7 +79,7 @@ data class MenuState(
 }
 
 /**
- * The menu: everything the app has to offer, over a black screen. A rail on the left (the five tabs, and at its
+ * The menu: everything the app has to offer, over a black screen. A rail on the left (the tabs, and at its
  * foot the picture, small, with the status dot and headline over its top left: tapping it closes the menu), the
  * chosen tab's settings on the right, and a line of the status's words along the top, the whole width. It changes
  * [Settings] itself and tells the [Listener] which kind of thing changed; it knows nothing of the radio. The
@@ -85,6 +94,15 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** A channel was picked ([Settings.channelMhz] and [Settings.band] are already set). */
         fun onTune()
         fun onScan()
+        fun onRecord() {}
+        /** Another system was picked: analog, HDZero or fpvOS ([Settings.fpvos], [Settings.hdzero] are set). */
+        fun onSystem() {}
+        /** fpvOS: the channel, the air unit's power or its standby changed. */
+        fun onFpvos() {}
+        /** fpvOS: 5 or 10 MHz was picked ([Settings.fpvosWide]). */
+        fun onFpvosWidth() {}
+        /** fpvOS: Bind air unit (or Stop binding) was pressed. */
+        fun onBind() {}
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
         /** A picture switch changed. */
@@ -168,6 +186,19 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
+    // fpvOS
+    private lateinit var scanRow: View
+    private lateinit var findButton: PillButton
+    private lateinit var bindButton: PillButton
+    private var fpvosRows: List<View> = emptyList()
+    private val findText = label(ctx, "", 12.5f, Skin.TEXT_2)
+    private val recordButton = PictureButton(ctx, "Record").apply { setOnClickListener { on.onRecord() } }
+    private val foot = label(ctx, "", 12.5f, Skin.TEXT).overPicture()
+    private val recordingDot = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Skin.ERROR)  // a bright red indicator stays visible on the translucent dark surface
+        setBounds(0, 0, dpi(10f), dpi(10f))
+    }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
@@ -216,6 +247,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
+            Tab.RECORDING -> buildRecordingPage()
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -226,11 +258,21 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         body.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(12f) })
         group.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(group, LayoutParams(-1, -1, Gravity.CENTER))
+        // Above the menu's closed status line so the control receives its own taps on the maximized picture.
+        addView(recordButton, LayoutParams(-2, dpi(48f), Gravity.TOP or Gravity.RIGHT).apply {
+            topMargin = dpi(8f)
+            rightMargin = dpi(8f)
+        })
+        addView(foot, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dpi(8f) })
         setOnApplyWindowInsetsListener { _, insets ->
             // keep clear of a camera cutout at either end (the picture runs under it, the menu does not)
             val cut = insets.displayCutout
             val left = cut?.safeInsetLeft ?: 0
             val right = cut?.safeInsetRight ?: 0
+            val button = recordButton.layoutParams as LayoutParams
+            button.topMargin = (cut?.safeInsetTop ?: 0) + dpi(8f)
+            button.rightMargin = right + dpi(8f)
+            recordButton.layoutParams = button
             if (left != cutLeft || right != cutRight) {
                 cutLeft = left
                 cutRight = right
@@ -295,6 +337,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     fun open() {
         if (isOpen) return
         isOpen = true
+        foot.visibility = View.GONE
         isClickable = true   // touches stop here again: nothing behind the menu reacts
         render(state)        // the pages catch up with what they were not shown while it was closed
         body.animate().cancel()
@@ -335,7 +378,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             rail.addView(t, LinearLayout.LayoutParams(-1, dpi(42f)).apply { topMargin = if (i == 0) 0 else dpi(2f) })
         }
         val above = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(rail, ViewGroup.LayoutParams(-1, -2))
         }
@@ -512,11 +555,15 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
         // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
-        val systems = listOf("Analog", "HDZero")
-        systemPicker = Segmented(context, systems, if (s.hdzero) 1 else 0) { i ->
-            s.hdzero = i == 1
+        val systems = listOf("Analog", "HDZero", "fpvOS")
+        systemPicker = Segmented(context, systems, system()) { i ->
+            val was = system()
+            if (i == was) return@Segmented
+            s.fpvos = i == 2
+            if (i != 2) s.hdzero = i == 1
             syncChannel()
-            if (s.channelMhz > 0) on.onTune()
+            // (to or from fpvOS the adapter is opened again; between the other two the channel is just tuned)
+            if (i == 2 || was == 2) on.onSystem() else if (s.channelMhz > 0) on.onTune()
         }.apply { label = "System" }
         head.addView(systemPicker, BandPickers.systemParams(head, systems.size))
         head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
@@ -532,6 +579,13 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 val tile = tiles[r * TILES_PER_ROW + c]
                 tile.setOnClickListener {
                     val ch = tile.channel ?: return@setOnClickListener
+                    if (s.fpvos) {
+                        if (s.fpvosWide) return@setOnClickListener   // 10 MHz is on CH11 alone
+                        s.fpvosMhz = ch.mhz
+                        syncChannel()
+                        on.onFpvos()
+                        return@setOnClickListener
+                    }
                     s.channelMhz = ch.mhz
                     s.band = ch.band
                     syncChannel()
@@ -552,7 +606,64 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         }
         scan.addView(chips, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(12f) })
         p.addView(scan, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(SCAN_TOP_DP) })
+        scanRow = scan
+        buildFpvos(p)
         return p
+    }
+
+    /** Which system [Settings] has: 0 analog, 1 HDZero, 2 fpvOS. */
+    private fun system() = if (s.fpvos) 2 else if (s.hdzero) 1 else 0
+
+    // fpvOS: under the channels, the search and the binding, then the air unit's settings
+    private fun buildFpvos(p: LinearLayout) {
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        findButton = PillButton(context, "Find it").apply {
+            setOnClickListener {
+                s.fpvosMhz = 0
+                syncChannel()
+                on.onFpvos()
+            }
+        }
+        bindButton = PillButton(context, "Bind air unit", primary = true).apply { setOnClickListener { on.onBind() } }
+        row.addView(findButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)))
+        row.addView(bindButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)).apply { marginStart = dpi(10f) })
+        row.addView(findText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(14f) })
+        p.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(SCAN_TOP_DP) })
+        val powers = listOf(0, 25, 100, 150, 200)
+        val power = SettingRow(context, "Air unit's power", "In mW. Keep: as the air unit has it",
+            Segmented(context, powers.map { if (it == 0) "Keep" else "$it" }, powers.indexOf(s.fpvosPower).coerceAtLeast(0)) { i ->
+                s.fpvosPower = powers[i]
+                on.onFpvos()
+            }.apply { label = "Air unit's power" })
+        val standby = SettingRow(context, "Standby while disarmed", "Low power until armed: cooler, with less reach",
+            Segmented(context, listOf("Keep", "Off", "On"), s.fpvosStandby + 1) { i ->
+                s.fpvosStandby = i - 1
+                on.onFpvos()
+            }.apply { label = "Standby while disarmed" })
+        val shares = listOf(-1, 0, 2)
+        val share = SettingRow(context, "Video share", "More picture: about a fifth more video, a little more delay. Keep: as the air unit has it",
+            Segmented(context, listOf("Keep", "Low delay", "More picture"), shares.indexOf(s.fpvosShare).coerceAtLeast(0)) { i ->
+                s.fpvosShare = shares[i]
+                on.onFpvos()
+            }.apply { label = "Video share" })
+        val width = SettingRow(context, "Link width", "10 MHz: CH11 only; set the air unit up from a PC first",
+            Segmented(context, listOf("5 MHz", "10 MHz"), if (s.fpvosWide) 1 else 0) { i ->
+                if (s.fpvosWide == (i == 1)) return@Segmented
+                s.fpvosWide = i == 1
+                syncChannel()
+                on.onFpvosWidth()
+            }.apply { label = "Link width" })
+        val above = divider(context)
+        fpvosRows = listOf(row, width, above, power, divider(context), standby, divider(context), share)
+        for (v in fpvosRows.drop(1)) p.addView(v)
+    }
+
+    private fun buildRecordingPage(): View = page().apply {
+        addView(SettingRow(context, "Auto-record", "Start after a second of picture",
+            Toggle(context, s.autoRecord) { s.autoRecord = it }))
+        addView(divider(context))
+        addView(SettingRow(context, "Auto-stop", "Save the clip once the picture has been gone for 10 s",
+            Toggle(context, s.autoStop) { s.autoStop = it }))
     }
 
     /**
@@ -560,16 +671,22 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * chose a channel). With HDZero the band picker is HDZero's, and the tiles are its band's channels.
      */
     fun syncChannel() {
-        systemPicker.select(if (s.hdzero) 1 else 0)
+        systemPicker.select(system())
         bands.sync(if (s.hdzero) ChannelSystem.HDZERO else ChannelSystem.ANALOG)
-        bandName.text = if (s.hdzero) "" else Channels.bands[Channels.indexOf(s.band)].second
-        val list = if (s.hdzero) HdzBand.of(s.band).channels else Channels.of(s.band)
+        bands.show(!s.fpvos)
+        bandName.text = if (s.hdzero || s.fpvos) "" else Channels.bands[Channels.indexOf(s.band)].second
+        val list = if (s.fpvos) FpvosChannels.tiles
+            else if (s.hdzero) HdzBand.of(s.band).channels else Channels.of(s.band)
         for ((i, tile) in tiles.withIndex()) {
             val ch = list.getOrNull(i)
             tile.channel = ch
-            tile.chosen = ch?.mhz == s.channelMhz
-            tile.bars = ch?.let { barsOn(it) } ?: 0
+            tile.chosen = ch?.mhz == if (!s.fpvos) s.channelMhz else if (s.fpvosWide) FpvosChannels.WIDE_MHZ else s.fpvosMhz
+            tile.bars = if (s.fpvos) 0 else ch?.let { barsOn(it) } ?: 0
         }
+        scanRow.visibility = if (s.fpvos) View.GONE else View.VISIBLE
+        for (v in fpvosRows) v.visibility = if (s.fpvos) View.VISIBLE else View.GONE
+        findButton.isEnabled = !s.fpvosWide
+        findText.text = if (s.fpvosWide) "" else if (s.fpvosMhz == 0) "Looking on every channel" else ""
         // a row with no channel goes, and the rows left share the height (onMeasure)
         for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
         spectrumPage.sync()
@@ -818,6 +935,20 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     fun render(new: MenuState) {
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         statusLine.render(state, isOpen)
+        recordButton.visibility = if (!isOpen && (state.recordStd.isNotEmpty() || state.recording)) View.VISIBLE else View.GONE
+        if (foot.text.toString() != state.foot) foot.text = state.foot
+        foot.visibility = if (!isOpen && state.foot.isNotEmpty()) View.VISIBLE else View.GONE
+        val caption = when {
+            state.saving -> "Saving…"
+            state.recording -> "Stop recording"
+            else -> "Record"
+        }
+        if (recordButton.text != caption) {
+            recordButton.text = caption
+            recordButton.compoundDrawablePadding = dpi(6f)
+            recordButton.setCompoundDrawablesRelative(if (state.recording && !state.saving) recordingDot else null, null, null, null)
+        }
+        if (recordButton.isEnabled == state.saving) recordButton.isEnabled = !state.saving
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 
@@ -834,6 +965,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         if (statusTitle.text.toString() != st.headline) statusTitle.text = st.headline
         statusTitle.visibility = if (st.locked || st.headline.isEmpty()) View.GONE else View.VISIBLE
 
+        bindButton.text = if (st.bindLeft > 0) "Stop binding" else "Bind air unit"
+        bindButton.isEnabled = st.radioReady && st.canBind && !s.fpvosWide   // no pairing over 10 MHz
         scanButton.isEnabled = st.radioReady && !st.scanning
         scanButton.text = if (st.scanning) "Scanning" else "Scan"
         val words = when {

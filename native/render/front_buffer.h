@@ -47,6 +47,7 @@ public:
     _unchecked = 0;
   }
   bool on() const { return _on; }
+  bool auto_refresh() const { return _auto_refresh; }  // (for the log)
   // Returns once the GPU has done what it was given so far: then it is in the buffer the display shows. False: it
   // had not after timeout_ms.
   static bool wait_drawn(int timeout_ms);

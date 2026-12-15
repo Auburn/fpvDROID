@@ -680,7 +680,7 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         layOut()
         fake.clearCalls()
-        pick(systemPicker(), 1, 2)
+        pick(systemPicker(), 1, 3)
         assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
         assertTrue(savedSettings().hdzero)
         fake.clearCalls()
@@ -692,7 +692,7 @@ class MainActivityScenariosTest : AppHarness() {
         fake.finishScan(emptyList())
         advance(300)
         fake.clearCalls()
-        pick(systemPicker(), 0, 2)
+        pick(systemPicker(), 0, 3)
         assertChanges(call("setCardLabel", "F4"), call("watch", 5800e6, true))
         assertFalse(savedSettings().hdzero)
     }
@@ -715,7 +715,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals((1..8).map { "F$it" }, tilesShown())
         assertFalse(hdzBandPicker().isShown)
         fake.clearCalls()
-        pick(systemPicker(), 1, 2)   // F2 is on HDZero's Raceband
+        pick(systemPicker(), 1, 3)   // F2 is on HDZero's Raceband
         layOut()
         assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
         assertEquals((1..8).map { "R$it" } + listOf("E1", "F1", "F2", "F4"), tilesShown())
@@ -746,7 +746,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals('E', savedSettings().band)
 
         fake.clearCalls()
-        pick(systemPicker(), 0, 2)
+        pick(systemPicker(), 0, 3)
         layOut()
         assertChanges(call("setCardLabel", "E1"), call("watch", 5705e6, true))
         assertEquals((1..8).map { "E$it" }, tilesShown())

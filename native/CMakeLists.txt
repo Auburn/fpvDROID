@@ -255,7 +255,11 @@ endif()
 
 # ---- Android JNI ----
 if(ANDROID)
-  add_library(fpvdroid SHARED jni/fpvdroid_jni.cpp)
-  target_link_libraries(fpvdroid PRIVATE fpvdroid_radio fpvdroid_render android log)
+  add_library(fpvdroid SHARED jni/fpvdroid_jni.cpp jni/fpvos.cpp)
+  target_include_directories(fpvdroid PRIVATE fpvos)
+  target_link_libraries(fpvdroid PRIVATE fpvdroid_radio fpvdroid_render fpvdroid_ar8030 android log mediandk EGL GLESv3)
   target_compile_options(fpvdroid PRIVATE -O2 -Wall)
+  # read-only data apart from the code: fpvOS patches the adapter's firmware image in memory (fpvos/solo.h), and its
+  # pages must be made writable without touching any that run
+  target_link_options(fpvdroid PRIVATE "-Wl,--rosegment")
 endif()

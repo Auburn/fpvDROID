@@ -182,6 +182,13 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         events.onLinkChanged()
     }
 
+    /** Closed and opened again, for a setting that the adapter takes when it opens ([Engine.setFpvos]). */
+    fun reopen() {
+        if (state != State.RUNNING && state != State.USB2 && state != State.OPENING && state != State.REOPENING) return
+        giveUpAdapter()
+        open(State.OPENING)
+    }
+
     private fun connect(force: Boolean = false) {
         if (!started) return
         if (opening || state == State.RUNNING || state == State.USB2) return

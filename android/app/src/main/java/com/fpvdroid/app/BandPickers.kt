@@ -30,6 +30,13 @@ internal class BandPickers(head: LinearLayout, private val s: Settings, pick: (C
         hdz.visibility = if (system == ChannelSystem.HDZERO) View.VISIBLE else View.GONE
     }
 
+    /** Neither picker (fpvOS has no bands); after [sync], which shows one. */
+    fun show(on: Boolean) {
+        if (on) return
+        analog.visibility = View.GONE
+        hdz.visibility = View.GONE
+    }
+
     companion object {
         /** The row's height (dp): every picker in it is as high. */
         const val ROW_DP = 34f

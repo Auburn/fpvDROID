@@ -23,6 +23,21 @@ import kotlin.math.abs
  * method is synchronized, except that a held [open] waits outside the lock.
  */
 class FakeEngine : Engine {
+    var clipDone: ((String) -> Unit)? = null
+    var clipStopped = false
+    var clipStarted = false
+    var screenGeneration = 1L
+    override fun pictureGeneration() = screenGeneration
+    override fun startClip(context: android.content.Context, done: (String) -> Unit): () -> Unit {
+        clipStarted = true
+        clipStopped = false
+        clipDone = done
+        return { clipStopped = true }
+    }
+    var clipText = ""
+    override fun setClipInfo(text: String) { clipText = text }
+    var fpvosShare = -1
+    @Synchronized override fun fpvosShare(share: Int) { fpvosShare = share }
     data class Call(val name: String, val args: List<Any?>) {
         override fun toString() = "$name(${args.joinToString()})"
     }
@@ -162,6 +177,24 @@ class FakeEngine : Engine {
             .put("seq_gaps", 0).put("stream_runs", 1).put("restarts", 0).put("queue_dropped", 0).put("done", true)
         mode = "idle"
     }
+
+    // ------------------------------------------------------------------------------------- fpvOS
+    /** What [setFpvos] was last given; with a folder, [status] is an fpvOS one while open. */
+    @Volatile var fpvosDir = ""
+    var fpvosState = "listening"
+    var fpvosLive = false
+    var fpvosMhz = 5839
+    var fpvosBindLeft = 0
+    var fpvosCanBind = true
+    var fpvosError = ""
+
+    @Volatile var fpvosWide = false
+    @Synchronized override fun setFpvos(dir: String, wide: Boolean) {
+        fpvosDir = dir; fpvosWide = wide
+        if (wide) rec("setFpvos", java.io.File(dir).name, "wide") else rec("setFpvos", java.io.File(dir).name)
+    }
+    @Synchronized override fun fpvosSet(mhz: Int, power: Int, standby: Int) = rec("fpvosSet", mhz, power, standby)
+    @Synchronized override fun fpvosBind() { rec("fpvosBind"); fpvosBindLeft = if (fpvosBindLeft > 0) 0 else 60 }
 
     // ------------------------------------------------------------------------------------- Engine
     override fun init(logPath: String) = rec("init", logPath)
@@ -342,6 +375,17 @@ class FakeEngine : Engine {
         rawStatus.removeFirstOrNull()?.let { return it }
         if (isOpen && !freezeBanks) banks += 10
         val o = JSONObject()
+        if (isOpen && fpvosDir.isNotEmpty()) {
+            o.put("open", true); o.put("usb3", true); o.put("mode", "watch"); o.put("rx_state", rxState ?: "running")
+            o.put("banks", banks)
+            o.put("fpvos", JSONObject().apply {
+                put("state", fpvosState); put("mhz", fpvosMhz); put("mbits", if (fpvosLive) 1.9 else 0.0)
+                put("fps", if (fpvosLive) 60.0 else 0.0); put("live", fpvosLive); put("bind_left", fpvosBindLeft)
+                put("can_bind", fpvosCanBind); put("temp", if (fpvosLive) 42 else -1000); put("low_power", 0)
+                put("error", fpvosError)
+            })
+            return o.toString()
+        }
         o.put("open", isOpen)
         o.put("usb3", superspeed)
         o.put("chip", "RTL8812BU")

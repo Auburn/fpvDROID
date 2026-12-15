@@ -1,6 +1,7 @@
 package com.fpvdroid.app
 
 import android.view.Surface
+import android.content.Context
 
 /**
  * What the app asks of its native side: the radio and the screen. In the app this is [Native]; a test, which
@@ -73,6 +74,8 @@ interface Engine {
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
      */
     fun latency(): String = "{}"
+    /** The renderer advances this on each transition between a picture (odd) and the colour bars (even). */
+    fun pictureGeneration(): Long
     /**
      * The display's refresh rate, each time it changes: [latency] takes it where the display's own timing is out of
      * date (front-buffer drawing).
@@ -91,6 +94,10 @@ interface Engine {
     fun setCardLabel(label: String)
     /** Debug: save the next [seconds] of watched IQ as [prefix].cs16 + .json. */
     fun record(seconds: Double, prefix: String)
+    /** fpvOS: start an MP4 clip of the picture; the returned action stops it, and [done] reports the file on the UI thread. */
+    fun startClip(context: Context, done: (String) -> Unit): () -> Unit
+    /** A line of text drawn into the recorded pictures (empty: none). */
+    fun setClipInfo(text: String)
     /** What the radio says of itself, as JSON: [RadioStatus.parse] reads it. */
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
@@ -110,6 +117,17 @@ interface Engine {
     /** Keep the picture on screen, dimmed once stale, for up to [ms] (through a close and reopen); the next frame ends it. */
     fun holdPicture(ms: Int) {}
     fun log(msg: String)
+    /**
+     * fpvOS: the next [open] receives an fpvOS air unit with the adapter, by the replies and layouts in [dir]; "":
+     * the radio (analog and HDZero) again. [wide]: a 10 MHz link, for an air unit set up for it.
+     */
+    fun setFpvos(dir: String, wide: Boolean = false) {}
+    /** The air unit's channel in MHz (0: look for it), and its power and standby as [Settings] has them. At once. */
+    fun fpvosSet(mhz: Int, power: Int, standby: Int) {}
+    /** The air unit's share of the link for the picture: 0 low delay, 2 more picture; -1: as it is. */
+    fun fpvosShare(share: Int) {}
+    /** Pair with the air unit whose bind button is then held; called again while at it, gives up. */
+    fun fpvosBind() {}
 
     companion object {
         @Volatile var standIn: Engine? = null
@@ -156,6 +174,7 @@ object Native : Engine {
     external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
     external override fun latency(): String
+    external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)
     override fun setView(view: ViewOpts) {
         val g = view.goggles
@@ -168,6 +187,34 @@ object Native : Engine {
     external override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     external override fun setCardLabel(label: String)
     external override fun record(seconds: Double, prefix: String)
+    override fun startClip(context: Context, done: (String) -> Unit): () -> Unit =
+        Dvr.start(context.applicationContext, ::clipStart, ::clipStop, done)
+    override fun setClipInfo(text: String) {
+        if (text.isEmpty()) return clipInfo(null, 0, 0)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 40f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val width = (paint.measureText(text).toInt() + 12).coerceAtMost(4096)
+        val height = 52
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        // white with a black edge, so that it reads over any picture
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 7f
+        paint.color = android.graphics.Color.BLACK
+        canvas.drawText(text, 6f, 40f, paint)
+        paint.style = android.graphics.Paint.Style.FILL
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawText(text, 6f, 40f, paint)
+        val bytes = ByteArray(width * height * 4)
+        bitmap.copyPixelsToBuffer(java.nio.ByteBuffer.wrap(bytes))
+        bitmap.recycle()
+        clipInfo(bytes, width, height)
+    }
+    private external fun clipInfo(rgba: ByteArray?, width: Int, height: Int)
+    private external fun clipStart(fd: Int): Boolean
+    private external fun clipStop(): Int
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
     external override fun redraw()
@@ -175,4 +222,8 @@ object Native : Engine {
     external override fun setDebugEnv(key: String, value: String)
     external override fun holdPicture(ms: Int)
     external override fun log(msg: String)
+    external override fun setFpvos(dir: String, wide: Boolean)
+    external override fun fpvosSet(mhz: Int, power: Int, standby: Int)
+    external override fun fpvosShare(share: Int)
+    external override fun fpvosBind()
 }

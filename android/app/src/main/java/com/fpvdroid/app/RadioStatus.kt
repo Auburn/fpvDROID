@@ -35,6 +35,28 @@ class RadioStatus private constructor(s: JSONObject) {
     }
 
     /** The two antennas, each alone and in the stream out (dB), as [diversity] has them; on Best, [active] is the one in use (0 A, 1 B). */
+    /** An fpvOS air unit received by the adapter alone (native/jni/fpvos.h). */
+    class Fpvos(o: JSONObject) {
+        val state: String = o.optString("state")   // opening, listening, linked, error ...
+        val mhz = o.optInt("mhz")
+        val mbits = o.num("mbits")
+        /** The share of the blocks the air unit sent that arrived readable, 0..1. */
+        val read: Double? = if (o.has("read")) o.optDouble("read") else null
+        val rate = o.optInt("rate", -1)             // the MCS the video comes at; -1: none
+        val lost = o.optLong("lost")                // pictures damaged since the start
+        val fps = o.num("fps")
+        val live = o.optBoolean("live")             // pictures are coming
+        val bindLeft = o.optInt("bind_left")        // seconds of binding left; 0: not binding
+        val canBind = o.optBoolean("can_bind")
+        val temp: Int? = o.optInt("temp", -1000).takeIf { it > -1000 }
+        val lowPower = o.optInt("low_power", -1) == 1
+        /** The air unit's transmit power setting, mW as it takes it: one over a level is AUTO up to it. 0: not said. */
+        val power = o.optInt("power")
+        /** What it is transmitting with, dBm, from its radio's power detector; 0: not said. */
+        val dbm = o.optDouble("dbm", 0.0)
+        val error: String = o.optString("error")
+    }
+
     class Antennas(o: JSONObject) {
         val diversity = o.optString("diversity").let { d -> Diversity.entries.firstOrNull { it.name.equals(d, ignoreCase = true) } } ?: Diversity.OFF
         val active = o.optInt("active")
@@ -123,6 +145,7 @@ class RadioStatus private constructor(s: JSONObject) {
      */
     val undecodedMode: String? = s.optJSONObject("hdz")?.takeUnless { it.optBoolean("decoded", true) }?.optString("mode")
     val antennas: Antennas? = s.optJSONObject("antennas")?.let { Antennas(it) }
+    val fpvos: Fpvos? = s.optJSONObject("fpvos")?.let { Fpvos(it) }
 
     // the scan
     val scanStep = s.optInt("scan_step")
