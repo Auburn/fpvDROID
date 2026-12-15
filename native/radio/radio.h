@@ -145,6 +145,8 @@ public:
     FusionClockLockState clock_state = FusionClockLockState::Unlocked;
     size_t queue_depth_a = 0, queue_depth_b = 0;
     uint64_t overflow_a = 0, overflow_b = 0;
+    size_t queue_high_water_a = 0, queue_high_water_b = 0;
+    int64_t last_overflow_time_a_ns = 0, last_overflow_time_b_ns = 0;
     fusion::FusionRuntimeDiagnostics diagnostics{};
     fusion::FusionAssemblerDiagnostics assembler{};
     uint64_t frame_gate_forwarded = 0, frame_gate_hidden = 0;

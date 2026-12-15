@@ -43,7 +43,7 @@ class RadioStatusTest {
     @Test
     fun fusionDiagnosticsAreParsedAndSanitized() {
         val status = RadioStatus.parse("""{"fusion":{
-            "active":true,"clock_state":"locked","queue_a":3,"queue_b":2,"overflow_a":4,"overflow_b":0,
+            "active":true,"clock_state":"locked","queue_a":3,"queue_b":2,"queue_high_water_a":8,"queue_high_water_b":6,"last_overflow_time_a_ns":123456789,"last_overflow_time_b_ns":0,"counter_scope":"since_fusion_runtime_start","registration_confidence_scope":"last_registration_observation","overflow_a":4,"overflow_b":0,
             "fused_rows":1200,"fallback_a_rows":18,"fallback_b_rows":9,
             "pair_rejections":3,"skew_rejections":2,"mismatch_rejections":1,"invalid_clock_rejections":4,"holdover_rejections":6,
             "fallback_wait_expiries":8,"fallback_without_eligible_source":9,"registration_fallbacks":5,
@@ -56,6 +56,11 @@ class RadioStatusTest {
         assertEquals(true, fusion.active)
         assertEquals("locked", fusion.clockState)
         assertEquals(3, fusion.queueA)
+        assertEquals(8, fusion.queueHighWaterA)
+        assertEquals(6, fusion.queueHighWaterB)
+        assertEquals(123456789L, fusion.lastOverflowTimeANs)
+        assertEquals("since_fusion_runtime_start", fusion.counterScope)
+        assertEquals("last_registration_observation", fusion.registrationConfidenceScope)
         assertEquals(4L, fusion.overflowA)
         assertEquals(1200L, fusion.fusedRows)
         assertEquals(18L, fusion.fallbackARows)

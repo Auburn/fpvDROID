@@ -103,6 +103,10 @@ class FusionLineRuntime {
   size_t queue_depth_b() const noexcept { return _b.size(); }
   uint64_t overflow_a() const noexcept { return _a.overflow_count(); }
   uint64_t overflow_b() const noexcept { return _b.overflow_count(); }
+  size_t queue_high_water_a() const noexcept { return _a.high_watermark(); }
+  size_t queue_high_water_b() const noexcept { return _b.high_watermark(); }
+  int64_t last_overflow_time_a_ns() const noexcept { return _a.last_overflow_time_ns(); }
+  int64_t last_overflow_time_b_ns() const noexcept { return _b.last_overflow_time_ns(); }
   uint64_t invalid_payload_a() const noexcept { return _a.invalid_payload_count(); }
   uint64_t invalid_payload_b() const noexcept { return _b.invalid_payload_count(); }
   uint64_t source_time_regressions_a() const noexcept { return _a.source_time_regression_count(); }

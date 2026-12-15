@@ -70,6 +70,12 @@ class RadioStatus private constructor(s: JSONObject) {
         }
         val queueA = o.optInt("queue_a").coerceAtLeast(0)
         val queueB = o.optInt("queue_b").coerceAtLeast(0)
+        val queueHighWaterA = o.optInt("queue_high_water_a").coerceAtLeast(0)
+        val queueHighWaterB = o.optInt("queue_high_water_b").coerceAtLeast(0)
+        val lastOverflowTimeANs = o.optLong("last_overflow_time_a_ns").coerceAtLeast(0L)
+        val lastOverflowTimeBNs = o.optLong("last_overflow_time_b_ns").coerceAtLeast(0L)
+        val counterScope = o.optString("counter_scope", "unknown")
+        val registrationConfidenceScope = o.optString("registration_confidence_scope", "unknown")
         val overflowA = o.optLong("overflow_a").coerceAtLeast(0L)
         val overflowB = o.optLong("overflow_b").coerceAtLeast(0L)
         val fusedRows = o.optLong("fused_rows").coerceAtLeast(0L)

@@ -946,6 +946,20 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue(views(menu).filterIsInstance<FoundChip>().any { it.contentDescription == "HDZ L3" })
     }
 
+    @Test
+    fun frozenDiagnosticsExportSurvivesActivityRecreationWhilePickerIsOpen() {
+        running()
+        activity.onDiagnosticsExport()
+        val field = MainActivity::class.java.getDeclaredField("pendingDiagnosticsExport").apply { isAccessible = true }
+        val frozenBefore = field.get(activity) as? String
+        assertTrue("export snapshot must be frozen before opening the picker", !frozenBefore.isNullOrBlank())
+
+        controller = controller.recreate()
+
+        val restored = field.get(activity) as? String
+        assertEquals("recreated activity must retain the exact frozen export", frozenBefore, restored)
+    }
+
     // ------------------------------------------------------------------------------------------ 12. lifecycle
     @Test
     fun stopIdlesAndStopsPollingStartWatchesAgainDestroyCloses() {

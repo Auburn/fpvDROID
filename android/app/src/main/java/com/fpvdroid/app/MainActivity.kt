@@ -14,6 +14,7 @@ import android.os.Debug
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,6 +26,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 import com.fpvdroid.app.RadioStatus.Mode
 import java.io.File
 import kotlin.math.abs
@@ -54,6 +56,8 @@ private const val RETUNE_CANDIDATE_WINDOW_MS = 1_300L
 private const val RETUNE_MIN_LOCK_FRACTION = 0.50f
 private const val RETUNE_MIN_FPS = 20.0
 private const val RETUNE_MIN_STATIC_LINES = 20L
+private const val REQUEST_SAVE_DIAGNOSTICS = 1480
+private const val STATE_PENDING_DIAGNOSTICS_EXPORT = "pending_diagnostics_export"
 
 class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val ui = Handler(Looper.getMainLooper())
@@ -84,6 +88,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
     }
     private lateinit var appOverlay: AppInfoOverlay
+    // Status polling already runs at 4 Hz. Keep only a bounded ten-second history; export I/O is user-triggered.
+    private val diagnosticsCapture = DiagnosticsCapture()
+    private var pendingDiagnosticsExport: String? = null
     private var lastCpuSampleMs = 0L
     private var lastCpuWallMs = 0L
     private var lastMemorySampleMs = 0L
@@ -157,6 +164,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingDiagnosticsExport = savedInstanceState?.getString(STATE_PENDING_DIAGNOSTICS_EXPORT)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this)
         engine.init(dataDir().absolutePath + "/fpvdroid.log")
@@ -174,6 +182,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         link = UsbLink(this, engine, this)
         handleIntent(intent)
         link.start()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingDiagnosticsExport?.let { outState.putString(STATE_PENDING_DIAGNOSTICS_EXPORT, it) }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -465,6 +478,54 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- MenuView.Listener
     override fun onOpticalLatencyTest() = startOpticalLatencyPreview()
+
+    override fun onDiagnosticsExport() {
+        // Freeze the requested interval before the document picker backgrounds this activity.
+        pendingDiagnosticsExport = diagnosticsCapture.exportJson(SystemClock.elapsedRealtimeNanos())
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "fpvdroid-telemetry-10s.json")
+        }
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_DIAGNOSTICS)
+        } catch (e: Exception) {
+            pendingDiagnosticsExport = null
+            engine.log("diagnostics: cannot open document picker ($e)")
+            Toast.makeText(this, "Cannot open document picker", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SAVE_DIAGNOSTICS) return
+        if (resultCode != RESULT_OK) {
+            pendingDiagnosticsExport = null
+            return
+        }
+        val uri = data?.data ?: run {
+            pendingDiagnosticsExport = null
+            return
+        }
+        try {
+            // Never rebuild the capture here: the document picker may have backgrounded or
+            // recreated the activity. Export only the exact snapshot frozen before launch.
+            val json = pendingDiagnosticsExport ?: run {
+                engine.log("diagnostics: frozen capture unavailable; refusing to export a different interval")
+                Toast.makeText(this, "Telemetry capture expired; please try again", Toast.LENGTH_LONG).show()
+                return
+            }
+            pendingDiagnosticsExport = null
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(json) }
+                ?: throw java.io.IOException("Document provider returned no output stream")
+            engine.log("diagnostics: exported ${diagnosticsCapture.sampleCount()} status samples")
+            Toast.makeText(this, "Telemetry capture saved", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            engine.log("diagnostics: export failed ($e)")
+            Toast.makeText(this, "Telemetry export failed", Toast.LENGTH_LONG).show()
+        }
+    }
     override fun onTune() {
         // A manual channel choice takes precedence over an in-progress local retune.
         menu.clearRetuneSelection()
@@ -890,8 +951,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun radioState(): MenuState {
         // a status that is not JSON at all (cut short, or something else) must not take the app down with it
+        val statusJson = engine.status()
+        diagnosticsCapture.record(SystemClock.elapsedRealtimeNanos(), statusJson, engine.latency())
         val st = try {
-            RadioStatus.parse(engine.status())
+            RadioStatus.parse(statusJson)
         } catch (e: org.json.JSONException) {
             if (!statusBroken) engine.log("status: unreadable ($e)")
             statusBroken = true
@@ -968,12 +1031,16 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     append("\nFusion output contribution (last ${f.contributionWindowMs} ms): A ${"%.1f".format(f.contributionAPercent)}% / B ${"%.1f".format(f.contributionBPercent)}%")
                 } else append("\nFusion output contribution: N/A (no output pixels yet)")
                 append(" · ${f.clockState} · queues ${f.queueA}/${f.queueB}")
+                append(" · queue high-water ${f.queueHighWaterA}/${f.queueHighWaterB}")
+                if (f.lastOverflowTimeANs > 0L || f.lastOverflowTimeBNs > 0L) {
+                    append(" · last overflow A ${if (f.lastOverflowTimeANs > 0L) f.lastOverflowTimeANs.toString() else "N/A"} ns / B ${if (f.lastOverflowTimeBNs > 0L) f.lastOverflowTimeBNs.toString() else "N/A"} ns (native steady clock)")
+                }
                 append(" · skew ${"%.1f".format(f.pairSkewUs)} µs")
                 if (f.clockUncertaintyValid) {
                     append(" · clock ±${"%.1f".format(f.clockUncertaintyUs)} µs")
                     append(" · ${"%.0f".format(f.clockDriftPpm)} ppm")
                 } else append(" · clock acquiring")
-                if (f.registrationValid) append(" · registration margin ${"%.0f".format(f.registrationConfidence * 100)}% (best-vs-runner-up)")
+                if (f.registrationValid) append(" · registration confidence ${"%.0f".format(f.registrationConfidence * 100)}% (last pair)")
                 if (f.overflowA + f.overflowB > 0) append(" · queue overflows ${f.overflowA + f.overflowB}")
                 if (f.pairRejections + f.registrationRejections + f.staleRejections + f.skewRejections + f.mismatchRejections + f.invalidClockRejections + f.holdoverRejections > 0) {
                     append("\nFusion rejects: ${f.pairRejections} pair · ${f.registrationRejections} registration · ${f.staleRejections} stale")

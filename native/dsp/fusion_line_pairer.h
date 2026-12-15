@@ -89,6 +89,13 @@ class FusionLineQueue {
     const size_t tail = _tail.load(std::memory_order_acquire);
     if (head - tail >= Capacity) {
       _overflow.fetch_add(1, std::memory_order_relaxed);
+      if (std::isfinite(arrival_time_s) && arrival_time_s >= 0.0 &&
+          arrival_time_s <= static_cast<double>(std::numeric_limits<int64_t>::max()) * 1e-9) {
+        // Convert to the nearest nanosecond; truncation can lose 1 ns when a decimal
+        // timestamp is represented just below its exact binary value.
+        _last_overflow_time_ns.store(static_cast<int64_t>(std::llround(arrival_time_s * 1e9)),
+                                     std::memory_order_release);
+      }
       return false;
     }
     Slot &slot = _slots[head % Capacity];
@@ -109,6 +116,10 @@ class FusionLineQueue {
     slot.record.completion_time_s = line.row_completion_time_estimate;
     slot.record.arrival_time_s = arrival_time_s;  // NaN means caller supplied no common host-clock arrival time
     slot.record.valid = true;
+    const size_t occupancy = head + 1 - tail;
+    size_t high = _high_watermark.load(std::memory_order_relaxed);
+    while (occupancy > high &&
+           !_high_watermark.compare_exchange_weak(high, occupancy, std::memory_order_relaxed)) {}
     _head.store(head + 1, std::memory_order_release);
     return true;
   }
@@ -136,6 +147,9 @@ class FusionLineQueue {
     return h - t;
   }
   uint64_t overflow_count() const noexcept { return _overflow.load(std::memory_order_relaxed); }
+  size_t high_watermark() const noexcept { return _high_watermark.load(std::memory_order_relaxed); }
+  // Host steady-clock callback-arrival time of the most recent capacity overflow (ns; 0 if unavailable).
+  int64_t last_overflow_time_ns() const noexcept { return _last_overflow_time_ns.load(std::memory_order_acquire); }
   uint64_t invalid_count() const noexcept { return _invalid.load(std::memory_order_relaxed); }
   uint64_t invalid_payload_count() const noexcept { return _invalid_payload.load(std::memory_order_relaxed); }
   uint64_t source_time_regression_count() const noexcept { return _source_time_regressions.load(std::memory_order_relaxed); }
@@ -155,6 +169,8 @@ class FusionLineQueue {
   alignas(64) std::atomic<size_t> _head{0};
   alignas(64) std::atomic<size_t> _tail{0};
   std::atomic<uint64_t> _overflow{0}, _invalid{0}, _invalid_payload{0};
+  std::atomic<size_t> _high_watermark{0};
+  std::atomic<int64_t> _last_overflow_time_ns{0};
   std::atomic<uint64_t> _source_time_regressions{0}, _completion_time_regressions{0};
   std::atomic<uint64_t> _generation_epoch{0};
 };

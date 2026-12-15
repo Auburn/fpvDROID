@@ -79,8 +79,10 @@ bool test_video_standard_and_width_mismatches_are_rejected() {
 bool test_queue_is_bounded_and_validates_input(){
   kp::FusionLineQueue<3>q;std::array<uint32_t,720>px{};
   auto l=line(px,4.0,0);
-  if(!check(push(q, l)&&push(q, l)&&push(q, l),"queue accepts configured capacity"))return false;
-  if(!check(!push(q, l)&&q.overflow_count()==1,"full queue rejects newest without blocking"))return false;
+  if(!check(push(q, l, 4.001)&&push(q, l, 4.002)&&push(q, l, 4.003),"queue accepts configured capacity"))return false;
+  if(!check(q.high_watermark()==3,"queue records maximum observed occupancy"))return false;
+  if(!check(!push(q, l, 4.004)&&q.overflow_count()==1,"full queue rejects newest without blocking"))return false;
+  if(!check(q.last_overflow_time_ns()==4004000000LL,"queue records host monotonic time of latest overflow"))return false;
   kp::CompletedLine bad{};if(!check(!push(q, bad)&&q.invalid_count()==1,"invalid rows rejected"))return false;
   q.clear_consumer();
   if(!check(q.size()==0,"consumer clear empties queue"))return false;
