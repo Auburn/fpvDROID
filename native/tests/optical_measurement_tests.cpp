@@ -130,12 +130,23 @@ bool abort_and_clear_keep_state_consistent() {
 
 bool mixed_presentation_sources_invalidate_only_the_current_run() {
   kp::OpticalMeasurement m(cfg());
-  if (!m.record_presented(0.5, false, false)) return false;
-  if (!check(!m.record_presented(0.8, true, true),
+  for (int i = 0; i < 56; ++i) m.record_presented(transition_time(i), (i & 1) == 0);
+  uint64_t field = 0;
+  feed(m, 0.150, transition_time(0) + 0.5, transition_time(55) + 0.1, field);
+  if (!check(m.finish_run(), "first consistent run produces a result")) return false;
+  if (!check(m.summary().first_pixel.latest.valid, "first run's result is available")) return false;
+
+  if (!m.record_presented(30.0, false, false)) return false;
+  if (!check(!m.record_presented(30.3, true, true),
              "a run cannot mix HWUI commit proxy and SurfaceFlinger present-fence time")) return false;
   if (!check(!m.finish_run() && m.stats().transitions_rejected == 1,
-             "mixed-source run is rejected without a latency result")) return false;
-  return check(m.record_presented(1.0, false, true),
+             "mixed-source run is rejected")) return false;
+  const auto summary = m.summary();
+  if (!check(!summary.first_pixel.latest.valid && !summary.full_frame.latest.valid,
+             "a rejected run cannot display the previous run's latency as its latest result")) return false;
+  if (!check(summary.first_pixel.samples.valid,
+             "previous accepted samples remain available for the session median")) return false;
+  return check(m.record_presented(31.0, false, true),
                "the next run can select one consistent timestamp source");
 }
 

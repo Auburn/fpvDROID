@@ -17,6 +17,8 @@ internal class OpticalRoiAlignment {
     private val minimum = Array(MAX_ROWS) { IntArray(BINS) { 255 } }
     private val maximum = Array(MAX_ROWS) { IntArray(BINS) }
     private val samples = Array(MAX_ROWS) { IntArray(BINS) }
+    private val blackSamples = Array(MAX_ROWS) { IntArray(BINS) }
+    private val whiteSamples = Array(MAX_ROWS) { IntArray(BINS) }
 
     @Synchronized fun add(row: Int, luma: IntArray) {
         if (row !in 0 until MAX_ROWS || luma.size != BINS) return
@@ -25,6 +27,8 @@ internal class OpticalRoiAlignment {
             minimum[row][bin] = minOf(minimum[row][bin], value)
             maximum[row][bin] = maxOf(maximum[row][bin], value)
             samples[row][bin]++
+            if (value <= BLACK_MAX) blackSamples[row][bin]++
+            if (value >= WHITE_MIN) whiteSamples[row][bin]++
         }
     }
 
@@ -36,7 +40,9 @@ internal class OpticalRoiAlignment {
         for (row in 0 until MAX_ROWS) {
             for (bin in 0 until BINS) {
                 val contrast = maximum[row][bin] - minimum[row][bin]
-                heights[bin] = if (samples[row][bin] >= MIN_SAMPLES && contrast >= MIN_CONTRAST)
+                heights[bin] = if (samples[row][bin] >= MIN_SAMPLES &&
+                    blackSamples[row][bin] >= MIN_STATE_SAMPLES &&
+                    whiteSamples[row][bin] >= MIN_STATE_SAMPLES && contrast >= MIN_CONTRAST)
                     heights[bin] + 1 else 0
             }
             // Monotonic stack of (earliest start, height). When a taller bar is
@@ -77,7 +83,10 @@ internal class OpticalRoiAlignment {
         const val MAX_ROWS = 1024
         const val BINS = 32
         const val MIN_CONTRAST = 48
-        const val MIN_SAMPLES = 2
+        const val MIN_SAMPLES = 8
+        const val MIN_STATE_SAMPLES = 3
+        const val BLACK_MAX = 80
+        const val WHITE_MIN = 176
         const val MIN_ROWS = 12
         const val MIN_BINS = 4
     }

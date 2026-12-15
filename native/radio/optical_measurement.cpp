@@ -100,6 +100,9 @@ void OpticalMeasurement::consume_observation(const OpticalRoiObservation &obs) {
 
 bool OpticalMeasurement::finish_run() {
   if (_presentation_source_mismatch) {
+    // Do not let a previous successful run masquerade as the result of this rejected run.
+    _last_first = {};
+    _last_full = {};
     next_run();
     return false;
   }

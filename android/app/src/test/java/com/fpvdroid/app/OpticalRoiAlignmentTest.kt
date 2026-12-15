@@ -7,7 +7,7 @@ class OpticalRoiAlignmentTest {
     @Test fun findsTargetAndExcludesUnchangingInset() {
         val alignment = OpticalRoiAlignment()
         // 30 rows by 24 bins follow the black/white target. The lower-right inset does not.
-        repeat(4) {
+        repeat(8) {
             for (row in 80 until 110) {
                 val bins = IntArray(32) { bin ->
                     when {
@@ -32,7 +32,7 @@ class OpticalRoiAlignmentTest {
         // The responsive region is 20 rows tall at its edges and 16 rows tall
         // across the six-bin interior. The shorter bars must inherit the left
         // start when the taller edge bar is popped from the histogram stack.
-        repeat(4) { sample ->
+        repeat(8) { sample ->
             for (row in 0 until 20) {
                 val bins = IntArray(32) { bin ->
                     val responsive = when (bin) {
@@ -63,10 +63,21 @@ class OpticalRoiAlignmentTest {
         assertNull(flat.detect())
 
         val small = OpticalRoiAlignment()
-        repeat(4) { sample -> repeat(8) { row ->
+        repeat(8) { sample -> repeat(8) { row ->
             small.add(row, IntArray(32) { if (sample % 2 == 0) 230 else 16 })
         } }
         assertNull(small.detect())
+    }
+
+    @Test fun rejectsCellsThatOnlyContainAnExtremeOutlier() {
+        val alignment = OpticalRoiAlignment()
+        repeat(8) { sample ->
+            for (row in 0 until 40) {
+                val bins = IntArray(32) { if (sample == 0) 230 else 120 }
+                alignment.add(row, bins)
+            }
+        }
+        assertNull("one bright outlier must not qualify as a black/white target response", alignment.detect())
     }
 
     @Test fun ignoresMalformedRowsAndBins() {

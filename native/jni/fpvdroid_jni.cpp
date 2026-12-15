@@ -25,6 +25,7 @@
 
 #include "log.h"
 #include "optical_line_capture.h"
+#include "optical_measurement.h"
 #include "radio.h"
 #include "screen.h"
 #include "test_card.h"
@@ -55,12 +56,21 @@ void file_sink(LogLevel l, const char *line) {
 std::unique_ptr<Screen> g_screen;
 std::unique_ptr<Radio> g_radio;
 OpticalLineCapture g_optical_lines;
+std::mutex g_optical_measurement_mutex;
+std::unique_ptr<OpticalMeasurement> g_optical_measurement;
+bool g_optical_measurement_active = false;
+std::atomic<bool> g_optical_new_session{false};
+int g_optical_roi_row_begin = -1, g_optical_roi_row_end = -1;
+int g_optical_roi_bin_begin = -1, g_optical_roi_bin_end = -1;
+uint64_t g_optical_measurement_drop_baseline = 0;
+OpticalMeasurementStats g_optical_stats_baseline{};
 // Serializes JNI-side queue consumers and clear operations; decoder push remains the sole producer.
 std::mutex g_optical_line_poll_mutex;
 struct OpticalFrameCommit {
-  int64_t commit_time_ns = 0;  // sampled from native steady_clock in the Android frame-commit callback
+  int64_t presentation_time_ns = 0;  // sampled from native steady_clock in the Android frame-commit callback
   int64_t frame_time_ns = 0;   // Choreographer's vsync/frame timeline timestamp
   bool white = false;
+  bool present_fence = false;
 };
 constexpr size_t kOpticalFrameCommitCapacity = 128;
 std::array<OpticalFrameCommit, kOpticalFrameCommitCapacity> g_optical_frame_commits{};
@@ -241,6 +251,12 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_close(JNIEnv *, jclass) {
     g_optical_lines.clear();
   }
   if (g_screen) g_screen->clear();
+  {
+    std::lock_guard<std::mutex> measurement_lock(g_optical_measurement_mutex);
+    if (g_optical_measurement) g_optical_measurement->abort_run();
+    g_optical_measurement.reset();
+    g_optical_measurement_active = false;
+  }
 }
 
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_superspeed(JNIEnv *, jclass) {
@@ -382,6 +398,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOpticalCapture(JNIEnv *, 
   std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
   if (g_radio) g_radio->set_line_capture_enabled(enabled);
   if (enabled) {
+    g_optical_new_session.store(true, std::memory_order_release);
     OpticalLineSample discard;
     while (g_optical_lines.pop(discard)) {}
     {
@@ -400,12 +417,22 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOpticalCapture(JNIEnv *, 
   }
 }
 
-// Android calls this only after ViewTreeObserver reports that the target frame was committed by HWUI.
-// System.nanoTime() is sampled immediately in the HWUI commit callback; it shares Android's monotonic
-// CLOCK_MONOTONIC domain with native steady_clock decoder timestamps. This is frame commit, not panel scanout.
+// Android supplies either a SurfaceFlinger present-fence signal or the HWUI commit proxy.
+// Both are monotonic timestamps in the decoder's CLOCK_MONOTONIC domain, but are never mixed
+// within one measurement because their systematic offsets are not interchangeable.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_recordOpticalFrameCommit(
-    JNIEnv *, jclass, jboolean white, jlong frame_time_ns, jlong commit_time_ns) {
-  if (frame_time_ns <= 0 || commit_time_ns <= 0) return;
+    JNIEnv *, jclass, jboolean white, jlong frame_time_ns, jlong presentation_time_ns,
+    jboolean present_fence) {
+  if (frame_time_ns <= 0 || presentation_time_ns <= 0) return;
+  const bool is_present_fence = present_fence == JNI_TRUE;
+  {
+    std::lock_guard<std::mutex> measurement_lock(g_optical_measurement_mutex);
+    if (g_optical_measurement_active && g_optical_measurement) {
+      const double presented_s = static_cast<double>(presentation_time_ns) * 1e-9;
+      if (!g_optical_measurement->record_presented(presented_s, white == JNI_TRUE, is_present_fence))
+        KP_LOGW("optical: rejected presented transition (timestamp/order/source mismatch)");
+    }
+  }
   std::lock_guard<std::mutex> lock(g_optical_frame_commit_mutex);
   if (!g_optical_capture_on) return;
   if (g_optical_frame_commit_count == kOpticalFrameCommitCapacity) {
@@ -413,7 +440,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_recordOpticalFrameCommit(
     return;
   }
   g_optical_frame_commits[g_optical_frame_commit_tail] = {
-      static_cast<int64_t>(commit_time_ns), static_cast<int64_t>(frame_time_ns), white == JNI_TRUE};
+      static_cast<int64_t>(presentation_time_ns), static_cast<int64_t>(frame_time_ns),
+      white == JNI_TRUE, is_present_fence};
   g_optical_frame_commit_tail = (g_optical_frame_commit_tail + 1) % kOpticalFrameCommitCapacity;
   ++g_optical_frame_commit_count;
 }
@@ -426,11 +454,21 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_opticalLines(JNIEnv *env,
   // cannot become a second consumer or race the SPSC queue indices. Serialize after unlocking.
   std::vector<OpticalLineSample> samples;
   samples.reserve(limit);
+  // Serialize queue draining with start/finish/abort so a batch cannot be assigned to
+  // the next run after a user stops the current one.
+  std::unique_lock<std::mutex> measurement_lock(g_optical_measurement_mutex);
   {
     std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
     OpticalLineSample sample;
-    while (samples.size() < limit && g_optical_lines.pop(sample)) samples.push_back(sample);
+    while (samples.size() < limit && g_optical_lines.pop(sample)) {
+      if (g_optical_measurement_active && g_optical_measurement)
+        g_optical_measurement->push_line(sample);
+      samples.push_back(sample);
+    }
   }
+  // JSON formatting is outside the measurement lock so UI-thread presentation callbacks
+  // never wait for a large telemetry batch to be serialized.
+  measurement_lock.unlock();
 
   std::string out = "{\"dropped\":" + std::to_string(g_optical_lines.dropped()) + ",\"rows\":[";
   for (size_t index = 0; index < samples.size(); ++index) {
@@ -471,10 +509,132 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_opticalLines(JNIEnv *env,
     out += "{\"white\":";
     out += event.white ? "true" : "false";
     out += ",\"frameTimeNs\":" + std::to_string(event.frame_time_ns) +
-           ",\"commitTimeNs\":" + std::to_string(event.commit_time_ns) + "}";
+           ",\"presentationTimeNs\":" + std::to_string(event.presentation_time_ns) +
+           ",\"presentFence\":";
+    out += event.present_fence ? "true}" : "false}";
   }
   out += "],\"presentationDrops\":" + std::to_string(presentation_drops) + "}";
   return env->NewStringUTF(out.c_str());
+}
+
+
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_startOpticalMeasurement(
+    JNIEnv *, jclass, jint row_begin, jint row_end, jint bin_begin, jint bin_end) {
+  if (row_begin < 0 || row_end <= row_begin || row_end > OpticalRoiObserver::kMaxRow ||
+      bin_begin < 0 || bin_end <= bin_begin ||
+      bin_end > static_cast<jint>(OpticalLineSample::kLumaBins) ||
+      row_end - row_begin < 12 || bin_end - bin_begin < 4) return JNI_FALSE;
+
+  std::lock_guard<std::mutex> measurement_lock(g_optical_measurement_mutex);
+  {
+    std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
+    OpticalLineSample discard;
+    while (g_optical_lines.pop(discard)) {}
+  }
+  {
+    std::lock_guard<std::mutex> presentation_lock(g_optical_frame_commit_mutex);
+    g_optical_frame_commit_head = g_optical_frame_commit_tail = g_optical_frame_commit_count = 0;
+    g_optical_frame_commit_drops = 0;
+  }
+  const bool new_session = g_optical_new_session.exchange(false, std::memory_order_acq_rel) ||
+      !g_optical_measurement || row_begin != g_optical_roi_row_begin ||
+      row_end != g_optical_roi_row_end || bin_begin != g_optical_roi_bin_begin ||
+      bin_end != g_optical_roi_bin_end;
+  if (new_session) {
+    OpticalMeasurement::Config config;
+    config.roi.row_begin = row_begin;
+    config.roi.row_end = row_end;
+    config.roi.bin_begin = bin_begin;
+    config.roi.bin_end = bin_end;
+    auto measurement = std::make_unique<OpticalMeasurement>(config);
+    if (!measurement->valid()) {
+      g_optical_measurement.reset();
+      g_optical_measurement_active = false;
+      return JNI_FALSE;
+    }
+    g_optical_measurement = std::move(measurement);
+    g_optical_roi_row_begin = row_begin;
+    g_optical_roi_row_end = row_end;
+    g_optical_roi_bin_begin = bin_begin;
+    g_optical_roi_bin_end = bin_end;
+  }
+  // finish_run()/abort_run() already reset the per-run correlators while retaining
+  // accepted medians. Reuse that session for subsequent samples in this same ROI.
+  g_optical_measurement_active = true;
+  g_optical_stats_baseline = g_optical_measurement->stats();
+  g_optical_measurement_drop_baseline = g_optical_lines.dropped();
+  KP_LOGI("optical: native measurement started; ROI rows %d-%d bins %d-%d",
+          row_begin, row_end, bin_begin, bin_end);
+  return JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_finishOpticalMeasurement(JNIEnv *env, jclass) {
+  std::lock_guard<std::mutex> measurement_lock(g_optical_measurement_mutex);
+  if (!g_optical_measurement || !g_optical_measurement_active)
+    return env->NewStringUTF("{\"accepted\":false,\"reason\":\"measurement not active\"}");
+
+  // The final decoder rows may still be in the SPSC queue when Stop/completion arrives.
+  // Drain them under the same lock before flushing the last field, or the final optical
+  // evidence would be silently omitted depending on the 33 ms poll phase.
+  {
+    std::lock_guard<std::mutex> poll_lock(g_optical_line_poll_mutex);
+    OpticalLineSample sample;
+    while (g_optical_lines.pop(sample)) g_optical_measurement->push_line(sample);
+  }
+  const bool accepted = g_optical_measurement->finish_run();
+  const OpticalSessionSummary summary = g_optical_measurement->summary();
+  g_optical_measurement_active = false;
+  auto metric_json = [](const OpticalMetricSummary &metric) {
+    const auto &latest = metric.latest;
+    const auto &samples = metric.samples;
+    std::string value = "{\"valid\":";
+    value += (latest.valid && samples.valid) ? "true" : "false";
+    value += ",\"latestValid\":";
+    value += latest.valid ? "true" : "false";
+    value += ",\"medianMs\":" + std::to_string(samples.median_ms);
+    value += ",\"madMs\":" + std::to_string(samples.mad_ms);
+    value += ",\"spread95Ms\":" + std::to_string(samples.spread95_ms);
+    value += ",\"samples\":" + std::to_string(samples.count);
+    value += ",\"observations\":" + std::to_string(latest.samples);
+    value += ",\"agreement\":" + std::to_string(latest.agreement);
+    value += ",\"peakMargin\":" + std::to_string(latest.peak_margin);
+    value += ",\"ambiguous\":";
+    value += latest.ambiguous ? "true}" : "false}";
+    return value;
+  };
+  std::string out = "{\"accepted\":";
+  out += accepted ? "true" : "false";
+  out += ",\"completedRuns\":" + std::to_string(summary.completed_runs);
+  out += ",\"firstChangedRow\":" + metric_json(summary.first_pixel);
+  out += ",\"fullFrame\":" + metric_json(summary.full_frame);
+  const auto &total_stats = g_optical_measurement->stats();
+  OpticalMeasurementStats stats;
+  stats.lines_in = total_stats.lines_in - g_optical_stats_baseline.lines_in;
+  stats.first_observations = total_stats.first_observations - g_optical_stats_baseline.first_observations;
+  stats.full_observations = total_stats.full_observations - g_optical_stats_baseline.full_observations;
+  stats.rejected_observations = total_stats.rejected_observations - g_optical_stats_baseline.rejected_observations;
+  stats.transitions_recorded = total_stats.transitions_recorded - g_optical_stats_baseline.transitions_recorded;
+  stats.transitions_rejected = total_stats.transitions_rejected - g_optical_stats_baseline.transitions_rejected;
+  stats.invalidated_runs = total_stats.invalidated_runs - g_optical_stats_baseline.invalidated_runs;
+  out += ",\"stats\":{\"linesIn\":" + std::to_string(stats.lines_in);
+  out += ",\"lineQueueDrops\":" +
+      std::to_string(g_optical_lines.dropped() - g_optical_measurement_drop_baseline);
+  out += ",\"firstObservations\":" + std::to_string(stats.first_observations);
+  out += ",\"fullObservations\":" + std::to_string(stats.full_observations);
+  out += ",\"rejectedObservations\":" + std::to_string(stats.rejected_observations);
+  out += ",\"transitionsRecorded\":" + std::to_string(stats.transitions_recorded);
+  out += ",\"transitionsRejected\":" + std::to_string(stats.transitions_rejected);
+  out += ",\"invalidatedRuns\":" + std::to_string(stats.invalidated_runs) + "}}";
+  KP_LOGI("optical: finished accepted=%d firstObs=%zu fullObs=%zu lines=%llu",
+          accepted ? 1 : 0, summary.first_pixel.latest.samples, summary.full_frame.latest.samples,
+          static_cast<unsigned long long>(stats.lines_in));
+  return env->NewStringUTF(out.c_str());
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_abortOpticalMeasurement(JNIEnv *, jclass) {
+  std::lock_guard<std::mutex> measurement_lock(g_optical_measurement_mutex);
+  if (g_optical_measurement) g_optical_measurement->abort_run();
+  g_optical_measurement_active = false;
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setSurface(JNIEnv *env, jclass, jobject surface) {

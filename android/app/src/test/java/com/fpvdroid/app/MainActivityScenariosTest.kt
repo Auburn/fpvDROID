@@ -53,28 +53,27 @@ class MainActivityScenariosTest : AppHarness() {
         // does not provide a hardware-accelerated frame-commit callback, so verify that the
         // UI enters alignment without prematurely starting native measurement, then exercise
         // the supported cancellation path.
-        val align = views().filterIsInstance<TextView>().firstOrNull { it.text == "Align camera ROI" }
-            ?: throw AssertionError("optical ROI alignment control was not shown")
+        val start = views().filterIsInstance<TextView>().firstOrNull { it.text == "Start" }
+            ?: throw AssertionError("optical Start control was not shown")
         assertEquals(call("setOpticalCapture", true), fake.last("setOpticalCapture"))
-        assertTrue(views().filterIsInstance<TextView>().any {
-            it.text.toString().contains("Do not use if you are photosensitive")
-        })
         val rate = views().filterIsInstance<TextView>().first { it.text.toString().startsWith("Rate:") }
         assertEquals("Rate: Standard (≤8 changes/s)", rate.text.toString())
         assertTrue(rate.performClick())
         assertEquals("Rate: Slow (≤4 changes/s)", rate.text.toString())
         assertTrue(rate.performClick())
         assertEquals("Rate: Standard (≤8 changes/s)", rate.text.toString())
-        assertTrue(align.performClick())
+        assertTrue(start.performClick())
+        assertFalse("instructional copy is hidden while the target runs", views().filterIsInstance<TextView>().any {
+            it.isShown && it.text.toString().contains("Do not use if you are photosensitive")
+        })
         assertFalse("transition rate cannot change during a sequence", rate.isEnabled)
-        assertEquals("Aligning camera…", align.text.toString())
+        assertEquals("Stop", start.text.toString())
         assertNull("native measurement must wait for successful ROI alignment", fake.last("startOpticalMeasurement"))
 
-        val stop = views().filterIsInstance<TextView>().firstOrNull { it.text == "Stop" }
-            ?: throw AssertionError("optical stop control was not shown")
-        assertTrue(stop.performClick())
+        assertTrue("the same control stops the active sequence", start.performClick())
+        assertEquals("Retry ROI alignment", start.text.toString())
         assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
-        assertEquals(call("setOpticalCapture", false), fake.last("setOpticalCapture"))
+        assertEquals("decoder capture stays enabled so the user can retry ROI alignment", call("setOpticalCapture", true), fake.last("setOpticalCapture"))
     }
 
 
@@ -86,13 +85,13 @@ class MainActivityScenariosTest : AppHarness() {
         showTab("Signal")
         layOut()
         click(control("Open optical latency test"))
-        val align = views().filterIsInstance<TextView>().first { it.text == "Align camera ROI" }
-        assertTrue(align.performClick())
+        val start = views().filterIsInstance<TextView>().first { it.text == "Start" }
+        assertTrue(start.performClick())
 
         // Robolectric may report a hardware-accelerated View while not dispatching the
         // renderer's frame callbacks. Both conditions must fail closed within a bounded time.
         looper.idleFor(Duration.ofMillis(2_500))
-        assertEquals("Retry ROI alignment", align.text.toString())
+        assertEquals("Retry ROI alignment", start.text.toString())
         assertTrue(views().filterIsInstance<TextView>().any {
             val message = it.text.toString()
             message.contains("requires Android hardware acceleration") ||
@@ -101,7 +100,7 @@ class MainActivityScenariosTest : AppHarness() {
                 message.contains("did not provide a valid presentation fence")
         })
         assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
-        assertTrue(align.isEnabled)
+        assertTrue(start.isEnabled)
     }
 
     @Test
@@ -119,8 +118,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
         assertEquals(call("setOpticalCapture", false), fake.last("setOpticalCapture"))
         assertTrue("the backdrop must be restored during diagnostic teardown", call("setBackdrop", false, true) in fake.calls("setBackdrop"))
-        assertFalse("the diagnostic overlay must be removed on stop",
-            views().any { it is TextView && it.text == "Stop" })
+        assertFalse("the diagnostic overlay must be removed on stop", views().any { it is OpticalLatencyOverlay })
     }
 
     @Test
@@ -138,8 +136,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
         assertEquals(call("setOpticalCapture", false), fake.last("setOpticalCapture"))
         assertTrue("the backdrop must be restored during diagnostic teardown", call("setBackdrop", false, true) in fake.calls("setBackdrop"))
-        assertFalse("the diagnostic overlay must be removed after source loss",
-            views().any { it is TextView && it.text == "Stop" })
+        assertFalse("the diagnostic overlay must be removed after source loss", views().any { it is OpticalLatencyOverlay })
     }
 
     // ------------------------------------------------------------------------------------------ 1. no adapter
