@@ -161,6 +161,10 @@ private:
   // window and gave up the frame it was in, one frame a lost bank. Faint noise of the bank's length in its place keeps
   // every symbol after it where it was due; the few symbols lost hold no picture and the frame goes on.
   void fill_lost(uint32_t seq, size_t pairs, double t_sampled);
+  void blank_stale(const std::vector<uint8_t> &words, uint32_t seq);
+  std::vector<uint64_t> _start[4];  // the starts of the last banks' words, as received, and their numbers
+  uint32_t _start_seq[4] = {};
+  uint64_t _stale = 0;
   void send_bank(size_t pairs, double t_sampled, bool lost = false);  // _iq (and _iq_b) resampled, on to the front end
   uint32_t _next_seq = 0;
   bool _have_seq = false;
