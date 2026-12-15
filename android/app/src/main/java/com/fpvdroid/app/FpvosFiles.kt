@@ -21,17 +21,29 @@ object FpvosFiles {
         return dir
     }
 
+    /** Every file under assets/fpvos, as a path relative to it ("join.bin", "own/G.u8"). */
+    private fun assetFiles(context: Context, sub: String = ""): List<String> {
+        val here = if (sub.isEmpty()) ASSETS else "$ASSETS/$sub"
+        val out = ArrayList<String>()
+        for (name in context.assets.list(here).orEmpty()) {
+            val rel = if (sub.isEmpty()) name else "$sub/$name"
+            if (context.assets.list("$ASSETS/$rel").orEmpty().isNotEmpty()) out += assetFiles(context, rel) else out += rel
+        }
+        return out
+    }
+
     private fun unpack(context: Context, dir: File) {
-        val names = context.assets.list(ASSETS).orEmpty()
+        val names = assetFiles(context)
         if (names.isEmpty()) return
         val installed = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
         val marker = File(dir, MARKER)
         if (marker.isFile && marker.readText() == installed && names.all { File(dir, it).isFile }) return
         marker.delete()
         for (name in names) {
+            val to = File(dir, name)
+            to.parentFile?.mkdirs()
             val part = File(dir, "$name.part")   // whole or not at all
             context.assets.open("$ASSETS/$name").use { from -> part.outputStream().use { from.copyTo(it, 1 shl 16) } }
-            val to = File(dir, name)
             to.delete()
             if (!part.renameTo(to)) throw java.io.IOException("cannot write $to")
         }

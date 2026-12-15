@@ -13,6 +13,7 @@
 // (ar_txtest_frame.py window), the goggles' replies from while they said so.
 #pragma once
 #include "perf.h"
+#include "reply_make.h"
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -31,6 +32,8 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -259,6 +262,7 @@ public:
     _bodies[0] = solo::load(dir + "join3.bin", 32u << 20);
     _bodies[1] = solo::load(dir + "join.bin", 32u << 20);
     _bodies[2] = solo::load(dir + "join5.bin", 32u << 20);
+    own_open(dir);
     for (int i : {0, 2})  // (all of one recording)
       if (_bodies[i].size() != _bodies[1].size()) _bodies[i].clear();
     // the goggles' side of a pairing, for bind(): one set for each frequency offset, as the replies are
@@ -646,6 +650,20 @@ private:
         try {
         std::vector<uint8_t> said;  // the replies that carry a command, while they are being sent
         size_t said_at = 0;
+        // A study (env FPVOS_SAY=15=a.bin+25=b.bin, the files' paths): each file's replies once, so many seconds after the
+        // joining. FPVOS_SAY_GATE=1: a file is sent only while pictures are coming (one within 0.7 s).
+        // (the plan may also be the one line of the file say.txt beside the layouts, read when a run starts: the env extra
+        // reaches the engine only at the next open of the adapter. A plan from the file always waits for pictures.)
+        std::string say_plan = std::getenv("FPVOS_SAY") ? std::getenv("FPVOS_SAY") : "";
+        bool say_gate = std::getenv("FPVOS_SAY_GATE") != nullptr;
+        if (say_plan.empty()) {
+          const std::vector<uint8_t> f = solo::load(_dir + "say.txt", 4096);
+          say_plan.assign(f.begin(), f.end());
+          while (!say_plan.empty() && (say_plan.back() == '\n' || say_plan.back() == '\r' || say_plan.back() == ' ')) say_plan.pop_back();
+          if (!say_plan.empty()) say_gate = true;
+        }
+        const char *say = say_plan.empty() ? nullptr : say_plan.c_str();
+        std::chrono::steady_clock::time_point joined{};
         while (!running && !stop) solo::nap(1);
         constexpr auto kStill = std::chrono::milliseconds(2500);
         // (a join takes some 5.5 s: the first tries close on one another, then seldom)
@@ -703,10 +721,28 @@ private:
           if ((_wide ? !narrow && _pictures > 0 : next >= count) && !run && said_at >= said.size() / solo::kBody) {
             if (const std::string name = unsaid(now); !name.empty()) {
               const std::string kind = _wide ? "10" : off == 4 ? "" : std::to_string(off);
-              said = solo::load(_dir + "cmd" + kind + "-" + name + ".bin", 4u << 20);
+              said.clear();
+              if (kind.empty() && own_command(name, &said) == 1)  // (the 5 MHz replies made here, not played from a recording)
+                KP_LOGI("fpvos: the %s command goes out made by the app itself (%zu replies)", name.c_str(), said.size() / solo::kBody);
+              else
+                said = solo::load(_dir + "cmd" + kind + "-" + name + ".bin", 4u << 20);
               said_at = 0;
               if (said.empty()) KP_LOGW("fpvos: no replies recorded for %s at this offset", name.c_str());
               else _said++;
+            }
+          }
+          if (say && !_wide && next >= count) {
+            if (joined == std::chrono::steady_clock::time_point{}) joined = now;
+            char *path = nullptr;
+            const double when = std::strtod(say, &path);
+            const bool flowing = !say_gate || now_ms() - _got_at.load() < 700;
+            if (path != say && *path == '=' && std::chrono::duration<double>(now - joined).count() >= when && flowing &&
+                !run && said_at >= said.size() / solo::kBody) {
+              const char *end = std::strchr(++path, '+');  // (files are joined with +, as the env extra splits at commas)
+              const std::string file(path, end ? size_t(end - path) : std::strlen(path));
+              said = solo::load(file, 4u << 20), said_at = 0;
+              KP_LOGI("fpvos: say %.0f s after the joining: %zu replies from %s", when, said.size() / solo::kBody, file.c_str());
+              say = end ? end + 1 : nullptr;
             }
           }
           const bool saying = !run && said_at < said.size() / solo::kBody;
@@ -1107,15 +1143,26 @@ private:
     }
     if (!a.count) return {};
     const int power = _set_power, standby = _set_standby;
-    if (power != _asked_power) _asked_power = power, _power_tries = 0;
+    if (power != _asked_power) _asked_power = power, _power_tries = 0, _power_via = 0;
     if (standby != _asked_standby) _asked_standby = standby, _standby_tries = 0;
     if (standby >= 0 && a.low_power >= 0 && a.low_power != standby && _standby_tries < 3) {
+      const std::string nm = "standby" + std::to_string(standby);
+      if (own_command(nm, nullptr) == 0) return {};  // (made by the app: not ready yet)
       _standby_tries++, _told = now;
-      return "standby" + std::to_string(standby);
+      return nm;
     }
     if (power && a.power != power && _power_tries < 3) {
+      // A change of power goes by 100 mW first (the air unit takes a new power reliably from there: as observed with the
+      // goggles), after the low power mode is off (above).
+      if (power != 100 && a.power != 100 && _power_via < 3) {
+        if (own_command("power100", nullptr) == 0) return {};
+        _power_via++, _told = now;
+        return "power100";
+      }
+      const std::string nm = "power" + std::to_string(power);
+      if (own_command(nm, nullptr) == 0) return {};
       _power_tries++, _told = now;
-      return "power" + std::to_string(power);
+      return nm;
     }
     const int share = _set_share;
     if (share != _asked_share) _asked_share = share, _share_tries = 0;
@@ -1124,6 +1171,63 @@ private:
       return "strategy" + std::to_string(share);
     }
     return {};
+  }
+
+  // ---- commands made by the app: tables in dir/own/ (reply_make.h); without them the recorded cmd-*.bin files are played ----
+  void own_open(const std::string &dir) {
+    _own_ok = false;
+    _own_t = kp::reply::Tables();
+    _own_done.clear(), _own_busy.clear();
+    const std::string d = dir + "own/";
+    if (!_own_t.load(d)) return;
+    _own_base[0] = solo::load(d + "reply25.u8", 4096), _own_base[1] = solo::load(d + "reply151.u8", 4096);
+    if (_own_base[0].size() != 3024 || _own_base[1].size() != 3024) return;
+    _own_ok = true;
+    KP_LOGI("fpvos: commands are made by the app itself (tables from %s)", d.c_str());
+  }
+  // 1: ready (copied to *out if asked); 0: being made, ask again; -1: not made by the app (play the recording)
+  int own_command(const std::string &name, std::vector<uint8_t> *out) {
+    if (!_own_ok) return -1;
+    int command, value;
+    if (name.rfind("power", 0) == 0) command = 0x22, value = std::atoi(name.c_str() + 5);
+    else if (name.rfind("standby", 0) == 0) command = 0x23, value = std::atoi(name.c_str() + 7);
+    else return -1;
+    if (command == 0x22 && (value < 1 || value > 1000)) return -1;
+    std::lock_guard<std::mutex> l(_own_m);
+    const auto done = _own_done.find(name);
+    if (done != _own_done.end()) {
+      if (done->second.empty()) return -1;  // (failed: the recording)
+      if (out) *out = done->second;
+      return 1;
+    }
+    if (_own_busy.count(name)) return 0;
+    _own_busy.insert(name);
+    const int air_seq = 16 + (_own_seq++ & 0x3F);
+    const std::vector<uint8_t> base = _own_base[command == 0x22 && value >= 150 ? 1 : 0];
+    std::thread([this, name, command, value, air_seq, base] {
+      const auto t0 = std::chrono::steady_clock::now();
+      std::vector<uint8_t> all;
+      try {
+        std::vector<uint8_t> payload = command == 0x22 ? std::vector<uint8_t>{uint8_t(value & 0xFF), uint8_t(value >> 8)}
+                                                       : std::vector<uint8_t>{uint8_t(value)};
+        const std::vector<uint8_t> bits = kp::reply::change(_own_t, base, kp::reply::message_bits(kp::reply::air_message(air_seq, command, payload)));
+        kp::reply::FrameMaker fm(_own_t.meta.at("lo"), _own_t.meta.at("hi"), _own_t.meta.at("OFF"));
+        double err = 0;
+        const std::vector<uint8_t> body = fm.make(kp::reply::burst_of(_own_t, bits), &err);
+        if (body.size() == size_t(solo::kBody)) {
+          for (int i = 0; i < 120; i++) all.insert(all.end(), body.begin(), body.end());
+          KP_LOGI("fpvos: made the %s command in %.1f s (error %.1f dB)", name.c_str(),
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), err);
+        } else {
+          KP_LOGW("fpvos: the %s command came out %zu bytes long: the recording is used", name.c_str(), body.size());
+        }
+      } catch (const std::exception &e) {
+        KP_LOGW("fpvos: the %s command could not be made (%s): the recording is used", name.c_str(), e.what());
+      }
+      std::lock_guard<std::mutex> g(_own_m);
+      _own_done[name] = std::move(all);
+    }).detach();
+    return 0;
   }
 
   static int64_t now_ms() {
@@ -1140,7 +1244,7 @@ private:
   std::atomic<int> _igi{0}, _level{0};  // the receive gain (0: not set yet), and the air unit's level at it
   float _level_sum = 0;                  // (the decoder's thread)
   int _level_n = 0;
-  int _asked_power = 0, _asked_standby = -1, _asked_share = -2, _power_tries = 0, _standby_tries = 0, _share_tries = 0;  // (the sender's)
+  int _asked_power = 0, _asked_standby = -1, _asked_share = -2, _power_tries = 0, _power_via = 0, _standby_tries = 0, _share_tries = 0;  // (the sender's)
   std::chrono::steady_clock::time_point _told{};
   std::mutex _air_m;
   ar8030::Osd _air;  // its reports, as the sender wants them
@@ -1151,6 +1255,13 @@ private:
   std::atomic<uint64_t> _banks{0};
   std::atomic<bool> _want_wide{false};
   bool _wide = false;                                   // (set by start(), before the thread)
+  kp::reply::Tables _own_t;
+  bool _own_ok = false;
+  std::vector<uint8_t> _own_base[2];  // the reply bits of a real power 25 command, and of a real power 151 one
+  std::map<std::string, std::vector<uint8_t>> _own_done;
+  std::set<std::string> _own_busy;
+  std::mutex _own_m;
+  int _own_seq = 0;
   std::atomic<int64_t> _got_at{0};                      // (now_ms) the last picture
   std::atomic<int> _want_mhz{0}, _mhz{0}, _looks{0}, _look_ms{0};
   int _found = kFpvosHome;  // where the air unit was heard last (this thread only)
