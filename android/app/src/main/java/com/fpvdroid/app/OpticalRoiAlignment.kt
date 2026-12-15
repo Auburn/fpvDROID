@@ -14,21 +14,25 @@ internal class OpticalRoiAlignment {
         val binCount: Int get() = binEnd - binBegin
     }
 
-    private val minimum = Array(MAX_ROWS) { IntArray(BINS) { 255 } }
-    private val maximum = Array(MAX_ROWS) { IntArray(BINS) }
     private val samples = Array(MAX_ROWS) { IntArray(BINS) }
     private val blackSamples = Array(MAX_ROWS) { IntArray(BINS) }
     private val whiteSamples = Array(MAX_ROWS) { IntArray(BINS) }
+    private val darkLumaSum = Array(MAX_ROWS) { LongArray(BINS) }
+    private val lightLumaSum = Array(MAX_ROWS) { LongArray(BINS) }
 
     @Synchronized fun add(row: Int, luma: IntArray) {
         if (row !in 0 until MAX_ROWS || luma.size != BINS) return
         for (bin in 0 until BINS) {
             val value = luma[bin].coerceIn(0, 255)
-            minimum[row][bin] = minOf(minimum[row][bin], value)
-            maximum[row][bin] = maxOf(maximum[row][bin], value)
             samples[row][bin]++
-            if (value <= DARK_MAX) blackSamples[row][bin]++
-            if (value >= LIGHT_MIN) whiteSamples[row][bin]++
+            if (value <= DARK_MAX) {
+                blackSamples[row][bin]++
+                darkLumaSum[row][bin] += value
+            }
+            if (value >= LIGHT_MIN) {
+                whiteSamples[row][bin]++
+                lightLumaSum[row][bin] += value
+            }
         }
     }
 
@@ -39,10 +43,14 @@ internal class OpticalRoiAlignment {
         var best: Bounds? = null
         for (row in 0 until MAX_ROWS) {
             for (bin in 0 until BINS) {
-                val contrast = maximum[row][bin] - minimum[row][bin]
+                val darkCount = blackSamples[row][bin]
+                val lightCount = whiteSamples[row][bin]
+                val meanContrast = if (darkCount > 0 && lightCount > 0)
+                    (lightLumaSum[row][bin].toDouble() / lightCount - darkLumaSum[row][bin].toDouble() / darkCount)
+                    else 0.0
                 heights[bin] = if (samples[row][bin] >= MIN_SAMPLES &&
-                    blackSamples[row][bin] >= MIN_STATE_SAMPLES &&
-                    whiteSamples[row][bin] >= MIN_STATE_SAMPLES && contrast >= MIN_CONTRAST)
+                    darkCount >= MIN_STATE_SAMPLES &&
+                    lightCount >= MIN_STATE_SAMPLES && meanContrast >= MIN_MEAN_CONTRAST)
                     heights[bin] + 1 else 0
             }
             // Monotonic stack of (earliest start, height). When a taller bar is
@@ -82,13 +90,13 @@ internal class OpticalRoiAlignment {
     companion object {
         const val MAX_ROWS = 1024
         const val BINS = 32
-        const val MIN_CONTRAST = 48
         const val MIN_SAMPLES = 8
         const val MIN_STATE_SAMPLES = 3
         // Match the optical target's 72/184 grey levels; avoid requiring true black or white.
         const val DARK_MAX = 112
         const val LIGHT_MIN = 144
-        const val MIN_ROWS = 12
-        const val MIN_BINS = 4
+        const val MIN_MEAN_CONTRAST = 48.0
+        const val MIN_ROWS = 8
+        const val MIN_BINS = 3
     }
 }

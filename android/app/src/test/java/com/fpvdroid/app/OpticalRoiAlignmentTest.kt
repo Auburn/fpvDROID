@@ -80,6 +80,41 @@ class OpticalRoiAlignmentTest {
         assertNull("one bright outlier must not qualify as a dark/light grey target response", alignment.detect())
     }
 
+    @Test fun findsSmallTargetWhileSurroundingRoomRemainsVisible() {
+        val alignment = OpticalRoiAlignment()
+        // Static room detail fills the rest of the camera image. Only this small target region
+        // follows the alternating grey states; it must not need to fill the camera view.
+        repeat(8) { sample ->
+            for (row in 40 until 50) {
+                val bins = IntArray(32) { bin ->
+                    if (row in 40 until 50 && bin in 10 until 15) {
+                        if (sample % 2 == 0) 72 else 184
+                    } else {
+                        96 + ((row * 3 + bin * 5) % 28)
+                    }
+                }
+                alignment.add(row, bins)
+            }
+        }
+        val roi = alignment.detect()
+        assertNotNull("small changing target should be found against a static room", roi)
+        assertTrue(roi!!.rowBegin >= 40 && roi.rowEnd <= 50)
+        assertTrue(roi.binBegin >= 10 && roi.binEnd <= 15)
+        assertEquals(8, roi.rowCount)
+        assertEquals(3, roi.binCount)
+    }
+
+    @Test fun rejectsWeakAverageContrastDespiteDarkAndLightSamples() {
+        val alignment = OpticalRoiAlignment()
+        repeat(8) { sample ->
+            for (row in 0 until 40) {
+                val value = if (sample < 4) 100 else 145
+                alignment.add(row, IntArray(32) { value })
+            }
+        }
+        assertNull("small average separation is not reliable target evidence", alignment.detect())
+    }
+
     @Test fun ignoresMalformedRowsAndBins() {
         val alignment = OpticalRoiAlignment()
         alignment.add(-1, IntArray(32) { 0 })
