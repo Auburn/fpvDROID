@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 
 enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 
-/** The menu's tabs, in the rail's order. */
+/** The menu's tabs, in the rail's order. [title]: its name (a string resource). */
 enum class Tab(val title: Int) {
     CHANNEL(R.string.tab_channel), SPECTRUM(R.string.tab_spectrum), VIEW(R.string.tab_view),
     PICTURE(R.string.tab_picture), SIGNAL(R.string.tab_signal), DVR(R.string.tab_dvr)
@@ -176,7 +176,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
-    private val recordButton = PictureButton(ctx, ctx.getString(R.string.record)).apply { setOnClickListener { on.onRecord() } }
+    private val recordButton = PictureButton(ctx, str(R.string.record)).apply { setOnClickListener { on.onRecord() } }
     private val recordingDot = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(Skin.ERROR)  // a bright red indicator stays visible on the translucent dark surface
@@ -210,7 +210,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // Everything the pages read while they are built has to be declared above this point: Kotlin runs property
     // initialisers and init blocks in the order they are written.
     private val fitWords = listOf(R.string.scaling_fit_detail, R.string.scaling_stretch_detail, R.string.scaling_crop_detail)
-        .map { ctx.getString(it) }
+        .map { str(it) }
 
     init {
         // no background: behind the menu the screen is black but for the picture in the preview
@@ -347,7 +347,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val rail = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         railContent = rail
         for ((i, which) in Tab.entries.withIndex()) {
-            val t = label(context, context.getString(which.title), 15f, Skin.TEXT_2).apply {
+            val t = label(context, str(which.title), 15f, Skin.TEXT_2).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dpi(14f), 0, dpi(14f), 0)
                 isClickable = true
@@ -538,12 +538,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
         // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
-        val systems = listOf(context.getString(R.string.system_analog), context.getString(R.string.system_hdzero))
+        val systems = listOf(str(R.string.system_analog), str(R.string.system_hdzero))
         systemPicker = Segmented(context, systems, if (s.hdzero) 1 else 0) { i ->
             s.hdzero = i == 1
             syncChannel()
             if (s.channelMhz > 0) on.onTune()
-        }.apply { label = context.getString(R.string.picker_system) }
+        }.apply { label = str(R.string.picker_system) }
         head.addView(systemPicker, BandPickers.systemParams(head, systems.size))
         head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
         bands = BandPickers(head, s) { band ->
@@ -568,7 +568,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             p.addView(line, LinearLayout.LayoutParams(-1, dpi(60f)).apply { topMargin = dpi(if (r == 0) TILES_TOP_DP else TILE_GAP_DP) })
         }
         val scan = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        scanButton = PillButton(context, context.getString(R.string.scan)).apply { setOnClickListener { on.onScan() } }
+        scanButton = PillButton(context, str(R.string.scan)).apply { setOnClickListener { on.onScan() } }
         scan.addView(scanButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)))
         scan.addView(scanText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(14f) })
         val chips = HorizontalScrollView(context).apply {
@@ -693,6 +693,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     private fun percent(scale: Float) = (scale * 100).roundToInt()
 
+    /** The text [id] as it stands; with [args], filled in (which reads its % signs: not for text without any to fill). */
+    private fun str(id: Int): String = context.getString(id)
     private fun str(id: Int, vararg args: Any): String = context.getString(id, *args)
 
     /**

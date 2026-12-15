@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** The app's text [id] (strings.xml), with [args] filled in: what the app shows, in the tests' language. */
+internal fun str(id: Int): String = RuntimeEnvironment.getApplication().getString(id)
 internal fun str(id: Int, vararg args: Any): String = RuntimeEnvironment.getApplication().getString(id, *args)
 
 /**

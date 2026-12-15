@@ -22,7 +22,7 @@ data class Spot(val mhz: Double, val marker: Marker?, val channel: Channel?, val
     val digital: Boolean get() = kind != null || (marker != null && channel == null)
 }
 
-/** Whose channels the Spectrum tab marks: an analog band's, DJI's (one of its models) or HDZero's. */
+/** Whose channels the Spectrum tab marks: an analog band's, DJI's (one of its models) or HDZero's. [label]: a string resource. */
 enum class ChannelSystem(val label: Int) { ANALOG(R.string.system_analog), DJI(R.string.system_dji), HDZERO(R.string.system_hdzero) }
 
 /**

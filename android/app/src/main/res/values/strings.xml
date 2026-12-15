@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Every word the app shows, in English. A translation is a copy of this file in values-<language>/ (values-de/,
-  values-fr/ ...) with the same names and the text translated; any name it leaves out stays English.
+  The app's words, in English. A translation is a copy of this file in values-<language>/ (values-de/, values-fr/
+  ...) with the same names and the text translated; any name it leaves out stays English. The first one also needs
+  "locale|layoutDirection" taken out of configChanges in AndroidManifest.xml: with them there, a menu already open
+  keeps its old language when the phone's changes. Not here, but in the code: names (bands, channels, the Spectrum
+  tab's plans), the radio's own labels ("Wi-Fi 149") and its own words for a fault, the log.
 
   Writing text here:
   - An apostrophe needs a backslash: can\'t. So does a double quote: \".
   - %1$s, %1$d, %1$.0f ... are filled in by the app (a word, a whole number, a number rounded): keep them, in any
-    order the language needs. A percent sign of its own is written %%.
+    order the language needs. In a text that has any of them, a percent sign of its own is written %%; in one
+    without, a single %.
+  - <plurals>: one text for each way the language counts (one, few, many, other ...).
   - \n starts a new line.
   - translatable="false": a name or a unit, the same in every language.
 -->
@@ -107,8 +112,8 @@
     <!-- ======================================================================== Signal tab -->
     <string name="sample_rate">SDR sample rate MS/s</string>
     <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out</string>
-    <string name="sample_rate_40">40</string>
-    <string name="sample_rate_20">20</string>
+    <string name="sample_rate_40" translatable="false">40</string>
+    <string name="sample_rate_20" translatable="false">20</string>
     <string name="diversity">Diversity</string>
     <string name="diversity_detail">Combine adds both of the adapter\'s antennas. Best uses the cleaner one, for less processing</string>
     <string name="diversity_off">Off</string>
@@ -125,15 +130,18 @@
 
     <!-- The figures at the foot of the Signal tab, joined by " · ":
          USB 3 · 40 MS/s · gain 30 dB · processing 46% · 0 dropped · 0 restarts -->
-    <string name="stats_usb3">USB 3</string>
-    <string name="stats_usb2">USB 2</string>
+    <string name="stats_usb3" translatable="false">USB 3</string>
+    <string name="stats_usb2" translatable="false">USB 2</string>
     <string name="stats_rate">%1$.0f MS/s</string>
     <!-- after the rate, when the radio fell back from 40 to 20 by itself -->
     <string name="stats_fallback">(40 kept dropping out)</string>
     <string name="stats_gain">gain %1$.0f dB</string>
     <string name="stats_processing">processing %1$.0f%%</string>
     <string name="stats_dropped">%1$d dropped</string>
-    <string name="stats_restarts">%1$d restarts</string>
+    <plurals name="stats_restarts">
+        <item quantity="one">%1$d restart</item>
+        <item quantity="other">%1$d restarts</item>
+    </plurals>
     <!-- a line of its own, with two antennas -->
     <string name="stats_antennas">Antenna A %1$.0f dB · B %2$.0f dB</string>
     <string name="stats_combined">combined</string>
@@ -169,7 +177,8 @@
     <string name="a11y_spectrum_nothing">Nothing measured yet</string>
     <string name="a11y_spectrum_in_use">In use: %1$s</string>
     <string name="a11y_spectrum_wifi">Wi-Fi: %1$s</string>
-    <string name="a11y_wifi_network">%1$s, %2$s</string>
+    <!-- a chip or a network and its note ("Wi-Fi 149, in use") -->
+    <string name="a11y_noted">%1$s, %2$s</string>
 
     <!-- ======================================================================== DVR tab -->
     <string name="dvr_auto_record">Auto-record</string>
@@ -212,7 +221,21 @@
     <string name="save">Save</string>
     <!-- said when a clip has been saved -->
     <string name="dvr_saved">Saved %1$s</string>
-    <string name="dvr_frames_dropped">%1$s (%2$d DVR frames dropped)</string>
+    <!-- the same or dvr_failed (%1$s), where the recorder fell behind -->
+    <plurals name="dvr_frames_dropped">
+        <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
+        <item quantity="other">%1$s (%2$d DVR frames dropped)</item>
+    </plurals>
+    <!-- said when there is no clip: a failure of Android's own (its words), or one of those below -->
+    <string name="dvr_failed">DVR: %1$s</string>
+    <string name="dvr_cannot_start">Cannot start DVR</string>
+    <string name="dvr_no_input">DVR input is unavailable</string>
+    <string name="dvr_no_encoder">No hardware encoder could start for this feed and bitrate setting</string>
+    <string name="dvr_cannot_create">Cannot create DVR file</string>
+    <string name="dvr_cannot_publish">Cannot publish DVR file</string>
+    <string name="dvr_encoder_refused">Cannot submit picture to encoder</string>
+    <string name="dvr_encoder_stuck">Encoder timed out finishing the clip</string>
+    <string name="dvr_no_pictures">No complete pictures to save</string>
 
     <!-- ======================================================================== the status
          A headline over the small picture in the rail, the detail along the top of the menu (and over the picture
@@ -272,6 +295,9 @@
     <string name="link_radio_stopped">The radio stopped.</string>
     <string name="link_no_data">The adapter stopped sending data.</string>
     <string name="link_froze">The adapter\'s USB link froze.</string>
-    <!-- %1$d times in %2$d minutes -->
-    <string name="link_froze_often">The USB link froze %1$d times in %2$d minutes. Another phone or adapter may do better.</string>
+    <!-- %1$d times (3 or more) in %2$d minutes -->
+    <plurals name="link_froze_often">
+        <item quantity="one">The USB link froze %1$d time in %2$d minutes. Another phone or adapter may do better.</item>
+        <item quantity="other">The USB link froze %1$d times in %2$d minutes. Another phone or adapter may do better.</item>
+    </plurals>
 </resources>

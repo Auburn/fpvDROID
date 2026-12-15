@@ -10,7 +10,7 @@ import android.provider.MediaStore
 
 /** The clips in the folder: how many, their bytes and their length (0 for one the media scanner has not read yet). */
 data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
-    /** "3 clips · 412 MB · 9 min 12 s", or "No clips", in [res]' language. */
+    /** "3 clips · 412 MB · 9 min 12 s", or "No clips", in the language of [res]. */
     fun summary(res: Resources): String {
         if (count == 0) return res.getString(R.string.dvr_no_clips)
         val clips = res.getQuantityString(R.plurals.dvr_clips, count, count)
@@ -25,7 +25,7 @@ data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
             s < 3600 -> res.getString(R.string.length_min_s, s / 60, s % 60)
             else -> res.getString(R.string.length_h_min, s / 3600, s % 3600 / 60)
         }
-        return "$clips · $size · $length"
+        return listOf(clips, size, length).joinToString(SEP)
     }
 }
 

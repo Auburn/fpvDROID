@@ -45,8 +45,8 @@ internal class DvrControl(
     private val ui: Handler,
     /** A clip has been saved, or has failed while it was made: what to say (already in the log). */
     private val finished: (String) -> Unit,
-    /** No clip could be started: what to say. */
-    private val refused: (String) -> Unit,
+    /** No clip could be started: what to say (null: the failure did not say why). */
+    private val refused: (String?) -> Unit,
     private val encodersFound: (Map<DvrFormat, List<DvrEncoder>>) -> Unit,
     private val clipsCounted: (DvrClips) -> Unit,
 ) {
@@ -136,7 +136,7 @@ internal class DvrControl(
                 }
             }, s, feed)
         } catch (e: Exception) {
-            refused(e.message ?: "Cannot start DVR")
+            refused(e.message)
         }
     }
 

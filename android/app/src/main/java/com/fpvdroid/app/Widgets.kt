@@ -579,7 +579,7 @@ class FoundChip(
     private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.REGULAR; textSize = sp(12.5f); color = Skin.TEXT_3 }
     private val box = RectF()
 
-    init { isClickable = true; contentDescription = if (note != null) ctx.getString(R.string.a11y_wifi_network, title, note) else title }
+    init { isClickable = true; contentDescription = if (note != null) ctx.getString(R.string.a11y_noted, title, note) else title }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(
         (text.measureText(title) + if (note != null) small.measureText(note) + dp(36f) else dp(52f)).roundToInt(), dpi(36f))

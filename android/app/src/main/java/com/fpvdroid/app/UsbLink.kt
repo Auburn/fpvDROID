@@ -437,7 +437,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         val minutes = WEDGE_WINDOW_MS / 60000
         engine.log("link: the USB data path wedged ($n in $minutes min): opening the adapter again at once; " +
             status.rxError)
-        reopenAtOnce(if (n >= WEDGE_ADVICE_COUNT) ctx.getString(R.string.link_froze_often, n, minutes)
+        reopenAtOnce(if (n >= WEDGE_ADVICE_COUNT) ctx.resources.getQuantityString(R.plurals.link_froze_often, n, n, minutes)
         else ctx.getString(R.string.link_froze))
     }
 

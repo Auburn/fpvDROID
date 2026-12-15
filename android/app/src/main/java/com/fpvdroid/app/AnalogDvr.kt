@@ -61,17 +61,16 @@ internal fun startDvrInput(open: () -> Boolean, feed: () -> Unit, close: () -> U
     return worker
 }
 
-internal fun <T> startDvrCandidate(candidates: List<DvrCandidate>, start: (DvrCandidate) -> T): T {
-    var lastError: Exception? = null
+/** The first of [candidates] to start; null: none does (logcat has each one's reason). */
+internal fun <T : Any> startDvrCandidate(candidates: List<DvrCandidate>, start: (DvrCandidate) -> T): T? {
     for (candidate in candidates) {
         try {
             return start(candidate)
         } catch (e: Exception) {
             android.util.Log.w("fpvDROID", "DVR: ${candidate.encoder.name} rejected ${candidate.output}", e)
-            lastError = e
         }
     }
-    throw IllegalStateException("No hardware encoder could start for this feed and bitrate setting", lastError)
+    return null
 }
 
 /** One foreground recording. The main thread starts and stops it, the input worker (native: [DvrInput.run]) puts
@@ -88,7 +87,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
     /** On the main thread, as is [done]. The handle stays valid until both workers have returned. */
     fun start(done: (String) -> Unit) {
         handle = DvrInput.begin(std.lines)
-        check(handle != 0L) { "DVR input is unavailable" }
+        check(handle != 0L) { str(R.string.dvr_no_input) }
         val main = Handler(Looper.getMainLooper())
         thread(name = "DVR output") {
             // First, so that the codec's and the muxer's threads, which this one starts, inherit its cores.
@@ -96,13 +95,14 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
             val result = try {
                 saveClip()
             } catch (e: Exception) {
-                "DVR: ${e.message ?: e.javaClass.simpleName}"
+                context.getString(R.string.dvr_failed, e.message ?: e.javaClass.simpleName)
             }
             main.post {
                 stop()
                 val drops = DvrInput.dispose(handle)
                 handle = 0
-                done(if (drops == 0) result else context.getString(R.string.dvr_frames_dropped, result, drops))
+                done(if (drops == 0) result
+                    else context.resources.getQuantityString(R.plurals.dvr_frames_dropped, drops, result, drops))
             }
         }
     }
@@ -113,6 +113,9 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
 
     override val stopping: Boolean get() = handle != 0L && DvrInput.stopped(handle)
 
+    /** What went wrong, said to the user by a toast (a failure of Android's own says it in Android's words). */
+    private fun str(id: Int): String = context.getString(id)
+
     private fun saveClip(): String {
         val resolver = context.contentResolver
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
@@ -122,13 +125,13 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
             put(MediaStore.Video.Media.RELATIVE_PATH, DvrFolder.PATH)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
-        val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) { "Cannot create DVR file" }
+        val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) { str(R.string.dvr_cannot_create) }
         var published = false
         try {
             checkNotNull(resolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor) }
             values.clear()
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            check(resolver.update(uri, values, null, null) == 1) { "Cannot publish DVR file" }
+            check(resolver.update(uri, values, null, null) == 1) { str(R.string.dvr_cannot_publish) }
             published = true
             return context.getString(R.string.dvr_saved, "${DvrFolder.PATH}/$name")
         } finally {
@@ -158,7 +161,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
                 try { surface?.release() } finally { codec?.release() }
                 throw e
             }
-        }
+        } ?: error(str(R.string.dvr_no_encoder))
     }
 
     private fun encode(fd: FileDescriptor) {
@@ -183,7 +186,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
         try {
             val ended = DvrInput.run(handle)
             if (abandoned) return
-            check(ended == 0) { "Cannot submit picture to encoder" }
+            check(ended == 0) { str(R.string.dvr_encoder_refused) }
             eosAt = SystemClock.elapsedRealtime()
             codec.signalEndOfInputStream()
         } catch (e: Exception) {
@@ -218,10 +221,10 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
                 if (stopAt == 0L && DvrInput.stopped(handle)) stopAt = SystemClock.elapsedRealtime()
                 val finishing = maxOf(stopAt, eosAt)
                 if (finishing > 0 && SystemClock.elapsedRealtime() - maxOf(finishing, lastOutput) > 5000)
-                    error("Encoder timed out finishing the clip")
+                    error(str(R.string.dvr_encoder_stuck))
             }
         }
-        check(samples > 0) { "No complete pictures to save" }
+        check(samples > 0) { str(R.string.dvr_no_pictures) }
         mux.stop()  // finalizes the MP4 before the pending MediaStore entry is published
     }
 }

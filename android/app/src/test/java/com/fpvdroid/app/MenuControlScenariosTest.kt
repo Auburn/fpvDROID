@@ -11,7 +11,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Duration
 
@@ -148,8 +147,8 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         waitUntil("the new clip counted") { row.detailView.text.startsWith("4 clips") }
         assertEquals("4 clips · 1.4 GB · 1 h 2 min in Movies/fpvDROID", row.detailView.text.toString())
-        assertEquals("1 clip · 800 kB · 42 s", DvrClips(1, 800_000, 42_000).summary(RuntimeEnvironment.getApplication().resources))
-        assertEquals("No clips", DvrClips(0, 0, 0).summary(RuntimeEnvironment.getApplication().resources))
+        assertEquals("1 clip · 800 kB · 42 s", DvrClips(1, 800_000, 42_000).summary(app.resources))
+        assertEquals("No clips", DvrClips(0, 0, 0).summary(app.resources))
     }
 
     @Test
@@ -213,7 +212,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
                 events.add("close $mime on owner=${Thread.currentThread() === owner}")
             })
         }
-        input.join()
+        checkNotNull(input).join()
         assertEquals(listOf("open video/hevc", "close video/hevc on owner=true", "open video/avc",
             "feed video/avc on owner=true", "close video/avc on owner=true"), events)
     }

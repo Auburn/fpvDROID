@@ -1,8 +1,8 @@
 package com.fpvdroid.app
 
 /**
- * Is the phone keeping up with the watch: what brings up the overload advice (R.string.overload_advice), from one status poll to the
- * next.
+ * Is the phone keeping up with the watch: what brings up the overload advice (R.string.overload_advice), from one
+ * status poll to the next.
  *
  * The phone's own processing says no at once, and for [HOLD_MS] after: a block lost in the queue behind the USB link
  * or before the decoder, or a processing thread over [FULL_LOAD] of its time. Blocks the adapter's stream gave up on

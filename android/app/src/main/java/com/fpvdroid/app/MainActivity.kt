@@ -23,6 +23,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 import com.fpvdroid.app.RadioStatus.Mode
 import java.io.File
 import kotlin.math.abs
@@ -48,6 +49,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val ui = Handler(Looper.getMainLooper())
     private val engine = Engine.get()
     private lateinit var settings: Settings
+    private val words = StatusWords(this)
     private lateinit var dvr: DvrControl
     private lateinit var link: UsbLink
 
@@ -117,10 +119,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         settings = Settings(this)
         dvr = DvrControl(engine, Recorder.get(this), settings, ui, finished = { result ->
             if (foreground) {
-                android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
+                toast(result)
                 refresh()
             }
-        }, refused = { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show() },
+        }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
             encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) })
         engine.init(dataDir().absolutePath + "/fpvdroid.log")
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
@@ -573,36 +575,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         return Spectrum.parse(engine.spectrum(lo * 1e6, hi * 1e6))
     }
 
-    private fun linkState(): MenuState = linkHeadline().let { st ->
+    private fun linkState(): MenuState = words.link(link).let { st ->
         // trouble: the Signal tab says it again, with the radio's own words for what went wrong (the status line
         // keeps to plain words, and a small screen may cut even those short)
         if (st.tone == Tone.WARN || st.tone == Tone.ERROR)
             st.copy(stats = listOf(st.detail, link.cause).filter { it.isNotEmpty() }.joinToString("\n"))
         else st
-    }
-
-    private fun linkHeadline(): MenuState = when (link.state) {
-        UsbLink.State.NO_ADAPTER ->
-            MenuState(Tone.IDLE, getString(R.string.status_no_adapter), getString(R.string.status_no_adapter_detail))
-        UsbLink.State.PERMISSION ->
-            MenuState(Tone.BUSY, getString(R.string.status_permission), getString(R.string.status_permission_detail))
-        UsbLink.State.DENIED -> MenuState(Tone.WARN, getString(R.string.status_denied), getString(R.string.status_denied_detail),
-            getString(R.string.status_denied_action))
-        UsbLink.State.SWITCHING ->
-            MenuState(Tone.BUSY, getString(R.string.status_switching), getString(R.string.status_switching_detail))
-        UsbLink.State.OPENING ->
-            MenuState(Tone.BUSY, getString(R.string.status_opening), link.message.ifEmpty { getString(R.string.status_opening_detail) })
-        UsbLink.State.REOPENING ->
-            MenuState(Tone.BUSY, getString(R.string.status_reopening), link.message.ifEmpty { getString(R.string.status_reopening_detail) })
-        UsbLink.State.WAITING ->
-            MenuState(Tone.WARN, getString(R.string.status_waiting), link.message, getString(R.string.status_waiting_action))
-        UsbLink.State.FAILED ->
-            MenuState(Tone.ERROR, getString(R.string.status_failed), link.message, getString(R.string.status_try_again))
-        // (asked for USB 3 before and back without it: only plugging it in again makes the adapter try once more,
-        // which is what has brought a good cable's link back; trying again from here would change nothing)
-        UsbLink.State.USB2 -> if (link.switchSpent) MenuState(Tone.WARN, getString(R.string.status_usb2), getString(R.string.status_usb2_replug))
-            else MenuState(Tone.WARN, getString(R.string.status_usb2), getString(R.string.status_usb2_detail), getString(R.string.status_try_again))
-        UsbLink.State.RUNNING -> MenuState()
     }
 
     private fun radioState(): MenuState {
@@ -653,32 +631,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, now)
         // in the log beside the radio's own status line of a watch, and through a stream test, which has none
         if (mode == Mode.WATCH || testRunning) phone.watching(now)
-        val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab
 
         val undecoded = st.undecodedMode?.let { getString(R.string.undecoded_mode_advice, it) }
-        val name = channelAt(watchHz / 1e6)?.name
-        val where = (if (st.hdzero) getString(R.string.system_hdzero) + " " else "") + (if (name != null) "$name$SEP" else "") +
-            getString(R.string.mhz, (watchHz / 1e6).roundToInt())   // finite: RadioStatus
-        val stats = buildString {
-            append(getString(if (st.usb3) R.string.stats_usb3 else R.string.stats_usb2))
-            if (st.watchMsps > 0) append(SEP).append(getString(R.string.stats_rate, st.watchMsps))
-            if (st.fallback) append(" ").append(getString(R.string.stats_fallback))
-            if (st.watchMsps > 0 && st.gainAuto) append(SEP).append(getString(R.string.stats_gain, st.gainDb))
-            append(SEP).append(getString(R.string.stats_processing, st.load * 100))
-            append(SEP).append(getString(R.string.stats_dropped, dropped))
-            append(SEP).append(getString(R.string.stats_restarts, st.restarts))
-            if (mode == Mode.WATCH && locked) pictureDelay()?.let { append("\n").append(it) }
-            st.antennas?.let { a ->
-                val each = "\n" + getString(R.string.stats_antennas, a.snrA, a.snrB) + SEP
-                when (a.diversity) {
-                    // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
-                    Diversity.COMBINE -> append(each).append(
-                        if (st.hdzero) getString(R.string.stats_combined) else getString(R.string.stats_together, a.snrC))
-                    Diversity.BEST -> append(each).append(getString(if (a.active == 1) R.string.stats_using_b else R.string.stats_using_a))
-                    Diversity.OFF -> {}
-                }
-            }
-        }
+        val where = words.channel(channelAt(watchHz / 1e6)?.name, watchHz / 1e6, st.hdzero)
+        val stats = words.figures(st, if (mode == Mode.WATCH && locked) pictureDelay() else null)
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
@@ -703,12 +659,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     base.copy(tone = Tone.WARN, headline = where, detail = advice,
                         stats = "$advice ${getString(R.string.overload_rate_advice)}\n$stats")
                 }
-                locked -> base.copy(tone = Tone.LIVE, headline = where, detail = buildString {
-                    append(v?.std ?: "")
-                    if (v?.colour == false) append(SEP).append(getString(R.string.status_black_and_white))
-                    append(SEP).append(getString(R.string.status_fps, v?.fps ?: 0.0))
-                    st.snrDb?.let { append(SEP).append(getString(R.string.status_db, it)) }
-                })
+                v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb))
                 noVideoFound -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_still_looking))
                 else -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_looking))
             }
@@ -825,20 +776,14 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     /**
      * How old the picture is on screen, for the Signal tab: from the adapter taking its top and bottom lines to the
      * display showing them, or, where the display does not say when it shows a frame, to the frame being handed
-     * to it. null: nothing measured.
+     * to it. null: the radio does not say.
      */
-    private fun pictureDelay(): String? {
-        val d = try { PictureDelay.parse(engine.latency()) } catch (e: org.json.JSONException) { return null }
-        // as far along as the display lets it be measured
-        val (ends, words) = d.shown?.let { it to R.string.picture_delay }
-            ?: d.expected?.let { it to if (d.front) R.string.picture_delay_front else R.string.picture_delay }
-            ?: d.queued?.let { it to R.string.picture_delay_queued }
-            ?: return null
-        val hz = if (d.refreshHz > 0) SEP + getString(R.string.picture_delay_display, d.refreshHz) else ""
-        return getString(words, ends.topMs, ends.bottomMs) + hz
-    }
+    private fun pictureDelay(): PictureDelay? =
+        try { PictureDelay.parse(engine.latency()) } catch (e: org.json.JSONException) { null }
 
     // ---------------------------------------------------------------------------------------- UI
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
     private fun dp(v: Float) = v * resources.displayMetrics.density
 
     @SuppressLint("ClickableViewAccessibility")
@@ -945,8 +890,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     companion object {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
-        /** Between the figures on a line of the status or the Signal tab. */
-        const val SEP = " · "
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null
