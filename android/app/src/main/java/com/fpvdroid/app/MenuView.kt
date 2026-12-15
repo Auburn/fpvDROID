@@ -285,8 +285,23 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      */
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        val at = Rect(0, 0, preview.width, preview.height)
-        offsetDescendantRectToMyCoords(preview, at)
+        updatePreviewPosition()
+    }
+
+    /**
+     * Report the preview in window coordinates relative to this menu. Unlike descendant layout bounds,
+     * getLocationInWindow includes the rail's animated translation and any scroll offset. The native renderer
+     * uses this rectangle to clip the live picture, so leaving out a translation creates a visible displaced strip.
+     */
+    private fun updatePreviewPosition() {
+        if (!::preview.isInitialized || preview.width <= 0 || preview.height <= 0) return
+        val menuLocation = IntArray(2)
+        val previewLocation = IntArray(2)
+        getLocationInWindow(menuLocation)
+        preview.getLocationInWindow(previewLocation)
+        val left = previewLocation[0] - menuLocation[0]
+        val top = previewLocation[1] - menuLocation[1]
+        val at = Rect(left, top, left + preview.width, top + preview.height)
         if (at != previewAt) {
             previewAt.set(at)
             on.onPreview(at.left, at.top, at.right, at.bottom, preview.radius)
@@ -304,8 +319,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         body.visibility = View.VISIBLE
         body.alpha = 0f
         body.translationY = dp(10f)
+        updatePreviewPosition()
         body.animate().alpha(1f).translationY(0f).setDuration(OPEN_MS).setInterpolator(DecelerateInterpolator(1.5f))
-            .withEndAction(null).start()
+            .setUpdateListener { updatePreviewPosition() }
+            .withEndAction { updatePreviewPosition() }.start()
     }
 
     /** The rail and the card go; the status line stays in its place while it has something to say. */
@@ -317,6 +334,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         render(state)
         body.animate().cancel()
         body.animate().alpha(0f).translationY(dp(10f)).setDuration(CLOSE_MS).setInterpolator(DecelerateInterpolator(1.5f))
+            .setUpdateListener { updatePreviewPosition() }
             .withEndAction { body.visibility = View.INVISIBLE }.start()   // not GONE: the preview keeps its place
     }
 

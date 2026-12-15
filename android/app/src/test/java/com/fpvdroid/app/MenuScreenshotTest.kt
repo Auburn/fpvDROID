@@ -11,7 +11,10 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -362,6 +365,49 @@ class MenuScreenshotTest {
     // ---------------------------------------------------------------- tablet, 2560 x 1600 at 320 dpi
     @Test @Config(qualifiers = TABLET)
     fun tabletChannel() = shoot("tablet_channel", Tab.CHANNEL, live, 2560, 1600, tuned)
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun previewBoundsTrackAnimatedRailTranslation() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val prefs = activity.getSharedPreferences("preview-motion", Context.MODE_PRIVATE)
+        val quiet = Quiet()
+        val menu = MenuView(activity, Settings(prefs), quiet)
+        activity.setContentView(menu)
+        layout(menu, 2560, 1600)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        fun findPreview(view: View): PreviewTile? {
+            if (view is PreviewTile) return view
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) findPreview(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        val preview = findPreview(menu)
+        assertNotNull("menu contains its preview tile", preview)
+
+        fun assertReportedBoundsMatchWindowPosition() {
+            val menuAt = IntArray(2)
+            val previewAt = IntArray(2)
+            menu.getLocationInWindow(menuAt)
+            preview!!.getLocationInWindow(previewAt)
+            assertEquals((previewAt[0] - menuAt[0]).toFloat(), quiet.preview.left, 0.5f)
+            assertEquals((previewAt[1] - menuAt[1]).toFloat(), quiet.preview.top, 0.5f)
+            assertEquals((previewAt[0] - menuAt[0] + preview.width).toFloat(), quiet.preview.right, 0.5f)
+            assertEquals((previewAt[1] - menuAt[1] + preview.height).toFloat(), quiet.preview.bottom, 0.5f)
+        }
+
+        menu.close()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(260))
+        assertReportedBoundsMatchWindowPosition()
+
+        menu.open()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(90))
+        assertReportedBoundsMatchWindowPosition()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400))
+        assertReportedBoundsMatchWindowPosition()
+    }
 
     companion object {
         const val PHONE = "w914dp-h411dp-land-420dpi"
