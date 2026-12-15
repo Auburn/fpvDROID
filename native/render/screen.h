@@ -107,6 +107,8 @@ public:
       if (f.y0 == 0 && f.times.t_first > 0) _top_t = f.times.t_first;
       if (f.finished() && f.times.t_last > 0) _bottom_t = f.times.t_last;
       _have = true;
+      // A low-latency picture can arrive as several strips; count it once on its final strip.
+      if (f.finished()) _frames_posted.fetch_add(1, std::memory_order_relaxed);
     }
     _cv.notify_one();
   }
@@ -145,6 +147,16 @@ public:
   // are queued, and nothing brought that timing up to date after a mode change: on a Pixel 8 Pro it said 120 Hz
   // after the panel went to 60).
   void set_display_hz(float hz) { _display_hz = hz > 0 ? hz : 0.f; }
+
+  // End-to-end delivery counters for diagnosing whether decoded frames reach an Android window.
+  std::string render_json() const {
+    return "{\"frames_posted\":" + std::to_string(_frames_posted.load(std::memory_order_relaxed)) +
+        ",\"render_submissions\":" + std::to_string(_render_submissions.load(std::memory_order_relaxed)) +
+        ",\"swap_successes\":" + std::to_string(_swap_successes.load(std::memory_order_relaxed)) +
+        ",\"swap_failures\":" + std::to_string(_swap_failures.load(std::memory_order_relaxed)) +
+        ",\"surface_ready\":" + std::string(_surface_ready.load(std::memory_order_relaxed) ? "true" : "false") +
+        ",\"last_swap_error\":" + std::to_string(_last_swap_error.load(std::memory_order_relaxed)) + "}";
+  }
 
   // The picture's delay over the last second or so (latency.h), as JSON for the app.
   std::string latency_json() {
@@ -384,6 +396,7 @@ private:
   }
 
   void drop_surface() {
+    _surface_ready.store(false, std::memory_order_relaxed);
     _timing.detach();
     _front.stop();
     if (_surf != EGL_NO_SURFACE) {
@@ -415,6 +428,7 @@ private:
     // newest one. Waiting would add up to a refresh period of delay and stall this thread behind it.
     eglSwapInterval(_dpy, 0);
     _timing.attach(_dpy, _surf);
+    _surface_ready.store(true, std::memory_order_relaxed);
     _lat.forget();
     if (!_gl_ready) {
       _gl_ready = _gl.init();
@@ -460,6 +474,8 @@ private:
     }
     const double t_pre = now_s();
     const bool swapped = eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor it changed
+    _render_submissions.fetch_add(1, std::memory_order_relaxed);
+    if (swapped) _swap_successes.fetch_add(1, std::memory_order_relaxed);
     const double t_swap = now_s();
     if (front && swapped) _front.swapped(_timing);
     p.swap_ms = static_cast<float>((t_swap - t_pre) * 1e3);
@@ -476,6 +492,8 @@ private:
     latency_window(t_swap);
     if (!swapped) {
       const EGLint e = eglGetError();
+      _swap_failures.fetch_add(1, std::memory_order_relaxed);
+      _last_swap_error.store(e, std::memory_order_relaxed);
       KP_LOGW("screen: swap failed (0x%x)", e);
       if (e == EGL_CONTEXT_LOST) restart_egl(false);  // the GPU was reset under us: everything GL is gone
     }
@@ -649,7 +667,10 @@ private:
   double _lat_t0 = 0;
   uint64_t _lat_logged = 0;
   float _refresh_hz = 0;  // the display's, as last known (refresh_hz)
-  std::thread _th;
+  std::atomic<uint64_t> _frames_posted{0}, _render_submissions{0}, _swap_successes{0}, _swap_failures{0};
+  std::atomic<bool> _surface_ready{false};
+  std::atomic<int> _last_swap_error{0};
+  std::thread _th;  // constructed last: the render thread must not observe uninitialised counters
 };
 
 }  // namespace kp

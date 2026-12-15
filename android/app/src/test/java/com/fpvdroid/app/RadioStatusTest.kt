@@ -69,6 +69,55 @@ class RadioStatusTest {
     }
 
     @Test
+    fun assemblerAndFrameGateDiagnosticsAreParsedAndSanitized() {
+        val fusion = RadioStatus.parse("""{"fusion":{
+            "assembler_accepted_rows":242,"assembler_rejected_rows":5,"assembler_invalid_rows":1,
+            "assembler_field_start_rejections":3,"assembler_row_order_rejections":1,
+            "assembler_published_batches":8,"assembler_completed_fields":1,"assembler_aborted_fields":2,
+            "assembler_active_rows":17,"assembler_waiting_for_row_zero":true,"assembler_last_reject":3,
+            "frame_gate_forwarded":12,"frame_gate_hidden":2
+        }}""").fusion!!
+        assertEquals(242L, fusion.assemblerAcceptedRows)
+        assertEquals(5L, fusion.assemblerRejectedRows)
+        assertEquals(1L, fusion.assemblerInvalidRows)
+        assertEquals(3L, fusion.assemblerFieldStartRejects)
+        assertEquals(1L, fusion.assemblerRowOrderRejects)
+        assertEquals(8L, fusion.assemblerPublishedBatches)
+        assertEquals(1L, fusion.assemblerCompletedFields)
+        assertEquals(2L, fusion.assemblerAbortedFields)
+        assertEquals(17, fusion.assemblerActiveRows)
+        assertEquals(true, fusion.assemblerWaitingForRowZero)
+        assertEquals(3, fusion.assemblerLastReject)
+        assertEquals(12L, fusion.frameGateForwarded)
+        assertEquals(2L, fusion.frameGateHidden)
+
+        val sanitized = RadioStatus.parse("""{"fusion":{
+            "assembler_accepted_rows":-1,"assembler_active_rows":-2,"assembler_last_reject":99,
+            "frame_gate_forwarded":-3
+        }}""").fusion!!
+        assertEquals(0L, sanitized.assemblerAcceptedRows)
+        assertEquals(0, sanitized.assemblerActiveRows)
+        assertEquals(3, sanitized.assemblerLastReject)
+        assertEquals(0L, sanitized.frameGateForwarded)
+    }
+
+    @Test
+    fun androidRenderDiagnosticsAreParsedAndRemainOptional() {
+        val status = RadioStatus.parse("""{"render":{
+            "frames_posted":120,"render_submissions":80,"swap_successes":78,
+            "swap_failures":2,"surface_ready":true,"last_swap_error":12299
+        }}""")
+        val render = status.render!!
+        assertEquals(120L, render.framesPosted)
+        assertEquals(80L, render.renderSubmissions)
+        assertEquals(78L, render.swapSuccesses)
+        assertEquals(2L, render.swapFailures)
+        assertEquals(true, render.surfaceReady)
+        assertEquals(12299, render.lastSwapError)
+        assertEquals(null, RadioStatus.parse("""{"mode":"watch"}""").render)
+    }
+
+    @Test
     fun unavailableAntennaRssiIsNotPresentedAsARealMeasurement() {
         val antennas = RadioStatus.parse("""{"antennas":{"diversity":"fusion","snr_a":-99,"snr_b":24.6,"snr_c":"NaN"}}""").antennas!!
         assertEquals(null, antennas.snrA)

@@ -72,6 +72,7 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         fake.dropped = 1   // behind the link: that is the phone's own processing, and one is enough
         advance(500)
         assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertTrue("exact trigger: ${statsText()}", statsText().contains("Keep-up trigger: application queues dropped 1 new block(s)"))
         advance(6000)   // no more of them: the warning goes after 5 s
         assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
         assertEquals(State.RUNNING, link.state)
@@ -110,6 +111,7 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         fake.streamDropped = 41; fake.lateBusy = KeepingUp.LATE_BLOCKS.toLong()
         advance(500)
         assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertTrue("exact trigger: ${statsText()}", statsText().contains("Keep-up trigger: adapter lost 3 blocks while processing was busy"))
         advance(3000)
         assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
         fake.lateBusy = 1   // the others have left the window

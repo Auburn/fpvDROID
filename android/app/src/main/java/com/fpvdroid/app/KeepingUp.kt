@@ -17,18 +17,33 @@ class KeepingUp(private val log: (String) -> Unit) {
     private var queuedSeen = 0L   // the queues' count of lost blocks at the last poll
     private var heldUntil = 0L
     private var behind = false    // the answer at the last poll
+    var triggerReason: String? = null
+        private set
 
     /** The radio was opened anew: its queues count from 0 again. */
     fun radioUp() {
         queuedSeen = 0
+        heldUntil = 0
+        triggerReason = null
     }
 
     /** Whether the phone is falling behind, after the radio said [st]. [now]: ms of the uptime clock. */
     fun update(st: RadioStatus, watching: Boolean, now: Long): Boolean {
         val queued = st.queueDropped + st.decodeDropped
-        if (watching && (queued > queuedSeen || st.load > FULL_LOAD)) heldUntil = now + HOLD_MS
+        val newlyDropped = (queued - queuedSeen).coerceAtLeast(0L)
+        if (watching && newlyDropped > 0) {
+            heldUntil = now + HOLD_MS
+            triggerReason = "application queues dropped $newlyDropped new block(s)"
+        } else if (watching && st.load > FULL_LOAD) {
+            heldUntil = now + HOLD_MS
+            triggerReason = "processing thread load %.0f%% exceeds %.0f%%".format(java.util.Locale.US, st.load * 100, FULL_LOAD * 100)
+        }
+        if (watching && st.lateBusy >= LATE_BLOCKS) {
+            triggerReason = "adapter lost ${st.lateBusy} blocks while processing was busy"
+        }
         queuedSeen = queued
         val b = watching && (now < heldUntil || st.lateBusy >= LATE_BLOCKS)
+        if (!b) triggerReason = null
         if (b != behind) {
             behind = b
             log("app: can't keep up: advice %s (busier thread %.0f%%, lost in the app's queues %d, by the adapter's stream while busy lately %d)"

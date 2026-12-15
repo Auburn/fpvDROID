@@ -35,13 +35,15 @@ public:
   void set_enabled(bool on) { _on = on; }
   // A radio opened anew: nothing waiting to be hidden, the count from 0.
   void reset();
-  uint64_t hidden() const { return _hidden; }
+  uint64_t hidden() const { return _hidden.load(std::memory_order_relaxed); }
+  uint64_t forwarded() const { return _forwarded.load(std::memory_order_relaxed); }
 
 private:
   FrameSink _out;
   std::atomic<bool> _on{true};
   std::atomic<int> _left{0};  // pictures still to hide
   std::atomic<uint64_t> _hidden{0};
+  std::atomic<uint64_t> _forwarded{0};
   int64_t _last_ms = std::numeric_limits<int64_t>::min() / 2;  // when frames were last marked (decode thread)
 };
 

@@ -108,6 +108,29 @@ class RadioStatus private constructor(s: JSONObject) {
         val clockObservations = o.optLong("clock_observations").coerceAtLeast(0L)
         val registrationValid = o.optBoolean("registration_valid")
         val registrationConfidence = o.num("registration_confidence").toFloat().coerceIn(0f, 1f)
+        val assemblerAcceptedRows = o.optLong("assembler_accepted_rows").coerceAtLeast(0L)
+        val assemblerRejectedRows = o.optLong("assembler_rejected_rows").coerceAtLeast(0L)
+        val assemblerInvalidRows = o.optLong("assembler_invalid_rows").coerceAtLeast(0L)
+        val assemblerFieldStartRejects = o.optLong("assembler_field_start_rejections").coerceAtLeast(0L)
+        val assemblerRowOrderRejects = o.optLong("assembler_row_order_rejections").coerceAtLeast(0L)
+        val assemblerPublishedBatches = o.optLong("assembler_published_batches").coerceAtLeast(0L)
+        val assemblerCompletedFields = o.optLong("assembler_completed_fields").coerceAtLeast(0L)
+        val assemblerAbortedFields = o.optLong("assembler_aborted_fields").coerceAtLeast(0L)
+        val assemblerActiveRows = o.optInt("assembler_active_rows").coerceAtLeast(0)
+        val assemblerWaitingForRowZero = o.optBoolean("assembler_waiting_for_row_zero")
+        val assemblerLastReject = o.optInt("assembler_last_reject").coerceIn(0, 3)
+        val frameGateForwarded = o.optLong("frame_gate_forwarded").coerceAtLeast(0L)
+        val frameGateHidden = o.optLong("frame_gate_hidden").coerceAtLeast(0L)
+    }
+
+    /** Android window and EGL handoff counters; these are not proof of panel scanout. */
+    class Render(o: JSONObject) {
+        val framesPosted = o.optLong("frames_posted").coerceAtLeast(0L)
+        val renderSubmissions = o.optLong("render_submissions").coerceAtLeast(0L)
+        val swapSuccesses = o.optLong("swap_successes").coerceAtLeast(0L)
+        val swapFailures = o.optLong("swap_failures").coerceAtLeast(0L)
+        val surfaceReady = o.optBoolean("surface_ready")
+        val lastSwapError = o.optInt("last_swap_error")
     }
 
     /** A stream test: how far it has got, or with [done] its result. */
@@ -192,6 +215,7 @@ class RadioStatus private constructor(s: JSONObject) {
     val antennas: Antennas? = s.optJSONObject("antennas")?.let { Antennas(it) }
     /** null when the native build predates Fusion diagnostics. */
     val fusion: Fusion? = s.optJSONObject("fusion")?.let { Fusion(it) }
+    val render: Render? = s.optJSONObject("render")?.let { Render(it) }
 
     // the scan
     val scanStep = s.optInt("scan_step")

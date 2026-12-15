@@ -990,6 +990,9 @@ void Radio::decode_loop() {
           std::chrono::steady_clock::now().time_since_epoch()).count();
       snapshot.clock_state = blk.fusion_context->runtime.clock_lock_status(status_now_s).state;
       snapshot.diagnostics = blk.fusion_context->runtime.diagnostics();
+      snapshot.assembler = blk.fusion_context->assembler.diagnostics();
+      snapshot.frame_gate_forwarded = _gate.forwarded();
+      snapshot.frame_gate_hidden = _gate.hidden();
       {
         std::lock_guard<std::mutex> l(_m);
         _fusion_status = snapshot;

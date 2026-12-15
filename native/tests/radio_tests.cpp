@@ -381,7 +381,7 @@ static void gate_hides_the_frames_after_a_gap() {
   for (int i = 0; i < FrameGate::kFrames; i++) in(f);
   CHECK(shown == 2 && g.hidden() == FrameGate::kFrames);
   in(f);
-  CHECK(shown == 3);
+  CHECK(shown == 3 && g.forwarded() == 3);
 }
 
 static void gate_hides_at_most_so_often() {
@@ -437,7 +437,7 @@ static void gate_hides_the_strips_of_hidden_frames() {
   CHECK(strips == 1 && finished == 0 && g.hidden() == FrameGate::kFrames);
   in(top);
   in(bottom);
-  CHECK(strips == 2 && finished == 1);
+  CHECK(strips == 2 && finished == 1 && g.forwarded() == 1);
 }
 
 // ---------------------------------------------------------------------------------------- DecodeQueue

@@ -25,14 +25,17 @@ class KeepingUpTest {
     fun aBlockLostInTheQueuesSaysItAtOnceAndForHoldMs() {
         assertFalse(k.update(status(), true, 0))
         assertTrue(k.update(status(queued = 1), true, 1000))
+        assertEquals("application queues dropped 1 new block(s)", k.triggerReason)
         assertTrue("held", k.update(status(queued = 1), true, 1000 + KeepingUp.HOLD_MS - 1))
         assertFalse(k.update(status(queued = 1), true, 1000 + KeepingUp.HOLD_MS))
+        assertEquals(null, k.triggerReason)
     }
 
     @Test
     fun aThreadOverFullLoadSaysItAtOnceAndForHoldMs() {
         assertFalse("at the line is not over it", k.update(status(load = KeepingUp.FULL_LOAD), true, 0))
         assertTrue(k.update(status(load = KeepingUp.FULL_LOAD + 0.01), true, 1000))
+        assertEquals("processing thread load 96% exceeds 95%", k.triggerReason)
         assertTrue("held", k.update(status(), true, 1000 + KeepingUp.HOLD_MS - 1))
         assertFalse(k.update(status(), true, 1000 + KeepingUp.HOLD_MS))
     }
@@ -41,13 +44,16 @@ class KeepingUpTest {
     fun blocksLostWhileBusySayItWhileTheRadioCountsEnough() {
         assertFalse(k.update(status(lateBusy = KeepingUp.LATE_BLOCKS - 1L), true, 0))
         assertTrue(k.update(status(lateBusy = KeepingUp.LATE_BLOCKS.toLong()), true, 250))
+        assertEquals("adapter lost 3 blocks while processing was busy", k.triggerReason)
         // not held: how long they count is the radio's window
         assertFalse(k.update(status(lateBusy = KeepingUp.LATE_BLOCKS - 1L), true, 500))
+        assertEquals(null, k.triggerReason)
     }
 
     @Test
     fun outsideAWatchNothingIsSaidNorHeldOver() {
         assertFalse(k.update(status(queued = 3, load = 1.0, lateBusy = 10), false, 0))
+        assertEquals(null, k.triggerReason)
         // the queues' count moved on meanwhile: those were not lost by the watch that follows
         assertFalse(k.update(status(queued = 3), true, 250))
     }
@@ -58,6 +64,15 @@ class KeepingUpTest {
         assertFalse("fewer than it last had: nothing new as far as it can tell", k.update(status(queued = 1), true, 250))
         k.radioUp()
         assertTrue("counted from 0 after the reopen: one lost", k.update(status(queued = 1), true, 500))
+    }
+
+    @Test
+    fun reopeningTheRadioClearsThePreviousWarningHold() {
+        assertTrue(k.update(status(queued = 1), true, 1000))
+        assertEquals("application queues dropped 1 new block(s)", k.triggerReason)
+        k.radioUp()
+        assertFalse(k.update(status(), true, 1100))
+        assertEquals(null, k.triggerReason)
     }
 
     @Test

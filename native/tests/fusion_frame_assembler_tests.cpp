@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -68,8 +69,12 @@ bool field_strips_match_decoder_batching_and_timestamps() {
   if (!check(std::abs(times.back().t_first - (1.0 + 224 * 0.000064)) < 1e-9 &&
              std::abs(times.back().t_last - (1.0 + 241 * 0.000064)) < 1e-9,
              "final partial strip has correct first/last row timestamps")) return false;
-  return check(y0.size() == 8 && assembler.next_row() == 242,
-               "NTSC field emits eight strips rather than one callback per row");
+  const auto &diag = assembler.diagnostics();
+  if (!check(y0.size() == 8 && assembler.next_row() == 242,
+             "NTSC field emits eight strips rather than one callback per row")) return false;
+  return check(diag.accepted_rows == 242 && diag.published_batches == 8 &&
+               diag.completed_fields == 1 && diag.rejected_rows == 0,
+               "assembly diagnostics count accepted rows, published strips and completed fields");
 }
 
 bool source_switches_keep_one_logical_field_contiguous() {
@@ -122,8 +127,61 @@ bool reject_gaps_duplicates_and_mid_field_stream_generation_changes() {
   changed.input_generation++;
   if (!check(!assembler.push(changed, pixels.data(), sink),
              "reject input stream generation change mid-field")) return false;
-  return check(!assembler.push(row(1, false, 8), pixels.data(), sink),
-               "do not resume the old field after a mid-field generation change");
+  if (!check(!assembler.push(row(1, false, 8), pixels.data(), sink),
+             "do not resume the old field after a mid-field generation change")) return false;
+  const auto &diag = assembler.diagnostics();
+  return check(diag.accepted_rows == 2 && diag.rejected_rows == 5 &&
+               diag.field_start_rejections == 4 && diag.row_order_rejections == 1 &&
+               diag.invalid_rows == 0 && diag.aborted_fields == 2 && diag.last_reject == 2,
+               "assembly diagnostics classify field-start and row-order rejection causes");
+}
+
+bool early_clean_boundary_counts_the_previous_partial_field_as_aborted() {
+  kp::fusion::FusionFieldAssembler assembler;
+  assembler.prepare(4);
+  std::array<uint32_t, 4> pixels{};
+  kp::FrameSink sink = [](const kp::Frame &) {};
+  auto first = row(0);
+  if (!check(assembler.push(first, pixels.data(), sink), "start first field")) return false;
+  auto next = row(0);
+  next.field_parity = 1;
+  if (!check(assembler.push(next, pixels.data(), sink), "accept next field at clean row-zero boundary")) return false;
+  if (!check(assembler.diagnostics().aborted_fields == 1 &&
+             assembler.diagnostics().active_rows == 1 && !assembler.diagnostics().waiting_for_row_zero,
+             "count the incomplete prior field as aborted while starting the new field")) return false;
+  next.picture_row = 1;
+  return check(assembler.push(next, pixels.data(), sink) &&
+               assembler.diagnostics().accepted_rows == 3 &&
+               assembler.diagnostics().completed_fields == 0,
+               "continue assembling the new field after the boundary");
+}
+
+bool malformed_row_aborts_partial_field_and_requires_clean_restart() {
+  kp::fusion::FusionFieldAssembler assembler;
+  assembler.prepare(4);
+  std::array<uint32_t, 4> pixels{};
+  kp::FrameSink sink = [](const kp::Frame &) {};
+  if (!check(assembler.push(row(0), pixels.data(), sink), "begin a field before malformed input")) return false;
+  auto malformed = row(1);
+  malformed.source_time_seconds = std::numeric_limits<double>::quiet_NaN();
+  if (!check(!assembler.push(malformed, pixels.data(), sink), "reject malformed row timestamp")) return false;
+  if (!check(assembler.diagnostics().active_rows == 0 &&
+             assembler.diagnostics().waiting_for_row_zero &&
+             assembler.diagnostics().aborted_fields == 1,
+             "malformed row aborts the partial field and clears active-row state")) return false;
+  if (!check(!assembler.push(row(1), pixels.data(), sink),
+             "do not resume a field after malformed row")) return false;
+  if (!check(assembler.push(row(0), pixels.data(), sink),
+             "resume only from the next clean row-zero boundary")) return false;
+  const auto &diag = assembler.diagnostics();
+  if (!check(diag.invalid_rows == 1 && diag.rejected_rows == 2 &&
+             diag.aborted_fields == 1 && diag.active_rows == 1 && !diag.waiting_for_row_zero,
+             "malformed-row diagnostics preserve rejection and restart accounting")) return false;
+  assembler.reset();
+  return check(assembler.diagnostics().aborted_fields == 2 &&
+               assembler.diagnostics().active_rows == 0 &&
+               assembler.diagnostics().waiting_for_row_zero,
+               "reset aborts an active partial field and requires a clean row-zero restart");
 }
 
 bool pal_uses_full_height_and_nine_batched_strips() {
@@ -249,6 +307,8 @@ int main() {
   if (!field_strips_match_decoder_batching_and_timestamps() ||
       !source_switches_keep_one_logical_field_contiguous() ||
       !reject_gaps_duplicates_and_mid_field_stream_generation_changes() ||
+      !early_clean_boundary_counts_the_previous_partial_field_as_aborted() ||
+      !malformed_row_aborts_partial_field_and_requires_clean_restart() ||
       !pal_uses_full_height_and_nine_batched_strips() ||
       !smooth_lines_match_upper_and_lower_field_semantics() ||
       !backwards_source_timestamps_keep_video_but_invalidate_timing() ||

@@ -137,7 +137,20 @@ std::string Radio::status_json() {
     << ",\"clock_rejections\":" << fd.clock_rejections
     << ",\"registration_valid\":" << (fd.last_registration_valid ? "true" : "false")
     << ",\"registration_confidence\":" << num(fd.last_registration_confidence)
-    << ",\"registration_error\":" << num(fd.last_registration_error) << "}";
+    << ",\"registration_error\":" << num(fd.last_registration_error)
+    << ",\"assembler_accepted_rows\":" << _fusion_status.assembler.accepted_rows
+    << ",\"assembler_rejected_rows\":" << _fusion_status.assembler.rejected_rows
+    << ",\"assembler_invalid_rows\":" << _fusion_status.assembler.invalid_rows
+    << ",\"assembler_field_start_rejections\":" << _fusion_status.assembler.field_start_rejections
+    << ",\"assembler_row_order_rejections\":" << _fusion_status.assembler.row_order_rejections
+    << ",\"assembler_published_batches\":" << _fusion_status.assembler.published_batches
+    << ",\"assembler_completed_fields\":" << _fusion_status.assembler.completed_fields
+    << ",\"assembler_aborted_fields\":" << _fusion_status.assembler.aborted_fields
+    << ",\"assembler_active_rows\":" << _fusion_status.assembler.active_rows
+    << ",\"assembler_waiting_for_row_zero\":" << (_fusion_status.assembler.waiting_for_row_zero ? "true" : "false")
+    << ",\"assembler_last_reject\":" << _fusion_status.assembler.last_reject
+    << ",\"frame_gate_forwarded\":" << _fusion_status.frame_gate_forwarded
+    << ",\"frame_gate_hidden\":" << _fusion_status.frame_gate_hidden << "}";
   o << ",\"test\":" << (_test_result.empty() ? "null" : _test_result);
   o << ",\"pilots\":[";
   const auto &pilots = _pilots.list();

@@ -146,6 +146,8 @@ public:
     size_t queue_depth_a = 0, queue_depth_b = 0;
     uint64_t overflow_a = 0, overflow_b = 0;
     fusion::FusionRuntimeDiagnostics diagnostics{};
+    fusion::FusionAssemblerDiagnostics assembler{};
+    uint64_t frame_gate_forwarded = 0, frame_gate_hidden = 0;
   };
   ComboStatus combine_status();
   // Debug switches (the app's "env" extra: KP_CONCEAL, KP_FAST_CPUS, KP_APP_GAIN and the decoder's helps,

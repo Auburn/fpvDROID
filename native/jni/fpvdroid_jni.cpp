@@ -390,7 +390,11 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass,
 }
 
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
-  const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
+  std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
+  if (g_screen && !s.empty() && s.back() == '}') {
+    s.pop_back();
+    s += ",\"render\":" + g_screen->render_json() + "}";
+  }
   return env->NewStringUTF(s.c_str());
 }
 

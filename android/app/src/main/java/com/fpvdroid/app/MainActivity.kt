@@ -958,6 +958,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             if (st.watchMsps > 0 && st.gainAuto) append(" · gain %.0f dB".format(st.gainDb))
             append(" · processing %.0f%%".format(st.load * 100))
             append(" · $dropped dropped · ${st.restarts} restarts")
+            if (overloaded) keepingUp.triggerReason?.let { append("\nKeep-up trigger: $it") }
             if (mode == Mode.WATCH && locked) pictureDelay()?.let {
                 append("\n").append(it)
             }
@@ -972,7 +973,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     append(" · clock ±${"%.1f".format(f.clockUncertaintyUs)} µs")
                     append(" · ${"%.0f".format(f.clockDriftPpm)} ppm")
                 } else append(" · clock acquiring")
-                if (f.registrationValid) append(" · registration ${"%.0f".format(f.registrationConfidence * 100)}%")
+                if (f.registrationValid) append(" · registration margin ${"%.0f".format(f.registrationConfidence * 100)}% (best-vs-runner-up)")
                 if (f.overflowA + f.overflowB > 0) append(" · queue overflows ${f.overflowA + f.overflowB}")
                 if (f.pairRejections + f.registrationRejections + f.staleRejections + f.skewRejections + f.mismatchRejections + f.invalidClockRejections + f.holdoverRejections > 0) {
                     append("\nFusion rejects: ${f.pairRejections} pair · ${f.registrationRejections} registration · ${f.staleRejections} stale")
@@ -980,6 +981,23 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 }
                 if (f.fallbackWaitExpiries + f.fallbackWithoutSource + f.registrationFallbacks > 0) {
                     append("\nFallback: ${f.fallbackWaitExpiries} wait expiries · ${f.registrationFallbacks} registration · ${f.fallbackWithoutSource} no eligible source")
+                }
+                append("\nAssembly: ${f.assemblerCompletedFields} fields · ${f.assemblerPublishedBatches} batches · ${f.assemblerAcceptedRows} rows · ${f.assemblerRejectedRows} rejected")
+                val assemblyState = when {
+                    f.assemblerActiveRows > 0 -> "assembling field at row ${f.assemblerActiveRows}"
+                    f.assemblerWaitingForRowZero -> "waiting for clean row-zero restart"
+                    f.assemblerCompletedFields > 0 -> "complete fields published"
+                    f.fusedRows + f.fallbackARows + f.fallbackBRows > 0 -> "runtime rows emitted; awaiting row zero"
+                    else -> "no runtime output rows"
+                }
+                append("\nAssembly state: $assemblyState · ${f.assemblerAbortedFields} aborted fields")
+                if (f.assemblerRejectedRows > 0) {
+                    append(" (start ${f.assemblerFieldStartRejects}, order ${f.assemblerRowOrderRejects}, invalid ${f.assemblerInvalidRows}; last reason ${when (f.assemblerLastReject) { 1 -> "invalid input"; 2 -> "field did not start at row 0"; 3 -> "row discontinuity"; else -> "none" }})")
+                }
+                append("\nFrame gate: ${f.frameGateForwarded} forwarded · ${f.frameGateHidden} hidden")
+                st.render?.let { r ->
+                    append("\nAndroid output: ${r.framesPosted} posted · ${r.renderSubmissions} renders · ${r.swapSuccesses} swaps ok · ${r.swapFailures} failed · surface ${if (r.surfaceReady) "ready" else "missing"}")
+                    if (r.swapFailures > 0) append(" · EGL error 0x${r.lastSwapError.toString(16)}")
                 }
             }
             st.antennas?.let { a ->

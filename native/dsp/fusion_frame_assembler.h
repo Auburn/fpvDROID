@@ -14,6 +14,20 @@
 
 namespace kp::fusion {
 
+struct FusionAssemblerDiagnostics {
+  uint64_t accepted_rows = 0;
+  uint64_t rejected_rows = 0;
+  uint64_t invalid_rows = 0;
+  uint64_t field_start_rejections = 0;
+  uint64_t row_order_rejections = 0;
+  uint64_t published_batches = 0;
+  uint64_t completed_fields = 0;
+  uint64_t aborted_fields = 0;
+  int active_rows = 0;
+  bool waiting_for_row_zero = false;
+  int last_reject = 0;  // 0 none, 1 invalid input, 2 field did not start at row zero, 3 row discontinuity
+};
+
 // Converts selected/fused decoder rows into the FrameSink contract emitted by FrontEnd.
 // Match its kStripRows batching and PictureOpts::smooth_lines behaviour. A/B decoder
 // generations and field_sequence counters are source-local, not output-field identity.
@@ -34,11 +48,14 @@ class FusionFieldAssembler {
     if (result.output == FusionRuntimeOutput::None || !pixels || !sink ||
         result.width <= 0 || result.width > _max_width ||
         result.field_parity < 0 || result.field_parity > 1 ||
-        result.picture_row < 0 || !std::isfinite(result.source_time_seconds)) return false;
+        result.picture_row < 0 || !std::isfinite(result.source_time_seconds)) {
+      reject(1);
+      return false;
+    }
 
     const int height = result.pal ? 576 : 484;
     const int field_rows = height / 2;
-    if (result.picture_row >= field_rows) return false;
+    if (result.picture_row >= field_rows) { reject(1); return false; }
 
     // Output-field identity uses shared stream generation and decoded field coordinates.
     // Decoder-local field_sequence/decoder_generation may change on an A/B fallback switch.
@@ -53,11 +70,13 @@ class FusionFieldAssembler {
       // A new field may begin only at row zero. This also prevents a source switch or
       // generation change halfway through a field from mixing old and new rows.
       if (result.picture_row != 0) {
-        _active = false;
-        _next_row = 0;
-        _part_y = 0;
+        reject(2);
         return false;
       }
+      // A clean row-zero boundary can arrive before the previous field completed. Count that
+      // partial field as aborted rather than silently losing it during the identity transition.
+      if (_active && _next_row > 0) ++_diagnostics.aborted_fields;
+      _diagnostics.waiting_for_row_zero = false;
       _width = result.width;
       _height = height;
       _pal = result.pal;
@@ -75,9 +94,7 @@ class FusionFieldAssembler {
     if (result.picture_row != _next_row) {
       // A missing or duplicate row invalidates this field. Do not patch over it with a
       // later row; wait for a clean row-zero boundary.
-      _active = false;
-      _next_row = 0;
-      _part_y = 0;
+      reject(3);
       return false;
     }
 
@@ -94,6 +111,8 @@ class FusionFieldAssembler {
     _row_times[row] = result.source_time_seconds;
     _last_source_time = result.source_time_seconds;
     ++_next_row;
+    ++_diagnostics.accepted_rows;
+    _diagnostics.active_rows = _next_row;
 
     const bool final_row = _next_row == field_rows;
     // The upper (even-line) smooth field cannot publish its newest interpolated line until
@@ -106,6 +125,7 @@ class FusionFieldAssembler {
       Frame frame{reinterpret_cast<const uint8_t *>(_pixels.data()), _width, _height, _part_y, y1,
                   line_times(_part_y, y1, field_rows)};
       sink(frame);
+      ++_diagnostics.published_batches;
       _part_y = y1;
     }
 
@@ -115,22 +135,44 @@ class FusionFieldAssembler {
         Frame frame{reinterpret_cast<const uint8_t *>(_pixels.data()), _width, _height, 0, _height,
                     line_times(0, _height, field_rows)};
         sink(frame);
+        ++_diagnostics.published_batches;
       }
+      ++_diagnostics.completed_fields;
       _active = false;
+      _diagnostics.active_rows = 0;
     }
     return true;
   }
 
   void reset() noexcept {
+    if (_active && _next_row > 0) {
+      ++_diagnostics.aborted_fields;
+      _diagnostics.waiting_for_row_zero = true;
+    }
     _active = false;
     _next_row = 0;
+    _diagnostics.active_rows = 0;
     _part_y = 0;
     _last_source_time = 0;
     _timing_valid = true;
   }
   int next_row() const noexcept { return _next_row; }
+  const FusionAssemblerDiagnostics &diagnostics() const noexcept { return _diagnostics; }
 
  private:
+  void reject(int reason) noexcept {
+    if (_active && _next_row > 0) ++_diagnostics.aborted_fields;
+    _active = false;
+    _next_row = 0;
+    _part_y = 0;
+    ++_diagnostics.rejected_rows;
+    if (reason == 1) ++_diagnostics.invalid_rows;
+    else if (reason == 2) ++_diagnostics.field_start_rejections;
+    else if (reason == 3) ++_diagnostics.row_order_rejections;
+    _diagnostics.waiting_for_row_zero = true;
+    _diagnostics.last_reject = reason;
+    _diagnostics.active_rows = _next_row;
+  }
   void render_lines(int y0, int y1, int field_rows) noexcept {
     const auto *field = reinterpret_cast<const uint8_t *>(_field_pixels.data());
     auto *frame = reinterpret_cast<uint8_t *>(_pixels.data());
@@ -157,6 +199,7 @@ class FusionFieldAssembler {
   bool _timing_valid = true;
   double _last_source_time = 0;
   uint64_t _input_generation = 0;
+  FusionAssemblerDiagnostics _diagnostics{};
 };
 
 }  // namespace kp::fusion
