@@ -282,6 +282,7 @@ class FrontEnd {
     uint32_t at, len;    // its cells: where in cells_ they are (or belong), how many
     uint32_t spare;      // (passed over) where in spare_
     bool taken, used;
+    float loud;          // its power against the symbols around it (SymbolKinds::loudness; < 0: not known)
   };
   static constexpr int UNSURE = 64;
   static constexpr size_t SLACK = 4096;  // cells past the stream's end a frame may hold until it is settled

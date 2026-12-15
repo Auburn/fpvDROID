@@ -874,6 +874,7 @@ void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
 }
 
 bool FrontEnd::settle() {
+  constexpr float DOUBT_DROP = 0.15f, LOUD_DROP = 1.15f;
   settled_ = true;
   // The count most of the last frames had: a doubtful symbol is mostly judged right, so every frame has its say.
   past_[past_n_++ % SEEN] = skips_;
@@ -884,7 +885,13 @@ bool FrontEnd::settle() {
     const bool drop = skips_ < expect_;  // one too few passed over: a taken one goes; else one passed over comes in
     int best = -1;
     for (int i = 0; i < n_unsure_; i++)
-      if (!unsure_[i].used && unsure_[i].taken == drop && unsure_[i].len &&
+      // (how many symbols without cells a frame has inside it varies, 1 to 3, so the count alone is no reason to move
+      // a symbol: it must also look like the other kind. Without cells: points on the axes (1.0; picture -0.9) and
+      // 1.3 x as loud as its neighbours (picture 1.0). MEASURED, S25 Ultra, 2026-12-15, rec-072622 and rec-204034: by
+      // the count alone picture symbols in noise were removed (score -0.19 .. -0.03), and symbols taken back that
+      // were loud ones, the frame noise from there down. Lost ones (how 0.5) may go either way.)
+      if (!unsure_[i].used && unsure_[i].taken == drop && unsure_[i].len && (unsure_[i].how == 0.5f || (drop ? unsure_[i].how > DOUBT_DROP || unsure_[i].loud > LOUD_DROP
+                                        : unsure_[i].loud <= LOUD_DROP)) &&
           (best < 0 || (drop ? unsure_[i].how > unsure_[best].how : unsure_[i].how < unsure_[best].how)))
         best = i;
     // Lost symbols' cells differ in number by their pilot phase, and which of them was the one without cells is not
@@ -897,6 +904,7 @@ bool FrontEnd::settle() {
     // Nothing doubtful that way, though the count is wrong: the picture's first piece is as likely the one that was
     // missed (its start found a symbol late, after a new lock), and then no cell is in its place. None of it is drawn.
     if (best < 0) {
+      if (rhythm_) return true;  // (frames are being found where they should: the cells are in place)
       n_cells_ = 0;
       return false;
     }
@@ -985,7 +993,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, bo
     for (uint32_t i = before; i < n_cells_; i++)
       cells_[i] |= kSignDoubt | kLevelDoubt | kSignDoubtCarrier | uint8_t(kSignDoubtCarrier << 1);
   if (mid && unsure && n_unsure_ < UNSURE) {
-    unsure_[n_unsure_++] = {k, lost ? 0.5f : e.shares.axes, before, len, uint32_t(spare_.size()), take, false};
+    unsure_[n_unsure_++] = {k, lost ? 0.5f : e.shares.axes, before, len, uint32_t(spare_.size()), take, false, kinds_.loudness(s)};
     if (!take) spare_.insert(spare_.end(), cells_.begin() + before, cells_.begin() + n_cells_);
   }
   if (!take) n_cells_ = before;
