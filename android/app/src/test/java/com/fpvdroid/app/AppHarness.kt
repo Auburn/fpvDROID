@@ -68,7 +68,6 @@ abstract class AppHarness {
     @Before
     fun harnessUp() {
         Engine.standIn = fake
-        Recorder.standIn = fake
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
         ShadowUsbManager.reset()
         RecordingUsbManager.requests.clear()
@@ -81,7 +80,6 @@ abstract class AppHarness {
         runCatching { drainWorkers(5000) }
         runCatching { drainPhoneState() }   // nor in the thread the phone's state is read on
         Engine.standIn = null
-        Recorder.standIn = null
     }
 
     // ------------------------------------------------------------------------------------------ the app
@@ -224,7 +222,7 @@ abstract class AppHarness {
     // ------------------------------------------------------------------------------------------ views
     val root: FrameLayout get() = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as FrameLayout
     val menu: MenuView get() = views().filterIsInstance<MenuView>().single()
-    val hint: PictureButton get() = views().filterIsInstance<PictureButton>().single { it.text == "MENU" }
+    val hint: MenuHint get() = views().filterIsInstance<MenuHint>().single()
 
     fun views(from: View = activity.window.decorView): List<View> {
         val out = ArrayList<View>()
@@ -257,7 +255,7 @@ abstract class AppHarness {
         settle()
     }
 
-    fun pill(text: String): TextView = views(menu).filterIsInstance<TextView>().first {
+    fun pill(text: String): android.widget.TextView = views(menu).filterIsInstance<android.widget.TextView>().first {
         (it is PillButton || it is PictureButton) && it.text.toString() == text
     }
 

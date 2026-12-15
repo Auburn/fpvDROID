@@ -17,12 +17,13 @@
 #include <utility>
 #include <vector>
 
-#include "dvr.h"
 #include "log.h"
 #include "radio.h"
 #include "screen.h"
 #include "test_card.h"
 #include "usbmode.h"
+#include "clip_record.h"
+#include "fpvos.h"
 #include "video.h"
 #include "video_renderer.h"
 
@@ -48,6 +49,12 @@ void file_sink(LogLevel l, const char *line) {
 
 std::unique_ptr<Screen> g_screen;
 std::unique_ptr<Radio> g_radio;
+ClipRecorder g_clip;  // of whichever receiver's picture (clip_record.h)
+// fpvOS (fpvos.h): in the radio's place while g_fpvos_dir is set (under g_api), from the next open.
+OsdPainter g_osd_font;
+std::unique_ptr<Fpvos> g_fpvos;
+std::string g_fpvos_dir;
+bool g_fpvos_wide = false;
 // Keeps an open and a close from overlapping. Only the worker that opens and closes takes it: the mode calls (scan,
 // watch, idle, streamTest) come from the main thread, which must never wait out a radio bring-up, and they need
 // no more than the radio's own lock (each only sets the mode, the radio ignores them while it is not open, and
@@ -149,10 +156,12 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
   }
   set_log_sink(file_sink);
   static std::once_flag made;
-  std::call_once(made, [] {
+  std::call_once(made, [&p] {
     forward_stderr();
     g_screen = std::make_unique<Screen>();
-    g_radio = std::make_unique<Radio>([](const Frame &f) { g_screen->post(f); }, keep_dvr_picture);
+    g_screen->set_dump_dir(p.substr(0, p.find_last_of('/') + 1));
+    g_fpvos = std::make_unique<Fpvos>(*g_screen, g_osd_font);
+    g_radio = std::make_unique<Radio>([](const Frame &f) { g_screen->post(f); });
   });
   KP_LOGI("fpvDROID native ready");
 }
@@ -169,9 +178,16 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_usb3Switch(JNIEnv *env, j
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_open(JNIEnv *env, jclass, jint fd) {
   std::lock_guard<std::mutex> l(g_api);
   try {
+    g_fpvos->stop();
     g_radio->close();  // open() would; before the environment changes, so that none of its threads is reading it
     apply_env();
-    g_radio->open(fd);
+    if (!g_fpvos_dir.empty()) {
+      if (g_screen) g_screen->clear();
+      g_fpvos->set_wide(g_fpvos_wide);
+      g_fpvos->start(fd, g_fpvos_dir);
+    } else {
+      g_radio->open(fd);
+    }
     return env->NewStringUTF("");
   } catch (const std::exception &e) {
     KP_LOGE("open failed: %s", e.what());
@@ -179,22 +195,44 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_open(JNIEnv *env, jclass,
   }
 }
 
-// Each call below that sends the picture elsewhere ends a clip being recorded (end_dvr_clip) before it does, so
-// that no picture of what comes next goes into it.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_close(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> l(g_api);
-  end_dvr_clip();
+  if (g_fpvos) g_fpvos->stop();
   if (g_radio) g_radio->close();
   if (g_screen) g_screen->clear();
 }
 
+// A clip of the picture. Not under g_api: finishing a file must not hold the radio's calls up.
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_clipStart(JNIEnv *, jobject, jint fd) {
+  if (!g_screen) return false;
+  int width = 0, height = 0;
+  g_screen->picture_size(width, height);
+  if (width <= 0 || height <= 0) width = 1920, height = 1080;  // (no picture yet)
+  if (!g_clip.start(fd, width, height)) return false;
+  g_screen->set_recorder(g_clip.surface());
+  return true;
+}
+
+JNIEXPORT jint JNICALL Java_com_fpvdroid_app_Native_clipStop(JNIEnv *, jobject) {
+  if (g_screen) g_screen->set_recorder(nullptr);  // first: nothing draws into the encoder's surface when it goes
+  return g_clip.stop();
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_clipInfo(JNIEnv *env, jobject, jbyteArray rgba, jint width,
+                                                             jint height) {
+  if (!g_screen) return;
+  std::vector<uint8_t> px(rgba ? size_t(env->GetArrayLength(rgba)) : 0);
+  if (!px.empty()) env->GetByteArrayRegion(rgba, 0, jsize(px.size()), reinterpret_cast<jbyte *>(px.data()));
+  g_screen->set_recorder_info(std::move(px), width, height);
+}
+
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_superspeed(JNIEnv *, jclass) {
+  if (g_fpvos && g_fpvos->running()) return true;  // (it says so itself where the link is too slow)
   return g_radio && g_radio->superspeed();
 }
 
 // hdzero: what a frequency is watched as (HDZero, else analog)
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdouble prefer_hz, jboolean hdzero) {
-  end_dvr_clip();
   if (g_radio) g_radio->scan(prefer_hz, hdzero ? Kind::Hdz : Kind::Analog);
   if (g_screen) g_screen->clear();
 }
@@ -202,20 +240,17 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdoub
 // fresh: another channel (the old picture goes at once), not the same one again after a settings change
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_watch(JNIEnv *, jclass, jdouble hz, jboolean fresh,
                                                           jboolean hdzero) {
-  if (fresh || hdzero) end_dvr_clip();
   if (g_radio) g_radio->watch(hz, hdzero ? Kind::Hdz : Kind::Analog);
   if (fresh && g_screen) g_screen->clear();
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_idle(JNIEnv *, jclass) {
-  end_dvr_clip();
   if (g_radio) g_radio->idle();
 }
 
 // The Spectrum tab: no picture while it sweeps, so the preview shows the channel's card (as in a scan), not a
 // frame that looks live.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_sweep(JNIEnv *, jclass, jdouble lo_hz, jdouble hi_hz) {
-  end_dvr_clip();
   if (g_radio) g_radio->sweep(lo_hz, hi_hz);
   if (g_screen) g_screen->clear();
 }
@@ -226,7 +261,6 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_spectrum(JNIEnv *env, jcl
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_streamTest(JNIEnv *, jclass, jint rate_sel, jdouble seconds) {
-  end_dvr_clip();
   if (g_radio) g_radio->stream_test(rate_sel, seconds);
 }
 
@@ -314,11 +348,34 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOsdFont(JNIEnv *env, 
   if (!g_radio || !argb || env->GetArrayLength(argb) < jsize(w) * h) return false;
   std::vector<uint32_t> px(size_t(w) * h);
   env->GetIntArrayRegion(argb, 0, jsize(px.size()), reinterpret_cast<jint *>(px.data()));
+  g_osd_font.set_font(px.data(), w, h);
   return g_radio->set_osd_font(px.data(), w, h);
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOsd(JNIEnv *, jclass, jboolean on) {
   if (g_radio) g_radio->set_osd_shown(on);
+  if (g_fpvos) g_fpvos->set_osd_shown(on);
+}
+
+// fpvOS: dir (the replies and layouts) in place of "" makes the next open() receive an fpvOS air unit with it.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setFpvos(JNIEnv *env, jclass, jstring dir, jboolean wide) {
+  std::string d = jstring_of(env, dir);
+  if (!d.empty() && d.back() != '/') d += '/';
+  std::lock_guard<std::mutex> l(g_api);
+  g_fpvos_dir = d;
+  g_fpvos_wide = wide;
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosShare(JNIEnv *, jclass, jint share) {
+  if (g_fpvos) g_fpvos->set_share(share);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosSet(JNIEnv *, jclass, jint mhz, jint power, jint standby) {
+  if (g_fpvos) g_fpvos->set(mhz, power, standby);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosBind(JNIEnv *, jclass) {
+  if (g_fpvos) g_fpvos->bind();
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass, jboolean on) {
@@ -326,7 +383,9 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass,
 }
 
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
-  const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
+  const std::string s = g_fpvos && g_fpvos->running() ? g_fpvos->status_json()
+                        : g_radio                     ? g_radio->status_json()
+                                                      : std::string("{\"open\":false}");
   return env->NewStringUTF(s.c_str());
 }
 

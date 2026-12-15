@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 
+struct AHardwareBuffer;
+
 namespace kp {
 
 enum class Fit {
@@ -72,9 +74,25 @@ public:
   // frame's size has changed too.
   void upload(const uint8_t *rgbx, int width, int height, int y0 = 0, int y1 = -1);
   void clear();  // no picture: the NO SIGNAL card until the next upload
+#ifdef __ANDROID__
+  // A video decoder's picture in place of an uploaded one, drawn from its own buffer (no copy) until the next upload()
+  // or clear(). u0 v0 u1 v1: the part of the buffer that is picture. The buffer stays the caller's, who keeps it
+  // until another is given. False: this phone's GL cannot take it.
+  bool external(AHardwareBuffer *buffer, float u0, float v0, float u1, float v1);
+  // Over that picture, stretched with it: RGBX pixels with the fourth byte 0 where there is nothing. nullptr: none.
+  void overlay(const uint8_t *rgbx, int width, int height);
+  // A line of text for a recording (null: none): premultiplied RGBA, clear where there is no text.
+  void info(const uint8_t *rgba, int width, int height);
+  // ... drawn at the bottom of what draw_aside has just drawn.
+  void draw_info(int view_w, int view_h);
+#endif
   bool has_picture() const { return _have; }
   // The whole viewport, into framebuffer `target` (0 = the window surface).
   void draw(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene);
+  // draw() onto something that is not the screen: what draw_band knows of the screen stays as it is.
+  void draw_aside(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s) {
+    paint(target, view_w, view_h, o, s, nullptr);
+  }
   // Front-buffer drawing (front_buffer.h), where what was drawn before is still on the screen: only the part of
   // the viewport that shows the picture's rows [y0, y1), and nothing cleared. Only where that is all that can have
   // changed: the last draw() was into the same target at the same size, with the same view and scene, and of the
@@ -86,7 +104,19 @@ public:
 
 private:
   void ensure_card(float aspect, const std::string &label);
-  void quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic);
+  void quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic, bool cut = false);
+  // the decoder's picture (external()) and what lies over it
+  bool _external = false, _has_overlay = false;
+  unsigned _ext_prog = 0, _ext_tex = 0, _overlay_tex = 0;
+  unsigned _info_tex = 0;
+  int _info_w = 0, _info_h = 0;
+  void *_ext_image = nullptr;  // EGLImageKHR
+  float _crop[4] = {0, 0, 1, 1};  // offset, size
+  struct ExtUniforms {
+    int rect = -1, gain = -1, alpha = -1, clip = -1, radius = -1, crop = -1;
+  } _x;
+  float _w_rect[4] = {}, _w_clip[4] = {}, _w_radius = 0;  // the window being drawn
+  int _u_cut = -1;
   // draw() and draw_band(): the scene, the whole viewport (cleared first) or only what shows the picture's rows
   // between band[0] and band[1] (fractions of its height, top first).
   void paint(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, const float *band);

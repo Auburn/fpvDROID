@@ -9,8 +9,10 @@ import kotlin.math.roundToInt
 import kotlin.reflect.KProperty
 
 /** A standard analog 5.8 GHz channel. The table matches native/dsp/spectrum.cpp (fpv_channels). */
+private const val FPVOS_BAND = '*'
+
 data class Channel(val band: Char, val number: Int, val mhz: Int) {
-    val name get() = "$band$number"
+    val name get() = if (band == FPVOS_BAND) "CH$number" else "$band$number"
 }
 
 object Channels {
@@ -47,8 +49,16 @@ object Channels {
     }
 }
 
-/**
- * What a watch does with the adapter's two antennas (native Radio::set_diversity, by [code]): antenna A alone, both
+/** The channels an fpvOS air unit can be on that the adapter reads (native/fpvos/channels.h), CH1 the lowest. */
+object FpvosChannels {
+    const val WIDE_MHZ = 5839   // the one channel of a 10 MHz link
+    val mhz = listOf(5475, 5510, 5545, 5580, 5620, 5660, 5695, 5740, 5770, 5805, 5839, 5878)
+    fun name(f: Int) = mhz.indexOf(f).let { if (it < 0) "$f MHz" else "CH${it + 1}" }
+    /** As the tiles take them. */
+    val tiles = mhz.mapIndexed { i, f -> Channel(FPVOS_BAND, i + 1, f) }
+}
+
+/** What a watch does with the adapter's two antennas (native Radio::set_diversity, by [code]): antenna A alone, both
  * combined, or the cleaner one at a time, for less processing than combining. In the Signal tab's order.
  */
 enum class Diversity(val code: Int) { OFF(0), BEST(2), COMBINE(1) }
@@ -60,12 +70,17 @@ class Settings(private val prefs: SharedPreferences) {
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')
-    // dvr: Auto-record starts a clip when an analog picture locks and saves it when the picture fades
+    // Recording preferences are independent. Existing installs retain manual start and stop.
     var autoRecord by pref("auto_record", false)
-    var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
-    var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)
-    val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)
+    var autoStop by pref("auto_stop", false)
     var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
+    // fpvOS: an air unit received by the adapter alone, in place of analog and HDZero
+    var fpvos by pref("channel_fpvos", false)
+    var fpvosMhz by pref("fpvos_mhz", 5839)                  // 0: look for the air unit
+    var fpvosWide by pref("fpvos_wide", false)               // a 10 MHz link (CH11 alone)
+    var fpvosPower by pref("fpvos_power", 0)                 // the air unit's transmit power; 0: as it is
+    var fpvosShare by pref("fpvos_share", -1)                // its share of the link for the picture: 0 low delay, 2 more picture; -1: as it is
+    var fpvosStandby by pref("fpvos_standby", -1)            // its low power while disarmed: 0, 1; -1: as it is
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9
     var hdzWide by pref("hdz_wide", false)                   // an HDZero picture's, as its VTX last said it
@@ -109,7 +124,7 @@ class Settings(private val prefs: SharedPreferences) {
      * The picture is shown at 16:9: on an HDZero channel as its VTX last said ([hdzWide]: a 16:9 camera squeezes its
      * picture into the frame a 4:3 one fills, and the VTX tells which it has), else as set for the analog camera.
      */
-    private val widePicture get() = if (hdzero) hdzWide else wide
+    private val widePicture get() = if (fpvos) true else if (hdzero) hdzWide else wide
     /** The picture's shape. */
     val aspect get() = if (widePicture) 16f / 9f else 4f / 3f
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */

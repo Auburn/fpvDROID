@@ -162,38 +162,6 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 - A line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the
   picture's delay.
 
-### Recording
-
-You can record NTSC or PAL on any analog band, including Raceband and Lowband. HDZero is currently live-view only.
-
-1. Open the channel's picture full screen. Once the picture locks, tap **Record** in the top right.
-2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or open the
-   folder from **Menu → DVR**.
-
-Each clip is a video-only MP4 of the received picture, including the camera's on-screen display.
-Changing channels or starting a scan saves the current clip.
-
-#### DVR settings
-
-Open **Menu → DVR** to change how clips start and stop or how much storage they use, and to find them.
-
-| Setting | What it does | Default |
-|---|---|---|
-| Auto-record | Starts a clip after one second of stable analog video, and saves it when the picture starts fading to colour bars. | Off |
-| Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the standard it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**), NTSC's and PAL's before that. **Custom bitrate...** lets you enter an exact target. | Balanced |
-| Recordings | How many clips the app has made, their total size and length. **Open** shows the folder in the phone's file app. | |
-
-With **Auto-record** on, each time the signal returns starts a new clip. To keep one clip open through brief
-dropouts, leave it off and use **Record**. If you stop a clip by hand, **Auto-record** waits for a new feed.
-
-Recording uses the device's hardware HEVC (H.265) encoder first, with hardware H.264 as a fallback.
-Clips have square pixels, so every player and editor shows them at the **View → Aspect ratio** setting in
-effect when recording starts. PAL clips are 768 × 576 (4:3) or 1024 × 576 (16:9), every line of the picture.
-For NTSC, the app first tries 646 × 484 (4:3) or 860 × 484 (16:9) at 60 fps and the selected bitrate with each
-codec. If that size fails, it tries 640 × 480 or 864 × 480 at the same rate, which omits two rows from the top
-and two from the bottom of the received picture.
-The [DVR technical notes](docs/development.md#android-analog-dvr) describe how the app selects an encoder.
-
 ### When something goes wrong
 
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture
@@ -217,9 +185,8 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - Improved decoder: vastly improved image quality and sync lock through low signal strength.
 - A faster decoder: its filters were reworked for about 40 % less processor time on a phone, helps slower
   phones keep up with decoding.
-- A tabbed menu in place of the transmitter list. Any band and channel can be picked directly, scanning
+- A menu with five tabs in place of the transmitter list. Any band and channel can be picked directly, scanning
   is optional, and the channel is remembered.
-- [Recording](#recording) saves the received picture to the device's gallery.
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
 - Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel

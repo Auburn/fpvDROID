@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -47,14 +48,19 @@ internal fun Context.dataDir(): File = getExternalFilesDir(null) ?: filesDir
 class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val ui = Handler(Looper.getMainLooper())
     private val engine = Engine.get()
+    private var finishClip: (() -> Unit)? = null
+    private var savingClip = false
+    private var recordStd = ""
+    private var clipInfo = ""   // the text last given to the recording
+    private var videoStd = ""   // analog or HDZero: the standard it is locked to ("": no picture)
+    private var lockSince = 0L
     private lateinit var settings: Settings
-    private lateinit var dvr: DvrControl
     private lateinit var link: UsbLink
 
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
     private lateinit var menu: MenuView
-    private lateinit var hint: PictureButton
+    private lateinit var hint: MenuHint
     /**
      * The menu opened itself, because there was no picture to show and a reason to give (the adapter gone, a
      * radio being started again): it closes itself when the picture is back, unless it has been touched since.
@@ -108,6 +114,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // USB stream test
     private val testPlan = ArrayDeque<Pair<Int, Double>>()
     private var testRunning = false
+    private var fpvosShown = false   // the adapter was last asked for fpvOS
+    private var pictureAt = 0L     // when fpvOS last had a picture
+    private var clipTried = false
     private val testResults = mutableListOf<String>()
     private var testRequested = false
 
@@ -115,13 +124,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this)
-        dvr = DvrControl(engine, Recorder.get(this), settings, ui, finished = { result ->
-            if (foreground) {
-                android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
-                refresh()
-            }
-        }, refused = { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show() },
-            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) })
         engine.init(dataDir().absolutePath + "/fpvdroid.log")
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
         phone = PhoneState(this, engine::log)
@@ -131,9 +133,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         applyView()
         showChannel()
         loadOsdFont()
+        engine.setFpvos(fpvosDir(), settings.fpvosWide)
+        fpvosShown = settings.fpvos
         engine.setBackdrop(true, true)
         buildUi()
-        dvr.findEncoders()
         matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
         handleIntent(intent)
@@ -210,7 +213,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         ui.post(poll)
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
-        dvr.countClips()
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -236,6 +238,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onStop() {
+        stopDvr()
         foreground = false
         ui.removeCallbacks(poll)
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
@@ -246,19 +249,20 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             mode = Mode.IDLE
         }
         // ... nor, after a while, to keep the adapter streaming and warm: it is opened again on return
-        if (!testRunning) ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
+        // (fpvOS goes on receiving, decoding and transmitting until the adapter is closed: it is closed much sooner)
+        if (!testRunning) ui.postDelayed(closeInBackground, if (settings.fpvos) FPVOS_CLOSE_MS else BACKGROUND_CLOSE_MS)
         super.onStop()
     }
 
     private val closeInBackground = Runnable {
-        engine.log("in the background for ${BACKGROUND_CLOSE_MS / 1000} s: closing the adapter")
+        engine.log("in the background: closing the adapter")
         link.stop()
         mode = null
         wasUp = false
     }
 
     override fun onDestroy() {
-        dvr.close()
+        stopDvr()
         ui.removeCallbacksAndMessages(null)
         link.stop()
         super.onDestroy()
@@ -326,6 +330,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * its MHz), or says NO SIGNAL when none has been chosen yet.
      */
     private fun showChannel() {
+        if (settings.fpvos) return engine.setCardLabel("fpvOS")
         val mhz = settings.channelMhz
         val name = if (mhz <= 0) "" else channelAt(mhz.toDouble())?.name ?: "$mhz"
         engine.setCardLabel(if (name.isNotEmpty() && settings.hdzero) "HDZero $name" else name)
@@ -349,6 +354,15 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }.start()
     }
 
+    /** Where fpvOS's replies and layouts are (copied there by the user), when it is the system picked; else "". */
+    private fun fpvosDir(): String =
+        if (settings.fpvos) FpvosFiles.dir(this) { engine.log(it) }.absolutePath else ""
+
+    private fun applyFpvos() {
+        engine.fpvosSet(settings.fpvosMhz, settings.fpvosPower, settings.fpvosStandby)
+        engine.fpvosShare(settings.fpvosShare)
+    }
+
     /** The channel [mhz] is on, the chosen band's if two share it; null: on none (a transmitter off every channel). */
     private fun channelAt(mhz: Double) = Channels.nearest(mhz, settings.band, Channels.SAME_CHANNEL_MHZ)
 
@@ -362,10 +376,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     private fun tune(fresh: Boolean) {
-        if (link.state != UsbLink.State.RUNNING || testRunning) return
+        if (link.state != UsbLink.State.RUNNING || testRunning || fpvosShown) return
         val hz = channelHz()
         if (hz <= 0) return
-        dvr.tuned(newFeed = fresh || settings.hdzero)
         noVideoFound = false
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
         engine.watch(hz, fresh, settings.hdzero)
@@ -381,8 +394,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** The Spectrum tab's sweep, over the span of the channels it shows. */
     private fun startSweep() {
-        if (link.state != UsbLink.State.RUNNING || testRunning) return
+        if (link.state != UsbLink.State.RUNNING || testRunning || fpvosShown) return
         val (lo, hi) = Plans.of(settings).span
+        stopDvr()
         engine.sweep(lo * 1e6, hi * 1e6)
         mode = Mode.SWEEP
     }
@@ -393,6 +407,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      */
     private fun resume(firstRun: Boolean = false) {
         if (link.state != UsbLink.State.RUNNING || testRunning) return
+        if (fpvosShown) { applyFpvos(); mode = Mode.WATCH; return }
         when {
             scanOnReturn -> onScan()
             sweepWanted() -> startSweep()
@@ -407,6 +422,16 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * hands over: [radioState]); a sweep it no longer wants gives way to the channel.
      */
     private fun syncSweep() {
+        // fpvOS has the adapter only while the Spectrum tab does not: the sweep needs the radio. (Behind the other
+        // tabs the fpvOS picture is what is on screen, so it goes on.)
+        if (settings.fpvos && foreground && fpvosShown == sweepOn) {
+            stopDvr()
+            fpvosShown = !sweepOn
+            engine.setFpvos(if (fpvosShown) fpvosDir() else "", settings.fpvosWide)
+            mode = Mode.IDLE
+            link.reopen()   // (the radio coming up again goes on from here: resume())
+            return
+        }
         when {
             !sweepWanted() -> if (mode == Mode.SWEEP) resume()
             mode != Mode.SCAN && mode != Mode.SWEEP -> startSweep()
@@ -420,6 +445,38 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         tune(fresh = true)
     }
 
+    /** Analog, HDZero or fpvOS was picked on the Channel tab. */
+    override fun onSystem() {
+        stopDvr()
+        sweepOn = false
+        scanOnReturn = false
+        noVideoFound = false
+        found = emptyList()
+        val dir = fpvosDir()
+        val change = dir.isNotEmpty() || mode == Mode.WATCH && fpvosShown
+        engine.setFpvos(dir, settings.fpvosWide)
+        fpvosShown = settings.fpvos
+        applyView()
+        showChannel()
+        if (change) link.reopen() else if (settings.channelMhz > 0) tune(fresh = true)
+        refresh()
+    }
+
+    override fun onFpvos() = applyFpvos()
+
+    /** The width is taken when the adapter opens. */
+    override fun onFpvosWidth() {
+        stopDvr()
+        engine.setFpvos(fpvosDir(), settings.fpvosWide)
+        link.reopen()
+        refresh()
+    }
+
+    override fun onBind() {
+        engine.fpvosBind()
+        refresh()
+    }
+
     override fun onSweep(on: Boolean) {
         sweepOn = on && menu.isOpen
         syncSweep()
@@ -430,10 +487,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.SWEEP) startSweep()   // the sweep moves to the new span
     }
 
-    override fun onDvrTab() = dvr.countClips()
-
     override fun onScan() {
-        if (link.state != UsbLink.State.RUNNING || testRunning) return
+        if (link.state != UsbLink.State.RUNNING || testRunning || fpvosShown) return
+        stopDvr()
         scanOnReturn = false
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -449,11 +505,62 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onRecord() {
-        dvr.toggle(watchingAnalog())
+        if (finishClip != null) {
+            clipTried = true   // stopped by hand: not started again on this picture
+            stopDvr()
+        } else if (foreground && mode == Mode.WATCH && recordStd.isNotEmpty()) {
+            startDvr()
+        }
         refresh()
     }
 
-    private fun watchingAnalog() = foreground && mode == Mode.WATCH && !settings.hdzero
+    private fun startDvr() {
+        clipTried = true
+        try {
+            finishClip = engine.startClip(this) { result ->
+                finishClip = null
+                savingClip = false
+                engine.log(result)
+                if (foreground && !isDestroyed) {
+                    android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
+                    refresh()
+                }
+            }
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(this, e.message ?: "Cannot start recording", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Called by the UI's status poll, with what there is to record ("": nothing). A clip goes on over a break in the
+     * link (it has what came before and what comes after) and, with Auto-stop, ends once the picture has been gone for
+     * [CLIP_GAP_MS].
+     */
+    private fun updateRecording(standard: String) {
+        val watching = foreground && mode == Mode.WATCH
+        recordStd = if (watching) standard else ""
+        val now = SystemClock.elapsedRealtime()
+        if (recordStd.isNotEmpty()) {
+            pictureAt = now
+            if (lockSince == 0L) lockSince = now
+        } else {
+            lockSince = 0L
+        }
+        if (now - pictureAt > CLIP_GAP_MS) {
+            clipTried = false   // a new picture after this gets a clip of its own
+            if (finishClip != null && settings.autoStop) stopDvr()
+        }
+        if (settings.autoRecord && !clipTried && finishClip == null && lockSince != 0L && now - lockSince >= 1000L)
+            startDvr()
+    }
+
+    /** Stop accepting strips before a mode change. The button shows Saving until MP4 finalization finishes. */
+    private fun stopDvr() {
+        val finish = finishClip ?: return
+        if (savingClip) return
+        savingClip = true
+        finish()
+    }
 
     override fun onPicture() = applyPicture()
 
@@ -482,6 +589,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val running = link.state == UsbLink.State.RUNNING
         val reopening = link.state == UsbLink.State.REOPENING
         if (!running) {
+            // A recording waits out a radio that is coming back by itself: only an adapter that is gone ends it
+            if (link.state !in LINK_COMING_BACK) stopDvr()
             mode = null
             testRunning = false
             // the picture has just gone, with nothing on screen to say why: the menu does (and steps aside
@@ -521,6 +630,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- USB stream test
     private fun startTest() {
+        stopDvr()
         testRequested = false
         testPlan.clear(); testResults.clear()
         if (soak) {
@@ -560,8 +670,15 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (!::menu.isInitialized) return
         val running = link.state == UsbLink.State.RUNNING
         val base = if (running) radioState() else linkState()
-        dvr.update(base.analogStd, watchingAnalog())
-        val st = base.copy(record = dvr.state)
+        // fpvOS says itself what there is to record; analog and HDZero have a picture while they are locked
+        updateRecording(if (settings.fpvos || !running) base.recordStd else videoStd)
+        val st = base.copy(recordStd = recordStd, recording = finishClip != null, saving = savingClip)
+        // a clip of fpvOS carries the status line that is over the picture: link, rate, bitrate, the air unit's state
+        val info = if (finishClip != null && settings.fpvos) st.foot else ""
+        if (info != clipInfo) {
+            clipInfo = info
+            engine.setClipInfo(info)
+        }
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
@@ -597,6 +714,38 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         UsbLink.State.RUNNING -> MenuState()
     }
 
+    private fun fpvosState(f: RadioStatus.Fpvos?): MenuState {
+        if (f == null) return MenuState(Tone.BUSY, "Starting fpvOS", "A few seconds.")
+        val channel = if (f.mhz > 0) "fpvOS · ${FpvosChannels.name(f.mhz)}" else "fpvOS"
+        val link = buildString {
+            f.read?.let { append("link %.0f%%".format(it * 100)); if (f.rate >= 0) append(" MCS ${f.rate}"); append(" · ") }
+        }
+        val air = buildString {
+            if (f.lost > 0) append(" · ${f.lost} lost")
+            f.temp?.let { append(" · air unit $it °C"); if (it >= FPVOS_HOT_C) append(" HOT") }
+            if (f.dbm > 0) append(" · VTX %.0f dBm".format(f.dbm))
+            if (f.power > 0) append(if (f.power % 2 == 1) " (set auto ${f.power - 1} mW)" else " (set ${f.power} mW)")
+            if (f.lowPower) append(" · low power")
+        }
+        val rates = link + "%.1f Mbit/s · %.0f fps".format(f.mbits, f.fps) + air
+        val stats = "USB 3 · fpvOS · $rates"
+        val base = MenuState(radioReady = true, stats = stats, locked = f.live, bindLeft = f.bindLeft, canBind = f.canBind,
+            recordStd = if (f.live) Dvr.STD else "")
+        return when {
+            f.bindLeft > 0 -> base.copy(tone = Tone.BUSY, headline = "Binding",
+                detail = "Hold the air unit's bind button until its LED turns red. ${f.bindLeft} s")
+            f.state == "error" -> base.copy(tone = Tone.WARN, headline = "fpvOS", detail =
+                if (f.error.endsWith("is missing")) "fpvOS files are missing: copy them into the app's fpvos folder."
+                else f.error, stats = "${f.error}\n$stats")
+            f.error.isNotEmpty() -> base.copy(tone = Tone.WARN, headline = channel, detail = f.error)
+            f.live -> base.copy(tone = if ((f.temp ?: 0) >= FPVOS_HOT_C) Tone.WARN else Tone.LIVE, headline = channel,
+                foot = rates, detail = rates)
+            f.state == "linked" -> base.copy(tone = Tone.BUSY, headline = channel, detail = "Air unit heard. Waiting for a picture…" + air)
+            f.state == "listening" -> base.copy(tone = Tone.BUSY, headline = channel, detail = "Looking for the air unit…")
+            else -> base.copy(tone = Tone.BUSY, headline = "Starting fpvOS", detail = "A few seconds.")
+        }
+    }
+
     private fun radioState(): MenuState {
         // a status that is not JSON at all (cut short, or something else) must not take the app down with it
         val st = try {
@@ -609,10 +758,15 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         statusBroken = false
         link.check(st)
         if (link.state != UsbLink.State.RUNNING) return linkState()
+        if (settings.fpvos) {
+            mode = Mode.WATCH
+            return fpvosState(st.fpvos)
+        }
         val before = mode
         mode = st.mode   // what the radio says it is doing; `mode` may move on below (the end of a stream test tunes)
         val v = st.video
         val locked = v?.locked ?: false
+        videoStd = if (locked && st.mode == Mode.WATCH) v?.std.orEmpty() else ""
         val watchHz = st.watchHz
 
         // What the menu shows as found is what the last scan saw (a transmitter that has since landed is not
@@ -671,8 +825,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
-            locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
-            analogStd = if (mode == Mode.WATCH && locked) v?.analog else null)
+            locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = "Scanning", detail = "Looking for video on every channel.")
             Mode.SWEEP -> base.copy(tone = Tone.BUSY, headline = "Spectrum", detail = "Picture paused while sweeping.")
@@ -850,7 +1003,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         })
         root.addView(video, FrameLayout.LayoutParams(-1, -1))
 
-        hint = PictureButton(this, "MENU").apply {
+        hint = MenuHint(this).apply {
             alpha = 0f
             visibility = View.GONE
             setOnClickListener { openMenu() }
@@ -932,6 +1085,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     companion object {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
+        const val FPVOS_CLOSE_MS = 3000L
+        /** The air unit slows itself from 95 °C: warned of a little before. */
+        private const val FPVOS_HOT_C = 90
+        const val CLIP_GAP_MS = 10_000L
+        private val LINK_COMING_BACK = setOf(UsbLink.State.RUNNING, UsbLink.State.REOPENING,
+            UsbLink.State.WAITING, UsbLink.State.OPENING, UsbLink.State.SWITCHING)
         /** Said while [KeepingUp] has the phone falling behind. */
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
         const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."

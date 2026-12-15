@@ -22,33 +22,22 @@ import kotlin.math.abs
  * Called from the main thread (status, settings, tuning) and from UsbLink's worker (usb3Switch, open, close): every
  * method is synchronized, except that a held [open] waits outside the lock.
  */
-class FakeEngine : Engine, Recorder {
-    // ------------------------------------------------------------------------------------- the DVR's side
-    // (in one fake with the radio's: the radio's calls that send the picture elsewhere end the clip, as the native
-    // side does)
+class FakeEngine : Engine {
     var clipDone: ((String) -> Unit)? = null
-    @Volatile var clipStopped = false
+    var clipStopped = false
+    var clipStarted = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
-    var clipWide = false
-    var clipBitrate = 0
-    override fun formats() = DvrFormat.all
-        .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
-    var clips = DvrClips(0, 0, 0)
-    override fun clips() = clips
-    override fun start(std: AnalogStd, wide: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
-        clipWide = wide
-        clipBitrate = DvrEncoders.candidates(formats(), std, wide, bitrate).first().bitrate
+    override fun startClip(context: android.content.Context, done: (String) -> Unit): () -> Unit {
+        clipStarted = true
         clipStopped = false
         clipDone = done
-        return object : Clip {
-            override fun stop() = endClip()
-            override val stopping get() = clipStopped
-        }
+        return { clipStopped = true }
     }
-    private fun endClip() {
-        if (clipDone != null) clipStopped = true
-    }
+    var clipText = ""
+    override fun setClipInfo(text: String) { clipText = text }
+    var fpvosShare = -1
+    @Synchronized override fun fpvosShare(share: Int) { fpvosShare = share }
     data class Call(val name: String, val args: List<Any?>) {
         override fun toString() = "$name(${args.joinToString()})"
     }
@@ -189,6 +178,24 @@ class FakeEngine : Engine, Recorder {
         mode = "idle"
     }
 
+    // ------------------------------------------------------------------------------------- fpvOS
+    /** What [setFpvos] was last given; with a folder, [status] is an fpvOS one while open. */
+    @Volatile var fpvosDir = ""
+    var fpvosState = "listening"
+    var fpvosLive = false
+    var fpvosMhz = 5839
+    var fpvosBindLeft = 0
+    var fpvosCanBind = true
+    var fpvosError = ""
+
+    @Volatile var fpvosWide = false
+    @Synchronized override fun setFpvos(dir: String, wide: Boolean) {
+        fpvosDir = dir; fpvosWide = wide
+        if (wide) rec("setFpvos", java.io.File(dir).name, "wide") else rec("setFpvos", java.io.File(dir).name)
+    }
+    @Synchronized override fun fpvosSet(mhz: Int, power: Int, standby: Int) = rec("fpvosSet", mhz, power, standby)
+    @Synchronized override fun fpvosBind() { rec("fpvosBind"); fpvosBindLeft = if (fpvosBindLeft > 0) 0 else 60 }
+
     // ------------------------------------------------------------------------------------- Engine
     override fun init(logPath: String) = rec("init", logPath)
 
@@ -220,7 +227,6 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun close() {
         rec("close")
-        endClip()
         isOpen = false
         mode = "idle"
     }
@@ -230,7 +236,6 @@ class FakeEngine : Engine, Recorder {
     // (as analog, recorded as before; HDZero with "hdzero" after the rest)
     @Synchronized override fun scan(preferHz: Double, hdzero: Boolean) {
         if (hdzero) rec("scan", preferHz, "hdzero") else rec("scan", preferHz)
-        endClip()
         if (!isOpen) return
         resumeHz = if (preferHz > 0) preferHz else if (mode == "watch") watchHz else 0.0
         resumeHdz = if (preferHz > 0) hdzero else watchHdz
@@ -239,7 +244,6 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean) {
         if (hdzero) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
-        if (fresh || hdzero) endClip()
         if (!isOpen) return
         watchHz = hz
         watchHdz = hdzero
@@ -248,7 +252,6 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun idle() {
         rec("idle")
-        endClip()
         if (isOpen) mode = "idle"
     }
 
@@ -265,7 +268,6 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun sweep(loHz: Double, hiHz: Double) {
         rec("sweep", loHz, hiHz)
-        endClip()
         if (!isOpen) return
         sweeps = 0
         mode = "sweep"
@@ -312,7 +314,6 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun streamTest(rateSel: Int, seconds: Double) {
         rec("streamTest", rateSel, seconds)
-        endClip()
         if (isOpen) mode = "test"
     }
 
@@ -374,6 +375,17 @@ class FakeEngine : Engine, Recorder {
         rawStatus.removeFirstOrNull()?.let { return it }
         if (isOpen && !freezeBanks) banks += 10
         val o = JSONObject()
+        if (isOpen && fpvosDir.isNotEmpty()) {
+            o.put("open", true); o.put("usb3", true); o.put("mode", "watch"); o.put("rx_state", rxState ?: "running")
+            o.put("banks", banks)
+            o.put("fpvos", JSONObject().apply {
+                put("state", fpvosState); put("mhz", fpvosMhz); put("mbits", if (fpvosLive) 1.9 else 0.0)
+                put("fps", if (fpvosLive) 60.0 else 0.0); put("live", fpvosLive); put("bind_left", fpvosBindLeft)
+                put("can_bind", fpvosCanBind); put("temp", if (fpvosLive) 42 else -1000); put("low_power", 0)
+                put("error", fpvosError)
+            })
+            return o.toString()
+        }
         o.put("open", isOpen)
         o.put("usb3", superspeed)
         o.put("chip", "RTL8812BU")

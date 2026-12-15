@@ -198,22 +198,6 @@ bool CoreKeeper::look() {
 #endif
 }
 
-CoreKeeper calm_thread(const char *what) {
-  const int tid = static_cast<int>(gettid());
-  const int rc = setpriority(PRIO_PROCESS, tid, 10);
-#if defined(__linux__)
-  char name[16];  // the kernel keeps 15 characters
-  std::snprintf(name, sizeof name, "%s", what);
-  pthread_setname_np(pthread_self(), name);
-#endif
-  KP_LOGI("radio: %s thread %d nice 10: %s", what, tid, rc == 0 ? "ok" : "refused");
-#if defined(__linux__)
-  return CoreKeeper(what, cores_named(core_capacities(), "slow"), "the slow cores");  // its first look asks, and logs
-#else
-  return CoreKeeper();
-#endif
-}
-
 #if defined(__linux__)
 namespace {
 // The calling thread pinned to cpu alone, unless it already is: whether that changed anything. any_core undoes it.

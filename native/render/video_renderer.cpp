@@ -2,6 +2,12 @@
 #include "video_renderer.h"
 
 #include <GLES3/gl3.h>
+#ifdef __ANDROID__
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2ext.h>
+#include <android/hardware_buffer.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +56,7 @@ uniform vec2 u_size;      // texture size in texels
 uniform float u_gain;
 uniform float u_alpha;
 uniform int u_bicubic;
+uniform int u_cut;        // 1: nothing where the texture's fourth byte says so (the overlay)
 uniform vec4 u_clip;      // the window, in framebuffer pixels from the bottom left: x0 y0 x1 y1
 uniform float u_radius;   // its corners' radius, pixels
 out vec4 o_col;
@@ -84,11 +91,38 @@ float inside() {
 }
 void main() {
   float a = inside();
-  if (a <= 0.0) discard;
+  if (a <= 0.0 || (u_cut != 0 && texture(u_tex, v_uv).a < 0.5)) discard;
   vec3 c = u_bicubic != 0 ? bicubic(v_uv) : texture(u_tex, v_uv).rgb;
   o_col = vec4(c * (u_gain * a), u_alpha * a);
 }
 )";
+
+#ifdef __ANDROID__
+// A video decoder's picture: the GPU turns its YCbCr into RGB as it samples. Bilinear: 1080 lines need no more.
+const char *kExternalFs = R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+in vec2 v_uv;
+uniform samplerExternalOES u_tex;
+uniform vec4 u_crop;      // offset, size
+uniform float u_gain;
+uniform float u_alpha;
+uniform vec4 u_clip;
+uniform float u_radius;
+out vec4 o_col;
+float inside() {
+  if (u_radius <= 0.0) return 1.0;
+  vec2 hs = 0.5 * (u_clip.zw - u_clip.xy);
+  vec2 q = abs(gl_FragCoord.xy - 0.5 * (u_clip.xy + u_clip.zw)) - hs + u_radius;
+  return clamp(0.5 - (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_radius), 0.0, 1.0);
+}
+void main() {
+  float a = inside();
+  if (a <= 0.0) discard;
+  o_col = vec4(texture(u_tex, u_crop.xy + v_uv * u_crop.zw).rgb * (u_gain * a), u_alpha * a);
+}
+)";
+#endif
 
 GLuint compile(GLenum type, const char *src) {
   const GLuint s = glCreateShader(type);
@@ -152,6 +186,7 @@ bool VideoRenderer::init() {
   _u_bicubic = glGetUniformLocation(_prog, "u_bicubic");
   _u_clip = glGetUniformLocation(_prog, "u_clip");
   _u_radius = glGetUniformLocation(_prog, "u_radius");
+  _u_cut = glGetUniformLocation(_prog, "u_cut");
   static const float quad[] = {0, 0, 1, 0, 0, 1, 1, 1};
   glGenVertexArrays(1, &_vao);
   glBindVertexArray(_vao);
@@ -167,6 +202,7 @@ bool VideoRenderer::init() {
   _card = 0;
   _card_w = _card_h = 0;
   _have = false;
+  _external = _has_overlay = false;
   return true;
 }
 
@@ -177,7 +213,21 @@ void VideoRenderer::destroy(bool context_alive) {
     if (_vao) glDeleteVertexArrays(1, &_vao);
     if (_tex) glDeleteTextures(1, &_tex);
     if (_card) glDeleteTextures(1, &_card);
+    if (_ext_prog) glDeleteProgram(_ext_prog);
+    if (_ext_tex) glDeleteTextures(1, &_ext_tex);
+    if (_overlay_tex) glDeleteTextures(1, &_overlay_tex);
+    if (_info_tex) glDeleteTextures(1, &_info_tex);
   }
+#ifdef __ANDROID__
+  if (_ext_image) {
+    static const auto destroy_image = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+    if (context_alive) destroy_image(eglGetCurrentDisplay(), _ext_image);
+    _ext_image = nullptr;
+  }
+#endif
+  _ext_prog = _ext_tex = _overlay_tex = _info_tex = 0;
+  _info_w = _info_h = 0;
+  _external = _has_overlay = false;
   _prog = 0;
   _vbo = _vao = _tex = _card = 0;
   _tex_w = _tex_h = _card_w = _card_h = 0;
@@ -201,9 +251,88 @@ void VideoRenderer::upload(const uint8_t *rgbx, int width, int height, int y0, i
                       rgbx + static_cast<size_t>(y0) * width * 4);
   }
   _have = true;
+  _external = false;
 }
 
+#ifdef __ANDROID__
+bool VideoRenderer::external(AHardwareBuffer *buffer, float u0, float v0, float u1, float v1) {
+  static const auto client = reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(
+      eglGetProcAddress("eglGetNativeClientBufferANDROID"));
+  static const auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
+  static const auto destroy_image = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+  static const auto target = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+      eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+  if (!_prog || !client || !create || !destroy_image || !target) return false;
+  if (!_ext_prog) {
+    _ext_prog = link(kQuadVs, kExternalFs);
+    if (!_ext_prog) return false;
+    _x = {glGetUniformLocation(_ext_prog, "u_rect"), glGetUniformLocation(_ext_prog, "u_gain"),
+          glGetUniformLocation(_ext_prog, "u_alpha"), glGetUniformLocation(_ext_prog, "u_clip"),
+          glGetUniformLocation(_ext_prog, "u_radius"), glGetUniformLocation(_ext_prog, "u_crop")};
+    glGenTextures(1, &_ext_tex);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, _ext_tex);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  }
+  const EGLDisplay dpy = eglGetCurrentDisplay();
+  const EGLint attrs[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
+  const EGLImageKHR image = create(dpy, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(buffer), attrs);
+  if (image == EGL_NO_IMAGE_KHR) return false;
+  glBindTexture(GL_TEXTURE_EXTERNAL_OES, _ext_tex);
+  target(GL_TEXTURE_EXTERNAL_OES, image);
+  if (_ext_image) destroy_image(dpy, _ext_image);
+  _ext_image = image;
+  _crop[0] = u0, _crop[1] = v0, _crop[2] = u1 - u0, _crop[3] = v1 - v0;
+  _external = _have = true;
+  return true;
+}
+
+void VideoRenderer::overlay(const uint8_t *rgbx, int width, int height) {
+  _has_overlay = rgbx != nullptr;
+  if (!rgbx) return;
+  if (!_overlay_tex) {
+    glGenTextures(1, &_overlay_tex);
+    glBindTexture(GL_TEXTURE_2D, _overlay_tex);
+    tex_params(GL_LINEAR);
+  }
+  glBindTexture(GL_TEXTURE_2D, _overlay_tex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgbx);
+}
+#endif
+
 void VideoRenderer::clear() { _have = false; }
+
+void VideoRenderer::info(const uint8_t *rgba, int width, int height) {
+  _info_w = rgba ? width : 0, _info_h = rgba ? height : 0;
+  if (!rgba) return;
+  if (!_info_tex) {
+    glGenTextures(1, &_info_tex);
+    glBindTexture(GL_TEXTURE_2D, _info_tex);
+    tex_params(GL_LINEAR);
+  }
+  glBindTexture(GL_TEXTURE_2D, _info_tex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+}
+
+void VideoRenderer::draw_info(int view_w, int view_h) {
+  if (!_prog || !_info_tex || _info_w <= 0 || _info_h <= 0 || view_w <= 0 || view_h <= 0) return;
+  const float vw = float(view_w), vh = float(view_h);
+  // a thirtieth of the picture's height, smaller where the line would not fit its width; centred, just off the bottom
+  float h = vh / 30, w = h * float(_info_w) / float(_info_h);
+  if (w > vw - 8) h *= (vw - 8) / w, w = vw - 8;
+  const float x = (vw - w) / 2, y = vh - h - vh / 200;  // (from the top, as paint() counts)
+  glActiveTexture(GL_TEXTURE0);
+  glBindVertexArray(_vao);
+  _w_clip[0] = 0, _w_clip[1] = 0, _w_clip[2] = vw, _w_clip[3] = vh;
+  _w_radius = 0;
+  _w_rect[0] = 2 * x / vw - 1, _w_rect[1] = 1 - 2 * y / vh;
+  _w_rect[2] = 2 * (x + w) / vw - 1, _w_rect[3] = 1 - 2 * (y + h) / vh;
+  quad(_info_tex, _info_w, _info_h, 1, 1, false, true);
+}
 
 // The NO SIGNAL card at the picture's shape (its words keep theirs), made on the CPU once per shape and per
 // channel: 720 lines, with smaller levels for the preview, where it is shown at a fraction of that.
@@ -224,8 +353,27 @@ void VideoRenderer::ensure_card(float aspect, const std::string &label) {
 }
 
 // One texture into the window set up by draw() (rect, scissor, clip and radius already given).
-void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic) {
+void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic, bool cut) {
+#ifdef __ANDROID__
+  if (_external && tex == _tex) {
+    glUseProgram(_ext_prog);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, _ext_tex);
+    glUniform4fv(_x.rect, 1, _w_rect);
+    glUniform4fv(_x.clip, 1, _w_clip);
+    glUniform1f(_x.radius, _w_radius);
+    glUniform4fv(_x.crop, 1, _crop);
+    glUniform1f(_x.gain, gain);
+    glUniform1f(_x.alpha, alpha);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return;
+  }
+#endif
+  glUseProgram(_prog);
   glBindTexture(GL_TEXTURE_2D, tex);
+  glUniform4fv(_u_rect, 1, _w_rect);
+  glUniform4fv(_u_clip, 1, _w_clip);
+  glUniform1f(_u_radius, _w_radius);
+  glUniform1i(_u_cut, cut ? 1 : 0);
   glUniform2f(_u_size, static_cast<float>(tex_w), static_cast<float>(tex_h));
   glUniform1f(_u_gain, gain);
   glUniform1f(_u_alpha, alpha);
@@ -243,8 +391,14 @@ bool VideoRenderer::draw_band(unsigned target, int view_w, int view_h, const Vie
   const Drawn &d = _drawn;
   if (!d.any || !d.picture || d.target != target || d.w != view_w || d.h != view_h || !(d.view == o) || !(d.scene == s))
     return false;
-  if (!_have || _tex_h <= 0 || y1 <= y0) return false;
-  const float h = static_cast<float>(_tex_h), band[2] = {static_cast<float>(y0) / h, static_cast<float>(y1) / h};
+  float band[2] = {0.f, 1.f};  // a decoder's picture: all of it, over the one before
+  if (!_external) {
+    if (!_have || _tex_h <= 0 || y1 <= y0) return false;
+    const float h = static_cast<float>(_tex_h);
+    band[0] = static_cast<float>(y0) / h, band[1] = static_cast<float>(y1) / h;
+  } else if (!_have) {
+    return false;
+  }
   paint(target, view_w, view_h, o, s, band);
   return true;
 }
@@ -300,6 +454,23 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     r = lerp(r, small, t);
     const long sx0 = std::lround(win.x), sx1 = std::lround(win.x + win.w);
     long sy0 = std::lround(vh - win.y - win.h), sy1 = std::lround(vh - win.y);
+    // A band leaves the rest of the buffer as it was, and what is beside the picture is not the picture's to keep:
+    // black, every time (over black it cannot be seen being drawn).
+    // (not in the goggle view: its windows move and overlap, and one eye's bars would wipe the other's picture)
+    if (part && !o.stereo) {
+      const long cx0 = std::lround(ww * i), cx1 = std::lround(ww * (i + 1)), top = view_h;
+      const long ix0 = std::clamp(std::max(sx0, std::lround(r.x)), cx0, cx1),
+                 ix1 = std::clamp(std::min(sx1, std::lround(r.x + r.w)), ix0, cx1),
+                 iy0 = std::clamp(std::max(sy0, std::lround(vh - r.y - r.h)), 0L, top),
+                 iy1 = std::clamp(std::min(sy1, std::lround(vh - r.y)), iy0, top);
+      const long bars[4][4] = {{cx0, 0, ix0, top}, {ix1, 0, cx1, top}, {ix0, 0, ix1, iy0}, {ix0, iy1, ix1, top}};
+      glClearColor(0, 0, 0, 1);
+      for (const auto &q : bars) {
+        if (q[2] <= q[0] || q[3] <= q[1]) continue;
+        glScissor(GLint(q[0]), GLint(q[1]), GLsizei(q[2] - q[0]), GLsizei(q[3] - q[1]));
+        glClear(GL_COLOR_BUFFER_BIT);
+      }
+    }
     if (part && _tex_h > 0) {
       // the screen rows that show the picture between band[0] and band[1], and as many more as the bicubic filter
       // reaches (2 texels either way) and a pixel for rounding
@@ -311,14 +482,15 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     if (sx1 <= sx0 || sy1 <= sy0 || r.w <= 0 || r.h <= 0) continue;
     glScissor(static_cast<GLint>(sx0), static_cast<GLint>(sy0), static_cast<GLsizei>(sx1 - sx0),
               static_cast<GLsizei>(sy1 - sy0));
-    glUniform4f(_u_clip, win.x, vh - win.y - win.h, win.x + win.w, vh - win.y);
-    glUniform1f(_u_radius, std::min(s.preview.radius * t, 0.5f * std::min(win.w, win.h)));
-    const float rect[4] = {2 * r.x / vw - 1, 1 - 2 * r.y / vh, 2 * (r.x + r.w) / vw - 1, 1 - 2 * (r.y + r.h) / vh};
-    glUniform4fv(_u_rect, 1, rect);
+    _w_clip[0] = win.x, _w_clip[1] = vh - win.y - win.h, _w_clip[2] = win.x + win.w, _w_clip[3] = vh - win.y;
+    _w_radius = std::min(s.preview.radius * t, 0.5f * std::min(win.w, win.h));
+    _w_rect[0] = 2 * r.x / vw - 1, _w_rect[1] = 1 - 2 * r.y / vh;
+    _w_rect[2] = 2 * (r.x + r.w) / vw - 1, _w_rect[3] = 1 - 2 * (r.y + r.h) / vh;
     // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then
     // the picture over it, or added to it while the two cross-fade
     if (card) quad(_card, _card_w, _card_h, (1 - g) * card_level, 1, r.w >= _card_w);
     if (g > 0) quad(_tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true);
+    if (g >= 1 && _external && _has_overlay) quad(_overlay_tex, 960, 720, s.bright, 1, false, true);
   }
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_BLEND);

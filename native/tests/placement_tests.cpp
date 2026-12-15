@@ -11,7 +11,6 @@
 
 #if defined(__linux__)
 #include <sched.h>
-#include <sys/resource.h>
 #include <unistd.h>
 #endif
 
@@ -422,26 +421,6 @@ static void on_a_real_thread() {
     CHECK(mask_now() == two);
   }).join();
 }
-
-// calm_thread on a thread of this machine: nice 10, and a thread it starts afterwards inherits that and its mask;
-// the keeper it returns looks again without moving the thread.
-// (Which cores it asks for comes from cores_named's "slow", checked above; this machine's mask is left as the OS
-// has it where its cores are all alike.)
-static void a_calm_thread() {
-  std::thread([] {
-    const Cores before = mask_now();
-    CoreKeeper cores = calm_thread("test calm");
-    CHECK(getpriority(PRIO_PROCESS, static_cast<id_t>(gettid())) == 10);
-    const Cores after = mask_now();
-    CHECK(!after.empty() && std::includes(before.begin(), before.end(), after.begin(), after.end()));
-    std::thread([&] {
-      CHECK(getpriority(PRIO_PROCESS, static_cast<id_t>(gettid())) == 10);
-      CHECK(mask_now() == after);
-    }).join();
-    cores.look();
-    CHECK(mask_now() == after);
-  }).join();
-}
 #endif
 
 int main() {
@@ -457,7 +436,6 @@ int main() {
   the_stream_threads_account();
 #if defined(__linux__)
   on_a_real_thread();
-  a_calm_thread();
 #endif
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

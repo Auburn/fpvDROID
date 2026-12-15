@@ -205,101 +205,6 @@ says so itself, and the status offers "Try again".
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
 
-## Android analog DVR
-
-**Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC or PAL has locked.
-The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
-poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
-when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
-the clip. A manual stop or encoder failure suppresses another automatic attempt on the same feed. With
-Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
-Movies/fpvDROID (MediaStore; the app asks for no media permission, so only the clips this install made)
-when it opens, when the app comes back and after each save, and its Open shows the folder in the phone's
-file app (DocumentsUI by name, as other apps can also offer to view folders and the phone would ask which).
-Each clip has the decoder's lines at the camera's field cadence (about 59.94 or 50 pictures/s) and square
-pixels: across, the decoder's 720 samples a line are resampled to the width that gives the shape View → Aspect
-ratio has at clip start, so no player or editor needs to read an aspect from the file. (With the decoder's own
-raster and the aspect in the MP4 alone, Android 10's muxer wrote square pixels anyway, its aspect keys being API
-30, and Firefox reads no `pasp` box.) NTSC is 646 × 484 for 4:3 and 860 × 484 for 16:9, PAL 768 × 576 and
-1024 × 576. The resize is Lanczos-3 (`render/dvr_resample.h`: weights worked out once a clip, a shader on the
-input worker's context). On a strong NTSC recording through x265 at 5 Mb/s, seen full screen, it costs 0.7 dB
-PSNR against the decoder's own raster with its aspect in the file; a GL_LINEAR blit cost 1.9 dB, Catmull-Rom and
-Lanczos-2 1.0 dB. Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input
-worker validates its EGL surface dimensions and draws once, before any sample is submitted. Within each family
-every decoded row is tried first; the 480-line NTSC fallback (640 × 480 or 864 × 480, widths of 16s, for
-encoders that ask for them) leaves out the outermost two rows at each edge, the picture then 0.8 % narrow or
-0.4 % wide. Each encoder candidate must support surface input, the raster, field rate and bitrate.
-
-The pictures are not copied on the decode thread. Each finished picture goes to the screen (the frame sink) and
-then, if it was shown, to the Radio's keeper (`PictureKeeper`, `video.h`; `keep_dvr_picture`, `jni/dvr.cpp`),
-which swaps the decoder's RGBX storage for a spare from a small ring (`render/dvr_queue.h`) and so keeps the
-picture. The decoder draws the next one into the spare; with strips, until it is whole, the lines below the newest
-strip come from the picture kept (`Frame::rest`). The input worker (`Session::run`, native), in an EGL context of
-its own, uploads each picture, draws it resized into the encoder's surface and gives the storage back: the
-screen's thread does nothing for a clip. The clip-end log counts the pictures and the MiB uploaded. A full ring
-drops a recording picture immediately.
-Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
-pending MediaStore file in Movies/fpvDROID. The radio's own calls that send the picture elsewhere (a scan,
-another channel, a sweep, a stream test, idle, the radio closed: disconnecting, or leaving the app) end the clip
-natively before they act (`end_dvr_clip`), and so does a change of standard. The debug IQ recording for
-`kp_replay` is separate.
-
-The pictures go to a clip from when its encoder's surface has opened, not from the tap on **Record**: the
-MediaStore file and the codec take a while to start, and pictures before then would only fill the queue and be
-counted as drops. The input worker sleeps until the decoder keeps a picture or the clip is stopped (a semaphore:
-the decode thread's post never waits), at the latest a tenth of a second. Both workers run at nice 10 on the
-phone's slow cores (`kp::calm_thread`), out of the way of the decode, DSP and screen threads; the input worker
-asks for them again each second, as the radio's threads do; MediaCodec's and MediaMuxer's threads, started by the
-output worker, inherit its cores. Not yet measured on a phone: what the
-upload, a 1.3 or 1.6 MiB picture 60 or 50 times a second, costs a slow core.
-
-For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
-the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
-README's flashing-LED measurement after the phone warms up. The desktop tests exercise the ring (full, a change of
-standard, the input worker's sleep), the keeper after the sink with strips (`decoder_tests`) and the gate's
-hidden pictures (`radio_tests`); the JVM menu test covers the clip ending when a scan begins. The start and stop
-of clips is `DvrControl.kt`, made through `Recorder.kt` (`AnalogDvr.kt` on the phone), the DVR tab
-`DvrPage.kt`, the clips' folder `DvrFolder.kt`.
-
-#### Recording bitrate suggestions
-
-The menu shows each preset's target for the first compatible hardware encoder and the standard it is for: the feed's
-once an analog feed locks ("Balanced · NTSC 7 Mb/s"), before that NTSC's and PAL's ("Balanced · NTSC 7, PAL 8 Mb/s",
-"Low · NTSC/PAL 4 Mb/s" where they agree).
-Each encoder tried at startup gets the preset for its own codec, frame size and frame rate, limited
-to its advertised bitrate range. A custom target is used exactly as entered. HDZero is currently
-live-view only. Its rows cover all the distinct decoded sizes and frame rates for future recording.
-
-| Feed | Frame size | fps | HEVC Low / Balanced / Best (Mb/s) | H.264 Low / Balanced / Best (Mb/s) |
-|---|---|---:|---|---|
-| PAL 4:3 | 768 × 576 | 50 | 4 / 8 / 14 | 5 / 9 / 15 |
-| PAL 16:9 | 1024 × 576 | 50 | 4 / 9 / 17 | 5 / 10 / 19 |
-| NTSC 4:3 | 646 × 484 | 60 | 4 / 7 / 13 | 4 / 8 / 14 |
-| NTSC 4:3 cropped | 640 × 480 | 60 | 4 / 7 / 13 | 4 / 8 / 14 |
-| NTSC 16:9 | 860 × 484 | 60 | 4 / 8 / 16 | 5 / 9 / 17 |
-| NTSC 16:9 cropped | 864 × 480 | 60 | 4 / 8 / 15 | 5 / 9 / 17 |
-| HDZero 720p60 and 960×720p60 | 960 × 720 | 60 | 5 / 10 / 19 | 6 / 12 / 22 |
-| HDZero 540p60 | 720 × 536 | 60 | 4 / 8 / 15 | 5 / 9 / 16 |
-| HDZero 540p90 and 540p90 crop | 720 × 536 | 90 | 5 / 9 / 18 | 6 / 11 / 20 |
-| HDZero 1080p30 | 1440 × 1080 | 30 | 5 / 10 / 20 | 6 / 12 / 24 |
-
-The three columns per codec target VMAF 76, 88 and 94. Each figure is the median modeled bitrate
-across the 26 HEVC Main or 38 AVC High chipsets with matching data for zero B-frames, one-second
-keyframes and no extra encoder tuning. The calculation interpolates CodecDB's model coefficients
-at width × height × fps, then rounds the median prediction to the nearest whole Mb/s.
-CodecDB is used during development only. Balanced's VMAF 88 puts it halfway in quality between Low and Best as
-measured on FPV footage: the decoder's 646 × 484 pictures of a strong and a weak (noisy) NTSC bench recording, through
-a PC's hardware HEVC and H.264 encoders and x265 with the phones' settings, reach VMAF halfway between their Low and
-Best scores at 6.5-6.7 Mb/s (strong) and 7.6-8.1 Mb/s (weak). On the strong recording every preset scores 94 or more;
-on the weak one noise takes the bits, and each Mb/s up to 8 still adds about 3.5. Not yet measured with a phone's
-encoder or in flight.
-
-To reproduce the table, download the [pinned AndroidX database](https://raw.githubusercontent.com/androidx/media/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/res/raw/media3_codecdb_database.sqlite)
-and run `node scripts/dvr-bitrates.mjs path/to/media3_codecdb_database.sqlite` with Node 22.13 or newer.
-The script verifies the database checksum. The prediction follows AndroidX's
-[pixel-rate interpolation](https://github.com/androidx/media/blob/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/java/androidx/media3/transformer/codecdb/VideoEncoderQualityModel.java)
-and [rate-distortion model](https://github.com/androidx/media/blob/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/java/androidx/media3/transformer/codecdb/PciRateDistortionModel.java).
-
 ## HDZero
 
 The decoder is kepyur's (`native/dsp/hdz/`; its own notes, with kepyur's measurements on a real VTX, a phone and a
@@ -1225,19 +1130,15 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
   synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
-  the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the resize of its pictures to square
-  pixels (`dvr_resample.h`).
+  the NO SIGNAL card.
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
-  The DVR's input to its encoder is `dvr.cpp` ([Android analog DVR](#android-analog-dvr)).
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live
   against a recording played back as a tunable adapter), `kp_gen` (a synthetic transmitter, analog or digital, and
   Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
-  `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
-  `DvrControl` (when it records), `Recorder` + `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
-  `DvrFolder` (the clips' folder: counted, opened).
+  `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`.
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.

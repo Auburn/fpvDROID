@@ -7,12 +7,9 @@
 // Single-threaded: feed() and every callback run on the caller's thread.
 #pragma once
 #include <atomic>
-#include <algorithm>
 #include <complex>
 #include <cstdint>
 #include <functional>
-#include <memory>
-#include <cstring>
 #include <vector>
 
 #include "video_std.h"
@@ -34,31 +31,15 @@ struct LineTimes {
 // Normally every frame is a finished picture with all of its lines new: [0, height). With low latency
 // (PictureOpts::strips) a field goes out as several frames instead, each as soon as its lines are drawn: in order
 // down the picture without gaps or overlaps, from line 0 to the bottom. The one that reaches the bottom finishes
-// the picture (finished()); until then the lines from y1 down are still the picture before's: in data, or in rest
-// where the picture before was kept (PictureKeeper) and this one is drawn into other storage.
+// the picture (finished()); until then the lines from y1 down are still the picture before's.
 struct Frame {
-  const uint8_t *data;  // the picture, line 0 first: lines [0, y1) at least, the rest too unless rest says
+  const uint8_t *data;  // the whole picture, line 0 first
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
-  const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
-  // Lines [lo, hi) of the picture as it stands into dst (rows of width * 4 bytes, line 0 first)
-  void copy_rows(uint8_t *dst, int lo, int hi) const {
-    const size_t stride = static_cast<size_t>(width) * 4;
-    const int split = rest ? std::clamp(y1, lo, hi) : hi;
-    if (split > lo) std::memcpy(dst + lo * stride, data + lo * stride, (split - lo) * stride);
-    if (hi > split) std::memcpy(dst + split * stride, rest + split * stride, (hi - split) * stride);
-  }
   bool finished() const { return y1 >= height; }
 };
 using FrameSink = std::function<void(const Frame &)>;
-
-// A finished picture's storage: its frame's data, width x height x 4 bytes.
-using PictureBuffer = std::shared_ptr<std::vector<uint8_t>>;
-// Offered each finished picture's storage after the sink has had its frame, on the decode thread: it may swap the
-// storage for a spare of the same size and so keep the picture without a copy; the decoder draws the next one into
-// the spare. It must not wait. Only the analog decoder offers: HDZero's pictures are not its own to give.
-using PictureKeeper = std::function<void(const Frame &, PictureBuffer &)>;
 
 
 struct DecoderStats {
@@ -163,8 +144,7 @@ class ChannelFilter;
 // noisy] -> FM discriminator -> Decoder.
 class FrontEnd {
 public:
-  FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {},
-           PictureKeeper keep = {});
+  FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {});
   ~FrontEnd();
   double shift() const { return _shift; }  // carrier offset from the stream centre (Hz) brought to 0
   // Any thread. decode() takes the new set at the next line of video.

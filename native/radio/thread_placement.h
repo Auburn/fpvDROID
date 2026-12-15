@@ -99,15 +99,6 @@ class CoreKeeper {
   KeepRule _rule;
 };
 
-// The other way from boost_thread, for work that must keep out of the radio's threads' way (the DVR's threads): the
-// calling thread at nice 10 and on the slow cores (cores_named), the same name rule. Threads it starts afterwards
-// inherit both (MediaCodec's and MediaMuxer's own). A plain setpriority, not Android's background group, whose small
-// share of the CPU could starve the encoder's feed. Best effort: logs what the OS allowed. Returns the keeper of the
-// slow cores, its first look taken: a thread that lives on looks again now and then (CoreKeeper::look), since the
-// OS takes the ask back when it moves the app between its groups of cores; on a chip without slow cores it keeps
-// nothing.
-CoreKeeper calm_thread(const char *what);
-
 // Whether an HDZero watch's front-end thread is pinned to the fastest core: decided again at every look its CorePin
 // (below) takes, ten a second, from the debug switch and from the clock that core may run at.
 //
