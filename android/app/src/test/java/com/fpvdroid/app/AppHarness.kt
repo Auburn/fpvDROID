@@ -255,7 +255,9 @@ abstract class AppHarness {
         settle()
     }
 
-    fun pill(text: String): PillButton = views(menu).filterIsInstance<PillButton>().first { it.text.toString() == text }
+    fun pill(text: String): android.widget.TextView = views(menu).filterIsInstance<android.widget.TextView>().first {
+        (it is PillButton || it is PictureButton) && it.text.toString() == text
+    }
 
     /** The picture, small, at the foot of the rail: tapping it closes the menu. */
     fun preview(): PreviewTile = views(menu).filterIsInstance<PreviewTile>().single()

@@ -642,3 +642,26 @@ fun divider(ctx: Context) = View(ctx).apply {
     setBackgroundColor(Color.argb(18, 255, 255, 255))
     layoutParams = LinearLayout.LayoutParams(-1, 1)
 }
+
+/** The Record button, drawn over live video as the MENU button is. */
+@android.annotation.SuppressLint("ViewConstructor")
+class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
+    init {
+        text = caption
+        setAllCaps(true)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        typeface = Skin.MEDIUM
+        letterSpacing = 0.22f
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(Skin.TEXT_3, Color.WHITE)))
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        isClickable = true
+        isFocusable = true
+        minWidth = dpi(132f)
+        minHeight = dpi(48f)
+        setPadding(dpi(18f), 0, dpi(18f), 0)
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)),
+            rounded(Color.argb(150, 10, 12, 15), dp(24f), Color.argb(70, 255, 255, 255), dpi(1f)), rounded(Color.WHITE, dp(24f)))
+    }
+}

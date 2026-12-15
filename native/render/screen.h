@@ -10,7 +10,9 @@
 // it gives any (display_timing.h).
 #pragma once
 #include <EGL/egl.h>
+#include <android/hardware_buffer.h>
 #include <android/native_window.h>
+#include <media/NdkImage.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -42,6 +44,10 @@ class Screen {
   using Clock = std::chrono::steady_clock;
 
 public:
+  // Odd while the renderer has a picture, even when it turns to the colour bars. Counting transitions lets
+  // the UI notice a loss even if another picture arrives between two of its status polls.
+  int64_t picture_generation() const { return _picture_generation.load(std::memory_order_relaxed); }
+
   Screen() : _th([this] { loop(); }) {}
   ~Screen() {
     {
@@ -67,6 +73,64 @@ public:
 
   // The picture stays for up to `ms` (dimmed once it is stale, not faded into NO SIGNAL), and clear() is ignored meanwhile:
   // for the few seconds the adapter is opened again after its USB data path wedged. The next frame ends it.
+  // A video decoder's picture (fpvOS), drawn from its own buffer. The image is the screen's from here on.
+  void post_picture(AImage *image) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      if (_stop || Clock::now() < _quiet_until) {
+        AImage_delete(image);
+        return;
+      }
+      if (_image_next) AImage_delete(_image_next);  // never drawn
+      _image_next = image;
+      _hold_until = {};
+    }
+    _cv.notify_one();
+  }
+
+  // The flight controller's OSD over those pictures (RGBX, the fourth byte 0 where there is nothing).
+  void post_overlay(const std::vector<uint8_t> &rgbx, int w, int h) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _overlay_next = rgbx;
+      _overlay_w = w, _overlay_h = h;
+    }
+    _cv.notify_one();
+  }
+
+  // A second surface (a video encoder's) that each new picture is drawn into as well, with the overlay; null:
+  // none. Returns once the screen's thread has taken it up, or let go of the one before.
+  void set_recorder(ANativeWindow *w) {
+    if (w) ANativeWindow_acquire(w);
+    std::unique_lock<std::mutex> l(_m);
+    if (_rec_next) ANativeWindow_release(_rec_next);
+    _rec_next = w;
+    const uint64_t want = ++_rec_seq;
+    _cv.notify_all();
+    _done.wait_for(l, std::chrono::milliseconds(1500), [&] { return _rec_done >= want || _stop; });
+  }
+
+  // A line of text drawn into each recorded picture (empty: none): premultiplied RGBA of width x height.
+  void set_recorder_info(std::vector<uint8_t> rgba, int width, int height) {
+    std::lock_guard<std::mutex> l(_m);
+    _info = std::move(rgba), _info_w = width, _info_h = height;
+    _info_seq++;
+  }
+
+  // The size of the last picture (0 0: none yet), in square pixels: what a clip of it is recorded at.
+  void picture_size(int &width, int &height) const {
+    const uint32_t s = _picture_size.load(std::memory_order_relaxed);
+    width = int(s >> 16), height = int(s & 0xffff);
+  }
+
+  // Lets go of every decoder's picture: before what they belong to is deleted. Returns once it has.
+  void drop_pictures() {
+    std::unique_lock<std::mutex> l(_m);
+    const uint64_t want = ++_drop_seq;
+    _cv.notify_all();
+    _done.wait_for(l, std::chrono::milliseconds(1500), [&] { return _drop_done >= want || _stop; });
+  }
+
   void hold(int ms) {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -94,6 +158,7 @@ public:
         _w = f.width;
         _h = f.height;
         _pending.assign(rowb * f.height, 0);
+        _diag_shapes++;
         _pending_behind = false;
         _dirty_lo = 0;
         _dirty_hi = f.height;
@@ -102,6 +167,14 @@ public:
       const int y0 = _pending_behind ? 0 : f.y0, y1 = _pending_behind ? f.height : f.y1;
       std::memcpy(_pending.data() + y0 * rowb, f.data + y0 * rowb, (y1 - y0) * rowb);
       _pending_behind = false;
+      _diag_strips++;
+      if (f.finished()) {
+        diag_picture(f);
+        _whole = true;
+        // its own lines, and as wide as the shape it is shown at (analog's pixels are not square)
+        const int wide = (static_cast<int>(f.height * _view.aspect + 4) / 8) * 8;
+        if (wide > 0) _picture_size.store(uint32_t(wide) << 16 | uint32_t(f.height & ~1), std::memory_order_relaxed);
+      }
       _dirty_lo = std::min(_dirty_lo, f.y0);
       _dirty_hi = std::max(_dirty_hi, f.y1);
       if (f.y0 == 0 && f.times.t_first > 0) _top_t = f.times.t_first;
@@ -249,6 +322,7 @@ private:
   // What the render thread takes of the picture each time round (take_picture).
   struct Taken {
     bool got = false;                // lines of the picture came: rows [lo, hi) of _last are new
+    bool whole = false;              // a frame was finished among them
     int lo = 0, hi = 0;
     double top_t = 0, bottom_t = 0;  // when the picture's top / bottom line that came now was taken (0: none came)
     double posted_t = 0;             // when the first of it was handed to the screen
@@ -266,6 +340,7 @@ private:
       _dirty_lo = 0;
       _dirty_hi = _h;
     }
+    t.whole = std::exchange(_whole, false);
     t.lo = std::clamp(_dirty_lo, 0, _h);
     t.hi = std::clamp(_dirty_hi, t.lo, _h);
     if (t.lo == 0 && t.hi == _h) {
@@ -349,6 +424,7 @@ private:
       const int cost = (get(c, EGL_SAMPLE_BUFFERS) != 0 || get(c, EGL_SAMPLES) > 0 ? 100 : 0) +
                        (a == 0 ? 0 : a == 8 ? 10 : 20) + (get(c, EGL_DEPTH_SIZE) != 0 ? 2 : 0) +
                        (get(c, EGL_STENCIL_SIZE) != 0 ? 1 : 0) +
+                       (get(c, 0x3142 /* EGL_RECORDABLE_ANDROID */) == 1 ? 0 : 1) +
                        (want_front && !FrontBuffer::config_can(dpy, c) ? 4 : 0);
       if (cost < best_cost) best = c, best_cost = cost;
     }
@@ -378,7 +454,16 @@ private:
       return false;
     }
     const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    _ctx = eglCreateContext(_dpy, _cfg, EGL_NO_CONTEXT, ctx_attr);
+    // A context tied to no config, where the driver allows it, draws to the screen's surface and to an encoder's of
+    // another format (a recording): none that Android lets an encoder take is like the screen's on every phone.
+    const char *ext = eglQueryString(_dpy, EGL_EXTENSIONS);
+    _ctx_any = ext && std::strstr(ext, "EGL_KHR_no_config_context");
+    if (_ctx_any) _ctx = eglCreateContext(_dpy, EGLConfig(0) /* EGL_NO_CONFIG_KHR */, EGL_NO_CONTEXT, ctx_attr);
+    if (!_ctx_any || _ctx == EGL_NO_CONTEXT) {
+      _ctx_any = false;
+      _ctx = eglCreateContext(_dpy, _cfg, EGL_NO_CONTEXT, ctx_attr);
+    }
+    KP_LOGI("screen: context for any config: %s", _ctx_any ? "yes" : "no");
     if (_ctx == EGL_NO_CONTEXT) KP_LOGE("screen: no OpenGL ES 3 context (0x%x)", eglGetError());
     return _ctx != EGL_NO_CONTEXT;
   }
@@ -397,6 +482,7 @@ private:
     }
   }
 
+  double _surface_remade_at = 0;  // (when a lost surface was last made again)
   void take_window(ANativeWindow *w) {
     drop_surface();
     if (!w) return;
@@ -423,7 +509,9 @@ private:
     }
     // nothing of the picture is on the new surface: all of it goes up, and is drawn whole
     _tex_stale = true;
+    _image_stale = true;
     _gl.forget_drawn();
+    _info_seen = 0;  // (the recording's line of text goes up again)
     // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
     if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _timing)) _timing.stop_frame_times();
   }
@@ -435,6 +523,7 @@ private:
     _gl_ready = false;
     ANativeWindow *keep = _win;
     if (keep) ANativeWindow_acquire(keep);
+    drop_recorder_surface();  // (made again on the new display when next drawn to)
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
       if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);
@@ -447,10 +536,13 @@ private:
 
   // The scene onto the sw x sh surface and handed over, and the picture's delay noted. With front-buffer drawing,
   // only the part of the screen that shows the picture's new rows, where nothing else has changed (not `all`).
-  void present(const Taken &in, const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all) {
+  void present(const Taken &in, const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all,
+               bool fresh) {
     const bool front = _front.on();
-    const bool band = front && in.got && !all && _gl.draw_band(0, sw, sh, view, scene, in.lo, in.hi);
+    // (a decoder's picture and its OSD are drawn whole, so their band is all of it)
+    const bool band = front && (in.got || fresh) && !all && _gl.draw_band(0, sw, sh, view, scene, in.lo, in.hi);
     if (!band) _gl.draw(0, sw, sh, view, scene);
+    if (in.got) (band ? _diag_band : _diag_whole)++;
     LatencyMeter::Present p{.top_t = in.top_t, .bottom_t = in.bottom_t, .posted = in.posted_t};
     if (front) {
       FrontBuffer::wait_drawn(20);  // then it is in the buffer the display shows
@@ -478,11 +570,145 @@ private:
       const EGLint e = eglGetError();
       KP_LOGW("screen: swap failed (0x%x)", e);
       if (e == EGL_CONTEXT_LOST) restart_egl(false);  // the GPU was reset under us: everything GL is gone
+      // MEASURED (S25 Ultra, 2026-12-13): after the app came back from the background every swap failed with
+      // EGL_BAD_SURFACE (0x300d), 872 in a row in one run and 6255 in another, and only a cold restart cleared it: the
+      // window's surface was gone. A new one is made on the same window, at most four times a second.
+      constexpr EGLint kBadSurface = 0x300d, kBadNativeWindow = 0x300b;
+      if ((e == kBadSurface || e == kBadNativeWindow) && _win && t_swap - _surface_remade_at > 0.25) {
+        _surface_remade_at = t_swap;
+        KP_LOGW("screen: the window's surface is gone (0x%x): making a new one", e);
+        ANativeWindow_acquire(_win);
+        take_window(_win);
+      }
     }
     if (_front.swaps_lost()) {  // a fresh surface on the window, the compositor taking its buffer at every refresh
       ANativeWindow_acquire(_win);
       take_window(_win);
     }
+  }
+
+  void drop_recorder_surface() {
+    if (_rec_surf != EGL_NO_SURFACE) eglDestroySurface(_dpy, _rec_surf);
+    _rec_surf = EGL_NO_SURFACE;
+  }
+
+  // The config for the encoder's surface: the screen's own if it is marked recordable (what Android asks of a
+  // MediaCodec input surface), else a recordable one. A context tied to no config draws to any with our colour bits;
+  // one tied to the screen's only to a config with the very same sizes (EGL_BAD_MATCH otherwise).
+  EGLConfig recorder_config() {
+    const auto get = [this](EGLConfig c, EGLint a) {
+      EGLint v = -1;
+      eglGetConfigAttrib(_dpy, c, a, &v);
+      return v;
+    };
+    constexpr EGLint kRecordable = 0x3142;  // EGL_RECORDABLE_ANDROID
+    if (get(_cfg, kRecordable) == 1) return _cfg;
+    const EGLint want[] = {kRecordable, 1, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_NONE};
+    std::vector<EGLConfig> all(256);
+    EGLint n = 0;
+    if (!eglChooseConfig(_dpy, want, all.data(), EGLint(all.size()), &n)) n = 0;
+    for (EGLint i = 0; i < n; i++) {
+      const EGLConfig c = all[i];
+      if (!(get(c, EGL_RENDERABLE_TYPE) & 0x40 /* ES3 */) || get(c, EGL_RED_SIZE) != 8 || get(c, EGL_GREEN_SIZE) != 8 ||
+          get(c, EGL_BLUE_SIZE) != 8 || get(c, EGL_SAMPLES) > 0)
+        continue;
+      bool fits = _ctx_any;
+      if (!fits) {
+        fits = true;
+        for (const EGLint a : {EGL_ALPHA_SIZE, EGL_DEPTH_SIZE, EGL_STENCIL_SIZE}) fits = fits && get(c, a) == get(_cfg, a);
+      }
+      if (fits) return c;
+    }
+    KP_LOGW("screen: no recordable EGL config the context can draw to, among %d", n);
+    return _cfg;
+  }
+
+  // The picture and its overlay once more, filling the recorder's surface: no menu, no fade, no view settings.
+  void record() {
+    // (the encoder takes a picture a frame; one that is slow to take them must not hold the live picture up: while
+    // the last draw was slow, the clip skips pictures, which costs it a frame and the screen nothing)
+    const double began = now_s();
+    if (_rec_skip > 0) {
+      _rec_skip--, _rec_skipped++;
+      return;
+    }
+    bool fresh = false;
+    if (_rec_surf == EGL_NO_SURFACE) _rec_surf = eglCreateWindowSurface(_dpy, recorder_config(), _rec_win, nullptr), fresh = true;
+    if (_rec_surf == EGL_NO_SURFACE || !eglMakeCurrent(_dpy, _rec_surf, _rec_surf, _ctx)) {
+      KP_LOGE("screen: the recorder's surface cannot be drawn to (0x%x)", eglGetError());
+      drop_recorder_surface();
+      ANativeWindow_release(_rec_win), _rec_win = nullptr;
+    } else {
+      // MEASURED (2026-12-12, S25 Ultra): with the default swap interval of 1 the second swap on the encoder's surface
+      // waited 9 s for a free buffer, and the whole screen thread with it (the live picture stood still, the clip got
+      // one picture). Interval 0 is the producer's async mode: a swap does not wait for the encoder.)
+      if (fresh) eglSwapInterval(_dpy, 0);
+      EGLint w = 0, h = 0;
+      eglQuerySurface(_dpy, _rec_surf, EGL_WIDTH, &w);
+      eglQuerySurface(_dpy, _rec_surf, EGL_HEIGHT, &h);
+      ViewOpts whole;
+      whole.aspect = h > 0 ? float(w) / float(h) : 16.f / 9, whole.fit = Fit::Stretch;
+      _gl.draw_aside(0, w, h, whole, Scene{});  // (the screen's own picture stays good for bands)
+      {
+        std::lock_guard<std::mutex> l(_m);
+        if (_info_seen != _info_seq) {
+          const bool some = _info_w > 0 && _info_h > 0 && _info.size() >= size_t(_info_w) * _info_h * 4;
+          _gl.info(some ? _info.data() : nullptr, _info_w, _info_h);
+          _info_seen = _info_seq;
+        }
+      }
+      _gl.draw_info(w, h);
+      static const auto stamp = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(
+          eglGetProcAddress("eglPresentationTimeANDROID"));
+      if (stamp) stamp(_dpy, _rec_surf, EGLnsecsANDROID(now_s() * 1e9));
+      const bool swapped = eglSwapBuffers(_dpy, _rec_surf);
+      const EGLint e = swapped ? EGL_SUCCESS : eglGetError();
+      if (fresh) {
+        EGLint recordable = -1;
+        eglGetConfigAttrib(_dpy, recorder_config(), 0x3142 /* EGL_RECORDABLE_ANDROID */, &recordable);
+        KP_LOGI("screen: clip surface %dx%d, config recordable %d, first swap %s (0x%x)", w, h, recordable,
+                swapped ? "ok" : "failed", e);
+      } else if (!swapped) {
+        KP_LOGW("screen: clip swap failed (0x%x)", e);
+      }
+    }
+    eglMakeCurrent(_dpy, _surf, _surf, _ctx);
+    const double took = now_s() - began;
+    _rec_drawn++, _rec_worst = std::max(_rec_worst, took);
+    if (took > 0.012) _rec_slow++, _rec_skip = 2;
+    if (now_s() - _rec_logged >= 2) {
+      KP_LOGI("screen: clip: %u drawn, %u skipped, %u slow (over 12 ms), worst %.1f ms in 2 s", _rec_drawn, _rec_skipped,
+              _rec_slow, _rec_worst * 1000);
+      _rec_drawn = _rec_skipped = _rec_slow = 0, _rec_worst = 0, _rec_logged = now_s();
+    }
+  }
+
+  // The decoder's picture in hand, to the renderer.
+  void show_image() {
+    AHardwareBuffer *buffer = nullptr;
+    if (AImage_getHardwareBuffer(_image, &buffer) != AMEDIA_OK || !buffer) return;
+    AHardwareBuffer_Desc d{};
+    AHardwareBuffer_describe(buffer, &d);
+    AImageCropRect r{};
+    AImage_getCropRect(_image, &r);
+    if (r.right <= r.left || r.bottom <= r.top) r = {0, 0, int32_t(d.width), int32_t(d.height)};
+    // (even, as encoders want it)
+    _picture_size.store(uint32_t((r.right - r.left) & ~1) << 16 | uint32_t((r.bottom - r.top) & ~1), std::memory_order_relaxed);
+    if (d.width && d.height)
+      _gl.external(buffer, float(r.left) / d.width, float(r.top) / d.height, float(r.right) / d.width,
+                   float(r.bottom) / d.height);
+  }
+
+  // Every decoder's picture let go of, on the render thread (or with it gone).
+  void forget_pictures() {
+    if (_gl_ready && _surf != EGL_NO_SURFACE) {
+      _gl.clear();
+      _gl.overlay(nullptr, 0, 0);
+    }
+    for (AImage **i : {&_image, &_image_old, &_image_next})
+      if (*i) AImage_delete(*i), *i = nullptr;
+    _overlay_next.clear();
+    _overlay_at = 0;
   }
 
   void loop() {
@@ -491,6 +717,7 @@ private:
     float inset = 0, gain = 0, bright = 1;  // gain: the picture against NO SIGNAL; bright: the picture's own
     auto t_prev = Clock::now(), t_frame = t_prev;
     bool live = false;  // a frame within kStaleSeconds
+    int64_t generation = 0;  // only the render thread publishes transitions
     bool held = false;  // a stale picture stays up, dimmed, instead of fading into NO SIGNAL (hold())
     // Where the fades are headed: a live picture all the way up; a stale one dimmed (never brightened) and, unless
     // it is held, gone into NO SIGNAL.
@@ -499,12 +726,18 @@ private:
     for (;;) {
       Taken in;
       bool cleared = false, dirtied = false, animating;
+      AImage *image = nullptr;
+      std::vector<uint8_t> overlay;
+      int overlay_w = 0, overlay_h = 0;
       ViewOpts view;
       Scene scene;
       float inset_to;
       {
         std::unique_lock<std::mutex> l(_m);
-        const auto ready = [&] { return _stop || _win_next_set || _have || _clear || _dirty || _rebuild; };
+        const auto ready = [&] {
+          return _stop || _win_next_set || _have || _clear || _dirty || _rebuild || _image_next || !_overlay_next.empty() ||
+                 _drop_seq != _drop_done || _rec_seq != _rec_done;
+        };
         held = Clock::now() < _hold_until;
         animating = inset != _inset_to || gain != gain_to() || bright != bright_to();
         if (animating) _cv.wait_for(l, std::chrono::milliseconds(8), ready);
@@ -537,9 +770,25 @@ private:
           }
         }
         in = take_picture();
+        if (_drop_seq != _drop_done) {
+          forget_pictures();
+          _drop_done = _drop_seq;
+          _done.notify_all();
+          dirtied = true;
+        }
+        if (_rec_seq != _rec_done) {
+          drop_recorder_surface();
+          if (_rec_win) ANativeWindow_release(_rec_win);
+          _rec_win = std::exchange(_rec_next, nullptr);
+          _rec_done = _rec_seq;
+          _done.notify_all();
+        }
+        image = std::exchange(_image_next, nullptr);
+        overlay.swap(_overlay_next);
+        overlay_w = _overlay_w, overlay_h = _overlay_h;
         cleared = _clear;
         _clear = false;
-        dirtied = _dirty;
+        dirtied |= _dirty;
         _dirty = false;
         view = _view;
         scene.preview = _preview;
@@ -557,12 +806,22 @@ private:
         gain = 0;
         _last.clear();
       }
-      if (in.got) {
+      if (image) {  // (the one before is kept until the next: the GPU may still be reading it)
+        if (_image_old) AImage_delete(_image_old);
+        _image_old = _image;
+        _image = image;
+      }
+      if (in.got || image) {
         t_frame = now;
         live = true;
       } else if (live && std::chrono::duration<double>(now - t_frame).count() >= kStaleSeconds) {
         live = false;
       }
+      // A deliberate hold keeps the old picture on screen. Publish its loss when the hold expires and
+      // the fade can actually begin. No lock or JNI callback on the decoder or display thread.
+      const bool has_picture = live || (held && (generation & 1));
+      if (has_picture != static_cast<bool>(generation & 1))
+        _picture_generation.store(++generation, std::memory_order_relaxed);
       // ease the picture's way into the preview, and its fade, toward where they are headed: a live picture
       // comes up four times as fast as a stale one goes
       const float istep = dt / kInsetSeconds, gstep = dt / kFadeSeconds;
@@ -579,14 +838,39 @@ private:
         _tex_stale = false;
       }
       if (cleared && !in.got) _gl.clear();
+      if (_image && (image || _tex_stale || _image_stale) && !(cleared && !image)) show_image();
+      _image_stale = false;
+      // New rows (analog, HDZero), a decoder's new picture (fpvOS) and its OSD are drawn over what is there (present):
+      // a whole redraw clears the screen first, which in front-buffer drawing is seen as flicker.
+      bool fresh = image != nullptr;
+      if (!overlay.empty()) {
+        _gl.overlay(overlay.data(), overlay_w, overlay_h);
+        _overlay_at = now_s();
+        fresh = true;
+      } else if (_overlay_at > 0 && now_s() - _overlay_at > 2.5) {
+        _gl.overlay(nullptr, 0, 0);
+        _overlay_at = 0;
+        fresh = true;
+      }
       EGLint sw = 0, sh = 0;
       eglQuerySurface(_dpy, _surf, EGL_WIDTH, &sw);
       eglQuerySurface(_dpy, _surf, EGL_HEIGHT, &sh);
       scene.inset = inset * inset * (3 - 2 * inset);  // smoothstep
       scene.gain = gain;
       scene.bright = bright;
-      present(in, view, scene, sw, sh, cleared || dirtied);
+      if (in.got) {
+        _diag_draws++;
+        _diag_gain = std::min(_diag_gain, gain);
+        if (gain < 0.99f) _diag_dim++;
+      }
+      if (cleared) _diag_clears++;
+      present(in, view, scene, sw, sh, cleared || dirtied, fresh);
+      diag_log();
+      if ((image || in.whole) && _rec_win) record();  // (after the screen's own: the live picture does not wait for the clip)
     }
+    forget_pictures();
+    drop_recorder_surface();
+    if (_rec_win) ANativeWindow_release(_rec_win), _rec_win = nullptr;
     if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
@@ -600,7 +884,23 @@ private:
     _done.notify_all();
   }
 
+  // decoder's pictures (post_picture)
+  AImage *_image_next = nullptr;                    // under _m
+  AImage *_image = nullptr, *_image_old = nullptr;  // the render thread's
+  bool _image_stale = false;
+  std::vector<uint8_t> _overlay_next;  // under _m
+  int _overlay_w = 0, _overlay_h = 0;
+  double _overlay_at = 0;
+  uint64_t _drop_seq = 0, _drop_done = 0;
+  uint64_t _rec_seq = 0, _rec_done = 0;                   // under _m
+  ANativeWindow *_rec_next = nullptr;                     // under _m
+  ANativeWindow *_rec_win = nullptr;                      // the render thread's
+  unsigned _rec_drawn = 0, _rec_skipped = 0, _rec_slow = 0, _rec_skip = 0;  // the clip's draws (render thread's)
+  double _rec_worst = 0, _rec_logged = 0;
+  EGLSurface _rec_surf = EGL_NO_SURFACE;
   std::mutex _m;
+  std::atomic<int64_t> _picture_generation{0};
+  std::atomic<uint32_t> _picture_size{0};  // width << 16 | height
   std::condition_variable _cv, _done;
   // handed over under _m
   ANativeWindow *_win_next = nullptr;
@@ -618,6 +918,7 @@ private:
   std::atomic<bool> _align{true};    // set_present_align
   std::atomic<int> _margin_us{2500};  // set_present_margin_us
   bool _have = false, _clear = false, _dirty = false, _stop = false;
+  bool _whole = false;  // under _m: a frame was finished since the render thread last looked
   bool _front_wanted = false, _front_allowed = true;  // set_strips, allow_front_buffer
   // Front-buffer drawing as EGL was last started for it, and whether this EGL has the way to it (true until EGL
   // says no). Written by the render thread alone (egl_up), which reads them without the lock.
@@ -634,6 +935,10 @@ private:
   // render thread only
   EGLDisplay _dpy = EGL_NO_DISPLAY;
   EGLConfig _cfg = nullptr;
+  bool _ctx_any = false;  // the context is tied to no config
+  std::vector<uint8_t> _info;              // under _m: set_recorder_info
+  int _info_w = 0, _info_h = 0;            // under _m
+  unsigned _info_seq = 0, _info_seen = 0;  // _info_seq under _m; _info_seen the render thread's
   EGLContext _ctx = EGL_NO_CONTEXT;
   EGLSurface _surf = EGL_NO_SURFACE;
   ANativeWindow *_win = nullptr;
@@ -641,6 +946,119 @@ private:
   bool _gl_ready = false, _tex_stale = false;
   std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
   int _lw = 0, _lh = 0;
+  // For a flicker: where the pictures around a jump of brightness are written (flicker-N-M.pgm, grey, half size).
+ public:
+  void set_dump_dir(const std::string &dir) { _dump_dir = dir; }
+
+ private:
+  struct Small {
+    std::vector<uint8_t> grey;
+    int w = 0, h = 0;
+    float mean = 0;
+    double at = 0;
+  };
+  void diag_keep(const Frame &f, float mean) {  // (under _m)
+    Small &s = _ring[_ring_next++ % 8];
+    s.w = f.width / 2, s.h = f.height / 2, s.mean = mean, s.at = now_s();
+    s.grey.resize(size_t(s.w) * s.h);
+    for (int y = 0; y < s.h; y++) {
+      const uint8_t *p = f.data + size_t(2 * y) * f.width * 4;
+      for (int x = 0; x < s.w; x++) s.grey[size_t(y) * s.w + x] = uint8_t((p[8 * x] + 2u * p[8 * x + 1] + p[8 * x + 2]) / 4);
+    }
+    if (_dump_after > 0 && --_dump_after == 0) {  // four before the jump, the jump, three after
+      _dump.clear();
+      for (unsigned i = 0; i < 8; i++) _dump.push_back(_ring[(_ring_next + i) % 8]);
+    }
+  }
+  void diag_dump() {  // (the render thread's)
+    std::vector<Small> d;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      d.swap(_dump);
+    }
+    if (d.empty() || _dump_dir.empty()) return;
+    _dumped++;
+    for (size_t i = 0; i < d.size(); i++) {
+      if (d[i].grey.empty()) continue;
+      const std::string path = _dump_dir + "flicker-" + std::to_string(_dumped) + "-" + std::to_string(i) + ".pgm";
+      if (std::FILE *out = std::fopen(path.c_str(), "wb")) {
+        std::fprintf(out, "P5\n%d %d\n255\n", d[i].w, d[i].h);
+        std::fwrite(d[i].grey.data(), 1, d[i].grey.size(), out);
+        std::fclose(out);
+      }
+      KP_LOGI("analog: saved %s, brightness %.1f, %.1f ms after the one before", path.c_str(), d[i].mean,
+              i ? (d[i].at - d[i - 1].at) * 1000 : 0.0);
+    }
+  }
+  std::string _dump_dir;
+  Small _ring[8];
+  unsigned _ring_next = 0;                                  // under _m
+  int _dump_after = 0, _dumped_asked = 0;                   // under _m
+  std::vector<Small> _dump;                                  // under _m
+  int _dumped = 0;                                           // the render thread's
+  std::string _diag_means;                                   // under _m
+  double _dump_next = 0;                                     // under _m
+
+  // For a flicker: every 2 s while analog or HDZero pictures come, what arrived (its brightness, jumps of it from
+  // one picture to the next: the picture itself) and how it was drawn (faded, cleared, the way to the display).
+  void diag_picture(const Frame &f) {  // (under _m)
+    uint64_t sum = 0, n = 0, dark = 0;
+    for (int y = 8; y < f.height - 8; y += 12) {
+      const uint8_t *p = f.data + size_t(y) * f.width * 4;
+      uint64_t row = 0, m = 0;
+      for (int x = 16; x < f.width - 16; x += 8, m++) row += (p[4 * x] + 2u * p[4 * x + 1] + p[4 * x + 2]) / 4;
+      sum += row, n += m;
+      if (m && row / m < 8) dark++;
+    }
+    if (!n) return;
+    const float mean = float(sum) / float(n);
+    if (_diag_last >= 0) {
+      const float d = std::fabs(mean - _diag_last);
+      if (d > 6) {
+        _diag_jumps++;
+        // (three such sets, two seconds apart at least, once the picture has been up a while)
+        if (_dump_after == 0 && _dumped_asked < 3 && now_s() > _dump_next && _ring_next >= 100)
+          _dump_after = 4, _dumped_asked++, _dump_next = now_s() + 5;
+      }
+      _diag_worst = std::max(_diag_worst, d);
+    }
+    _diag_last = mean, _diag_lo = std::min(_diag_lo, mean), _diag_hi = std::max(_diag_hi, mean);
+    _diag_black_rows += dark;
+    _diag_pictures++;
+    if (_diag_means.size() < 500) _diag_means += std::to_string(int(mean + 0.5f)) + " ";
+    diag_keep(f, mean);
+  }
+  void diag_log() {  // (the render thread's)
+    diag_dump();
+    const double now = now_s();
+    if (now - _diag_at < 2) return;
+    unsigned pictures, strips, shapes, jumps, black;
+    float worst, lo, hi;
+    std::string means;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      pictures = _diag_pictures, strips = _diag_strips, shapes = _diag_shapes, jumps = _diag_jumps;
+      black = unsigned(_diag_black_rows), worst = _diag_worst, lo = _diag_lo, hi = _diag_hi;
+      _diag_pictures = _diag_strips = _diag_shapes = _diag_jumps = 0, _diag_black_rows = 0;
+      means.swap(_diag_means);
+      _diag_worst = 0, _diag_lo = 255, _diag_hi = 0;
+    }
+    if (strips && now - _diag_at < 3)
+      KP_LOGI("analog: %u pictures (%u strips, %u new shapes), brightness %.0f..%.0f, jumps %u (worst %.1f), black rows %u | "
+              "drawn %u (rows alone %u, whole screen %u), faded %u (least %.2f), cleared %u, %s",
+              pictures, strips, shapes, lo, hi, jumps, worst, black, _diag_draws, _diag_band, _diag_whole, _diag_dim, _diag_gain, _diag_clears,
+              !_front.on() ? "compositor" : _front.auto_refresh() ? "front buffer, auto refresh" : "front buffer");
+    if (jumps) KP_LOGI("analog: brightness of each picture: %s", means.c_str());
+    _diag_draws = _diag_dim = _diag_clears = _diag_band = _diag_whole = 0, _diag_gain = 1, _diag_at = now;
+  }
+  unsigned _diag_pictures = 0, _diag_strips = 0, _diag_shapes = 0, _diag_jumps = 0;  // under _m
+  uint64_t _diag_black_rows = 0;                                                     // under _m
+  float _diag_last = -1, _diag_worst = 0, _diag_lo = 255, _diag_hi = 0;              // under _m
+  unsigned _diag_draws = 0, _diag_dim = 0, _diag_clears = 0;                         // the render thread's
+  float _diag_gain = 1;
+  unsigned _diag_band = 0, _diag_whole = 0;                                          // the render thread's
+  double _diag_at = 0;
+
   FrontBuffer _front;          // front-buffer drawing, where it is on
   DisplayTiming _timing;       // the display's own timing, where it gives any
   // the picture's delay (latency.h)

@@ -38,6 +38,7 @@ public:
   // (Hz), and the gain the receiver had last been given (dB).
   struct Stream {
     double fs, centre_hz, shift_hz, gain_db;
+    uint32_t seq = 0;  // the bank's number in the stream: PREFIX.seq has one a bank, so lost banks show as gaps
   };
   // Path B's samples of the bank in hand.
   using PathB = std::function<const std::vector<cf> &()>;
@@ -66,6 +67,7 @@ private:
   std::string _req_prefix;
   // the recording under way
   FILE *_a = nullptr, *_b = nullptr;  // path A (PREFIX.cs16) and B (PREFIX_b.cs16)
+  FILE *_seq = nullptr;               // PREFIX.seq
   std::string _prefix;
   uint64_t _left = 0, _samples = 0;
   Stream _first{};  // the stream of its first bank

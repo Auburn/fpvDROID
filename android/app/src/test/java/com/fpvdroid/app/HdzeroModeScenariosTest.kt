@@ -62,11 +62,11 @@ class HdzeroModeScenariosTest : MenuScenarioSteps() {
 
         // analog: the View setting's; back to HDZero: the VTX's last word, before it says it again
         val system = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
-        pick(system, 0, 2)
+        pick(system, 0, 3)
         advance(500)
         assertFalse(fake.watchHdz)
         assertEquals(4f / 3f, aspect(), 1e-4f)
-        pick(system, 1, 2)
+        pick(system, 1, 3)
         advance(500)
         assertEquals(16f / 9f, aspect(), 1e-4f)
 

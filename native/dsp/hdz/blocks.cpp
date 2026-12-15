@@ -662,6 +662,65 @@ void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, D
 // and so is how far apart a row's lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a
 // tenth longer. So is HIDE, so that without a Hide the code is what it was before there was one: as one function for
 // both, clang's fast-math gave 1080p30's pictures a level's difference here and there.
+// A row whose units hold a suspect cell (all four doubts: one next to the adapter's DC on a channel off the 5 MHz grid,
+// decided close to a boundary (frontend.cpp), or one of a lost or misplaced symbol): its new pixels apart (`apart`,
+// 8 lines `stride` pixels from one to the next), `pic` the picture's lines there, still the frame before. A cell
+// decided wrong spoils its whole unit, a box whose edges do not meet its neighbours': a suspect unit whose mean step
+// across its edges is over HIDE_K times the row's median and HIDE_MIN keeps the frame before if that fits its new
+// neighbours, else gets the straight run from the pixel left of it to the pixel right of it. From Open58
+// (github.com/fredericktky/Open58, GPL-2.0, "HDZero: fewer boxes on channels off the 5 MHz grid").
+constexpr float HIDE_K = 2.5f, HIDE_MIN = 30;
+constexpr uint8_t kSuspect = 0xf0;
+inline int step_of(const uint32_t *p, const uint32_t *q) {
+  const uint32_t a = *p, b = *q;
+  return std::abs(int(a & 0xff) - int(b & 0xff)) + std::abs(int(a >> 8 & 0xff) - int(b >> 8 & 0xff)) +
+         std::abs(int(a >> 16 & 0xff) - int(b >> 16 & 0xff));
+}
+void hide_units(const uint32_t *apart, int stride, uint8_t *pic, int w, int units, const bool *suspect) {
+  const auto at = [&](int i, int x) { return apart + size_t(i) * stride + x; };
+  const auto old = [&](int i, int x) { return reinterpret_cast<const uint32_t *>(pic + (size_t(i) * w + x) * 4); };
+  const auto steps = [&](int u, const auto &px) {
+    const int x0 = 16 * u, x1 = std::min(w, x0 + 16);
+    int left = 0, mid = 0, right = 0;
+    for (int i = 0; i < 8; i++) {
+      if (x0 > 0) left += step_of(px(i, x0), at(i, x0 - 1));
+      if (x1 < w) right += step_of(px(i, x1 - 1), at(i, x1));
+      if (x0 + 8 < x1) mid += step_of(px(i, x0 + 8), px(i, x0 + 7));
+    }
+    const int nl = (x0 > 0) + (x0 + 8 < x1), nr = (x1 < w) + (x0 + 8 < x1);
+    return std::max(nl ? float(left + mid) / float(8 * nl) : 0.0f, nr ? float(mid + right) / float(8 * nr) : 0.0f);
+  };
+  float step[256], sure[256];
+  int n_sure = 0;
+  for (int u = 0; u < units; u++) {
+    step[u] = steps(u, at);
+    if (!suspect[u]) sure[n_sure++] = step[u];
+  }
+  float med = 0;
+  if (n_sure) {
+    std::nth_element(sure, sure + n_sure / 2, sure + n_sure);
+    med = sure[n_sure / 2];
+  }
+  const float limit = std::max(HIDE_MIN, HIDE_K * med);
+  for (int u = 0; u < units; u++) {
+    const int x0 = 16 * u, x1 = std::min(w, x0 + 16);
+    if (!suspect[u] || step[u] <= limit) {
+      for (int i = 0; i < 8; i++) std::memcpy(pic + (size_t(i) * w + x0) * 4, at(i, x0), size_t(x1 - x0) * 4);
+      continue;
+    }
+    if (steps(u, old) <= limit) continue;  // the frame before fits: it stays
+    for (int i = 0; i < 8; i++) {
+      const uint32_t l = x0 > 0 ? *at(i, x0 - 1) : *at(i, std::min(w - 1, x1)), r = x1 < w ? *at(i, x1) : l;
+      uint8_t *o = pic + (size_t(i) * w + x0) * 4;
+      for (int x = 0; x < x1 - x0; x++) {
+        const int t = 2 * x + 1, n = 2 * (x1 - x0);  // the pixel's centre between the two
+        for (int c = 0; c < 3; c++) o[4 * x + c] = uint8_t(((l >> 8 * c & 0xff) * (n - t) + (r >> 8 * c & 0xff) * t) / n);
+        o[4 * x + 3] = 0xff;
+      }
+    }
+  }
+}
+
 template <Unit K, bool HIDE>
 void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
           const Hide *hide) {
@@ -674,17 +733,29 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
+    bool suspect[W / 16 + 1] = {}, any_suspect = false;
     for (int u = 0; u < units; u++) {
       const size_t at = (size_t(r) * units + u) * U;
       const uint8_t *unit = cells + at;
-      if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
+      if constexpr (HIDE) {
+        if (off_grid.load(std::memory_order_relaxed) && at + U <= n_cells)
+          for (int c = 0; c < U && !suspect[u]; c++)
+            if ((unit[c] & kSuspect) == kSuspect) suspect[u] = any_suspect = true;
+      }
+      bool never = false;
+      if constexpr (HIDE) never = at + U > n_cells;
+      if (never) {  // the unit's cells never came (lost samples, a stream cut short): what was last shown there
+        unit = hide->shown + size_t(U) * (size_t(r) * units + u);
+      } else if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
         std::memset(pad, HIDE ? kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier : 0, U);
         if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
         unit = pad;
       }
       float *const y = &Y[0][u * 16], *const cb = &Cb[0][u * 16], *const cr = &Cr[0][u * 16];
       UnitParse p;
-      if constexpr (!HIDE) {
+      if (never) {
+        unit_of<K, NoDamage>(unit, y, cb, cr, p);
+      } else if constexpr (!HIDE) {
         unit_of<K, NoDamage>(unit, y, cb, cr, p);
       } else {  // (the damage is counted where a cell of the unit is doubted: on a clean signal, nowhere)
         const Doubts d = doubts_of<U>(unit);
@@ -694,7 +765,11 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
       }
     }
     const double t1 = prof ? now() : 0;
-    for (int i = 0; i < 8; i++) colour_line(Y[i], Cb[i], Cr[i], rgbx + (size_t(r) * 8 + i) * w * 4, w);
+    // straight into the picture, or, with a suspect unit in the row, first apart to see which units to take over
+    alignas(16) static thread_local uint32_t apart[8][W];
+    for (int i = 0; i < 8; i++)
+      colour_line(Y[i], Cb[i], Cr[i], any_suspect ? reinterpret_cast<uint8_t *>(apart[i]) : rgbx + (size_t(r) * 8 + i) * w * 4, w);
+    if (any_suspect) hide_units(&apart[0][0], W, rgbx + size_t(r) * 8 * w * 4, w, units, suspect);
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
   }
 }
