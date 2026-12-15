@@ -1,17 +1,11 @@
 // kp_screen_tests: the screen's rules that need no GL (ctest: "screen"). Plain checks, as in radio_tests.cpp.
-#include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <map>
-#include <memory>
 #include <string>
-#include <thread>
-#include <vector>
 
 #include "latency.h"
-#include "dvr_queue.h"
 
 using namespace kp;
 
@@ -117,102 +111,7 @@ static void the_window_for_the_app_and_the_log() {
   CHECK(none.find("\"refresh_hz\":0.0,\"front\":false}") != std::string::npos);
 }
 
-// The worker is given the very storage the decoder drew into, and the decoder a spare for the next: three pictures
-// queued, a fourth dropped with the decoder's storage left where it was, then all three read in order.
-static void dvr_queue_moves_pictures_and_drops_when_full() {
-  DvrQueue q(1, 2);
-  PictureBuffer picture = std::make_shared<std::vector<uint8_t>>(8, 0);
-  const Frame f{picture->data(), 1, 2, 0, 2, {1, 2}};
-  const uint8_t *first = picture->data();
-  for (int i = 1; i <= 3; ++i) {
-    const uint8_t *drawn = picture->data();
-    (*picture)[0] = uint8_t(i);
-    q.keep(f, picture);
-    CHECK(picture->data() != drawn && picture->size() == 8);
-  }
-  const auto *held = q.front();
-  CHECK(held && held->rgbx->data() == first && (*held->rgbx)[0] == 1 && held->captured_ns == 2000000000);
-  const uint8_t *drawn = picture->data();
-  q.keep(f, picture);
-  CHECK(q.dropped == 1 && picture->data() == drawn);
-  for (int i = 1; i <= 3; ++i) {
-    CHECK(q.front() && (*q.front()->rgbx)[0] == i);
-    q.release();
-  }
-  CHECK(!q.front());
-  Frame other = f;
-  other.height = 3;  // a picture of another shape (another standard's): the clip ends
-  q.keep(other, picture);
-  CHECK(q.changed && !q.front() && picture->data() == drawn);
-}
-
-// A strip's lines below its own are the picture before's: in data, or in rest once that picture was kept.
-static void frame_rows_come_from_rest_below_the_strip() {
-  std::vector<uint8_t> now(8, 0), before(8, 9);
-  now[0] = 7;
-  uint8_t whole[8]{};
-  const Frame strip{now.data(), 1, 2, 0, 1, {}, before.data()};
-  strip.copy_rows(whole, 0, 2);
-  CHECK(whole[0] == 7 && whole[4] == 9);
-  const Frame in_place{now.data(), 1, 2, 0, 1};
-  in_place.copy_rows(whole, 0, 2);
-  CHECK(whole[0] == 7 && whole[4] == 0);
-}
-
-// The input worker's sleep (DvrQueue::wait_for), with the reader on a thread of its own as on the phone: it runs
-// its whole time when nothing comes, and a picture kept, a change of standard or wake() ends it. Each sleep here is
-// a second long, so a reader that missed a wake would take a second over a picture: the bounds are far from that,
-// whatever the machine's load.
-static void dvr_reader_sleeps_until_offered() {
-  using std::chrono::milliseconds;
-  using Clock = std::chrono::steady_clock;
-  DvrQueue q(1, 2);
-  PictureBuffer picture = std::make_shared<std::vector<uint8_t>>(8, 0);
-  Frame f{picture->data(), 1, 2, 0, 2};
-  auto t0 = Clock::now();
-  q.wait_for(milliseconds(30));
-  CHECK(Clock::now() - t0 >= milliseconds(30));
-
-  std::atomic<int> got{0};
-  std::atomic<bool> stop{false}, changed_seen{false};
-  std::thread reader([&] {
-    while (!stop.load()) {
-      if (q.front()) {
-        got++;
-        q.release();
-        continue;
-      }
-      if (q.changed.load(std::memory_order_acquire)) changed_seen = true;
-      q.wait_for(std::chrono::seconds(1));
-    }
-  });
-  t0 = Clock::now();
-  for (int i = 0; i < 20; i++) {  // a picture every 5 ms, each taken before the next: none dropped
-    std::this_thread::sleep_for(milliseconds(5));
-    f.data = picture->data();
-    q.keep(f, picture);
-    for (int k = 0; k < 400 && got.load() <= i; k++) std::this_thread::sleep_for(milliseconds(1));
-  }
-  const auto pictures = Clock::now() - t0;
-  CHECK(got.load() == 20 && q.dropped == 0);
-  CHECK(pictures < milliseconds(900));
-  t0 = Clock::now();
-  f.width = 2;  // another standard's picture
-  q.keep(f, picture);
-  for (int k = 0; k < 900 && !changed_seen.load(); k++) std::this_thread::sleep_for(milliseconds(1));
-  CHECK(changed_seen.load() && Clock::now() - t0 < milliseconds(900));
-  std::this_thread::sleep_for(milliseconds(10));  // the reader asleep again
-  t0 = Clock::now();
-  stop = true;
-  q.wake();
-  reader.join();
-  CHECK(Clock::now() - t0 < milliseconds(900));
-}
-
 int main() {
-  dvr_queue_moves_pictures_and_drops_when_full();
-  frame_rows_come_from_rest_below_the_strip();
-  dvr_reader_sleeps_until_offered();
   whole_fields();
   replaced_presents_go_up_with_the_next();
   the_window_for_the_app_and_the_log();

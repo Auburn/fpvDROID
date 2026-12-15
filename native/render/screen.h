@@ -42,10 +42,6 @@ class Screen {
   using Clock = std::chrono::steady_clock;
 
 public:
-  // How many times the picture has come up or gone (to NO SIGNAL's colour bars, once a hold has run out): odd
-  // while there is a picture. Counted, so that the app sees a loss even when a picture is back by its next look.
-  int64_t picture_generation() const { return _picture_generation.load(std::memory_order_relaxed); }
-
   Screen() : _th([this] { loop(); }) {}
   ~Screen() {
     {
@@ -104,7 +100,7 @@ public:
       }
       // the new lines; where the render thread took the buffer that had the rest (take_picture), all of them
       const int y0 = _pending_behind ? 0 : f.y0, y1 = _pending_behind ? f.height : f.y1;
-      f.copy_rows(_pending.data(), y0, y1);
+      std::memcpy(_pending.data() + y0 * rowb, f.data + y0 * rowb, (y1 - y0) * rowb);
       _pending_behind = false;
       _dirty_lo = std::min(_dirty_lo, f.y0);
       _dirty_hi = std::max(_dirty_hi, f.y1);
@@ -495,7 +491,6 @@ private:
     float inset = 0, gain = 0, bright = 1;  // gain: the picture against NO SIGNAL; bright: the picture's own
     auto t_prev = Clock::now(), t_frame = t_prev;
     bool live = false;  // a frame within kStaleSeconds
-    bool shown = false;  // a picture is up, as _picture_generation last said
     bool held = false;  // a stale picture stays up, dimmed, instead of fading into NO SIGNAL (hold())
     // Where the fades are headed: a live picture all the way up; a stale one dimmed (never brightened) and, unless
     // it is held, gone into NO SIGNAL.
@@ -568,11 +563,6 @@ private:
       } else if (live && std::chrono::duration<double>(now - t_frame).count() >= kStaleSeconds) {
         live = false;
       }
-      // (a held picture is still up: it goes when the hold runs out and the fade can begin)
-      if (const bool up = live || (held && shown); up != shown) {
-        shown = up;
-        _picture_generation.fetch_add(1, std::memory_order_relaxed);
-      }
       // ease the picture's way into the preview, and its fade, toward where they are headed: a live picture
       // comes up four times as fast as a stale one goes
       const float istep = dt / kInsetSeconds, gstep = dt / kFadeSeconds;
@@ -611,7 +601,6 @@ private:
   }
 
   std::mutex _m;
-  std::atomic<int64_t> _picture_generation{0};
   std::condition_variable _cv, _done;
   // handed over under _m
   ANativeWindow *_win_next = nullptr;

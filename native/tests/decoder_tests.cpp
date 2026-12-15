@@ -112,41 +112,6 @@ static void strips_add_up_to_the_frames() {
   }
 }
 
-// A keeper (the DVR) takes every finished picture's storage, after the sink has had the frame, and gives a spare for
-// the next. The preview the sink builds from the strips, with their lower lines from the picture kept (Frame::rest),
-// is after every strip the picture as it stands, and each finished one the plain decoder's.
-static void kept_pictures_leave_the_strips_whole() {
-  for (const auto *tv : {&kNtscTv, &kPalTv}) {
-    const Signal signal = moving_stripes(0.3, *tv);
-    PictureOpts p;
-    p.strips = p.smooth_lines = true;
-    const auto expected = frames_of(signal, p);
-    size_t count = 0;
-    bool correct = true;
-    std::vector<uint8_t> preview, snapshot;
-    PictureBuffer spare;
-    const uint8_t *finished = nullptr;  // the picture the sink was last given whole
-    FrontEnd fe(kFs, 0, [&](const Frame &f) {
-      const size_t bytes = size_t(f.width) * f.height * 4;
-      preview.resize(bytes);
-      snapshot.resize(bytes);
-      f.copy_rows(preview.data(), f.y0, f.y1);
-      f.copy_rows(snapshot.data(), 0, f.height);
-      correct &= preview == snapshot;
-      if (!f.finished()) return;
-      correct &= count < expected.size() && preview == expected[count].px;
-      ++count;
-      finished = f.data;
-    }, {}, p, [&](const Frame &f, PictureBuffer &picture) {
-      correct &= f.finished() && f.data == finished && picture->data() == finished;
-      if (!spare) spare = std::make_shared<std::vector<uint8_t>>(picture->size(), 0xa5);
-      picture.swap(spare);
-    });
-    feed(fe, signal, [](size_t) {});
-    CHECK(count == expected.size() && count > 1 && correct);
-  }
-}
-
 // A frame's times: its first line was taken about a field (262.5 lines) before its last, and after the frame
 // before's last. A decoder that is not told when its samples were taken says nothing.
 static void frames_say_when_their_lines_were_taken() {
@@ -993,7 +958,6 @@ int main() {
   a_gap_in_the_hsync();
   a_step_in_the_line_timing();
   strips_add_up_to_the_frames();
-  kept_pictures_leave_the_strips_whole();
   frames_say_when_their_lines_were_taken();
   the_window_keeps_the_whole_picture();
   the_levels_jump_with_a_flashing_light();

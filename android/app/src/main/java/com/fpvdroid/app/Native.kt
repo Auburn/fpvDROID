@@ -7,8 +7,6 @@ import android.view.Surface
  * cannot load the library, puts a stand-in in [Engine.standIn] before the activity starts.
  */
 interface Engine {
-    // The calls that send the picture elsewhere end a DVR clip being made ([Clip.stopping]) before they do: close,
-    // scan, watch of another channel or as HDZero, idle, sweep, streamTest.
     fun init(logPath: String)
     /** USB 2 -> 3 switch on this fd: "requested" means the adapter is re-enumerating now. */
     fun usb3Switch(fd: Int): String
@@ -75,11 +73,6 @@ interface Engine {
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
      */
     fun latency(): String = "{}"
-    /**
-     * How many times the picture has come up on screen or gone (to the colour bars): odd while there is one. The
-     * DVR reads it as a [PictureFeed].
-     */
-    fun pictureGeneration(): Long
     /**
      * The display's refresh rate, each time it changes: [latency] takes it where the display's own timing is out of
      * date (front-buffer drawing).
@@ -163,7 +156,6 @@ object Native : Engine {
     external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
     external override fun latency(): String
-    external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)
     override fun setView(view: ViewOpts) {
         val g = view.goggles

@@ -27,7 +27,7 @@ enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 
 /** The menu's tabs, in the rail's order. */
 enum class Tab(val title: String) {
-    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal"), DVR("DVR")
+    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal")
 }
 
 /** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
@@ -58,10 +58,6 @@ data class MenuState(
     val sweeping: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
-    /** The analog standard of the picture watched, once the decoder has locked to it; null: none (or HDZero). */
-    val analogStd: AnalogStd? = null,
-    /** The Record button (DvrControl): once a clip is started, Stop stays through a loss of sync. */
-    val record: RecordState = RecordState.Off,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -74,7 +70,7 @@ data class MenuState(
 }
 
 /**
- * The menu: everything the app has to offer, over a black screen. A rail on the left (the tabs, and at its
+ * The menu: everything the app has to offer, over a black screen. A rail on the left (the five tabs, and at its
  * foot the picture, small, with the status dot and headline over its top left: tapping it closes the menu), the
  * chosen tab's settings on the right, and a line of the status's words along the top, the whole width. It changes
  * [Settings] itself and tells the [Listener] which kind of thing changed; it knows nothing of the radio. The
@@ -89,7 +85,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** A channel was picked ([Settings.channelMhz] and [Settings.band] are already set). */
         fun onTune()
         fun onScan()
-        fun onRecord()
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
         /** A picture switch changed. */
@@ -108,8 +103,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onSweep(on: Boolean) {}
         /** The Spectrum tab now shows another span (another band or system: [Plans.of] says which). */
         fun onSpectrumSpan() {}
-        /** The DVR tab was opened: its count of the clips is wanted ([setDvrClips]). */
-        fun onDvrTab() {}
         /** A finger has come down somewhere on the menu. */
         fun onTouched() {}
         fun onStatusAction()
@@ -175,18 +168,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
-    private val recordButton = PictureButton(ctx, "Record").apply { setOnClickListener { on.onRecord() } }
-    private val recordingDot = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Skin.ERROR)  // a bright red indicator stays visible on the translucent dark surface
-        setBounds(0, 0, dpi(10f), dpi(10f))
-    }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
-    private lateinit var dvrPage: DvrPage
 
     // view page
     private lateinit var fitRow: SettingRow
@@ -230,7 +216,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.DVR -> page().also { dvrPage = DvrPage(it, s) { state.record.std } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -241,20 +226,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         body.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(12f) })
         group.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(group, LayoutParams(-1, -1, Gravity.CENTER))
-        // Above the menu's closed status line so the control receives its own taps on the maximized picture.
-        addView(recordButton, LayoutParams(-2, dpi(48f), Gravity.TOP or Gravity.RIGHT).apply {
-            topMargin = dpi(8f)
-            rightMargin = dpi(8f)
-        })
         setOnApplyWindowInsetsListener { _, insets ->
             // keep clear of a camera cutout at either end (the picture runs under it, the menu does not)
             val cut = insets.displayCutout
             val left = cut?.safeInsetLeft ?: 0
             val right = cut?.safeInsetRight ?: 0
-            val button = recordButton.layoutParams as LayoutParams
-            button.topMargin = (cut?.safeInsetTop ?: 0) + dpi(8f)
-            button.rightMargin = right + dpi(8f)
-            recordButton.layoutParams = button
             if (left != cutLeft || right != cutRight) {
                 cutLeft = left
                 cutRight = right
@@ -359,7 +335,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             rail.addView(t, LinearLayout.LayoutParams(-1, dpi(42f)).apply { topMargin = if (i == 0) 0 else dpi(2f) })
         }
         val above = ScrollView(context).apply {
-            isVerticalFadingEdgeEnabled = true
+            isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(rail, ViewGroup.LayoutParams(-1, -2))
         }
@@ -406,10 +382,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         endPeek()
         val was = tab
         tab = to
-        if (to == Tab.DVR) {
-            dvrPage.sync()
-            on.onDvrTab()
-        }
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
         for ((i, t) in tabViews.withIndex()) {
@@ -581,16 +553,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         scan.addView(chips, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(12f) })
         p.addView(scan, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(SCAN_TOP_DP) })
         return p
-    }
-
-    /** The hardware encoders the DVR can use, by picture format (DvrEncoders.byFormat), once the app has asked. */
-    fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
-        dvrPage.formats = formats
-    }
-
-    /** The clips in the DVR's folder, as the app last counted them. */
-    fun setDvrClips(clips: DvrClips) {
-        dvrPage.clips = clips
     }
 
     /**
@@ -853,28 +815,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     // ------------------------------------------------------------------------------------------ state
-    private fun renderRecord(record: RecordState) {
-        recordButton.visibility = if (!isOpen && record != RecordState.Off) View.VISIBLE else View.GONE
-        val caption = when (record) {
-            is RecordState.Saving -> "Saving…"
-            is RecordState.Recording -> "Stop recording"
-            else -> "Record"
-        }
-        if (recordButton.text != caption) {
-            recordButton.text = caption
-            recordButton.compoundDrawablePadding = dpi(6f)
-            recordButton.setCompoundDrawablesRelative(if (record is RecordState.Recording) recordingDot else null, null, null, null)
-        }
-        val enabled = record !is RecordState.Saving
-        if (recordButton.isEnabled != enabled) recordButton.isEnabled = enabled
-    }
-
     fun render(new: MenuState) {
-        val standardChanged = new.record.std != state.record.std
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
-        if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)
-        renderRecord(state.record)
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 
