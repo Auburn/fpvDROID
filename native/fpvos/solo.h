@@ -1200,9 +1200,10 @@ private:
     if (name.rfind("power", 0) == 0) command = 0x22, value = std::atoi(name.c_str() + 5);
     else if (name.rfind("standby", 0) == 0) command = 0x23, value = std::atoi(name.c_str() + 7);
     else if (name.rfind("strategy", 0) == 0) command = 0x25, value = std::atoi(name.c_str() + 8);
+    else if (name.rfind("width", 0) == 0) command = 0x24, value = std::atoi(name.c_str() + 5);  // the link width: 4 asks 10 MHz, 5 asks 20 MHz (read from the goggles' own replies); 0 is sent when they join
     else return -1;
-    // (power 201's recorded message has a form of its own, with a longer length field: not built, the recording is played)
-    if (command == 0x22 && (value < 1 || value > 1000 || value == 201)) return -1;
+    // (the recorded power 201 had three bad bits; the goggles' real message is the plain one: 0x22, c9 00)
+    if (command == 0x22 && (value < 1 || value > 1000)) return -1;
     std::lock_guard<std::mutex> l(_own_m);
     const auto done = _own_done.find(key);
     if (done != _own_done.end()) {
