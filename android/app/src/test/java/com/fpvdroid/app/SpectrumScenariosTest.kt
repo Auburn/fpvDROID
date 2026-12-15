@@ -247,7 +247,7 @@ class SpectrumScenariosTest : AppHarness() {
     }
 
     @Test
-    fun aTapOnTheGraphPicksTheCarrierUnderItElseTheNearestChannel() {
+    fun aTapOnTheGraphSelectsCarrierOrNearestChannelForRetuneWithoutTuning() {
         running(5658, 'R')
         fake.carriers += Carrier(5806.4, 12.0, 25f)   // R5
         showTab("Spectrum")
@@ -256,17 +256,22 @@ class SpectrumScenariosTest : AppHarness() {
         assertTrue("the graph is laid out", g.width > 0)
         fun x(mhz: Double) = ((mhz - 5635) / (5955 - 5635) * g.width).toFloat()
 
-        tap(g, x(5810.0), g.height * 0.3f)   // near the carrier: it
-        assertEquals(call("watch", 5806e6, true), fake.last("watch"))
-        assertEquals(5806, savedSettings().channelMhz)
+        fake.clearCalls()
+        tap(g, x(5810.0), g.height * 0.3f)   // near the carrier: select its measured frequency
+        assertEquals(0, fake.count("watch"))
+        assertEquals(5658, savedSettings().channelMhz)
+        assertTrue("Retune is enabled for a graph-selected carrier", pill("Retune").isEnabled)
+        assertEquals(5806.0, g.chosenMhz, 0.000001)
 
-        tap(g, x(5885.0), g.height * 0.3f)   // nothing on the air near: the nearest R channel (R7, 5880)
-        assertEquals(call("watch", 5880e6, true), fake.last("watch"))
-        assertEquals(5880, savedSettings().channelMhz)
+        tap(g, x(5885.0), g.height * 0.3f)   // no carrier: select nearest R channel (R7, 5880)
+        assertEquals(0, fake.count("watch"))
+        assertEquals(5658, savedSettings().channelMhz)
+        assertTrue("Retune remains available for a graph-selected channel", pill("Retune").isEnabled)
+        assertEquals(5880.0, g.chosenMhz, 0.000001)
     }
 
     @Test
-    fun exactFrequencyModePreservesMeasuredPeakAndAppliesFineCorrection() {
+    fun exactFrequencyModeGraphSelectionMakesRetuneAvailableWithoutChangingTheTune() {
         running()
         fake.carriers += Carrier(5807.4, 12.0, 25f)   // measured off-centre from nominal R5
         showTab("Spectrum")
@@ -274,33 +279,19 @@ class SpectrumScenariosTest : AppHarness() {
         pick(segmented("Tune"), 1, 2)
         fake.clearCalls()
 
-        // Pick the measured carrier directly on the graph; its display label may snap to a nearby channel.
+        // The graph marker snaps to R5, while the pending retune target remains the measured carrier.
         val g = graph
         assertTrue("the graph is laid out", g.width > 0)
         val x = ((5807.4 - 5635) / (5955 - 5635) * g.width).toFloat()
         tap(g, x, g.height * 0.3f)
-        assertEquals(call("watch", 5807.4e6, true), fake.last("watch"))
-        assertEquals(5807.4, savedSettings().exactFrequencyMhz, 0.000001)
-        assertTrue(savedSettings().exactFrequencyMode)
-
-        click(pill("+0.1"))
-        val positiveWatch = fake.last("watch") ?: throw AssertionError("no watch after positive correction")
-        assertEquals(5807.5e6, positiveWatch.args[0] as Double, 2.0) // Float correction is quantized to ~1.5 Hz
-        assertEquals(true, positiveWatch.args[1])
-        assertEquals(0.1f, savedSettings().frequencyCorrectionMhz, 0.0001f)
-        assertTrue(views(menu).any { it is android.widget.TextView && it.isShown &&
-            it.text.toString().contains("Correction +0.1 MHz") })
-
-        click(pill("−0.1"))
-        click(pill("−0.1"))
-        val negativeWatch = fake.last("watch") ?: throw AssertionError("no watch after negative correction")
-        assertEquals(5807.3e6, negativeWatch.args[0] as Double, 2.0)
-        assertEquals(true, negativeWatch.args[1])
-        assertEquals(-0.1f, savedSettings().frequencyCorrectionMhz, 0.0001f)
-
-        pick(segmented("Tune"), 0, 2)
-        assertEquals(5806, savedSettings().channelMhz)  // Channel mode returns to the snapped R5 centre
+        assertEquals(0, fake.count("watch"))
+        assertEquals(5760, savedSettings().channelMhz)
         assertEquals(0.0, savedSettings().exactFrequencyMhz, 0.000001)
+        assertTrue(savedSettings().exactFrequencyMode)
+        assertEquals(5806.0, g.chosenMhz, 0.000001)
+        assertTrue(views(menu).any { it is android.widget.TextView && it.isShown &&
+            it.text.toString().contains("Selected 5807.40 MHz") })
+        assertTrue("Retune is enabled in exact-frequency mode too", pill("Retune").isEnabled)
     }
 
     @Test

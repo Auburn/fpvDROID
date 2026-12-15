@@ -27,7 +27,7 @@ internal class SpectrumPage(
     private val correctionText: android.widget.TextView
     private val correctionMinus: PillButton
     private val correctionPlus: PillButton
-    private val graph = SpectrumView(ctx).apply { onPick = { pick(it) } }
+    private val graph = SpectrumView(ctx).apply { onPick = { pick(it, selectOnly = true) } }
     private val sweepButton = PillButton(ctx, "Sweep").apply { setOnClickListener { on.onSweep(true) } }
     private val sweepText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val retuneButton = PillButton(ctx, "Retune").apply {
@@ -140,15 +140,14 @@ internal class SpectrumPage(
     }
 
     /**
-     * A found analog chip selects a candidate for Retune without tuning. Graph taps and HDZero picks keep their
-     * established manual-tuning behaviour.
+     * A found analog chip or graph tap selects a candidate for Retune without tuning. Digital/HDZero picks keep
+     * their established manual-tuning/information behaviour.
      */
     private fun pick(spot: Spot, selectOnly: Boolean = false) {
         if (selectOnly && retuneBusy) return
         val hdz = spot.kind == SignalKind.HDZERO || spot.kind == SignalKind.HDZERO_NARROW ||
             (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
-        // A found analog chip selects a candidate without interrupting the spectrum sweep. Graph taps remain
-        // manual frequency/channel tuning, as before.
+        // Found analog chips and graph taps select a candidate without interrupting the spectrum sweep.
         // A genuine digital-plan hit is not an analog retune candidate. An unclassified carrier
         // well away from that plan's marker can still be analog (the marker is only its nearest label).
         val digitalPlanHit = spot.digital && spot.marker != null &&
@@ -165,7 +164,7 @@ internal class SpectrumPage(
             updateRetuneControls()
             return
         }
-        // A graph tap or digital-chip action is a manual tune / information action, not a pending retune target.
+        // Digital-chip actions remain manual tune / information actions, not pending analog retune targets.
         if (!selectOnly || spot.digital) clearRetuneSelection()
         // HDZero's channel the signal is on: its block's middle as a sweep measures it, within HDZ_SNAP_MHZ
         val ch = if (hdz) HdzBand.channelAt(spot.mhz, HDZ_SNAP_MHZ) else null
