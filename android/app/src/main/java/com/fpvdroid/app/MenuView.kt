@@ -135,7 +135,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val group = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }   // status line, rail + card
     internal val body = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }   // the rail and the card
     private lateinit var rail: View
-    private lateinit var railContent: LinearLayout   // the rail above the preview: the tabs
     private lateinit var preview: PreviewTile
     private lateinit var previewBox: FrameLayout     // the preview and the status badge over it
     private val previewAt = Rect()                   // where the listener was last told the preview is
@@ -289,9 +288,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val ends = (base * VERTICAL_MARGIN).roundToInt()
         group.setPadding(max(base, cutLeft + dpi(8f)), ends, max(base, cutRight + dpi(8f)), ends)
         val cardHeight = lp.height - group.paddingTop - group.paddingBottom - dpi(STATUS_ROW_DP)
-        val railHeight = cardHeight - rail.paddingTop - rail.paddingBottom
-        fitRail(railHeight)
-        fitPreview(railHeight)
+        fitRail(cardHeight - rail.paddingTop - rail.paddingBottom)
         // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
         val rows = tileRows.count { it.visibility == View.VISIBLE }
         val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows)
@@ -347,7 +344,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         // fit above it on some very short screen, they scroll.
         val whole = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val rail = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        railContent = rail
         for ((i, which) in Tab.entries.withIndex()) {
             val t = label(context, which.title, 15f, Skin.TEXT_2).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -384,28 +380,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     /**
-     * The rail [height] px tall inside its padding: the tabs as low as they have to be (down to [TAB_MIN_DP]) for the
-     * preview under them to take the picture's own shape at the rail's width.
+     * Shares the rail's [height] px (inside its padding) between the tabs and the preview under them. The preview takes
+     * the picture's own shape at the rail's width, and the tabs are only as low as that needs, down to [TAB_MIN_DP].
+     * Should that still be too much, the preview gives way, down to [PREVIEW_MIN_DP]; then the tabs scroll.
      */
     private fun fitRail(height: Int) {
-        val width = dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight
-        val picture = (width / s.aspect).roundToInt()
-        val n = tabViews.size
-        val spare = height - picture - dpi(PREVIEW_GAP_DP) - (n - 1) * dpi(TAB_GAP_DP)
-        val tab = (spare / n).coerceIn(dpi(TAB_MIN_DP), dpi(TAB_DP))
-        for (t in tabViews) if (t.layoutParams.height != tab) t.layoutParams.height = tab
-    }
-
-    /**
-     * The preview takes whatever height of the rail ([height] px inside its padding) the tabs leave, up to the
-     * picture's own shape at the rail's width, and no less than [PREVIEW_MIN_DP].
-     */
-    private fun fitPreview(height: Int) {
-        val width = dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight
-        railContent.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         val least = dpi(PREVIEW_MIN_DP)
-        val most = max(least, (width / s.aspect).roundToInt())
-        val tile = (height - railContent.measuredHeight - dpi(PREVIEW_GAP_DP)).coerceIn(least, most)
+        val shape = max(least, ((dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight) / s.aspect).roundToInt())
+        val room = height - dpi(PREVIEW_GAP_DP) - (tabViews.size - 1) * dpi(TAB_GAP_DP)   // the tabs' and the preview's
+        val tab = ((room - shape) / tabViews.size).coerceIn(dpi(TAB_MIN_DP), dpi(TAB_DP))
+        val tile = (room - tabViews.size * tab).coerceIn(least, shape)
+        for (t in tabViews) if (t.layoutParams.height != tab) t.layoutParams.height = tab
         if (previewBox.layoutParams.height != tile) previewBox.layoutParams.height = tile
     }
 

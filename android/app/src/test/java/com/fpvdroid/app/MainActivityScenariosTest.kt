@@ -188,6 +188,21 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(t[1] - v[1] + tile.height, fake.last("setPreview")!!.args[3])
     }
 
+    /** A short screen (the LG G7's 360 dp): the tabs go low to give the preview room; a taller one's keep more of theirs. */
+    @Test @Config(qualifiers = "w780dp-h360dp-land-xhdpi")
+    fun theTabsAreOnlyAsLowAsThePreviewNeeds() {
+        launch()
+        advance(300)
+        layOut(1560, 720)
+        val tile = preview()
+        assertEquals("no lower than a finger needs", tile.dpi(MenuView.TAB_MIN_DP), tab("Channel").height)
+        assertTrue("most of a 4:3 picture's shape: ${tile.width} x ${tile.height}", tile.height >= tile.dpi(100f))
+
+        layOut(1560, 940)   // 470 dp, the menu's full height: all of the shape, and the tabs no lower than it takes
+        assertEquals(tile.width * 3 / 4f, tile.height.toFloat(), 1f)
+        assertTrue("${tab("Channel").height}", tab("Channel").height > tile.dpi(MenuView.TAB_MIN_DP))
+    }
+
     /** Over the preview the dot and the headline; once the picture locks, only the dot (the words stay at the foot). */
     @Test
     fun theHeadlineGivesWayToALockedPicture() {
