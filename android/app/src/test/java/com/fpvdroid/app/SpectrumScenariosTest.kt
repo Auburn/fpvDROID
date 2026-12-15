@@ -270,6 +270,29 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(5880.0, g.chosenMhz, 0.000001)
     }
 
+    /**
+     * Two close carriers can belong to the same channel but have different peak heights. A tap near their shared
+     * frequency must use the finger's vertical position too, so the adjacent sharp peak cannot steal the taller one.
+     */
+    @Test
+    fun graphPeakHitTestingUsesBothFrequencyAndHeightForNearbyCarriers() {
+        running()
+        fake.carriers += Carrier(5806.4, 12.0, 18f)   // lower adjacent peak, R5
+        fake.carriers += Carrier(5809.0, 12.0, 31f)   // taller peak, also R5
+        showTab("Spectrum")
+        advance(300)
+        pick(segmented("Tune"), 1, 2)   // preserve the measured carrier frequency for an observable assertion
+
+        val g = graph
+        assertTrue("the graph is laid out", g.width > 0)
+        val x = ((5807.5 - 5635) / (5955 - 5635) * g.width).toFloat() // slightly closer to the lower peak
+        tap(g, x, g.height * 0.20f) // visually on the taller peak, not the closer lower one
+        assertEquals(5809.0, savedSettings().exactFrequencyMhz, 0.000001)
+
+        tap(g, x, g.height * 0.45f) // the lower peak remains independently selectable
+        assertEquals(5806.4, savedSettings().exactFrequencyMhz, 0.000001)
+    }
+
     @Test
     fun exactFrequencyModeGraphSelectionMakesRetuneAvailableWithoutChangingTheTune() {
         running()

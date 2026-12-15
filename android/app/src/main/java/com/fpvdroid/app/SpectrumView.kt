@@ -86,6 +86,10 @@ class SpectrumView(ctx: Context) : View(ctx) {
      * what the radio recognised it to be.
      */
     private fun place() {
+        // Hit testing uses the same dB-to-y transform as drawing. Keep its scale current when the spectrum changes;
+        // relying on onDraw() leaves taps with the previous/default scale before the next frame is rendered.
+        val peak = spectrum?.carriers?.maxOfOrNull { it.snrDb } ?: 0f
+        topDb = (ceil((peak + 4f) / 10f) * 10f).coerceIn(30f, 60f)
         onAir = spectrum?.carriers.orEmpty().sortedBy { it.mhz }.map { OnAir(it, plan.spot(it.mhz, it.widthMhz, band).copy(kind = it.kind)) }
         wifi = spectrum?.signals.orEmpty().filter { it.kind == SignalKind.WIFI && it.hiMhz > span.first && it.loMhz < span.second }
             .sortedBy { it.loMhz }
@@ -161,10 +165,6 @@ class SpectrumView(ctx: Context) : View(ctx) {
         val bottom = plotBottom
         val r = dp(14f)
         val sp = spectrum
-        // the scale: at least 30 dB, else the strongest carrier and a little room, in steps of 10
-        val peak = sp?.carriers?.maxOfOrNull { it.snrDb } ?: 0f
-        topDb = (ceil((peak + 4f) / 10f) * 10f).coerceIn(30f, 60f)
-
         box.set(dp(0.75f), plotTop, w - dp(0.75f), bottom)
         paint.style = Paint.Style.FILL
         paint.color = Skin.FILL
@@ -341,11 +341,21 @@ class SpectrumView(ctx: Context) : View(ctx) {
         return true
     }
 
-    /** What a tap at ([x], [y]) means: on the names, the channel under the finger; on the plot, the nearest carrier first. */
+    /**
+     * What a tap at ([x], [y]) means: on the names, the channel under the finger; on the plot, the nearest carrier
+     * in both frequency and signal height, else the nearest channel. Frequency alone is ambiguous when two nearby
+     * carriers occupy the same channel: the taller peak must not steal a tap on the adjacent, lower peak (or vice versa).
+     */
     internal fun pick(x: Float, y: Float) {
         val mhz = mhzAt(x)
-        val carrier = if (y >= plotBottom) null
-        else onAir.filter { abs(it.carrier.mhz - mhz) <= PICK_CARRIER_MHZ }.minByOrNull { abs(it.carrier.mhz - mhz) }
+        val carrier = if (y >= plotBottom) null else onAir
+            .asSequence()
+            .filter { abs(it.carrier.mhz - mhz) <= PICK_CARRIER_MHZ }
+            .minByOrNull {
+                val frequencyDistance = abs(it.carrier.mhz - mhz) / PICK_CARRIER_MHZ
+                val heightDistance = (yOf(it.carrier.snrDb) - y) / dp(PICK_CARRIER_HEIGHT_DP)
+                frequencyDistance * frequencyDistance + heightDistance * heightDistance
+            }
         val to = carrier?.spot ?: names().minByOrNull { abs(it.first.mhz - mhz) }?.let { plan.spot(it.first) } ?: return
         onPick?.invoke(to)
     }
@@ -383,7 +393,9 @@ class SpectrumView(ctx: Context) : View(ctx) {
         }
 
         const val BOTTOM_DB = -5f
-        /** A tap this close to a carrier picks it. */
+        /** A tap this close in frequency to a carrier can pick it. */
         const val PICK_CARRIER_MHZ = 10.0
+        /** Vertical hit-test scale: one unit of peak-height error per this many dp. */
+        const val PICK_CARRIER_HEIGHT_DP = 24f
     }
 }
