@@ -2,15 +2,20 @@ package com.fpvdroid.app
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.view.View
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -18,12 +23,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 import java.io.File
+import java.time.Duration
+import kotlin.math.roundToInt
 
 /**
  * Renders [MenuView] off screen to PNGs, for looking at the menu without a device.
  * The menu is laid over black, as the screen behind it is, with a stand-in for the picture where the preview is
- * (on the phone the native screen draws the real one there, through the hole the preview clears in the window).
+ * (on the phone the native screen draws the real one there, through the hole in the rail's panel).
  *
  *   gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTest -Pshots=/some/dir
  *
@@ -77,9 +85,17 @@ class MenuScreenshotTest {
         stats = "USB 3 · 40 MS/s · processing 46% · 0 dropped · 0 restarts",
     )
 
+    /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
+    class MenuActivity : Activity() {
+        override fun attachBaseContext(base: Context) {
+            super.attachBaseContext(base)
+            drawLargerOnATablet()
+        }
+    }
+
     private fun shoot(name: String, tab: Tab, state: MenuState, w: Int, h: Int, setup: Settings.() -> Unit = {},
                       then: (MenuView) -> Unit = {}) {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
         val prefs = activity.getSharedPreferences("t-$name", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val settings = Settings(prefs).apply(setup)
@@ -94,7 +110,7 @@ class MenuScreenshotTest {
         layout(menu, w, h)
         then(menu)
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))   // let a fade finish
-        // the menu on its own, as the window has it (see-through where the preview cleared its hole), then over the
+        // the menu on its own, as the window has it (see-through in the rail panel's hole), then over the
         // black screen and the stand-in, as the compositor lays the window over the video
         val window = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         window.eraseColor(Color.TRANSPARENT)
@@ -372,9 +388,102 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = TABLET)
     fun tabletChannel() = shoot("tablet_channel", Tab.CHANNEL, live, 2560, 1600, tuned)
 
+    @Test @Config(qualifiers = TABLET)
+    fun tabletSignal() = shoot("tablet_signal", Tab.SIGNAL, live, 2560, 1600, { tuned(); diversity = Diversity.OFF })
+
+    // ---------------------------------------------------------------- an unfolded foldable, 2152 x 2076 at 390 dpi
+    @Test @Config(qualifiers = FOLD)
+    fun foldChannel() = shoot("fold_channel", Tab.CHANNEL, live, 2152, 2076, tuned)
+
+    @Test @Config(qualifiers = FOLD)
+    fun foldSignal() = shoot("fold_signal", Tab.SIGNAL, live, 2152, 2076, tuned)
+
+    /** A phone draws at the sizes given; a tablet as much larger as the menu has room for, both ways. */
+    @Test
+    fun scaleOfEachScreen() {
+        fun scale(w: Int, h: Int) = uiScale(Configuration().apply {
+            screenWidthDp = w
+            screenHeightDp = h
+            smallestScreenWidthDp = minOf(w, h)
+        })
+        assertEquals("a small phone", 1f, scale(800, 360))
+        assertEquals("a large one", 1f, scale(997, 448))
+        assertEquals("a tablet: its height", 768f / 470f, scale(1280, 800), 1e-4f)
+        assertEquals("a 4:3 tablet: its width", 1024f / 760f, scale(1024, 768), 1e-4f)
+        assertEquals("a foldable, nearly square: its width", 883f / 760f, scale(883, 851), 1e-4f)
+        assertEquals("a television: no more than twice", 2f, scale(1920, 1080))
+    }
+
+    /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
+    @Test
+    fun railPanelIsTheCardsWithAHole() {
+        fun drawn(d: Drawable) = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).also {
+            it.eraseColor(Color.BLUE)
+            d.setBounds(0, 0, 200, 100)
+            d.draw(Canvas(it))
+        }
+        val rail = drawn(RailPanel(Skin.PANEL, 22f, Skin.STROKE, 3).apply { hole(Rect(40, 20, 160, 80), 14f) })
+        val card = drawn(rounded(Skin.PANEL, 22f, Skin.STROKE, 3))
+        val levels = listOf<(Int) -> Int>(Color::red, Color::green, Color::blue, Color::alpha)
+        for (y in 0 until 100) for (x in 0 until 200) if (x !in 39..160 || y !in 19..80) {
+            // to the level, but on the round of a corner: a ring's is smoothed a little differently from a plain shape's
+            val off = if ((x < 24 || x >= 176) && (y < 24 || y >= 76)) 16f else 0f
+            for (of in levels) assertEquals("at $x, $y", of(card.getPixel(x, y)).toFloat(), of(rail.getPixel(x, y)).toFloat(), off)
+        }
+        assertEquals("the hole's top edge", Color.BLUE, rail.getPixel(100, 20))
+        assertEquals("the hole's left edge", Color.BLUE, rail.getPixel(40, 50))
+        assertEquals("its corner is round", Skin.PANEL, rail.getPixel(40, 20))
+    }
+
+    /**
+     * Every frame of the menu's slide, open or closed, the listener hears where the preview is on the screen then, not
+     * where the layout alone puts it (Piroman1200/Analog-SDR-FPV PR 154): once a frame, and with no layout.
+     */
+    @Test @Config(qualifiers = PHONE)
+    fun previewFollowsTheSlide() {
+        ShadowChoreographer.setPaused(true)   // frames come as the clock moves on, so the slide can be stepped through
+        ShadowChoreographer.setFrameDelay(FRAME)
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val told = ArrayList<Int>()
+        val menu = MenuView(activity, Settings(activity), object : MenuView.Listener by Quiet() {
+            override fun onPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) { told += top }
+        })
+        activity.setContentView(menu)
+        shadowOf(Looper.getMainLooper()).idleFor(FRAME)
+        val open = told.last()
+        val closed = open + menu.dpi(MenuView.SLIDE_DP)
+        var layouts = 0
+        menu.body.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layouts++ }
+
+        fun slide(ms: Long, start: () -> Unit): List<Int> {
+            start()
+            shadowOf(Looper.getMainLooper()).idleFor(FRAME)   // what else opening and closing changes is laid out here
+            told.clear()
+            layouts = 0
+            repeat((ms / FRAME.toMillis()).toInt() + 2) {
+                val before = told.size
+                shadowOf(Looper.getMainLooper()).idleFor(FRAME)
+                assertTrue("at most one a frame", told.size - before <= 1)
+                assertEquals("where it is drawn", open + menu.body.translationY.roundToInt(), told.last())
+            }
+            assertEquals("layouts", 0, layouts)
+            return told.toList()
+        }
+        val down = slide(MenuView.CLOSE_MS) { menu.close() }
+        assertEquals(closed, down.last())
+        assertEquals(down.sorted(), down)
+        assertTrue("$down", down.size >= 5)
+        val up = slide(MenuView.OPEN_MS) { menu.open() }
+        assertEquals(open, up.last())
+        assertEquals(up.sortedDescending(), up)
+        assertTrue("$up", up.size >= 5)
+    }
+
     companion object {
         const val PHONE = "w914dp-h411dp-land-420dpi"
         const val SMALL = "w800dp-h360dp-land-xhdpi"
         const val TABLET = "w1280dp-h800dp-land-xhdpi"
+        const val FOLD = "w883dp-h851dp-land-390dpi"
+        private val FRAME = Duration.ofMillis(16)
     }
 }

@@ -18,6 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Duration
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** The one screen, against the fake native side: what it shows, and what it asks of the engine. */
 @RunWith(RobolectricTestRunner::class)
@@ -31,6 +32,23 @@ class MainActivityScenariosTest : AppHarness() {
         launch()
         assertEquals(State.RUNNING, link.state)
         advance(300)
+    }
+
+    /** A tablet (the Lenovo TB336FU's 1280 x 800 dp) shows the phone's menu larger, filling its height. */
+    @Test @Config(qualifiers = MenuScreenshotTest.TABLET)
+    fun aTabletDrawsTheWholeAppLarger() {
+        launch()
+        assertEquals((320 * 768f / 470f).roundToInt(), activity.resources.configuration.densityDpi)
+        assertEquals(activity.resources.displayMetrics.density, menu.resources.displayMetrics.density)
+        assertEquals("the menu's height, of the screen's 1600 px", 1536f, menu.getChildAt(0).height.toFloat(), 2f)
+        assertEquals("the words too", 13.5f * 2f * 768f / 470f, menu.statusTitle.textSize, 0.1f)
+    }
+
+    /** ... and a phone nothing but its own sizes. */
+    @Test
+    fun aPhoneKeepsItsOwnDensity() {
+        launch()
+        assertEquals(app.resources.displayMetrics.density, activity.resources.displayMetrics.density)
     }
 
     /** The engine calls that change something, since the last [FakeEngine.clearCalls]. */
@@ -186,6 +204,21 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("${tile.width} x ${tile.height}", tile.height <= tile.width * 9 / 16 + 1)
         tile.getLocationInWindow(t)
         assertEquals(t[1] - v[1] + tile.height, fake.last("setPreview")!!.args[3])
+    }
+
+    /** A short screen (the LG G7's 360 dp): the tabs go low to give the preview room; a taller one's keep more of theirs. */
+    @Test @Config(qualifiers = "w780dp-h360dp-land-xhdpi")
+    fun theTabsAreOnlyAsLowAsThePreviewNeeds() {
+        launch()
+        advance(300)
+        layOut(1560, 720)
+        val tile = preview()
+        assertEquals("no lower than a finger needs", tile.dpi(MenuView.TAB_MIN_DP), tab("Channel").height)
+        assertTrue("most of a 4:3 picture's shape: ${tile.width} x ${tile.height}", tile.height >= tile.dpi(100f))
+
+        layOut(1560, 940)   // 470 dp, the menu's full height: all of the shape, and the tabs no lower than it takes
+        assertEquals(tile.width * 3 / 4f, tile.height.toFloat(), 1f)
+        assertTrue("${tab("Channel").height}", tab("Channel").height > tile.dpi(MenuView.TAB_MIN_DP))
     }
 
     /** Over the preview the dot and the headline; once the picture locks, only the dot (the words stay at the foot). */
