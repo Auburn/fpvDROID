@@ -183,8 +183,10 @@ HdzWatch::~HdzWatch() {
 }
 
 // One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
-HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
+HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint32_t seq) {
+  fill_lost(seq, words.size() / 8, t_sampled);
   unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
+  blank_stale(words, seq);
   const HdzLevel::Looked level = read_level();
   const size_t pairs = _iq.size() / 2;
   int16_t *const iq_b = uses_b() ? _iq_b.data() + kBLead : nullptr;
@@ -197,8 +199,78 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
   // the band the samples show (dsp/hdz/band.h), and band() tells the radio to make the watch again for it
   if (_fe_locked) _probe.locked();
   else _band = _probe.push(_band, _iq.data(), iq_b, pairs);
+  send_bank(pairs, t_sampled);
+  return level;
+}
+
+// A bank that was still going out when the ADC came back to it comes, two banks later, with stretches at its start
+// that the ADC's samples never reached: the samples of the bank two before, again. (MEASURED, rec-204034, S25 Ultra:
+// 1.8 % of the banks, 87 a second, some 19 us of old samples spread over the first 29 us.) They are blanked: an erasure
+// costs the symbol less than another symbol's signal does, and its error marks its cells doubted. A sample is old when
+// its word, both antennas in it, is the one of the bank two before: noise never repeats. KP_HDZ_STALE=0 leaves them.
+void HdzWatch::blank_stale(const std::vector<uint8_t> &words, uint32_t seq) {
+  static const bool on = [] {
+    const char *e = std::getenv("KP_HDZ_STALE");
+    return !e || std::atoi(e) != 0;
+  }();
+  constexpr size_t kLook = 4096, kLeast = 40;  // samples from the bank's start; fewer equal ones are chance
+  if (!on || words.size() < 8 * kLook) return;
+  std::vector<uint64_t> &was = _start[seq & 3];
+  std::vector<uint64_t> &two = _start[(seq - 2) & 3];
+  if (_start_seq[(seq - 2) & 3] == seq - 2 && two.size() == kLook) {
+    size_t equal = 0;
+    for (size_t i = 0; i < kLook; i++) {
+      uint64_t w;
+      std::memcpy(&w, words.data() + 8 * i, 8);
+      equal += w == two[i];
+    }
+    if (equal >= kLeast) {
+      int16_t *const b = uses_b() ? _iq_b.data() + kBLead : nullptr;
+      for (size_t i = 0; i < kLook; i++) {
+        uint64_t w;
+        std::memcpy(&w, words.data() + 8 * i, 8);
+        if (w != two[i]) continue;
+        _iq[2 * i] = _iq[2 * i + 1] = 0;
+        if (b) b[2 * i] = b[2 * i + 1] = 0;
+      }
+      if (++_stale % 512 == 0) KP_LOGI("radio: hdz %llu banks with old samples blanked", static_cast<unsigned long long>(_stale));
+    }
+  }
+  was.resize(kLook);
+  std::memcpy(was.data(), words.data(), 8 * kLook);  // (as received: what the chip's buffer holds)
+  _start_seq[seq & 3] = seq;
+}
+
+void HdzWatch::fill_lost(uint32_t seq, size_t pairs, double t_sampled) {
+  static const bool on = [] {
+    const char *e = std::getenv("KP_HDZ_FILL");  // (0: lost banks are left out, as they were)
+    return !e || std::atoi(e) != 0;
+  }();
+  const uint32_t lost = seq - _next_seq;
+  const bool had = _have_seq;
+  _have_seq = true, _next_seq = seq + 1;
+  if (!on || !had || lost == 0 || lost > 16) return;  // (a longer hole, or the stream started over: a new lock)
+  uint32_t r = seq * 2654435761u + 1;
+  const auto faint = [&r](int16_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) r = r * 1664525u + 1013904223u, p[i] = static_cast<int16_t>(r >> 31 ? 16 : -16);
+  };
+  for (uint32_t k = 0; k < lost; k++) {
+    _iq.resize(2 * pairs);
+    faint(_iq.data(), _iq.size());
+    if (uses_b()) {
+      _iq_b.resize(kBLead + 2 * pairs);
+      faint(_iq_b.data() + kBLead, 2 * pairs);
+    }
+    send_bank(pairs, t_sampled, true);
+  }
+  _filled += lost;
+  if (_filled % 256 < lost) KP_LOGI("radio: hdz %llu lost banks stood in for", static_cast<unsigned long long>(_filled));
+}
+
+void HdzWatch::send_bank(size_t pairs, double t_sampled, bool lost) {
   Block blk;
   blk.t_sampled = t_sampled;
+  blk.lost = lost;
   blk.y = _ypool.take();
   blk.y.resize(_rs.capacity(pairs));
   blk.y.resize(_rs.process(_iq.data(), pairs, blk.y.data()));
@@ -209,7 +281,6 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
   } else {
     to_front_end(std::move(blk));
   }
-  return level;
 }
 
 // The bank's level sums (HdzLevel), into the status's stretch.
@@ -299,6 +370,7 @@ void HdzWatch::frontend_loop() {
       if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band);
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
+      if (blk.lost) fe->mark_lost(blk.y.size());
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
       publish(fe->status());
       load.add(since_s(ta));
@@ -384,6 +456,41 @@ void HdzWatch::equalize_loop() {
   }
 }
 
+namespace {
+
+// A frame can lose one picture symbol's cells partway: everything after it is read one symbol early and shows as
+// noise down to the frame's end, a flash of the lower part of the screen, though every cell was received well.
+// (MEASURED, S25 Ultra, 2026-12-15, rec-072622: the noise read one symbol's cells back, -823 a symbol, gave the
+// picture of the frame before in 13 frames of 13; one had lost two.) So: a row of blocks that is mostly noise where the
+// picture before was not is read again from the cells a symbol away, and the rows after it in the frame likewise. What
+// still is noise then keeps the picture before. After kMost frames in a row held, a row is shown as it came: then it is
+// the picture that changed.
+struct SlipGuard {
+  static constexpr int kMost = 4;
+  // where a slipped row's cells may be, from its own place: a symbol (823 or 824 data cells, by its pilot phase) or two
+  static constexpr int kShifts[] = {-823, -824, 823, 824, -1646, -1647};
+  int from = -1, shift = 0, last_row = 0, run = 0;  // the frame's first noisy row (-1: none); its cells' shift
+  bool held = false;                                // a part of this frame keeps the picture before
+  uint64_t recovered = 0, held_frames = 0;
+  std::vector<uint8_t> cells;  // the frame's, a row's at row x row_cells()
+
+  static bool rough(const uint8_t *lines, int w, int x0) {  // green moves by more than 40 a pixel on average
+    int sum = 0;
+    for (int y = 0; y < 8; y += 2) {
+      const uint8_t *g = lines + (size_t(y) * w + x0) * 4 + 1;
+      for (int x = 0; x < 32; x++) sum += std::abs(int(g[4 * (x + 1)]) - int(g[4 * x]));
+    }
+    return sum > 40 * 32 * 4;
+  }
+  static float noise(const uint8_t *lines, int w) {  // the share of a row of blocks' 32-pixel tiles that are
+    int tiles = 0, n = 0;
+    for (int x0 = 0; x0 + 33 <= w; x0 += 32, tiles++) n += rough(lines, w, x0);
+    return tiles ? float(n) / float(tiles) : 0.0f;
+  }
+};
+
+}  // namespace
+
 void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
   CoreKeeper cores("hdz decode", _setup.fast_cores);
@@ -398,6 +505,8 @@ void HdzWatch::decode_loop() {
   hdz::Osd osd;
   Load load(_load_decode);
   uint64_t decoded = 0, decoded_at_last = 0;
+  SlipGuard slip;
+  std::vector<uint8_t> was_rgb, was_age, was_shown, was_came, again;
   Cells f;
   while (!_stop) {
     if (_dq.pop(f, kPopMs, _stop)) {
@@ -409,7 +518,83 @@ void HdzWatch::decode_loop() {
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
       const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
-      rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0, hide ? &h : nullptr);
+      // (the rows' lines and what Hide keeps of them, as they were: put back where a slip cannot be read)
+      static const bool guard_on = [] {
+        const char *e = std::getenv("KP_HDZ_SLIP");  // (0: a slipped frame is shown as it came)
+        return !e || std::atoi(e) != 0;
+      }();
+      const bool guard = hide && guard_on;
+      const int n_rows = f.row1 - f.row0;
+      const size_t row_bytes = size_t(m.w) * 4 * 8, ages = size_t(4) * m.units,
+                   kept = size_t(m.unit.cells()) * m.units;
+      if (f.row0 < slip.last_row) {  // another frame
+        slip.run = slip.held ? slip.run + 1 : 0;
+        slip.from = -1, slip.held = false;
+      }
+      slip.last_row = f.row1;
+      if (guard) {
+        was_rgb.assign(rgbx.begin() + y0 * size_t(m.w) * 4, rgbx.begin() + y1 * size_t(m.w) * 4);
+        was_age.assign(h.age, h.age + ages * n_rows);
+        was_shown.assign(h.shown, h.shown + kept * n_rows);
+        was_came.assign(h.came, h.came + kept * n_rows);
+        slip.cells.resize(kept * m.rows);
+        std::memcpy(slip.cells.data() + kept * f.row0, f.cells.data(), std::min(f.cells.size(), kept * n_rows));
+      }
+      rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, n_rows, hide ? &h : nullptr);
+      if (guard) {
+        const auto line = [&](int r) { return rgbx.data() + size_t(y0) * m.w * 4 + row_bytes * r; };
+        const auto before = [&](int r) { return was_rgb.data() + row_bytes * r; };
+        // row r of the strip again, from the cells `by` away, into `to` (false: they are not all there)
+        const auto read = [&](int r, int by, uint8_t *to, bool keep) {
+          const long at = long(kept) * (f.row0 + r) + by, end = long(kept) * f.row1;
+          if (at < 0 || at + long(kept) > end) return false;
+          hdz::Hide one{};
+          if (keep) {  // (what Hide keeps of the row, as before the noise was decoded into it)
+            one = hidden.from(m, f.row0 + r);
+            std::memcpy(one.age, was_age.data() + ages * r, ages);
+            std::memcpy(one.shown, was_shown.data() + kept * r, kept);
+            std::memcpy(one.came, was_came.data() + kept * r, kept);
+          }
+          hdz::decode_rows(m, slip.cells.data() + at, kept, to, 0, 1, nullptr, keep ? &one : nullptr);
+          return true;
+        };
+        for (int r = 0; r < n_rows; r++) {
+          const float now = SlipGuard::noise(line(r), m.w);
+          if (slip.from < 0) {
+            if (!(now > 0.4f && SlipGuard::noise(before(r), m.w) < 0.2f)) continue;
+            slip.from = f.row0 + r, slip.shift = 0;
+            again.resize(row_bytes);
+            for (const int by : SlipGuard::kShifts)
+              if (read(r, by, again.data(), false) && SlipGuard::noise(again.data(), m.w) < 0.2f) {
+                slip.shift = by;
+                break;
+              }
+            // (the noise may begin some rows above the first that is mostly noise)
+            while (slip.shift && r > 0 && read(r - 1, slip.shift, again.data(), false) &&
+                   SlipGuard::noise(line(r - 1), m.w) > SlipGuard::noise(again.data(), m.w) + 0.08f)
+              slip.from = f.row0 + --r;
+            if (slip.shift) slip.recovered++;
+            else slip.held_frames++;
+            if ((slip.recovered + slip.held_frames) % 64 == 1)
+              KP_LOGI("radio: hdz slipped frames: %llu read a symbol away, %llu held",
+                      static_cast<unsigned long long>(slip.recovered), static_cast<unsigned long long>(slip.held_frames));
+          }
+          if (slip.shift && read(r, slip.shift, line(r), true)) {
+            // (the lost symbol's own blocks are nowhere: they keep the picture before)
+            for (int x0 = 0; x0 + 33 <= m.w; x0 += 32)
+              if (SlipGuard::rough(line(r), m.w, x0) && !SlipGuard::rough(before(r), m.w, x0))
+                for (int y = 0; y < 8; y++)
+                  std::memcpy(line(r) + (size_t(y) * m.w + x0) * 4, before(r) + (size_t(y) * m.w + x0) * 4, 32 * 4);
+            if (SlipGuard::noise(line(r), m.w) < 0.4f) continue;
+          }
+          if (slip.run >= SlipGuard::kMost) continue;
+          slip.held = true;
+          std::memcpy(line(r), before(r), row_bytes);
+          std::memcpy(h.age + ages * r, was_age.data() + ages * r, ages);
+          std::memcpy(h.shown + kept * r, was_shown.data() + kept * r, kept);
+          std::memcpy(h.came + kept * r, was_came.data() + kept * r, kept);
+        }
+      }
       // the OSD into those lines, as the data link has it now (opaque; every pixel under it is the picture's again each
       // time, a block that is kept too: blocks.h Hide)
       if (_set.osd_shown && _set.osd.has_font()) {

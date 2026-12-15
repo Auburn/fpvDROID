@@ -48,6 +48,7 @@ struct EqIn {
   static constexpr int NB = 889, NC = 112;  // carriers -444 .. 444, comb carriers
   Kind kind;
   uint8_t ph;
+  uint8_t lost;  // (Symbol) its samples are placeholders (FrontEnd::mark_lost)
   uint64_t sym;  // which symbol since the lock `band` is of
   float h2r[NC], h2i[NC], cnt[NC];
   union { std::complex<float> band[NB]; };  // (a union: EqIn())
@@ -94,6 +95,13 @@ class FrontEnd {
   // then; the batches it is done with are appended to `done`, for reuse. equalize_gap: batches were lost on the way.
   // A front end fed by push_sync is only ever fed that way; status() belongs to push_sync's thread.
   void push_sync(const std::complex<float> *y, size_t n, std::vector<EqIn> &out, const std::complex<float> *y_b = nullptr);
+  // The next n samples pushed stand in for samples that were lost: what the symbols in them say is not to be shown.
+  // Their cells are still taken (the frame's cells keep their places), every one doubted, so that the Hide keeps the
+  // picture before in their blocks. push_sync's thread.
+  void mark_lost(size_t n) {
+    if (ny_ != lost_to_) lost_from_ = ny_;
+    lost_to_ = ny_ + n;
+  }
   int antennas() const { return ants_; }
   // Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what is
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
@@ -163,11 +171,12 @@ class FrontEnd {
   struct Rows {
     int from = 0, to = 0;
   };
-  Rows frame_symbol(uint64_t s, int ph, const Equalized &e);
+  Rows frame_symbol(uint64_t s, int ph, const Equalized &e, bool lost);
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
+  float dc_k_ = 0;  // the carrier the input's 0 Hz (the adapter's DC) falls on in the symbol in hand
   template <bool DOUBT>
   void take_cells(int ph, const float *scale, float err);  // DOUBT: with each cell's doubts (set_doubt)
   // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
@@ -189,6 +198,7 @@ class FrontEnd {
   Resampler rs_, rs_b_;
   std::vector<cf> rs_out_, rs_out_b_, ring_[2];
   uint64_t ny_ = 0;              // samples received (after the resampler)
+  uint64_t lost_from_ = 0, lost_to_ = 0;  // mark_lost(): the last run of placeholders
   uint64_t acq_from_ = 0;        // where the next acquisition attempt reads from
 
   // tracking
@@ -262,6 +272,27 @@ class FrontEnd {
   } gain_[2];
   std::vector<uint8_t> cells_;
   size_t n_cells_ = 0;
+  // One damaged symbol taken for a picture symbol, or passed over, puts every cell after it in the wrong place (the
+  // picture coloured noise from there on). The frames skip the same number of symbols between picture_from and their
+  // end (720p60: 3), so that number, learned from frames with no doubtful symbol, says which way a doubtful one was
+  // misjudged, and it is put right before the frame is whole.
+  struct Unsure {
+    int k;               // the frame's symbol
+    float how;           // how much it looks like a symbol without cells
+    uint32_t at, len;    // its cells: where in cells_ they are (or belong), how many
+    uint32_t spare;      // (passed over) where in spare_
+    bool taken, used;
+    float loud;          // its power against the symbols around it (SymbolKinds::loudness; < 0: not known)
+  };
+  static constexpr int UNSURE = 64;
+  static constexpr size_t SLACK = 4096;  // cells past the stream's end a frame may hold until it is settled
+  Unsure unsure_[UNSURE];
+  int n_unsure_ = 0, skips_ = 0, expect_ = -1, past_n_ = 0;
+  static constexpr int SEEN = 8;
+  int past_[SEEN] = {};
+  bool settled_ = false;
+  std::vector<uint8_t> spare_;
+  bool settle();  // false: the cells' places are not known, the frame goes
   int strip_rows_ = 0;                    // set_strips
   int row_out_ = 0;                       // rows of the frame under way given out already, or passed over
   int strip_syms_ = 0, strip_noise_ = 0;  // its picture symbols since, and those of them that are noise alone
