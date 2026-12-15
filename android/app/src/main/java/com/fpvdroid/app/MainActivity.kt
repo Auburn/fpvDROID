@@ -457,6 +457,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun watchingAnalog() = foreground && mode == Mode.WATCH && !settings.hdzero
 
+    /** What the DVR has to say ([dvr]). */
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
     override fun onPicture() = applyPicture()
 
     override fun onSignal() {
@@ -782,8 +785,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         try { PictureDelay.parse(engine.latency()) } catch (e: org.json.JSONException) { null }
 
     // ---------------------------------------------------------------------------------------- UI
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-
     private fun dp(v: Float) = v * resources.displayMetrics.density
 
     @SuppressLint("ClickableViewAccessibility")
