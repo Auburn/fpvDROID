@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Duration
 
@@ -23,30 +24,30 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         running()
         fake.locked = true
         advance(300)
-        assertFalse(pill("Record").isShown)
+        assertFalse(pill(R.string.record).isShown)
         closeTheMenu()
-        tapOn(pill("Record"))
+        tapOn(pill(R.string.record))
         assertFalse(menuShowing)
         fake.locked = false
         fake.screenGeneration = 2
         advance(300)
         assertFalse(fake.clipStopped)
-        assertTrue(pill("Stop recording").isEnabled)
+        assertTrue(pill(R.string.record_stop).isEnabled)
         activity.onBackPressed()
         fades()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         assertTrue(fake.clipStopped)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
-        assertFalse(pill("Record").isShown)
+        assertFalse(pill(R.string.record).isShown)
     }
 
     @Test
     fun autoRecordIsOneSwitchOffByDefaultAndItsStopUsesTheRenderer() {
         assertFalse(savedSettings().autoRecord)
         running()
-        showTab("DVR")
+        showTab(R.string.tab_dvr)
         assertTrue(views(menu).none { it is TextView && it.text.toString() == "Auto-stop" })
-        click(control("Auto-record"))
+        click(control(R.string.dvr_auto_record))
         assertTrue(savedSettings().autoRecord)
         fake.locked = true
         advance(1500)
@@ -64,8 +65,8 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     @Test
     fun autoRecordWaitsForLockAndHonoursManualStopUntilTheNextFeed() {
         running()
-        showTab("DVR")
-        click(control("Auto-record"))
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_auto_record))
         assertTrue(savedSettings().autoRecord)
         fake.locked = true
         advance(700)
@@ -76,7 +77,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         advance(1500)
         val first = checkNotNull(fake.clipDone)
         closeTheMenu()
-        tapOn(pill("Stop recording"))
+        tapOn(pill(R.string.record_stop))
         first("Saved test clip")
         advance(1500)
         assertTrue(fake.clipDone === first)
@@ -88,8 +89,8 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     @Test
     fun reacquisitionWaitsForThePreviousClipToFinishSaving() {
         running()
-        showTab("DVR")
-        click(control("Auto-record"))
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_auto_record))
         fake.locked = true
         advance(1500)
         val first = checkNotNull(fake.clipDone)
@@ -107,7 +108,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun shortMenuCanScrollToDvrWhileKeepingThePreviewVisible() {
         running()
         layOut(w = 1600, h = 640)
-        val recordingTab = tab("DVR")
+        val recordingTab = tab(R.string.tab_dvr)
         val rail = recordingTab.parent.parent as android.widget.ScrollView
         assertTrue(rail.canScrollVertically(1))
         rail.scrollTo(0, recordingTab.bottom)
@@ -127,11 +128,11 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun dvrTabCountsTheClipsAndOpensTheirFolder() {
         fake.clips = DvrClips(3, 412_300_000, 552_400)
         running()
-        showTab("DVR")
-        val row = control("Recordings").parent as SettingRow
+        showTab(R.string.tab_dvr)
+        val row = control(R.string.dvr_recordings).parent as SettingRow
         waitUntil("the clips counted") { row.detailView.text.toString() != DvrFolder.PATH }
         assertEquals("3 clips · 412 MB · 9 min 12 s in Movies/fpvDROID", row.detailView.text.toString())
-        click(control("Recordings"))
+        click(control(R.string.dvr_recordings))
         val opened = checkNotNull(org.robolectric.Shadows.shadowOf(activity).nextStartedActivity)
         assertEquals(android.content.Intent.ACTION_VIEW, opened.action)
         assertEquals("vnd.android.document/directory", opened.type)
@@ -142,13 +143,13 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         advance(300)
         closeTheMenu()
-        tapOn(pill("Record"))
+        tapOn(pill(R.string.record))
         fake.clips = DvrClips(4, 1_412_300_000, 3_752_400)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         waitUntil("the new clip counted") { row.detailView.text.startsWith("4 clips") }
         assertEquals("4 clips · 1.4 GB · 1 h 2 min in Movies/fpvDROID", row.detailView.text.toString())
-        assertEquals("1 clip · 800 kB · 42 s", DvrClips(1, 800_000, 42_000).summary())
-        assertEquals("No clips", DvrClips(0, 0, 0).summary())
+        assertEquals("1 clip · 800 kB · 42 s", DvrClips(1, 800_000, 42_000).summary(RuntimeEnvironment.getApplication().resources))
+        assertEquals("No clips", DvrClips(0, 0, 0).summary(RuntimeEnvironment.getApplication().resources))
     }
 
     @Test
@@ -156,9 +157,9 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         running()
         fake.locked = true
         advance(300)
-        showTab("DVR")
+        showTab(R.string.tab_dvr)
         fun editor(): android.app.AlertDialog {
-            click(control("Quality"))
+            click(control(R.string.dvr_quality))
             val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
             chooser.listView.performItemClick(null, chooser.listView.count - 1, 0)
             return org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
@@ -181,7 +182,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals(8_750_000, DvrFormat.sizes(AnalogStd.NTSC, false).first().mediaFormat("video/hevc", 8_750_000)
             .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
         closeTheMenu()
-        tapOn(pill("Record"))
+        tapOn(pill(R.string.record))
         assertEquals(8_750_000, fake.clipBitrate)
         activity.onBackPressed()
         fades()
@@ -258,9 +259,9 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     @Test
     fun bitrateChooserShowsEachStandardsRateBeforeALock() {
         running()
-        showTab("DVR")
-        assertEquals("Balanced · NTSC 7, PAL 8 Mb/s", (control("Quality") as PillButton).text.toString())
-        click(control("Quality"))
+        showTab(R.string.tab_dvr)
+        assertEquals("Balanced · NTSC 7, PAL 8 Mb/s", (control(R.string.dvr_quality) as PillButton).text.toString())
+        click(control(R.string.dvr_quality))
         val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         val options = chooser.listView.adapter
         assertEquals(listOf("Low · NTSC/PAL 4 Mb/s", "Balanced · NTSC 7, PAL 8 Mb/s", "Best · NTSC 13, PAL 14 Mb/s",
@@ -269,7 +270,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         chooser.dismiss()
         fake.locked = true
         advance(300)
-        assertEquals("Balanced · NTSC 7 Mb/s", (control("Quality") as PillButton).text.toString())
+        assertEquals("Balanced · NTSC 7 Mb/s", (control(R.string.dvr_quality) as PillButton).text.toString())
     }
 
     @Test
@@ -278,16 +279,16 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         running()
         fake.locked = true
         advance(300)
-        showTab("DVR")
-        click(control("Quality"))
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_quality))
         val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         val options = chooser.listView.adapter
         assertEquals(listOf("Low · NTSC 4 Mb/s", "Balanced · NTSC 7 Mb/s", "Best · NTSC 13 Mb/s", "Custom bitrate..."),
             (0 until options.count).map { options.getItem(it).toString() })
         chooser.listView.performItemClick(null, 0, 0)
-        assertTrue((control("Quality") as PillButton).text.contains("4 Mb/s"))
+        assertTrue((control(R.string.dvr_quality) as PillButton).text.contains("4 Mb/s"))
         closeTheMenu()
-        tapOn(pill("Record"))
+        tapOn(pill(R.string.record))
         assertEquals(4_000_000, fake.clipBitrate)
     }
 
@@ -430,12 +431,12 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     @Test
     fun manualGainTapOnItsOwnValueDoesNotRetuneAndADragRetunesOnceOnLift() {
         running()
-        showTab("Signal")
-        pick(control("Gain") as Segmented, 1, 2)   // Manual
+        showTab(R.string.tab_signal)
+        pick(control(R.string.gain) as Segmented, 1, 2)   // Manual
         assertFalse(savedSettings().gainAuto)
         looper.idleFor(Duration.ofMillis(500))   // the row is scrolled into view
         layOut()
-        val g = control("Manual gain") as Slider
+        val g = control(R.string.manual_gain) as Slider
         assertTrue(g.isShown)
         assertEquals(30f, g.value, 0.001f)
         val y = midY(g)
@@ -470,7 +471,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun toggleLiftedFarAwayDoesNotFlip() {
         running()
         viewTab()
-        val goggles = control("Goggles") as Toggle
+        val goggles = control(R.string.goggles) as Toggle
         assertFalse(goggles.isOn)
         val p = at(goggles)
         fake.clearCalls()
@@ -494,7 +495,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun tapOnTheRowTitleFlipsTheSwitch() {
         running()
         viewTab()
-        val goggles = control("Goggles") as Toggle
+        val goggles = control(R.string.goggles) as Toggle
         val title = views(menu).filterIsInstance<TextView>().first { it.text.toString() == "Goggles" }
         fake.clearCalls()
         tapOn(title)
@@ -507,7 +508,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun segmentedActsOnlyWhenLiftedOnTheSegmentItWentDownOn() {
         running()
         viewTab()
-        val seg = control("Scaling") as Segmented
+        val seg = control(R.string.scaling) as Segmented
         assertEquals(Settings.FIT, seg.selected)
         val y = midY(seg)
         val left = at(seg, 0f, 0f)[0]
@@ -535,7 +536,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun segmentedClickWithoutATouchMovesToTheNextChoiceAndRound() {
         running()
         viewTab()
-        val seg = control("Scaling") as Segmented
+        val seg = control(R.string.scaling) as Segmented
         fake.clearCalls()
         val seen = ArrayList<Int>()
         repeat(3) {
@@ -552,7 +553,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun controlsSayWhatTheyAreToAScreenReader() {
         running()
         viewTab()
-        val goggles = control("Goggles") as Toggle
+        val goggles = control(R.string.goggles) as Toggle
         var n = goggles.createAccessibilityNodeInfo()
         assertEquals("android.widget.Switch", n.className.toString())
         assertTrue(n.isCheckable)
@@ -563,7 +564,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         n = goggles.createAccessibilityNodeInfo()
         assertTrue("checked once on", n.isChecked)
 
-        val seg = control("Scaling") as Segmented
+        val seg = control(R.string.scaling) as Segmented
         assertEquals("Scaling: Fit", seg.createAccessibilityNodeInfo().contentDescription?.toString())
         pick(seg, 2, 3)
         assertEquals(Settings.CROP, seg.selected)

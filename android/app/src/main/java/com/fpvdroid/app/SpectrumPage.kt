@@ -24,7 +24,7 @@ internal class SpectrumPage(
     private val bands: BandPickers
     private val dji: Segmented
     private val graph = SpectrumView(ctx).apply { onPick = { pick(it) } }
-    private val sweepButton = PillButton(ctx, "Sweep").apply { setOnClickListener { on.onSweep(true) } }
+    private val sweepButton = PillButton(ctx, ctx.getString(R.string.sweep)).apply { setOnClickListener { on.onSweep(true) } }
     private val sweepText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val chipRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var chipsShown: List<Pair<String, Int>>? = null   // name, bars
@@ -34,10 +34,10 @@ internal class SpectrumPage(
 
     init {
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        system = Segmented(ctx, ChannelSystem.entries.map { it.label }, s.spectrumSystem.ordinal) { i ->
+        system = Segmented(ctx, ChannelSystem.entries.map { ctx.getString(it.label) }, s.spectrumSystem.ordinal) { i ->
             replan { s.spectrumSystem = ChannelSystem.entries[i] }
             sync()
-        }.apply { label = "Channels" }
+        }.apply { label = ctx.getString(R.string.picker_channels) }
         head.addView(system, BandPickers.systemParams(head, ChannelSystem.entries.size))
         head.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         // the same band as the Channel tab's: which channels are marked, and (the low band or not) which span is swept
@@ -48,7 +48,7 @@ internal class SpectrumPage(
         dji = Segmented(ctx, Plans.djiModels, s.djiModel) { i ->
             replan { s.djiModel = i }
             sync()
-        }.apply { label = "DJI" }
+        }.apply { label = ctx.getString(R.string.system_dji) }
         head.addView(dji, LinearLayout.LayoutParams(dpi(186f), dpi(BandPickers.ROW_DP)))
         page.addView(head)
         // the graph takes whatever height the card has left (the page fills the card: MenuView.scrolling)
@@ -131,7 +131,7 @@ internal class SpectrumPage(
             chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(8f) })
         }
         for (n in wifi) {
-            val chip = FoundChip(ctx, n.label, note = if (n.active) "in use" else "idle",
+            val chip = FoundChip(ctx, n.label, note = ctx.getString(if (n.active) R.string.wifi_in_use else R.string.wifi_idle),
                 edge = Skin.alpha(Skin.WIFI, if (n.active) 150 else 80))
             // there is no picture to be had from a network either
             chip.setOnClickListener {
@@ -147,21 +147,21 @@ internal class SpectrumPage(
         val sp = st.spectrum
         graph.spectrum = sp
         graph.emptyText = when {
-            !st.radioReady -> "The spectrum shows once the radio is running"
-            st.sweeping || st.scanning -> "Sweeping…"
-            else -> "Press Sweep to look at the band"
+            !st.radioReady -> ctx.getString(R.string.spectrum_no_radio)
+            st.sweeping || st.scanning -> ctx.getString(R.string.spectrum_sweeping)
+            else -> ctx.getString(R.string.spectrum_hint)
         }
         sweepButton.isEnabled = st.radioReady && !st.sweeping && !st.scanning
-        sweepButton.text = if (st.sweeping) "Sweeping" else "Sweep"
+        sweepButton.text = ctx.getString(if (st.sweeping) R.string.sweep_running else R.string.sweep)
         val (lo, hi) = graph.plan.span
         val words = when {
-            SystemClock.uptimeMillis() - analogOnlyAt < ANALOG_ONLY_MS -> "Only analog and HDZero video can be shown"
+            SystemClock.uptimeMillis() - analogOnlyAt < ANALOG_ONLY_MS -> ctx.getString(R.string.spectrum_analog_only)
             !st.radioReady -> ""
-            !sp?.carriers.isNullOrEmpty() || graph.wifi.any { it.active } -> "In use"
-            graph.wifi.isNotEmpty() -> "Only idle Wi-Fi"
-            st.scanning -> "Waiting for the scan"
-            st.sweeping && (sp == null || sp.sweeps == 0) -> "$lo–$hi MHz"
-            sp != null && !sp.empty -> "No signals"
+            !sp?.carriers.isNullOrEmpty() || graph.wifi.any { it.active } -> ctx.getString(R.string.spectrum_in_use)
+            graph.wifi.isNotEmpty() -> ctx.getString(R.string.spectrum_idle_wifi)
+            st.scanning -> ctx.getString(R.string.spectrum_waiting_scan)
+            st.sweeping && (sp == null || sp.sweeps == 0) -> ctx.getString(R.string.spectrum_span, lo, hi)
+            sp != null && !sp.empty -> ctx.getString(R.string.spectrum_no_signals)
             else -> ""
         }
         if (sweepText.text.toString() != words) sweepText.text = words

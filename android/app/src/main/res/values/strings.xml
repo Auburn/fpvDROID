@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Every word the app shows, in English. A translation is a copy of this file in values-<language>/ (values-de/,
+  values-fr/ ...) with the same names and the text translated; any name it leaves out stays English.
+
+  Writing text here:
+  - An apostrophe needs a backslash: can\'t. So does a double quote: \".
+  - %1$s, %1$d, %1$.0f ... are filled in by the app (a word, a whole number, a number rounded): keep them, in any
+    order the language needs. A percent sign of its own is written %%.
+  - \n starts a new line.
+  - translatable="false": a name or a unit, the same in every language.
+-->
+<resources>
+    <!-- ======================================================================== the menu's tabs, in the rail -->
+    <string name="tab_channel">Channel</string>
+    <string name="tab_spectrum">Spectrum</string>
+    <string name="tab_view">View</string>
+    <string name="tab_picture">Picture</string>
+    <string name="tab_signal">Signal</string>
+    <string name="tab_dvr">DVR</string>
+
+    <!-- the button over the picture, after a tap on it with the menu closed -->
+    <string name="menu_button">MENU</string>
+    <!-- for a screen reader: the small picture at the foot of the rail, which closes the menu -->
+    <string name="close_menu">Close menu</string>
+
+    <!-- ======================================================================== shared by several tabs -->
+    <string name="choice_auto">Auto</string>
+    <string name="system_analog">Analog</string>
+    <string name="system_hdzero" translatable="false">HDZero</string>
+    <string name="system_dji" translatable="false">DJI</string>
+    <!-- a frequency, a level, a share -->
+    <string name="mhz">%1$d MHz</string>
+    <string name="db">%1$d dB</string>
+    <string name="percent">%1$d%%</string>
+    <!-- for a screen reader: a picker and its choice ("Scaling: Fit") -->
+    <string name="a11y_choice">%1$s: %2$s</string>
+    <!-- for a screen reader: a channel tile ("R4, 5769 megahertz") -->
+    <string name="a11y_channel">%1$s, %2$d megahertz</string>
+
+    <!-- ======================================================================== Channel tab -->
+    <string name="picker_system">System</string>
+    <string name="picker_band">Band</string>
+    <string name="picker_hdzero_band">HDZero band</string>
+    <string name="scan">Scan</string>
+    <string name="scan_running">Scanning</string>
+    <!-- beside Scan while it runs: "12 of 48" -->
+    <string name="scan_progress">%1$d of %2$d</string>
+    <string name="scan_found_nothing">No video found on any channel</string>
+    <string name="scan_hint">Looks for video on every channel</string>
+    <!-- the Record button: on the Channel tab, and over the picture -->
+    <string name="record">Record</string>
+    <string name="record_stop">Stop recording</string>
+    <string name="record_saving">Saving…</string>
+
+    <!-- ======================================================================== View tab -->
+    <string name="aspect_ratio">Aspect ratio</string>
+    <string name="aspect_ratio_detail">Analog cameras only</string>
+
+    <string name="scaling">Scaling</string>
+    <string name="scaling_fit">Fit</string>
+    <string name="scaling_stretch">Stretch</string>
+    <string name="scaling_crop">Crop</string>
+    <!-- under Scaling, for the choice made -->
+    <string name="scaling_fit_detail">Black bars</string>
+    <string name="scaling_stretch_detail">Stretch to fill the screen</string>
+    <string name="scaling_crop_detail">Crop edges to fill the screen</string>
+
+    <string name="size">Size</string>
+    <string name="size_detail">%1$d%% of the screen</string>
+
+    <string name="screen_brightness">Screen brightness</string>
+    <string name="screen_brightness_detail">Forced screen brightness</string>
+    <string name="screen_brightness_set">Set</string>
+    <string name="brightness_value">Brightness value</string>
+
+    <string name="goggles">Goggles</string>
+    <string name="goggles_detail">Two pictures side by side, one for each eye in goggles that hold a phone</string>
+    <!-- with Goggles on, in place of Size -->
+    <string name="goggles_size_detail">%1$d%% of each half of the screen</string>
+    <string name="eye_spacing">Eye spacing</string>
+    <string name="eye_spacing_detail">Slide until the two pictures line up with the lenses</string>
+    <string name="horizontal_offset">Horizontal offset</string>
+    <string name="horizontal_offset_detail">Moves both pictures left or right</string>
+    <string name="vertical_offset">Vertical offset</string>
+    <string name="vertical_offset_detail">Moves both pictures down or up</string>
+
+    <!-- ======================================================================== Picture tab -->
+    <string name="comb_filter">Analog: Comb filter</string>
+    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
+    <string name="smooth_lines">Analog: Smooth lines</string>
+    <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
+    <string name="max_screen_hz">Max screen Hz</string>
+    <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
+    <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->
+    <string name="screen_hz_now">Screen now %1$s</string>
+    <string name="screen_hz_now_closed">Screen now %1$s, %2$s with the menu closed</string>
+    <string name="hz">%1$d Hz</string>
+    <string name="hz_fraction">%1$.2f Hz</string>
+    <string name="vsync">Vsync</string>
+    <string name="vsync_detail">On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency</string>
+    <string name="hdzero_osd">HDZero: Show OSD</string>
+    <string name="hdzero_osd_detail">MSP overlay</string>
+    <string name="hdzero_hide">HDZero: Hide bad blocks</string>
+    <string name="hdzero_hide_detail">Corrupted video blocks show the block from the previous frame. Off saves processing</string>
+
+    <!-- ======================================================================== Signal tab -->
+    <string name="sample_rate">SDR sample rate MS/s</string>
+    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out</string>
+    <string name="sample_rate_40">40</string>
+    <string name="sample_rate_20">20</string>
+    <string name="diversity">Diversity</string>
+    <string name="diversity_detail">Combine adds both of the adapter\'s antennas. Best uses the cleaner one, for less processing</string>
+    <string name="diversity_off">Off</string>
+    <string name="diversity_best">Best</string>
+    <string name="diversity_combine">Combine</string>
+    <string name="offset_tune">Tune beside the channel</string>
+    <string name="offset_tune_detail">Keeps the receiver\'s blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs sample rate 40</string>
+    <string name="blind_spot_repair">Blind spot repair</string>
+    <string name="blind_spot_repair_detail">Clears the blind spot\'s stripes and ghost outlines on a strong signal, at sample rate 20 or when not tuned beside the channel</string>
+    <string name="gain">Gain</string>
+    <string name="gain_detail">Automatic adjusts gain when the transmitter overpowers the receiver. Manual holds the gain you set</string>
+    <string name="gain_manual">Manual</string>
+    <string name="manual_gain">Manual gain</string>
+
+    <!-- The figures at the foot of the Signal tab, joined by " · ":
+         USB 3 · 40 MS/s · gain 30 dB · processing 46% · 0 dropped · 0 restarts -->
+    <string name="stats_usb3">USB 3</string>
+    <string name="stats_usb2">USB 2</string>
+    <string name="stats_rate">%1$.0f MS/s</string>
+    <!-- after the rate, when the radio fell back from 40 to 20 by itself -->
+    <string name="stats_fallback">(40 kept dropping out)</string>
+    <string name="stats_gain">gain %1$.0f dB</string>
+    <string name="stats_processing">processing %1$.0f%%</string>
+    <string name="stats_dropped">%1$d dropped</string>
+    <string name="stats_restarts">%1$d restarts</string>
+    <!-- a line of its own, with two antennas -->
+    <string name="stats_antennas">Antenna A %1$.0f dB · B %2$.0f dB</string>
+    <string name="stats_combined">combined</string>
+    <string name="stats_together">together %1$.0f dB</string>
+    <string name="stats_using_a">using A</string>
+    <string name="stats_using_b">using B</string>
+    <!-- a line of its own: how old the picture on screen is -->
+    <string name="picture_delay">Picture delay %1$.0f ms at the top, %2$.0f at the bottom</string>
+    <string name="picture_delay_front">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, drawn straight to the screen</string>
+    <string name="picture_delay_queued">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, before the display</string>
+    <string name="picture_delay_display">%1$.0f Hz display</string>
+
+    <!-- ======================================================================== Spectrum tab -->
+    <string name="picker_channels">Channels</string>
+    <string name="sweep">Sweep</string>
+    <string name="sweep_running">Sweeping</string>
+    <!-- in the graph while it has nothing to draw -->
+    <string name="spectrum_no_radio">The spectrum shows once the radio is running</string>
+    <string name="spectrum_sweeping">Sweeping…</string>
+    <string name="spectrum_hint">Press Sweep to look at the band</string>
+    <!-- beside Sweep -->
+    <string name="spectrum_analog_only">Only analog and HDZero video can be shown</string>
+    <string name="spectrum_in_use">In use</string>
+    <string name="spectrum_idle_wifi">Only idle Wi-Fi</string>
+    <string name="spectrum_waiting_scan">Waiting for the scan</string>
+    <string name="spectrum_span">%1$d–%2$d MHz</string>
+    <string name="spectrum_no_signals">No signals</string>
+    <!-- on a Wi-Fi network's chip, after its name -->
+    <string name="wifi_in_use">in use</string>
+    <string name="wifi_idle">idle</string>
+    <!-- for a screen reader: the graph in words -->
+    <string name="a11y_spectrum">Spectrum, %1$d to %2$d megahertz, %3$s channels.</string>
+    <string name="a11y_spectrum_nothing">Nothing measured yet</string>
+    <string name="a11y_spectrum_in_use">In use: %1$s</string>
+    <string name="a11y_spectrum_wifi">Wi-Fi: %1$s</string>
+    <string name="a11y_wifi_network">%1$s, %2$s</string>
+
+    <!-- ======================================================================== DVR tab -->
+    <string name="dvr_auto_record">Auto-record</string>
+    <string name="dvr_auto_record_detail">Start recording when signal locks, save it when drops</string>
+    <string name="dvr_quality">Quality</string>
+    <string name="dvr_quality_detail">Recording bitrate</string>
+    <string name="dvr_quality_low">Low</string>
+    <string name="dvr_quality_balanced">Balanced</string>
+    <string name="dvr_quality_best">Best</string>
+    <string name="dvr_quality_custom">Custom bitrate</string>
+    <!-- in the list of choices: picking it asks for the figure -->
+    <string name="dvr_quality_custom_choice">Custom bitrate...</string>
+    <!-- on the Quality button: "Balanced · NTSC 7, PAL 8 Mb/s" -->
+    <string name="dvr_quality_rates">%1$s · %2$s Mb/s</string>
+    <string name="dvr_recordings">Recordings</string>
+    <string name="dvr_open">Open</string>
+    <!-- under Recordings: "3 clips · 412 MB · 9 min 12 s in Movies/fpvDROID" -->
+    <string name="dvr_clips_in">%1$s in %2$s</string>
+    <string name="dvr_no_clips">No clips</string>
+    <plurals name="dvr_clips">
+        <item quantity="one">%1$d clip</item>
+        <item quantity="other">%1$d clips</item>
+    </plurals>
+    <string name="size_gb">%1$.1f GB</string>
+    <string name="size_mb">%1$d MB</string>
+    <string name="size_kb">%1$d kB</string>
+    <string name="length_s">%1$d s</string>
+    <string name="length_min_s">%1$d min %2$d s</string>
+    <string name="length_h_min">%1$d h %2$d min</string>
+    <string name="dvr_no_folder_app">No app on this phone shows folders. The clips are in %1$s.</string>
+    <!-- the bitrate dialogs -->
+    <string name="dvr_bitrate_title">Recording bitrate</string>
+    <string name="dvr_bitrate_custom_title">Recording bitrate (Mb/s)</string>
+    <string name="dvr_bitrate_field">Bitrate in Mb/s</string>
+    <string name="dvr_use_balanced">Use Balanced</string>
+    <string name="dvr_bitrate_not_a_number">Enter a positive bitrate in Mb/s</string>
+    <string name="dvr_bitrate_checking">Checking the hardware encoder</string>
+    <string name="dvr_bitrate_unsupported">Unsupported bitrate for this video standard</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <!-- said when a clip has been saved -->
+    <string name="dvr_saved">Saved %1$s</string>
+    <string name="dvr_frames_dropped">%1$s (%2$d DVR frames dropped)</string>
+
+    <!-- ======================================================================== the status
+         A headline over the small picture in the rail, the detail along the top of the menu (and over the picture
+         with the menu closed), and an action at the end of that line that a tap does. -->
+    <string name="status_no_adapter">No adapter</string>
+    <string name="status_no_adapter_detail">Plug the Wi-Fi adapter into the phone\'s USB port.</string>
+    <string name="status_permission">Allow USB access</string>
+    <string name="status_permission_detail">Android is asking whether fpvDROID may use the adapter.</string>
+    <string name="status_denied">USB access denied</string>
+    <string name="status_denied_detail">fpvDROID can\'t use the adapter without it.</string>
+    <string name="status_denied_action">Ask again</string>
+    <string name="status_switching">Switching to USB 3</string>
+    <string name="status_switching_detail">The adapter restarts itself. This takes a few seconds.</string>
+    <string name="status_opening">Starting the radio</string>
+    <string name="status_opening_detail">About five seconds.</string>
+    <string name="status_reopening">Restarting the radio</string>
+    <string name="status_reopening_detail">A few seconds.</string>
+    <string name="status_waiting">Trying again</string>
+    <string name="status_waiting_action">Try now</string>
+    <string name="status_failed">Adapter problem</string>
+    <string name="status_try_again">Try again</string>
+    <string name="status_usb2">USB 2 link</string>
+    <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
+    <!-- on a USB 2 link that the adapter was already asked to leave -->
+    <string name="status_usb2_replug">Video needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, use a USB 3 OTG adapter or cable, with no hub.</string>
+    <string name="status_working">Working</string>
+    <string name="status_scanning">Scanning</string>
+    <string name="status_scanning_detail">Looking for video on every channel.</string>
+    <string name="status_sweeping">Spectrum</string>
+    <string name="status_sweeping_detail">Picture paused while sweeping.</string>
+    <string name="status_usb_test">USB test</string>
+    <string name="status_usb_test_detail">%1$.0f MS/s · %2$.0f s\n%3$d of %4$d blocks · %5$d gaps · %6$d restarts</string>
+    <string name="status_starting">Starting…</string>
+    <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
+    <string name="status_black_and_white">black and white</string>
+    <string name="status_fps">%1$.0f fps</string>
+    <string name="status_db">%1$.0f dB</string>
+    <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>
+    <string name="status_looking">Looking for a picture…</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_ready_detail">Pick a channel, or scan.</string>
+    <string name="status_ready_nothing_found">Scan found no video. Pick a channel or scan again.</string>
+    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off.</string>
+    <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best or Off.</string>
+    <!-- after overload_advice on the Signal tab -->
+    <string name="overload_rate_advice">Or set Sample rate to 20.</string>
+    <!-- %1$s: the HDZero mode the VTX is in ("1080p24") -->
+    <string name="undecoded_mode_advice">The VTX is in %1$s, which fpvDROID can\'t show yet. Set it to 720p60, 1080p30 or one of its 540p modes.</string>
+
+    <!-- what went wrong with the adapter: the detail of the status -->
+    <string name="link_replug">Unplug the adapter and plug it back in.</string>
+    <string name="link_in_use">Can\'t open the adapter. Another app may be using it.</string>
+    <string name="link_too_long">Taking too long.</string>
+    <string name="link_no_start">The radio didn\'t start.</string>
+    <string name="link_gone_after_switch">No adapter after the switch to USB 3. Unplug it and plug it back in.</string>
+    <string name="link_not_answering">The adapter stopped answering.</string>
+    <string name="link_radio_stopped">The radio stopped.</string>
+    <string name="link_no_data">The adapter stopped sending data.</string>
+    <string name="link_froze">The adapter\'s USB link froze.</string>
+    <!-- %1$d times in %2$d minutes -->
+    <string name="link_froze_often">The USB link froze %1$d times in %2$d minutes. Another phone or adapter may do better.</string>
+</resources>

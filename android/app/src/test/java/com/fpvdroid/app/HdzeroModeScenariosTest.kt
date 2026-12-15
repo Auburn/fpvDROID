@@ -61,7 +61,7 @@ class HdzeroModeScenariosTest : MenuScenarioSteps() {
         assertEquals(0, fake.count("setView"))
 
         // analog: the View setting's; back to HDZero: the VTX's last word, before it says it again
-        val system = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
+        val system = views(menu).filterIsInstance<Segmented>().first { it.label == str(R.string.picker_system) }
         pick(system, 0, 2)
         advance(500)
         assertFalse(fake.watchHdz)
@@ -89,7 +89,7 @@ class HdzeroModeScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         fake.hdzUndecoded = "1080p24"
         advance(500)
-        val advice = MainActivity.undecodedModeAdvice("1080p24")
+        val advice = str(R.string.undecoded_mode_advice, "1080p24")
         assertEquals(advice, detail)
         assertTrue(advice, advice.contains("1080p24") && advice.contains("can't show"))
         assertTrue("no picture: the headline stays ($headline)", headline.contains("HDZero") && headline.contains("F2"))

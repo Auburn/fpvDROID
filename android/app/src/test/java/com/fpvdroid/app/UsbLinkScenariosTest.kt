@@ -309,7 +309,7 @@ class UsbLinkScenariosTest : AppHarness() {
         fake.rxState = "lost"
         advanceUntil("the app to close the radio", 500) { link.state == State.WAITING }
         val failedAt = SystemClock.elapsedRealtime()
-        assertEquals("The adapter stopped answering. ${UsbLink.REPLUG}", link.message)
+        assertEquals("The adapter stopped answering. ${str(R.string.link_replug)}", link.message)
         assertTrue(menu.isOpen)
         assertEquals("no picture kept that time", UsbLink.LOSS_REOPENS, fake.count("holdPicture"))
         // its line in the log counts it as one of a radio that keeps failing, with no failure before it: the line
@@ -394,7 +394,7 @@ class UsbLinkScenariosTest : AppHarness() {
         // open -> no samples for 4 s -> close -> wait -> open ..., with no healthy spell in between
         advanceUntil("the fourth failure in a row", 60000) { fake.count("close") >= UsbLink.PERSISTENT_FAILURES }
         assertEquals(State.WAITING, link.state)
-        assertEquals("The adapter stopped sending data. ${UsbLink.REPLUG}", link.message)
+        assertEquals("The adapter stopped sending data. ${str(R.string.link_replug)}", link.message)
         val closes = fake.count("close")
         // and it still recovers by itself once the stream comes back
         fake.freezeBanks = false
@@ -593,7 +593,7 @@ class UsbLinkScenariosTest : AppHarness() {
         backAtUsb2AfterTheSwitch()
         advance(300)
         assertEquals("USB 2 link", headline)
-        assertEquals(MainActivity.USB2_REPLUG_ADVICE, detail)
+        assertEquals(str(R.string.status_usb2_replug), detail)
         assertEquals("nothing to try again: the chip does not switch twice", "", action)
         assertEquals("usb3 switch: already_tried", link.cause)
         assertTrue(statsText(), statsText().contains("usb3 switch: already_tried"))
@@ -668,7 +668,7 @@ class UsbLinkScenariosTest : AppHarness() {
         settle()
         assertEquals(State.USB2, link.state)
         advance(300)
-        assertEquals(MainActivity.USB2_REPLUG_ADVICE, detail)
+        assertEquals(str(R.string.status_usb2_replug), detail)
         assertEquals(0, fake.count("open"))
         assertEquals(0, fake.count("close"))
     }

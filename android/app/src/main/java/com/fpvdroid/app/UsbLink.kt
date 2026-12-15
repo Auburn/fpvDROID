@@ -224,7 +224,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         askedFor = null
         val c = usb.openDevice(d)
         if (c == null) {
-            failLater("Can't open the adapter. Another app may be using it.")
+            failLater(ctx.getString(R.string.link_in_use))
             return
         }
         conn = c
@@ -235,7 +235,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         // bring-up cannot be interrupted from here, but pulling the plug ends it: say so if it drags on
         ui.postDelayed({
             if (gen == generation && opening)
-                set(state, "Taking too long. $REPLUG")
+                set(state, ctx.getString(R.string.link_too_long) + " " + ctx.getString(R.string.link_replug))
         }, SLOW_OPEN_MS)
         val trySwitch = switchRequests < MAX_SWITCH_REQUESTS
         worker.execute {
@@ -272,7 +272,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             ui.post {
                 if (gen != generation) return@post   // unplugged meanwhile: the close queued behind us tidies up
                 when {
-                    err.isNotEmpty() -> failLater("The radio didn't start.", err)
+                    err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
                     !fast -> set(State.USB2)
                     else -> {
                         // failures is not forgotten yet: a radio that opens and then never streams is still failing
@@ -339,7 +339,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             }
             if (SystemClock.elapsedRealtime() >= switchDeadline) {
                 switchDeadline = 0
-                set(State.FAILED, "No adapter after the switch to USB 3. Unplug it and plug it back in.")
+                set(State.FAILED, ctx.getString(R.string.link_gone_after_switch))
                 return
             }
             ui.postDelayed(this, 1000)
@@ -358,7 +358,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         giveUpAdapter()
         failures++
         val persistent = failures >= PERSISTENT_FAILURES
-        set(State.WAITING, if (persistent) "$msg $REPLUG" else msg, why)
+        set(State.WAITING, if (persistent) msg + " " + ctx.getString(R.string.link_replug) else msg, why)
         ui.removeCallbacks(retry)
         ui.postDelayed(retry, if (failures <= 1) FIRST_RETRY_MS else if (persistent) SLOW_RETRY_MS else RETRY_MS)
     }
@@ -410,10 +410,10 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         }
         if (status.rxState == "lost" && reopenAfterLoss(status)) return
         val (msg, why) = when {
-            status.rxState == "lost" -> "The adapter stopped answering." to status.rxError.ifEmpty { status.lastFault }
-            status.dead -> "The radio stopped." to status.rxError.ifEmpty { status.lastFault }
-            !status.open -> "The radio stopped." to "closed under the app"   // nothing will come
-            now - banksMovedAt > STALL_MS -> "The adapter stopped sending data." to "no samples for ${STALL_MS / 1000} s"
+            status.rxState == "lost" -> ctx.getString(R.string.link_not_answering) to status.rxError.ifEmpty { status.lastFault }
+            status.dead -> ctx.getString(R.string.link_radio_stopped) to status.rxError.ifEmpty { status.lastFault }
+            !status.open -> ctx.getString(R.string.link_radio_stopped) to "closed under the app"   // nothing will come
+            now - banksMovedAt > STALL_MS -> ctx.getString(R.string.link_no_data) to "no samples for ${STALL_MS / 1000} s"
             else -> {
                 if (now - runningSince > HEALTHY_MS) failures = 0   // it has run well for a while: a clean slate
                 return
@@ -437,9 +437,8 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         val minutes = WEDGE_WINDOW_MS / 60000
         engine.log("link: the USB data path wedged ($n in $minutes min): opening the adapter again at once; " +
             status.rxError)
-        reopenAtOnce(if (n >= WEDGE_ADVICE_COUNT)
-            "The USB link froze $n times in $minutes minutes. Another phone or adapter may do better."
-        else "The adapter's USB link froze.")
+        reopenAtOnce(if (n >= WEDGE_ADVICE_COUNT) ctx.getString(R.string.link_froze_often, n, minutes)
+        else ctx.getString(R.string.link_froze))
     }
 
     /**
@@ -468,7 +467,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         engine.log("link: the adapter stopped answering while still plugged in (${losses.size} in " +
             "${WEDGE_WINDOW_MS / 60000} min): opening the adapter again at once; " +
             status.rxError.ifEmpty { status.lastFault })
-        reopenAtOnce("The adapter stopped answering.")
+        reopenAtOnce(ctx.getString(R.string.link_not_answering))
         return true
     }
 
@@ -536,8 +535,6 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         /** The token ([me]) of the link whose radio the native side has open, if any (touched on the worker only). */
         private var holder: Any? = null
 
-        /** The advice after anything that unplugging the adapter may cure. */
-        const val REPLUG = "Unplug the adapter and plug it back in."
         const val FIRST_RETRY_MS = 2500L
         const val RETRY_MS = 5000L
         const val SLOW_RETRY_MS = 10000L

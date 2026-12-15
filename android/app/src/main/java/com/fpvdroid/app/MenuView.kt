@@ -26,8 +26,9 @@ import kotlin.math.roundToInt
 enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 
 /** The menu's tabs, in the rail's order. */
-enum class Tab(val title: String) {
-    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal"), DVR("DVR")
+enum class Tab(val title: Int) {
+    CHANNEL(R.string.tab_channel), SPECTRUM(R.string.tab_spectrum), VIEW(R.string.tab_view),
+    PICTURE(R.string.tab_picture), SIGNAL(R.string.tab_signal), DVR(R.string.tab_dvr)
 }
 
 /** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
@@ -175,7 +176,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
-    private val recordButton = PictureButton(ctx, "Record").apply { setOnClickListener { on.onRecord() } }
+    private val recordButton = PictureButton(ctx, ctx.getString(R.string.record)).apply { setOnClickListener { on.onRecord() } }
     private val recordingDot = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(Skin.ERROR)  // a bright red indicator stays visible on the translucent dark surface
@@ -208,11 +209,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     // Everything the pages read while they are built has to be declared above this point: Kotlin runs property
     // initialisers and init blocks in the order they are written.
-    private val fitWords = listOf(
-        "Black bars",
-        "Stretch to fill the screen",
-        "Crop edges to fill the screen",
-    )
+    private val fitWords = listOf(R.string.scaling_fit_detail, R.string.scaling_stretch_detail, R.string.scaling_crop_detail)
+        .map { ctx.getString(it) }
 
     init {
         // no background: behind the menu the screen is black but for the picture in the preview
@@ -349,7 +347,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val rail = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         railContent = rail
         for ((i, which) in Tab.entries.withIndex()) {
-            val t = label(context, which.title, 15f, Skin.TEXT_2).apply {
+            val t = label(context, context.getString(which.title), 15f, Skin.TEXT_2).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dpi(14f), 0, dpi(14f), 0)
                 isClickable = true
@@ -540,12 +538,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
         // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
-        val systems = listOf("Analog", "HDZero")
+        val systems = listOf(context.getString(R.string.system_analog), context.getString(R.string.system_hdzero))
         systemPicker = Segmented(context, systems, if (s.hdzero) 1 else 0) { i ->
             s.hdzero = i == 1
             syncChannel()
             if (s.channelMhz > 0) on.onTune()
-        }.apply { label = "System" }
+        }.apply { label = context.getString(R.string.picker_system) }
         head.addView(systemPicker, BandPickers.systemParams(head, systems.size))
         head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
         bands = BandPickers(head, s) { band ->
@@ -570,7 +568,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             p.addView(line, LinearLayout.LayoutParams(-1, dpi(60f)).apply { topMargin = dpi(if (r == 0) TILES_TOP_DP else TILE_GAP_DP) })
         }
         val scan = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        scanButton = PillButton(context, "Scan").apply { setOnClickListener { on.onScan() } }
+        scanButton = PillButton(context, context.getString(R.string.scan)).apply { setOnClickListener { on.onScan() } }
         scan.addView(scanButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)))
         scan.addView(scanText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(14f) })
         val chips = HorizontalScrollView(context).apply {
@@ -621,7 +619,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ view
     private fun buildViewPage(): View {
         val p = page()
-        p.addView(SettingRow(context, "Aspect ratio", "An analog camera's. HDZero follows what the VTX says",
+        p.addView(SettingRow(context, str(R.string.aspect_ratio), str(R.string.aspect_ratio_detail),
             Segmented(context, listOf("4:3", "16:9"), if (s.wide) 1 else 0) { i ->
                 s.wide = i == 1
                 requestLayout()   // the preview takes the picture's shape
@@ -629,18 +627,18 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }
                 .sized(dpi(150f))))
         p.addView(divider(context))
-        fitRow = SettingRow(context, "Scaling", fitWords[s.fit],
-            Segmented(context, listOf("Fit", "Stretch", "Crop"), s.fit) { i ->
+        fitRow = SettingRow(context, str(R.string.scaling), fitWords[s.fit],
+            Segmented(context, listOf(str(R.string.scaling_fit), str(R.string.scaling_stretch), str(R.string.scaling_crop)), s.fit) { i ->
                 s.fit = i
                 fitRow.detailView.text = fitWords[i]
                 on.onView()
             }.sized(dpi(216f)))
         p.addView(fitRow)
         /** A slider for the picture's place, size or brightness: the picture is shown full while it is dragged (peek). */
-        fun sliderRow(title: String, words: () -> String, min: Float, max: Float, value: Float, detent: Float,
+        fun sliderRow(title: Int, words: () -> String, min: Float, max: Float, value: Float, detent: Float,
                       fromDetent: Boolean = false, set: (Float) -> Unit): SettingRow {
             lateinit var row: SettingRow
-            row = SettingRow(context, title, words(),
+            row = SettingRow(context, str(title), words(),
                 Slider(context, min, max, value, detent, fromDetent) { v, done ->
                     set(v)
                     row.detailView.text = words()
@@ -651,15 +649,15 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         }
         sizeDivider = divider(context)
         p.addView(sizeDivider)
-        sizeRow = sliderRow("Size", { "${percent(s.scale)}% of the screen" }, Settings.SCALE_MIN, Settings.SCALE_MAX,
+        sizeRow = sliderRow(R.string.size, { str(R.string.size_detail, percent(s.scale)) }, Settings.SCALE_MIN, Settings.SCALE_MAX,
             s.scale, 1f) { s.scale = it }
         p.addView(sizeRow)
         p.addView(divider(context))
         // Set: the value's row under the choice
         val brightnessRows = listOf(divider(context),
-            sliderRow("Brightness value", { "${percent(s.brightness)}%" }, 0f, 1f, s.brightness, 1f) { s.brightness = it })
-        p.addView(SettingRow(context, "Screen brightness", "Forced screen brightness",
-            Segmented(context, listOf("Auto", "Set"), if (s.brightnessSet) 1 else 0) { i ->
+            sliderRow(R.string.brightness_value, { str(R.string.percent, percent(s.brightness)) }, 0f, 1f, s.brightness, 1f) { s.brightness = it })
+        p.addView(SettingRow(context, str(R.string.screen_brightness), str(R.string.screen_brightness_detail),
+            Segmented(context, listOf(str(R.string.choice_auto), str(R.string.screen_brightness_set)), if (s.brightnessSet) 1 else 0) { i ->
                 s.brightnessSet = i == 1
                 showRows(s.brightnessSet, brightnessRows)
                 on.onView()
@@ -667,7 +665,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         for (v in brightnessRows) p.addView(v)
         showRows(s.brightnessSet, brightnessRows)
         p.addView(divider(context))
-        p.addView(SettingRow(context, "Goggles", "Two pictures side by side, one for each eye in goggles that hold a phone",
+        p.addView(SettingRow(context, str(R.string.goggles), str(R.string.goggles_detail),
             Toggle(context, s.goggles) { v ->
                 s.goggles = v
                 showEyeRows()
@@ -681,19 +679,21 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             eyeViews += line
             eyeViews += row
         }
-        eyeRow(sliderRow("Size", { "${percent(s.gogglesScale)}% of each half of the screen" }, Settings.SCALE_MIN,
+        eyeRow(sliderRow(R.string.size, { str(R.string.goggles_size_detail, percent(s.gogglesScale)) }, Settings.SCALE_MIN,
             Settings.SCALE_MAX, s.gogglesScale, 1f) { s.gogglesScale = it })
-        eyeRow(sliderRow("Eye spacing", { "Slide until the two pictures line up with the lenses" }, -1f, 1f, s.eyeSpacing, 0f,
+        eyeRow(sliderRow(R.string.eye_spacing, { str(R.string.eye_spacing_detail) }, -1f, 1f, s.eyeSpacing, 0f,
             fromDetent = true) { s.eyeSpacing = it })
-        eyeRow(sliderRow("Horizontal offset", { "Moves both pictures left or right" }, -1f, 1f, s.eyeOffsetX, 0f,
+        eyeRow(sliderRow(R.string.horizontal_offset, { str(R.string.horizontal_offset_detail) }, -1f, 1f, s.eyeOffsetX, 0f,
             fromDetent = true) { s.eyeOffsetX = it })
-        eyeRow(sliderRow("Vertical offset", { "Moves both pictures down or up" }, -1f, 1f, s.eyeOffsetY, 0f,
+        eyeRow(sliderRow(R.string.vertical_offset, { str(R.string.vertical_offset_detail) }, -1f, 1f, s.eyeOffsetY, 0f,
             fromDetent = true) { s.eyeOffsetY = it })
         showEyeRows()
         return p
     }
 
     private fun percent(scale: Float) = (scale * 100).roundToInt()
+
+    private fun str(id: Int, vararg args: Any): String = context.getString(id, *args)
 
     /**
      * With goggles on, their rows show (the last brought into view as they appear) and the screen's own Size row
@@ -707,29 +707,24 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ picture
     private fun buildPicturePage(): View {
         val p = page()
-        fun toggle(title: String, words: String, value: Boolean, set: (Boolean) -> Unit) =
-            SettingRow(context, title, words, Toggle(context, value) { v ->
+        fun toggle(title: Int, words: Int, value: Boolean, set: (Boolean) -> Unit) =
+            SettingRow(context, str(title), str(words), Toggle(context, value) { v ->
                 set(v)
                 on.onPicture()
             })
-        p.addView(toggle("Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing",
-            s.comb) { s.comb = it })
+        p.addView(toggle(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it })
         p.addView(divider(context))
-        p.addView(toggle("Smooth lines", "A steady picture with clean diagonals instead of stair steps", s.smoothLines) { s.smoothLines = it })
+        p.addView(toggle(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it })
         p.addView(divider(context))
-        maxHzRow = toggle("Max screen Hz", MAX_HZ_WORDS, s.maxScreenHz) { s.maxScreenHz = it }
+        maxHzRow = toggle(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
         p.addView(maxHzRow)
         p.addView(divider(context))
-        vsyncRow = toggle("Vsync", "On: Show only complete video frames. Off: Draw rows of each frame as they arrive, minimises latency",
-            s.vsync) { s.vsync = it }
+        vsyncRow = toggle(R.string.vsync, R.string.vsync_detail, s.vsync) { s.vsync = it }
         p.addView(vsyncRow)
         p.addView(divider(context))
-        p.addView(toggle("HDZero OSD", "The flight controller's on-screen display over an HDZero picture, as the goggles show it",
-            s.osd) { s.osd = it })
+        p.addView(toggle(R.string.hdzero_osd, R.string.hdzero_osd_detail, s.osd) { s.osd = it })
         p.addView(divider(context))
-        p.addView(toggle("HDZero hide bad blocks",
-            "Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing",
-            s.hdzHide) { s.hdzHide = it })
+        p.addView(toggle(R.string.hdzero_hide, R.string.hdzero_hide_detail, s.hdzHide) { s.hdzHide = it })
         return p
     }
 
@@ -742,51 +737,52 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * at with the picture alone.
      */
     fun showScreenHz(now: Float, flying: Float) {
-        fun hz(v: Float) = if (abs(v - v.roundToInt()) < 0.01f) "${v.roundToInt()} Hz" else "%.2f Hz".format(v)
-        maxHzRow.detailView.text = MAX_HZ_WORDS + when {
+        fun hz(v: Float) = if (abs(v - v.roundToInt()) < 0.01f) str(R.string.hz, v.roundToInt()) else str(R.string.hz_fraction, v)
+        maxHzRow.detailView.text = str(R.string.max_screen_hz_detail) + when {
             now <= 0 -> ""
-            flying > 0 && hz(flying) != hz(now) -> "\nScreen now ${hz(now)}, ${hz(flying)} with the menu closed"
-            else -> "\nScreen now ${hz(now)}"
+            flying > 0 && hz(flying) != hz(now) -> "\n" + str(R.string.screen_hz_now_closed, hz(now), hz(flying))
+            else -> "\n" + str(R.string.screen_hz_now, hz(now))
         }
     }
 
     // ------------------------------------------------------------------------------------------ signal
     private fun buildSignalPage(): View {
         val p = page()
-        p.addView(SettingRow(context, "Sample rate", "40 hears more of the channel. 20 is easier on the USB link, and takes over by itself when 40 keeps dropping out",
-            Segmented(context, listOf("40 MS/s", "20 MS/s"), if (s.rate40) 0 else 1) { i ->
+        p.addView(SettingRow(context, str(R.string.sample_rate), str(R.string.sample_rate_detail),
+            Segmented(context, listOf(str(R.string.sample_rate_40), str(R.string.sample_rate_20)), if (s.rate40) 0 else 1) { i ->
                 s.rate40 = i == 0
                 offsetRow.setAvailable(s.rate40)
                 on.onSignal()
             }.sized(dpi(184f))))
         p.addView(divider(context))
-        p.addView(SettingRow(context, "Diversity", "Combine adds both of the adapter's antennas, so a fade on one is covered by the other. Best uses the cleaner one, for less processing",
-            Segmented(context, listOf("Off", "Best", "Combine"), Diversity.entries.indexOf(s.diversity)) { i ->
+        p.addView(SettingRow(context, str(R.string.diversity), str(R.string.diversity_detail),
+            Segmented(context, listOf(str(R.string.diversity_off), str(R.string.diversity_best), str(R.string.diversity_combine)),
+                Diversity.entries.indexOf(s.diversity)) { i ->
                 s.diversity = Diversity.entries[i]
                 on.onSignal()
             }.sized(dpi(216f))))
         p.addView(divider(context))
         // at 20 MS/s the stream is too narrow to sit beside the channel, and the radio stays centred whatever this says
-        offsetRow = SettingRow(context, "Tune beside the channel", "Keeps the chip's blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs sample rate 40",
+        offsetRow = SettingRow(context, str(R.string.offset_tune), str(R.string.offset_tune_detail),
             Toggle(context, s.offsetTune) { v -> s.offsetTune = v; on.onSignal() })
         offsetRow.setAvailable(s.rate40)
         p.addView(offsetRow)
         p.addView(divider(context))
         // where the radio is not beside the channel (20 MS/s, the switch above off): the same stripes, undone in the
         // samples. It costs processing, which a slower phone may rather keep.
-        p.addView(SettingRow(context, "Blind spot repair", "Clears the blind spot's stripes and ghost outlines on a strong signal, at sample rate 20 or when not tuned beside the channel",
+        p.addView(SettingRow(context, str(R.string.blind_spot_repair), str(R.string.blind_spot_repair_detail),
             Toggle(context, s.blindSpotRepair) { v -> s.blindSpotRepair = v; on.onSignal() }))
         p.addView(divider(context))
-        gainPicker = Segmented(context, listOf("Auto", "Manual"), if (s.gainAuto) 0 else 1) { i ->
+        gainPicker = Segmented(context, listOf(str(R.string.choice_auto), str(R.string.gain_manual)), if (s.gainAuto) 0 else 1) { i ->
             s.gainAuto = i == 0
             showGainRow()
             on.onSignal()
         }.sized(dpi(170f))
-        p.addView(SettingRow(context, "Gain", "Automatic turns itself down while a close transmitter overloads the adapter. Manual holds the gain you set",
+        p.addView(SettingRow(context, str(R.string.gain), str(R.string.gain_detail),
             gainPicker))
         gainDivider = divider(context)
         p.addView(gainDivider)
-        gainRow = SettingRow(context, "Manual gain", gainWords(),
+        gainRow = SettingRow(context, str(R.string.manual_gain), gainWords(),
             Slider(context, 0f, Settings.GAIN_MAX, s.gainDb, 30f) { v, done ->
                 s.gainDb = v.roundToInt().toFloat()
                 gainRow.detailView.text = gainWords()
@@ -795,7 +791,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                     gainApplied = s.gainDb
                     on.onSignal()
                 }
-            }.apply { spoken = { "${it.roundToInt()} dB" } }.sized(dpi(216f)))
+            }.apply { spoken = { str(R.string.db, it.roundToInt()) } }.sized(dpi(216f)))
         p.addView(gainRow)
         showGainRow()
         p.addView(divider(context))
@@ -804,7 +800,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         return p
     }
 
-    private fun gainWords() = "${s.gainDb.roundToInt()} dB"
+    private fun gainWords() = str(R.string.db, s.gainDb.roundToInt())
 
     /** The gain was set from outside the menu (the debug extra): its controls follow [Settings]. */
     fun syncGain() {
@@ -820,8 +816,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private fun <T : View> T.sized(width: Int): T = apply { layoutParams = LinearLayout.LayoutParams(width, dpi(38f)) }
 
     companion object {
-        /** What Max screen Hz says of itself; the screen's rate now goes under it ([showScreenHz]). */
-        const val MAX_HZ_WORDS = "Force max screen refresh rate, minimises latency"
         const val RAIL_DP = 204f
         /** A screen lower than this is short: most phones held sideways are, by a little. */
         const val SHORT_DP = 400f
@@ -856,9 +850,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private fun renderRecord(record: RecordState) {
         recordButton.visibility = if (!isOpen && record != RecordState.Off) View.VISIBLE else View.GONE
         val caption = when (record) {
-            is RecordState.Saving -> "Saving…"
-            is RecordState.Recording -> "Stop recording"
-            else -> "Record"
+            is RecordState.Saving -> str(R.string.record_saving)
+            is RecordState.Recording -> str(R.string.record_stop)
+            else -> str(R.string.record)
         }
         if (recordButton.text != caption) {
             recordButton.text = caption
@@ -892,12 +886,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         statusTitle.visibility = if (st.locked || st.headline.isEmpty()) View.GONE else View.VISIBLE
 
         scanButton.isEnabled = st.radioReady && !st.scanning
-        scanButton.text = if (st.scanning) "Scanning" else "Scan"
+        scanButton.text = str(if (st.scanning) R.string.scan_running else R.string.scan)
         val words = when {
-            st.scanning -> "${st.scanStep} of ${st.scanSteps}"
+            st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
-            st.scanFoundNothing -> "No video found on any channel"
-            st.found.isEmpty() -> "Looks for video on every channel"
+            st.scanFoundNothing -> str(R.string.scan_found_nothing)
+            st.found.isEmpty() -> str(R.string.scan_hint)
             else -> ""
         }
         if (scanText.text.toString() != words) scanText.text = words

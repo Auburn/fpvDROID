@@ -3,27 +3,27 @@ package com.fpvdroid.app
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
-import java.util.Locale
 
 /** The clips in the folder: how many, their bytes and their length (0 for one the media scanner has not read yet). */
 data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
-    /** "3 clips · 412 MB · 9 min 12 s", or "No clips". */
-    fun summary(): String {
-        if (count == 0) return "No clips"
-        val clips = if (count == 1) "1 clip" else "$count clips"
+    /** "3 clips · 412 MB · 9 min 12 s", or "No clips", in [res]' language. */
+    fun summary(res: Resources): String {
+        if (count == 0) return res.getString(R.string.dvr_no_clips)
+        val clips = res.getQuantityString(R.plurals.dvr_clips, count, count)
         val size = when {
-            bytes >= 1_000_000_000 -> String.format(Locale.US, "%.1f GB", bytes / 1e9)
-            bytes >= 1_000_000 -> "${(bytes + 500_000) / 1_000_000} MB"
-            else -> "${(bytes + 500) / 1000} kB"
+            bytes >= 1_000_000_000 -> res.getString(R.string.size_gb, bytes / 1e9)
+            bytes >= 1_000_000 -> res.getString(R.string.size_mb, (bytes + 500_000) / 1_000_000)
+            else -> res.getString(R.string.size_kb, (bytes + 500) / 1000)
         }
         val s = (millis + 500) / 1000
         val length = when {
-            s < 60 -> "$s s"
-            s < 3600 -> "${s / 60} min ${s % 60} s"
-            else -> "${s / 3600} h ${s % 3600 / 60} min"
+            s < 60 -> res.getString(R.string.length_s, s)
+            s < 3600 -> res.getString(R.string.length_min_s, s / 60, s % 60)
+            else -> res.getString(R.string.length_h_min, s / 3600, s % 3600 / 60)
         }
         return "$clips · $size · $length"
     }

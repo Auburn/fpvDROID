@@ -13,34 +13,35 @@ import android.widget.Toast
  */
 internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> AnalogStd?) {
     private val ctx = page.context
-    private val bitrateButton = PillButton(ctx, s.dvrQuality.title).apply { setOnClickListener { chooseQuality() } }
+    private val bitrateButton = PillButton(ctx, ctx.getString(s.dvrQuality.title)).apply { setOnClickListener { chooseQuality() } }
     /** The hardware encoders by picture format, once the app has asked the phone (null: not yet). */
     var formats: Map<DvrFormat, List<DvrEncoder>>? = null
         set(value) {
             field = value
             sync()
         }
-    private val folderRow = SettingRow(ctx, "Recordings", DvrFolder.PATH,
-        PillButton(ctx, "Open").apply { setOnClickListener { openFolder() } })
+    private val folderRow = SettingRow(ctx, ctx.getString(R.string.dvr_recordings), DvrFolder.PATH,
+        PillButton(ctx, ctx.getString(R.string.dvr_open)).apply { setOnClickListener { openFolder() } })
     /** The clips in the folder, as the app last counted them (null: not yet). */
     var clips: DvrClips? = null
         set(value) {
             field = value
-            folderRow.detailView.text = value?.let { "${it.summary()} in ${DvrFolder.PATH}" } ?: DvrFolder.PATH
+            folderRow.detailView.text = value?.let { ctx.getString(R.string.dvr_clips_in, it.summary(ctx.resources), DvrFolder.PATH) }
+                ?: DvrFolder.PATH
         }
 
     init {
-        page.addView(SettingRow(ctx, "Auto-record", "Start recording when signal locks, save it when drops",
+        page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_auto_record), ctx.getString(R.string.dvr_auto_record_detail),
             Toggle(ctx, s.autoRecord) { s.autoRecord = it }))
         page.addView(divider(ctx))
-        page.addView(SettingRow(ctx, "Quality", "Recording bitrate", bitrateButton))
+        page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_quality), ctx.getString(R.string.dvr_quality_detail), bitrateButton))
         page.addView(divider(ctx))
         page.addView(folderRow)
     }
 
     private fun openFolder() {
         if (!DvrFolder.open(ctx, made = (clips?.count ?: 0) > 0)) {
-            val where = "No app on this phone shows folders. The clips are in ${DvrFolder.PATH}."
+            val where = ctx.getString(R.string.dvr_no_folder_app, DvrFolder.PATH)
             Toast.makeText(ctx, where, Toast.LENGTH_LONG).show()
         }
     }
@@ -63,15 +64,15 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
                 DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(quality, s.dvrBitrate))
         }
         val labels = choices.map { quality ->
-            if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
+            if (quality == DvrQuality.CUSTOM) ctx.getString(R.string.dvr_quality_custom_choice) else
                 bitrateLabel(DvrBitrate(quality, s.dvrBitrate))
         }.toTypedArray()
-        AlertDialog.Builder(ctx).setTitle("Recording bitrate")
+        AlertDialog.Builder(ctx).setTitle(R.string.dvr_bitrate_title)
             .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
                 dialog.dismiss()
                 val quality = choices[index]
                 if (quality == DvrQuality.CUSTOM) editBitrate() else saveQuality(quality)
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun editBitrate() {
@@ -80,22 +81,22 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
             setSingleLine()
             setText(bitrateMbps(s.dvrBitrate))
             selectAll()
-            contentDescription = "Bitrate in Mb/s"
+            contentDescription = ctx.getString(R.string.dvr_bitrate_field)
         }
-        val dialog = AlertDialog.Builder(ctx).setTitle("Recording bitrate (Mb/s)").setView(input)
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("Use Balanced") { _, _ -> saveQuality(DvrQuality.BALANCED) }
-            .setPositiveButton("Save", null).show()
+        val dialog = AlertDialog.Builder(ctx).setTitle(R.string.dvr_bitrate_custom_title).setView(input)
+            .setNegativeButton(R.string.cancel, null)
+            .setNeutralButton(R.string.dvr_use_balanced) { _, _ -> saveQuality(DvrQuality.BALANCED) }
+            .setPositiveButton(R.string.save, null).show()
         // The platform's default Save handler dismisses even on an invalid entry. Keep the editor open
         // so the user can correct the number without losing it or changing the previous preference.
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val rate = parseBitrateMbps(input.text.toString())
             val formats = formats
             when {
-                rate == null -> input.error = "Enter a positive bitrate in Mb/s"
-                formats == null -> input.error = "Checking the hardware encoder"
+                rate == null -> input.error = ctx.getString(R.string.dvr_bitrate_not_a_number)
+                formats == null -> input.error = ctx.getString(R.string.dvr_bitrate_checking)
                 !DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
-                    input.error = "Unsupported bitrate for this video standard"
+                    input.error = ctx.getString(R.string.dvr_bitrate_unsupported)
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
                     dialog.dismiss()
@@ -107,8 +108,8 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
     // The first encoder's target and the standard it is for: the feed's once one locks; before that NTSC's and PAL's
     // (at the aspect set), one figure for both where they agree. A custom target is the same for either.
     private fun bitrateLabel(policy: DvrBitrate): String {
-        val title = policy.quality.title
-        if (policy.quality == DvrQuality.CUSTOM) return "$title · ${bitrateMbps(policy.custom)} Mb/s"
+        val title = ctx.getString(policy.quality.title)
+        if (policy.quality == DvrQuality.CUSTOM) return ctx.getString(R.string.dvr_quality_rates, title, bitrateMbps(policy.custom))
         val formats = formats ?: return title
         val rates = (standard()?.let { listOf(it) } ?: AnalogStd.entries).mapNotNull { std ->
             DvrEncoders.candidates(formats, std, s.wide, policy).firstOrNull()?.let { std.name to it.bitrate }
@@ -118,6 +119,6 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
             rates.size == 2 && rates[0].second == rates[1].second -> "NTSC/PAL ${bitrateMbps(rates[0].second)}"
             else -> rates.joinToString(", ") { (standard, rate) -> "$standard ${bitrateMbps(rate)}" }
         }
-        return "$title · $figures Mb/s"
+        return ctx.getString(R.string.dvr_quality_rates, title, figures)
     }
 }

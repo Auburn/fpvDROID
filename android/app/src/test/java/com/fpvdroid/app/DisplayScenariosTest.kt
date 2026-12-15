@@ -30,13 +30,13 @@ class DisplayScenariosTest : MenuScenarioSteps() {
     @Test
     fun maxScreenHzIsKeptAndSaysTheScreensRate() {
         running()
-        showTab("Picture")
+        showTab(R.string.tab_picture)
         assertTrue("on unless it was set", savedSettings().maxScreenHz)
-        val said = { views(menu).filterIsInstance<SettingRow>().first { it.control === control("Max screen Hz") }.detailView.text.toString() }
+        val said = { views(menu).filterIsInstance<SettingRow>().first { it.control === control(R.string.max_screen_hz) }.detailView.text.toString() }
         assertTrue(said(), said().endsWith("\nScreen now 60 Hz"))
-        click(control("Max screen Hz"))
+        click(control(R.string.max_screen_hz))
         assertFalse(savedSettings().maxScreenHz)
-        click(control("Max screen Hz"))
+        click(control(R.string.max_screen_hz))
         assertTrue(savedSettings().maxScreenHz)
         // an open menu can hold the screen at a faster rate than it has with the picture alone: both are said
         menu.showScreenHz(120f, 59.94f)
@@ -58,10 +58,10 @@ class DisplayScenariosTest : MenuScenarioSteps() {
         val held = { activity.window.attributes.preferredDisplayModeId }
         running()
         assertEquals("before any picture: the fastest at the screen's own size", fast, held())
-        showTab("Picture")
-        click(control("Max screen Hz"))
+        showTab(R.string.tab_picture)
+        click(control(R.string.max_screen_hz))
         assertEquals("none without Max screen Hz", 0, held())
-        click(control("Max screen Hz"))
+        click(control(R.string.max_screen_hz))
         assertEquals(fast, held())
     }
 
@@ -88,8 +88,8 @@ class DisplayScenariosTest : MenuScenarioSteps() {
     fun withoutMaxScreenHzTheDisplayIsAskedForThePicturesRate() {
         val asked = { fake.calls("log").map { it.args[0] as String }.filter { it.startsWith("display: asked") } }
         running()
-        showTab("Picture")
-        click(control("Max screen Hz"))
+        showTab(R.string.tab_picture)
+        click(control(R.string.max_screen_hz))
         fake.clearCalls()
         advance(500)
         assertEquals("no picture, no rate", emptyList<String>(), asked())

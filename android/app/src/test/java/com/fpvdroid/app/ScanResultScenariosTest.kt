@@ -37,7 +37,7 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
 
         advance(10_000)   // the pilots age: the radio last saw them 10 s ago
         fake.clearCalls()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         assertEquals(1, fake.count("scan"))
         advance(1000)
         fake.finishScan(emptyList())   // nothing new
@@ -57,7 +57,7 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
     @Test
     fun scanCutShortByALongAbsenceRunsWhenTheRadioIsBackAndNotAgainAfterAShortTrip() {
         running()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         assertEquals(listOf(call("scan", f2)), fake.calls("scan"))
         advance(300)
         controller.pause().stop()

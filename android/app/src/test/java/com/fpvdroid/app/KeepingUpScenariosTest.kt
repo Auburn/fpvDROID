@@ -23,7 +23,7 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         running()
         advance(500)
         assertTrue(statsText(), statsText().contains(" 0 dropped"))
-        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.overload_advice), detail)
 
         fake.dropped = 2
         fake.streamDropped = 5
@@ -68,12 +68,12 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
     fun aBlockLostInTheQueueSaysThePhoneIsNotKeepingUpForFiveSeconds() {
         running()
         advance(6000)
-        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.overload_advice), detail)
         fake.dropped = 1   // behind the link: that is the phone's own processing, and one is enough
         advance(500)
-        assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertEquals(str(R.string.overload_advice), detail)
         advance(6000)   // no more of them: the warning goes after 5 s
-        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.overload_advice), detail)
         assertEquals(State.RUNNING, link.state)
     }
 
@@ -83,13 +83,13 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         running()
         fake.watchHdz = true
         advance(6000)
-        assertNotEquals(MainActivity.HDZERO_OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.hdzero_overload_advice), detail)
         fake.decodeDropped = 3
         advance(500)
-        assertEquals(MainActivity.HDZERO_OVERLOAD_ADVICE, detail)
+        assertEquals(str(R.string.hdzero_overload_advice), detail)
         assertTrue("counted: ${statsText()}", statsText().contains(" 3 dropped"))
         advance(6000)
-        assertNotEquals(MainActivity.HDZERO_OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.hdzero_overload_advice), detail)
     }
 
     @Test
@@ -101,20 +101,20 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         fake.streamDropped = 38
         advance(500)
         assertTrue("it is counted: ${statsText()}", statsText().contains(" 38 dropped"))
-        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.overload_advice), detail)
         fake.streamDropped = 40; fake.lateBusy = KeepingUp.LATE_BLOCKS - 1L
         advance(500)
-        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.overload_advice), detail)
 
         // several close together while busy are another matter, for as long as the radio's window holds them
         fake.streamDropped = 41; fake.lateBusy = KeepingUp.LATE_BLOCKS.toLong()
         advance(500)
-        assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertEquals(str(R.string.overload_advice), detail)
         advance(3000)
-        assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertEquals(str(R.string.overload_advice), detail)
         fake.lateBusy = 1   // the others have left the window
         advance(500)
-        assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
+        assertNotEquals(str(R.string.overload_advice), detail)
         assertTrue("still counted: ${statsText()}", statsText().contains(" 41 dropped"))
         assertEquals(State.RUNNING, link.state)
     }

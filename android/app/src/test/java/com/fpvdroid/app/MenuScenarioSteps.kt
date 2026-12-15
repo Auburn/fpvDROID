@@ -100,7 +100,7 @@ abstract class MenuScenarioSteps : AppHarness() {
     }
 
     /** The Size slider showing: the screen's, or with goggles on, theirs. */
-    protected fun sizeSlider() = shownRow("Size").control as Slider
+    protected fun sizeSlider() = shownRow(R.string.size).control as Slider
 
     protected fun lastBackdrop(): Call? = fake.last("setBackdrop")
 

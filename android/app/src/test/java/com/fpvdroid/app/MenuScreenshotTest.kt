@@ -163,12 +163,12 @@ class MenuScreenshotTest {
     /** The menu closed, the phone falling behind: its status line stays, over the picture. */
     @Test @Config(qualifiers = PHONE)
     fun closedOverloaded() = shoot("closed_overloaded", Tab.CHANNEL, live.copy(tone = Tone.WARN,
-        detail = MainActivity.OVERLOAD_ADVICE), 2400, 1080, tuned) { it.close() }
+        detail = str(R.string.overload_advice)), 2400, 1080, tuned) { it.close() }
 
     /** The menu closed with something to do: the action is there too. */
     @Test @Config(qualifiers = PHONE)
     fun closedError() = shoot("closed_error", Tab.CHANNEL, MenuState(tone = Tone.ERROR, headline = "Adapter problem",
-        detail = "The radio didn't start. ${UsbLink.REPLUG}", action = "Try again"), 2400, 1080, tuned) { it.close() }
+        detail = "The radio didn't start. ${str(R.string.link_replug)}", action = "Try again"), 2400, 1080, tuned) { it.close() }
 
     /** The longer Stop recording label shares the Menu pill's style and has room for the status dot. */
     @Test @Config(qualifiers = PHONE)
@@ -355,7 +355,7 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = SMALL)
     fun smallError() = shoot("small_error", Tab.VIEW, MenuState(
         tone = Tone.WARN, headline = "Trying again",
-        detail = "The adapter stopped sending data. ${UsbLink.REPLUG}",
+        detail = "The adapter stopped sending data. ${str(R.string.link_replug)}",
         action = "Try now"), 1600, 720)
 
     /** Narrower still: the same screen with a camera cutout taking 68 dp of its width. */

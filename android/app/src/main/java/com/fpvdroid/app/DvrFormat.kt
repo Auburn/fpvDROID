@@ -7,8 +7,10 @@ import java.math.BigDecimal
 
 internal const val DEFAULT_DVR_BITRATE = 6_000_000
 
-enum class DvrQuality(val title: String) {
-    SPACE_SAVING("Low"), BALANCED("Balanced"), BEST("Best"), CUSTOM("Custom bitrate")
+/** [title]: its name (a string resource). */
+enum class DvrQuality(val title: Int) {
+    SPACE_SAVING(R.string.dvr_quality_low), BALANCED(R.string.dvr_quality_balanced), BEST(R.string.dvr_quality_best),
+    CUSTOM(R.string.dvr_quality_custom)
 }
 
 /** The clip snapshots the user's choice. Resolve a preset only after the raster and codec

@@ -118,7 +118,7 @@ class PreviewTile(ctx: Context) : View(ctx) {
     init {
         isClickable = true
         isFocusable = true
-        contentDescription = "Close menu"
+        contentDescription = ctx.getString(R.string.close_menu)
         foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), null, rounded(Color.WHITE, dp(RADIUS_DP)))
     }
 
@@ -217,7 +217,7 @@ class Segmented(ctx: Context, private val labels: List<String>, selected: Int, p
     private var pressed = -1   // the segment under the finger, while it is down on one
 
     private fun describe() {
-        contentDescription = (if (label.isEmpty()) "" else "$label: ") + labels[selected]
+        contentDescription = if (label.isEmpty()) labels[selected] else context.getString(R.string.a11y_choice, label, labels[selected])
     }
 
     init { isClickable = true; isFocusable = true; describe() }
@@ -455,7 +455,7 @@ class Slider(
     var label = ""
         set(v) { field = v; contentDescription = v }
     /** The value in words ("85%"), for a screen reader. */
-    var spoken: (Float) -> String = { "${((it - min) / (max - min) * 100).roundToInt()}%" }
+    var spoken: (Float) -> String = { context.getString(R.string.percent, ((it - min) / (max - min) * 100).roundToInt()) }
 
     init { isFocusable = true }
 
@@ -515,7 +515,7 @@ class ChannelTile(ctx: Context) : View(ctx) {
     private var anim: ValueAnimator? = null
 
     var channel: Channel? = null
-        set(v) { field = v; contentDescription = v?.let { "${it.name}, ${it.mhz} megahertz" }; invalidate() }
+        set(v) { field = v; contentDescription = v?.let { context.getString(R.string.a11y_channel, it.name, it.mhz) }; invalidate() }
     var bars = 0
         set(v) { if (field != v) { field = v; invalidate() } }
     var chosen = false
@@ -579,7 +579,7 @@ class FoundChip(
     private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.REGULAR; textSize = sp(12.5f); color = Skin.TEXT_3 }
     private val box = RectF()
 
-    init { isClickable = true; contentDescription = if (note != null) "$title, $note" else title }
+    init { isClickable = true; contentDescription = if (note != null) ctx.getString(R.string.a11y_wifi_network, title, note) else title }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(
         (text.measureText(title) + if (note != null) small.measureText(note) + dp(36f) else dp(52f)).roundToInt(), dpi(36f))

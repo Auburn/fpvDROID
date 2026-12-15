@@ -12,10 +12,10 @@ import android.widget.LinearLayout
 internal class BandPickers(head: LinearLayout, private val s: Settings, pick: (Char) -> Unit) {
     private val analog = Segmented(head.context, Channels.bands.map { it.first.toString() }, Channels.indexOf(s.band)) { i ->
         pick(Channels.bands[i].first)
-    }.apply { label = "Band" }
+    }.apply { label = head.context.getString(R.string.picker_band) }
     private val hdz = Segmented(head.context, HdzBand.entries.map { it.title }, HdzBand.of(s.band).ordinal) { i ->
         pick(HdzBand.entries[i].pickedOn(s.band))
-    }.apply { label = "HDZero band" }
+    }.apply { label = head.context.getString(R.string.picker_hdzero_band) }
 
     init {
         head.addView(analog, LinearLayout.LayoutParams(head.dpi(228f), head.dpi(ROW_DP)))

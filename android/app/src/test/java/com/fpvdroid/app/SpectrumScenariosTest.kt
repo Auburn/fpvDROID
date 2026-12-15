@@ -54,17 +54,17 @@ class SpectrumScenariosTest : AppHarness() {
     fun openingTheTabSweepsAndLeavingItWatchesTheChannelAgain() {
         running()
         fake.clearCalls()
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         assertEquals(listOf(sweep(main)), fake.radioCalls().filter { it.name in setOf("sweep", "watch", "scan", "idle") })
         assertEquals("sweep", fake.mode)
         advance(300)
         assertEquals("Spectrum", headline)
         assertTrue(detail, detail.contains("paused"))
-        assertEquals("Sweeping", pill("Sweeping").text.toString())
-        assertFalse(pill("Sweeping").isEnabled)
+        assertEquals("Sweeping", pill(R.string.sweep_running).text.toString())
+        assertFalse(pill(R.string.sweep_running).isEnabled)
 
         fake.clearCalls()
-        showTab("Channel")
+        showTab(R.string.tab_channel)
         assertEquals(listOf(call("watch", 5760e6, true)), fake.radioCalls().filter { it.name in setOf("sweep", "watch") })
         assertEquals("watch", fake.mode)
         advance(1000)
@@ -74,7 +74,7 @@ class SpectrumScenariosTest : AppHarness() {
     @Test
     fun closingTheMenuEndsTheSweepAndOpeningItAgainDoesNotStartOne() {
         running()
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         assertEquals("sweep", fake.mode)
         fake.clearCalls()
         closeTheMenu()
@@ -87,9 +87,9 @@ class SpectrumScenariosTest : AppHarness() {
         advance(1000)
         assertEquals(0, fake.count("sweep"))
         assertEquals("watch", fake.mode)
-        assertTrue(pill("Sweep").isEnabled)
+        assertTrue(pill(R.string.sweep).isEnabled)
 
-        click(pill("Sweep"))
+        click(pill(R.string.sweep))
         assertEquals(sweep(main), fake.last("sweep"))
         assertEquals("sweep", fake.mode)
     }
@@ -97,10 +97,10 @@ class SpectrumScenariosTest : AppHarness() {
     @Test
     fun theLowBandIsSweptOnItsOwn() {
         running()
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         assertEquals(sweep(main), fake.last("sweep"))
         val bands = Channels.bands.map { it.first }
-        pick(views(menu).filterIsInstance<Segmented>().first { it.isShown && it.label == "Band" }, bands.indexOf('L'), bands.size)
+        pick(views(menu).filterIsInstance<Segmented>().first { it.isShown && it.label == str(R.string.picker_band) }, bands.indexOf('L'), bands.size)
         assertEquals(sweep(low), fake.last("sweep"))
         assertEquals('L', savedSettings().band)
         assertEquals('L', graph.band)
@@ -112,11 +112,11 @@ class SpectrumScenariosTest : AppHarness() {
         plug(adapter(), broadcast = false)
         launch()   // first run: no channel yet, so it scans
         assertEquals("scan", fake.mode)
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(1000)
         assertEquals(0, fake.count("sweep"))
         assertEquals("scan", fake.mode)
-        assertFalse(pill("Sweep").isEnabled)
+        assertFalse(pill(R.string.sweep).isEnabled)
 
         fake.finishScan(listOf(FakeEngine.Pilot(5769.2, "R4", 31.0)))
         advance(600)
@@ -128,7 +128,7 @@ class SpectrumScenariosTest : AppHarness() {
     @Test
     fun backFromTheBackgroundTheSweepGoesOn() {
         running()
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         controller.pause().stop()
         assertEquals("idle", fake.mode)
         fake.clearCalls()
@@ -143,7 +143,7 @@ class SpectrumScenariosTest : AppHarness() {
         running()
         fake.carriers += Carrier(5769.2, 12.0, 31f)   // R4
         fake.carriers += Carrier(5712.0, 10.0, 12f)   // between channels: by its frequency
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(listOf("5712", "R4"), used())
         assertTrue(graph.spectrum!!.carriers.size == 2)
@@ -158,7 +158,7 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(5769.0, graph.chosenMhz, 0.0)
         advance(1000)
         assertEquals(0, fake.count("sweep"))   // the picture it was looking for: no sweep over it
-        assertTrue(pill("Sweep").isEnabled)
+        assertTrue(pill(R.string.sweep).isEnabled)
         assertEquals(listOf("5712", "R4"), used())   // the last sweep is still on show
     }
 
@@ -166,7 +166,7 @@ class SpectrumScenariosTest : AppHarness() {
     fun aTapOnTheGraphPicksTheCarrierUnderItElseTheNearestChannel() {
         running(5658, 'R')
         fake.carriers += Carrier(5806.4, 12.0, 25f)   // R5
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         val g = graph
         assertTrue("the graph is laid out", g.width > 0)
@@ -182,16 +182,16 @@ class SpectrumScenariosTest : AppHarness() {
     }
 
     // ------------------------------------------------------------------------------------------ digital systems
-    private fun segmented(label: String) = views(menu).filterIsInstance<Segmented>().first { it.isShown && it.label == label }
+    private fun segmented(label: Int) = views(menu).filterIsInstance<Segmented>().first { it.isShown && it.label == str(label) }
 
-    private fun pickSystem(system: ChannelSystem) = pick(segmented("Channels"), system.ordinal, ChannelSystem.entries.size)
+    private fun pickSystem(system: ChannelSystem) = pick(segmented(R.string.picker_channels), system.ordinal, ChannelSystem.entries.size)
 
     @Test
     fun djiChannelsAreMarkedAndNamedButNotTuned() {
         running()
         fake.carriers += Carrier(5735.2, 19.0, 28f)   // DJI V1/V2 CH3
         fake.carriers += Carrier(5789.6, 19.0, 25f)   // DJI O4 CH2
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(listOf("B1", "B4"), used())   // as analog channels first
 
@@ -203,7 +203,7 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(sweep(main), fake.last("sweep"))   // the same span: the sweep goes on as it was
         assertEquals(1, fake.count("sweep"))
 
-        pick(segmented("DJI"), Plans.djiModels.indexOf("O4"), Plans.djiModels.size)
+        pick(segmented(R.string.system_dji), Plans.djiModels.indexOf("O4"), Plans.djiModels.size)
         advance(300)
         assertEquals("DJI O4", graph.plan.title)
         assertEquals(listOf("B1", "CH2"), used())
@@ -226,7 +226,7 @@ class SpectrumScenariosTest : AppHarness() {
         running()
         fake.carriers += Carrier(5695.4, 39.0, 22f)   // V1/V2 at 50 Mbps: its CH1, on the 25 Mbps CH2's frequency
         fake.carriers += Carrier(5735.2, 19.5, 28f)   // V1/V2 at 25 Mbps: CH3
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         pickSystem(ChannelSystem.DJI)
         advance(300)
         assertEquals(listOf("CH1 50M", "CH3"), used())
@@ -241,7 +241,7 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(listOf("CH1", "CH2", "CH3", "CH4", "CH5", "CH8", "CH6", "CH7"), graph.shownNames())
 
         // O4: the wide channel and CH2 are 5 MHz apart; the width tells them apart where the centre alone would not
-        pick(segmented("DJI"), Plans.djiModels.indexOf("O4"), Plans.djiModels.size)
+        pick(segmented(R.string.system_dji), Plans.djiModels.indexOf("O4"), Plans.djiModels.size)
         fake.carriers.clear()
         fake.carriers += Carrier(5792.4, 40.0, 20f)
         advance(300)
@@ -256,9 +256,9 @@ class SpectrumScenariosTest : AppHarness() {
     fun aChipTunesTheChannelItIsNamedBy() {
         running(5658, 'R')
         fake.carriers += Carrier(5802.5, 12.0, 25f)   // 2.5 MHz from F4, 3.5 from R5, on none of the O4's
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         pickSystem(ChannelSystem.DJI)
-        pick(segmented("DJI"), Plans.djiModels.indexOf("O4"), Plans.djiModels.size)
+        pick(segmented(R.string.system_dji), Plans.djiModels.indexOf("O4"), Plans.djiModels.size)
         advance(300)
         assertEquals(listOf("F4"), used())
 
@@ -286,7 +286,7 @@ class SpectrumScenariosTest : AppHarness() {
         }
         running(5436, 'L')
         onTheAir(l5)
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         assertEquals(sweep(low), fake.last("sweep"))
         pickSystem(ChannelSystem.HDZERO)
         assertEquals(1, fake.count("sweep"))   // its Lowband, on the same span: the sweep goes on as it was
@@ -296,7 +296,7 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(listOf("L5"), used())
         assertEquals(0.0, graph.chosenMhz, 0.0)   // the analog channel watched is not marked on HDZero's plan
 
-        pick(segmented("HDZero band"), 0, HdzBand.entries.size)   // Raceband
+        pick(segmented(R.string.picker_hdzero_band), 0, HdzBand.entries.size)   // Raceband
         assertEquals(sweep(main), fake.last("sweep"))
         assertEquals('R', savedSettings().band)
         onTheAir(f4)
@@ -313,8 +313,8 @@ class SpectrumScenariosTest : AppHarness() {
         assertTrue(savedSettings().hdzero)
 
         // R7 shares 5880 MHz with F8: picked on the band F, HDZero's channel there is its own, R7 (as a scan's chip has it)
-        showTab("Channel")
-        showTab("Spectrum")
+        showTab(R.string.tab_channel)
+        showTab(R.string.tab_spectrum)
         assertEquals("HDZero Raceband", graph.plan.title)
         onTheAir(r7)
         advance(300)
@@ -326,9 +326,9 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(5880, savedSettings().channelMhz)
 
         // from R the Lowband is the low band; and one of its channels picked is watched as HDZero likewise
-        showTab("Channel")
-        showTab("Spectrum")
-        pick(segmented("HDZero band"), 1, HdzBand.entries.size)
+        showTab(R.string.tab_channel)
+        showTab(R.string.tab_spectrum)
+        pick(segmented(R.string.picker_hdzero_band), 1, HdzBand.entries.size)
         assertEquals(sweep(low), fake.last("sweep"))
         assertEquals('L', savedSettings().band)
         onTheAir(l5)
@@ -350,7 +350,7 @@ class SpectrumScenariosTest : AppHarness() {
     fun hdzeroJudgedOnTheLowBandIsWatchedAsHdzero() {
         running(5436, 'L')
         fake.carriers += Carrier(5584.6, 27.0, 21f, SignalKind.HDZERO)   // L7
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals("Lowband", graph.plan.title)
         assertEquals(listOf("HDZero L7"), used())
@@ -376,7 +376,7 @@ class SpectrumScenariosTest : AppHarness() {
         fake.carriers += Carrier(5806.3, 12.0, 25f)                              // analog, R5
         fake.carriers += Carrier(5843.0, 17.0, 18f, SignalKind.HDZERO_NARROW)    // R6, 3 MHz from F6
         fake.carriers += Carrier(5745.0, 18.0, 15f, SignalKind.DIGITAL)          // A7: something else digital
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(SignalKind.DJI, graph.spectrum!!.carriers.first { it.mhz == 5695.2 }.kind)   // parsed from the radio's JSON
         assertEquals(null, graph.spectrum!!.carriers.first { it.mhz == 5806.3 }.kind)
@@ -424,7 +424,7 @@ class SpectrumScenariosTest : AppHarness() {
     fun aSignalNoLongerJudgedDigitalIsTunedAgain() {
         running()
         fake.carriers += Carrier(5769.1, 18.0, 22f, SignalKind.DJI)
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(listOf("DJI R4"), used())
         fake.carriers[0] = Carrier(5769.1, 14.0, 22f)
@@ -466,7 +466,7 @@ class SpectrumScenariosTest : AppHarness() {
         fake.carriers += Carrier(5745.3, 17.5, 20f, SignalKind.WIFI)   // the network on 149, in use: on the air, on A7's frequency
         fake.signals += Signal(5735.0, 5755.0, SignalKind.WIFI, "Wi-Fi 149", active = true)
         fake.signals += Signal(5855.0, 5895.0, SignalKind.WIFI, "Wi-Fi 173\u2013177", active = false)   // 40 MHz, only its beacons heard
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(listOf("R4"), used())   // no "A7" beside "Wi-Fi 149"
         assertEquals(listOf("Wi-Fi 149, in use", "Wi-Fi 173\u2013177, idle"), wifiChips())
@@ -487,7 +487,7 @@ class SpectrumScenariosTest : AppHarness() {
 
         // the low band's span holds none of them
         val bands = Channels.bands.map { it.first }
-        pick(segmented("Band"), bands.indexOf('L'), bands.size)
+        pick(segmented(R.string.picker_band), bands.indexOf('L'), bands.size)
         advance(300)
         assertEquals(emptyList<String>(), wifiChips())
         assertTrue(graph.wifi.isEmpty())
@@ -498,7 +498,7 @@ class SpectrumScenariosTest : AppHarness() {
     fun onlyIdleNetworksAreNotInUse() {
         running()
         fake.signals += Signal(5735.0, 5755.0, SignalKind.WIFI, "Wi-Fi 149", active = false)
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(listOf("Wi-Fi 149, idle"), wifiChips())
         assertTrue(says("Only idle Wi-Fi"))
@@ -526,10 +526,10 @@ class SpectrumScenariosTest : AppHarness() {
     fun withNoRadioTheTabSaysSo() {
         launch()
         advance(300)
-        showTab("Spectrum")
+        showTab(R.string.tab_spectrum)
         advance(300)
         assertEquals(0, fake.count("sweep"))
         assertTrue(graph.emptyText, graph.emptyText.contains("radio"))
-        assertFalse(pill("Sweep").isEnabled)
+        assertFalse(pill(R.string.sweep).isEnabled)
     }
 }

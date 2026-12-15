@@ -102,7 +102,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
                 stop()
                 val drops = DvrInput.dispose(handle)
                 handle = 0
-                done(if (drops == 0) result else "$result ($drops DVR frames dropped)")
+                done(if (drops == 0) result else context.getString(R.string.dvr_frames_dropped, result, drops))
             }
         }
     }
@@ -130,7 +130,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
             check(resolver.update(uri, values, null, null) == 1) { "Cannot publish DVR file" }
             published = true
-            return "Saved Movies/fpvDROID/$name"
+            return context.getString(R.string.dvr_saved, "${DvrFolder.PATH}/$name")
         } finally {
             // An empty clip or a failed codec, write or finalization leaves no broken gallery entry.
             if (!published) resolver.delete(uri, null, null)

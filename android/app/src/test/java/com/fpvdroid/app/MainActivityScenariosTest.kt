@@ -180,8 +180,8 @@ class MainActivityScenariosTest : AppHarness() {
             tile.width > 0 && tile.height >= tile.dpi(MenuView.PREVIEW_MIN_DP))
 
         // a 16:9 camera: the preview is never taller than that shape, and the screen hears where it is now
-        showTab("View")
-        pick(control("Aspect ratio") as Segmented, 1, 2)
+        showTab(R.string.tab_view)
+        pick(control(R.string.aspect_ratio) as Segmented, 1, 2)
         layOut()
         assertTrue("${tile.width} x ${tile.height}", tile.height <= tile.width * 9 / 16 + 1)
         tile.getLocationInWindow(t)
@@ -231,7 +231,7 @@ class MainActivityScenariosTest : AppHarness() {
         // the phone falling behind: said over it
         fake.lateBusy = KeepingUp.LATE_BLOCKS.toLong()
         advance(500)
-        assertEquals(MainActivity.OVERLOAD_ADVICE, line)
+        assertEquals(str(R.string.overload_advice), line)
 
         // a tap on the line is a tap on the picture: the MENU button
         layOut()
@@ -281,34 +281,34 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun pictureSwitchesReachTheEngine() {
         running()
-        showTab("Picture")
+        showTab(R.string.tab_picture)
         assertTrue("on unless it was set", savedSettings().comb)
         fake.clearCalls()
-        click(control("Comb filter"))    // off
+        click(control(R.string.comb_filter))    // off
         assertChanges(call("setPicture", false, true, true))
         assertFalse(savedSettings().comb)
 
         fake.clearCalls()
-        click(control("Smooth lines"))   // off
+        click(control(R.string.smooth_lines))   // off
         assertChanges(call("setPicture", false, false, true))
         assertFalse(savedSettings().smoothLines)
 
         fake.clearCalls()
-        click(control("Comb filter"))    // on again
+        click(control(R.string.comb_filter))    // on again
         assertChanges(call("setPicture", true, false, true))
     }
 
     @Test
     fun vsyncShowsWholePicturesAndWithoutItStripsGoUp() {
         running()
-        showTab("Picture")
+        showTab(R.string.tab_picture)
         assertFalse("off unless it was set", savedSettings().vsync)
         fake.clearCalls()
-        click(control("Vsync"))
+        click(control(R.string.vsync))
         assertChanges(call("setPicture", true, true, false))   // no strips
         assertTrue(savedSettings().vsync)
         fake.clearCalls()
-        click(control("Vsync"))
+        click(control(R.string.vsync))
         assertChanges(call("setPicture", true, true, true))
         assertFalse(savedSettings().vsync)
     }
@@ -317,11 +317,11 @@ class MainActivityScenariosTest : AppHarness() {
     fun theHdzeroOsdSwitchReachesTheEngine() {
         running()
         assertEquals("on unless it was set", true, fake.osdShown)
-        showTab("Picture")
-        click(control("HDZero OSD"))
+        showTab(R.string.tab_picture)
+        click(control(R.string.hdzero_osd))
         assertEquals(false, fake.osdShown)
         assertFalse(savedSettings().osd)
-        click(control("HDZero OSD"))
+        click(control(R.string.hdzero_osd))
         assertEquals(true, fake.osdShown)
         assertTrue(savedSettings().osd)
     }
@@ -330,11 +330,11 @@ class MainActivityScenariosTest : AppHarness() {
     fun theHdzeroHideSwitchReachesTheEngine() {
         running()
         assertEquals("on unless it was set", true, fake.hdzHide)
-        showTab("Picture")
-        click(control("HDZero hide bad blocks"))
+        showTab(R.string.tab_picture)
+        click(control(R.string.hdzero_hide))
         assertEquals(false, fake.hdzHide)
         assertFalse(savedSettings().hdzHide)
-        click(control("HDZero hide bad blocks"))
+        click(control(R.string.hdzero_hide))
         assertEquals(true, fake.hdzHide)
         assertTrue(savedSettings().hdzHide)
     }
@@ -342,7 +342,7 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun signalSettingsReachTheEngine() {
         running()
-        showTab("Signal")
+        showTab(R.string.tab_signal)
         val auto = call("setGain", -1.0)
         val at40 = call("setWatchRate", 1)
         val at20 = call("setWatchRate", 2)
@@ -352,36 +352,36 @@ class MainActivityScenariosTest : AppHarness() {
         val off = call("setDiversity", Diversity.OFF.code)
 
         fake.clearCalls()
-        pick(control("Sample rate") as Segmented, 1, 2)   // 20 MS/s
+        pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s
         assertChanges(at20, auto, combine, repair, call("setOffsetTuning", true), call("watch", f2, false))
         assertFalse(savedSettings().rate40)
 
         fake.clearCalls()
-        pick(control("Diversity") as Segmented, 1, 3)   // Best
+        pick(control(R.string.diversity) as Segmented, 1, 3)   // Best
         assertChanges(at20, auto, best, repair, call("setOffsetTuning", true))   // at once: no re-watch
         assertEquals(Diversity.BEST, savedSettings().diversity)
 
         fake.clearCalls()
-        pick(control("Diversity") as Segmented, 0, 3)   // Off
+        pick(control(R.string.diversity) as Segmented, 0, 3)   // Off
         assertChanges(at20, auto, off, repair, call("setOffsetTuning", true))
         assertEquals(Diversity.OFF, savedSettings().diversity)
 
         fake.clearCalls()
-        pick(control("Sample rate") as Segmented, 0, 2)   // back to 40
+        pick(control(R.string.sample_rate) as Segmented, 0, 2)   // back to 40
         assertChanges(at40, auto, off, repair, call("setOffsetTuning", true), call("watch", f2, false))
 
         fake.clearCalls()
-        click(control("Tune beside the channel"))
+        click(control(R.string.offset_tune))
         assertChanges(at40, auto, off, repair, call("setOffsetTuning", false), call("watch", f2, false))
         assertFalse(savedSettings().offsetTune)
 
         fake.clearCalls()
-        click(control("Blind spot repair"))   // off, for a phone short of processing: at once, no re-watch
+        click(control(R.string.blind_spot_repair))   // off, for a phone short of processing: at once, no re-watch
         assertChanges(at40, auto, off, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertFalse(savedSettings().blindSpotRepair)
 
         fake.clearCalls()
-        pick(control("Diversity") as Segmented, 2, 3)   // Combine again
+        pick(control(R.string.diversity) as Segmented, 2, 3)   // Combine again
         assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
     }
@@ -393,7 +393,7 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun theSignalTabSaysWhatDiversityMakesOfTheAntennas() {
         running()
-        showTab("Signal")
+        showTab(R.string.tab_signal)
         fun antennas() = views(menu).filterIsInstance<TextView>().flatMap { it.text.lines() }.firstOrNull { it.startsWith("Antenna") }
         fake.diversity = "combine"
         advance(500)
@@ -429,12 +429,12 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun tuningBesideTheChannelIsOnlyOfferedAtSampleRate40() {
         running()
-        showTab("Signal")
-        val toggle = control("Tune beside the channel")
+        showTab(R.string.tab_signal)
+        val toggle = control(R.string.offset_tune)
         val row = toggle.parent as SettingRow
         assertTrue("offered at 40", toggle.isEnabled)
 
-        pick(control("Sample rate") as Segmented, 1, 2)   // 20 MS/s: the radio stays on the channel whatever it says
+        pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s: the radio stays on the channel whatever it says
         assertFalse("not at 20", toggle.isEnabled)
         fake.clearCalls()
         row.performClick()   // the row itself, which works its switch
@@ -443,7 +443,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("a dead control changes nothing: ${fake.calls}", fake.calls.none { it.name == "setOffsetTuning" })
         assertTrue(savedSettings().offsetTune)
 
-        pick(control("Sample rate") as Segmented, 0, 2)
+        pick(control(R.string.sample_rate) as Segmented, 0, 2)
         assertTrue("offered again at 40", toggle.isEnabled)
     }
 
@@ -451,8 +451,8 @@ class MainActivityScenariosTest : AppHarness() {
     fun tuningBesideTheChannelIsGreyedOutFromTheStartWhenTheSavedRateIs20() {
         Settings(app).rate40 = false
         running()
-        showTab("Signal")
-        val toggle = control("Tune beside the channel")
+        showTab(R.string.tab_signal)
+        val toggle = control(R.string.offset_tune)
         val row = toggle.parent as SettingRow
         assertFalse("not offered at 20", toggle.isEnabled)
         assertFalse("nor is the row that works it", row.isEnabled)
@@ -460,7 +460,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("it says why", words.any { it.text.toString().endsWith("Needs sample rate 40") })
         assertTrue("greyed out", words.isNotEmpty() && words.all { it.alpha == 0.4f })
 
-        pick(control("Sample rate") as Segmented, 0, 2)
+        pick(control(R.string.sample_rate) as Segmented, 0, 2)
         assertTrue("offered at 40", toggle.isEnabled)
         assertTrue(row.isEnabled)
     }
@@ -468,12 +468,12 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun gainByHandIsAppliedWhenTheSliderIsLetGoAndAutomaticAgainAfter() {
         running()
-        showTab("Signal")
-        val gainRow = control("Manual gain")
+        showTab(R.string.tab_signal)
+        val gainRow = control(R.string.manual_gain)
         assertFalse(gainRow.isShown)
 
         fake.clearCalls()
-        pick(control("Gain") as Segmented, 1, 2)   // Manual
+        pick(control(R.string.gain) as Segmented, 1, 2)   // Manual
         val rest = arrayOf(call("setDiversity", Diversity.COMBINE.code), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
         assertChanges(call("setWatchRate", 1), call("setGain", 30.0), *rest)
         assertFalse(savedSettings().gainAuto)
@@ -486,7 +486,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(40f, savedSettings().gainDb, 0.01f)
 
         fake.clearCalls()
-        pick(control("Gain") as Segmented, 0, 2)   // Auto
+        pick(control(R.string.gain) as Segmented, 0, 2)   // Auto
         assertChanges(call("setWatchRate", 1), call("setGain", -1.0), *rest)
         assertTrue(savedSettings().gainAuto)
     }
@@ -517,21 +517,21 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun viewSettingsReachTheEngine() {
         running()
-        showTab("View")
+        showTab(R.string.tab_view)
 
         fake.clearCalls()
-        pick(control("Aspect ratio") as Segmented, 1, 2)   // 16:9
+        pick(control(R.string.aspect_ratio) as Segmented, 1, 2)   // 16:9
         assertEquals(1, changes().size)
         assertView(fake.last("setView"), 16f / 9f, Settings.FIT, 1f)
         assertTrue(savedSettings().wide)
 
         fake.clearCalls()
-        pick(control("Scaling") as Segmented, 2, 3)   // crop
+        pick(control(R.string.scaling) as Segmented, 2, 3)   // crop
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 1f)
         assertEquals(Settings.CROP, savedSettings().fit)
 
         fake.clearCalls()
-        slide(control("Size") as Slider, 0.75f)
+        slide(control(R.string.size) as Slider, 0.75f)
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 0.75f)
         // the picture is shown sharp while the slider is held, the backdrop back when it is let go
         val backdrops = fake.calls("setBackdrop")
@@ -540,45 +540,45 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(0, fake.count("watch"))
 
         // goggles have their own size (100 % at first), and their own Size row in place of the screen's
-        val screenSize = shownRow("Size")
+        val screenSize = shownRow(R.string.size)
         fake.clearCalls()
-        click(control("Goggles"))
+        click(control(R.string.goggles))
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 1f, Goggles(0f, 0f, 0f))
         assertTrue(savedSettings().goggles)
         assertEquals(View.GONE, screenSize.visibility)
 
         layOut()
         fake.clearCalls()
-        slide(shownRow("Size").control as Slider, 0.9f)
+        slide(shownRow(R.string.size).control as Slider, 0.9f)
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 0.9f, Goggles(0f, 0f, 0f))
         assertEquals(0.9f, savedSettings().gogglesScale, 0.02f)
         assertEquals(0.75f, savedSettings().scale, 0.02f)
 
         // the three that line the pictures up with the lenses: each -1..1, a fraction of the screen as far as its max
         fake.clearCalls()
-        slide(control("Eye spacing") as Slider, 0.5f)
+        slide(control(R.string.eye_spacing) as Slider, 0.5f)
         val shift = 0.5f * Settings.EYE_SHIFT_MAX
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 0.9f, Goggles(shift, 0f, 0f))
         assertEquals(0.5f, savedSettings().eyeSpacing, 0.03f)
 
         fake.clearCalls()
-        slide(control("Horizontal offset") as Slider, 0.5f)
+        slide(control(R.string.horizontal_offset) as Slider, 0.5f)
         val x = 0.5f * Settings.EYE_OFFSET_X_MAX
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 0.9f, Goggles(shift, x, 0f))
         assertEquals(0.5f, savedSettings().eyeOffsetX, 0.03f)
 
         fake.clearCalls()
-        slide(control("Vertical offset") as Slider, -0.5f)
+        slide(control(R.string.vertical_offset) as Slider, -0.5f)
         val y = -0.5f * Settings.EYE_OFFSET_Y_MAX
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 0.9f, Goggles(shift, x, y))
         assertEquals(-0.5f, savedSettings().eyeOffsetY, 0.03f)
 
         // goggles off: the screen's own size, the picture once, and the screen's Size row back
         fake.clearCalls()
-        click(control("Goggles"))
+        click(control(R.string.goggles))
         assertView(fake.last("setView"), 16f / 9f, Settings.CROP, 0.75f)
         assertEquals(View.VISIBLE, screenSize.visibility)
-        assertTrue(shownRow("Size") === screenSize)
+        assertTrue(shownRow(R.string.size) === screenSize)
     }
 
     @Test
@@ -586,11 +586,11 @@ class MainActivityScenariosTest : AppHarness() {
         val phones = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         fun screen() = activity.window.attributes.screenBrightness
         running()
-        showTab("View")
-        val slider = control("Brightness value") as Slider
+        showTab(R.string.tab_view)
+        val slider = control(R.string.brightness_value) as Slider
         assertFalse("no slider while the phone's own is chosen", slider.isShown)
 
-        pick(control("Screen brightness") as Segmented, 1, 2)   // Set
+        pick(control(R.string.screen_brightness) as Segmented, 1, 2)   // Set
         assertTrue(savedSettings().brightnessSet)
         assertEquals("the menu keeps the phone's", phones, screen(), 0f)
         layOut()
@@ -609,8 +609,8 @@ class MainActivityScenariosTest : AppHarness() {
         settle()
         assertEquals(phones, screen(), 0f)
 
-        showTab("View")
-        pick(control("Screen brightness") as Segmented, 0, 2)   // Auto
+        showTab(R.string.tab_view)
+        pick(control(R.string.screen_brightness) as Segmented, 0, 2)   // Auto
         assertFalse(savedSettings().brightnessSet)
         click(preview())
         assertEquals("the phone's, menu or not", phones, screen(), 0f)
@@ -649,7 +649,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(tile("F2").chosen)
 
         fake.clearCalls()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         assertChanges(call("scan", 5800e6))
         advance(300)
         assertEquals("Scanning", headline)
@@ -673,7 +673,7 @@ class MainActivityScenariosTest : AppHarness() {
 
     // ------------------------------------------------------------------------------------------ 11b. HDZero
     // (what the status line says of the VTX's mode: HdzeroModeScenariosTest)
-    private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
+    private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == str(R.string.picker_system) }
 
     @Test
     fun theSystemPickerWatchesTheChannelAsHdzeroAndBack() {
@@ -687,7 +687,7 @@ class MainActivityScenariosTest : AppHarness() {
         click(tile("F4"))   // a channel tile keeps the system
         assertChanges(call("setCardLabel", "HDZero F4"), call("watch", 5800e6, true, "hdzero"))
         fake.clearCalls()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         assertChanges(call("scan", 5800e6, "hdzero"))
         fake.finishScan(emptyList())
         advance(300)
@@ -701,7 +701,7 @@ class MainActivityScenariosTest : AppHarness() {
     private fun tilesShown(): List<String> =
         views(menu).filterIsInstance<ChannelTile>().filter { it.isShown }.mapNotNull { it.channel?.name }
 
-    private fun hdzBandPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "HDZero band" }
+    private fun hdzBandPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == str(R.string.picker_hdzero_band) }
 
     /**
      * With HDZero, the Channel tab offers only what its VTX can send on, in the two bands its goggles pick between:
@@ -757,7 +757,7 @@ class MainActivityScenariosTest : AppHarness() {
     fun aScanThatEndsOnHdzeroAdoptsItAndAnHdzeroChipWatchesIt() {
         running()
         layOut()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true),
             FakeEngine.Pilot(5732.0, "R3", 31.0)))
         advance(300)   // the scan asked for F2, which it did not see: the strongest, R3 (analog)
@@ -771,7 +771,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(5806, savedSettings().channelMhz)
         // a scan from there that sees it again stays on it, as HDZero; the headline says so
         fake.clearCalls()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         assertChanges(call("scan", 5806e6, "hdzero"))
         fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true)))
         advance(300)
@@ -784,7 +784,7 @@ class MainActivityScenariosTest : AppHarness() {
     fun aScanThatEndsOnHdzeroOnTheLowbandAdoptsItThere() {
         running()
         layOut()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         fake.finishScan(listOf(FakeEngine.Pilot(5436.0, "L3", 22.0, "HDZero", hdz = true)))
         advance(300)
         assertTrue(savedSettings().hdzero)
@@ -840,7 +840,7 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun scanCutShortByTheBackgroundStartsOverOnReturn() {
         running()
-        click(pill("Scan"))
+        click(pill(R.string.scan))
         settle()
         assertEquals(listOf(call("scan", f2)), fake.calls("scan"))
         controller.pause().stop()

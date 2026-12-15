@@ -357,9 +357,17 @@ class SpectrumView(ctx: Context) : View(ctx) {
     private fun describe() {
         val sp = spectrum
         val used = onAir.filter { it.carrier.kind != SignalKind.WIFI }.map { it.spot.name }
-        contentDescription = "Spectrum, ${span.first} to ${span.second} megahertz, ${plan.title} channels. " +
-            (if (sp == null || sp.empty) "Nothing measured yet" else if (used.isEmpty()) "No signals" else "In use: ${used.joinToString()}") +
-            if (wifi.isEmpty()) "" else ". Wi-Fi: ${wifi.joinToString { it.label + if (it.active) ", in use" else ", idle" }}"
+        val r = context.resources
+        val said = when {
+            sp == null || sp.empty -> r.getString(R.string.a11y_spectrum_nothing)
+            used.isEmpty() -> r.getString(R.string.spectrum_no_signals)
+            else -> r.getString(R.string.a11y_spectrum_in_use, used.joinToString())
+        }
+        val networks = wifi.joinToString {
+            r.getString(R.string.a11y_wifi_network, it.label, r.getString(if (it.active) R.string.wifi_in_use else R.string.wifi_idle))
+        }
+        contentDescription = r.getString(R.string.a11y_spectrum, span.first, span.second, plan.title) + " " + said +
+            if (wifi.isEmpty()) "" else ". " + r.getString(R.string.a11y_spectrum_wifi, networks)
     }
 
     companion object {

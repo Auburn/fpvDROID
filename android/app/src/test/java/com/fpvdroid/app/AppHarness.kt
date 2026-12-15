@@ -32,6 +32,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+/** The app's text [id] (strings.xml), with [args] filled in: what the app shows, in the tests' language. */
+internal fun str(id: Int, vararg args: Any): String = RuntimeEnvironment.getApplication().getString(id, *args)
+
 /**
  * Robolectric's UsbManager shadow, plus a record of permission requests (4.17 has no shadow for
  * requestPermission: the real one would call a null system service). The request's PendingIntent is kept so a
@@ -260,11 +263,15 @@ abstract class AppHarness {
     fun pill(text: String): TextView = views(menu).filterIsInstance<TextView>().first {
         (it is PillButton || it is PictureButton) && it.text.toString() == text
     }
+    fun pill(text: Int): TextView = pill(str(text))
 
     /** The picture, small, at the foot of the rail: tapping it closes the menu. */
     fun preview(): PreviewTile = views(menu).filterIsInstance<PreviewTile>().single()
 
     fun tab(name: String): TextView = views(menu).filterIsInstance<TextView>().first { it.text.toString() == name && it.isClickable }
+    fun tab(name: Int): TextView = tab(str(name))
+
+    fun showTab(name: Int) = showTab(str(name))
 
     fun showTab(name: String) {
         tab(name).performClick()
@@ -276,6 +283,7 @@ abstract class AppHarness {
     fun control(title: String): View = views(menu).filterIsInstance<SettingRow>().first { row ->
         views(row).any { it is TextView && it.text.toString() == title }
     }.control
+    fun control(title: Int): View = control(str(title))
 
     /** What the view call [c] asked for. */
     fun viewOf(c: FakeEngine.Call?): ViewOpts {
@@ -287,6 +295,7 @@ abstract class AppHarness {
     fun shownRow(title: String): SettingRow = views(menu).filterIsInstance<SettingRow>().first { row ->
         row.visibility == View.VISIBLE && views(row).any { it is TextView && it.text.toString() == title }
     }
+    fun shownRow(title: Int): SettingRow = shownRow(str(title))
 
     fun tile(name: String): ChannelTile = views(menu).filterIsInstance<ChannelTile>().first { it.channel?.name == name }
 
