@@ -354,6 +354,83 @@ class MenuScreenshotTest {
         detail = "The adapter stopped sending data. ${UsbLink.REPLUG}",
         action = "Try now"), 1600, 720)
 
+    /** The preview frame follows both supported camera shapes and never escapes the rail on a short screen. */
+    @Test
+    @Config(qualifiers = SMALL)
+    fun previewFitsRailAtBothCameraAspectRatios() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val prefs = activity.getSharedPreferences("preview-aspect-fit", Context.MODE_PRIVATE)
+        val settings = Settings(prefs)
+        val menu = MenuView(activity, settings, Quiet())
+        activity.setContentView(menu)
+
+        fun findPreview(view: View): PreviewTile? {
+            if (view is PreviewTile) return view
+            if (view is ViewGroup) for (i in 0 until view.childCount) findPreview(view.getChildAt(i))?.let { return it }
+            return null
+        }
+
+        val tile = findPreview(menu) ?: throw AssertionError("menu contains its preview tile")
+        val box = tile.parent as View
+        val rail = box.parent as View
+        for (wide in listOf(false, true)) {
+            settings.wide = wide
+            menu.requestLayout()
+            layout(menu, 1600, 720)
+            shadowOf(Looper.getMainLooper()).idle()
+            layout(menu, 1600, 720)
+
+            val tileAt = IntArray(2).also { tile.getLocationInWindow(it) }
+            val railAt = IntArray(2).also { rail.getLocationInWindow(it) }
+            assertTrue("preview left edge stays inside rail", tileAt[0] >= railAt[0])
+            assertTrue("preview top edge stays inside rail", tileAt[1] >= railAt[1])
+            assertTrue("preview right edge stays inside rail", tileAt[0] + tile.width <= railAt[0] + rail.width)
+            assertTrue("preview bottom edge stays inside rail", tileAt[1] + tile.height <= railAt[1] + rail.height)
+            assertEquals("preview preserves ${settings.aspect}:1 aspect", settings.aspect,
+                tile.width.toFloat() / tile.height, 0.02f)
+        }
+    }
+
+    /** The tablet preview remains inside its rail in landscape and portrait as the camera aspect changes. */
+    @Test
+    @Config(qualifiers = TABLET)
+    fun tabletPreviewFitsRailAcrossOrientationsAndAspects() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val settings = Settings(activity.getSharedPreferences("tablet-preview-aspect-fit", Context.MODE_PRIVATE))
+        val menu = MenuView(activity, settings, Quiet())
+        activity.setContentView(menu)
+
+        fun findPreview(view: View): PreviewTile? {
+            if (view is PreviewTile) return view
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) findPreview(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+
+        val tile = findPreview(menu) ?: throw AssertionError("menu contains its preview tile")
+        val rail = tile.parent.parent as View
+        for ((width, height) in listOf(2560 to 1600, 1600 to 2560)) {
+            for (wide in listOf(false, true)) {
+                settings.wide = wide
+                menu.requestLayout()
+                layout(menu, width, height)
+                shadowOf(Looper.getMainLooper()).idle()
+
+                val tileAt = IntArray(2).also { tile.getLocationInWindow(it) }
+                val railAt = IntArray(2).also { rail.getLocationInWindow(it) }
+                assertTrue("tablet preview left edge stays inside rail", tileAt[0] >= railAt[0])
+                assertTrue("tablet preview top edge stays inside rail", tileAt[1] >= railAt[1])
+                assertTrue("tablet preview right edge stays inside rail",
+                    tileAt[0] + tile.width <= railAt[0] + rail.width)
+                assertTrue("tablet preview bottom edge stays inside rail",
+                    tileAt[1] + tile.height <= railAt[1] + rail.height)
+                assertEquals("tablet preview preserves ${settings.aspect}:1 aspect", settings.aspect,
+                    tile.width.toFloat() / tile.height, 0.02f)
+            }
+        }
+    }
+
     /** Narrower still: the same screen with a camera cutout taking 68 dp of its width. */
     @Test @Config(qualifiers = "w732dp-h360dp-land-xhdpi")
     fun narrowView() = shoot("narrow_view", Tab.VIEW, MenuState(

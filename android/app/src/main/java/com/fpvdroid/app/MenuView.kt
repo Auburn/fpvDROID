@@ -133,6 +133,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private lateinit var rail: View
     private lateinit var railPanel: RailPanelDrawable
     private lateinit var railContent: LinearLayout   // the rail above the preview: the tabs
+    private lateinit var railScroller: ScrollView    // viewport whose child height changes with the available rail height
     private lateinit var preview: PreviewTile
     private lateinit var previewBox: FrameLayout     // the preview and the status badge over it
     private val previewAt = Rect()                   // where the listener was last told the preview is
@@ -381,6 +382,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(rail, ViewGroup.LayoutParams(-1, -2))
         }
+        railScroller = above
         whole.addView(above, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // the preview, with the status dot and headline over its top left (a finger there still closes the menu)
@@ -411,20 +413,46 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 Tab.entries.size).coerceIn(48f, 72f)
         } else if (height < dpi(SHORT_DP - 40f)) 36f else 42f
         val tab = dpi(tabDp)
-        for (t in tabViews) if (t.layoutParams.height != tab) t.layoutParams.height = tab
+        for (t in tabViews) {
+            val params = t.layoutParams as LinearLayout.LayoutParams
+            if (params.height != tab) {
+                // Mutating LayoutParams in place does not notify the parent. Reassign them so a
+                // height/aspect relayout remeasures the ScrollView's content and restores scrolling.
+                params.height = tab
+                t.layoutParams = params
+            }
+        }
+        // A ScrollView can retain its previous child measurement when the viewport changes but
+        // the tab dimensions happen to compare equal (for example after an aspect-only relayout).
+        // Invalidate both sides of the viewport every time the parent recomputes the rail.
+        railContent.requestLayout()
+        railScroller.requestLayout()
     }
 
     /**
-     * The preview takes whatever height of the rail ([height] px inside its padding) the tabs leave, up to the
-     * picture's own shape at the rail's width, and no less than [PREVIEW_MIN_DP].
+     * Keep the preview at the picture's aspect ratio and inside the rail. On short screens the tab list scrolls;
+     * it must not force the preview below the rail or distort its frame just to preserve a minimum tile height.
      */
     private fun fitPreview(height: Int) {
         val width = dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight
         railContent.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val least = dpi(PREVIEW_MIN_DP)
-        val most = max(least, (width / s.aspect).roundToInt())
-        val tile = (height - railContent.measuredHeight - dpi(PREVIEW_GAP_DP)).coerceIn(least, most)
-        if (previewBox.layoutParams.height != tile) previewBox.layoutParams.height = tile
+
+        // Leave enough room to see the first three tabs. The remaining height belongs to the preview; the
+        // ScrollView above it handles the rest of the tabs when the screen is short.
+        val tabs = tabViews.take(3).sumOf { tab ->
+            val lp = tab.layoutParams as LinearLayout.LayoutParams
+            lp.height + lp.topMargin
+        }
+        val availableHeight = (height - dpi(PREVIEW_GAP_DP) - tabs).coerceAtLeast(1)
+        val tileHeight = min((width / s.aspect).roundToInt(), availableHeight)
+        val tileWidth = min(width, (tileHeight * s.aspect).roundToInt())
+        val tile = previewBox.layoutParams as LinearLayout.LayoutParams
+        if (tile.width != tileWidth || tile.height != tileHeight || tile.gravity != Gravity.CENTER_HORIZONTAL) {
+            tile.width = tileWidth
+            tile.height = tileHeight
+            tile.gravity = Gravity.CENTER_HORIZONTAL
+            previewBox.layoutParams = tile
+        }
     }
 
     fun showTab(to: Tab, animate: Boolean = true) {
