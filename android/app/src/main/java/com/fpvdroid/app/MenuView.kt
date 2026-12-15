@@ -311,7 +311,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * another screen, a frame of the [slide]), this runs after it: its place in the layout, and as far down as the
      * slide has it.
      */
-    internal fun placePreview() {
+    private fun placePreview() {
         val at = Rect(0, 0, preview.width, preview.height)
         offsetDescendantRectToMyCoords(preview, at)
         at.offset(0, body.translationY.roundToInt())
