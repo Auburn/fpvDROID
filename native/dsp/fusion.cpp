@@ -83,8 +83,15 @@ bool RegionSelector::fuse(const SourceLine &a, const SourceLine &b, std::span<ui
     RegionState &state = _regions[r];
 
     int best = -1;
-    if (valid_a && valid_b) best = a.quality[r] >= b.quality[r] ? 0 : 1;
-    else if (valid_a) best = 0;
+    if (valid_a && valid_b) {
+      const float score_delta = a.quality[r] - b.quality[r];
+      // Equal-quality regions must not systematically favour path A. Keep an established
+      // choice; on first acquisition distribute ties deterministically across region parity.
+      if (std::fabs(score_delta) <= 1e-6f)
+        best = state.selected >= 0 ? state.selected : static_cast<int>(r & 1u);
+      else
+        best = score_delta > 0.0f ? 0 : 1;
+    } else if (valid_a) best = 0;
     else if (valid_b) best = 1;
 
     if (best < 0) {

@@ -69,9 +69,19 @@ bool test_contribution_counts_for_a_only_b_only_and_balanced() {
 
   RegionSelector balanced({4, 0.05f, 1});
   if (!check(balanced.fuse({a, qa, all}, {b, qb, all}, output), "balanced contribution input accepted")) return false;
+  if (!check(balanced.selected_pixels(0) == width / 2 &&
+              balanced.selected_pixels(1) == width / 2,
+              "balanced selector decisions report 50/50 pixel contribution")) return false;
+
+  // Equal scores on first acquisition must not make every region choose A by default.
+  qa.fill(0.5f);
+  qb.fill(0.5f);
+  balanced.reset();
+  if (!check(balanced.fuse({a, qa, all}, {b, qb, all}, output),
+             "equal-quality selector call succeeds")) return false;
   return check(balanced.selected_pixels(0) == width / 2 &&
                balanced.selected_pixels(1) == width / 2,
-               "balanced selector decisions report 50/50 pixel contribution");
+               "equal-quality regions are balanced instead of always selecting A");
 }
 
 bool test_eligibility_and_invalid_quality() {
