@@ -1,0 +1,11 @@
+diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
+--- a/src/stream88xx.cpp
++++ b/src/stream88xx.cpp
+@@ -21,7 +21,6 @@
+ 
+ constexpr uint32_t kStateOff = 0x1000;  // DMEM offset of the program's state block
+ constexpr uint32_t kRecOff = 0x1100;    // bank records (0x40 apart)
+-constexpr uint32_t kMagic = 0x57535431u;
+ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
+ // Live gain: byte i = i, in the trailer's page past the trailer. start() leaves the packet-buffer debug
+ // window on this page, so register kIgiTabReg + v reads v while the stream runs.

@@ -9,6 +9,13 @@ additions of fpvDROID's own (below), on top of Play RX's content, which is other
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (Play RX ends the run on a burst of them; here see "A framing fault costs its bank" below); `request_usb3(..., force)`; the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's additions** are listed below |
 | `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes |
+| `devourer-0002-clean-build-warnings.patch` | `third_party/wifi-sdr/external/devourer` | warning-only cleanup against the pinned devourer revision: avoid taking the address of a packed radiotap member, define endian conversion macros only when absent, and mark a header helper inline. |
+| `wifi-sdr-0002-clean-build-warnings.patch` | `third_party/wifi-sdr` | remove an unused streamer constant. No driver behaviour or wire format changes. |
+
+The warning cleanup adapts files from the GPL-2.0 `snokvist/devourer` pin
+`80f0284f5916e0945c3d0e4dbea77c25d699ab0f` and GPL-2.0-only `gilankpam/wifi-sdr` pin
+`6b70d2275b29afbd179b0bceaecba2c1c16db2b4`. Upstream copyright and license files remain in their submodules;
+the changes are maintained as a separate patch rather than editing the gitlinks.
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 

@@ -1,0 +1,50 @@
+diff --git a/src/Radiotap.c b/src/Radiotap.c
+--- a/src/Radiotap.c
++++ b/src/Radiotap.c
+@@ -222,7 +222,9 @@
+   iterator->_bitmap_shifter = get_unaligned_le32(&radiotap_header->it_present);
+   iterator->_arg = (uint8_t *)radiotap_header + sizeof(*radiotap_header);
+   iterator->_reset_on_ext = 0;
+-  iterator->_next_bitmap = &radiotap_header->it_present; // NOLINT(clang-diagnostic-address-of-packed-member)
++  /* The packed header may be unaligned; iterator reads this through get_unaligned_le32(). */
++  iterator->_next_bitmap = (uint32_t *)((uint8_t *)radiotap_header +
++                                        offsetof(struct ieee80211_radiotap_header, it_present));
+   iterator->_next_bitmap++;
+   iterator->_vns = vns;
+   iterator->current_namespace = &radiotap_ns;
+diff --git a/hal/basic_types.h b/hal/basic_types.h
+--- a/hal/basic_types.h
++++ b/hal/basic_types.h
+@@ -18,9 +18,17 @@
+ #endif
+ 
++#ifndef cpu_to_le32
+ #define cpu_to_le32(x) ((__u32)(x))
++#endif
++#ifndef le32_to_cpu
+ #define le32_to_cpu(x) ((__u32)(x))
++#endif
++#ifndef cpu_to_le16
+ #define cpu_to_le16(x) ((__u16)(x))
++#endif
++#ifndef le16_to_cpu
+ #define le16_to_cpu(x) ((__u16)(x))
++#endif
+ 
+ 
+ #define LE_BITS_TO_4BYTE(__pStart, __BitOffset, __BitLen)                      \
+diff --git a/hal/drv_types.h b/hal/drv_types.h
+--- a/hal/drv_types.h
++++ b/hal/drv_types.h
+@@ -50,10 +50,10 @@
+ #ifndef WIN32
+ typedef bool BOOLEAN;
+ typedef void VOID;
+ #endif
+ 
+ 
+-static uint32_t PHY_CalculateBitShift(uint32_t BitMask) {
++static inline uint32_t PHY_CalculateBitShift(uint32_t BitMask) {
+   int i;
+ 
+   for (i = 0; i <= 31; i++) {
