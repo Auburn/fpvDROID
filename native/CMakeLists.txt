@@ -76,6 +76,11 @@ if(FPVDROID_RADIO)
   target_compile_options(fpvdroid_radio PRIVATE -O2 -Wall -Wextra)
 endif()
 
+# ---- fpvOS: an air unit's signal, decoded from the adapter's own samples (ar8030/) ----
+add_library(fpvdroid_ar8030 STATIC ar8030/phy.cpp ar8030/decode.cpp ar8030/ldpc.cpp)
+target_include_directories(fpvdroid_ar8030 PUBLIC ar8030)
+target_compile_options(fpvdroid_ar8030 PRIVATE -O3 -ffast-math -Wall -Wextra)
+
 # ---- desktop tools ----
 if(NOT ANDROID)
   find_package(Threads REQUIRED)
@@ -136,6 +141,10 @@ if(NOT ANDROID)
   kp_case_tests(gain kp_gain_tests)
   # the scan's rules: its plan and extra steps, what it lists, less a strong transmitter's copy, and what it watches
   # after
+  add_executable(kp_ar8030_tests tests/ar8030_tests.cpp)  # fpvOS's video cut into pictures
+  target_include_directories(kp_ar8030_tests PRIVATE ar8030)
+  target_compile_options(kp_ar8030_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME ar8030 COMMAND kp_ar8030_tests)
   add_executable(kp_scan_tests tests/scan_tests.cpp radio/pilots.cpp radio/scan.cpp radio/steps.cpp)
   target_include_directories(kp_scan_tests PRIVATE radio)
   target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp hdz_dsp)  # (hdz_dsp: Pilot::band, band.h)
