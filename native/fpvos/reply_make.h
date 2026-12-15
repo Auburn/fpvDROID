@@ -455,7 +455,7 @@ class FrameMaker {
       }
       d = r;
       double rr = vdot(r, r).real();
-      for (int it = 0; it < (round == 0 ? 40 : 14); it++) {
+      for (int it = 0; it < (round == 0 ? _iter0 : _iter1); it++) {
         const std::vector<cd> q = Mop(d);
         const double al = rr / vdot(d, q).real();
         for (size_t i = 0; i < X.size(); i++) X[i] += al * d[i], r[i] -= al * q[i];
@@ -554,12 +554,12 @@ class FrameMaker {
     };
     {
       std::vector<std::future<std::vector<uint8_t>>> jobs;
-      double errs[3] = {0, 0, 0};
-      const double scales[3] = {0.6, 0.75, 0.9};
-      for (int i = 0; i < 3; i++)
-        jobs.push_back(std::async(std::launch::async, [&, i] { return one_scale(scales[i], &errs[i]); }));
-      for (int i = 0; i < 3; i++) {
-        std::vector<uint8_t> bits = jobs[size_t(i)].get();
+      const size_t ns_ = _scales.size();
+      std::vector<double> errs(ns_, 0.0);
+      for (size_t i = 0; i < ns_; i++)
+        jobs.push_back(std::async(std::launch::async, [&, i] { return one_scale(_scales[i], &errs[i]); }));
+      for (size_t i = 0; i < ns_; i++) {
+        std::vector<uint8_t> bits = jobs[i].get();
         if (errs[i] < best_err) best_err = errs[i], best_bits = bits;
       }
     }
@@ -632,6 +632,10 @@ class FrameMaker {
     return bits;
   }
   double _lo, _hi, _off;
+ public:
+  int _iter0 = 40, _iter1 = 14;
+  std::vector<double> _scales = {0.6, 0.75, 0.9};
+ private:
   int _used[56], _bins[56], _perm[kNcbps], _outbit[128][2];
   bool _pilot[56];
 };

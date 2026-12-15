@@ -719,10 +719,11 @@ private:
                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - pictured_at).count(), rejoins);
           // (widened: once there is a picture, with replies made for that link's frequencies: cmd10-*.bin)
           if ((_wide ? !narrow && _pictures > 0 : next >= count) && !run && said_at >= said.size() / solo::kBody) {
+            _own_kind = _wide ? "10" : off == 4 ? "" : std::to_string(off);
             if (const std::string name = unsaid(now); !name.empty()) {
-              const std::string kind = _wide ? "10" : off == 4 ? "" : std::to_string(off);
+              const std::string kind = _own_kind;
               said.clear();
-              if (kind.empty() && own_command(name, &said) == 1)  // (the 5 MHz replies made here, not played from a recording)
+              if (own_command(name, &said) == 1)  // (made here, not played from a recording: for the offsets 3, 4 and 5 MHz)
                 KP_LOGI("fpvos: the %s command goes out made by the app itself (%zu replies)", name.c_str(), said.size() / solo::kBody);
               else
                 said = solo::load(_dir + "cmd" + kind + "-" + name + ".bin", 4u << 20);
@@ -1167,8 +1168,10 @@ private:
     const int share = _set_share;
     if (share != _asked_share) _asked_share = share, _share_tries = 0;
     if (share >= 0 && _share_tries < 2) {
+      const std::string nm = "strategy" + std::to_string(share);
+      if (own_command(nm, nullptr) == 0) return {};
       _share_tries++, _told = now;
-      return "strategy" + std::to_string(share);
+      return nm;
     }
     return {};
   }
@@ -1188,30 +1191,37 @@ private:
   // 1: ready (copied to *out if asked); 0: being made, ask again; -1: not made by the app (play the recording)
   int own_command(const std::string &name, std::vector<uint8_t> *out) {
     if (!_own_ok) return -1;
+    double off_hz;  // the Wi-Fi channel's centre against the recorded burst's: 1 MHz a step of the offset (3, 4, 5 MHz)
+    if (_own_kind.empty()) off_hz = -10e6;
+    else if (_own_kind == "5") off_hz = -11e6;
+    else return -1;  // (the 3 MHz offset: 379 of 3024 bits came out wrong on the PC; 10 MHz links: not tried: the recordings)
+    const std::string key = _own_kind + "/" + name;
     int command, value;
     if (name.rfind("power", 0) == 0) command = 0x22, value = std::atoi(name.c_str() + 5);
     else if (name.rfind("standby", 0) == 0) command = 0x23, value = std::atoi(name.c_str() + 7);
+    else if (name.rfind("strategy", 0) == 0) command = 0x25, value = std::atoi(name.c_str() + 8);
     else return -1;
-    if (command == 0x22 && (value < 1 || value > 1000)) return -1;
+    // (power 201's recorded message has a form of its own, with a longer length field: not built, the recording is played)
+    if (command == 0x22 && (value < 1 || value > 1000 || value == 201)) return -1;
     std::lock_guard<std::mutex> l(_own_m);
-    const auto done = _own_done.find(name);
+    const auto done = _own_done.find(key);
     if (done != _own_done.end()) {
       if (done->second.empty()) return -1;  // (failed: the recording)
       if (out) *out = done->second;
       return 1;
     }
-    if (_own_busy.count(name)) return 0;
-    _own_busy.insert(name);
+    if (_own_busy.count(key)) return 0;
+    _own_busy.insert(key);
     const int air_seq = 16 + (_own_seq++ & 0x3F);
     const std::vector<uint8_t> base = _own_base[command == 0x22 && value >= 150 ? 1 : 0];
-    std::thread([this, name, command, value, air_seq, base] {
+    std::thread([this, name, key, off_hz, command, value, air_seq, base] {
       const auto t0 = std::chrono::steady_clock::now();
       std::vector<uint8_t> all;
       try {
         std::vector<uint8_t> payload = command == 0x22 ? std::vector<uint8_t>{uint8_t(value & 0xFF), uint8_t(value >> 8)}
                                                        : std::vector<uint8_t>{uint8_t(value)};
         const std::vector<uint8_t> bits = kp::reply::change(_own_t, base, kp::reply::message_bits(kp::reply::air_message(air_seq, command, payload)));
-        kp::reply::FrameMaker fm(_own_t.meta.at("lo"), _own_t.meta.at("hi"), _own_t.meta.at("OFF"));
+        kp::reply::FrameMaker fm(_own_t.meta.at("lo"), _own_t.meta.at("hi"), off_hz);
         double err = 0;
         const std::vector<uint8_t> body = fm.make(kp::reply::burst_of(_own_t, bits), &err);
         if (body.size() == size_t(solo::kBody)) {
@@ -1225,7 +1235,7 @@ private:
         KP_LOGW("fpvos: the %s command could not be made (%s): the recording is used", name.c_str(), e.what());
       }
       std::lock_guard<std::mutex> g(_own_m);
-      _own_done[name] = std::move(all);
+      _own_done[key] = std::move(all);
     }).detach();
     return 0;
   }
@@ -1262,6 +1272,7 @@ private:
   std::set<std::string> _own_busy;
   std::mutex _own_m;
   int _own_seq = 0;
+  std::string _own_kind;  // the offset the replies are for: "" (4 MHz), "3", "5" or "10" (set where a command is asked for)
   std::atomic<int64_t> _got_at{0};                      // (now_ms) the last picture
   std::atomic<int> _want_mhz{0}, _mhz{0}, _looks{0}, _look_ms{0};
   int _found = kFpvosHome;  // where the air unit was heard last (this thread only)
