@@ -99,8 +99,8 @@ interface Engine {
     fun opticalLines(maxRows: Int = 64): String = "{}"
     /** Record a target transition after Android reports its hardware-renderer frame commit. */
     fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean) {}
-    /** Start a bounded ROI measurement; row coordinates are field-local and bins span 32 horizontal luma bins. */
-    fun startOpticalMeasurement(rowBegin: Int, rowEnd: Int, binBegin: Int, binEnd: Int): Boolean = false
+    /** Start a bounded measurement; the responsive picture area is found from the data itself. */
+    fun startOpticalMeasurement(): Boolean = false
     /** Finish the current run and return separate first-changed-row and full-ROI-per-field statistics as JSON. */
     fun finishOpticalMeasurement(): String = "{}"
     /** Discard an unfinished run and release its bounded measurement state. */
@@ -184,7 +184,7 @@ object Native : Engine {
     external override fun setOpticalCapture(enabled: Boolean)
     external override fun opticalLines(maxRows: Int): String
     external override fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean)
-    external override fun startOpticalMeasurement(rowBegin: Int, rowEnd: Int, binBegin: Int, binEnd: Int): Boolean
+    external override fun startOpticalMeasurement(): Boolean
     external override fun finishOpticalMeasurement(): String
     external override fun abortOpticalMeasurement()
     external override fun setSurface(surface: Surface?)

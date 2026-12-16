@@ -348,8 +348,8 @@ class FakeEngine : Engine {
     @Synchronized override fun opticalLines(maxRows: Int): String { rec("opticalLines", maxRows); return "{}" }
     @Synchronized override fun recordOpticalFrameCommit(white: Boolean, frameTimeNs: Long, presentationTimeNs: Long, presentFence: Boolean) =
         rec("recordOpticalFrameCommit", white, frameTimeNs, presentationTimeNs, presentFence)
-    @Synchronized override fun startOpticalMeasurement(rowBegin: Int, rowEnd: Int, binBegin: Int, binEnd: Int): Boolean {
-        rec("startOpticalMeasurement", rowBegin, rowEnd, binBegin, binEnd)
+    @Synchronized override fun startOpticalMeasurement(): Boolean {
+        rec("startOpticalMeasurement")
         return true
     }
     @Synchronized override fun finishOpticalMeasurement(): String {

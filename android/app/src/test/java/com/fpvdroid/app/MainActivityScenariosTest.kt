@@ -49,10 +49,8 @@ class MainActivityScenariosTest : AppHarness() {
         layOut()
         click(control("Open optical latency test"))
 
-        // The first target sequence is calibration, not a measurement run. Robolectric
-        // does not provide a hardware-accelerated frame-commit callback, so verify that the
-        // UI enters alignment without prematurely starting native measurement, then exercise
-        // the supported cancellation path.
+        // Robolectric gives no hardware-accelerated frame-commit callback, so no result can be
+        // produced here: check that the native run starts with the sequence, then cancel it.
         val start = views().filterIsInstance<TextView>().firstOrNull { it.text == "Start" }
             ?: throw AssertionError("optical Start control was not shown")
         assertEquals(call("setOpticalCapture", true), fake.last("setOpticalCapture"))
@@ -67,13 +65,15 @@ class MainActivityScenariosTest : AppHarness() {
             it.isShown && it.text.toString().contains("Do not use if you are photosensitive")
         })
         assertFalse("transition rate cannot change during a sequence", rate.isEnabled)
-        assertEquals("Stop", start.text.toString())
-        assertNull("native measurement must wait for successful ROI alignment", fake.last("startOpticalMeasurement"))
+        assertEquals(call("startOpticalMeasurement"), fake.last("startOpticalMeasurement"))
+        // The closing menu must not move the video out from under the test's transparent window.
+        val preview = fake.last("setPreview")
+        advance(500)
+        assertEquals(preview, fake.last("setPreview"))
 
         assertTrue("the same control stops the active sequence", start.performClick())
-        assertEquals("Retry ROI alignment", start.text.toString())
-        assertEquals(call("abortOpticalMeasurement"), fake.last("abortOpticalMeasurement"))
-        assertEquals("decoder capture stays enabled so the user can retry ROI alignment", call("setOpticalCapture", true), fake.last("setOpticalCapture"))
+        assertEquals(call("finishOpticalMeasurement"), fake.last("finishOpticalMeasurement"))
+        assertEquals("decoder capture stays enabled so the user can run again", call("setOpticalCapture", true), fake.last("setOpticalCapture"))
     }
 
 
@@ -91,7 +91,7 @@ class MainActivityScenariosTest : AppHarness() {
         // Robolectric may report a hardware-accelerated View while not dispatching the
         // renderer's frame callbacks. Both conditions must fail closed within a bounded time.
         looper.idleFor(Duration.ofMillis(2_500))
-        assertEquals("Retry ROI alignment", start.text.toString())
+        assertEquals("Retry measurement", start.text.toString())
         assertTrue(views().filterIsInstance<TextView>().any {
             val message = it.text.toString()
             message.contains("requires Android hardware acceleration") ||

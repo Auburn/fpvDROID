@@ -1,62 +1,56 @@
-// Native coordinator for the optical loopback diagnostic: decoder line records -> ROI observer -> session.
-// Original implementation for SDR FPV; no upstream code reused. Fixed storage, no allocation after construction.
-// Not a measurement by itself: it reports only what the observer/correlators validate, and nothing when
-// there is no trustworthy input (no presented timestamps, ambiguous or too-few observations).
+// Contrast-only optical loopback analysis: no black/white levels and no separate ROI alignment.
+// Decoded rows are stored during a run; finish_run() finds which parts of the picture follow the presented
+// pattern (normalized correlation over candidate delays), then times each transition row by row at the
+// halfway point between the levels just before and after it. Fixed storage, allocated at construction.
 #pragma once
 #include <cstdint>
+#include <vector>
 
-#include "optical_roi_observer.h"
+#include "optical_line_capture.h"
 #include "../render/optical_session.h"
 
 namespace kp {
 
 struct OpticalMeasurementStats {
   uint64_t lines_in = 0;
-  uint64_t first_observations = 0, full_observations = 0;
-  uint64_t rejected_observations = 0;  // observation refused by the correlator (e.g. non-monotonic time)
+  uint64_t first_observations = 0, full_observations = 0;  // transitions timed
+  uint64_t rejected_observations = 0;                      // lines refused (quality, order, capacity)
   uint64_t transitions_recorded = 0, transitions_rejected = 0;
-  uint64_t invalidated_runs = 0;       // runs discarded because the source/decoder generation changed
+  uint64_t invalidated_runs = 0;  // source/decoder restarted during a run
 };
 
 class OpticalMeasurement {
  public:
-  struct Config {
-    OpticalRoiObserver::Config roi;  // supplied by the caller's ROI selection/alignment
-    uint32_t seed = 0x6d2b79f5u;
-  };
-  explicit OpticalMeasurement(Config config);
-  bool valid() const { return _roi.valid_config() && _session.valid(); }
+  static constexpr int kRows = 320, kBins = OpticalLineSample::kLumaBins, kBlockRows = 16;
+  static constexpr int kMaxFields = 4096;  // about 80 s of PAL fields
+  static constexpr int kMaxTransitions = 128;
 
-  // Target state change timestamp in the decoder's CLOCK_MONOTONIC domain. present_fence distinguishes
-  // a SurfaceFlinger present-fence signal from the HWUI frame-commit fallback; mixed-source runs fail closed.
+  OpticalMeasurement();
   bool record_presented(double presented_s, bool white, bool present_fence = false);
-  // Decoder order. Routes any finished field to the session's first-pixel / full-frame correlators.
   void push_line(const OpticalLineSample &line);
-  // Evaluate the run; true if at least one metric was valid. Then start a fresh run.
-  bool finish_run();
-  // Abandon the run (stop/lifecycle/source loss). Keeps accepted samples of earlier runs.
+  bool finish_run();  // true if at least one metric was valid; then starts a fresh run
   void abort_run();
-  void clear();  // forget all runs and samples
+  void clear();
   OpticalSessionSummary summary() const;
   const OpticalMeasurementStats &stats() const { return _stats; }
 
  private:
-  OpticalRoiObserver _roi;
-  OpticalLatencySession _session;
-  OpticalMeasurementStats _stats{};
-  uint32_t _seed;
-  const uint32_t _initial_seed;
-  OpticalCorrelationResult _last_first{}, _last_full{};
-  uint64_t _seen_generation_resets = 0;
-  bool _pending_field_valid = false;
-  uint64_t _pending_stream = 0, _pending_decoder = 0, _pending_sequence = 0;
-  int8_t _pending_parity = -1;
-  bool _pending_white = false;
-  double _pending_completion_s = 0;
-  bool _presentation_source_set = false, _presentation_source_fence = false;
-  bool _presentation_source_mismatch = false;
+  struct Transition { double t; bool white; };
+  struct Field { uint64_t sequence; int parity; };
+  size_t cell(int f, int r) const { return static_cast<size_t>(f) * kRows + static_cast<size_t>(r); }
   void next_run();
-  void consume_observation(const OpticalRoiObservation &observation);
+  void analyze(OpticalCorrelationResult &first, OpticalCorrelationResult &full);
+
+  std::vector<uint8_t> _luma;     // field x row x bin
+  std::vector<double> _start, _end;  // field x row; 0 = row missing
+  std::vector<Field> _fields;
+  std::vector<Transition> _transitions;
+  OpticalLatencySamples<> _first_samples, _full_samples;
+  OpticalCorrelationResult _last_first{}, _last_full{};
+  OpticalMeasurementStats _stats{};
+  size_t _completed_runs = 0;
+  uint64_t _stream = 0, _decoder = 0;
+  bool _source_set = false, _fence = false, _poisoned = false;
 };
 
 }  // namespace kp

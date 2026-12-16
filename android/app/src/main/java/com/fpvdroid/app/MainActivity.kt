@@ -579,8 +579,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onPeek(on: Boolean) = showPicture()
 
     /** The menu and the video fill the same screen: the preview's place in the menu is its place on the Surface. */
-    override fun onPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) =
-        engine.setPreview(left, top, right, bottom, radius)
+    override fun onPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) {
+        // The optical test owns the preview rectangle; the closing menu keeps reporting its own.
+        if (opticalOverlay == null) engine.setPreview(left, top, right, bottom, radius)
+    }
 
     /** A finger on the menu: whoever opened it, it now stays until it is closed. */
     override fun onTouched() {
@@ -638,7 +640,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // ---------------------------------------------------------------------------------------- optical latency setup
     /**
      * Show the optical target only while a decoded live picture is locked. The native inset remains the existing
-     * receiver picture. This runs a bounded optical loopback sequence after decoder-raster ROI alignment. Results use a compositor
+     * receiver picture. This runs a bounded optical loopback sequence after contrast-based analysis of the decoded raster. Results use a compositor
      * present-fence timestamp where available, otherwise an explicitly labelled HWUI frame-commit proxy.
      */
     private fun startOpticalLatencyPreview() {
@@ -668,10 +670,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val insetW = minOf((w * 0.30f).toInt(), (h * 0.46f).toInt())
         val insetH = (insetW * 9f / 16f).toInt()
         val margin = (16f * density + 0.5f).toInt()
-        engine.setPreview(w - margin - insetW, h - margin - insetH, w - margin, h - margin, 8f * density)
+        engine.setPreview(margin, h - margin - insetH, margin + insetW, h - margin, 8f * density)
         val overlay = OpticalLatencyOverlay(
             this,
-            { bounds -> engine.startOpticalMeasurement(bounds.rowBegin, bounds.rowEnd, bounds.binBegin, bounds.binEnd) },
+            { engine.startOpticalMeasurement() },
             { engine.abortOpticalMeasurement() },
             { engine.finishOpticalMeasurement() },
             { stopOpticalLatencyPreview() },
@@ -690,7 +692,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         opticalPollHandler?.removeCallbacks(opticalPoll)
         opticalPollHandler?.post(opticalPoll)
-        engine.log("optical: target preview opened; guided decoder-raster ROI alignment is required before measurement")
+        engine.log("optical: target preview opened; contrast-based measurement ready")
     }
 
     private fun stopOpticalLatencyPreview() {

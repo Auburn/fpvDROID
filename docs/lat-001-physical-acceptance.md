@@ -41,7 +41,7 @@ Mark unsupported combinations **N/A** and give the reason. Do not silently omit 
 
 1. Assemble the actual **Android display → FPV camera → analog RF link → receiver/demodulator → decoder/USB interface → Android app** loopback path. Aim the FPV camera at the device display so the displayed test target is visible in the decoded incoming video. Photograph the setup and record the configuration above.
 2. Allow the device, camera, and video link to reach a stable operating state. Record any warm-up period and avoid changing exposure, focus, geometry, or lighting during a series.
-3. Confirm that guided ROI alignment identifies the intended high-contrast target. Repeat alignment after changing lighting, aspect ratio, display mode, or camera position. Record alignment failures; do not manually substitute an ROI without documenting it.
+3. Confirm that the run finds the target (match quality is reported). Repeat after changing lighting, aspect ratio, display mode, or camera position. Record rejected runs.
 4. For each configuration, collect **three independent series, each containing at least 20 valid completed measurement runs** (at least 60 valid runs total). Restart the app and re-establish the video source between series. Preserve every run, including failed, aborted, and rejected attempts; report valid and invalid counts separately.
 5. Preserve raw/exported diagnostics for every run: sample count, median, MAD, robust spread, agreement, peak margin, first-changed-row result, full-frame result, and timestamp source. Keep the two metrics separate; do not combine their distributions.
 6. Exercise lifecycle and source interruption: stop/restart the diagnostic, background/foreground the app, disconnect/reconnect USB, and interrupt/reacquire the video source. Confirm that stale observations are not combined with a new generation, capture stops when requested, and the UI/display returns to its normal state. Record each action and outcome.
@@ -52,7 +52,7 @@ Mark unsupported combinations **N/A** and give the reason. Do not silently omit 
 
 A configuration passes only when all applicable conditions below are demonstrated and the evidence is attached to this PR:
 
-- ROI alignment consistently selects the intended target; ambiguous or low-contrast scenes are rejected rather than silently accepted.
+- Runs consistently find the target; ambiguous or no-target scenes are rejected rather than silently accepted.
 - First-changed-row results are explicitly treated as line-quantized; full-frame results are emitted only from valid adjacent opposite-parity fields.
 - Missing fields, sequence gaps, parity mismatches, source restarts, invalid timestamps, and timestamp-source changes invalidate or reject the affected run; no stale or mixed-generation result is reported.
 - Three independent series each contain at least 20 valid runs. Failed, aborted, and rejected attempts are counted and explained.
