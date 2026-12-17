@@ -243,7 +243,7 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
 }
 
 void HdzWatch::fill_lost(uint64_t missing, size_t pairs, double t_sampled) {
-  if (!_setup.fill_lost || missing == 0 || missing > hdz::kLostMost / pairs) return;
+  if (!_setup.fill_lost || missing == 0 || pairs == 0 || missing > hdz::kLostMost / pairs) return;
   uint32_t seed = static_cast<uint32_t>(_filled);
   for (uint64_t k = 0; k < missing; k++) {
     _iq.resize(2 * pairs);
