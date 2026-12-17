@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 
+#include "gl_program.h"
 #include "log.h"
 #include "no_signal.h"
 
@@ -27,7 +28,9 @@ Rect layout(const Rect &win, float aspect, Fit fit, float scale) {
 
 namespace {
 
-const char *kQuadVs = R"(#version 300 es
+constexpr int kLayerUnit = 1;  // the texture unit of what lies over the picture
+
+const char *kQuadVs = R"(
 layout(location = 0) in vec2 a_pos;   // 0..1, y down
 uniform vec4 u_rect;                  // left, top, right, bottom in clip space
 out vec2 v_uv;
@@ -42,7 +45,9 @@ void main() {
 // weights shares one bilinear fetch, all from the full-size level (the card has smaller ones, for the preview).
 // Its window may have round corners (the menu's preview): outside them nothing, along them a pixel's blend.
 // Premultiplied: u_alpha 1 lays it over what is there, 0 adds it (the second half of a cross-fade).
-const char *kVideoFs = R"(#version 300 es
+// With LAYERED, a program of its own: what lies over the picture (HDZero's OSD, a PictureLayer) laid on it, one more
+// sample a pixel. The program without it is the one every other picture is drawn with, as it was.
+const char *kVideoFs = R"(
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_tex;
@@ -52,6 +57,9 @@ uniform float u_alpha;
 uniform int u_bicubic;
 uniform vec4 u_clip;      // the window, in framebuffer pixels from the bottom left: x0 y0 x1 y1
 uniform float u_radius;   // its corners' radius, pixels
+#ifdef LAYERED
+uniform sampler2D u_layer;  // of the picture's size, each pixel clear (0, 0, 0, 0) or opaque
+#endif
 out vec4 o_col;
 vec3 bicubic(vec2 uv) {
   vec2 pos = uv * u_size;
@@ -86,48 +94,13 @@ void main() {
   float a = inside();
   if (a <= 0.0) discard;
   vec3 c = u_bicubic != 0 ? bicubic(v_uv) : texture(u_tex, v_uv).rgb;
+#ifdef LAYERED
+  vec4 l = texture(u_layer, v_uv);
+  c = c * (1.0 - l.a) + l.rgb;
+#endif
   o_col = vec4(c * (u_gain * a), u_alpha * a);
 }
 )";
-
-GLuint compile(GLenum type, const char *src) {
-  const GLuint s = glCreateShader(type);
-  glShaderSource(s, 1, &src, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[1024] = {};
-    glGetShaderInfoLog(s, sizeof log - 1, nullptr, log);
-    KP_LOGE("render: %s shader: %s", type == GL_VERTEX_SHADER ? "vertex" : "fragment", log);
-    glDeleteShader(s);
-    return 0;
-  }
-  return s;
-}
-
-GLuint link(const char *vs, const char *fs) {
-  const GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
-  GLuint p = 0;
-  if (v && f) {
-    p = glCreateProgram();
-    glAttachShader(p, v);
-    glAttachShader(p, f);
-    glLinkProgram(p);
-    GLint ok = 0;
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-      char log[1024] = {};
-      glGetProgramInfoLog(p, sizeof log - 1, nullptr, log);
-      KP_LOGE("render: link: %s", log);
-      glDeleteProgram(p);
-      p = 0;
-    }
-  }
-  if (v) glDeleteShader(v);
-  if (f) glDeleteShader(f);
-  return p;
-}
 
 void tex_params(GLint min_filter) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_filter);
@@ -142,16 +115,24 @@ Rect lerp(const Rect &a, const Rect &b, float t) {
 
 }  // namespace
 
+VideoRenderer::Program VideoRenderer::make_program(bool layered) {
+  Program p;
+  p.id = gl_program(kQuadVs, layered ? "#define LAYERED\n" : "", kVideoFs);
+  if (!p.id) return p;
+  const auto at = [&](const char *name) { return glGetUniformLocation(p.id, name); };
+  p.rect = at("u_rect"), p.size = at("u_size"), p.gain = at("u_gain"), p.alpha = at("u_alpha");
+  p.bicubic = at("u_bicubic"), p.clip = at("u_clip"), p.radius = at("u_radius");
+  glUseProgram(p.id);
+  glUniform1i(at("u_tex"), 0);
+  if (layered) glUniform1i(at("u_layer"), kLayerUnit);
+  return p;
+}
+
 bool VideoRenderer::init() {
-  _prog = link(kQuadVs, kVideoFs);
-  if (!_prog) return false;
-  _u_rect = glGetUniformLocation(_prog, "u_rect");
-  _u_size = glGetUniformLocation(_prog, "u_size");
-  _u_gain = glGetUniformLocation(_prog, "u_gain");
-  _u_alpha = glGetUniformLocation(_prog, "u_alpha");
-  _u_bicubic = glGetUniformLocation(_prog, "u_bicubic");
-  _u_clip = glGetUniformLocation(_prog, "u_clip");
-  _u_radius = glGetUniformLocation(_prog, "u_radius");
+  _plain = make_program(false);
+  _layered = make_program(true);
+  if (!_plain.id) return false;
+  if (!_layered.id) KP_LOGE("render: no OSD over the picture (its shader did not build)");
   static const float quad[] = {0, 0, 1, 0, 0, 1, 1, 1};
   glGenVertexArrays(1, &_vao);
   glBindVertexArray(_vao);
@@ -171,14 +152,18 @@ bool VideoRenderer::init() {
 }
 
 void VideoRenderer::destroy(bool context_alive) {
+  _layer_tex.destroy(context_alive);
   if (context_alive) {
-    if (_prog) glDeleteProgram(_prog);
+    if (_copy_fbo) glDeleteFramebuffers(1, &_copy_fbo);
+    if (_plain.id) glDeleteProgram(_plain.id);
+    if (_layered.id) glDeleteProgram(_layered.id);
     if (_vbo) glDeleteBuffers(1, &_vbo);
     if (_vao) glDeleteVertexArrays(1, &_vao);
     if (_tex) glDeleteTextures(1, &_tex);
     if (_card) glDeleteTextures(1, &_card);
   }
-  _prog = 0;
+  _plain = _layered = {};
+  _copy_fbo = 0;
   _vbo = _vao = _tex = _card = 0;
   _tex_w = _tex_h = _card_w = _card_h = 0;
   _card_label.clear();
@@ -203,7 +188,21 @@ void VideoRenderer::upload(const uint8_t *rgbx, int width, int height, int y0, i
   _have = true;
 }
 
-void VideoRenderer::clear() { _have = false; }
+bool VideoRenderer::copy_lines(unsigned texture, int width, int height, int lo, int hi) {
+  if (!_have || width != _tex_w || height != _tex_h || lo < 0 || lo >= hi || hi > height) return false;
+  if (!_copy_fbo) glGenFramebuffers(1, &_copy_fbo);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, _copy_fbo);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _tex, 0);
+  glBindTexture(GL_TEXTURE_2D, texture);
+  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, 0, lo, width, hi - lo);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  return glGetError() == GL_NO_ERROR;
+}
+
+void VideoRenderer::clear() {
+  _have = false;
+  _layer.reset();
+}
 
 // The NO SIGNAL card at the picture's shape (its words keep theirs), made on the CPU once per shape and per
 // channel: 720 lines, with smaller levels for the preview, where it is shown at a fraction of that.
@@ -223,19 +222,24 @@ void VideoRenderer::ensure_card(float aspect, const std::string &label) {
   _card_h = h;
 }
 
-// One texture into the window set up by draw() (rect, scissor, clip and radius already given).
-void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic) {
+// One texture into its window (the scissor already set).
+void VideoRenderer::quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, float alpha,
+                         bool bicubic) {
+  glUseProgram(p.id);
+  glUniform4fv(p.rect, 1, at.rect);
+  glUniform4fv(p.clip, 1, at.clip);
+  glUniform1f(p.radius, at.radius);
   glBindTexture(GL_TEXTURE_2D, tex);
-  glUniform2f(_u_size, static_cast<float>(tex_w), static_cast<float>(tex_h));
-  glUniform1f(_u_gain, gain);
-  glUniform1f(_u_alpha, alpha);
-  glUniform1i(_u_bicubic, bicubic ? 1 : 0);
+  glUniform2f(p.size, static_cast<float>(tex_w), static_cast<float>(tex_h));
+  glUniform1f(p.gain, gain);
+  glUniform1f(p.alpha, alpha);
+  glUniform1i(p.bicubic, bicubic ? 1 : 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void VideoRenderer::draw(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s) {
   paint(target, view_w, view_h, o, s, nullptr);
-  _drawn = Drawn{true, _prog && _have && s.gain >= 1 && s.inset <= 0, target, view_w, view_h, o, s};
+  _drawn = Drawn{true, _plain.id && _have && s.gain >= 1 && s.inset <= 0, target, view_w, view_h, o, s};
 }
 
 bool VideoRenderer::draw_band(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s, int y0,
@@ -262,7 +266,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
   }
-  if (!_prog) return;
+  if (!_plain.id) return;
   // how much of the picture, and of the card in its place
   const float g = _have ? std::clamp(s.gain, 0.f, 1.f) : 0.f;
   if (g < 1) ensure_card(o.aspect, s.label);
@@ -275,7 +279,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   constexpr float kCardInPreview = 0.4f;
   const float card_level = 1 - (1 - kCardInPreview) * t;
   const float vw = static_cast<float>(view_w), vh = static_cast<float>(view_h);
-  glUseProgram(_prog);
+  const bool layered = _layered.id && _layer_tex.bind(_layer, kLayerUnit, _tex_w, _tex_h);  // what lies over the picture
   glActiveTexture(GL_TEXTURE0);
   glBindVertexArray(_vao);
   // A band (draw_band) is of the picture alone, whose alpha is 1: drawn without blending, the same pixels, but what
@@ -311,14 +315,14 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     if (sx1 <= sx0 || sy1 <= sy0 || r.w <= 0 || r.h <= 0) continue;
     glScissor(static_cast<GLint>(sx0), static_cast<GLint>(sy0), static_cast<GLsizei>(sx1 - sx0),
               static_cast<GLsizei>(sy1 - sy0));
-    glUniform4f(_u_clip, win.x, vh - win.y - win.h, win.x + win.w, vh - win.y);
-    glUniform1f(_u_radius, std::min(s.preview.radius * t, 0.5f * std::min(win.w, win.h)));
-    const float rect[4] = {2 * r.x / vw - 1, 1 - 2 * r.y / vh, 2 * (r.x + r.w) / vw - 1, 1 - 2 * (r.y + r.h) / vh};
-    glUniform4fv(_u_rect, 1, rect);
+    const Place at{{2 * r.x / vw - 1, 1 - 2 * r.y / vh, 2 * (r.x + r.w) / vw - 1, 1 - 2 * (r.y + r.h) / vh},
+                   {win.x, vh - win.y - win.h, win.x + win.w, vh - win.y},
+                   std::min(s.preview.radius * t, 0.5f * std::min(win.w, win.h))};
     // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then
     // the picture over it, or added to it while the two cross-fade
-    if (card) quad(_card, _card_w, _card_h, (1 - g) * card_level, 1, r.w >= _card_w);
-    if (g > 0) quad(_tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true);
+    if (card) quad(_plain, at, _card, _card_w, _card_h, (1 - g) * card_level, 1, r.w >= _card_w);
+    if (g > 0)
+      quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true);
   }
   glDisable(GL_SCISSOR_TEST);
   glDisable(GL_BLEND);

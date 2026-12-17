@@ -193,8 +193,7 @@ private:
   float acq_mean = 0;       // where the signal lies, for the channel filter (channel_filter.h)
   UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
   std::vector<uint8_t> fieldA, fieldB;
-  PictureBuffer frame;         // the picture being drawn
-  PictureBuffer frame_before;  // the picture before, while the keeper has it and this one is not whole (emit_frame)
+  PictureInHand frame;  // the picture being drawn, and the one before while the keeper has it (emit_frame)
   Deinterlacer deint;
   bool haveA = false, haveB = false;
   int cur_field = -1;
@@ -394,8 +393,8 @@ private:
     hold.set_std(T);
     fieldA.assign(static_cast<size_t>(o.width) * s.window.lines * 4, 0);
     fieldB = fieldA;
-    frame_before.reset();
-    frame = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
+    frame.before.reset();
+    frame.now = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
     row_t.assign(s.window.lines, 0);
     part_y = 0;
     filters_change([&] { filt.set_std(s); });
@@ -630,8 +629,8 @@ private:
     if (y1 <= part_y) return;
     const bool upper = cur_field == 1;
     const uint8_t *f = (upper ? fieldB : fieldA).data();
-    if (pic.smooth_lines) deint.smooth(f, upper, W, A, frame->data(), part_y, y1);
-    else double_lines(f, W, A, frame->data(), part_y, y1);
+    if (pic.smooth_lines) deint.smooth(f, upper, W, A, frame.now->data(), part_y, y1);
+    else double_lines(f, W, A, frame.now->data(), part_y, y1);
     const int y0 = part_y;
     part_y = y1;
     emit_frame(y0, y1, times_of(y0, y1));
@@ -658,7 +657,7 @@ private:
   void field_done() { put_part(std_->window.frame_lines()); }
   // A frame woven from two fields (not DecoderOpts::fields)
   void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-    weave(a.data(), b.data(), o.width, std_->window.lines, frame->data());
+    weave(a.data(), b.data(), o.width, std_->window.lines, frame.now->data());
     emit_frame(0, std_->window.frame_lines(), {});
   }
   // The frame to the sink, its lines [y0, y1) new; a finished picture then to the keeper
@@ -667,15 +666,12 @@ private:
     const bool done = y1 >= H;
     if (done) {
       frames_out++;
-      frame_before.reset();  // all of its lines are this picture's
+      frame.finished();
     }
     if (!sink) return;
-    const Frame f{frame->data(), o.width, H, y0, y1, t, frame_before ? frame_before->data() : nullptr};
+    const Frame f{frame.now->data(), o.width, H, y0, y1, t, frame.rest()};
     sink(f);
-    if (!done || !keep) return;
-    PictureBuffer drawn = frame;
-    keep(f, frame);
-    if (frame != drawn) frame_before = std::move(drawn);  // kept: the next picture's lines below come from it
+    if (done && keep) frame.offer(keep, f);  // kept: the next picture's lines below come from it
   }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the

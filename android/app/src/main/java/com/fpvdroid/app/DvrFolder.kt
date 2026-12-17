@@ -29,7 +29,7 @@ data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
     }
 }
 
-/** Where [AnalogDvr] saves clips, through MediaStore: Movies/fpvDROID on the phone's shared storage. */
+/** Where [DvrClip] saves clips, through MediaStore: Movies/fpvDROID on the phone's shared storage. */
 internal object DvrFolder {
     const val PATH = "Movies/fpvDROID"
 

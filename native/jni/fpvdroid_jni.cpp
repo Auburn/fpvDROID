@@ -152,7 +152,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
   std::call_once(made, [] {
     forward_stderr();
     g_screen = std::make_unique<Screen>();
-    g_radio = std::make_unique<Radio>([](const Frame &f) { g_screen->post(f); }, keep_dvr_picture);
+    // the screen's number for the picture it was last given, for the DVR, which is offered it next on the same thread
+    static std::atomic<uint64_t> posted{0};
+    g_radio = std::make_unique<Radio>([](const Frame &f) { posted = g_screen->post(f); },
+                                      [](const Frame &f, PictureBuffer &p) { keep_dvr_picture(f, p, posted); });
   });
   KP_LOGI("fpvDROID native ready");
 }
@@ -202,7 +205,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdoub
 // fresh: another channel (the old picture goes at once), not the same one again after a settings change
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_watch(JNIEnv *, jclass, jdouble hz, jboolean fresh,
                                                           jboolean hdzero) {
-  if (fresh || hdzero) end_dvr_clip();
+  if (fresh) end_dvr_clip();
   if (g_radio) g_radio->watch(hz, hdzero ? Kind::Hdz : Kind::Analog);
   if (fresh && g_screen) g_screen->clear();
 }
@@ -308,7 +311,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, 
   if (g_radio) g_radio->record(seconds, p);
 }
 
-// HDZero's OSD font (the goggles' BTFL_000.bmp, as Bitmap.getPixels gives it: 0xAARRGGBB, w x h), drawn into its pictures
+// HDZero's OSD font (the goggles' BTFL_000.bmp, as Bitmap.getPixels gives it: 0xAARRGGBB, w x h), drawn over its pictures
 // (radio/osd_draw.h). False: no radio, or too small a font.
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOsdFont(JNIEnv *env, jclass, jintArray argb, jint w, jint h) {
   if (!g_radio || !argb || env->GetArrayLength(argb) < jsize(w) * h) return false;

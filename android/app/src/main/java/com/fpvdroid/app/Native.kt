@@ -44,11 +44,11 @@ interface Engine {
     fun setDiversity(mode: Int)
     /**
      * HDZero's OSD: the goggles' font (BTFL_000.bmp as [android.graphics.Bitmap.getPixels] gives it, [w] x [h]), which
-     * the radio draws the flight controller's characters with, into the picture (native/radio/osd_draw.h). False: it
+     * the radio draws the flight controller's characters with, over the picture (native/radio/osd_draw.h). False: it
      * did not take it.
      */
     fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
-    /** HDZero's OSD drawn into the picture (on by default, once there is a font). At once. */
+    /** HDZero's OSD drawn over the picture (on by default, once there is a font). At once. */
     fun setOsd(on: Boolean)
     /**
      * HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:

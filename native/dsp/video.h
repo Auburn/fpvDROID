@@ -15,6 +15,7 @@
 #include <cstring>
 #include <vector>
 
+#include "picture_layer.h"
 #include "video_std.h"
 
 namespace kp {
@@ -42,6 +43,8 @@ struct Frame {
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
   const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
+  // What is shown over the picture and is not in it: HDZero's OSD. Null: nothing.
+  std::shared_ptr<const PictureLayer> layer = {};
   // Lines [lo, hi) of the picture as it stands into dst (rows of width * 4 bytes, line 0 first)
   void copy_rows(uint8_t *dst, int lo, int hi) const {
     const size_t stride = static_cast<size_t>(width) * 4;
@@ -57,8 +60,29 @@ using FrameSink = std::function<void(const Frame &)>;
 using PictureBuffer = std::shared_ptr<std::vector<uint8_t>>;
 // Offered each finished picture's storage after the sink has had its frame, on the decode thread: it may swap the
 // storage for a spare of the same size and so keep the picture without a copy; the decoder draws the next one into
-// the spare. It must not wait. Only the analog decoder offers: HDZero's pictures are not its own to give.
+// the spare. It must not wait. Both decoders offer theirs (PictureInHand).
 using PictureKeeper = std::function<void(const Frame &, PictureBuffer &)>;
+
+// A decoder's picture while it is drawn, and the keeper's part in it. Where the keeper took the picture before, the
+// lines the decoder has not drawn yet of this one are still that picture's, in its storage: a frame says so
+// (Frame::rest) until this one is finished.
+struct PictureInHand {
+  PictureBuffer now;     // the picture being drawn
+  PictureBuffer before;  // the one before, while the keeper has it and `now` is not finished
+  // Frame::rest for a frame of `now`
+  const uint8_t *rest() const { return before ? before->data() : nullptr; }
+  // `now` has its last lines: all of them are its own.
+  void finished() { before.reset(); }
+  // The finished picture to the keeper, after the sink has had its frame f. True: the keeper took it, and `now` is
+  // the spare it gave, holding a picture long gone.
+  bool offer(const PictureKeeper &keep, const Frame &f) {
+    PictureBuffer drawn = now;
+    keep(f, now);
+    if (now == drawn) return false;
+    before = std::move(drawn);
+    return true;
+  }
+};
 
 
 struct DecoderStats {

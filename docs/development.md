@@ -132,7 +132,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
   the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
   Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero: Show OSD** (on by
-  default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
+  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
@@ -205,11 +205,13 @@ says so itself, and the status offers "Try again".
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
 
-## Android analog DVR
+## Android DVR
 
-**Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC or PAL has locked.
+**Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC, PAL or an HDZero mode the
+decoder takes has locked (`VideoStd`, `RadioStatus.kt`: the HDZero modes of one raster and rate are one; the clip's
+rasters for each are `DvrFormat.sizes`).
 The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
-poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
+poll requires a second of continuous lock to auto-start. The renderer publishes a generation
 when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
 the clip. A manual stop or encoder failure suppresses another automatic attempt on the same feed. With
 Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
@@ -221,28 +223,83 @@ pixels: across, the decoder's 720 samples a line are resampled to the width that
 ratio has at clip start, so no player or editor needs to read an aspect from the file. (With the decoder's own
 raster and the aspect in the MP4 alone, Android 10's muxer wrote square pixels anyway, its aspect keys being API
 30, and Firefox reads no `pasp` box.) NTSC is 646 × 484 for 4:3 and 860 × 484 for 16:9, PAL 768 × 576 and
-1024 × 576. The resize is Lanczos-3 (`render/dvr_resample.h`: weights worked out once a clip, a shader on the
-input worker's context). On a strong NTSC recording through x265 at 5 Mb/s, seen full screen, it costs 0.7 dB
+1024 × 576. HDZero's pixels are square where the goggles show the mode's picture at its own shape (720p60 and
+960x720p60 with a 4:3 camera: 960 × 720; the 540 modes, always 4:3: 720 × 536, within 0.8 % of 4:3); the rest are widened as the goggles show them (720p60 with a 16:9 camera: 1280 × 720;
+1080p30, always 16:9: 1920 × 1080). The shape is the VTX's, as its status packet last said it (`Settings.hdzWide`,
+`DvrControl.kt` `wideFor`). The resize is Lanczos-3 (`render/dvr_resample.h`: weights worked out once a clip, a shader
+on the input worker's context; at the same width it gives back the picture as it is). On a strong NTSC recording through x265 at 5 Mb/s, seen full screen, it costs 0.7 dB
 PSNR against the decoder's own raster with its aspect in the file; a GL_LINEAR blit cost 1.9 dB, Catmull-Rom and
 Lanczos-2 1.0 dB. Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input
 worker validates its EGL surface dimensions and draws once, before any sample is submitted. Within each family
 every decoded row is tried first; the 480-line NTSC fallback (640 × 480 or 864 × 480, widths of 16s, for
 encoders that ask for them) leaves out the outermost two rows at each edge, the picture then 0.8 % narrow or
-0.4 % wide. Each encoder candidate must support surface input, the raster, field rate and bitrate.
+0.4 % wide, and HDZero 540's 528-line one the outermost four. Each encoder candidate must support surface input,
+the raster, field or frame rate and bitrate.
 
 The pictures are not copied on the decode thread. Each finished picture goes to the screen (the frame sink) and
 then, if it was shown, to the Radio's keeper (`PictureKeeper`, `video.h`; `keep_dvr_picture`, `jni/dvr.cpp`),
 which swaps the decoder's RGBX storage for a spare from a small ring (`render/dvr_queue.h`) and so keeps the
 picture. The decoder draws the next one into the spare; with strips, until it is whole, the lines below the newest
-strip come from the picture kept (`Frame::rest`). The input worker (`Session::run`, native), in an EGL context of
-its own, uploads each picture, draws it resized into the encoder's surface and gives the storage back: the
-screen's thread does nothing for a clip. The clip-end log counts the pictures and the MiB uploaded. A full ring
-drops a recording picture immediately.
+strip come from the picture kept (`Frame::rest`; both decoders' side of it is `PictureInHand`, `video.h`). HDZero's
+decode thread (`hdz_watch.cpp` `Picture`) does the
+same with a finished picture whose rows all came from the stream since its mode began. Its picture's rows otherwise
+stay as the frames before left them, so it fills from the picture kept the rows a swap left behind or the stream
+skipped (a strip lost to a full queue); a block it hides is decoded again from the cells it was last shown from, not
+from the pixels (`blocks.h` `Hide`), so the spare's stale pixels never show. `kp_hdz_watch_tests`
+`a_watch_keeps_pictures_for_the_dvr`: with whole frames and with strips the pictures kept are the whole-frame watch's,
+none written to after the keeper took it.
+
+The input worker (`Session::run`, native), in an EGL context of
+its own, draws each picture resized into the encoder's surface and gives the storage back. It takes the picture from
+the GPU, where the screen has put it already: after a present the screen's thread copies lines of its texture, on the
+GPU, into a texture of the picture's own, one of four the two contexts share (`render/dvr_share.h`), fences ordering
+the two. With low latency no moment has one picture whole in the screen's texture where the screen is late: the next
+picture's first strips are there before this one's last. So the screen counts whose lines it holds (`ShownRows`,
+`shown_picture.h`) and copies each picture's into that picture's texture, always after the present. A picture's lines
+stay until the next one's come over them from the top, and every copy is time the strips after it wait, so a screen
+that keeps up makes one copy a picture, of all of it, when its last strip has come; one that finds a quarter of a
+picture or more at a look is behind, and copies the lines of the picture under way then as well.
+The worker uploads only what that copy lacks: lines the next picture had come over before they were copied (a screen
+most of a picture behind), and all of a picture the screen passed by or has not finished copying in 50 ms. Its
+steps are `DvrTextures`' own (`take`: the screen's copy of a picture, or the worker's own texture with every line
+missing; `fill`: the missing lines sent; `release`), so `kp_dvr_share_tests` runs the worker's code; the session
+(`jni/dvr.cpp`) adds only when to wait for the screen. Its
+context has the GPU's low priority, and a width that stays as it is is copied instead of resampled. The clip-end log
+counts the pictures of each kind and the MiB uploaded. A full ring drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
 pending MediaStore file in Movies/fpvDROID. The radio's own calls that send the picture elsewhere (a scan,
 another channel, a sweep, a stream test, idle, the radio closed: disconnecting, or leaving the app) end the clip
-natively before they act (`end_dvr_clip`), and so does a change of standard. The debug IQ recording for
+natively before they act (`end_dvr_clip`), and so does a picture of another size (a change of standard, or of
+HDZero mode). The same channel tuned again for a setting (the sample rate, tuning beside the channel) keeps it, an
+HDZero one too. The debug IQ recording for
 `kp_replay` is separate.
+
+HDZero's OSD is the app's own drawing, and it is not in the pictures: the decode thread keeps it as a layer of the
+picture's size beside them (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`, `osd_draw.h`), drawing again only the
+rows of characters that changed, and every frame names it (`Frame::layer`). The screen and the DVR's worker each keep
+a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it on the picture
+in the shader that draws it: the screen always (`video_renderer.cpp`, a program of its own with one more sample a
+pixel; pictures without a layer, analog's among them, are drawn with the program they always were), the worker in a
+clip that records it (the DVR tab's HDZero: Record OSD, on by default, as it stands when the clip starts:
+`DvrInput.begin`), after its resize. So the picture goes to the
+GPU once, without the OSD, and a clip with or without it is made from the same copy of the screen's texture.
+The decode thread waits for neither of the two: it draws a row of characters only while none is taking the layer's
+lines, else with its next frame (`PictureLayer::draw`), and the two take theirs side by side.
+`kp_hdz_tests` `the_osd_layer_follows_the_screen`: through changes of rows, grid, size and font the layer is what
+`OsdPainter` draws on a clear picture, with no more than the changed rows' lines sent. `kp_hdz_watch_tests`
+`the_osd_is_a_layer_over_the_pictures`: from a test VTX whose data link sends an OSD character (`hdz_tx.h`
+`Options::osd_char`), whole frames and strips, the pictures kept are those of a watch that shows no OSD, and the
+frames have the layer. `kp_dvr_share_tests`: on a GPU, the layer laid on by the screen's shader and by the worker's
+is the characters written into the picture's own pixels (at the picture's size the same; enlarged or resized the
+same where no character is near). An analog OSD is in the signal itself.
+
+Seen on the G7 (Adreno 630, driver V@415; 2026-12-16, 720p60 with a flight controller's OSD): the picture whole and
+the OSD on it with front-buffer drawing, idle and recording, with Vsync on and in the menu's preview; in the clip
+only where it is recorded. An earlier form drew the live picture in tiles in the wrong places there with front-buffer
+drawing, as blending a strip did before v0.1.1: that form gated the layer by a second, small texture and chose
+between two bicubic filters in the shader. Which part set it off is not known, so after a change to the screen's
+shaders look at that phone's screen with Vsync off, not only at the clips. That driver also loses a shader macro's
+argument that has a comma in it, and has no GL_QCOM_binning_control.
 
 The pictures go to a clip from when its encoder's surface has opened, not from the tap on **Record**: the
 MediaStore file and the codec take a while to start, and pictures before then would only fill the queue and be
@@ -250,25 +307,60 @@ counted as drops. The input worker sleeps until the decoder keeps a picture or t
 the decode thread's post never waits), at the latest a tenth of a second. Both workers run at nice 10 on the
 phone's slow cores (`kp::calm_thread`), out of the way of the decode, DSP and screen threads; the input worker
 asks for them again each second, as the radio's threads do; MediaCodec's and MediaMuxer's threads, started by the
-output worker, inherit its cores. Not yet measured on a phone: what the
-upload, a 1.3 or 1.6 MiB picture 60 or 50 times a second, costs a slow core.
+output worker, inherit its cores. Measured on the G7 (2026-12-15, HDZero
+720p60 off the air, 960 × 720 HEVC at 10 Mb/s, strips, recording on and off by turns in one session; "upload": every
+picture uploaded by the worker, as before 2026-12-15):
+
+| | one antenna, upload | one antenna, the screen's copy | two combined, upload | two combined, the screen's copy |
+|---|---|---|---|---|
+| input worker, % of a slow core | 46 | 12 | 51 | 27 |
+| uploaded in a 31 s clip | 4950 MiB | 85 to 360 MiB | 4900 MiB | 2100 to 2400 MiB |
+| delay (top), not recording | 4.7 to 5.2 ms | 4.8 to 5.4 ms | 7 to 19 ms | 7 to 19 ms |
+| delay (top), recording | 5.1 to 5.7 ms | 5.6 to 6.2 ms | 16 to 23 ms | 18 to 21 ms |
+
+(All of it with the OSD still drawn into the pictures, before it was a layer; two combined, the screen's copy: with
+a wait of 17 ms for it and not 50.) With the OSD as a layer and the wait of 50 ms (2026-12-16, by turns with the build
+of the table's "screen's copy" columns, one session each): one antenna, the delay 4.9 ms not recording and 6.0 to 7.6
+recording (beside it: 4.7 to 5.0, 5.7 to 6.4), the worker 10 % of a slow core (8), 32 to 57 MiB uploaded a clip (45 to
+56); two combined, 22 to 25 ms recording (19 to 23), the worker 24 % (30), 1290 to 1420 MiB (2330 to 2810): hardly a
+picture uploaded whole any more, but three in four have their first lines sent again, the screen being a picture
+behind. With a texture a picture (2026-12-16, by turns with that build; two combined one session each, one antenna
+three and one): two combined, 200 to 210 MiB uploaded a clip (beside it 1470 to 1580), the worker 12 % of a slow core
+(24), 145 pictures of 1890 with lines sent again (1350 to 1410), the delay recording 20 to 24 ms (22 to 25, no more
+than sessions differ by); one antenna, 34 to 35 MiB (41 to 69) and the delay recording 6.2 to 7.3 ms, 6.2 to 8.0 in
+the session next to it. A form that copied every quarter picture, behind or not, read 6.8 to 8.0 ms with one antenna
+in two sessions against 5.7 to 6.8: hence one copy a picture where the screen keeps up. On the Pixel 8 Pro (2026-12-17,
+120 Hz, one session each) the screen's thread is a strip or two behind with one antenna as well (some 300 presents a
+second for 540 strips); two combined, 480 to 500 MiB a clip (beside it 620 to 760), 270 pictures of 1840 with lines
+sent again (570), the delay recording 6.7 to 9.2 ms (6.4 to 10.2); one antenna was not compared there (another app's
+background job spoilt the session: "can't keep up", and a clip with a third of its pictures dropped). Analog (NTSC,
+clips of 646 × 484, the G7, 2026-12-17, one session each with one antenna and with two combined): 1 to 3 MiB uploaded a
+clip (beside it 3 to 4), 4 to 12 pictures of 1850 with lines sent again (14 to 23), none uploaded whole, the delay 3.8
+to 4.3 ms not recording and 4.2 to 4.8 ms recording with either build.
+The decode thread's share did not change measurably without the OSD drawn into each picture. With two antennas
+combined the decoder alone fills that phone's four fast cores; recording pushes the screen's thread onto the slow ones
+(40 % of its time on fast cores before, 5 to 8 % with it), and that, not the upload, is the delay. A hot phone is as
+slow without recording, so compare within one session. Changing the OSD switch (which then took effect in the clip
+under way), the sample rate and Diversity during a
+clip left it whole (steps of 33 to 35 ms at the last two); a scan ended it. Not measured: the other modes, a 16:9
+camera, PAL, other phones.
 
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
 README's flashing-LED measurement after the phone warms up. The desktop tests exercise the ring (full, a change of
 standard, the input worker's sleep), the keeper after the sink with strips (`decoder_tests`) and the gate's
 hidden pictures (`radio_tests`); the JVM menu test covers the clip ending when a scan begins. The start and stop
-of clips is `DvrControl.kt`, made through `Recorder.kt` (`AnalogDvr.kt` on the phone), the DVR tab
+of clips is `DvrControl.kt`, made through `Recorder.kt` (`DvrClip.kt` on the phone), the DVR tab
 `DvrPage.kt`, the clips' folder `DvrFolder.kt`.
 
 #### Recording bitrate suggestions
 
-The menu shows each preset's target for the first compatible hardware encoder and the standard it is for: the feed's
-once an analog feed locks ("Balanced · NTSC 7 Mb/s"), before that NTSC's and PAL's ("Balanced · NTSC 7, PAL 8 Mb/s",
-"Low · NTSC/PAL 4 Mb/s" where they agree).
+The menu shows each preset's target for the first compatible hardware encoder and the feed it is for: the feed's
+once one locks ("Balanced · NTSC 7 Mb/s", "Balanced · HDZero 720p60 10 Mb/s"), before that on an analog channel NTSC's
+and PAL's ("Balanced · NTSC 7, PAL 8 Mb/s", "Low · NTSC/PAL 4 Mb/s" where they agree) and on an HDZero channel the
+range of its modes' ("Balanced · HDZero 8–12 Mb/s").
 Each encoder tried at startup gets the preset for its own codec, frame size and frame rate, limited
-to its advertised bitrate range. A custom target is used exactly as entered. HDZero is currently
-live-view only. Its rows cover all the distinct decoded sizes and frame rates for future recording.
+to its advertised bitrate range. A custom target is used exactly as entered.
 
 | Feed | Frame size | fps | HEVC Low / Balanced / Best (Mb/s) | H.264 Low / Balanced / Best (Mb/s) |
 |---|---|---:|---|---|
@@ -278,10 +370,13 @@ live-view only. Its rows cover all the distinct decoded sizes and frame rates fo
 | NTSC 4:3 cropped | 640 × 480 | 60 | 4 / 7 / 13 | 4 / 8 / 14 |
 | NTSC 16:9 | 860 × 484 | 60 | 4 / 8 / 16 | 5 / 9 / 17 |
 | NTSC 16:9 cropped | 864 × 480 | 60 | 4 / 8 / 15 | 5 / 9 / 17 |
-| HDZero 720p60 and 960×720p60 | 960 × 720 | 60 | 5 / 10 / 19 | 6 / 12 / 22 |
-| HDZero 540p60 | 720 × 536 | 60 | 4 / 8 / 15 | 5 / 9 / 16 |
+| HDZero 720p60 and 960×720p60, 4:3 | 960 × 720 | 60 | 5 / 10 / 19 | 6 / 12 / 22 |
+| HDZero 720p60 and 960×720p60, 16:9 | 1280 × 720 | 60 | 6 / 11 / 22 | 7 / 14 / 26 |
 | HDZero 540p90 and 540p90 crop | 720 × 536 | 90 | 5 / 9 / 18 | 6 / 11 / 20 |
-| HDZero 1080p30 | 1440 × 1080 | 30 | 5 / 10 / 20 | 6 / 12 / 24 |
+| HDZero 540p90 cropped | 720 × 528 | 90 | 5 / 9 / 18 | 6 / 11 / 20 |
+| HDZero 540p60 | 720 × 536 | 60 | 4 / 8 / 15 | 5 / 9 / 16 |
+| HDZero 540p60 cropped | 720 × 528 | 60 | 4 / 8 / 15 | 5 / 9 / 16 |
+| HDZero 1080p30 | 1920 × 1080 | 30 | 6 / 12 / 23 | 8 / 15 / 29 |
 
 The three columns per codec target VMAF 76, 88 and 94. Each figure is the median modeled bitrate
 across the 26 HEVC Main or 38 AVC High chipsets with matching data for zero B-frames, one-second
@@ -292,7 +387,8 @@ measured on FPV footage: the decoder's 646 × 484 pictures of a strong and a wea
 a PC's hardware HEVC and H.264 encoders and x265 with the phones' settings, reach VMAF halfway between their Low and
 Best scores at 6.5-6.7 Mb/s (strong) and 7.6-8.1 Mb/s (weak). On the strong recording every preset scores 94 or more;
 on the weak one noise takes the bits, and each Mb/s up to 8 still adds about 3.5. Not yet measured with a phone's
-encoder or in flight.
+encoder or in flight, nor on HDZero footage (the model's figures for the clip's raster: 1280 × 720 and 1920 × 1080
+are widened from the decoder's 960 and 1440 pixels a line, and so ask more than their detail needs).
 
 To reproduce the table, download the [pinned AndroidX database](https://raw.githubusercontent.com/androidx/media/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/res/raw/media3_codecdb_database.sqlite)
 and run `node scripts/dvr-bitrates.mjs path/to/media3_codecdb_database.sqlite` with Node 22.13 or newer.
@@ -1177,9 +1273,10 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback. The blocks its stream loses
   while the phone is busy are counted as an analog watch's are (`"late_busy"`), for the "can't keep up" advice.
 - **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
-  (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen into each frame with the goggles' font, which
-  the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)). Drawn
-  into the picture, it is wherever the picture is (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
+  (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen with the goggles' font, which
+  the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)), as a
+  layer of the picture's size that the GPU lays on it ([Android DVR](#android-dvr)): it is wherever the picture is
+  (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
   grid on a 1280 × 720 screen, wider than a 4:3 picture: here it is squeezed to the picture's width, and stretched
   back with a 16:9 camera's picture (over a 4:3 one its characters stay narrower than on the goggles).
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
@@ -1254,8 +1351,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
-  has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`), its gain (`hdz_gain.h`) and its OSD drawn
-  into the picture (`osd_draw.cpp`); the scan's HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
+  has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`), its gain (`hdz_gain.h`) and its OSD, a
+  layer over the picture (`osd_draw.cpp`, `dsp/picture_layer.h`); the scan's HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
   drives them (`radio_hdz.cpp`). The queues between the radio's threads are `thread_queue.h`; what the radio says of
   itself is `radio_status.cpp`.
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
@@ -1266,7 +1363,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the resize of its pictures to square
   pixels (`dvr_resample.h`).
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
-  The DVR's input to its encoder is `dvr.cpp` ([Android analog DVR](#android-analog-dvr)).
+  The DVR's input to its encoder is `dvr.cpp` ([Android DVR](#android-dvr)).
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live
   against a recording played back as a tunable adapter), `kp_gen` (a synthetic transmitter, analog or digital, and
   Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
@@ -1276,7 +1373,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
-  `DvrControl` (when it records), `Recorder` + `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
+  `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
   `DvrFolder` (the clips' folder: counted, opened).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).

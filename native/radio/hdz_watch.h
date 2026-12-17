@@ -10,8 +10,8 @@
 //                      and may run at its full clock (thread_placement.h PinRule)
 //   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD)
 //   decode thread      the picture stream to an RGBX frame of the VTX's mode (960 x 720, or 720 x 536 at 90 fps:
-//                      dsp/hdz/mode.h), with a helper that takes every other row, and the OSD drawn into it
-//                      (osd_draw.h)
+//                      dsp/hdz/mode.h), with a helper that takes every other row, and the OSD as a layer over
+//                      it, drawn again where it changes (osd_draw.h)
 // No single core keeps up with the whole decoder, and a Quest 3S core at 1.65 GHz not even with the front end and the
 // equalizer together (dsp/hdz/README.md). Each queue loses its oldest entry when full, never waits (but B's).
 //
@@ -52,7 +52,7 @@ class HdzWatch {
 public:
   // What the app has set for every HDZero watch: the radio's to keep, each watch's to read as it goes. Any thread.
   struct Settings {
-    OsdPainter osd;                     // the OSD into the pictures: its font
+    OsdPainter osd;                     // the OSD over the pictures (Frame::layer): its font
     std::atomic<bool> osd_shown{true};  // ... and whether it is drawn (without a font it is not)
     // Debug (KP_HDZ_PIN): the front-end thread on the fastest core: 1 always, 0 never, -1 when one core is faster
     // than all the others and may run at its full clock (thread_placement.h PinRule). Takes effect within 0.1 s.
@@ -116,8 +116,11 @@ public:
     std::string log() const;  // the same for the log, in a line
   };
 
-  // frames: its pictures (of the VTX's mode), on its decode thread. settings is read for as long as the watch lives.
-  HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames);
+  // frames: its pictures (of the VTX's mode), on its decode thread. keep: offered each finished picture after frames
+  // has had it (PictureKeeper: the DVR), whose storage it may swap for a spare of the same size; the next picture is
+  // then drawn into the spare, the lines it has not drawn yet in Frame::rest. settings is read for as long as the
+  // watch lives.
+  HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames, PictureKeeper keep = {});
   ~HdzWatch();
   HdzWatch(const HdzWatch &) = delete;
   HdzWatch &operator=(const HdzWatch &) = delete;
@@ -205,6 +208,7 @@ private:
   const Setup _setup;
   const Settings &_set;
   const FrameSink _frames;
+  const PictureKeeper _keep;
   std::atomic<bool> _stop{false};
 
   // the DSP thread's (bank())

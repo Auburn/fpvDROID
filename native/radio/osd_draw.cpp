@@ -19,12 +19,23 @@ bool OsdPainter::set_font(const uint32_t *argb, int w, int h) {
       }
   std::lock_guard<std::mutex> l(_m);
   _font = std::move(f);
+  _font_serial++;
   return true;
 }
 
-bool OsdPainter::has_font() const {
+unsigned OsdPainter::font_serial() const {
   std::lock_guard<std::mutex> l(_m);
-  return _font != nullptr;
+  return _font_serial;
+}
+
+// Where row r's top is on a picture h lines high: the goggles' screen is as tall as the picture.
+static int row_top(const hdz::Osd &osd, int h, int r) {
+  const int oy = osd.rows == 18 ? 40 : 360 - osd.rows * OsdPainter::kGlyphH / 2;
+  return int((oy + r * OsdPainter::kGlyphH) * (h / 720.f));
+}
+
+std::pair<int, int> OsdPainter::row_lines(const hdz::Osd &osd, int h, int r) {
+  return {row_top(osd, h, r), row_top(osd, h, r + 1)};
 }
 
 void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, int y1) const {
@@ -37,13 +48,12 @@ void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, 
   // the goggles' 1280 x 720 screen on this picture: as tall, squeezed to its width
   const float sx = w / 1280.f, sy = h / 720.f;
   const int ox = osd.cols == 50 ? 20 : 640 - osd.cols * kGlyphW / 2;
-  const int oy = osd.rows == 18 ? 40 : 360 - osd.rows * kGlyphH / 2;
   const int from = std::max(y0, 0), to = std::min(y1, h);
   const int rows = std::min(osd.rows, int(hdz::Osd::ROWS)), cols = std::min(osd.cols, int(hdz::Osd::COLS));
   // the cells' edges in the picture: column c is pixels px[c] to px[c + 1], row r lines py[r] to py[r + 1]
   int px[hdz::Osd::COLS + 1], py[hdz::Osd::ROWS + 1], wide = 0, tall = 0;
   for (int c = 0; c <= cols; c++) px[c] = int((ox + c * kGlyphW) * sx);
-  for (int r = 0; r <= rows; r++) py[r] = int((oy + r * kGlyphH) * sy);
+  for (int r = 0; r <= rows; r++) py[r] = row_top(osd, h, r);
   for (int c = 0; c < cols; c++) wide = std::max(wide, px[c + 1] - px[c]);
   for (int r = 0; r < rows; r++) tall = std::max(tall, py[r + 1] - py[r]);
   // A cell's pixel shows the glyph's pixel under its middle: which glyph column for the cell's d-th column (gx[d]),
@@ -80,6 +90,26 @@ void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, 
       }
     }
   }
+}
+
+std::shared_ptr<const PictureLayer> OsdLayer::update(const OsdPainter &painter, const hdz::Osd &osd, int w, int h) {
+  const unsigned font = painter.font_serial();
+  if (!font || osd.cols <= 0 || osd.rows <= 0) return nullptr;
+  if (!_layer || _layer->width != w || _layer->height != h || font != _font || osd.cols != _drawn.cols ||
+      osd.rows != _drawn.rows) {
+    _layer = std::make_shared<PictureLayer>(w, h);  // clear: every row that is not empty is still to draw
+    _font = font;
+    _drawn = {};
+    _drawn.cols = osd.cols, _drawn.rows = osd.rows;
+  }
+  for (int r = 0; r < std::min(osd.rows, int(hdz::Osd::ROWS)); r++) {
+    if (!std::memcmp(osd.cell[r], _drawn.cell[r], sizeof osd.cell[r])) continue;
+    const auto [lo, hi] = OsdPainter::row_lines(osd, h, r);
+    // (a row not drawn, the layer's lines being taken just then, is drawn with the next frame)
+    if (_layer->draw(lo, hi, [&](uint8_t *px, int y0, int y1) { painter.draw(osd, px, w, h, y0, y1); }))
+      std::memcpy(_drawn.cell[r], osd.cell[r], sizeof osd.cell[r]);
+  }
+  return _layer;
 }
 
 }  // namespace kp

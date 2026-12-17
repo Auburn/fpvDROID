@@ -30,14 +30,18 @@ class FakeEngine : Engine, Recorder {
     @Volatile var clipStopped = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
+    var clipStd: VideoStd? = null
     var clipWide = false
+    var clipOsd = false
     var clipBitrate = 0
     override fun formats() = DvrFormat.all
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
     var clips = DvrClips(0, 0, 0)
     override fun clips() = clips
-    override fun start(std: AnalogStd, wide: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
+    override fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
+        clipStd = std
         clipWide = wide
+        clipOsd = osd
         clipBitrate = DvrEncoders.candidates(formats(), std, wide, bitrate).first().bitrate
         clipStopped = false
         clipDone = done
@@ -93,7 +97,7 @@ class FakeEngine : Engine, Recorder {
     var hdzUndecoded: String? = null
     /** HDZero: the shape the VTX says its picture is ("16:9", "4:3"), in the status while a picture comes; null: not said. */
     var hdzAspect: String? = null
-    /** HDZero's OSD drawn into the picture, as last set; null: never. */
+    /** HDZero's OSD drawn over the picture, as last set; null: never. */
     var osdShown: Boolean? = null
         private set
     /** HDZero's blocks received badly hidden, as last set; null: never. */
@@ -239,7 +243,7 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean) {
         if (hdzero) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
-        if (fresh || hdzero) endClip()
+        if (fresh) endClip()
         if (!isOpen) return
         watchHz = hz
         watchHdz = hdzero

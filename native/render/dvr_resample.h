@@ -3,6 +3,8 @@
 // they are (they are the camera's own); across, the analog line is resampled with Lanczos-3, stretched when the
 // clip is narrower (no aliasing). Measured on a strong NTSC recording through x265 at 5 Mb/s, seen full screen:
 // 0.7 dB below the decoder's own raster with its aspect in the file; a plain GL_LINEAR blit lost 1.9 dB.
+// A width that stays as it is is copied, sample by sample. What lies over the picture (PictureLayer: HDZero's OSD) is
+// laid on after the resize, stretched as far (its hard edges would ring in the Lanczos kernel).
 // The weights depend on the output column only: worked out once on the CPU, looked up by the shader.
 #pragma once
 #include <GLES3/gl3.h>
@@ -10,6 +12,9 @@
 #include <array>
 #include <cmath>
 #include <vector>
+
+#include "gl_program.h"
+#include "layer_texture.h"
 
 namespace kp {
 
@@ -44,8 +49,10 @@ inline std::vector<DvrResampleTaps> dvr_resample_taps(int in_w, int out_w) {
 
 // A GLES 3 context's draw of the picture bound to GL_TEXTURE_2D on unit 0 (in_w samples a row) into the current
 // draw framebuffer, out_w x out_h: the picture's rows first_row .. first_row + out_h - 1, its first at the top.
+// layered: with the layer of the picture's size that LayerTexture has bound on unit kLayerUnit laid on it.
 class DvrResample {
 public:
+  static constexpr int kLayerUnit = 2;
   bool init(int in_w, int first_row, int out_w, int out_h) {
     const auto taps = dvr_resample_taps(in_w, out_w);
     if (taps.empty() || first_row < 0 || out_h < 1) return false;
@@ -64,18 +71,22 @@ public:
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, out_w, 3, GL_RGBA, GL_FLOAT, table.data());
     glBindTexture(GL_TEXTURE_2D, 0);
-    _program = link();
-    if (!_program) return false;
-    glUseProgram(_program);
-    glUniform1i(glGetUniformLocation(_program, "picture"), 0);
-    glUniform1i(glGetUniformLocation(_program, "taps"), 1);
-    glUniform1i(glGetUniformLocation(_program, "last_column"), in_w - 1);
-    glUniform1i(glGetUniformLocation(_program, "top_row"), first_row + out_h - 1);
+    for (const bool layered : {false, true}) {
+      const GLuint p = _programs[layered] = gl_program(kVertex, kDefines[in_w != out_w][layered], kFragment);
+      if (!p) return false;
+      glUseProgram(p);
+      glUniform1i(glGetUniformLocation(p, "picture"), 0);
+      glUniform1i(glGetUniformLocation(p, "taps"), 1);
+      glUniform1i(glGetUniformLocation(p, "layer"), kLayerUnit);
+      glUniform1f(glGetUniformLocation(p, "across"), float(in_w) / float(out_w));
+      glUniform1i(glGetUniformLocation(p, "last_column"), in_w - 1);
+      glUniform1i(glGetUniformLocation(p, "top_row"), first_row + out_h - 1);
+    }
     return glGetError() == GL_NO_ERROR;
   }
 
-  void draw() const {
-    glUseProgram(_program);
+  void draw(bool layered = false) const {
+    glUseProgram(_programs[layered]);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, _taps);
     glActiveTexture(GL_TEXTURE0);  // the picture's unit, where the caller binds it
@@ -84,32 +95,24 @@ public:
   }
 
   void destroy() {
-    if (_program) glDeleteProgram(_program);
+    for (GLuint &p : _programs) {
+      if (p) glDeleteProgram(p);
+      p = 0;
+    }
     if (_taps) glDeleteTextures(1, &_taps);
-    _program = _taps = 0;
+    _taps = 0;
   }
 
 private:
-  static GLuint compile(GLenum type, const char *source) {
-    GLuint s = glCreateShader(type);
-    glShaderSource(s, 1, &source, nullptr);
-    glCompileShader(s);
-    GLint ok = 0;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-      glDeleteShader(s);
-      return 0;
-    }
-    return s;
-  }
-
-  static GLuint link() {
-    // One triangle over the whole surface.
-    static const char *vertex = R"(#version 300 es
+  // One triangle over the whole surface.
+  static constexpr const char *kVertex = R"(
 void main() {
   gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
 })";
-    static const char *fragment = R"(#version 300 es
+  // [resampled][layered]
+  static constexpr const char *kDefines[2][2] = {{"", "#define LAYERED\n"},
+                                                 {"#define RESAMPLED\n", "#define RESAMPLED\n#define LAYERED\n"}};
+  static constexpr const char *kFragment = R"(
 precision highp float;
 precision highp int;
 uniform highp sampler2D picture;
@@ -117,37 +120,33 @@ uniform highp sampler2D taps;
 uniform int last_column;
 uniform int top_row;
 out vec4 colour;
+#ifdef LAYERED
+uniform highp sampler2D layer;  // of the picture's size, each pixel clear (0, 0, 0, 0) or opaque
+uniform float across;           // the picture's samples to one of the clip's pixels
+#endif
 void main() {
   ivec2 o = ivec2(gl_FragCoord.xy);
   int row = top_row - o.y;  // GL's rows count up from the bottom
+#ifdef RESAMPLED
   vec4 a = texelFetch(taps, ivec2(o.x, 0), 0);
   vec4 b = texelFetch(taps, ivec2(o.x, 1), 0);
   int first = int(texelFetch(taps, ivec2(o.x, 2), 0).x);
   float w[8] = float[8](a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w);
   vec3 sum = vec3(0.0);
   for (int k = 0; k < 8; ++k) sum += w[k] * texelFetch(picture, ivec2(clamp(first + k, 0, last_column), row), 0).rgb;
-  colour = vec4(sum, 1.0);
+  vec3 c = sum;
+#else
+  vec3 c = texelFetch(picture, ivec2(o.x, row), 0).rgb;
+#endif
+#ifdef LAYERED
+  vec4 l = texture(layer, vec2((float(o.x) + 0.5) * across, float(row) + 0.5) / vec2(textureSize(layer, 0)));
+  c = c * (1.0 - l.a) + l.rgb;
+#endif
+  colour = vec4(c, 1.0);
 })";
-    const GLuint vs = compile(GL_VERTEX_SHADER, vertex), fs = compile(GL_FRAGMENT_SHADER, fragment);
-    GLuint program = 0;
-    if (vs && fs) {
-      program = glCreateProgram();
-      glAttachShader(program, vs);
-      glAttachShader(program, fs);
-      glLinkProgram(program);
-      GLint ok = 0;
-      glGetProgramiv(program, GL_LINK_STATUS, &ok);
-      if (!ok) {
-        glDeleteProgram(program);
-        program = 0;
-      }
-    }
-    if (vs) glDeleteShader(vs);
-    if (fs) glDeleteShader(fs);
-    return program;
-  }
 
-  GLuint _program = 0, _taps = 0;
+  std::array<GLuint, 2> _programs{};  // without a layer, with one
+  GLuint _taps = 0;
   int _out_w = 0, _out_h = 0;
 };
 }  // namespace kp

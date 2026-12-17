@@ -1,4 +1,4 @@
-// One analog clip's decoded pictures, between the decode thread and the DVR's input worker.
+// One clip's decoded pictures (analog or HDZero), between the decode thread and the DVR's input worker.
 #pragma once
 #include <semaphore.h>
 
@@ -20,6 +20,9 @@ class DvrQueue {
 public:
   struct Picture {
     PictureBuffer rgbx;
+    std::shared_ptr<const PictureLayer> layer;  // what lies over it (Frame::layer)
+    uint64_t shown_id = 0;                      // the screen's number for it (Screen::post; 0: it has none)
+    std::chrono::steady_clock::time_point kept_at;
     int64_t captured_ns = 0;  // steady clock, the picture's last line; whenever the encoder takes it
   };
 
@@ -52,8 +55,8 @@ public:
   void wake() { sem_post(&_wake); }
 
   // The decoder's finished picture (PictureKeeper), its storage swapped for the next slot's when that slot is free;
-  // a picture of another size (another standard) ends the clip instead (changed).
-  void keep(const Frame &f, PictureBuffer &picture) {
+  // a picture of another size (another standard, or HDZero mode) ends the clip instead (changed).
+  void keep(const Frame &f, PictureBuffer &picture, uint64_t shown_id = 0) {
     if (changed.load(std::memory_order_relaxed)) return;
     if (f.width != _width || f.height != _height) {
       changed.store(true, std::memory_order_release);
@@ -68,6 +71,9 @@ public:
       return;
     }
     p.rgbx.swap(picture);
+    p.layer = f.layer;
+    p.shown_id = shown_id;
+    p.kept_at = std::chrono::steady_clock::now();
     p.captured_ns = f.times.t_last > 0 ? int64_t(f.times.t_last * 1e9) :
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     _write.store(next(w), std::memory_order_release);
@@ -80,12 +86,16 @@ public:
     const unsigned r = _read.load(std::memory_order_relaxed);
     return r == _write.load(std::memory_order_acquire) ? nullptr : &_slots[r];
   }
+  // How many pictures wait, the one in front among them.
+  unsigned waiting() const {
+    return (_write.load(std::memory_order_acquire) + kSlots - _read.load(std::memory_order_relaxed)) % kSlots;
+  }
   void release() { _read.store(next(_read.load(std::memory_order_relaxed)), std::memory_order_release); }
   std::atomic<unsigned> dropped{0};
-  std::atomic<bool> changed{false};  // a picture of another standard came: the clip ends once the queue is empty
+  std::atomic<bool> changed{false};  // a picture of another size came: the clip ends once the queue is empty
 
 private:
-  static constexpr unsigned kSlots = 4;  // one index kept empty to tell full from empty
+  static constexpr unsigned kSlots = 5;  // one index kept empty to tell full from empty
   static unsigned next(unsigned i) { return (i + 1) % kSlots; }
   const int _width, _height;
   std::array<Picture, kSlots> _slots;

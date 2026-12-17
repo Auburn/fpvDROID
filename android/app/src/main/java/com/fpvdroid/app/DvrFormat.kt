@@ -38,7 +38,7 @@ private data class Rates(val low: Int, val balanced: Int, val best: Int)
 private data class CodecRates(val hevc: Rates, val avc: Rates)
 
 // Whole Mb/s. Reproduce with scripts/dvr-bitrates.mjs against the pinned AndroidX data
-// in docs/development.md. The HDZero rows describe decoded rasters for future DVR support.
+// in docs/development.md.
 private val recordingRates = mapOf(
     DvrFormat(768, 576, 50) to CodecRates(Rates(4, 8, 14), Rates(5, 9, 15)),
     DvrFormat(1024, 576, 50) to CodecRates(Rates(4, 9, 17), Rates(5, 10, 19)),
@@ -47,9 +47,12 @@ private val recordingRates = mapOf(
     DvrFormat(860, 484, 60) to CodecRates(Rates(4, 8, 16), Rates(5, 9, 17)),
     DvrFormat(864, 480, 60) to CodecRates(Rates(4, 8, 15), Rates(5, 9, 17)),
     DvrFormat(960, 720, 60) to CodecRates(Rates(5, 10, 19), Rates(6, 12, 22)),
-    DvrFormat(720, 536, 60) to CodecRates(Rates(4, 8, 15), Rates(5, 9, 16)),
+    DvrFormat(1280, 720, 60) to CodecRates(Rates(6, 11, 22), Rates(7, 14, 26)),
     DvrFormat(720, 536, 90) to CodecRates(Rates(5, 9, 18), Rates(6, 11, 20)),
-    DvrFormat(1440, 1080, 30) to CodecRates(Rates(5, 10, 20), Rates(6, 12, 24)),
+    DvrFormat(720, 528, 90) to CodecRates(Rates(5, 9, 18), Rates(6, 11, 20)),
+    DvrFormat(720, 536, 60) to CodecRates(Rates(4, 8, 15), Rates(5, 9, 16)),
+    DvrFormat(720, 528, 60) to CodecRates(Rates(4, 8, 15), Rates(5, 9, 16)),
+    DvrFormat(1920, 1080, 30) to CodecRates(Rates(6, 12, 23), Rates(8, 15, 29)),
 )
 
 internal fun bitrateMbps(bits: Int): String = BigDecimal.valueOf(bits.toLong(), 6).stripTrailingZeros().toPlainString()
@@ -74,17 +77,27 @@ data class DvrFormat(val width: Int, val height: Int, val fps: Int) {
     }
 
     companion object {
-        // Square pixels, so that no player or editor has to read an aspect from the file: the decoder's lines as they
-        // are, and across the width that gives the camera's shape (its 720 samples resampled, dvr_resample.h). Every
-        // decoded row first; some encoders take only a 480-line NTSC raster with a width of 16s: the outermost two rows
-        // at each edge left out, the picture then 0.8 % narrow (4:3) or 0.4 % wide (16:9).
-        fun sizes(std: AnalogStd, wide: Boolean) = when (std) {
-            AnalogStd.PAL -> listOf(DvrFormat(if (wide) 1024 else 768, std.lines, std.fps))
-            AnalogStd.NTSC -> listOf(DvrFormat(if (wide) 860 else 646, std.lines, std.fps),
+        /**
+         * The rasters of a clip in [std], in the order they are tried, for a picture shown at 16:9 ([wide]) or 4:3.
+         * Square pixels, so that no player or editor has to read an aspect from the file: the decoder's lines as they
+         * are, and across the width that gives the picture's shape (dvr_resample.h). Analog's 720 samples a line are
+         * resampled to it. Some encoders take only a raster of 16s: NTSC's 480 lines leave out the outermost two at
+         * each edge, the picture then 0.8 % narrow (4:3) or 0.4 % wide (16:9); HDZero 540's 528 the outermost four.
+         * An HDZero picture's pixels are already square where it is shown at its own shape (720p60 at 4:3, the 540
+         * modes, always 4:3); the rest are widened as the goggles show them (720p60 at 16:9, 1080p30, always 16:9).
+         */
+        fun sizes(std: VideoStd, wide: Boolean): List<DvrFormat> = when (std) {
+            VideoStd.PAL -> listOf(DvrFormat(if (wide) 1024 else 768, std.height, std.fps))
+            VideoStd.NTSC -> listOf(DvrFormat(if (wide) 860 else 646, std.height, std.fps),
                 DvrFormat(if (wide) 864 else 640, 480, std.fps))
+            VideoStd.HDZERO_720P60 -> listOf(DvrFormat(if (wide) 1280 else std.width, std.height, std.fps))
+            VideoStd.HDZERO_540P90, VideoStd.HDZERO_540P60 ->
+                listOf(DvrFormat(std.width, std.height, std.fps), DvrFormat(std.width, 528, std.fps))
+            VideoStd.HDZERO_1080P30 -> listOf(DvrFormat(1920, std.height, std.fps))
         }
 
-        val all = AnalogStd.entries.flatMap { std -> listOf(false, true).flatMap { wide -> sizes(std, wide) } }
+        /** Every raster a clip may have. */
+        val all = VideoStd.entries.flatMap { std -> listOf(false, true).flatMap { wide -> sizes(std, wide) } }.distinct()
     }
 }
 
@@ -94,9 +107,9 @@ internal data class DvrCandidate(val output: DvrFormat, val encoder: DvrEncoder,
 internal object DvrEncoders {
     private val types = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
 
-    /** Try the exact raster then the NTSC crop within each codec family. Codec startup also walks
+    /** Try the exact raster then the crop of 16s within each codec family. Codec startup also walks
      * this list, since a vendor can advertise a format and still reject configure() or start(). */
-    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, std: AnalogStd, wide: Boolean,
+    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, std: VideoStd, wide: Boolean,
                    policy: DvrBitrate): List<DvrCandidate> =
         types.flatMap { mime -> DvrFormat.sizes(std, wide).flatMap { size ->
             formats[size].orEmpty().filter { it.mime == mime }.mapNotNull { encoder ->
@@ -104,9 +117,9 @@ internal object DvrEncoders {
             }
         } }
 
-    /** A clip can be made in [std] (null: in either standard). */
-    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, std: AnalogStd?, wide: Boolean, policy: DvrBitrate) =
-        (std?.let { listOf(it) } ?: AnalogStd.entries).all { candidates(formats, it, wide, policy).isNotEmpty() }
+    /** A clip can be made in [std], of a picture shown at 16:9 ([wide]) or 4:3. */
+    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, std: VideoStd, wide: Boolean, policy: DvrBitrate) =
+        candidates(formats, std, wide, policy).isNotEmpty()
 
     val byFormat: Map<DvrFormat, List<DvrEncoder>> by lazy {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {

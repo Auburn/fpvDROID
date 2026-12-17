@@ -59,8 +59,8 @@ data class MenuState(
     val sweeping: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
-    /** The analog standard of the picture watched, once the decoder has locked to it; null: none (or HDZero). */
-    val analogStd: AnalogStd? = null,
+    /** The analog standard or HDZero mode of the picture watched, once the decoder has locked to it; null: none. */
+    val videoStd: VideoStd? = null,
     /** The Record button (DvrControl): once a clip is started, Stop stays through a loss of sync. */
     val record: RecordState = RecordState.Off,
 ) {

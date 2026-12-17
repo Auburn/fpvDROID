@@ -7,11 +7,12 @@ import android.widget.LinearLayout
 import android.widget.Toast
 
 /**
- * The menu's DVR tab, on [page]: Auto-record, the bitrate and the clips' folder (README's DVR settings). It changes
- * [Settings] itself; the clips are [DvrControl]'s. [standard]: the analog standard the menu's status last said a clip
- * would be, or is, recorded in (null: none), for the bitrates the encoder can do for it.
+ * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD in the clips, the bitrate and the clips' folder (README's
+ * DVR settings). It changes [Settings] itself (a clip takes them as they stand when it starts); the clips are
+ * [DvrControl]'s. [standard]: the analog standard or HDZero mode the menu's status last said a clip would be, or is,
+ * recorded in (null: none), for the bitrates the encoder can do for it.
  */
-internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> AnalogStd?) {
+internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> VideoStd?) {
     private val ctx = page.context
     private val bitrateButton = PillButton(ctx, ctx.getString(s.dvrQuality.title)).apply { setOnClickListener { chooseQuality() } }
     /** The hardware encoders by picture format, once the app has asked the phone (null: not yet). */
@@ -33,6 +34,9 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
     init {
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_auto_record), ctx.getString(R.string.dvr_auto_record_detail),
             Toggle(ctx, s.autoRecord) { s.autoRecord = it }))
+        page.addView(divider(ctx))
+        page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_record_osd), ctx.getString(R.string.dvr_record_osd_detail),
+            Toggle(ctx, s.dvrOsd) { s.dvrOsd = it }))
         page.addView(divider(ctx))
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_quality), ctx.getString(R.string.dvr_quality_detail), bitrateButton))
         page.addView(divider(ctx))
@@ -57,11 +61,17 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         sync()
     }
 
+    /** What a clip would be in: the standard locked to; before a lock, any of the channel's (analog's or HDZero's). */
+    private fun standards() = standard()?.let { listOf(it) } ?: VideoStd.of(s.hdzero)
+
+    /** A clip can be made in each of them, at the shape it is shown at. */
+    private fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, policy: DvrBitrate) =
+        standards().all { DvrEncoders.supports(formats, it, s.wideFor(it), policy) }
+
     private fun chooseQuality() {
         val formats = formats
         val choices = DvrQuality.entries.filter { quality ->
-            quality == DvrQuality.CUSTOM || formats == null ||
-                DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(quality, s.dvrBitrate))
+            quality == DvrQuality.CUSTOM || formats == null || supports(formats, DvrBitrate(quality, s.dvrBitrate))
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) ctx.getString(R.string.dvr_quality_custom_choice) else
@@ -95,7 +105,7 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
             when {
                 rate == null -> input.error = ctx.getString(R.string.dvr_bitrate_not_a_number)
                 formats == null -> input.error = ctx.getString(R.string.dvr_bitrate_checking)
-                !DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
+                !supports(formats, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
                     input.error = ctx.getString(R.string.dvr_bitrate_unsupported)
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
@@ -105,19 +115,25 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         }
     }
 
-    // The first encoder's target and the standard it is for: the feed's once one locks; before that NTSC's and PAL's
-    // (at the aspect set), one figure for both where they agree. A custom target is the same for either.
+    // The first encoder's target and the standard it is for: the feed's once one locks; before that, on an analog
+    // channel NTSC's and PAL's (at the aspect set), one figure for both where they agree, and on an HDZero channel the
+    // span of its modes' (at the shape its VTX last said). A custom target is the same for any.
     private fun bitrateLabel(policy: DvrBitrate): String {
         val title = ctx.getString(policy.quality.title)
         if (policy.quality == DvrQuality.CUSTOM) return ctx.getString(R.string.dvr_quality_rates, title, bitrateMbps(policy.custom))
         val formats = formats ?: return title
-        val rates = (standard()?.let { listOf(it) } ?: AnalogStd.entries).mapNotNull { std ->
-            DvrEncoders.candidates(formats, std, s.wide, policy).firstOrNull()?.let { std.name to it.bitrate }
+        val rates = standards().mapNotNull { std ->
+            DvrEncoders.candidates(formats, std, s.wideFor(std), policy).firstOrNull()?.let { std to it.bitrate }
         }
         val figures = when {
             rates.isEmpty() -> return title
+            rates.size == 1 -> "${rates[0].first.title} ${bitrateMbps(rates[0].second)}"
+            rates.all { it.first.hdzero } -> {
+                val (least, most) = rates.minOf { it.second } to rates.maxOf { it.second }
+                "HDZero " + if (least == most) bitrateMbps(least) else "${bitrateMbps(least)}–${bitrateMbps(most)}"
+            }
             rates.size == 2 && rates[0].second == rates[1].second -> "NTSC/PAL ${bitrateMbps(rates[0].second)}"
-            else -> rates.joinToString(", ") { (standard, rate) -> "$standard ${bitrateMbps(rate)}" }
+            else -> rates.joinToString(", ") { (std, rate) -> "${std.title} ${bitrateMbps(rate)}" }
         }
         return ctx.getString(R.string.dvr_quality_rates, title, figures)
     }
