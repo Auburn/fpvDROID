@@ -27,8 +27,10 @@
 #include <vector>
 
 #include "display_timing.h"
+#include "dvr_share.h"
 #include "front_buffer.h"
 #include "latency.h"
+#include "shown_picture.h"
 #include "log.h"
 #include "video.h"
 #include "video_renderer.h"
@@ -80,14 +82,16 @@ public:
   }
 
   // Decode thread: copy and go. The frame's new lines into the picture in hand: all of them, or with low latency a
-  // strip of it (Frame::y0, y1), the rest as it was. Up with the next present.
-  void post(const Frame &f) {
-    if (f.width <= 0 || f.height <= 0 || f.y0 < 0 || f.y1 <= f.y0 || f.y1 > f.height) return;
+  // strip of it (Frame::y0, y1), the rest as it was. Up with the next present. When the lines finish a picture, its
+  // number (ShownRows: the DVR finds the copy made of it on the GPU by that); else 0.
+  uint64_t post(const Frame &f) {
+    if (f.width <= 0 || f.height <= 0 || f.y0 < 0 || f.y1 <= f.y0 || f.y1 > f.height) return 0;
+    uint64_t id = 0;
     const bool strip = f.y0 > 0 || f.y1 < f.height;
     const double now = now_s();
     {
       std::lock_guard<std::mutex> l(_m);
-      if (Clock::now() < _quiet_until) return;
+      if (Clock::now() < _quiet_until) return 0;
       if (f.times.t_last > 0 && _ages.size() < 4096) _ages.push_back(static_cast<float>((now - f.times.t_last) * 1e3));
       _pending_strips = strip && (!_have || _pending_strips);  // a whole picture among them goes up at once
       if (!_have || _posted_t <= 0) _posted_t = now;
@@ -95,6 +99,7 @@ public:
       const size_t rowb = static_cast<size_t>(f.width) * 4;
       if (f.width != _w || f.height != _h || _pending.size() != rowb * f.height) {
         // a new shape: black until its lines come
+        _shown_rows.clear();
         _w = f.width;
         _h = f.height;
         _pending.assign(rowb * f.height, 0);
@@ -110,9 +115,12 @@ public:
       _dirty_hi = std::max(_dirty_hi, f.y1);
       if (f.y0 == 0 && f.times.t_first > 0) _top_t = f.times.t_first;
       if (f.finished() && f.times.t_last > 0) _bottom_t = f.times.t_last;
+      id = _shown_rows.post(f.y0, f.y1, f.height);
+      _layer = f.layer;
       _have = true;
     }
     _cv.notify_one();
+    return id;
   }
 
   // Debug (KP_PRESENT_ALIGN), for strips that go through the compositor (no front-buffer drawing): they go up once
@@ -168,6 +176,8 @@ public:
       std::lock_guard<std::mutex> l(_m);
       if (Clock::now() < _hold_until) return;
       _have = false;
+      _shown_rows.clear();
+      _layer.reset();
       _pending.clear();  // the next picture's strips do not land on this one
       _w = _h = 0;
       _clear = true;
@@ -256,6 +266,7 @@ private:
     int lo = 0, hi = 0;
     double top_t = 0, bottom_t = 0;  // when the picture's top / bottom line that came now was taken (0: none came)
     double posted_t = 0;             // when the first of it was handed to the screen
+    ShownCopies copies;              // which of the lines in the texture after this are the DVR's to copy now
   };
 
   // Under _m: the picture's lines that came since the last time, into the render thread's own copy of it (_last).
@@ -288,6 +299,7 @@ private:
     _taken_ages.swap(_ages);
     _ages.clear();
     _have = false;
+    t.copies = _shown_rows.take();
     t.got = true;
     return t;
   }
@@ -384,6 +396,7 @@ private:
     const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     _ctx = eglCreateContext(_dpy, _cfg, EGL_NO_CONTEXT, ctx_attr);
     if (_ctx == EGL_NO_CONTEXT) KP_LOGE("screen: no OpenGL ES 3 context (0x%x)", eglGetError());
+    dvr_screen_context(_ctx);
     return _ctx != EGL_NO_CONTEXT;
   }
 
@@ -435,6 +448,7 @@ private:
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
   // it may need another config). context_alive: the GL objects can be freed (else they are forgotten).
   void restart_egl(bool context_alive) {
+    dvr_screen_context(EGL_NO_CONTEXT);
     if (_gl_ready) _gl.destroy(context_alive && _surf != EGL_NO_SURFACE);
     _gl_ready = false;
     ANativeWindow *keep = _win;
@@ -475,6 +489,7 @@ private:
       p.expected = _timing.expected_shown(t_swap);
     }
     if (swapped && in.got) _lat.presented(p);
+    if (swapped && in.copies.count) dvr_presented(_gl, in.copies);  // (after the swap: the screen goes first)
     if (in.got) _lat.handed(_taken_ages);
     if (_timing.frame_times()) _lat.poll(t_swap, [this](uint64_t id) { return _timing.shown_at(id); });
     latency_window(t_swap);
@@ -507,6 +522,7 @@ private:
       ViewOpts view;
       Scene scene;
       float inset_to;
+      std::shared_ptr<const PictureLayer> layer;
       {
         std::unique_lock<std::mutex> l(_m);
         const auto ready = [&] { return _stop || _win_next_set || _have || _clear || _dirty || _rebuild; };
@@ -542,6 +558,7 @@ private:
           }
         }
         in = take_picture();
+        layer = _layer;
         cleared = _clear;
         _clear = false;
         dirtied = _dirty;
@@ -588,6 +605,7 @@ private:
         _gl.upload(_last.data(), _lw, _lh, in.lo, in.hi);
         _tex_stale = false;
       }
+      _gl.set_layer(std::move(layer));
       if (cleared && !in.got) _gl.clear();
       EGLint sw = 0, sh = 0;
       eglQuerySurface(_dpy, _surf, EGL_WIDTH, &sw);
@@ -597,6 +615,7 @@ private:
       scene.bright = bright;
       present(in, view, scene, sw, sh, cleared || dirtied);
     }
+    dvr_screen_context(EGL_NO_CONTEXT);
     if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
@@ -619,6 +638,8 @@ private:
   uint64_t _win_seq = 0, _win_done = 0;
   std::vector<uint8_t> _pending;     // the newest picture, whole: frames and strips go into it
   int _w = 0, _h = 0;
+  ShownRows _shown_rows;             // ... and whose lines those are, picture by picture
+  std::shared_ptr<const PictureLayer> _layer;  // what lies over it (Frame::layer)
   int _dirty_lo = 0, _dirty_hi = 0;  // its rows that changed since the render thread last took them
   bool _pending_behind = false;      // ... which took all of it, buffer and all: _pending is an older picture
   double _top_t = 0, _bottom_t = 0;  // when the top / bottom line that came since was taken (0: none came)

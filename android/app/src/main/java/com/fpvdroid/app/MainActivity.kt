@@ -283,6 +283,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun applyPicture() {
         engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
         engine.setOsd(settings.osd)
+        engine.setOsdRecorded(settings.dvrOsd)
         engine.setHdzHide(settings.hdzHide)
         // Max screen Hz asks the display for another refresh rate
         if (::video.isInitialized) matchDisplay()
@@ -340,7 +341,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /**
      * HDZero's OSD font, the goggles' (assets/osd/BTFL_000.bmp, from hdzero-goggle: MIT), to the radio, which draws the
-     * flight controller's characters with it into the picture. Off the main thread: it is a 1.3 MB bitmap.
+     * flight controller's characters with it over the picture. Off the main thread: it is a 1.3 MB bitmap.
      */
     private fun loadOsdFont() {
         Thread {
@@ -372,7 +373,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (link.state != UsbLink.State.RUNNING || testRunning) return
         val hz = channelHz()
         if (hz <= 0) return
-        dvr.tuned(newFeed = fresh || settings.hdzero)
+        dvr.tuned(newFeed = fresh)
         noVideoFound = false
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
         engine.watch(hz, fresh, settings.hdzero)
@@ -456,11 +457,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onRecord() {
-        dvr.toggle(watchingAnalog())
+        dvr.toggle(watchingOnScreen())
         refresh()
     }
 
-    private fun watchingAnalog() = foreground && mode == Mode.WATCH && !settings.hdzero
+    private fun watchingOnScreen() = foreground && mode == Mode.WATCH
 
     /** What the DVR has to say ([dvr]). */
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
@@ -570,7 +571,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (!::menu.isInitialized) return
         val running = link.state == UsbLink.State.RUNNING
         val base = if (running) radioState() else linkState()
-        dvr.update(base.analogStd, watchingAnalog())
+        dvr.update(base.feed, watchingOnScreen())
         val st = base.copy(record = dvr.state)
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
@@ -646,7 +647,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
-            analogStd = if (mode == Mode.WATCH && locked) v?.analog else null)
+            feed = if (mode == Mode.WATCH && locked) v?.feed else null)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),
                 detail = getString(R.string.status_scanning_detail))

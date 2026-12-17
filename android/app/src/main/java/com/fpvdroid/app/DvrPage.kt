@@ -7,11 +7,13 @@ import android.widget.LinearLayout
 import android.widget.Toast
 
 /**
- * The menu's DVR tab, on [page]: Auto-record, the bitrate and the clips' folder (README's DVR settings). It changes
- * [Settings] itself; the clips are [DvrControl]'s. [standard]: the analog standard the menu's status last said a clip
- * would be, or is, recorded in (null: none), for the bitrates the encoder can do for it.
+ * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD in the clips, the bitrate and the clips' folder (README's
+ * DVR settings). It changes [Settings] itself, and says when the radio is to take the OSD switch ([osdChanged]); the
+ * clips are [DvrControl]'s. [feed]: what the menu's status last said a clip would be, or is, recorded of (null: none),
+ * for the bitrates the encoder can do for it.
  */
-internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> AnalogStd?) {
+internal class DvrPage(page: LinearLayout, private val s: Settings, private val osdChanged: () -> Unit,
+                       private val feed: () -> DvrFeed?) {
     private val ctx = page.context
     private val bitrateButton = PillButton(ctx, ctx.getString(s.dvrQuality.title)).apply { setOnClickListener { chooseQuality() } }
     /** The hardware encoders by picture format, once the app has asked the phone (null: not yet). */
@@ -33,6 +35,12 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
     init {
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_auto_record), ctx.getString(R.string.dvr_auto_record_detail),
             Toggle(ctx, s.autoRecord) { s.autoRecord = it }))
+        page.addView(divider(ctx))
+        page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_record_osd), ctx.getString(R.string.dvr_record_osd_detail),
+            Toggle(ctx, s.dvrOsd) {
+                s.dvrOsd = it
+                osdChanged()
+            }))
         page.addView(divider(ctx))
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_quality), ctx.getString(R.string.dvr_quality_detail), bitrateButton))
         page.addView(divider(ctx))
@@ -57,11 +65,18 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         sync()
     }
 
+    /** What a clip would be of: the feed locked to; before a lock, any of the channel's (analog's or HDZero's). */
+    private fun feeds() = feed()?.let { listOf(it) } ?: DvrFeed.of(s.hdzero)
+
+    private fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, policy: DvrBitrate): Boolean {
+        val feeds = feeds()
+        return DvrEncoders.supports(formats, feeds, s.wideFor(feeds.first()), policy)
+    }
+
     private fun chooseQuality() {
         val formats = formats
         val choices = DvrQuality.entries.filter { quality ->
-            quality == DvrQuality.CUSTOM || formats == null ||
-                DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(quality, s.dvrBitrate))
+            quality == DvrQuality.CUSTOM || formats == null || supports(formats, DvrBitrate(quality, s.dvrBitrate))
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) ctx.getString(R.string.dvr_quality_custom_choice) else
@@ -95,7 +110,7 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
             when {
                 rate == null -> input.error = ctx.getString(R.string.dvr_bitrate_not_a_number)
                 formats == null -> input.error = ctx.getString(R.string.dvr_bitrate_checking)
-                !DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
+                !supports(formats, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
                     input.error = ctx.getString(R.string.dvr_bitrate_unsupported)
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
@@ -105,19 +120,25 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         }
     }
 
-    // The first encoder's target and the standard it is for: the feed's once one locks; before that NTSC's and PAL's
-    // (at the aspect set), one figure for both where they agree. A custom target is the same for either.
+    // The first encoder's target and what it is for: the feed's once one locks; before that, on an analog channel
+    // NTSC's and PAL's (at the aspect set), one figure for both where they agree, and on an HDZero channel the span of
+    // its modes' (at the shape its VTX last said). A custom target is the same for any.
     private fun bitrateLabel(policy: DvrBitrate): String {
         val title = ctx.getString(policy.quality.title)
         if (policy.quality == DvrQuality.CUSTOM) return ctx.getString(R.string.dvr_quality_rates, title, bitrateMbps(policy.custom))
         val formats = formats ?: return title
-        val rates = (standard()?.let { listOf(it) } ?: AnalogStd.entries).mapNotNull { std ->
-            DvrEncoders.candidates(formats, std, s.wide, policy).firstOrNull()?.let { std.name to it.bitrate }
+        val rates = feeds().mapNotNull { feed ->
+            DvrEncoders.candidates(formats, feed, s.wideFor(feed), policy).firstOrNull()?.let { feed to it.bitrate }
         }
         val figures = when {
             rates.isEmpty() -> return title
+            rates.size == 1 -> "${rates[0].first.title} ${bitrateMbps(rates[0].second)}"
+            rates.all { it.first.hdzero } -> {
+                val (least, most) = rates.minOf { it.second } to rates.maxOf { it.second }
+                "HDZero " + if (least == most) bitrateMbps(least) else "${bitrateMbps(least)}–${bitrateMbps(most)}"
+            }
             rates.size == 2 && rates[0].second == rates[1].second -> "NTSC/PAL ${bitrateMbps(rates[0].second)}"
-            else -> rates.joinToString(", ") { (standard, rate) -> "$standard ${bitrateMbps(rate)}" }
+            else -> rates.joinToString(", ") { (feed, rate) -> "${feed.title} ${bitrateMbps(rate)}" }
         }
         return ctx.getString(R.string.dvr_quality_rates, title, figures)
     }

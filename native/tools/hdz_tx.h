@@ -42,6 +42,7 @@
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <random>
 #include <vector>
@@ -280,8 +281,9 @@ inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym,
 
 // ---- the data link ----
 
-// The VTX's status packet sent over and over, as the data link's cells: what dsp/hdz/datalink.cpp reads, backwards.
-// The packet (56 80, type ff, length 15, the 15 bytes, two checksums) and filler go 15 bytes to a block of 128 bits:
+// The VTX's status packet sent over and over, as the data link's cells: what dsp/hdz/datalink.cpp reads, backwards;
+// with an OSD character, also an OSD row (type 20: the 50 x 18 screen's row 0) holding it in its first column.
+// The packets (56 80, type, length, the bytes, two checksums) and filler go 15 bytes to a block of 128 bits:
 // the block's first byte marks it as in use and holds the sync word of its place in the cycle of 8 (the idle block's,
 // tables.h DL_IDLE, with its two top bits set), and the 15 bytes' bits follow, permuted (DL_PERM) and XORed with the
 // idle block's. Every bit goes through the convolutional code (K = 7, two outputs a bit), and its two outputs are the
@@ -289,17 +291,28 @@ inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym,
 class StatusLink {
 public:
   // status: the packet's first byte, the VTX's mode as the goggles read it (dsp/hdz/mode.h kStatusModes); ratio: its
-  // byte 15, the camera's shape (0xAA 4:3, 0x55 16:9); its other bytes are zero (no flight controller's name)
-  StatusLink(uint8_t status, uint8_t ratio) {
-    uint8_t packet[2 * 15] = {0x56, 0x80, 0xFF, 15, status};  // two blocks' bytes: zeros after it, which a reader skips
+  // byte 15, the camera's shape (0xAA 4:3, 0x55 16:9); its other bytes are zero (no flight controller's name).
+  // osd_char: a character code (+ 256: the font's second page) at the OSD's top left; 0: no OSD row.
+  StatusLink(uint8_t status, uint8_t ratio, int osd_char = 0) {
+    uint8_t packet[4 * 15] = {0x56, 0x80, 0xFF, 15, status};  // two blocks' bytes: zeros after it, which a reader skips
     packet[15] = ratio;
-    uint8_t &sum = packet[19], &crc = packet[20];
-    for (int i = 0; i < 19; i++) {
-      sum ^= packet[i], crc ^= packet[i];
-      for (int k = 0; k < 8; k++) crc = uint8_t(crc & 0x80 ? crc << 1 ^ 0xD5 : crc << 1);  // (the firmware's crc8)
+    const auto seal = [](uint8_t *p, int n) {  // the checksums after n bytes
+      uint8_t &sum = p[n], &crc = p[n + 1];
+      for (int i = 0; i < n; i++) {
+        sum ^= p[i], crc ^= p[i];
+        for (int k = 0; k < 8; k++) crc = uint8_t(crc & 0x80 ? crc << 1 ^ 0xD5 : crc << 1);  // (the firmware's crc8)
+      }
+    };
+    seal(packet, 19);
+    if (osd_char) {  // the next block's: 56 80 20 9, the columns' mask (7 bytes: column 0), the character, its page
+      uint8_t *row = &packet[2 * 15];
+      const uint8_t head[] = {0x56, 0x80, 0x20, 9, 1, 0, 0, 0, 0, 0, 0, uint8_t(osd_char), uint8_t(osd_char >> 8 & 1)};
+      std::copy(std::begin(head), std::end(head), row);
+      seal(row, 13);
     }
-    for (int place = 0; place < 8; place++) {  // the packet's first half in the even places, its second in the odd
-      const uint8_t *bytes = &packet[15 * (place % 2)], *idle = hdz::DL_IDLE[place];
+    const int halves = osd_char ? 4 : 2;  // the blocks the packets take
+    for (int place = 0; place < 8; place++) {  // the packets' blocks in turn: 0, 1 (, 2, 3), 0, 1 ...
+      const uint8_t *bytes = &packet[15 * (place % halves)], *idle = hdz::DL_IDLE[place];
       uint8_t *b = &_bits[128 * place], payload[120];
       for (int i = 0; i < 120; i++) payload[hdz::DL_PERM[i]] = bytes[i / 8] >> (7 - i % 8) & 1;
       for (int i = 0; i < 8; i++) b[i] = (idle[0] | 0xC0) >> (7 - i) & 1;
@@ -329,6 +342,7 @@ struct Options {
   // data link.
   int status = -1;
   int ratio = 0xAA;  // the camera's shape its status packet gives (Osd::status[11]: 0xAA 4:3, 0x55 16:9)
+  int osd_char = 0;  // with the data link, an OSD character it sends at the screen's top left (StatusLink); 0: none
   double offset_hz = 0;  // its centre (the channel), from the samples' centre
   double level = 150;    // the signal's rms in 12-bit ADC units (the radio's gain aims at 150: rules of HdzGain)
   double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
@@ -369,7 +383,7 @@ public:
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
     if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
     if (!_o.header_kind) _o.header_kind = [](int, int) { return false; };
-    if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
+    if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio), _o.osd_char);
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
     // proportion

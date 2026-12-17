@@ -178,7 +178,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         save.performClick()
         assertFalse(dialog.isShowing)
         assertEquals(8_750_000, savedSettings().dvrBitrate)
-        assertEquals(8_750_000, DvrFormat.sizes(AnalogStd.NTSC, false).first().mediaFormat("video/hevc", 8_750_000)
+        assertEquals(8_750_000, DvrFeed.NTSC.sizes(false).first().mediaFormat("video/hevc", 8_750_000)
             .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
         closeTheMenu()
         tapOn(pill(R.string.record))
@@ -194,7 +194,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun rejectedHevcEglSurfaceClosesBeforeAvcFeedsOnItsOwnThread() {
-        val output = DvrFormat.sizes(AnalogStd.PAL, false).single()
+        val output = DvrFeed.PAL.sizes(false).single()
         val candidates = listOf("video/hevc", "video/avc").map { mime ->
             DvrCandidate(output, DvrEncoder(mime, 1..12_000_000, mime), DEFAULT_DVR_BITRATE)
         }
@@ -219,32 +219,33 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun squareRasterAndCodecFallbackRespectTheRequestedRate() {
-        val (ntsc, cropped) = DvrFormat.sizes(AnalogStd.NTSC, false)
-        val pal = DvrFormat.sizes(AnalogStd.PAL, false).single()
+        val (ntsc, cropped) = DvrFeed.NTSC.sizes(false)
+        val pal = DvrFeed.PAL.sizes(false).single()
         val avc = DvrEncoder("avc", 1..20_000_000, "video/avc")
         val hevc = DvrEncoder("hevc", 1..10_000_000, "video/hevc")
         val formats = mapOf(ntsc to listOf(avc, hevc), cropped to listOf(hevc), pal to listOf(avc))
         val balanced = DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE)
         assertEquals(listOf(DvrCandidate(ntsc, hevc, 7_000_000), DvrCandidate(cropped, hevc, 7_000_000),
-            DvrCandidate(ntsc, avc, 8_000_000)), DvrEncoders.candidates(formats, AnalogStd.NTSC, false, balanced))
+            DvrCandidate(ntsc, avc, 8_000_000)), DvrEncoders.candidates(formats, DvrFeed.NTSC, false, balanced))
         val best = balanced.copy(quality = DvrQuality.BEST)
-        assertEquals(10_000_000, DvrEncoders.candidates(formats, AnalogStd.NTSC, false, best).first().bitrate)
+        assertEquals(10_000_000, DvrEncoders.candidates(formats, DvrFeed.NTSC, false, best).first().bitrate)
         val custom = DvrBitrate(DvrQuality.CUSTOM, 12_000_000)
         assertEquals(listOf(DvrCandidate(ntsc, avc, custom.custom)),
-            DvrEncoders.candidates(formats, AnalogStd.NTSC, false, custom))
-        assertTrue(DvrEncoders.supports(formats, null, false, custom))
-        assertFalse(DvrEncoders.supports(formats, null, false, custom.copy(custom = 21_000_000)))
+            DvrEncoders.candidates(formats, DvrFeed.NTSC, false, custom))
+        val analog = DvrFeed.of(hdzero = false)
+        assertTrue(DvrEncoders.supports(formats, analog, false, custom))
+        assertFalse(DvrEncoders.supports(formats, analog, false, custom.copy(custom = 21_000_000)))
         assertEquals(9_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
         // A 16:9 camera's clip is a raster of its own: no encoder for it, no recording offered.
-        assertTrue(DvrEncoders.candidates(formats, AnalogStd.NTSC, true, balanced).isEmpty())
-        assertFalse(DvrEncoders.supports(formats, AnalogStd.NTSC, true, balanced))
+        assertTrue(DvrEncoders.candidates(formats, DvrFeed.NTSC, true, balanced).isEmpty())
+        assertFalse(DvrEncoders.supports(formats, listOf(DvrFeed.NTSC), true, balanced))
 
         // Square pixels: every raster is the camera's shape (the decoder's picture over the rows it keeps), the
         // decoder's own rows within 0.2 %, the 480-line crop within 1 %; each has its bitrates.
         val any = DvrEncoder("any", 1..100_000_000, "video/hevc")
-        for (std in AnalogStd.entries) for (wide in listOf(false, true)) {
-            val lines = std.lines
-            DvrFormat.sizes(std, wide).forEachIndexed { i, size ->
+        for (std in analog) for (wide in listOf(false, true)) {
+            val lines = std.height
+            std.sizes(wide).forEachIndexed { i, size ->
                 val shape = (if (wide) 16.0 / 9 else 4.0 / 3) * lines / size.height
                 assertEquals("$size", shape, size.width.toDouble() / size.height, shape * if (i == 0) 0.002 else 0.01)
                 assertEquals("$size", if (i == 0) lines else lines - 4, size.height)
@@ -253,6 +254,109 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
                 assertTrue("$size", size in DvrFormat.all)
             }
         }
+
+        // HDZero: the decoder's own pixels where they are square already (720p60 shown at 4:3, the 540 modes), and
+        // widened as the goggles show the rest (720p60 at 16:9, 1080p30); 540's crop of 16s leaves out four rows at
+        // each edge. The 540 modes and 1080p30 have one shape whatever the VTX says.
+        assertEquals(listOf(DvrFormat(960, 720, 60)), DvrFeed.HDZERO_720P60.sizes(false))
+        assertEquals(listOf(DvrFormat(1280, 720, 60)), DvrFeed.HDZERO_720P60.sizes(true))
+        for (wide in listOf(false, true)) {
+            assertEquals(listOf(DvrFormat(720, 536, 90), DvrFormat(720, 528, 90)), DvrFeed.HDZERO_540P90.sizes(wide))
+            assertEquals(listOf(DvrFormat(720, 536, 60), DvrFormat(720, 528, 60)), DvrFeed.HDZERO_540P60.sizes(wide))
+            assertEquals(listOf(DvrFormat(1920, 1080, 30)), DvrFeed.HDZERO_1080P30.sizes(wide))
+        }
+        for (feed in DvrFeed.of(hdzero = true)) for (wide in listOf(false, true)) for (size in feed.sizes(wide)) {
+            assertTrue("$size", size.height <= feed.height && (feed.height - size.height) % 2 == 0)
+            assertTrue("$size", balanced.target(size, any) != null)
+            assertTrue("$size", size in DvrFormat.all)
+        }
+        assertEquals(11_000_000, balanced.target(DvrFormat(1280, 720, 60), any))
+        assertEquals(12_000_000, balanced.target(DvrFormat(1920, 1080, 30), any))
+    }
+
+    /** Each of the status's names for a picture is a feed, the HDZero modes of one raster and rate as one. */
+    @Test
+    fun theStatusNamesEachFeed() {
+        val named = mapOf("NTSC" to DvrFeed.NTSC, "PAL" to DvrFeed.PAL,
+            "HDZero 720p60" to DvrFeed.HDZERO_720P60, "HDZero 960x720p60" to DvrFeed.HDZERO_720P60,
+            "HDZero 540p90" to DvrFeed.HDZERO_540P90, "HDZero 540p90 crop" to DvrFeed.HDZERO_540P90,
+            "HDZero 540p60" to DvrFeed.HDZERO_540P60, "HDZero 1080p30" to DvrFeed.HDZERO_1080P30)
+        for ((std, feed) in named) assertEquals(std, feed, DvrFeed.named(std))
+        for (std in listOf("", "HDZero 1080p24", "HDZero 720p50", "hdzero 720p60")) assertEquals(std, null, DvrFeed.named(std))
+        assertEquals(DvrFeed.entries.toSet(), named.values.toSet())
+        assertEquals(listOf(DvrFeed.NTSC, DvrFeed.PAL), DvrFeed.of(hdzero = false))
+    }
+
+    /**
+     * An HDZero picture is recorded as an analog one: Record once it locks, the clip of the VTX's mode at the shape
+     * the VTX says, through a retune of the same channel, and ended by another channel. Auto-record takes it too.
+     */
+    @Test
+    fun anHdzeroPictureIsRecordedAtTheShapeItsVtxSays() {
+        savedSettings().hdzero = true
+        running()
+        assertTrue(fake.watchHdz)
+        fake.locked = true
+        fake.hdzAspect = "16:9"
+        advance(300)
+        closeTheMenu()
+        tapOn(pill("Record"))
+        assertEquals(DvrFeed.HDZERO_720P60, fake.clipFeed)
+        assertTrue("the VTX's shape, not the analog camera's", fake.clipWide)
+        assertEquals(11_000_000, fake.clipBitrate)
+        assertTrue(pill("Stop recording").isEnabled)
+        // the same channel tuned again for a setting: the clip goes on
+        activity.onBackPressed()
+        fades()
+        showTab("Signal")
+        pick(control(R.string.sample_rate) as Segmented, 1, 2)
+        assertEquals(call("watch", f2, false, "hdzero"), fake.calls("watch").last())
+        advance(300)
+        assertFalse(fake.clipStopped)
+        // a scan ends it
+        showTab("Channel")
+        click(pill("Scan"))
+        assertTrue(fake.clipStopped)
+        checkNotNull(fake.clipDone).invoke("Saved test clip")
+
+        fake.clipDone = null
+        fake.hdzStd = FakeEngine.Std("HDZero 540p90 crop", 90.0)
+        fake.finishScan(emptyList())
+        showTab("DVR")
+        click(control(R.string.dvr_auto_record))
+        advance(1500)
+        checkNotNull(fake.clipDone)
+        assertEquals(DvrFeed.HDZERO_540P90, fake.clipFeed)
+    }
+
+    /** HDZero: Record OSD (on by default) goes to the radio at once, and back on with the app's next start. */
+    @Test
+    fun recordHdzeroOsdIsASwitchTheRadioTakesAtOnce() {
+        assertTrue(savedSettings().dvrOsd)
+        running()
+        assertEquals(true, fake.osdRecorded)
+        showTab("DVR")
+        click(control(R.string.dvr_record_osd))
+        assertFalse(savedSettings().dvrOsd)
+        assertEquals(false, fake.osdRecorded)
+        assertEquals("the OSD is still shown", true, fake.osdShown)
+        click(control(R.string.dvr_record_osd))
+        assertTrue(savedSettings().dvrOsd)
+        assertEquals(true, fake.osdRecorded)
+    }
+
+    @Test
+    fun bitrateChooserShowsHdzerosRates() {
+        savedSettings().hdzero = true
+        running()
+        showTab("DVR")
+        assertEquals("Balanced · HDZero 8–12 Mb/s", (control(R.string.dvr_quality) as PillButton).text.toString())
+        fake.locked = true
+        advance(300)
+        assertEquals("Balanced · HDZero 720p60 10 Mb/s", (control(R.string.dvr_quality) as PillButton).text.toString())
+        fake.hdzStd = FakeEngine.Std("HDZero 1080p30", 30.0)
+        advance(300)
+        assertEquals("Balanced · HDZero 1080p30 12 Mb/s", (control(R.string.dvr_quality) as PillButton).text.toString())
     }
 
     @Test

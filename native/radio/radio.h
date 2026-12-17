@@ -53,7 +53,7 @@ class Radio {
 public:
   // frames: the watched channel's pictures, on the decode thread, past the FrameGate; in strips while
   // PictureOpts::strips is on (low latency: Frame::y0, y1). Their LineTimes say when the adapter took them.
-  // keep: offered each analog picture shown, after frames has had it (PictureKeeper: the DVR).
+  // keep: offered each picture shown, analog or HDZero, after frames has had it (PictureKeeper: the DVR).
   explicit Radio(FrameSink frames, PictureKeeper keep = {});
   ~Radio();
   Radio(const Radio &) = delete;
@@ -105,7 +105,7 @@ public:
   // Two-antenna video (diversity.h). Takes effect at once (no retune; HDZero starts its decoder again, which locks
   // within a frame or two). Off by default.
   void set_diversity(Diversity d) { _diversity = d; }
-  // HDZero's OSD, drawn into its pictures (osd_draw.h): the font (0xAARRGGBB pixels, w x h; false: too small), and
+  // HDZero's OSD, drawn over its pictures (osd_draw.h): the font (0xAARRGGBB pixels, w x h; false: too small), and
   // whether it is drawn (on by default; without a font it is not). Any thread, at once.
   bool set_osd_font(const uint32_t *argb, int w, int h) { return _hdz_settings.osd.set_font(argb, w, h); }
   void set_osd_shown(bool on) { _hdz_settings.osd_shown = on; }

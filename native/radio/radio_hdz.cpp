@@ -48,7 +48,7 @@ void Radio::handle_watch_hdz(Bank &b) {
                                       : "one antenna",
             _hdz_band == hdz::Band::Narrow ? ", narrow band" : "");
     auto made = std::make_unique<HdzWatch>(HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band},
-                                           _hdz_settings, _gate.sink());
+                                           _hdz_settings, _gate.sink(), _gate.keeper());
     KP_LOGI("radio: HDZero's resampler in %s floats", made->half_floats() ? "16-bit" : "32-bit");
     std::lock_guard<std::mutex> l(_m);
     _hdz = std::move(made);

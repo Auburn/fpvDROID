@@ -30,15 +30,17 @@ class FakeEngine : Engine, Recorder {
     @Volatile var clipStopped = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
+    var clipFeed: DvrFeed? = null
     var clipWide = false
     var clipBitrate = 0
     override fun formats() = DvrFormat.all
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
     var clips = DvrClips(0, 0, 0)
     override fun clips() = clips
-    override fun start(std: AnalogStd, wide: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
+    override fun start(feed: DvrFeed, wide: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
+        clipFeed = feed
         clipWide = wide
-        clipBitrate = DvrEncoders.candidates(formats(), std, wide, bitrate).first().bitrate
+        clipBitrate = DvrEncoders.candidates(formats(), feed, wide, bitrate).first().bitrate
         clipStopped = false
         clipDone = done
         return object : Clip {
@@ -93,8 +95,11 @@ class FakeEngine : Engine, Recorder {
     var hdzUndecoded: String? = null
     /** HDZero: the shape the VTX says its picture is ("16:9", "4:3"), in the status while a picture comes; null: not said. */
     var hdzAspect: String? = null
-    /** HDZero's OSD drawn into the picture, as last set; null: never. */
+    /** HDZero's OSD drawn over the picture, as last set; null: never. */
     var osdShown: Boolean? = null
+        private set
+    /** HDZero's OSD recorded in the clips, as last set; null: never. */
+    var osdRecorded: Boolean? = null
         private set
     /** HDZero's blocks received badly hidden, as last set; null: never. */
     var hdzHide: Boolean? = null
@@ -239,7 +244,7 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean) {
         if (hdzero) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
-        if (fresh || hdzero) endClip()
+        if (fresh) endClip()
         if (!isOpen) return
         watchHz = hz
         watchHdz = hdzero
@@ -346,6 +351,7 @@ class FakeEngine : Engine, Recorder {
     // HDZero's OSD is kept apart from the calls: the switch is sent again with every picture setting, and the font
     // comes from a thread of its own at launch
     @Synchronized override fun setOsd(on: Boolean) { osdShown = on }
+    @Synchronized override fun setOsdRecorded(on: Boolean) { osdRecorded = on }
     // (the same for hiding HDZero's bad blocks)
     @Synchronized override fun setHdzHide(on: Boolean) { hdzHide = on }
 

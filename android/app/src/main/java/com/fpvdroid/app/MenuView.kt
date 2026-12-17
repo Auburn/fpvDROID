@@ -59,8 +59,8 @@ data class MenuState(
     val sweeping: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
-    /** The analog standard of the picture watched, once the decoder has locked to it; null: none (or HDZero). */
-    val analogStd: AnalogStd? = null,
+    /** What the picture watched is (an analog standard or an HDZero mode), once the decoder has locked to it; null: none. */
+    val feed: DvrFeed? = null,
     /** The Record button (DvrControl): once a clip is started, Stop stays through a loss of sync. */
     val record: RecordState = RecordState.Off,
 ) {
@@ -93,7 +93,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onRecord()
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
-        /** A picture switch changed. */
+        /** A picture switch changed (or the DVR tab's HDZero OSD switch). */
         fun onPicture()
         /** A signal setting changed. */
         fun onSignal()
@@ -229,7 +229,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.DVR -> page().also { dvrPage = DvrPage(it, s) { state.record.std } }
+            Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onPicture) { state.record.feed } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -881,7 +881,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     fun render(new: MenuState) {
-        val standardChanged = new.record.std != state.record.std
+        val standardChanged = new.record.feed != state.record.feed
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)

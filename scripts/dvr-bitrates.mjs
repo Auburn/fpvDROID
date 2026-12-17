@@ -12,7 +12,8 @@ if (sha !== 'be69eb42e332dcc0c6c5989efdb1bd4e206e3bc7b3c7ca403efe525145439b40') 
 }
 const db = new DatabaseSync(file, { readOnly: true });
 const feeds = [[768, 576, 50], [1024, 576, 50], [646, 484, 60], [640, 480, 60], [860, 484, 60], [864, 480, 60],
-               [960, 720, 60], [720, 536, 60], [720, 536, 90], [1440, 1080, 30]];
+               [960, 720, 60], [1280, 720, 60], [720, 536, 90], [720, 528, 90], [720, 536, 60], [720, 528, 60],
+               [1920, 1080, 30]];
 
 // Select measured chipset curves for SDR AVC High / HEVC Main, one-second keyframes,
 // no B-frames and no vendor tuning. Ignore fallback aliases of chipsets already counted.

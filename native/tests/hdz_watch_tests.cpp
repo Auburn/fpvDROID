@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -28,6 +29,7 @@
 
 #include "hdz_tx.h"
 #include "hdz_watch.h"
+#include "osd_draw.h"
 #include "stream88xx.h"
 
 using namespace kp;
@@ -59,11 +61,12 @@ struct Missing {
   size_t pairs = 0;  // (fewer than a bank)
 };
 static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA,
-                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30) {
+                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30, int osd_char = 0) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
   o.ratio = ratio;
+  o.osd_char = osd_char;
   o.offset_hz = kOffsetHz;
   o.snr_db = snr_db;
   o.b_gain = 0.8;
@@ -330,6 +333,151 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   CHECK(same == static_cast<int>(got[1].pictures.size()));
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
+}
+
+// A keeper (the DVR) takes every finished picture's storage, after the sink has had the frame, and gives a spare for
+// the next, as the DVR's queue does (render/dvr_queue.h): one of the size of the mode's picture, holding a picture long
+// gone, and never one the watch still reads (Frame::rest). The pictures it keeps are the whole-frame watch's, none
+// written to after it took them; and in strips the preview the sink builds from the new lines alone is, after every
+// strip, the picture as it stands (its lower lines from the picture kept).
+static void a_watch_keeps_pictures_for_the_dvr(const Banks &banks, const hdz::Mode &mode) {
+  const auto hash = [](const uint8_t *p, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+  };
+  const size_t bytes = size_t(mode.w) * mode.h * 4;
+  std::vector<uint64_t> whole;  // the whole-frame watch's pictures, without a keeper
+  {
+    HdzWatch::Settings settings;
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, mode.band}, settings, [&](const Frame &f) {
+      if (f.finished()) whole.push_back(hash(f.data, size_t(f.width) * f.height * 4));
+    });
+    play(watch, banks, 2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  for (const bool strips : {false, true}) {
+    HdzWatch::Settings settings;
+    settings.strips = strips;
+    struct Kept {
+      PictureBuffer picture;
+      uint64_t hash;
+    };
+    std::deque<Kept> kept;  // the last few, as the queue's slots hold them
+    std::vector<uint64_t> pictures;
+    std::vector<uint8_t> preview, snapshot;
+    int strips_seen = 0, torn = 0, wrong_size = 0, written_after = 0, not_finished = 0;
+    {
+      HdzWatch watch({kOffsetHz, Diversity::Off, true, mode.band}, settings, [&](const Frame &f) {
+        strips_seen++;
+        preview.resize(bytes);
+        snapshot.resize(bytes);
+        f.copy_rows(preview.data(), f.y0, f.y1);
+        f.copy_rows(snapshot.data(), 0, f.height);
+        torn += preview != snapshot;
+      }, [&](const Frame &f, PictureBuffer &picture) {
+        not_finished += !f.finished();
+        wrong_size += picture->size() < bytes || f.data != picture->data();
+        PictureBuffer spare;
+        while (kept.size() >= 3) {  // the oldest goes back to the pool once the watch reads it no more
+          Kept &k = kept.front();
+          written_after += hash(k.picture->data(), bytes) != k.hash;
+          if (k.picture.use_count() == 1) spare = std::move(k.picture);
+          kept.pop_front();
+        }
+        if (!spare) spare = std::make_shared<std::vector<uint8_t>>(bytes);
+        std::fill(spare->begin(), spare->end(), 0xa5);  // a picture long gone
+        const uint64_t h = hash(picture->data(), bytes);
+        pictures.push_back(h);
+        picture.swap(spare);
+        kept.push_back({std::move(spare), h});
+      });
+      play(watch, banks, 2);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    for (const Kept &k : kept) written_after += hash(k.picture->data(), bytes) != k.hash;
+    const auto in_whole = [&](uint64_t h) { return std::count(whole.begin(), whole.end(), h) > 0; };
+    const int same = static_cast<int>(std::count_if(pictures.begin(), pictures.end(), in_whole));
+    if (g_verbose)
+      std::printf("%s kept%s: %zu pictures (%d the whole-frame watch's) of %zu, %d frames; torn previews %d, written "
+                  "after keeping %d\n",
+                  mode.name, strips ? " in strips" : "", pictures.size(), same, whole.size(), strips_seen, torn,
+                  written_after);
+    CHECK(pictures.size() >= whole.size() * 9 / 10 && !pictures.empty());
+    CHECK(same == static_cast<int>(pictures.size()));
+    CHECK(torn == 0 && wrong_size == 0 && written_after == 0 && not_finished == 0);
+    CHECK(strips ? strips_seen >= static_cast<int>(pictures.size()) * 3 : strips_seen == static_cast<int>(pictures.size()));
+  }
+}
+
+// HDZero's OSD is a layer over the pictures (Frame::layer), not in them: from a VTX whose data link sends character 65
+// at the OSD's top left, whole frames and strips. The pictures the keeper takes (the DVR's) are those of a watch that
+// shows no OSD. Once the data link's row has come (a matter of the threads' timing) every frame has the layer, of the
+// picture's size: the character as OsdPainter draws it, the rest clear. A watch that shows no OSD has none.
+static void the_osd_is_a_layer_over_the_pictures() {
+  const hdz::Mode &m = hdz::k720p60;
+  const Banks banks = banks_of_the_vtx(m, 0x99, 0xAA, kSeconds, {}, 30, 65);
+  // a font of 16 x 32 glyphs: glyph g's pixels all (g, 255 - g, 7) but its left column, transparent grey
+  const int fw = 16 * OsdPainter::kGlyphW, fh = 32 * OsdPainter::kGlyphH;
+  std::vector<uint32_t> font(size_t(fw) * fh);
+  for (int y = 0; y < fh; y++)
+    for (int x = 0; x < fw; x++) {
+      const uint32_t g = uint32_t((y / OsdPainter::kGlyphH) * 16 + x / OsdPainter::kGlyphW) & 0xff;
+      font[size_t(y) * fw + x] = x % OsdPainter::kGlyphW == 0 ? 0xff7f7f7fu : 0xff000000u | g << 16 | (255 - g) << 8 | 7u;
+    }
+  const size_t bytes = size_t(m.w) * m.h * 4;
+  std::vector<uint8_t> expected(bytes);  // the layer
+  {
+    OsdPainter painter;
+    CHECK(painter.set_font(font.data(), fw, fh));
+    hdz::Osd osd;
+    osd.cols = 50, osd.rows = 18, osd.cell[0][0] = 65;
+    painter.draw(osd, expected.data(), m.w, m.h);
+  }
+  const auto hash = [](const uint8_t *p, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+  };
+  std::vector<uint64_t> plain;  // the pictures of the watch that shows no OSD
+  for (const bool shown : {false, true})
+    for (const bool strips : {false, true}) {
+      HdzWatch::Settings settings;
+      CHECK(settings.osd.set_font(font.data(), fw, fh));
+      settings.osd_shown = shown;
+      settings.strips = strips;
+      std::vector<uint64_t> pictures;
+      int frames = 0, layered = 0, wrong = 0, after_none = 0;
+      {
+        HdzWatch watch({kOffsetHz, Diversity::Off, true, m.band}, settings, [&](const Frame &f) {
+          frames++;
+          if (!f.layer) {
+            after_none += layered > 0;  // once there it stays
+            return;
+          }
+          layered++;
+          std::vector<uint8_t> got(bytes, 1);
+          uint64_t seen = 0;
+          f.layer->changes(seen, [&](int lo, int hi, const uint8_t *px) {
+            std::copy_n(px, size_t(hi - lo) * m.w * 4, got.data() + size_t(lo) * m.w * 4);
+          });
+          wrong += f.layer->width != f.width || f.layer->height != f.height || got != expected;
+        }, [&](const Frame &, PictureBuffer &picture) { pictures.push_back(hash(picture->data(), bytes)); });
+        play(watch, banks, 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      if (!shown) plain.insert(plain.end(), pictures.begin(), pictures.end());
+      const int unlike = static_cast<int>(std::count_if(pictures.begin(), pictures.end(), [&](uint64_t h) {
+        return std::find(plain.begin(), plain.end(), h) == plain.end();
+      }));
+      if (g_verbose)
+        std::printf("OSD %s%s: %zu pictures (%d not the plain watch's), %d frames, %d with the layer (%d wrong)\n",
+                    shown ? "shown" : "not shown", strips ? ", in strips" : "", pictures.size(), unlike, frames, layered,
+                    wrong);
+      CHECK(static_cast<int>(pictures.size()) >= static_cast<int>(2 * kSeconds * m.fps()) / 3);  // (a_watch's third)
+      CHECK(unlike == 0 && wrong == 0 && after_none == 0);
+      CHECK(shown ? 2 * layered > frames : layered == 0);
+    }
 }
 
 // Samples that never reach the watch (as when the adapter loses a bank, or the front end's queue a block): here as many
@@ -688,6 +836,9 @@ int main(int argc, char **argv) {
   a_watch_turns_hiding_off_and_on();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
+  a_watch_keeps_pictures_for_the_dvr(banks, hdz::k720p60);
+  a_watch_keeps_pictures_for_the_dvr(banks_of_the_vtx(hdz::k1080p30), hdz::k1080p30);
+  the_osd_is_a_layer_over_the_pictures();
   a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
   a_watch_whose_samples_stop(banks);

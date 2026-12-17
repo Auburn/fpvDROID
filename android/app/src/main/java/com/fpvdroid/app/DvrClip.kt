@@ -22,8 +22,8 @@ import kotlin.concurrent.thread
  * [open], [run] and [close].
  */
 internal object DvrInput {
-    /** A clip of pictures [lines] high (0: none could be made). */
-    external fun begin(lines: Int): Long
+    /** A clip of the decoder's pictures, [width] x [height] (0: none could be made). */
+    external fun begin(width: Int, height: Int): Long
     /** The clip takes no more pictures; its input worker draws out those queued. Again: nothing more. */
     external fun detach(handle: Long)
     /** Detached, by [detach] or by the radio. */
@@ -77,8 +77,8 @@ internal fun <T : Any> startDvrCandidate(candidates: List<DvrCandidate>, start: 
  * the pictures into the encoder, and a second worker drains the encoder to disk. A full codec surface can block
  * its submitter: draining on a separate thread lets the encoder keep returning output even during a slow swap.
  */
-internal class AnalogDvr(private val context: Context, private val std: AnalogStd, private val wide: Boolean,
-                         private val policy: DvrBitrate) : Clip {
+internal class DvrClip(private val context: Context, private val feed: DvrFeed, private val wide: Boolean,
+                       private val policy: DvrBitrate) : Clip {
     @Volatile private var abandoned = false   // the encoder failed or the file could not be written: no end of stream
     @Volatile private var inputError: Exception? = null
     @Volatile private var eosAt = 0L
@@ -86,7 +86,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
 
     /** On the main thread, as is [done]. The handle stays valid until both workers have returned. */
     fun start(done: (String) -> Unit) {
-        handle = DvrInput.begin(std.lines)
+        handle = DvrInput.begin(feed.width, feed.height)
         check(handle != 0L) { str(R.string.dvr_no_input) }
         val main = Handler(Looper.getMainLooper())
         thread(name = "DVR output") {
@@ -143,7 +143,7 @@ internal class AnalogDvr(private val context: Context, private val std: AnalogSt
     private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
 
     private fun startEncoder(): Started {
-        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, std, wide, policy)
+        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, feed, wide, policy)
         return startDvrCandidate(candidates) { (output, encoder, bitrate) ->
             var codec: MediaCodec? = null
             var surface: Surface? = null

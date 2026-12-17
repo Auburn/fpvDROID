@@ -167,8 +167,9 @@ private:
 };
 }  // namespace
 
-HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames)
-    : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz, setup.band), _band(setup.band) {
+HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames, PictureKeeper keep)
+    : _setup(setup), _set(settings), _frames(std::move(frames)), _keep(std::move(keep)), _rs(setup.shift_hz, setup.band),
+      _band(setup.band) {
   if (best()) _active = 0;
   if (two()) _threads.emplace_back([this] { resample_b_loop(); });
   _threads.emplace_back([this] { frontend_loop(); });
@@ -388,14 +389,23 @@ void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
   CoreKeeper cores("hdz decode", _setup.fast_cores);
   // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
-  std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
+  PictureBuffer rgbx = std::make_shared<std::vector<uint8_t>>(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
   const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
+  // Where the keeper (the DVR) took a finished picture and gave other storage for the next (_keep), the picture it
+  // took, until the next is finished: the frames say that its lines below theirs are there (Frame::rest), and rows
+  // the stream skipped are taken from it. drawn: rgbx's lines [0, drawn) are the stream's since then (none after a
+  // swap: the storage given holds a picture long gone). topped: the picture has had its top rows since the shape
+  // was set (none of it is still the black of a new shape), so that it is whole once its last rows come.
+  PictureBuffer before;
+  int drawn = 0;
+  bool topped = false;
   // Settings::hide: what each block of rgbx was last shown from and how long it has been kept (blocks.h Hide), while
   // hiding is on
   hdz::HideState hidden;
   bool hiding = false;
   RowPair rows(_setup.fast_cores, _repins);
   hdz::Osd osd;
+  OsdLayer osd_layer;  // ... as the layer over the pictures
   Load load(_load_decode);
   uint64_t decoded = 0, decoded_at_last = 0;
   Cells f;
@@ -403,26 +413,41 @@ void HdzWatch::decode_loop() {
     if (_dq.pop(f, kPopMs, _stop)) {
       const auto ta = Clock::now();
       const hdz::Mode &m = *f.mode;
-      if (&m != shape) std::fill(rgbx.begin(), rgbx.end(), 0), shape = &m;  // another shape: black until its rows come
+      const size_t line = size_t(m.w) * 4;
+      if (&m != shape) {  // another shape: black until its rows come
+        rgbx->assign(line * m.h, 0);
+        before.reset();
+        shape = &m, drawn = 0, topped = false;
+      }
       const int y0 = 8 * f.row0, y1 = 8 * f.row1;
+      if (before && y0 > drawn)  // rows the stream skipped, or the top a swap left: the picture kept's
+        std::memcpy(rgbx->data() + drawn * line, before->data() + drawn * line, (y0 - drawn) * line);
+      topped |= y0 == 0;
+      drawn = std::max(drawn, y1);
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
       const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
-      rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0, hide ? &h : nullptr);
-      // the OSD into those lines, as the data link has it now (opaque; every pixel under it is the picture's again each
-      // time, a block that is kept too: blocks.h Hide)
-      if (_set.osd_shown && _set.osd.has_font()) {
+      rows.decode(f.cells, m, rgbx->data() + y0 * line, f.row1 - f.row0, hide ? &h : nullptr);
+      const bool finished = f.row1 == m.rows;
+      if (finished) before.reset();  // all of its lines are this picture's
+      Frame out{rgbx->data(), m.w, m.h, y0, y1, f.times, before ? before->data() : nullptr};
+      if (_set.osd_shown && _set.osd.has_font()) {  // the OSD over it, as the data link has it now
         {
           std::lock_guard<std::mutex> l(_sm);
           osd = _osd;
         }
-        _set.osd.draw(osd, rgbx.data(), m.w, m.h, y0, y1);
+        out.layer = osd_layer.update(_set.osd, osd, m.w, m.h);
       }
-      _frames(Frame{rgbx.data(), m.w, m.h, y0, y1, f.times});
-      if (f.row1 == m.rows) {  // (a frame is counted at its last rows)
+      _frames(out);
+      if (finished) {  // (a frame is counted at its last rows)
         decoded++;
         _last_frame_ms = ms_now();
+        if (_keep && topped) {
+          PictureBuffer drawn_into = rgbx;
+          _keep(out, rgbx);
+          if (rgbx != drawn_into) before = std::move(drawn_into), drawn = 0;  // kept: the next is drawn into a spare
+        }
       }
       load.add(since_s(ta));
       _cpool.give(std::move(f.cells));

@@ -6,7 +6,10 @@
 // native/tools/kp_render.cpp, off screen) and calls init(), then upload() / draw(), all on that one thread.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
+
+#include "layer_texture.h"
 
 namespace kp {
 
@@ -71,6 +74,11 @@ public:
   // the last upload (y1 < 0: to the bottom; low latency, PictureOpts::strips): only those go to the GPU, unless the
   // frame's size has changed too.
   void upload(const uint8_t *rgbx, int width, int height, int y0 = 0, int y1 = -1);
+  // What is shown over the picture from now on (HDZero's OSD), of the picture's size; null: nothing.
+  void set_layer(std::shared_ptr<const PictureLayer> layer) { _layer = std::move(layer); }
+  // The picture's lines [lo, hi), without the layer, into the same lines of another texture of its size (of any
+  // context of the share group), on the GPU. False: not that size, or no picture.
+  bool copy_lines(unsigned texture, int width, int height, int lo, int hi);
   void clear();  // no picture: the NO SIGNAL card until the next upload
   bool has_picture() const { return _have; }
   // The whole viewport, into framebuffer `target` (0 = the window surface).
@@ -86,7 +94,18 @@ public:
 
 private:
   void ensure_card(float aspect, const std::string &label);
-  void quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic);
+  // A shader program and its uniforms
+  struct Program {
+    unsigned id = 0;
+    int rect = -1, size = -1, gain = -1, alpha = -1, bicubic = -1, clip = -1, radius = -1;
+  };
+  // Where a picture goes: its rectangle in clip space, its window in framebuffer pixels, the window's corners
+  struct Place {
+    float rect[4], clip[4], radius;
+  };
+  static Program make_program(bool layered);
+  void quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, float alpha,
+            bool bicubic);
   // draw() and draw_band(): the scene, the whole viewport (cleared first) or only what shows the picture's rows
   // between band[0] and band[1] (fractions of its height, top first).
   void paint(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, const float *band);
@@ -100,13 +119,14 @@ private:
     ViewOpts view;
     Scene scene;
   } _drawn;
-  unsigned _prog = 0;
+  std::shared_ptr<const PictureLayer> _layer;
+  LayerTexture _layer_tex;
+  unsigned _copy_fbo = 0;
+  Program _plain, _layered;  // a picture or the card; a picture with _layer over it
   unsigned _vbo = 0, _vao = 0, _tex = 0, _card = 0;
   int _tex_w = 0, _tex_h = 0, _card_w = 0, _card_h = 0;
   std::string _card_label;  // what the card made says
   bool _have = false;
-  // uniform locations
-  int _u_rect = -1, _u_size = -1, _u_gain = -1, _u_alpha = -1, _u_bicubic = -1, _u_clip = -1, _u_radius = -1;
 };
 
 }  // namespace kp

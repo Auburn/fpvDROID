@@ -164,13 +164,15 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 
 ### Recording
 
-You can record NTSC or PAL on any analog band, including Raceband and Lowband. HDZero is currently live-view only.
+You can record NTSC or PAL on any analog band, including Raceband and Lowband, and HDZero in every mode the app
+shows (720p60, 960x720p60, 540p90, 540p90 crop, 540p60 and 1080p30).
 
 1. Open the channel's picture full screen. Once the picture locks, tap **Record** in the top right.
 2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or open the
    folder from **Menu → DVR**.
 
-Each clip is a video-only MP4 of the received picture, including the camera's on-screen display.
+Each clip is a video-only MP4 of the received picture, including the on-screen display. An analog OSD is part of
+the received picture and is always recorded; HDZero's can be left out (**HDZero: Record OSD**, below).
 Changing channels or starting a scan saves the current clip.
 
 #### DVR settings
@@ -179,8 +181,9 @@ Open **Menu → DVR** to change how clips start and stop or how much storage the
 
 | Setting | What it does | Default |
 |---|---|---|
-| Auto-record | Starts a clip after one second of stable analog video, and saves it when the picture starts fading to colour bars. | Off |
-| Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the standard it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**), NTSC's and PAL's before that. **Custom bitrate...** lets you enter an exact target. | Balanced |
+| Auto-record | Starts a clip after one second of stable video, and saves it when the picture starts fading to colour bars. | Off |
+| HDZero: Record OSD | Records the flight controller's characters in HDZero clips. Off, they are still shown on screen but the clips have the picture alone. | On |
+| Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the feed it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**, **Balanced · HDZero 720p60 10 Mb/s**); before that NTSC's and PAL's on an analog channel, the range of HDZero's modes on an HDZero channel (**Balanced · HDZero 8–12 Mb/s**). **Custom bitrate...** lets you enter an exact target. | Balanced |
 | Recordings | How many clips the app has made, their total size and length. **Open** shows the folder in the phone's file app. | |
 
 With **Auto-record** on, each time the signal returns starts a new clip. To keep one clip open through brief
@@ -192,7 +195,19 @@ effect when recording starts. PAL clips are 768 × 576 (4:3) or 1024 × 576 (16:
 For NTSC, the app first tries 646 × 484 (4:3) or 860 × 484 (16:9) at 60 fps and the selected bitrate with each
 codec. If that size fails, it tries 640 × 480 or 864 × 480 at the same rate, which omits two rows from the top
 and two from the bottom of the received picture.
-The [DVR technical notes](docs/development.md#android-analog-dvr) describe how the app selects an encoder.
+
+HDZero clips take the shape the goggles would show, which the VTX reports, and the mode's frame rate:
+
+| Mode | Clip |
+|---|---|
+| 720p60, 960x720p60 | 960 × 720 (4:3 camera) or 1280 × 720 (16:9 camera), 60 fps |
+| 540p90, 540p90 crop | 720 × 536, 90 fps |
+| 540p60 | 720 × 536, 60 fps |
+| 1080p30 | 1920 × 1080, 30 fps |
+
+If an encoder refuses 536 lines, the app tries 528, which omits four rows from the top and four from the bottom.
+A change of mode with a different picture size saves the clip.
+The [DVR technical notes](docs/development.md#android-dvr) describe how the app selects an encoder.
 
 ### When something goes wrong
 

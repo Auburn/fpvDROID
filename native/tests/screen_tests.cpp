@@ -12,6 +12,7 @@
 
 #include "latency.h"
 #include "dvr_queue.h"
+#include "shown_picture.h"
 
 using namespace kp;
 
@@ -117,29 +118,29 @@ static void the_window_for_the_app_and_the_log() {
   CHECK(none.find("\"refresh_hz\":0.0,\"front\":false}") != std::string::npos);
 }
 
-// The worker is given the very storage the decoder drew into, and the decoder a spare for the next: three pictures
-// queued, a fourth dropped with the decoder's storage left where it was, then all three read in order.
+// The worker is given the very storage the decoder drew into, and the decoder a spare for the next: four pictures
+// queued, a fifth dropped with the decoder's storage left where it was, then all four read in order.
 static void dvr_queue_moves_pictures_and_drops_when_full() {
   DvrQueue q(1, 2);
   PictureBuffer picture = std::make_shared<std::vector<uint8_t>>(8, 0);
   const Frame f{picture->data(), 1, 2, 0, 2, {1, 2}};
   const uint8_t *first = picture->data();
-  for (int i = 1; i <= 3; ++i) {
+  for (int i = 1; i <= 4; ++i) {
     const uint8_t *drawn = picture->data();
     (*picture)[0] = uint8_t(i);
     q.keep(f, picture);
-    CHECK(picture->data() != drawn && picture->size() == 8);
+    CHECK(picture->data() != drawn && picture->size() == 8 && q.waiting() == unsigned(i));
   }
   const auto *held = q.front();
   CHECK(held && held->rgbx->data() == first && (*held->rgbx)[0] == 1 && held->captured_ns == 2000000000);
   const uint8_t *drawn = picture->data();
   q.keep(f, picture);
   CHECK(q.dropped == 1 && picture->data() == drawn);
-  for (int i = 1; i <= 3; ++i) {
+  for (int i = 1; i <= 4; ++i) {
     CHECK(q.front() && (*q.front()->rgbx)[0] == i);
     q.release();
   }
-  CHECK(!q.front());
+  CHECK(!q.front() && q.waiting() == 0);
   Frame other = f;
   other.height = 3;  // a picture of another shape (another standard's): the clip ends
   q.keep(other, picture);
@@ -209,7 +210,61 @@ static void dvr_reader_sleeps_until_offered() {
   CHECK(Clock::now() - t0 < milliseconds(900));
 }
 
+// Whose lines the render thread finds in its texture when it looks, as strips come in between its looks, and which of
+// them it copies for the DVR then: a finished picture's at once; the next one's only when a quarter of a picture came
+// since its last look (it is behind); none that a later picture has come over, and none where lines are missing.
+static void the_screen_knows_whose_lines_it_holds() {
+  const auto is = [](const ShownLines &l, uint64_t id, int lo, int hi) { return l.id == id && l.lo == lo && l.hi == hi; };
+  ShownRows r;
+  CHECK(!r.post(4, 8, 8) && !r.take().count);  // begun in the middle of a picture
+  CHECK(!r.post(0, 1, 8) && !r.take().count);  // too few lines to copy yet
+  CHECK(!r.post(1, 2, 8) && !r.post(2, 3, 8));
+  ShownCopies c = r.take();
+  CHECK(c.count == 1 && c.lines[0].id && is(c.lines[0], c.lines[0].id, 0, 3) && !r.take().count);
+  CHECK(!r.post(3, 4, 8) && !r.take().count);
+  const uint64_t first = r.post(4, 8, 8);
+  CHECK(first && first == c.lines[0].id);
+  // the next picture's first strip before the look: the end of the first, then the start of the next, each its own
+  CHECK(!r.post(0, 2, 8));
+  c = r.take();
+  CHECK(c.count == 2 && is(c.lines[0], first, 3, 8) && c.lines[1].id > first && is(c.lines[1], c.lines[1].id, 0, 2));
+  const uint64_t second = c.lines[1].id;
+  CHECK(!r.take().count);
+  // the screen a whole picture behind: the one it never saw whole is not copied
+  CHECK(!r.post(2, 6, 8) && r.post(6, 8, 8) == second);
+  const uint64_t third = r.post(0, 8, 8);
+  CHECK(third > second);
+  c = r.take();
+  CHECK(c.count == 1 && is(c.lines[0], third, 0, 8));
+  // most of a picture behind: the lines of the finished one that the next came over are left out
+  CHECK(!r.post(0, 1, 8) && !r.post(1, 3, 8));
+  c = r.take();
+  const uint64_t fourth = c.lines[0].id;
+  CHECK(c.count == 1 && fourth > third && is(c.lines[0], fourth, 0, 3));
+  CHECK(r.post(3, 8, 8) == fourth && !r.post(0, 5, 8));
+  c = r.take();
+  CHECK(c.count == 2 && is(c.lines[0], fourth, 5, 8) && is(c.lines[1], c.lines[1].id, 0, 5));
+  r.post(6, 7, 8);  // a strip was lost
+  CHECK(!r.take().count);
+  r.post(0, 4, 8);  // a picture left unfinished, and the next one whole
+  const uint64_t last = r.post(0, 8, 8);
+  c = r.take();
+  CHECK(c.count == 1 && is(c.lines[0], last, 0, 8));
+  r.clear();
+  const uint64_t fresh = r.post(0, 8, 8);
+  CHECK(fresh > last && r.take().count == 1);
+  // a screen that looks after every strip copies each picture once, whole
+  for (int picture = 1; picture <= 3; picture++)
+    for (int lo = 0; lo < 8; lo++) {
+      const uint64_t id = r.post(lo, lo + 1, 8);
+      c = r.take();
+      if (lo < 7) CHECK(!id && !c.count);
+      else CHECK(id == fresh + picture && c.count == 1 && is(c.lines[0], id, 0, 8));
+    }
+}
+
 int main() {
+  the_screen_knows_whose_lines_it_holds();
   dvr_queue_moves_pictures_and_drops_when_full();
   frame_rows_come_from_rest_below_the_strip();
   dvr_reader_sleeps_until_offered();

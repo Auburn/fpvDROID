@@ -60,8 +60,9 @@ class Settings(private val prefs: SharedPreferences) {
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')
-    // dvr: Auto-record starts a clip when an analog picture locks and saves it when the picture fades
+    // dvr: Auto-record starts a clip when a picture locks and saves it when the picture fades
     var autoRecord by pref("auto_record", false)
+    var dvrOsd by pref("dvr_osd", true)                      // HDZero's OSD in the clips (else on screen only)
     var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
     var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)
     val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)

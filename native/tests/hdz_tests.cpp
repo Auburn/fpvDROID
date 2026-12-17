@@ -1423,7 +1423,56 @@ static void a_burst_of_misread_headers() {
   }
 }
 
-// The OSD drawn into the picture (osd_draw.h): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
+// The OSD as a layer (OsdLayer): as rows change, appear and empty, another grid, size or font, it is what OsdPainter
+// draws on a clear picture; and one who takes only the lines that changed (PictureLayer::changes) has the same, with no
+// more than those rows' lines sent.
+static void the_osd_layer_follows_the_screen() {
+  const int fw = 16 * 24, fh = 32 * 36;
+  std::vector<uint32_t> font(size_t(fw) * fh);
+  for (size_t i = 0; i < font.size(); i++) font[i] = i % 5 == 0 ? 0xff7f7f7fu : 0xff000000u | uint32_t(i * 2654435761u >> 8);
+  kp::OsdPainter p;
+  kp::OsdLayer layer;
+  hdz::Osd osd;
+  CHECK(!layer.update(p, osd, 960, 720));  // no font
+  CHECK(p.set_font(font.data(), fw, fh));
+  CHECK(!layer.update(p, osd, 960, 720));  // no row yet
+  std::vector<uint8_t> copy, want;
+  std::shared_ptr<const kp::PictureLayer> last;
+  uint64_t seen = 0;
+  uint32_t seed = 7;
+  const auto random = [&](int n) { return int((seed = seed * 1664525u + 1013904223u) >> 16) % n; };
+  osd.cols = 50, osd.rows = 18;
+  int w = 960, h = 720;
+  for (int step = 0; step < 60; step++) {
+    const int r = random(osd.rows);
+    for (int c = 0; c < osd.cols; c++) osd.cell[r][c] = uint16_t(step % 7 == 3 ? 0 : random(3) ? random(512) : 0);
+    if (step == 20) w = 720, h = 536;
+    if (step == 30) osd.cols = 53, osd.rows = 20;
+    if (step == 40) w = 1440, h = 1080;
+    if (step == 50) {
+      font[100] ^= 0xff;
+      CHECK(p.set_font(font.data(), fw, fh));
+    }
+    const auto now = layer.update(p, osd, w, h);
+    CHECK(now && now->width == w && now->height == h);
+    if (!now) return;
+    const bool fresh = now != last;
+    if (fresh) copy.assign(size_t(w) * h * 4, 1), seen = 0, last = now;
+    int lines = 0;
+    now->changes(seen, [&](int lo, int hi, const uint8_t *px) {
+      lines += hi - lo;
+      std::memcpy(copy.data() + size_t(lo) * w * 4, px, size_t(hi - lo) * w * 4);
+    });
+    want.assign(size_t(w) * h * 4, 0);
+    p.draw(osd, want.data(), w, h);
+    CHECK(copy == want);
+    CHECK(fresh ? lines == h : lines <= 36 * h / 720 + 2 * kp::PictureLayer::kBand);
+    CHECK(layer.update(p, osd, w, h) == now);
+    now->changes(seen, [&](int, int, const uint8_t *) { CHECK(!"nothing changed"); });
+  }
+}
+
+// The OSD drawn into a picture (osd_draw.h OsdPainter::draw, as onto its layer): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
 // the picture's width, its own colours, its transparent grey left out; nothing without a font or a screen.
 static void the_osd_in_the_picture() {
   // a font of 16 x 32 glyphs: glyph g's pixels all (g, 255 - g, 7) but its left column, transparent grey
@@ -1604,7 +1653,7 @@ static const TestCase kCases[] = {
     KP_CASE(the_frames_room),
     KP_CASE(the_picture),
     KP_CASE(the_pixels_and_their_clip),
-    KP_CASE(the_osd_in_the_picture),
+    KP_CASE(the_osd_in_the_picture), KP_CASE(the_osd_layer_follows_the_screen),
     KP_CASE(hdz_channels_worth_trying),
     KP_CASE(hdz_tries_from_the_band_picture),
     KP_CASE(the_scans_try),

@@ -15,6 +15,7 @@
 #include <cstring>
 #include <vector>
 
+#include "picture_layer.h"
 #include "video_std.h"
 
 namespace kp {
@@ -42,6 +43,8 @@ struct Frame {
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
   const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
+  // What is shown over the picture and is not in it: HDZero's OSD. Null: nothing.
+  std::shared_ptr<const PictureLayer> layer = {};
   // Lines [lo, hi) of the picture as it stands into dst (rows of width * 4 bytes, line 0 first)
   void copy_rows(uint8_t *dst, int lo, int hi) const {
     const size_t stride = static_cast<size_t>(width) * 4;

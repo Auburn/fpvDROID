@@ -1,6 +1,7 @@
 // fpvDROID radio: HDZero's OSD (the flight controller's characters, from the VTX's data link: dsp/hdz/datalink.h)
-// drawn into the picture itself, so that it is wherever the picture is on screen: fitted, cropped, side by side for
-// goggles, in the menu's preview.
+// drawn as a layer over the picture, of its size (dsp/picture_layer.h), so that it is wherever the picture is on
+// screen: fitted, cropped, side by side for goggles, in the menu's preview. It is not in the picture: the DVR records
+// it or leaves it out.
 //
 // Laid out as the HDZero goggles lay it out (hdzero-goggle src/core/osd.c, as kepyur's OsdView does): the 50 x 18 grid
 // at (20, 40) of a 1280 x 720 screen, in glyphs of 24 x 36 px (any other grid, 53 x 20, centred). That screen is as
@@ -14,9 +15,11 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "datalink.h"
+#include "picture_layer.h"
 
 namespace kp {
 
@@ -26,7 +29,11 @@ public:
   // The font as 0xAARRGGBB pixels (as Android's Bitmap.getPixels gives them), w x h: at least 16 x 32 glyphs. Any
   // thread. False: too small (nothing is drawn).
   bool set_font(const uint32_t *argb, int w, int h);
-  bool has_font() const;
+  bool has_font() const { return font_serial() != 0; }
+  // Another number with each font (0: none)
+  unsigned font_serial() const;
+  // The lines of a picture h lines high that the OSD's row r is drawn on: [first, second)
+  static std::pair<int, int> row_lines(const hdz::Osd &osd, int h, int r);
   // Into a w x h picture of RGBX bytes (HDZero's 960 x 720): the screen in osd. Only cells that are not empty are
   // touched, and of those only the glyph's pixels that are not transparent change (the others are written back as
   // they were: the picture must be the caller's alone while this runs).
@@ -41,6 +48,20 @@ private:
   };
   mutable std::mutex _m;  // _font itself (set_font against draw)
   std::shared_ptr<const Font> _font;
+  unsigned _font_serial = 0;
+};
+
+// The OSD as the layer over a watch's pictures, kept as the data link has it: only the rows that changed are drawn
+// again. The decode thread's.
+class OsdLayer {
+public:
+  // The layer for pictures of w x h, brought up to osd; null: nothing to draw with (no font), or no OSD yet.
+  std::shared_ptr<const PictureLayer> update(const OsdPainter &painter, const hdz::Osd &osd, int w, int h);
+
+private:
+  std::shared_ptr<PictureLayer> _layer;  // another one for another size, grid or font
+  hdz::Osd _drawn;                       // what is on it
+  unsigned _font = 0;
 };
 
 }  // namespace kp
