@@ -152,7 +152,7 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
   itself when 40 keeps dropping out.
 - Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
   other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
-  them without a jump in the picture. Off uses one antenna.
+  them without a jump in the picture.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
 - Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the

@@ -59,9 +59,13 @@ class RadioStatus private constructor(s: JSONObject) {
         }
     }
 
-    /** The two antennas, each alone and in the stream out (dB), as [diversity] has them; on Best, [active] is the one in use (0 A, 1 B). */
+    /**
+     * The two antennas, each alone and in the stream out (dB), as [diversity] has them; on Best, [active] is the one in
+     * use (0 A, 1 B). [diversity] null: antenna A alone (the radio's "off": an adapter with one path, or before a
+     * watch's first bank).
+     */
     class Antennas(o: JSONObject) {
-        val diversity = o.optString("diversity").let { d -> Diversity.entries.firstOrNull { it.name.equals(d, ignoreCase = true) } } ?: Diversity.OFF
+        val diversity = o.optString("diversity").let { d -> Diversity.entries.firstOrNull { it.name.equals(d, ignoreCase = true) } }
         val active = o.optInt("active")
         val snrA = o.num("snr_a")
         val snrB = o.num("snr_b")

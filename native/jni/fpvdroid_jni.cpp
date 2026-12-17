@@ -242,10 +242,10 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setGain(JNIEnv *, jclass
   return g_radio && g_radio->set_gain(db);
 }
 
-// mode: 0 = Off (antenna A), 1 = Combine, 2 = Best (the cleaner antenna alone): Radio::set_diversity
+// mode: 1 = Combine, 2 = Best (the cleaner antenna alone): Radio::set_diversity. The app has no Off (antenna A
+// alone): Best costs little more. The radio still uses A alone where the adapter has one path, and its tools can ask.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setDiversity(JNIEnv *, jclass, jint mode) {
-  if (g_radio)
-    g_radio->set_diversity(mode == 1 ? Diversity::Combine : mode == 2 ? Diversity::Best : Diversity::Off);
+  if (g_radio) g_radio->set_diversity(mode == 1 ? Diversity::Combine : Diversity::Best);
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setBlindSpotRepair(JNIEnv *, jclass, jboolean on) {

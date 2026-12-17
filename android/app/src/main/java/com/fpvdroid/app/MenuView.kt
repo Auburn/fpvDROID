@@ -764,11 +764,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }.sized(dpi(184f))))
         p.addView(divider(context))
         p.addView(SettingRow(context, str(R.string.diversity), str(R.string.diversity_detail),
-            Segmented(context, listOf(str(R.string.diversity_off), str(R.string.diversity_best), str(R.string.diversity_combine)),
+            Segmented(context, listOf(str(R.string.diversity_best), str(R.string.diversity_combine)),
                 Diversity.entries.indexOf(s.diversity)) { i ->
                 s.diversity = Diversity.entries[i]
                 on.onSignal()
-            }.sized(dpi(216f))))
+            }.sized(dpi(184f))))
         p.addView(divider(context))
         // at 20 MS/s the stream is too narrow to sit beside the channel, and the radio stays centred whatever this says
         offsetRow = SettingRow(context, str(R.string.offset_tune), str(R.string.offset_tune_detail),

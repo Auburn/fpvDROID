@@ -382,7 +382,6 @@ class MainActivityScenariosTest : AppHarness() {
         val repair = call("setBlindSpotRepair", true)
         val combine = call("setDiversity", Diversity.COMBINE.code)
         val best = call("setDiversity", Diversity.BEST.code)
-        val off = call("setDiversity", Diversity.OFF.code)
 
         fake.clearCalls()
         pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s
@@ -390,38 +389,33 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().rate40)
 
         fake.clearCalls()
-        pick(control(R.string.diversity) as Segmented, 1, 3)   // Best
+        pick(control(R.string.diversity) as Segmented, 0, 2)   // Best
         assertChanges(at20, auto, best, repair, call("setOffsetTuning", true))   // at once: no re-watch
         assertEquals(Diversity.BEST, savedSettings().diversity)
 
         fake.clearCalls()
-        pick(control(R.string.diversity) as Segmented, 0, 3)   // Off
-        assertChanges(at20, auto, off, repair, call("setOffsetTuning", true))
-        assertEquals(Diversity.OFF, savedSettings().diversity)
-
-        fake.clearCalls()
         pick(control(R.string.sample_rate) as Segmented, 0, 2)   // back to 40
-        assertChanges(at40, auto, off, repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertChanges(at40, auto, best, repair, call("setOffsetTuning", true), call("watch", f2, false))
 
         fake.clearCalls()
         click(control(R.string.offset_tune))
-        assertChanges(at40, auto, off, repair, call("setOffsetTuning", false), call("watch", f2, false))
+        assertChanges(at40, auto, best, repair, call("setOffsetTuning", false), call("watch", f2, false))
         assertFalse(savedSettings().offsetTune)
 
         fake.clearCalls()
         click(control(R.string.blind_spot_repair))   // off, for a phone short of processing: at once, no re-watch
-        assertChanges(at40, auto, off, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(at40, auto, best, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertFalse(savedSettings().blindSpotRepair)
 
         fake.clearCalls()
-        pick(control(R.string.diversity) as Segmented, 2, 3)   // Combine again
+        pick(control(R.string.diversity) as Segmented, 1, 2)   // Combine again
         assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
     }
 
     /**
      * The Signal tab's line for the antennas: on Combine each and the two together (HDZero combines in its decoder, with
-     * no figure for the two), on Best each and the one in use, on Off none.
+     * no figure for the two), on Best each and the one in use, with one antenna (the radio's "off") none.
      */
     @Test
     fun theSignalTabSaysWhatDiversityMakesOfTheAntennas() {
@@ -444,17 +438,26 @@ class MainActivityScenariosTest : AppHarness() {
         assertNull(antennas())
     }
 
-    /** Diversity was a switch: a phone that had it saved keeps what it chose, on as Combine and off as Off. */
+    /**
+     * Diversity had an Off, and before that was a switch: a phone that had Off saved, or the switch off, gets Best (the
+     * cheap one); the switch on is Combine.
+     */
     @Test
-    fun aSavedDiversitySwitchBecomesCombineOrOff() {
-        fun saved(on: Boolean?): Diversity {
+    fun aSavedDiversityOffBecomesBest() {
+        fun saved(on: Boolean? = null, mode: String? = null): Diversity {
             val p = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
-            p.edit().clear().apply { if (on != null) putBoolean("diversity", on) }.commit()
+            p.edit().clear().apply {
+                if (on != null) putBoolean("diversity", on)
+                if (mode != null) putString("diversity_mode", mode)
+            }.commit()
             return Settings(app).diversity
         }
-        assertEquals(Diversity.COMBINE, saved(null))   // nothing saved: the default, Combine
-        assertEquals(Diversity.COMBINE, saved(true))
-        assertEquals(Diversity.OFF, saved(false))
+        assertEquals(Diversity.COMBINE, saved())   // nothing saved: the default, Combine
+        assertEquals(Diversity.COMBINE, saved(on = true))
+        assertEquals(Diversity.BEST, saved(on = false))
+        assertEquals(Diversity.BEST, saved(mode = "OFF"))
+        assertEquals(Diversity.BEST, saved(on = true, mode = "OFF"))
+        assertEquals(Diversity.COMBINE, saved(on = false, mode = "COMBINE"))   // a mode saved is what counts
         Settings(app).diversity = Diversity.BEST   // and once chosen, the choice is what is read
         assertEquals(Diversity.BEST, Settings(app).diversity)
     }

@@ -145,9 +145,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
   --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
   repaired whole; without it, of the path not in use only the eighth that is judged is read (but for the live SNR's
-  12 ms every half second). Off: antenna A alone. A phone that had the
-  old switch saved gets Combine for on and Off for off), tune beside the channel (keeps the
-  picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
+  12 ms every half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A
+  phone that had Off saved, or the old switch off, gets Best; the switch on, Combine), tune beside the channel (keeps
+  the picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
   `KP_DC` below), gain (automatic: 30 dB, where a weak analog signal is clearest, back up at once when the stream
@@ -841,10 +841,10 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   near the ADC's top, rms 1230 to 1380, pulls A's mean to 2.3 to 7.6); on an empty channel A's is 5.5 dB over the noise.
   (kepyur's notes, "Two antennas", give B ~21 and A 2.4 in the recordings of 2026-11-24.) kepyur's resampler took it out
   only when asked (`remove_dc()`), with two antennas combined; every `Resampler` now takes it out, of whatever it is
-  given (the mean of each 4096 inputs, a running mean of the last 64, off the blocks after it), so one antenna
-  (Diversity Off), the scan's HDZero try and `hdz_replay` have it out as Combine had. Best's selector goes on taking
-  each antenna's own out first (`select.h`): a change of antenna is a step in the offset, which the resampler's one
-  running mean would be wrong about for milliseconds; after the selector the resampler finds nothing left.
+  given (the mean of each 4096 inputs, a running mean of the last 64, off the blocks after it), so one antenna (an
+  adapter with one path), the scan's HDZero try and `hdz_replay` have it out as Combine had. Best's selector goes on
+  taking each antenna's own out first (`select.h`): a change of antenna is a step in the offset, which the resampler's
+  one running mean would be wrong about for milliseconds; after the selector the resampler finds nothing left.
   With no signal (`n40_a`, the phone's recording of an empty channel, 2.4 s), main cb757c2 / with this: with one antenna
   the front end found a "prefix" in every try (the offset agrees with itself at any lag) and the band's mask passed (one
   strong bin), so it locked and unlocked 1344 times, 560 a second, and its thread took 17 to 22 % of a PC core (the
@@ -1306,10 +1306,10 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   kepyur's measurements; `gain_control.h` has it as the app's pick for an HDZero watch). It is written to the chip
   while the stream runs, and a stretch is summed of the banks the chip took at the gain in use alone (their
   stamps), as analog's readings are. Manual gain holds.
-- **Diversity**: Off is antenna A; Combine is the decoder's own, carrier by carrier with each antenna's channel
+- **Diversity**: Combine is the decoder's own, carrier by carrier with each antenna's channel
   and noise; Best is one antenna at a time through the one-antenna decoder, leaving the one in use only while it
   reads under 20 dB (`native/dsp/hdz/select.h`). A change makes a new decoder (it locks in a frame or two); the
-  gain stays where it was.
+  gain stays where it was. An adapter with one path is watched on antenna A alone.
 - **Tuning**: always 40 MS/s, the hardware centre on the 5 MHz grid point nearest the channel (tuning beside the
   channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback. The blocks its stream loses
   while the phone is busy are counted as an analog watch's are (`"late_busy"`), for the "can't keep up" advice.

@@ -63,13 +63,13 @@ internal class StatusWords(private val ctx: Context) {
         return listOfNotNull(radio, delay?.let { pictureDelay(it) }, st.antennas?.let { antennas(it, st.hdzero) }).joinToString("\n")
     }
 
-    /** Both antennas and what is made of the two; null: Diversity is off. */
+    /** Both antennas and what is made of the two; null: one antenna is all there is. */
     private fun antennas(a: RadioStatus.Antennas, hdzero: Boolean): String? {
         val use = when (a.diversity) {
             // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
             Diversity.COMBINE -> if (hdzero) str(R.string.stats_combined) else ctx.getString(R.string.stats_together, a.snrC)
             Diversity.BEST -> str(if (a.active == 1) R.string.stats_using_b else R.string.stats_using_a)
-            Diversity.OFF -> return null
+            null -> return null
         }
         return ctx.getString(R.string.stats_antennas, a.snrA, a.snrB) + SEP + use
     }

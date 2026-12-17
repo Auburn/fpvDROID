@@ -116,7 +116,6 @@
     <string name="sample_rate_20" translatable="false">20</string>
     <string name="diversity">Diversity</string>
     <string name="diversity_detail">Combine adds both of the adapter\'s antennas. Best uses the cleaner one, for less processing</string>
-    <string name="diversity_off">Off</string>
     <string name="diversity_best">Best</string>
     <string name="diversity_combine">Combine</string>
     <string name="offset_tune">Tune beside the channel</string>
@@ -280,8 +279,8 @@
     <string name="status_ready">Ready</string>
     <string name="status_ready_detail">Pick a channel, or scan.</string>
     <string name="status_ready_nothing_found">Scan found no video. Pick a channel or scan again.</string>
-    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off.</string>
-    <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best or Off.</string>
+    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best.</string>
+    <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best.</string>
     <!-- after overload_advice on the Signal tab -->
     <string name="overload_rate_advice">Or set Sample rate to 20.</string>
     <!-- %1$s: the HDZero mode the VTX is in ("1080p24") -->
