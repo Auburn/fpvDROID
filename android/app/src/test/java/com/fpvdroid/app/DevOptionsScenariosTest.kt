@@ -1,0 +1,264 @@
+package com.fpvdroid.app
+
+import android.content.Intent
+import android.view.View
+import android.widget.LinearLayout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+/**
+ * The Signal tab's Developer options: an IQ capture (one zip: the samples packed, their .json, .seq and the logs) and the
+ * logs alone, saved to Download/fpvDROID. Against the fake native side (the packing itself: kp_radio_tests).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
+class DevOptionsScenariosTest : MenuScenarioSteps() {
+    private fun row(title: Int) = control(title).parent as SettingRow
+    private fun words(title: Int) = row(title).detailView.text.toString()
+
+    private fun openDevOptions() {
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        layOut()
+    }
+
+    /** The prefix of the last recording asked for: a path without endings. */
+    private fun asked(): String = checkNotNull(fake.last("record")).args[1] as String
+
+    /** Let time pass until the row titled [title] says what [cond] wants (work off the UI thread, then a poll). */
+    private fun waitForWords(title: Int, what: String, cond: (String) -> Boolean) = waitUntil(what) {
+        advance(50)
+        cond(words(title))
+    }
+
+    @Test
+    fun aButtonAtTheFootOfTheSignalTabShowsTheDeveloperOptions() {
+        running()
+        showTab(R.string.tab_signal)
+        val button = pill(R.string.dev_options)
+        val page = button.parent as LinearLayout
+        assertTrue(button.isShown)
+        // under everything else the tab has (its settings and its figures), with only its own rows after it, hidden
+        assertTrue(page.indexOfChild(button) > page.indexOfChild(row(R.string.gain)))
+        val after = (page.indexOfChild(button) + 1 until page.childCount).map { page.getChildAt(it) }
+        assertTrue(after.isNotEmpty() && after.all { it.visibility == View.GONE })
+        assertTrue(after.contains(row(R.string.dev_capture)))
+        click(button)
+        assertTrue(row(R.string.dev_capture_length).isShown && row(R.string.dev_capture).isShown)
+        assertTrue(row(R.string.dev_logs).isShown && row(R.string.dev_files).isShown)
+        assertEquals(str(R.string.dev_options_hide), button.text.toString())
+        // the size of a capture at the length and the sample rate set
+        assertEquals("About 1.6 GB at 40 MS/s, both antennas, before packing", words(R.string.dev_capture_length))
+        layOut()
+        pick(control(R.string.dev_capture_length) as Segmented, 2, 3)
+        assertEquals("About 3.2 GB at 40 MS/s, both antennas, before packing", words(R.string.dev_capture_length))
+        click(pill(R.string.dev_options_hide))
+        assertFalse(row(R.string.dev_capture).isShown)
+        assertEquals(str(R.string.dev_options), button.text.toString())
+    }
+
+    @Test
+    fun aCaptureIsOneZipOfTheSamplesPackedWithTheirJsonSeqAndLogs() {
+        File(app.getExternalFilesDir(null) ?: app.filesDir, "fpvdroid.log").writeText("12:00:00.000 I status: watch 5760.0 MHz\n")
+        running()
+        openDevOptions()
+        pick(control(R.string.dev_capture_length) as Segmented, 0, 3)   // 2 s
+        click(pill(R.string.dev_capture_button))
+        val prefix = asked()
+        val name = File(prefix).name
+        assertEquals(2.0, fake.last("record")!!.args[0])
+        assertTrue(name, name.matches(Regex("rec-\\d{8}-\\d{6}")))
+        assertEquals(activity.dataDir().absolutePath, File(prefix).parent)
+        advance(300)
+        assertEquals(str(R.string.dev_capture_waiting), words(R.string.dev_capture))
+        assertEquals(str(R.string.cancel), (control(R.string.dev_capture) as PillButton).text.toString())
+
+        fake.recordingRuns(doneS = 1.5)
+        advance(300)
+        assertEquals("Capturing 1.5 of 2 s", words(R.string.dev_capture))
+        assertEquals(str(R.string.dev_capture_running), (control(R.string.dev_capture) as PillButton).text.toString())
+        assertFalse(control(R.string.dev_capture).isEnabled)
+        click(pill(R.string.save))   // the logs meanwhile
+        waitUntil("the logs saved") { folder.files.keys.any { it.startsWith("fpvdroid-log-") } }
+
+        fake.recordingEnds("whole")
+        waitForWords(R.string.dev_capture, "the capture saved") { it.startsWith("Saved") }
+        // one file: the zip
+        assertEquals(setOf("$name.zip"), folder.files.keys.filter { it.startsWith(name) }.toSet())
+        val zip = folder.files.getValue("$name.zip")
+        assertEquals("application/zip", zip.mime)
+        assertEquals("Saved $name.zip · ${sizeWords(app.resources, zip.bytes.size.toLong())}", words(R.string.dev_capture))
+        // the samples packed by the radio (the fake's: a mark, then path A's bytes and path B's), in its banks
+        assertEquals(FakeEngine.Call("packCapture", listOf("$name.cs16", "${name}_b.cs16", 250L, 4096)), fake.last("packCapture"))
+        val entries = unzip(zip.bytes)
+        assertEquals(listOf("$name.pk48", "$name.json", "$name.seq", "$name-log.txt"), entries.keys.toList())
+        assertArrayEquals("PK48".toByteArray() + ByteArray(1000) { it.toByte() } + ByteArray(1000) { it.toByte() },
+            entries.getValue("$name.pk48"))
+        assertArrayEquals(ByteArray(1000) { it.toByte() }, entries.getValue("$name.seq"))
+        // the recording's .json, for the .pk48 (wifi-sdr's keys): both antennas in it, no path_b file
+        val json = org.json.JSONObject(entries.getValue("$name.json").decodeToString())
+        assertEquals("pk48", json.getString("format"))
+        assertEquals("$name.pk48", json.getString("pk48"))
+        assertEquals(250L, json.getLong("samples"))
+        assertEquals(4096, json.getInt("bank_samples"))
+        assertEquals("ab", json.getString("path"))
+        assertEquals(4, json.getInt("dma"))
+        assertEquals("$name.seq", json.getString("seq"))
+        assertEquals(40000000L, json.getLong("sample_rate"))
+        assertEquals(5770000000L, json.getLong("centre_hz"))
+        assertEquals(-1000000L, json.getLong("shift_hz"))
+        assertFalse(json.has("path_b") || json.has("cut_short"))
+        // the logs, as Save logs writes them
+        val log = entries.getValue("$name-log.txt").decodeToString()
+        assertTrue(log, log.startsWith("fpvDROID ") && log.contains("==== fpvdroid.log ====\n12:00:00.000 I status: watch"))
+        // the recording's own files gone once it is saved
+        assertTrue(activity.dataDir().listFiles()!!.none { it.name.startsWith(name) })
+        assertTrue(control(R.string.dev_capture).isEnabled)
+        assertEquals(str(R.string.dev_capture_button), (control(R.string.dev_capture) as PillButton).text.toString())
+    }
+
+    /** A zip's entries, in order: name to bytes. */
+    private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
+        val out = LinkedHashMap<String, ByteArray>()
+        java.util.zip.ZipInputStream(bytes.inputStream()).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                out[e.name] = z.readBytes()
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun aCaptureCutShortIsSavedAndOneThatCannotBeginSaysSo() {
+        running()
+        openDevOptions()
+        click(pill(R.string.dev_capture_button))
+        val name = File(asked()).name
+        fake.recordingRuns(doneS = 0.5)
+        advance(300)
+        fake.recordingEnds("cut")   // the adapter closed: what was written stays, without its .json
+        waitForWords(R.string.dev_capture, "the capture saved") { it.startsWith("Cut short") }
+        val zip = folder.files.getValue("$name.zip")
+        assertEquals("Cut short when the adapter closed. Saved what came: $name.zip · ${sizeWords(app.resources, zip.bytes.size.toLong())}",
+            words(R.string.dev_capture))
+        // packed in the radio's banks, the instants both files have; a .json from what the app knows
+        assertEquals(FakeEngine.Call("packCapture", listOf("$name.cs16", "${name}_b.cs16", 250L, DevTools.BANK)), fake.last("packCapture"))
+        val entries = unzip(zip.bytes)
+        assertEquals(listOf("$name.pk48", "$name.json", "$name.seq", "$name-log.txt"), entries.keys.toList())
+        val json = org.json.JSONObject(entries.getValue("$name.json").decodeToString())
+        assertEquals("pk48", json.getString("format"))
+        assertTrue(json.getBoolean("cut_short"))
+        assertEquals(40000000L, json.getLong("sample_rate"))   // the watch's, as the status said it
+        assertEquals(250L, json.getLong("samples"))
+        assertEquals(DevTools.BANK, json.getInt("bank_samples"))
+        assertFalse(json.has("centre_hz"))
+
+        click(pill(R.string.dev_capture_button))
+        fake.recordingFails()
+        advance(300)
+        assertEquals(str(R.string.dev_capture_not_written), words(R.string.dev_capture))
+        assertTrue(control(R.string.dev_capture).isEnabled)
+    }
+
+    @Test
+    fun aCaptureWaitingCanBeTakenBack() {
+        running()
+        openDevOptions()
+        click(pill(R.string.dev_capture_button))
+        advance(300)
+        click(pill(R.string.cancel))
+        assertEquals(FakeEngine.Call("record", listOf(0.0, "")), fake.last("record"))
+        advance(300)
+        assertEquals(str(R.string.dev_capture_detail), words(R.string.dev_capture))
+        // and a new one can be asked for at once
+        click(pill(R.string.dev_capture_button))
+        assertTrue((fake.last("record")!!.args[0] as Double) > 0)
+    }
+
+    @Test
+    fun aFailedSaveSaysWhyKeepsTheRecordingAndTheNextCaptureCanBeMade() {
+        running()
+        openDevOptions()
+        click(pill(R.string.dev_capture_button))
+        val name = File(asked()).name
+        folder.failOn = "$name.zip"
+        fake.recordingRuns(doneS = 5.0)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the save failed") { it.startsWith("Not saved") }
+        assertEquals("Not saved: no room for $name.zip", words(R.string.dev_capture))
+        assertTrue(control(R.string.dev_capture).isEnabled)
+        // what the radio wrote stays where it is
+        assertEquals(setOf("$name.cs16", "${name}_b.cs16", "$name.seq", "$name.json"),
+            activity.dataDir().listFiles()!!.map { it.name }.filter { it.startsWith(name) }.toSet())
+
+        // the native side that cannot pack it
+        folder.failOn = null
+        fake.packFails = true
+        click(pill(R.string.dev_capture_button))
+        val second = File(asked()).name
+        assertTrue(second != name)   // its own name, though made in the same second
+        fake.recordingRuns(doneS = 5.0)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the second save failed") { it.endsWith("could not be packed") }
+        assertEquals("Not saved: $second.cs16 could not be packed", words(R.string.dev_capture))
+        assertFalse(folder.files.containsKey("$second.zip"))
+    }
+
+    @Test
+    fun thePackExtraZipsARecordingAlreadyInTheAppsFolder() {
+        running()
+        val dir = activity.dataDir()
+        File(dir, "rec-1.cs16").writeBytes(ByteArray(4096 * 4) { 1 })   // path A alone, no .json: the extra's own
+        controller.newIntent(Intent().putExtra("pack", "rec-1"))
+        waitUntil("the zip saved") { folder.files.containsKey("rec-1.zip") && !File(dir, "rec-1.cs16").exists() }
+        assertEquals(FakeEngine.Call("packCapture", listOf("rec-1.cs16", "", 4096L, DevTools.BANK)), fake.last("packCapture"))
+        val json = org.json.JSONObject(unzip(folder.files.getValue("rec-1.zip").bytes).getValue("rec-1.json").decodeToString())
+        assertEquals("a", json.getString("path"))
+        assertFalse(json.has("dma") || json.has("seq"))
+    }
+
+    @Test
+    fun savingTheLogsWritesOneTextFileWithTheAppsLogInIt() {
+        File(app.getExternalFilesDir(null) ?: app.filesDir, "fpvdroid.log").writeText("12:00:00.000 I status: watch 5760.0 MHz\n")
+        running()
+        openDevOptions()
+        click(pill(R.string.save))
+        waitUntil("the logs saved") { folder.files.keys.any { it.startsWith("fpvdroid-log-") } }
+        val (name, saved) = folder.files.entries.single { it.key.startsWith("fpvdroid-log-") }.toPair()
+        assertTrue(name, name.matches(Regex("fpvdroid-log-\\d{8}-\\d{6}\\.txt")))
+        assertEquals("text/plain", saved.mime)
+        val text = saved.bytes.decodeToString()
+        assertTrue(text, text.startsWith("fpvDROID "))
+        assertTrue(text, text.contains("\nsettings: ") && text.contains("=5760"))   // the channel saved
+        assertTrue(text, text.contains("==== fpvdroid.log ====\n12:00:00.000 I status: watch 5760.0 MHz\n"))
+        assertTrue(text, text.contains("==== logcat ===="))
+        waitForWords(R.string.dev_logs, "the logs said saved") { it.startsWith("Saved") }
+        assertEquals("Saved $name in Download/fpvDROID", words(R.string.dev_logs))
+    }
+
+    @Test
+    fun openShowsTheirFolderOnceThereIsOne() {
+        running()
+        openDevOptions()
+        click(control(R.string.dev_files))
+        waitUntil("the folder shown") { shadowOf(activity).peekNextStartedActivity() != null }
+        var opened = shadowOf(activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, opened.action)
+        assertEquals("content://com.android.externalstorage.documents/document/primary%3ADownload", opened.data.toString())
+        folder.files["x.txt"] = FakeDevFolder.Saved("text/plain", ByteArray(1))
+        click(control(R.string.dev_files))
+        waitUntil("the folder shown") { shadowOf(activity).peekNextStartedActivity() != null }
+        opened = shadowOf(activity).nextStartedActivity
+        assertEquals("content://com.android.externalstorage.documents/document/primary%3ADownload%2FfpvDROID",
+            opened.data.toString())
+    }
+}

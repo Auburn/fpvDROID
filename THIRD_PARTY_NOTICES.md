@@ -1,7 +1,13 @@
 # Third-party notices
 
-fpvDROID is GPL-2.0 (wifi-sdr is GPL-2.0-only). It includes the following file from another project, under its own
-license.
+fpvDROID is GPL-2.0 (wifi-sdr is GPL-2.0-only). It includes the following files from other projects, under their own
+licenses.
+
+## pk48
+
+`native/radio/pk48.h`, the lossless packing of the adapter's LA words, from
+[wifi-sdr](https://github.com/snokvist/wifi-sdr) (`src/pk48.h` at 906e0e9), unmodified but for a note at its top,
+GPL-2.0-only (SPDX line in the file), as the rest of wifi-sdr the app builds from `third_party/wifi-sdr`.
 
 ## HDZero OSD font
 

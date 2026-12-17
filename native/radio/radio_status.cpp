@@ -82,6 +82,11 @@ std::string Radio::status_json() {
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
   o << ",\"test\":" << (_test_result.empty() ? "null" : _test_result);
+  const Recording::Progress rec = _rec.progress();
+  static const char *ends[] = {"none", "whole", "cut", "failed"};
+  o << ",\"recording\":{\"waiting\":" << (rec.waiting ? "true" : "false") << ",\"busy\":" << jstr(rec.busy)
+    << ",\"done_s\":" << num(rec.done_s) << ",\"total_s\":" << num(rec.total_s) << ",\"last\":" << jstr(rec.last)
+    << ",\"last_end\":\"" << ends[static_cast<int>(rec.last_end)] << "\"}";
   o << ",\"pilots\":[";
   const auto &pilots = _pilots.list();
   for (size_t i = 0; i < pilots.size(); i++) {

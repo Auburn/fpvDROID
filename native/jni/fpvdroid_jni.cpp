@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "capture_pack.h"
 #include "dvr.h"
 #include "log.h"
 #include "radio.h"
@@ -309,6 +310,31 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPreview(JNIEnv *, jclass,
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, jdouble seconds, jstring prefix) {
   const std::string p = jstring_of(env, prefix);
   if (g_radio) g_radio->record(seconds, p);
+}
+
+// A recording's PREFIX.cs16 (a) and PREFIX_b.cs16 (b, "" none) packed as pk48 (radio/capture_pack.h), the bytes handed
+// to sink.packed(byte[] buf, int len, long read) as they come, on the calling thread (the app's save worker). -1: not
+// packed; with an exception pending when the sink threw one (it goes on to the caller).
+JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_Native_packCapture(JNIEnv *env, jclass, jstring a, jstring b,
+                                                                 jlong samples, jint bank, jobject sink) {
+  const jmethodID packed = env->GetMethodID(env->GetObjectClass(sink), "packed", "([BIJ)V");
+  if (!packed || samples < 0 || bank <= 0) return -1;
+  jbyteArray buf = nullptr;
+  size_t cap = 0;
+  const int64_t r = kp::pack_capture(jstring_of(env, a), jstring_of(env, b), uint64_t(samples), size_t(bank),
+                                     [&](const uint8_t *p, size_t n, uint64_t read) {
+    if (n > cap) {
+      if (buf) env->DeleteLocalRef(buf);
+      buf = env->NewByteArray(jsize(n));
+      cap = buf ? n : 0;
+      if (!buf) return false;
+    }
+    env->SetByteArrayRegion(buf, 0, jsize(n), reinterpret_cast<const jbyte *>(p));
+    env->CallVoidMethod(sink, packed, buf, jint(n), jlong(read));
+    return !env->ExceptionCheck();
+  });
+  if (buf) env->DeleteLocalRef(buf);
+  return r;
 }
 
 // HDZero's OSD font (the goggles' BTFL_000.bmp, as Bitmap.getPixels gives it: 0xAARRGGBB, w x h), drawn over its pictures
