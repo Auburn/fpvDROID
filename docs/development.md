@@ -1138,12 +1138,12 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   4, 1, 1, 0, 0; 1080p30 23, 24, 20, 13, 2 / 23, 24, 15, 2, 0; 540p60 32, 30, 26, 18, 4 / 32, 30, 25, 13, 4; 540p90
   crop 34, 29, 20, 13, 0 either way; none without fades either way.
   Cost (`hdz_replay --bench`, least of five rounds by turns against main, four recordings as recorded and two with
-  noise added to 14 dB): the equalize stage -0.4 to +2.7 % with clang and 0 to +2.9 % with g++, where the sync stage,
-  whose loops are the same, moved by -1.1 to +2.9 %: scatter. (Worked out anew at every symbol, over every doubtful
-  symbol and with strips off as well, the strips' hold alone had cost the equalize stage 5 to 10 % on the recordings
-  made in flight and 19 % on 720p60 at 14 dB, clang.) For arm64 as the app is built (`arm.sh` there), `FrontEnd`'s
-  members are where main has them, the count's state one member at its end, and `equalize_symbol`, `own_share`,
-  `fft_symbol` and `acquire` are main's to the instruction.
+  noise added to 14 dB): the equalize stage -0.9 to +1.7 % with clang and -1.3 to +2.0 % with g++, where the sync
+  stage, whose loops are the same, moved by -1.4 to +3.2 %: scatter. (Worked out anew at every symbol, over every
+  doubtful symbol and with strips off as well, the strips' hold alone had cost the equalize stage 4 to 7 % on the
+  recordings made in flight and 18 % on 720p60 at 14 dB, clang.) For arm64 as the app is built (`arm.sh` there),
+  `FrontEnd`'s members are where main has them, the count's state one member at its end, and `equalize_symbol`,
+  `own_share`, `fft_symbol` and `acquire` are main's to the instruction.
   Tests: `kp_hdz_rules_tests` (the count's rule on numbers), `kp_hdz_tests a_lost_bank_costs_no_frame` (single banks
   and three in a row), `kp_hdz_watch_tests` (lost banks through the watch), `kp_radio_tests` (the banks' order, the
   recording's bank numbers). Not on a phone.
