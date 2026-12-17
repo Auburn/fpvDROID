@@ -13,6 +13,7 @@
 #include <cmath>
 #include <vector>
 
+#include "gl_program.h"
 #include "layer_texture.h"
 
 namespace kp {
@@ -71,7 +72,7 @@ public:
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, out_w, 3, GL_RGBA, GL_FLOAT, table.data());
     glBindTexture(GL_TEXTURE_2D, 0);
     for (const bool layered : {false, true}) {
-      const GLuint p = _programs[layered] = link(in_w != out_w, layered);
+      const GLuint p = _programs[layered] = gl_program(kVertex, kDefines[in_w != out_w][layered], kFragment);
       if (!p) return false;
       glUseProgram(p);
       glUniform1i(glGetUniformLocation(p, "picture"), 0);
@@ -103,27 +104,15 @@ public:
   }
 
 private:
-  static GLuint compile(GLenum type, const char *defines, const char *source) {
-    GLuint s = glCreateShader(type);
-    const char *const parts[] = {"#version 300 es\n", defines, source};
-    glShaderSource(s, 3, parts, nullptr);
-    glCompileShader(s);
-    GLint ok = 0;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-      glDeleteShader(s);
-      return 0;
-    }
-    return s;
-  }
-
-  static GLuint link(bool resampled, bool layered) {
-    // One triangle over the whole surface.
-    static const char *vertex = R"(
+  // One triangle over the whole surface.
+  static constexpr const char *kVertex = R"(
 void main() {
   gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
 })";
-    static const char *fragment = R"(
+  // [resampled][layered]
+  static constexpr const char *kDefines[2][2] = {{"", "#define LAYERED\n"},
+                                                 {"#define RESAMPLED\n", "#define RESAMPLED\n#define LAYERED\n"}};
+  static constexpr const char *kFragment = R"(
 precision highp float;
 precision highp int;
 uniform highp sampler2D picture;
@@ -155,27 +144,6 @@ void main() {
 #endif
   colour = vec4(c, 1.0);
 })";
-    static const char *const defines[2][2] = {{"", "#define LAYERED\n"},
-                                              {"#define RESAMPLED\n", "#define RESAMPLED\n#define LAYERED\n"}};
-    const GLuint vs = compile(GL_VERTEX_SHADER, "", vertex),
-                 fs = compile(GL_FRAGMENT_SHADER, defines[resampled][layered], fragment);
-    GLuint program = 0;
-    if (vs && fs) {
-      program = glCreateProgram();
-      glAttachShader(program, vs);
-      glAttachShader(program, fs);
-      glLinkProgram(program);
-      GLint ok = 0;
-      glGetProgramiv(program, GL_LINK_STATUS, &ok);
-      if (!ok) {
-        glDeleteProgram(program);
-        program = 0;
-      }
-    }
-    if (vs) glDeleteShader(vs);
-    if (fs) glDeleteShader(fs);
-    return program;
-  }
 
   std::array<GLuint, 2> _programs{};  // without a layer, with one
   GLuint _taps = 0;

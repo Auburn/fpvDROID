@@ -51,10 +51,6 @@ interface Engine {
     /** HDZero's OSD drawn over the picture (on by default, once there is a font). At once. */
     fun setOsd(on: Boolean)
     /**
-     * HDZero's OSD in the DVR's clips too (on by default); off: on the screen only, the clips without it. At once.
-     */
-    fun setOsdRecorded(on: Boolean)
-    /**
      * HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
      * native/dsp/hdz/blocks.h Hide). At once.
      */
@@ -162,7 +158,6 @@ object Native : Engine {
     external override fun setDiversity(mode: Int)
     external override fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
     external override fun setOsd(on: Boolean)
-    external override fun setOsdRecorded(on: Boolean)
     external override fun setHdzHide(on: Boolean)
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)

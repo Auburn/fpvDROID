@@ -29,7 +29,6 @@ public:
   // The font as 0xAARRGGBB pixels (as Android's Bitmap.getPixels gives them), w x h: at least 16 x 32 glyphs. Any
   // thread. False: too small (nothing is drawn).
   bool set_font(const uint32_t *argb, int w, int h);
-  bool has_font() const { return font_serial() != 0; }
   // Another number with each font (0: none)
   unsigned font_serial() const;
   // The lines of a picture h lines high that the OSD's row r is drawn on: [first, second)
@@ -52,7 +51,8 @@ private:
 };
 
 // The OSD as the layer over a watch's pictures, kept as the data link has it: only the rows that changed are drawn
-// again. The decode thread's.
+// again. The decode thread's, which it never holds up: a row is left for the next call while the screen or the DVR is
+// taking the layer's lines (PictureLayer::draw).
 class OsdLayer {
 public:
   // The layer for pictures of w x h, brought up to osd; null: nothing to draw with (no font), or no OSD yet.
@@ -60,7 +60,7 @@ public:
 
 private:
   std::shared_ptr<PictureLayer> _layer;  // another one for another size, grid or font
-  hdz::Osd _drawn;                       // what is on it
+  hdz::Osd _drawn;                       // the grid and the rows that are on it
   unsigned _font = 0;
 };
 

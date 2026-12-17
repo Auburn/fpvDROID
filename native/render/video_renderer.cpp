@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 
+#include "gl_program.h"
 #include "log.h"
 #include "no_signal.h"
 
@@ -101,46 +102,6 @@ void main() {
 }
 )";
 
-GLuint compile(GLenum type, const char *defines, const char *src) {
-  const GLuint s = glCreateShader(type);
-  const char *const parts[] = {"#version 300 es\n", defines, src};
-  glShaderSource(s, 3, parts, nullptr);
-  glCompileShader(s);
-  GLint ok = 0;
-  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) {
-    char log[1024] = {};
-    glGetShaderInfoLog(s, sizeof log - 1, nullptr, log);
-    KP_LOGE("render: %s shader: %s", type == GL_VERTEX_SHADER ? "vertex" : "fragment", log);
-    glDeleteShader(s);
-    return 0;
-  }
-  return s;
-}
-
-GLuint link(const char *vs, const char *defines, const char *fs) {
-  const GLuint v = compile(GL_VERTEX_SHADER, "", vs), f = compile(GL_FRAGMENT_SHADER, defines, fs);
-  GLuint p = 0;
-  if (v && f) {
-    p = glCreateProgram();
-    glAttachShader(p, v);
-    glAttachShader(p, f);
-    glLinkProgram(p);
-    GLint ok = 0;
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-      char log[1024] = {};
-      glGetProgramInfoLog(p, sizeof log - 1, nullptr, log);
-      KP_LOGE("render: link: %s", log);
-      glDeleteProgram(p);
-      p = 0;
-    }
-  }
-  if (v) glDeleteShader(v);
-  if (f) glDeleteShader(f);
-  return p;
-}
-
 void tex_params(GLint min_filter) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -156,7 +117,7 @@ Rect lerp(const Rect &a, const Rect &b, float t) {
 
 VideoRenderer::Program VideoRenderer::make_program(bool layered) {
   Program p;
-  p.id = link(kQuadVs, layered ? "#define LAYERED\n" : "", kVideoFs);
+  p.id = gl_program(kQuadVs, layered ? "#define LAYERED\n" : "", kVideoFs);
   if (!p.id) return p;
   const auto at = [&](const char *name) { return glGetUniformLocation(p.id, name); };
   p.rect = at("u_rect"), p.size = at("u_size"), p.gain = at("u_gain"), p.alpha = at("u_alpha");
@@ -318,9 +279,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   constexpr float kCardInPreview = 0.4f;
   const float card_level = 1 - (1 - kCardInPreview) * t;
   const float vw = static_cast<float>(view_w), vh = static_cast<float>(view_h);
-  // what lies over the picture, where it is this picture's (a layer comes with its mode's first frame)
-  const bool layered = _layered.id && _layer && _layer->width == _tex_w && _layer->height == _tex_h &&
-                       _layer_tex.bind(_layer, kLayerUnit);
+  const bool layered = _layered.id && _layer_tex.bind(_layer, kLayerUnit, _tex_w, _tex_h);  // what lies over the picture
   glActiveTexture(GL_TEXTURE0);
   glBindVertexArray(_vao);
   // A band (draw_band) is of the picture alone, whose alpha is 1: drawn without blending, the same pixels, but what

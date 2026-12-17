@@ -1,5 +1,6 @@
-// The picture on the GPU, shared by the screen's context and the encoder's (render/dvr_share.h), and what lies over it
-// (PictureLayer: HDZero's OSD), laid on by each, with two real ES 3 contexts of one share group. Exit 77: no EGL here.
+// The picture on the GPU, shared by the screen's context and the encoder's (render/dvr_share.h: the steps the DVR's
+// worker takes, DvrTextures::take, fill and release, are the ones made here), and what lies over it (PictureLayer:
+// HDZero's OSD), laid on by each, with two real ES 3 contexts of one share group. Exit 77: no EGL here.
 #include <EGL/egl.h>
 
 #include <algorithm>
@@ -110,14 +111,15 @@ int main(int argc, char **) {
   use(screen);
   CHECK(renderer.init());
   use(encoder);
-  CHECK(shared.init(W, H));
+  CHECK(shared.init(W, H) && shared.share());
   const auto put = [&](uint64_t id, int lo, int hi) {
     return shared.put({id, lo, hi},
                       [&](GLuint t, int w, int h, int a, int b) { return renderer.copy_lines(t, w, h, a, b); });
   };
 
   // Each picture as the encoder has it, the screen's texture taking it in strips with the next picture's first lines
-  // over its top before its last ones come: the decoder's own, whole. What lies over it on the screen is not in it.
+  // over its top before its last ones come: the decoder's own, whole, once the lines the screen no longer had are
+  // sent; all of them for a picture it passed by. What lies over it on the screen is not in it.
   const auto layer = std::make_shared<kp::PictureLayer>(W, H);
   write_on(*layer, 16, 40, 0);
   Bytes on_screen = noise(W, H, 999);
@@ -155,22 +157,19 @@ int main(int argc, char **) {
     } else {  // passed by: its last lines never came
       show(own, 0, 24);
       CHECK(!put(id, 0, 24));
+      missing_hi = H;
     }
     use(encoder);
-    const auto *slot = shared.find(id);
-    CHECK((slot != nullptr) == (kind != 3));
-    if (!slot) continue;
-    CHECK(slot->missing_lo == missing_lo && slot->missing_hi == missing_hi);
-    glWaitSync(slot->fence, 0, GL_TIMEOUT_IGNORED);
-    glBindTexture(GL_TEXTURE_2D, slot->texture);
-    if (missing_hi)
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, missing_lo, W, missing_hi - missing_lo, GL_RGBA, GL_UNSIGNED_BYTE,
-                      own.data() + size_t(missing_lo) * W * 4);
-    CHECK(pixels_of(slot->texture, W, H) == own);
-    shared.passed(id);
-    shared.release(slot);
+    const auto *from = shared.take(id, false);
+    CHECK(shared.from_screen(from) == (kind != 3));
+    CHECK(from->missing_lo == missing_lo && from->missing_hi == missing_hi);
+    shared.fill(from, own.data());
+    CHECK(pixels_of(from->texture, W, H) == own);
+    shared.release(from);
     glFinish();
   }
+  CHECK(shared.tally().from_screen == 8 && shared.tally().patched == 4 && shared.tally().uploaded == 4);
+  CHECK(shared.tally().lines == uint64_t(4 * (24 + H)));
   // An encoder that is behind: four pictures wait in their textures unharmed, a fifth is not copied; nor is one it
   // has passed, or another size's.
   use(screen);
@@ -180,28 +179,31 @@ int main(int argc, char **) {
   }
   use(encoder);
   for (uint64_t id = 20; id < 24; id++) {
-    const auto *slot = shared.find(id);
-    CHECK(slot != nullptr);
-    if (!slot) continue;
-    glWaitSync(slot->fence, 0, GL_TIMEOUT_IGNORED);
-    CHECK(pixels_of(slot->texture, W, H) == noise(W, H, id));
-    shared.passed(id);
-    shared.release(slot);
+    const auto *from = shared.take(id, true);
+    CHECK(from && shared.from_screen(from) && from->missing_lo == from->missing_hi);
+    if (!from) continue;
+    shared.fill(from, nullptr);  // (nothing of it is missing)
+    CHECK(pixels_of(from->texture, W, H) == noise(W, H, id));
+    shared.release(from);
   }
   glFinish();
-  CHECK(!shared.find(24));
+  CHECK(!shared.take(24, true));  // the screen has not gone on to another picture: it may yet copy this one
   use(screen);
   CHECK(!put(22, 0, H));
-  // The encoder is told to look when a picture comes whole, and when one never will (it does not wait for that one):
-  // lines of a later picture came.
-  CHECK(put(25, 0, 24) && !shared.may_come(24));  // (24 had no texture)
-  CHECK(!put(25, 24, 48) && shared.may_come(25));
-  CHECK(put(26, 0, 24) && !shared.may_come(25) && shared.may_come(26));
+  // The encoder is told to look when a picture comes whole, and when one never will (it does not wait for that one,
+  // and sends it itself): lines of a later picture came.
+  const auto its_own_to_send = [&](uint64_t id) {
+    const auto *from = shared.take(id, true);
+    return from && !shared.from_screen(from);
+  };
+  CHECK(put(25, 0, 24) && its_own_to_send(24));  // (24 had no texture)
+  CHECK(!put(25, 24, 48) && !shared.take(25, true));
+  CHECK(put(26, 0, 24) && its_own_to_send(25) && !shared.take(26, true));
   CHECK(!put(26, 24, 48));
   renderer.upload(noise(W, H / 2, 1).data(), W, H / 2);
   put(27, 0, H);
   use(encoder);
-  CHECK(!shared.find(27));
+  CHECK(!shared.from_screen(shared.take(27, false)));
 
   // The screen's count of the lines (ShownRows) and the textures together: pictures in strips of 8 lines, the screen
   // looking after a strip now and then (always; mostly; seldom: a picture or more behind), the encoder a picture or
@@ -210,7 +212,7 @@ int main(int argc, char **) {
   {
     use(encoder);
     kp::DvrTextures both;
-    CHECK(both.init(W, H));
+    CHECK(both.init(W, H) && both.share());
     kp::ShownRows rows;
     uint32_t seed = 7;
     const auto chance = [&](int percent) { return int((seed = seed * 1664525u + 1013904223u) >> 16) % 100 < percent; };
@@ -221,7 +223,7 @@ int main(int argc, char **) {
     std::vector<Kept> kept;
     int n = 0;
     for (const int looks : {100, 60, 12}) {
-      int from_screen = 0, patched = 0, whole = 0, lines = 0;
+      const kp::DvrTextures::Tally before = both.tally();
       for (int picture = 0; picture < 60; picture++) {
         const Bytes own = noise(W, H, 1000 + n++);
         for (int lo = 0; lo < H; lo += 8) {
@@ -237,30 +239,22 @@ int main(int argc, char **) {
           while (!kept.empty() && (kept.size() > 2 || chance(25))) {
             use(encoder);
             const Kept &k = kept.front();
-            const auto *slot = both.find(k.id);
-            if (!slot && both.may_come(k.id) && kept.size() <= 2) break;  // (waits for the screen)
-            both.passed(k.id);
-            if (slot) {
-              glWaitSync(slot->fence, 0, GL_TIMEOUT_IGNORED);
-              glBindTexture(GL_TEXTURE_2D, slot->texture);
-              const int m = slot->missing_hi - slot->missing_lo;
-              if (m)
-                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, slot->missing_lo, W, m, GL_RGBA, GL_UNSIGNED_BYTE,
-                                k.own.data() + size_t(slot->missing_lo) * W * 4);
-              CHECK(pixels_of(slot->texture, W, H) == k.own);
-              ++(m ? patched : from_screen), lines += m;
-              both.release(slot);
-              glFinish();
-            } else {
-              whole++;
-            }
+            const auto *from = both.take(k.id, kept.size() <= 2);
+            if (!from) break;  // (waits for the screen)
+            both.fill(from, k.own.data());
+            CHECK(pixels_of(from->texture, W, H) == k.own);
+            both.release(from);
+            glFinish();
             kept.erase(kept.begin());
           }
         }
       }
+      const kp::DvrTextures::Tally now = both.tally();
+      const int from_screen = int(now.from_screen - before.from_screen), patched = int(now.patched - before.patched),
+                whole = int(now.uploaded - before.uploaded);
       if (verbose)
-        std::printf("screen looks after %d %% of strips: %d pictures from its copies, %d with lines sent (%d lines), "
-                    "%d sent whole\n", looks, from_screen, patched, lines, whole);
+        std::printf("screen looks after %d %% of strips: %d pictures from its copies, %d with lines sent, %d sent "
+                    "whole (%d lines sent in all)\n", looks, from_screen, patched, whole, int(now.lines - before.lines));
       CHECK(from_screen + patched + whole >= 55);
       if (looks == 100) CHECK(from_screen >= 55 && !patched && !whole);
       if (looks == 60) CHECK(from_screen >= 50 && whole <= 2);
@@ -288,7 +282,7 @@ int main(int argc, char **) {
         Target t(out_w, H);
         kp::DvrResample r;
         CHECK(r.init(W, 0, out_w, H));
-        CHECK(in_clip.bind(layer, kp::DvrResample::kLayerUnit));
+        CHECK(in_clip.bind(layer, kp::DvrResample::kLayerUnit, W, H));
         GLuint tex;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
@@ -332,6 +326,7 @@ int main(int argc, char **) {
     CHECK(a.read() == b.read());
   }
   use(encoder);
+  CHECK(!in_clip.bind(layer, kp::DvrResample::kLayerUnit, W, H / 2) && !in_clip.bind(nullptr, 0, W, H));
   in_clip.destroy();
   use(screen);
   CHECK(glGetError() == GL_NO_ERROR);

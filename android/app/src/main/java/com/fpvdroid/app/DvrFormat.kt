@@ -66,46 +66,6 @@ internal fun parseBitrateMbps(text: String): Int? {
     } catch (_: ArithmeticException) { null }
 }
 
-/**
- * What a clip is of: the picture the decoder draws, [width] x [height] at [fps] pictures a second, for the status's
- * "std" names in [names] (RadioStatus.Video.std: an analog standard, or the HDZero modes of that raster and rate,
- * native/dsp/hdz/mode.h). [title] is how the menu says it.
- */
-enum class DvrFeed(val title: String, val width: Int, val height: Int, val fps: Int, private vararg val names: String) {
-    NTSC("NTSC", 720, 484, 60, "NTSC"),
-    PAL("PAL", 720, 576, 50, "PAL"),
-    HDZERO_720P60("HDZero 720p60", 960, 720, 60, "HDZero 720p60", "HDZero 960x720p60"),
-    HDZERO_540P90("HDZero 540p90", 720, 536, 90, "HDZero 540p90", "HDZero 540p90 crop"),
-    HDZERO_540P60("HDZero 540p60", 720, 536, 60, "HDZero 540p60"),
-    HDZERO_1080P30("HDZero 1080p30", 1440, 1080, 30, "HDZero 1080p30");
-
-    val hdzero: Boolean get() = this != NTSC && this != PAL
-
-    /**
-     * The clip's rasters, in the order they are tried, for a picture shown at 16:9 ([wide]) or 4:3. Square pixels, so
-     * that no player or editor has to read an aspect from the file: the decoder's lines as they are, and across the
-     * width that gives the picture's shape (dvr_resample.h). Analog's 720 samples a line are resampled to it. Some
-     * encoders take only a raster of 16s: NTSC's 480 lines leave out the outermost two at each edge, the picture then
-     * 0.8 % narrow (4:3) or 0.4 % wide (16:9); HDZero 540's 528 the outermost four. An HDZero picture's pixels are
-     * already square where it is shown at its own shape (720p60 at 4:3, the 540 modes, always 4:3); the rest are
-     * widened as the goggles show them (720p60 at 16:9, 1080p30, always 16:9).
-     */
-    fun sizes(wide: Boolean): List<DvrFormat> = when (this) {
-        PAL -> listOf(DvrFormat(if (wide) 1024 else 768, height, fps))
-        NTSC -> listOf(DvrFormat(if (wide) 860 else 646, height, fps), DvrFormat(if (wide) 864 else 640, 480, fps))
-        HDZERO_720P60 -> listOf(DvrFormat(if (wide) 1280 else width, height, fps))
-        HDZERO_540P90, HDZERO_540P60 -> listOf(DvrFormat(width, height, fps), DvrFormat(width, 528, fps))
-        HDZERO_1080P30 -> listOf(DvrFormat(1920, height, fps))
-    }
-
-    companion object {
-        /** The feed the status's "std" names; null: none a clip is made of (or nothing locked). */
-        fun named(std: String) = entries.firstOrNull { std in it.names }
-        /** The feeds of a channel: HDZero's modes, or analog's standards. */
-        fun of(hdzero: Boolean) = entries.filter { it.hdzero == hdzero }
-    }
-}
-
 /** A clip's raster, its pixels square, and its pictures a second. */
 data class DvrFormat(val width: Int, val height: Int, val fps: Int) {
     internal fun mediaFormat(mime: String, bitrate: Int? = null) = MediaFormat.createVideoFormat(mime, width, height).apply {
@@ -117,8 +77,27 @@ data class DvrFormat(val width: Int, val height: Int, val fps: Int) {
     }
 
     companion object {
+        /**
+         * The rasters of a clip in [std], in the order they are tried, for a picture shown at 16:9 ([wide]) or 4:3.
+         * Square pixels, so that no player or editor has to read an aspect from the file: the decoder's lines as they
+         * are, and across the width that gives the picture's shape (dvr_resample.h). Analog's 720 samples a line are
+         * resampled to it. Some encoders take only a raster of 16s: NTSC's 480 lines leave out the outermost two at
+         * each edge, the picture then 0.8 % narrow (4:3) or 0.4 % wide (16:9); HDZero 540's 528 the outermost four.
+         * An HDZero picture's pixels are already square where it is shown at its own shape (720p60 at 4:3, the 540
+         * modes, always 4:3); the rest are widened as the goggles show them (720p60 at 16:9, 1080p30, always 16:9).
+         */
+        fun sizes(std: VideoStd, wide: Boolean): List<DvrFormat> = when (std) {
+            VideoStd.PAL -> listOf(DvrFormat(if (wide) 1024 else 768, std.height, std.fps))
+            VideoStd.NTSC -> listOf(DvrFormat(if (wide) 860 else 646, std.height, std.fps),
+                DvrFormat(if (wide) 864 else 640, 480, std.fps))
+            VideoStd.HDZERO_720P60 -> listOf(DvrFormat(if (wide) 1280 else std.width, std.height, std.fps))
+            VideoStd.HDZERO_540P90, VideoStd.HDZERO_540P60 ->
+                listOf(DvrFormat(std.width, std.height, std.fps), DvrFormat(std.width, 528, std.fps))
+            VideoStd.HDZERO_1080P30 -> listOf(DvrFormat(1920, std.height, std.fps))
+        }
+
         /** Every raster a clip may have. */
-        val all = DvrFeed.entries.flatMap { feed -> listOf(false, true).flatMap { wide -> feed.sizes(wide) } }.distinct()
+        val all = VideoStd.entries.flatMap { std -> listOf(false, true).flatMap { wide -> sizes(std, wide) } }.distinct()
     }
 }
 
@@ -130,17 +109,17 @@ internal object DvrEncoders {
 
     /** Try the exact raster then the crop of 16s within each codec family. Codec startup also walks
      * this list, since a vendor can advertise a format and still reject configure() or start(). */
-    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, feed: DvrFeed, wide: Boolean,
+    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, std: VideoStd, wide: Boolean,
                    policy: DvrBitrate): List<DvrCandidate> =
-        types.flatMap { mime -> feed.sizes(wide).flatMap { size ->
+        types.flatMap { mime -> DvrFormat.sizes(std, wide).flatMap { size ->
             formats[size].orEmpty().filter { it.mime == mime }.mapNotNull { encoder ->
                 policy.target(size, encoder)?.let { DvrCandidate(size, encoder, it) }
             }
         } }
 
-    /** A clip can be made of each of [feeds]. */
-    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, feeds: List<DvrFeed>, wide: Boolean, policy: DvrBitrate) =
-        feeds.all { candidates(formats, it, wide, policy).isNotEmpty() }
+    /** A clip can be made in [std], of a picture shown at 16:9 ([wide]) or 4:3. */
+    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, std: VideoStd, wide: Boolean, policy: DvrBitrate) =
+        candidates(formats, std, wide, policy).isNotEmpty()
 
     val byFormat: Map<DvrFormat, List<DvrEncoder>> by lazy {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {

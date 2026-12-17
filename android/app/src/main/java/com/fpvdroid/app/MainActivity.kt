@@ -283,7 +283,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun applyPicture() {
         engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
         engine.setOsd(settings.osd)
-        engine.setOsdRecorded(settings.dvrOsd)
         engine.setHdzHide(settings.hdzHide)
         // Max screen Hz asks the display for another refresh rate
         if (::video.isInitialized) matchDisplay()
@@ -571,7 +570,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (!::menu.isInitialized) return
         val running = link.state == UsbLink.State.RUNNING
         val base = if (running) radioState() else linkState()
-        dvr.update(base.feed, watchingOnScreen())
+        dvr.update(base.videoStd, watchingOnScreen())
         val st = base.copy(record = dvr.state)
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
@@ -647,7 +646,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
-            feed = if (mode == Mode.WATCH && locked) v?.feed else null)
+            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),
                 detail = getString(R.string.status_scanning_detail))

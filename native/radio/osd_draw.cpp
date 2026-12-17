@@ -95,22 +95,20 @@ void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, 
 std::shared_ptr<const PictureLayer> OsdLayer::update(const OsdPainter &painter, const hdz::Osd &osd, int w, int h) {
   const unsigned font = painter.font_serial();
   if (!font || osd.cols <= 0 || osd.rows <= 0) return nullptr;
-  const auto draw = [&](int lo, int hi) {
-    _layer->draw(lo, hi, [&](uint8_t *px, int y0, int y1) { painter.draw(osd, px, w, h, y0, y1); });
-  };
   if (!_layer || _layer->width != w || _layer->height != h || font != _font || osd.cols != _drawn.cols ||
       osd.rows != _drawn.rows) {
-    _layer = std::make_shared<PictureLayer>(w, h);
+    _layer = std::make_shared<PictureLayer>(w, h);  // clear: every row that is not empty is still to draw
     _font = font;
-    draw(0, h);
-  } else {
-    for (int r = 0; r < std::min(osd.rows, int(hdz::Osd::ROWS)); r++) {
-      if (!std::memcmp(osd.cell[r], _drawn.cell[r], sizeof osd.cell[r])) continue;
-      const auto [lo, hi] = OsdPainter::row_lines(osd, h, r);
-      draw(lo, hi);
-    }
+    _drawn = {};
+    _drawn.cols = osd.cols, _drawn.rows = osd.rows;
   }
-  _drawn = osd;
+  for (int r = 0; r < std::min(osd.rows, int(hdz::Osd::ROWS)); r++) {
+    if (!std::memcmp(osd.cell[r], _drawn.cell[r], sizeof osd.cell[r])) continue;
+    const auto [lo, hi] = OsdPainter::row_lines(osd, h, r);
+    // (a row not drawn, the layer's lines being taken just then, is drawn with the next frame)
+    if (_layer->draw(lo, hi, [&](uint8_t *px, int y0, int y1) { painter.draw(osd, px, w, h, y0, y1); }))
+      std::memcpy(_drawn.cell[r], osd.cell[r], sizeof osd.cell[r]);
+  }
   return _layer;
 }
 

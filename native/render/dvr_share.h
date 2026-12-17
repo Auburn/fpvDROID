@@ -20,34 +20,48 @@ void dvr_screen_context(EGLContext context);
 // without a clip; never waits.
 void dvr_presented(VideoRenderer &renderer, const ShownCopies &copies);
 
-// A few textures between two contexts of one share group, a picture in each: the screen's context copies a picture's
-// lines into its texture as they come (with low latency the next picture's first strips are in the screen's texture
-// before the last of this one's: no moment has one picture whole there), and the encoder's reads the texture once the
-// picture is whole and gives it back. Fences order the GPU's work both ways; the screen's side only asks them and
-// goes without a texture when none is free. The caller holds a lock around every call but init() and destroy().
+// The textures the encoder's context draws a clip's pictures from: one of its own, and a few that it shares with the
+// screen's context (the two are of one share group), a picture in each. The screen's context copies a picture's lines
+// into its texture as they come (with low latency the next picture's first strips are in the screen's texture before
+// the last of this one's: no moment has one picture whole there). The encoder's takes the texture once the picture is
+// whole (take), sends the lines the screen no longer had (fill), draws from it and gives it back (release). A picture
+// the screen made no whole copy of is taken as the textures' own, every line of it missing: sent whole. Fences order
+// the GPU's work both ways; the screen's side only asks them and goes without a texture when none is free.
+// The caller holds a lock around put(), take() and release() where the two contexts' threads share it.
 class DvrTextures {
 public:
   struct Slot {
     GLuint texture = 0;
-    uint64_t id = 0;     // the picture it holds or is taking (0: free)
+    uint64_t id = 0;     // the picture it holds or is taking (0: free; always, in the textures' own)
     int next = 0;        // its lines [0, next) are settled: copied, or among the missing
     int missing_lo = 0, missing_hi = 0;  // lines the screen no longer had: the encoder sends them itself
     bool whole = false;  // every line is settled: the encoder's to read
     GLsync fence = nullptr;  // the last work on the texture, the screen's or the encoder's
   };
+  // The pictures filled so far: from the screen's copy as it was; with lines sent again; sent whole. And the lines sent.
+  struct Tally {
+    unsigned from_screen = 0, patched = 0, uploaded = 0;
+    uint64_t lines = 0;
+  };
 
-  // The encoder's context.
+  // The encoder's context: its own texture, for pictures width x height, left bound. False: it could not be made.
   bool init(int width, int height) {
     _width = width, _height = height;
-    for (auto &s : _slots) {
-      glGenTextures(1, &s.texture);
-      glBindTexture(GL_TEXTURE_2D, s.texture);
-      glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);  // read texel by texel (dvr_resample.h)
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    }
-    glFinish();  // the textures exist for the other context too
+    _own.texture = make();
+    _own.missing_hi = height;
     return glGetError() == GL_NO_ERROR;
+  }
+  // The encoder's context, after init(): the textures the screen's context copies into. False: none could be made
+  // (every picture is then the encoder's own to send).
+  bool share() {
+    for (auto &s : _slots) s.texture = make();
+    glFinish();  // the textures exist for the other context too
+    if (glGetError() == GL_NO_ERROR) return true;
+    for (auto &s : _slots) {
+      glDeleteTextures(1, &s.texture);
+      s.texture = 0;
+    }
+    return false;
   }
 
   // The screen's context: lines of a picture into the picture's texture (taken with the first of them, if one is
@@ -85,23 +99,39 @@ public:
     return true;
   }
 
-  // The encoder's context: picture `id`, if the screen's copy of it is whole. Those before it are not asked for any
-  // more.
-  const Slot *find(uint64_t id) {
-    if (!id) return nullptr;
-    passed(id - 1);
-    for (auto &s : _slots)
+  // The encoder's side: what picture `id` is drawn from (0: a picture the screen has no number for). The screen's copy
+  // of it where that is whole. Where it is not: with `wait`, null while the screen may yet finish it (no later
+  // picture's lines have come to it; put() says when to look again); else the textures' own, and the screen need not
+  // copy the picture any more. Nor any before it, which are not asked for again.
+  const Slot *take(uint64_t id, bool wait) {
+    if (!id) return &_own;
+    _done = std::max(_done, id - 1);
+    const Slot *whole = nullptr;
+    for (auto &s : _slots) {
       if (s.id && s.id < id) s.id = 0, s.whole = false;
-    for (const auto &s : _slots)
-      if (s.id == id && s.whole) return &s;
-    return nullptr;
+      if (s.id == id && s.whole) whole = &s;
+    }
+    if (!whole && wait && id >= _seen) return nullptr;
+    _done = std::max(_done, id);
+    return whole ? whole : &_own;
   }
-  // The screen may yet finish its copy of picture `id`: no later picture's lines have come to it.
-  bool may_come(uint64_t id) const { return id >= _seen; }
-  // No picture up to `id` is asked for any more: the screen need not copy them.
-  void passed(uint64_t id) { _done = std::max(_done, id); }
-  // The encoder's context, after its draw from the texture.
+  // The encoder's context (no lock: a texture taken is its alone): the texture bound, on the active unit, with the
+  // lines it lacks sent from the picture's own pixels (rgbx: its line 0 first). Whole from then on.
+  void fill(const Slot *s, const uint8_t *rgbx) {
+    if (s->fence) glWaitSync(s->fence, 0, GL_TIMEOUT_IGNORED);  // the GPU's wait, not this thread's
+    glBindTexture(GL_TEXTURE_2D, s->texture);
+    const int lines = s->missing_hi - s->missing_lo;
+    if (lines)
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, s->missing_lo, _width, lines, GL_RGBA, GL_UNSIGNED_BYTE,
+                      rgbx + size_t(s->missing_lo) * _width * 4);
+    if (!from_screen(s)) _tally.uploaded++;
+    else if (lines) _tally.patched++;
+    else _tally.from_screen++;
+    _tally.lines += lines;
+  }
+  // The encoder's context, after its draw from the texture: the screen's again (its own needs no giving back).
   void release(const Slot *slot) {
+    if (!from_screen(slot)) return;
     Slot &s = _slots[slot - _slots.data()];
     glDeleteSync(s.fence);
     s.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -109,6 +139,9 @@ public:
     s.id = 0;
     s.whole = false;
   }
+  // The texture taken holds the screen's copy of the picture, not the textures' own.
+  bool from_screen(const Slot *s) const { return s != &_own; }
+  const Tally &tally() const { return _tally; }
 
   void destroy() {
     for (auto &s : _slots) {
@@ -116,9 +149,22 @@ public:
       if (s.texture) glDeleteTextures(1, &s.texture);
       s = {};
     }
+    if (_own.texture) glDeleteTextures(1, &_own.texture);
+    _own = {};
   }
 
 private:
+  // A texture of a picture's size, read texel by texel (dvr_resample.h); it stays bound.
+  GLuint make() const {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, _width, _height);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    return t;
+  }
+
   // A texture for picture `id`: one given back, or one whose picture was left unfinished. Not one the GPU still works
   // on for the encoder.
   Slot *free_slot(uint64_t id) {
@@ -144,5 +190,7 @@ private:
   uint64_t _whole = 0;  // the newest one made whole here
   // one being filled, one whole and waiting, one the encoder draws from, and one to spare
   std::array<Slot, 4> _slots{};
+  Slot _own;            // the encoder's own, every line of it missing: a picture the screen made no whole copy of
+  Tally _tally;
 };
 }  // namespace kp

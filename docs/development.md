@@ -208,7 +208,8 @@ change can be judged as it is made.
 ## Android DVR
 
 **Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC, PAL or an HDZero mode the
-decoder takes has locked (`DvrFeed`, `DvrFormat.kt`: the HDZero modes of one raster and rate are one feed).
+decoder takes has locked (`VideoStd`, `RadioStatus.kt`: the HDZero modes of one raster and rate are one; the clip's
+rasters for each are `DvrFormat.sizes`).
 The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
 poll requires a second of continuous lock to auto-start. The renderer publishes a generation
 when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
@@ -239,7 +240,8 @@ The pictures are not copied on the decode thread. Each finished picture goes to 
 then, if it was shown, to the Radio's keeper (`PictureKeeper`, `video.h`; `keep_dvr_picture`, `jni/dvr.cpp`),
 which swaps the decoder's RGBX storage for a spare from a small ring (`render/dvr_queue.h`) and so keeps the
 picture. The decoder draws the next one into the spare; with strips, until it is whole, the lines below the newest
-strip come from the picture kept (`Frame::rest`). HDZero's decode thread (`hdz_watch.cpp` `decode_loop`) does the
+strip come from the picture kept (`Frame::rest`; both decoders' side of it is `PictureInHand`, `video.h`). HDZero's
+decode thread (`hdz_watch.cpp` `Picture`) does the
 same with a finished picture whose rows all came from the stream since its mode began. Its picture's rows otherwise
 stay as the frames before left them, so it fills from the picture kept the rows a swap left behind or the stream
 skipped (a strip lost to a full queue); a block it hides is decoded again from the cells it was last shown from, not
@@ -259,6 +261,9 @@ that keeps up makes one copy a picture, of all of it, when its last strip has co
 picture or more at a look is behind, and copies the lines of the picture under way then as well.
 The worker uploads only what that copy lacks: lines the next picture had come over before they were copied (a screen
 most of a picture behind), and all of a picture the screen passed by or has not finished copying in 50 ms. Its
+steps are `DvrTextures`' own (`take`: the screen's copy of a picture, or the worker's own texture with every line
+missing; `fill`: the missing lines sent; `release`), so `kp_dvr_share_tests` runs the worker's code; the session
+(`jni/dvr.cpp`) adds only when to wait for the screen. Its
 context has the GPU's low priority, and a width that stays as it is is copied instead of resampled. The clip-end log
 counts the pictures of each kind and the MiB uploaded. A full ring drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
@@ -274,9 +279,12 @@ picture's size beside them (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`, `
 rows of characters that changed, and every frame names it (`Frame::layer`). The screen and the DVR's worker each keep
 a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it on the picture
 in the shader that draws it: the screen always (`video_renderer.cpp`, a program of its own with one more sample a
-pixel; pictures without a layer, analog's among them, are drawn with the program they always were), the worker where
-the DVR tab's HDZero: Record OSD is on (the default; `record_dvr_layer`), after its resize. So the picture goes to the
+pixel; pictures without a layer, analog's among them, are drawn with the program they always were), the worker in a
+clip that records it (the DVR tab's HDZero: Record OSD, on by default, as it stands when the clip starts:
+`DvrInput.begin`), after its resize. So the picture goes to the
 GPU once, without the OSD, and a clip with or without it is made from the same copy of the screen's texture.
+The decode thread waits for neither of the two: it draws a row of characters only while none is taking the layer's
+lines, else with its next frame (`PictureLayer::draw`), and the two take theirs side by side.
 `kp_hdz_tests` `the_osd_layer_follows_the_screen`: through changes of rows, grid, size and font the layer is what
 `OsdPainter` draws on a clear picture, with no more than the changed rows' lines sent. `kp_hdz_watch_tests`
 `the_osd_is_a_layer_over_the_pictures`: from a test VTX whose data link sends an OSD character (`hdz_tx.h`
@@ -332,7 +340,8 @@ to 4.3 ms not recording and 4.2 to 4.8 ms recording with either build.
 The decode thread's share did not change measurably without the OSD drawn into each picture. With two antennas
 combined the decoder alone fills that phone's four fast cores; recording pushes the screen's thread onto the slow ones
 (40 % of its time on fast cores before, 5 to 8 % with it), and that, not the upload, is the delay. A hot phone is as
-slow without recording, so compare within one session. Changing the OSD switch, the sample rate and Diversity during a
+slow without recording, so compare within one session. Changing the OSD switch (which then took effect in the clip
+under way), the sample rate and Diversity during a
 clip left it whole (steps of 33 to 35 ms at the last two); a scan ended it. Not measured: the other modes, a 16:9
 camera, PAL, other phones.
 

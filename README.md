@@ -182,7 +182,7 @@ Open **Menu → DVR** to change how clips start and stop or how much storage the
 | Setting | What it does | Default |
 |---|---|---|
 | Auto-record | Starts a clip after one second of stable video, and saves it when the picture starts fading to colour bars. | Off |
-| HDZero: Record OSD | Records the flight controller's characters in HDZero clips. Off, they are still shown on screen but the clips have the picture alone. | On |
+| HDZero: Record OSD | Records the flight controller's characters in HDZero clips. Off, they are still shown on screen but the clips have the picture alone. A clip under way keeps what it started with. | On |
 | Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the feed it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**, **Balanced · HDZero 720p60 10 Mb/s**); before that NTSC's and PAL's on an analog channel, the range of HDZero's modes on an HDZero channel (**Balanced · HDZero 8–12 Mb/s**). **Custom bitrate...** lets you enter an exact target. | Balanced |
 | Recordings | How many clips the app has made, their total size and length. **Open** shows the folder in the phone's file app. | |
 

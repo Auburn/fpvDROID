@@ -3,6 +3,29 @@ package com.fpvdroid.app
 import org.json.JSONObject
 
 /**
+ * What the decoder has locked to, as the status's "std" names it ([names]): an analog standard, or the HDZero modes
+ * of one raster and rate (native/dsp/hdz/mode.h). [width] x [height]: the pictures the decoder draws of it (analog:
+ * its 720 samples a line by PictureWindow::frame_lines), [fps] of them a second (analog: its fields, each drawn as a
+ * picture). [title] is how the menu says it.
+ */
+enum class VideoStd(val title: String, val hdzero: Boolean, val width: Int, val height: Int, val fps: Int,
+                    private vararg val names: String) {
+    NTSC("NTSC", false, 720, 484, 60, "NTSC"),
+    PAL("PAL", false, 720, 576, 50, "PAL"),
+    HDZERO_720P60("HDZero 720p60", true, 960, 720, 60, "HDZero 720p60", "HDZero 960x720p60"),
+    HDZERO_540P90("HDZero 540p90", true, 720, 536, 90, "HDZero 540p90", "HDZero 540p90 crop"),
+    HDZERO_540P60("HDZero 540p60", true, 720, 536, 60, "HDZero 540p60"),
+    HDZERO_1080P30("HDZero 1080p30", true, 1440, 1080, 30, "HDZero 1080p30");
+
+    companion object {
+        /** What the status's "std" names; null: none of these (or nothing locked). */
+        fun named(std: String) = entries.firstOrNull { std in it.names }
+        /** A channel's: HDZero's modes, or the analog standards. */
+        fun of(hdzero: Boolean) = entries.filter { it.hdzero == hdzero }
+    }
+}
+
+/**
  * What the radio said at one status poll: the JSON of Radio::status_json (native/radio/radio.cpp), read once.
  * Its keys are named here and nowhere else in the app.
  *
@@ -18,8 +41,8 @@ class RadioStatus private constructor(s: JSONObject) {
         val locked = o.optBoolean("locked")
         // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" / "HDZero 1080p30" (the VTX's mode)
         val std: String = o.optString("std")
-        /** [std] as the DVR records it (null: none it records). */
-        val feed: DvrFeed? = DvrFeed.named(std)
+        /** [std], where it is one the app knows the pictures of (null: it is not, or nothing is locked). */
+        val videoStd: VideoStd? = VideoStd.named(std)
         // that standard's fields (analog) or that mode's frames (HDZero) a second: 59.94, 59.9991 (0: none)
         val rate = o.num("rate")
         val colour = o.optBoolean("colour")

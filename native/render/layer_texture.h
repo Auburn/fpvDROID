@@ -12,10 +12,11 @@ namespace kp {
 
 class LayerTexture {
 public:
-  // On the context's thread: `layer`'s texture bound on texture unit `unit`, up to date; unit 0 is the active one
-  // after. False: there is no layer.
-  bool bind(const std::shared_ptr<const PictureLayer> &layer, int unit) {
-    if (!layer) return false;
+  // On the context's thread, for a picture width x height: `layer`'s texture bound on texture unit `unit`, up to
+  // date; unit 0 is the active one after. False: there is no layer, or it is not that picture's (a layer comes with
+  // its mode's first frame, a picture of the mode before may still be the one drawn).
+  bool bind(const std::shared_ptr<const PictureLayer> &layer, int unit, int width, int height) {
+    if (!layer || layer->width != width || layer->height != height) return false;
     glActiveTexture(GL_TEXTURE0 + unit);
     if (layer != _layer) {
       if (!_tex || !_layer || _layer->width != layer->width || _layer->height != layer->height) {

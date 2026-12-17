@@ -165,6 +165,45 @@ private:
   int _end = 0;         // the rows under way: _next up to _end (set before _job)
   std::thread _helper;  // last: it starts with the rest in place
 };
+
+// The decode thread's picture as its rows come: a strip's rows into it, the rest as the frames before left them.
+// The keeper (the DVR) may take a finished picture and give other storage for the next (PictureInHand), which holds
+// a picture long gone: the frames then say that the lines below theirs are in the picture kept (Frame::rest), and
+// rows the stream skips are taken from it.
+class Picture {
+public:
+  // Rows of mode m, lines [y0, y1) of its picture, are about to be decoded: where they go. Another mode than the
+  // last: black until its rows come.
+  uint8_t *rows(const hdz::Mode &m, int y0, int y1) {
+    const size_t line = size_t(m.w) * 4;
+    if (&m != _shape) {
+      _p.now->assign(line * m.h, 0);
+      _p.before.reset();
+      _shape = &m, _drawn = 0, _topped = false;
+    }
+    if (_p.before && y0 > _drawn)  // rows the stream skipped, or the top a swap left: the picture kept's
+      std::memcpy(_p.now->data() + _drawn * line, _p.before->data() + _drawn * line, (y0 - _drawn) * line);
+    _topped |= y0 == 0;
+    _drawn = std::max(_drawn, y1);
+    return _p.now->data() + y0 * line;
+  }
+  // The frame of those rows, once decoded. finished: they are the picture's last.
+  Frame frame(const hdz::Mode &m, int y0, int y1, const LineTimes &times, bool finished) {
+    if (finished) _p.finished();
+    return Frame{_p.now->data(), m.w, m.h, y0, y1, times, _p.rest()};
+  }
+  // The finished picture to the keeper, if there is one, after the sink has had its frame f. Not one that still has
+  // some of a new mode's black in it.
+  void offer(const PictureKeeper &keep, const Frame &f) {
+    if (keep && _topped && _p.offer(keep, f)) _drawn = 0;
+  }
+
+private:
+  PictureInHand _p{std::make_shared<std::vector<uint8_t>>(size_t(hdz::MAX_W) * hdz::MAX_H * 4), {}};
+  const hdz::Mode *_shape = nullptr;  // the mode the picture is laid out in
+  int _drawn = 0;        // lines [0, _drawn) are the stream's since the keeper last took a picture, or the mode was set
+  bool _topped = false;  // the picture has had its top rows since the mode was set: whole once its last rows come
+};
 }  // namespace
 
 HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames, PictureKeeper keep)
@@ -388,19 +427,9 @@ void HdzWatch::equalize_loop() {
 void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
   CoreKeeper cores("hdz decode", _setup.fast_cores);
-  // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
-  PictureBuffer rgbx = std::make_shared<std::vector<uint8_t>>(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
-  const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
-  // Where the keeper (the DVR) took a finished picture and gave other storage for the next (_keep), the picture it
-  // took, until the next is finished: the frames say that its lines below theirs are there (Frame::rest), and rows
-  // the stream skipped are taken from it. drawn: rgbx's lines [0, drawn) are the stream's since then (none after a
-  // swap: the storage given holds a picture long gone). topped: the picture has had its top rows since the shape
-  // was set (none of it is still the black of a new shape), so that it is whole once its last rows come.
-  PictureBuffer before;
-  int drawn = 0;
-  bool topped = false;
-  // Settings::hide: what each block of rgbx was last shown from and how long it has been kept (blocks.h Hide), while
-  // hiding is on
+  Picture picture;
+  // Settings::hide: what each block of the picture was last shown from and how long it has been kept (blocks.h
+  // Hide), while hiding is on
   hdz::HideState hidden;
   bool hiding = false;
   RowPair rows(_setup.fast_cores, _repins);
@@ -413,26 +442,16 @@ void HdzWatch::decode_loop() {
     if (_dq.pop(f, kPopMs, _stop)) {
       const auto ta = Clock::now();
       const hdz::Mode &m = *f.mode;
-      const size_t line = size_t(m.w) * 4;
-      if (&m != shape) {  // another shape: black until its rows come
-        rgbx->assign(line * m.h, 0);
-        before.reset();
-        shape = &m, drawn = 0, topped = false;
-      }
       const int y0 = 8 * f.row0, y1 = 8 * f.row1;
-      if (before && y0 > drawn)  // rows the stream skipped, or the top a swap left: the picture kept's
-        std::memcpy(rgbx->data() + drawn * line, before->data() + drawn * line, (y0 - drawn) * line);
-      topped |= y0 == 0;
-      drawn = std::max(drawn, y1);
+      uint8_t *const into = picture.rows(m, y0, y1);
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
       const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
-      rows.decode(f.cells, m, rgbx->data() + y0 * line, f.row1 - f.row0, hide ? &h : nullptr);
+      rows.decode(f.cells, m, into, f.row1 - f.row0, hide ? &h : nullptr);
       const bool finished = f.row1 == m.rows;
-      if (finished) before.reset();  // all of its lines are this picture's
-      Frame out{rgbx->data(), m.w, m.h, y0, y1, f.times, before ? before->data() : nullptr};
-      if (_set.osd_shown && _set.osd.has_font()) {  // the OSD over it, as the data link has it now
+      Frame out = picture.frame(m, y0, y1, f.times, finished);
+      if (_set.osd_shown) {  // the OSD over it, as the data link has it now (none without a font)
         {
           std::lock_guard<std::mutex> l(_sm);
           osd = _osd;
@@ -443,11 +462,7 @@ void HdzWatch::decode_loop() {
       if (finished) {  // (a frame is counted at its last rows)
         decoded++;
         _last_frame_ms = ms_now();
-        if (_keep && topped) {
-          PictureBuffer drawn_into = rgbx;
-          _keep(out, rgbx);
-          if (rgbx != drawn_into) before = std::move(drawn_into), drawn = 0;  // kept: the next is drawn into a spare
-        }
+        picture.offer(_keep, out);
       }
       load.add(since_s(ta));
       _cpool.give(std::move(f.cells));

@@ -2,11 +2,12 @@
 // The decoder keeps each picture shown in the session's queue (keep_dvr_picture, the Radio's PictureKeeper). The input
 // worker, alone with the codec's EGL surface in a context of its own, draws each picture resized into the encoder
 // (Session::run). It finds the picture on the GPU already: the screen uploaded it, and copies its lines there, as
-// they come, to a texture of the picture's own that the two contexts share (dvr_share.h). Only what the screen did
-// not have of it is uploaded from the queue's picture: lines the next picture had overwritten before the screen
-// looked (a screen most of a picture behind), or all of a picture the screen passed by. What
-// lies over the picture on the screen (Frame::layer: HDZero's OSD) is not in it: the worker lays it on, where it is
-// recorded (record_dvr_layer), from a texture of its own that takes only the lines that change.
+// they come, to a texture of the picture's own that the two contexts share (dvr_share.h DvrTextures, which has the
+// worker's steps too). Only what the screen did not have of it is uploaded from the queue's picture: lines the next
+// picture had overwritten before the screen looked (a screen most of a picture behind), or all of a picture the
+// screen passed by. What lies over the picture on the screen (Frame::layer: HDZero's OSD) is not in it: the worker
+// lays it on, in a clip that records it (Session::record_layer), from a texture of its own that takes only the lines
+// that change.
 // A clip ends at detach: the app's Stop, or end_dvr_clip when the picture goes elsewhere; or when the picture's size
 // changes (another standard or HDZero mode: DvrQueue::changed). Either way its queue is drawn out first.
 #include "dvr.h"
@@ -41,11 +42,11 @@ std::mutex share_m;
 EGLContext screen_context = EGL_NO_CONTEXT;  // under share_m, as are the next two
 uint64_t screen_contexts = 0;                // another number with each: a new one may have an old one's handle
 Session *sharing = nullptr;                  // the session whose textures the screen copies to
-std::atomic<bool> layer_recorded{true};      // kp::record_dvr_layer
 
 struct Session {
-  Session(int w, int h) : width(w), height(h), queue(w, h) {}
+  Session(int w, int h, bool layer) : width(w), height(h), record_layer(layer), queue(w, h) {}
   const int width, height;  // the decoder's pictures: analog's 720 samples a line, an HDZero mode's pixels
+  const bool record_layer;  // what lies over the pictures (Frame::layer: HDZero's OSD) is in the clip
   kp::DvrQueue queue;
   std::atomic<bool> detached{false};  // set under gate; no picture comes after it
   EGLDisplay display = EGL_NO_DISPLAY;
@@ -53,14 +54,11 @@ struct Session {
   EGLSurface surface = EGL_NO_SURFACE;
   ANativeWindow *window = nullptr;
   PFNEGLPRESENTATIONTIMEANDROIDPROC timestamp = nullptr;
-  GLuint texture = 0;                   // its own texture, for a picture the screen passed by
   uint64_t group = 0;                   // the screen's context it shares textures with (screen_contexts; 0: none)
-  kp::DvrTextures shared;
+  kp::DvrTextures textures;             // what the pictures are drawn from: the screen's copies, or its own
   kp::LayerTexture layer;               // what lies over the pictures, where it is recorded
   kp::DvrResample resample;
   kp::CoreKeeper cores;  // the input worker's: on the slow cores (kp::calm_thread)
-  unsigned from_screen = 0, patched = 0, uploaded = 0;  // pictures: the screen's; with lines sent again; sent whole
-  uint64_t pixels_sent = 0;
   int64_t first_ns = -1, pts_ns = -1000;
 
   // On the input worker: its EGL context on the encoder's surface, out_w x out_h. A raster of fewer lines than the
@@ -96,16 +94,12 @@ struct Session {
     if (!timestamp || !eglQuerySurface(d, surface, EGL_WIDTH, &w) || !eglQuerySurface(d, surface, EGL_HEIGHT, &h))
       return false;
     if (w != out_w || h != out_h || h < 1 || h > height || (height - h) % 2) return false;
-    if (!resample.init(width, (height - h) / 2, w, h)) return false;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    // The draw tried once before the codec is taken. Without a swap it queues no sample: no blank first picture.
+    if (!resample.init(width, (height - h) / 2, w, h) || !textures.init(width, height)) return false;
+    // The draw tried once before the codec is taken (from the textures' own, which init() left bound). Without a
+    // swap it queues no sample: no blank first picture.
     resample.draw();
     if (glGetError() != GL_NO_ERROR) return false;
-    bool share = group && shared.init(width, height);
+    bool share = group && textures.share();
     if (share) {
       std::lock_guard l(share_m);
       if ((share = group == screen_contexts)) sharing = this;
@@ -125,12 +119,12 @@ struct Session {
       // Both read before the queue: once either is set no picture comes, so a queue empty after it is the end.
       const bool ending = detached.load(std::memory_order_acquire) || queue.changed.load(std::memory_order_acquire);
       if (const auto *p = queue.front()) {
-        const kp::DvrTextures::Slot *slot = nullptr;
-        if (const auto left = find(*p, ending, slot); left > Clock::duration::zero()) {
+        Clock::duration left{};
+        if (const auto *from = source(*p, ending, left)) {
+          if (!draw(*p, from)) return -1;
+        } else {
           queue.wait_for(left);  // (dvr_presented wakes it)
-          continue;
         }
-        if (!draw(*p, slot)) return -1;
         continue;
       }
       if (ending) return 0;
@@ -138,40 +132,29 @@ struct Session {
     }
   }
 
-  // The screen's copy of the picture in front, if it has made one; if it may yet, how long to wait for it (0: draw
-  // now). Not waited for with the queue filling up, nor at the clip's end.
-  Clock::duration find(const kp::DvrQueue::Picture &p, bool ending, const kp::DvrTextures::Slot *&slot) {
-    if (!group || !p.shown_id) return {};
+  // What the picture in front is drawn from (DvrTextures::take): the screen's copy of it, or the textures' own. Null:
+  // the screen may yet finish its copy, which is waited for, `left` at most. Not with the queue filling up, nor at
+  // the clip's end.
+  const kp::DvrTextures::Slot *source(const kp::DvrQueue::Picture &p, bool ending, Clock::duration &left) {
+    if (!group || !p.shown_id) return textures.take(0, false);
     std::lock_guard l(share_m);
-    if (sharing != this) return {};  // the screen has another context now
-    slot = shared.find(p.shown_id);
-    const auto left = p.kept_at + kAwaitScreen - Clock::now();
-    if (!slot && !ending && shared.may_come(p.shown_id) && queue.waiting() <= kMayWait && left > Clock::duration::zero())
-      return left;
-    shared.passed(p.shown_id);
-    return {};
+    if (sharing != this) return textures.take(0, false);  // the screen has another context now
+    left = p.kept_at + kAwaitScreen - Clock::now();
+    return textures.take(p.shown_id, !ending && queue.waiting() <= kMayWait && left > Clock::duration::zero());
   }
 
-  // The picture into the encoder, from the screen's copy of it where there is one. It stays the queue's slot until
-  // release(): glTexSubImage2D has copied out what it takes by the time it returns.
-  bool draw(const kp::DvrQueue::Picture &p, const kp::DvrTextures::Slot *slot) {
-    const bool layered = layer_recorded && p.layer && p.layer->width == width && p.layer->height == height &&
-                         layer.bind(p.layer, kp::DvrResample::kLayerUnit);
-    if (slot) glWaitSync(slot->fence, 0, GL_TIMEOUT_IGNORED);  // the GPU's wait, not this thread's
-    glBindTexture(GL_TEXTURE_2D, slot ? slot->texture : texture);
-    const int lo = slot ? slot->missing_lo : 0, lines = (slot ? slot->missing_hi : height) - lo;
-    if (lines)
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo, width, lines, GL_RGBA, GL_UNSIGNED_BYTE,
-                      p.rgbx->data() + size_t(lo) * width * 4);
-    pixels_sent += uint64_t(lines) * width;
-    ++(!slot ? uploaded : lines ? patched : from_screen);
+  // The picture into the encoder. It stays the queue's slot until release(): glTexSubImage2D has copied out what it
+  // takes by the time it returns.
+  bool draw(const kp::DvrQueue::Picture &p, const kp::DvrTextures::Slot *from) {
+    const bool layered = record_layer && layer.bind(p.layer, kp::DvrResample::kLayerUnit, width, height);
+    textures.fill(from, p.rgbx->data());
     resample.draw(layered);
     if (first_ns < 0) first_ns = p.captured_ns;
     pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns - first_ns);
     const bool ok = glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
-    if (slot) {
+    if (textures.from_screen(from)) {
       std::lock_guard l(share_m);
-      shared.release(slot);
+      textures.release(from);
     }
     queue.release();
     return ok;
@@ -184,10 +167,9 @@ struct Session {
     }
     if (display != EGL_NO_DISPLAY) {
       if (context != EGL_NO_CONTEXT && eglGetCurrentContext() == context) {
-        shared.destroy();
+        textures.destroy();
         layer.destroy();
         resample.destroy();
-        if (texture) glDeleteTextures(1, &texture);
       }
       eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
@@ -196,14 +178,13 @@ struct Session {
       eglReleaseThread();
     }
     if (window) ANativeWindow_release(window);
-    if (from_screen + patched + uploaded)
+    if (const auto &t = textures.tally(); t.from_screen + t.patched + t.uploaded)
       KP_LOGI("DVR input: %u pictures from the screen's texture, %u with lines sent again, %u uploaded whole; %.1f MiB "
-              "uploaded", from_screen, patched, uploaded, pixels_sent * 4.0 / (1024 * 1024));
+              "uploaded", t.from_screen, t.patched, t.uploaded, t.lines * width * 4.0 / (1024 * 1024));
     display = EGL_NO_DISPLAY;
     context = EGL_NO_CONTEXT;
     surface = EGL_NO_SURFACE;
     window = nullptr;
-    texture = 0;
     group = 0;
   }
 };
@@ -238,13 +219,11 @@ void kp::dvr_presented(VideoRenderer &renderer, const ShownCopies &copies) {
   if (!l.owns_lock() || !sharing) return;
   bool look = false;
   for (int i = 0; i < copies.count; i++)
-    look |= sharing->shared.put(copies.lines[i], [&](GLuint texture, int w, int h, int lo, int hi) {
+    look |= sharing->textures.put(copies.lines[i], [&](GLuint texture, int w, int h, int lo, int hi) {
       return renderer.copy_lines(texture, w, h, lo, hi);
     });
   if (look) sharing->queue.wake();
 }
-
-void kp::record_dvr_layer(bool on) { layer_recorded = on; }
 
 void kp::keep_dvr_picture(const Frame &f, PictureBuffer &picture, uint64_t shown_id) {
   if (!active.load(std::memory_order_relaxed)) return;  // not recording: no lock tried
@@ -259,10 +238,11 @@ void kp::end_dvr_clip() {
 }
 
 extern "C" {
-JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_DvrInput_begin(JNIEnv *, jobject, jint width, jint height) {
+JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_DvrInput_begin(JNIEnv *, jobject, jint width, jint height,
+                                                               jboolean layer) {
   if (width < 1 || height < 1) return 0;
   try {
-    auto *s = new Session(width, height);
+    auto *s = new Session(width, height, layer);
     std::lock_guard l(gate);
     if (begun) detach(begun);  // (one clip at a time: an earlier one not stopped yet ends here)
     begun = s;

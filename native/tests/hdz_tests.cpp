@@ -14,8 +14,10 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <random>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1425,7 +1427,8 @@ static void a_burst_of_misread_headers() {
 
 // The OSD as a layer (OsdLayer): as rows change, appear and empty, another grid, size or font, it is what OsdPainter
 // draws on a clear picture; and one who takes only the lines that changed (PictureLayer::changes) has the same, with no
-// more than those rows' lines sent.
+// more than those rows' lines sent. While someone is taking lines, the one who draws does not wait: the row is drawn
+// at its next call.
 static void the_osd_layer_follows_the_screen() {
   const int fw = 16 * 24, fh = 32 * 36;
   std::vector<uint32_t> font(size_t(fw) * fh);
@@ -1470,6 +1473,31 @@ static void the_osd_layer_follows_the_screen() {
     CHECK(layer.update(p, osd, w, h) == now);
     now->changes(seen, [&](int, int, const uint8_t *) { CHECK(!"nothing changed"); });
   }
+  std::promise<void> taking, taken;
+  std::thread taker([&] {  // (as the screen's thread or the DVR's worker, in the middle of sending lines to a GPU)
+    uint64_t all = 0;
+    bool first = true;
+    last->changes(all, [&](int, int, const uint8_t *) {
+      if (!std::exchange(first, false)) return;
+      taking.set_value();
+      taken.get_future().wait();
+    });
+  });
+  taking.get_future().wait();
+  osd.cell[0][0] = uint16_t(osd.cell[0][0] == 65 ? 66 : 65);
+  CHECK(layer.update(p, osd, w, h) == last);
+  last->changes(seen, [&](int, int, const uint8_t *) { CHECK(!"not drawn while its lines are taken"); });
+  taken.set_value();
+  taker.join();
+  CHECK(layer.update(p, osd, w, h) == last);
+  int lines = 0;
+  last->changes(seen, [&](int lo, int hi, const uint8_t *px) {
+    lines += hi - lo;
+    std::memcpy(copy.data() + size_t(lo) * w * 4, px, size_t(hi - lo) * w * 4);
+  });
+  want.assign(size_t(w) * h * 4, 0);
+  p.draw(osd, want.data(), w, h);
+  CHECK(copy == want && lines > 0 && lines <= 36 * h / 720 + 2 * kp::PictureLayer::kBand);
 }
 
 // The OSD drawn into a picture (osd_draw.h OsdPainter::draw, as onto its layer): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
