@@ -88,11 +88,10 @@ void SkipCount::doubtful(const Doubtful &d, const uint8_t *cells) {
 
 bool SkipCount::settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm, bool header) {
   settled_ = true;
-  if (unsure_.empty()) {  // every symbol's kind was sure: the count is the frame's own
-    if (rhythm && header) teach(skips_);
-    return true;
-  }
-  if (!known_) return true;
+  // No symbol that may move: the count is the frame's own, as surely as any is, and it teaches it
+  if (rhythm && header && std::none_of(unsure_.begin(), unsure_.end(), [](const Entry &e) { return movable(e.d); }))
+    teach(skips_);
+  if (unsure_.empty() || !known_) return true;
   const int aim = this->aim();
   if (aim == skips_) return true;
 

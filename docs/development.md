@@ -1018,7 +1018,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   of 540p90 crop's 4192 frames cut short, none gained. That line at 0.2: one frame more out of place at 8 dB. Not on a
   phone. Measurements and scripts: `logs/sched` of the PR's worktree (`place.py` the measure, `layout.py` the frames'
   layout) and its review's (`logs/pr88-review`).
-- **The frames' place after a break** (`FrontEnd::own_span`, `late_header` in `frontend.cpp`,
+- **The frames' place after a break** (`FrontEnd::own_span`, `late_header` in `frames.cpp`,
   `VtxMode::frame_says_long_header`): after a lock or a move the frames start over, the first header seen begins one,
   and their rhythm waits for two headers whole frames apart. A move cannot keep the frames' place: missing samples take
   whole symbols with them, which the cyclic prefix does not tell (on the phone's recordings, of 55 single moves between
@@ -1068,44 +1068,85 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `hdz_replay --bench`, least of 8 by turns against main on five recordings: the equalize stage 0.0 to +0.6 % with g++
   and -1.5 to 0.0 % with clang, where stages whose code is the same moved by up to 2.6 %: scatter. No setting. Not on a
   phone. Measurements and scripts: the PR's (`logs/frame-rhythm` of its worktree) and its review's (`logs/pr92-review`).
-- **Lost banks** (`HdzWatch::fill_lost`, `FrontEnd::mark_lost`; from apoorv1in/fpvDROID): a bank the stream lost (the
-  radio's bank numbers step over it; a full USB queue, the chip's own skips) took its 205 us of samples with it, and the
-  front end moved its window and gave up the frame under way: one frame a lost bank. The watch now stands faint noise
-  of the bank's length in for each of up to 16 missing banks, and tells the front end which samples those are: every
-  symbol after them comes when due, the lost symbols' cells are taken where they belong, all doubted (the Hide keeps
-  the picture before in their blocks), and their kind is not judged (noise teaches the header's and the picture's
-  rules nothing). `KP_HDZ_FILL=0` leaves them out as before. The debug recording writes each bank's number
-  (`PREFIX.seq`) so that a recording shows where banks went missing; `hdz_replay --lose N` stands in for N runs of lost
-  banks a second as the watch does.
-- **The frame's count of symbols without cells** (`FrontEnd::settle`, `movable`; from apoorv1in/fpvDROID): a doubtful
-  symbol (taken though it lies little like a picture symbol, passed over though it lies little like one without cells,
-  or lost) judged the wrong way puts every cell after it one symbol off. Most frames pass over as many symbols as the
-  frames before, so the count most of the last 8 frames had says which way one was misjudged, and before the frame is
-  whole it is put right: a taken one out, or one passed over back (its cells kept aside for that), where it also lies
-  like the other kind (a taken one with its points near the axes or louder than its neighbours; one passed over quieter
-  and lying more like 16QAM: the header's kind at 540p90's symbol 38, which some frames have and others not, had been
-  taken back by its loudness alone, and the frame went a symbol off). Where it cannot be told which of several lost
-  symbols was without cells, the frame is given up to the first that may move, the Hide keeping the picture before
-  below. In strips (Vsync off) the rows from the first symbol that may move on wait for the frame's end. 540p90 crop's
-  count goes 3, 4 by where its header's kind falls among the frame's symbols (every 62), so there its frames with a
-  lost symbol are mostly given up to it. Measured on 3 s of five phone recordings through the app's own watch
-  (`lossrun.cpp`, the PR's `logs/hdz-port`), main against this; pictures counted garbled without a reference (16-pixel
-  tiles far rougher than the same tile over the pictures around):
+- **Lost banks** (`HdzWatch::fill_lost`, `FrontEnd::push_lost`; from apoorv1in/fpvDROID): a bank the stream lost (the
+  radio's bank numbers step over it: a full USB queue, the chip's own skips) took its 205 us of samples with it, and the
+  front end moved its window and gave up the frame under way: one frame a lost bank. The radio now counts the banks
+  missing before each one (`BankOrder`, which also tells the analog watch, a scan step's capture and the stream test
+  that a bank does not follow on), and the watch stands placeholders of a bank's length in for each of up to 16
+  (`hdz::placeholders`: faint noise, since samples that were zeros have read as a header; `hdz::kLostMost`), told to the
+  front end as such. Every symbol after them comes when due, the lost symbols' cells are taken where they belong, all
+  doubted (the Hide keeps the picture before in their blocks), and their kind is not judged (noise teaches the
+  header's and the picture's rules nothing). Nor is the cyclic prefix asked about them (`FrontEnd::prefix_move` leaves
+  their symbols out): placeholders are faint, so they take down the samples' power, which the prefix's sum is held
+  against, and the few samples of the signal beside them pass for a prefix wherever they fall. Two or three banks lost
+  in a row are long enough for the pilots to ask (8 symbols without coherence): through the app's watch with 23 loss
+  runs a second, 13 of 24 such asks found a prefix, at up to 500 samples from the window's place, and the window was
+  moved off symbols that had not moved (rec-213551: 97 of 107 pictures, 106 with the placeholders left out of the
+  sums). `KP_HDZ_FILL=0` leaves lost banks out as before (`HdzWatch::Setup::fill_lost`). The debug recording writes each
+  bank's number (`PREFIX.seq`, named in its `.json`), so that a recording shows where banks went missing, and
+  `hdz_replay --seq` stands placeholders in for them as the watch does (a synthetic recording with 101 of its 4882 banks
+  cut out: 7 of 59 frames without it, 56 with); `--lose N` does the same for N runs of banks a second, lost at random.
+- **The frame's count of symbols without cells** (`SkipCount`, `native/dsp/hdz/skip_count.h`; the rule from
+  apoorv1in/fpvDROID): a doubtful symbol (taken though it lies little like a picture symbol, passed over though it lies
+  little like one without cells, or lost) judged the wrong way puts every cell after it one symbol off. A mode's
+  frames pass over the same few numbers of symbols, so a frame whose count is none of them has a symbol misjudged, and
+  before the frame is whole it is put right: a taken one out, or one passed over back (its cells kept aside for that),
+  where it also lies like the other kind (a taken one with its points near the axes or louder than its neighbours; one
+  passed over quieter and lying more like 16QAM: the header's kind at 540p90's symbol 38, which some frames have and
+  others not, had been taken back by its loudness alone, and the frame went a symbol off). Where another symbol was as
+  likely the one, the cells from the first of the two to the end of the last are doubted.
+  The counts are learned as `PictureStart` learns where pictures begin: from frames that can hardly have it wrong, and
+  for as long as the mode stands. A frame teaches its count when none of its symbols may move (a lost one may) and it
+  began at its header on the frames' rhythm; a count is the mode's once two such frames had it, and a 32nd of those
+  that taught. MEASURED on 3 s of each of the phone's five recordings (both antennas, and one) and the synthetic
+  transmitter's six modes (2026-12-17, `classes.sh` and `teach.py` of the review's `logs/pr119-review`): 1080p30 22 in
+  every frame; 720p60 3, and 4 in a frame in eight; 540p90 crop 4, and 5 in 4 to 7 % of frames (the synthetic one 3 in
+  30 %, 4 in the rest); synthetic 540p90 5 and 6, 540p60 5, 4 and 3, 960x720p60 40. The frames that teach are 72 to
+  100 % of the frames as recorded and 56 to 95 % with noise added to 14 dB; 0 to 2.5 % of them have a count that noise
+  made, no one such count more than 2.1 % of a run's, where the rarest true one has 3.7 %. (Taught by the frames with
+  no doubtful symbol alone, none of which had a wrong count, a signal with a fade in every frame teaches nothing: the
+  fast fades below stayed main's.) The fork's rule, a vote on the last 8 frames' counts as they were judged, follows
+  the misjudgements once they are the most: on rec-221735 (1080p30) with noise added it had 21 for 13 frames at 18 dB
+  and 20 for 26 of 86 at 14 dB, and the repairs aimed there (garbled pictures at 14 dB: 16 on main, 17 with the vote, 1
+  with the counts learned).
+  A frame with lost symbols, any of which may have been one without cells, is to have the commonest of its mode's
+  counts that it can have with some of them taken out. Where it cannot be told which of several lost symbols was the
+  one (they differ in cells by their pilot phase), the frame is given up to the first symbol that may move, the Hide
+  keeping the picture before below; and until a count is known, a lost symbol ends its frame there. In strips (Vsync
+  off) the rows from the first symbol that may move on wait for the frame's end (`SkipCount::firm`).
+  Measured on 3 s of five phone recordings through the app's own watch (`lossrun.cpp`, `rv119measure.sh` of the
+  review's `logs/pr119-review`; the PR's own are in its `logs/hdz-port`), main against this; pictures counted garbled
+  without a reference (16-pixel tiles far rougher than the same tile over the pictures around):
 
   | recording | as recorded: pictures, garbled | 23 runs of lost banks a second | noise to 18 dB | 14 dB |
   |---|---|---|---|---|
-  | rec-134602 540p90 crop | 250, 1 / 250, 0 | 187 / 241 | 247, 2 / 247, 4 | 235, 6 / 235, 7 |
-  | rec-134613 540p90 crop | 110, 3 / 109, 2 | 88 / 106 | 104, 4 / 103, 3 | 100, 7 / 99, 5 |
-  | rec-134831 540p90 crop | 207, 9 / 205, 10 | 160 / 192 | 200, 9 / 199, 7 | 203, 10 / 202, 7 |
-  | rec-213551 720p60 | 107, 0 / 107, 0 | 65 / 97 | 102, 5 / 102, 5 | 82, 10 / 81, 10 |
-  | rec-221735 1080p30 | 86, 0 / 86, 0 | 36 / 83 | 85, 17 / 85, 2 | 85, 16 / 85, 17 |
+  | rec-134602 540p90 crop | 250, 1 / 249, 0 | 187 / 244 | 247, 2 / 247, 4 | 235, 6 / 235, 6 |
+  | rec-134613 540p90 crop | 110, 4 / 109, 2 | 88 / 109 | 104, 4 / 103, 3 | 100, 7 / 99, 5 |
+  | rec-134831 540p90 crop | 207, 10 / 206, 7 | 160 / 199 | 200, 9 / 200, 8 | 203, 10 / 203, 7 |
+  | rec-213551 720p60 | 107, 0 / 107, 0 | 65 / 106 | 102, 5 / 102, 5 | 82, 10 / 82, 10 |
+  | rec-221735 1080p30 | 86, 0 / 86, 0 | 36 / 84 | 85, 17 / 85, 0 | 85, 16 / 85, 1 |
 
-  In strips, lines come later than main's in 0 to 6.5 % of frames (0.15 ms or less on average), but for 1080p30 with
-  noise: 8 % at 18 dB (12.5 ms each, 1.0 ms on average), 33 % at 14 dB (3.5 ms on average). Cost (`hdz_replay --bench`,
-  clang, three rounds by turns): the equalize stage about 4 % more on 540p90 crop (some 1 % of the decoder), nothing
-  measurable on 720p60 and 1080p30. On the synthetic transmitter with fast fades, frames that slip: 720p60 9 -> 4 at
-  9 dB, 3 -> 0 at 13; 540p90 crop 34 -> 32 .. 13 -> 14; 540p60 mixed (18 -> 21 at 13 dB); none without fades either way.
-  Tests: `kp_hdz_tests a_lost_bank_costs_no_frame`, `kp_hdz_watch_tests` (lost banks). Not on a phone.
+  Over the 25 runs (those conditions and 5 loss runs a second): 3440 pictures and 122 garbled on main, 3691 and 72
+  with this (with the fork's vote and the prefix asked of placeholders: 3654 and 100). The watch gives a few pictures
+  more or fewer from run to run on the recordings made in flight (its threads' timing at the recordings' own gaps), and
+  its garbled count moves by two or three.
+  In strips, lines come later than main's in 0 to 6 % of frames (0.12 ms or less on average), but with noise added:
+  720p60 in 3 % of frames at 18 dB and 5 % at 14 dB (0.2 and 0.3 ms on average), 1080p30 in 7 % at 18 dB (1.0 ms on
+  average) and 20 % at 14 dB (2.0 ms).
+  On the synthetic transmitter with kp_hdz_tests' fast fades (a 10 dB dip of 2 ms every 11 ms; `slipprobe.cpp` of the
+  PR's `logs/hdz-port`), the frames that slip at 16, 13, 11, 10 and 9 dB, main against this: 720p60 9, 4, 3, 3, 0 /
+  4, 1, 1, 0, 0; 1080p30 23, 24, 20, 13, 2 / 23, 24, 15, 2, 0; 540p60 32, 30, 26, 18, 4 / 32, 30, 25, 13, 4; 540p90
+  crop 34, 29, 20, 13, 0 either way; none without fades either way.
+  Cost (`hdz_replay --bench`, least of five rounds by turns against main, four recordings as recorded and two with
+  noise added to 14 dB): the equalize stage -0.4 to +2.7 % with clang and 0 to +2.9 % with g++, where the sync stage,
+  whose loops are the same, moved by -1.1 to +2.9 %: scatter. (Worked out anew at every symbol, over every doubtful
+  symbol and with strips off as well, the strips' hold alone had cost the equalize stage 5 to 10 % on the recordings
+  made in flight and 19 % on 720p60 at 14 dB, clang.) For arm64 as the app is built (`arm.sh` there), `FrontEnd`'s
+  members are where main has them, the count's state one member at its end, and `equalize_symbol`, `own_share`,
+  `fft_symbol` and `acquire` are main's to the instruction.
+  Tests: `kp_hdz_rules_tests` (the count's rule on numbers), `kp_hdz_tests a_lost_bank_costs_no_frame` (single banks
+  and three in a row), `kp_hdz_watch_tests` (lost banks through the watch), `kp_radio_tests` (the banks' order, the
+  recording's bank numbers). Not on a phone.
 - **No signal** (`FrontEnd::acq_prefix` in `native/dsp/hdz/prefix.cpp`): with no HDZero signal on the channel (the VTX
   off or out of range, an analog VTX on it, an HDZero one under the noise) the front end tries for a lock every 100
   symbols, each try the cyclic prefix's sums over the last 200 (`cp_start`), so every sample was summed twice, and that

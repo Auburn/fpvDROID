@@ -8,24 +8,26 @@
 // which way: before the frame is whole it is put right (settle), a taken symbol out or one passed over back in (its
 // cells are kept aside for that).
 //
+// The count alone is no reason to move a symbol: the symbol must be doubtful (SymbolKinds::doubtful) and look like
+// the other kind as well (movable). Where it cannot be told which symbol to move, the frame's cells are in place only
+// up to the first that may move, and the frame is given up to there (settle: false).
+//
 // The counts a mode's frames have are learned as PictureStart learns where pictures begin (mode.h): from frames that
-// cannot have it wrong, and kept for as long as the mode stands, since a VTX does not change its format in flight. A
-// frame teaches its count when none of its symbols was doubtful (SymbolKinds::doubtful: lost ones are), it began at
-// its header, and on the frames' rhythm (so its first symbols are where the count takes them to be). A count is one
-// of the mode's once two such frames had it, and a SHARE-th of those that taught.
+// can hardly have it wrong, and kept for as long as the mode stands, since a VTX does not change its format in
+// flight. A frame teaches its count when none of its symbols may move (lost ones may), it began at its header, and on
+// the frames' rhythm (so its first symbols are where the count takes them to be). A count is one of the mode's once
+// two such frames had it, and a SHARE-th of those that taught.
 // MEASURED, 2026-12-17, 3 s of each of the phone's five recordings (both antennas, and antenna A alone) and the
-// synthetic transmitter's six modes: 1080p30 22 in every frame; 720p60 3, and 4 in a frame in eight (not the long
-// frame of FrontEnd's cycle: 2 of the 8 long ones whose place was known); 540p90 crop 4, and 5 in 4 to 7 % (the
-// synthetic one 3 in 30 %, 4 in the rest); synthetic 540p90 5 and 6, 540p60 5, 4 and 3, 960x720p60 40. Of the frames
-// with no doubtful symbol none had another count, as recorded or with noise added to 18 and 14 dB, and they are 60 to
-// 100 % of the frames as recorded, 13 to 67 % at 14 dB, the first of them among a run's first four frames.
+// synthetic transmitter's six modes: 1080p30 22 in every frame; 720p60 3, and 4 in a frame in eight; 540p90 crop 4,
+// and 5 in 4 to 7 % (the synthetic one 3 in 30 %, 4 in the rest); synthetic 540p90 5 and 6, 540p60 5, 4 and 3,
+// 960x720p60 40. The frames that teach are 72 to 100 % of the frames as recorded and 56 to 95 % with noise added to
+// 14 dB, and 0 to 2.5 % of them have a count that noise made (no one such count more than 2.1 % of a run's, where
+// the rarest true one has 3.7 %: SHARE lies between). Taught by the frames with no doubtful symbol alone, none of
+// them wrong, a signal with a fade in every frame teaches nothing (the synthetic transmitter with kp_hdz_tests' fast
+// fades: the frames that slip stayed main's, 9 at 16 dB in 720p60, where this has 4).
 // Not from every frame: the fork's vote on the last 8 frames' counts as judged follows the misjudgements once they
 // are the most. On rec-221735 (1080p30) with noise added it had 21 for 13 frames at 18 dB and 20 for 26 of 86 at
 // 14 dB, and the repairs aimed there.
-//
-// The count alone is no reason to move a symbol: the symbol must be doubtful and look like the other kind as well
-// (movable). Where it cannot be told which symbol to move, the frame's cells are in place only up to the first that
-// may move, and the frame is given up to there (settle: false).
 //
 // A lost symbol (placeholders: FrontEnd::push_lost) says nothing of its kind. Its cells are taken, so that the cells
 // after it keep their places, and it may be one of the symbols without cells: the frame is to have the commonest of
@@ -50,7 +52,7 @@ class SkipCount {
     uint32_t at, len;  // its cells: where in the frame's they are (or, passed over, belong), and how many
   };
   static constexpr int COUNTS = 128;      // counts told apart (a frame with more passes for COUNTS - 1)
-  static constexpr unsigned SHARE = 64;   // a count is the mode's when a 64th of the frames that taught had it ...
+  static constexpr unsigned SHARE = 32;   // a count is the mode's when a 32nd of the frames that taught had it ...
   static constexpr unsigned TWICE = 2;    // ... and two at least
   static constexpr unsigned FULL = 4096;  // frames at which what was learned is halved (the shares stay)
 
@@ -71,8 +73,8 @@ class SkipCount {
   // may move, or that lies like one (strips are given that far: FrontEnd::frame_symbol).
   size_t firm(size_t n_cells) const { return settled_ || !known_ || hold_ > n_cells ? n_cells : hold_; }
 
-  // The frame's last symbol is in (once a frame): its count is put right in `cells` (n_cells of them, room for `room`),
-  // or it teaches its count. rhythm: the frame began on the frames' rhythm (FrontEnd::rhythm_); header: at its
+  // The frame's last symbol is in (once a frame): it teaches its count, or its count is put right in `cells` (n_cells
+  // of them, room for `room`). rhythm: the frame began on the frames' rhythm (FrontEnd::rhythm_); header: at its
   // header, not on schedule. False: the cells are in place only up to n_cells, which is cut to that (0: none is).
   bool settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm, bool header);
   bool settled() const { return settled_; }

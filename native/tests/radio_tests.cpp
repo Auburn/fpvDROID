@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "combine.h"
 #include "decode_queue.h"
@@ -915,6 +916,24 @@ static void repair_says_what_it_finds() {
   set_log_sink(nullptr);
 }
 
+// ----------------------------------------------------------------------------------------- BankOrder
+// What each bank taken is to the one before it (bank_order.h): the next number of its run follows on; banks lost
+// between the two are counted; another run of the stream, and the first bank of all, follow on from nothing; and a
+// number that did not go up follows on from nothing either.
+static void banks_in_their_order() {
+  BankOrder o;
+  CHECK(o.next(7, 1).restarted);
+  CHECK(o.next(8, 1).follows());
+  const BankOrder::Step lost = o.next(11, 1);
+  CHECK(!lost.restarted && lost.missing == 2 && !lost.follows());
+  const BankOrder::Step again = o.next(0, 2);
+  CHECK(again.restarted && again.missing == 0 && !again.follows());
+  CHECK(o.next(1, 2).follows());
+  CHECK(!o.next(1, 2).follows() && !o.next(0, 2).follows());
+  o.reset();
+  CHECK(o.next(1, 2).restarted);
+}
+
 // --------------------------------------------------------------------------------------------- Steps
 // A bank of n samples, each valued seq: what a capture holds says which banks went into it.
 static std::vector<cf> bank_of(uint64_t seq, size_t n = 100) {
@@ -1466,6 +1485,7 @@ int main(int argc, char **argv) {
   combiner_select_is_kept_over_a_reset();
   combiner_fetching_its_paths_makes_the_same_stream();
   combiner_select_unturned_is_the_turned_to_the_bit();
+  banks_in_their_order();
   steps_settle_then_capture();
   steps_start_over_after_a_gap_but_not_for_ever();
   fallback_restarts();

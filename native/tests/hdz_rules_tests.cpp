@@ -693,31 +693,37 @@ static bool sure_frame(hdz::SkipCount &c, int skips, bool rhythm = true, bool he
   return f.settle(rhythm, header);
 }
 
-// The frame's count of symbols passed over (skip_count.h): which frames teach a mode's counts, that noise does not
-// unlearn them, which symbol a count that is none of the mode's moves, the cells then in doubt, lost symbols, and the
-// cells that are firm before the frame is settled.
+// The frame's count of symbols passed over (skip_count.h): which frames teach a mode's counts, that frames with a
+// symbol noise may have misjudged do not unlearn them, which symbol a count that is none of the mode's moves, the
+// cells then in doubt, lost symbols, and the cells that are firm before the frame is settled.
 static void the_frames_count_of_symbols_passed_over() {
   using Took = hdz::SkipCount::Took;
-  {  // what teaches: frames with no doubtful symbol, begun at their header on the frames' rhythm; two with a count
+  {  // what teaches: frames with no symbol that may move, begun at their header on the frames' rhythm; two with a count
     hdz::SkipCount c;
     CHECK(!c.known());
     CHECK(sure_frame(c, 3) && !c.known());
     CHECK(sure_frame(c, 3, false) && sure_frame(c, 3, true, false) && !c.known());  // off the rhythm; on schedule
-    CountFrame d(c);
-    d.sure(true).sure(false).sure(false).doubtful(Took::None, 0.6f).sure(true);  // one of its three in doubt
-    CHECK(d.settle() && !c.known());
-    CHECK(sure_frame(c, 3) && c.known());
+    CountFrame may(c);
+    may.sure(true).sure(false).sure(false).doubtful(Took::None, 0.1f).sure(true);  // one of its three may come back
+    CHECK(may.settle() && !c.known());
+    CountFrame lost(c);
+    lost.sure(true).sure(false).sure(false).sure(false).doubtful(Took::Lost, 0.5f).sure(true);  // (a lost one may go)
+    CHECK(lost.settle() && !c.known());
+    CountFrame doubt(c);
+    doubt.sure(true).sure(false).sure(false).doubtful(Took::None, 0.6f).sure(true);  // in doubt, but it stays
+    CHECK(doubt.settle() && c.known());
     c.mode();  // another mode: nothing of the old one's
     CHECK(!c.known());
   }
   hdz::SkipCount c;
   sure_frame(c, 3), sure_frame(c, 3);
   // A taken symbol too many (2 passed over, the mode's frames pass 3): the one lying most like a symbol without cells
-  // goes, and with another lying as much like one, the cells from it to that one's end are in doubt.
+  // goes, and with another lying as much like one, the cells from it to that one's end are in doubt. (The frames of
+  // these checks begin on schedule, so that they teach nothing.)
   const auto two = [&](float how1, float how3, float loud = 1.0f) {
     CountFrame f(c);
     f.sure(true).doubtful(Took::Cells, how1, loud).sure(true).doubtful(Took::Cells, how3).sure(true).sure(false).sure(false);
-    const bool whole = f.settle();
+    const bool whole = f.settle(true, false);
     return std::string(whole ? "whole: " : "cut: ") + f.symbols() + " / " + f.symbols(true);
   };
   CHECK(two(0.4f, 0.1f) == "whole: 0 2 3 4 / ");       // symbol 1 out, none other like it
@@ -730,10 +736,11 @@ static void the_frames_count_of_symbols_passed_over() {
     f.sure(true).doubtful(Took::Cells, 0.1f).sure(true).sure(false).sure(false);
     CHECK(!f.settle(false) && f.n == 0);
   }
-  // Noise does not unlearn the count: fifty frames judged to pass 2, each with a doubtful symbol, and it is still 3
+  // Noise does not unlearn the count: fifty frames judged to pass 2, each with a symbol that may move (the one that
+  // made it 2), and it is still 3
   for (int i = 0; i < 50; i++) {
     CountFrame f(c);
-    f.sure(true).doubtful(Took::Cells, 0.0f).sure(true).sure(false).sure(false);
+    f.sure(true).doubtful(Took::Cells, 0.4f).sure(true).sure(false).sure(false);
     f.settle();
   }
   CHECK(two(0.4f, 0.1f) == "whole: 0 2 3 4 / ");
@@ -742,7 +749,7 @@ static void the_frames_count_of_symbols_passed_over() {
   const auto back = [&](float how1, float how3) {
     CountFrame f(c);
     f.sure(true).doubtful(Took::None, how1).sure(true).doubtful(Took::None, how3).sure(true).sure(false).sure(false);
-    const bool whole = f.settle();
+    const bool whole = f.settle(true, false);
     return std::string(whole ? "whole: " : "cut: ") + f.symbols() + " / " + f.symbols(true);
   };
   CHECK(back(0.1f, 0.6f) == "whole: 0 1 2 4 / ");
