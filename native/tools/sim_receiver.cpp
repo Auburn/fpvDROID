@@ -10,7 +10,7 @@
 // "8822B dual-path tap"), an offset for the combiner to find; a combiner that adds the two as they come loses the
 // colour on it.
 // KP_SIM_DROP_EVERY=N loses every Nth bank the way the adapter's stream drops one it collected too late: not
-// delivered, counted in RxStatus::mid_drops, and BankMeta::seq steps over it.
+// delivered, counted in RxStatus::drops, and BankMeta::seq steps over it (BankMeta::gap says by how much).
 // KP_SIM_RESTART_EVERY_MS=N ends each run of the stream after N ms the way a fault does: counted in
 // RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0.
 #include <algorithm>
@@ -43,6 +43,18 @@ const char *rx_state_name(RxState s) {
   return "?";
 }
 
+const char *rx_gave_up_name(RxGaveUp g) {
+  switch (g) {
+  case RxGaveUp::None: return "none";
+  case RxGaveUp::AdapterLost: return "adapter_lost";
+  case RxGaveUp::StreamFailing: return "stream_failing";
+  case RxGaveUp::RetuneFailing: return "retune_failing";
+  case RxGaveUp::ReopenFailed: return "reopen_failed";
+  case RxGaveUp::Wedged: return "wedged";
+  }
+  return "?";
+}
+
 namespace {
 struct Sim {
   std::vector<int16_t> rec;  // I,Q (value << 4)
@@ -58,10 +70,11 @@ Sim *g_sim = nullptr;
 Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
 Receiver::~Receiver() { close(); }
 
-void Receiver::set_state(RxState s, const std::string &err) {
+void Receiver::set_state(RxState s, const std::string &err, RxGaveUp g) {
   std::lock_guard<std::mutex> l(_m);
   _st.state = s;
   _st.error = err;
+  if (g != RxGaveUp::None) _st.gave_up = g;
 }
 
 void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::string &, int) {
@@ -145,6 +158,7 @@ void Receiver::worker() {
   uint32_t xs = 2463534242u;
   std::vector<std::complex<float>> clean(N + 16);  // the bank before noise, and the next samples path B is ahead by
   uint64_t seq = 0, run_banks = 0;
+  uint32_t gap = 0;  // banks lost just before the next one delivered (BankMeta::gap)
   double ph = 0;
   auto t_next = std::chrono::steady_clock::now(), t_run = t_next;  // the next bank's time; when this run began
   RxSettings s;
@@ -178,6 +192,7 @@ void Receiver::worker() {
       m.gain_db = s.agc ? -1 : std::lround(s.gain_db / 0.95) * 0.95;
       seq = 0;
       run_banks = 0;
+      gap = 0;
       t_next = t_run = std::chrono::steady_clock::now();
       std::lock_guard<std::mutex> l(_m);
       _st.state = RxState::Streaming;
@@ -238,10 +253,13 @@ void Receiver::worker() {
     run_banks++;
     if (g_sim->drop_every && run_banks > 4 && run_banks % g_sim->drop_every == 0) {
       seq++;  // lost: the next bank's seq shows the hole
+      gap++;
       std::lock_guard<std::mutex> l(_m);
-      _st.mid_drops++;
+      _st.drops++;
     } else {
       m.seq = seq++;
+      m.gap = gap;
+      gap = 0;
       _sink(bank.data(), bank.size(), m);
       std::lock_guard<std::mutex> l(_m);
       _st.banks++;

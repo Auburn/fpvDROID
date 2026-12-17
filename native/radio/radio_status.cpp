@@ -20,6 +20,11 @@ static std::string jstr(const std::string &s) {
   return o + "\"";
 }
 
+// The RX-DMA stalls the adapter's stream got over since the adapter was opened: freed inside the bank by the onboard
+// program's pulse (wsdr::RxStatus::rxdma_pulses), and by a new start after a pulse from the host (rxdma_stalls: each
+// such run ends on the stall; patches/c2h-wedge.md).
+static uint64_t unwedged(const wsdr::RxStatus &rs) { return rs.rxdma_pulses + rs.rxdma_stalls; }
+
 std::string Radio::status_json() {
   std::ostringstream o;
   wsdr::RxStatus rs;
@@ -46,8 +51,8 @@ std::string Radio::status_json() {
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
-    << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
-    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged
+    << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
+    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs)
     << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
     << ",\"dsp_load\":" << num(_load)
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
@@ -107,7 +112,7 @@ std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
 static std::string stream_log(const wsdr::RxStatus &rs) {
   char s[160];
   std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, gain retries %u",
-                (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged,
+                (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)unwedged(rs),
                 rs.gain_retries);
   return s;
 }
@@ -120,7 +125,7 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
             _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
-            (unsigned long long)rs.mid_drops, stream.c_str(),
+            (unsigned long long)rs.drops, stream.c_str(),
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }
@@ -129,7 +134,7 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
           "lost %llu rephase %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
           "%.1f, channel filter %.0f MHz, torn frames hidden %llu",
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
-          _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
+          _load * 100, _dload * 100, (unsigned long long)rs.drops,
           (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
           stream.c_str(), _vstats.std_name,
           _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,

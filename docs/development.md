@@ -4,8 +4,8 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 [readme](../README.md) is the short version for people who use the app.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
-streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (fork:
-`gilankpam/wifi-sdr`, branch `kepyur-base`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
+streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
+patch: [patches/README.md](../patches/README.md)) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
 

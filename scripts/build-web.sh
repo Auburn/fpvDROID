@@ -23,6 +23,7 @@ cmake --build "$OUT/wasm" --target fpvdroid
 rm -rf "$OUT/site"
 cp -r "$ROOT/web/site" "$OUT/site"
 cp "$OUT/wasm/fpvdroid.js" "$OUT/wasm/fpvdroid.wasm" "$OUT/site/"
+cp "$ROOT/third_party/wifi-sdr/web/site/wsdr_bulkin.js" "$OUT/site/"  # the stream's bulk-IN reader (worker.js)
 # the build's commit, shown in ?debug
 echo "export const BUILD = '$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo dev)';" >"$OUT/site/build.js"
 ls -la "$OUT/site"

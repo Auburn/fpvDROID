@@ -59,7 +59,10 @@ FallbackPolicy::Stopped stopped_of(wsdr::RxGaveUp g) {
   switch (g) {
     case wsdr::RxGaveUp::Wedged: return FallbackPolicy::Stopped::Wedged;
     case wsdr::RxGaveUp::StreamFailing: return FallbackPolicy::Stopped::StreamFailing;
-    case wsdr::RxGaveUp::No: break;
+    case wsdr::RxGaveUp::None:
+    case wsdr::RxGaveUp::AdapterLost:
+    case wsdr::RxGaveUp::RetuneFailing:
+    case wsdr::RxGaveUp::ReopenFailed: break;
   }
   return FallbackPolicy::Stopped::Other;
 }
@@ -349,7 +352,7 @@ void Radio::dsp_loop() {
         note_faults(st);
         if (!st.running) {
           const bool wedged = st.gave_up == wsdr::RxGaveUp::Wedged;
-          KP_LOGE("radio: receiver stopped%s: %s", wedged ? " (C2H wedged)" : "", st.error.c_str());
+          KP_LOGE("radio: receiver stopped (%s): %s", wsdr::rx_gave_up_name(st.gave_up), st.error.c_str());
           // nothing restarts it from here: say so, so the app can reopen the adapter (at once, if it wedged)
           std::lock_guard<std::mutex> m(_m);
           _dead = true;
@@ -519,7 +522,7 @@ bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
     // the DSP thread, or the decoding after it: the analog decode thread, or an HDZero watch's busiest thread
     load = std::max(_load, _hdz ? _hdz->load() : _dload);
   }
-  return _fb.blocks_lost(t_ms, b.fs, _rx->status().mid_drops, load);
+  return _fb.blocks_lost(t_ms, b.fs, _rx->status().drops, load);
 }
 
 // The watch does not hold up at 40 MS/s (FallbackPolicy has it at 20 MS/s from here on): the bank in hand is

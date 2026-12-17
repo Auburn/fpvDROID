@@ -177,8 +177,8 @@ struct Run {
   unsigned wrong = 0;      // banks handed on whose bytes or half of the ring are not that bank's
   uint32_t first_wrong = 0;
   unsigned drops = 0;      // banks reported lost (StreamCfg::on_drop), the first of a run among them
-  unsigned start_drops = 0;  // ... of them, reported as among the first of the run
-  unsigned unwedged = 0;   // pulses reported (StreamCfg::on_unwedge)
+  unsigned start_drops = 0;  // ... of them, among the first of the run (Stream8822b::kStartGraceBanks)
+  unsigned unwedged = 0;   // pulses reported (StreamCfg::on_pulse)
   wsdr::StreamStats st;
   std::string error;       // what ended the run, if anything did
   uint32_t next = 0;       // the bank the framing was at when the transfers ran out
@@ -193,8 +193,10 @@ static Run feed(const Stream &s) {
   c.guard_us = s.rate_sel == 1 && s.layout != Layout::Gapped ? 4 : 20;  // the Receiver's
   c.gapped = s.layout == Layout::Gapped;
   c.synthetic = s.layout == Layout::Synthetic;
-  c.on_drop = [&](bool at_start) { r.drops++, r.start_drops += at_start; };
-  c.on_unwedge = [&] { r.unwedged++; };
+  c.on_drop = [&](uint32_t seq, const std::string &) {
+    r.drops++, r.start_drops += seq < wsdr::Stream8822b::kStartGraceBanks;
+  };
+  c.on_pulse = [&] { r.unwedged++; };
   BankAssembler as(c, r.st);
   try {
     for (const Xfer &t : s.x) {
@@ -511,14 +513,34 @@ static void late_and_overwritten() {
   t.whole(6);
   const Run q = feed(t);
   CHECK(q.error.empty() && q.banks == range(0, 13) && q.drops == 0);
+  // The last packet taken after the ADC was back at the bank's end (a slow one, or one a pulse freed): late, though
+  // every packet started in time. And only that: when the last had gone (end5, the trailer's own time) is no
+  // deadline (wifi-sdr's per-packet rule, 47dae96). 40 MS/s: the last packet may be taken until 385.6 us after due.
+  for (const bool taken_late : {true, false}) {
+    Stream u;
+    u.whole(6);
+    u.parts(0, 4);
+    Xfer trl = u.trl();
+    wsdr::TrailerStamps ts;
+    std::memcpy(&ts, trl.data() + 24 + kPrefix, sizeof ts);
+    ts.taken5[3] = ts.target5 + (taken_late ? 1930u : 1920u);  // 386 or 384 us
+    ts.end5 = ts.target5 + 2400u;                               // 480 us
+    std::memcpy(trl.data() + 24 + kPrefix, &ts, sizeof ts);
+    u.put(trl);
+    u.done();
+    u.whole(6);
+    const Run v = feed(u);
+    CHECK(v.error.empty() && v.wrong == 0);
+    CHECK(v.banks == (taken_late ? range(0, 13, {6}) : range(0, 13)) && v.drops == (taken_late ? 1u : 0u));
+  }
 }
 
 // ------------------------------------------------------------------------- a trailer stamp that is no time
 
 // The trailer of bank n with one of its stamps put off5 fifths of a us from when the bank was due, as the chip's
 // 32-bit count wraps: 0 when part 0 started, 1 to 3 when parts 0 to 2 had been taken (when parts 1 to 3 started),
-// 4 when the last had gone, 5 when part 3 had been taken (which the stream does not go by); 6 moves when the bank
-// was due, so that every stamp is off5 further from it.
+// 4 when the last had gone, 5 when part 3 had been taken; 6 moves when the bank was due, so that every stamp is off5
+// further from it.
 static Xfer trl_stamp(const Stream &s, int which, uint32_t off5) {
   Xfer t = s.trl();
   wsdr::TrailerStamps ts;
@@ -554,16 +576,17 @@ template <class F> static std::vector<std::string> logged(F f) {
 }
 
 // Play RX (Uncle-Wade's fork) twice saw bank 8 of a run read "part 1 started 429280460 us after due", on Windows at
-// 40 MS/s: 2^31 ticks less ~1 M, a stamp that is no time. Such a bank is dropped, whichever of the five stamps the
+// 40 MS/s: 2^31 ticks less ~1 M, a stamp that is no time. Such a bank is dropped, whichever of the six stamps the
 // stream goes by it is and whichever way it is off, in every layout: not judged late (a stamp as far before its
 // due time is not late, and the bank went on with it), counted in StreamStats::bogus_stamps and not as a late bank,
-// and none of its times handed on. The run goes on, and the banks around it come out whole.
+// and none of its times handed on. The run goes on, and the banks around it come out whole. (The six: when each data
+// packet started and was taken, the deadlines go by, and when the last had gone, BankInfo::end_us.)
 static void stamp_no_time() {
   constexpr uint32_t kLogged5 = 429280460u * 5;  // the fork's log line, in fifths of a us
   constexpr uint32_t kLimit5 = 5000000;          // 1 s (kStampSane5 in stream88xx.cpp)
   for (const Layout layout : {Layout::Continuous, Layout::Gapped, Layout::Synthetic}) {
     for (const int rate : {1, 2}) {  // 40 and 20 MS/s
-      for (int which = 0; which < 5; which++) {
+      for (int which = 0; which < 6; which++) {
         for (const uint32_t off5 : {kLogged5, 0u - kLogged5, 0x80000000u}) {
           Stream s(rate, layout);
           s.whole(8);
@@ -582,10 +605,11 @@ static void stamp_no_time() {
   }
   // At the limit and one fifth of a us past it, either way. At the limit a stamp is a time: after due, the bank is
   // late in a continuous run (the ADC was back in it long before) and dropped as such, and in a gapped one handed
-  // on with its times (there the ADC is stopped while a bank ships); before due, handed on in both.
+  // on with its times (there the ADC is stopped while a bank ships); before due, handed on in both. Not late for
+  // when the last packet had gone (end5): no deadline goes by that, only by when each packet was taken.
   for (const Layout layout : {Layout::Continuous, Layout::Gapped}) {
     for (const int rate : {1, 2}) {
-      for (int which = 0; which < 5; which++) {
+      for (int which = 0; which < 6; which++) {
         for (const int sign : {1, -1}) {
           for (const uint32_t past : {0u, 1u}) {
             Stream s(rate, layout);
@@ -599,7 +623,7 @@ static void stamp_no_time() {
             CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n));
             if (past) {
               CHECK(r.banks == range(0, 17, {8}) && r.drops == 1 && r.st.bogus_stamps == 1 && r.st.mid_drops == 0);
-            } else if (sign > 0 && layout == Layout::Continuous) {
+            } else if (sign > 0 && layout == Layout::Continuous && which != 4) {
               CHECK(r.banks == range(0, 17, {8}) && r.drops == 1 && r.st.bogus_stamps == 0 && r.st.mid_drops == 1);
             } else {
               CHECK(r.banks == range(0, 17) && r.drops == 0 && r.st.bogus_stamps == 0);
@@ -609,18 +633,17 @@ static void stamp_no_time() {
       }
     }
   }
-  // the stamp the stream does not go by (when the last data packet had been taken): the bank is handed on; when
-  // the bank was due, off itself: every stamp is no time
-  for (const int which : {5, 6}) {
+  // when the bank was due, off itself: every stamp is no time
+  {
     Stream s;
     s.whole(8);
     s.parts(0, 4);
-    s.put(trl_stamp(s, which, kLogged5));
+    s.put(trl_stamp(s, 6, kLogged5));
     s.done();
     s.whole(8);
     const Run r = feed(s);
     CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n));
-    CHECK(r.banks == (which == 5 ? range(0, 17) : range(0, 17, {8})) && r.st.bogus_stamps == (which == 5 ? 0u : 1u));
+    CHECK(r.banks == range(0, 17, {8}) && r.st.bogus_stamps == 1);
   }
   // among the first banks of a run: dropped too, and the caller told it was one of them; not a late start's bank
   {
