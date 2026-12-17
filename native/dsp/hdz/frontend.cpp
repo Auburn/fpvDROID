@@ -197,7 +197,7 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       seen_(look_ + 1, Seen{nullptr, 0}),
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
-      cells_(MAX_STREAM + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
+      cells_(MAX_STREAM + SLACK + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
       shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
@@ -493,6 +493,8 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // EqIn; e, ex[antenna]: the same, bin j at [j - B0] (a pointer B0 before the band would be outside the array)
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
+    // placeholders in this symbol's window (more than a sixteenth of it)
+    in.lost = sym_t_ + N - N / 16 > double(lost_from_) && sym_t_ + N / 16 < double(lost_to_);
     cf *const e = in.band;
     cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
     {
@@ -607,13 +609,13 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) 
   const double t0 = timed ? now() : 0;
   const Equalized e = equalize_symbol(s, then.in->band, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr, in.dc);
   count_unread(s, e.shares);
-  const Rows rows = frame_symbol(s, in.ph, e);
+  const Rows rows = frame_symbol(s, in.ph, e, then.in->lost != 0);
   if (timed) prof_.equalize += now() - t0;
   if (told_by_status() || rows.from == rows.to) return;
   // a strip, or the frame whole (its last rows): given on, unless the VTX itself says it is in a mode the decoder does
   // not take
   const Mode &m = vtx_mode_.mode();
-  const size_t from = rows.from * m.row_cells(), to = std::min(n_cells_, rows.to * m.row_cells());
+  const size_t from = rows.from * m.row_cells(), to = std::min<size_t>({n_cells_, size_t(rows.to) * m.row_cells(), size_t(m.stream())});
   if (!undecoded_mode(dl_.osd())) on_frame(cells_.data() + from, to - from, m, rows.from, rows.to);
   else if (rows.to == m.rows) frames_held_++;
 }
@@ -697,6 +699,7 @@ void FrontEnd::start_frame(uint64_t s, bool picture) {
   in_frame_ = true, have_start_ = true;
   frame_start_ = start;
   n_cells_ = 0;
+  n_unsure_ = skips_ = 0, settled_ = false, spare_.clear();
   row_out_ = strip_syms_ = strip_noise_ = 0;
 }
 
@@ -735,6 +738,7 @@ bool FrontEnd::told_by_status() {
 // The frames go by vtx_mode_'s mode from now on (its frames voted it in, or the VTX's status said it): where in its
 // cycle of long frames the next one is, is not known, and where its pictures begin is its own.
 void FrontEnd::mode_changed() {
+  expect_ = -1, past_n_ = 0;
   const Mode &m = vtx_mode_.mode();
   cycle_ = any_cycle(m), shown_mode_ = &m;
   picture_.mode(m);
@@ -866,10 +870,94 @@ void FrontEnd::count_unread(uint64_t s, const SymbolKinds::Shares &c) {
   if (eq_move_ && (read_run_ = unread ? 0 : read_run_ + 1) == UNREAD) moves_read_ = eq_move_, eq_move_ = 0;
 }
 
-FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
+// Whether settle() may move a doubtful symbol: one taken out (a taken one) or back (one passed over). How many symbols
+// without cells a frame has inside it varies, 1 to 3, so the count alone is no reason to move a symbol: it must also
+// look like the other kind. Without cells: points on the axes (1.0; picture -0.9) and 1.3 x as loud as its neighbours
+// (picture 1.0). MEASURED (apoorv1in/fpvDROID, S25 Ultra, 2026-12-15, rec-072622 and rec-204034): by the count alone
+// picture symbols in noise were removed (score -0.19 .. -0.03), and symbols taken back that were loud ones, the frame
+// noise from there down. Lost ones (how 0.5) may go either way. And one taken back must lie more like a picture symbol
+// than one without cells (TAKE_HOW): in 540p90 the header's kind at the picture's first symbol (38) comes in some frames
+// and not in others, and is barely louder than its neighbours (1.08..1.12); taken back by its loudness alone, the
+// frame's every cell went one symbol off (kp_hdz_tests two_starts_as_recorded at 8 dB).
+bool FrontEnd::movable(const Unsure &u) {
+  constexpr float DOUBT_DROP = 0.15f, LOUD_DROP = 1.15f, TAKE_HOW = 0.3f;
+  return u.len && (u.how == 0.5f || (u.taken ? u.how > DOUBT_DROP || u.loud > LOUD_DROP
+                                             : u.loud <= LOUD_DROP && u.how < TAKE_HOW));
+}
+
+// A doubtful symbol settle() would doubt the cells of beside a movable one it lies like (within 0.2: as likely the one).
+bool FrontEnd::near_movable(int i) const {
+  for (int j = 0; j < n_unsure_; j++)
+    if (j != i && unsure_[j].taken == unsure_[i].taken && movable(unsure_[j]) &&
+        std::fabs(unsure_[j].how - unsure_[i].how) < 0.2f)
+      return true;
+  return false;
+}
+
+bool FrontEnd::settle() {
+  settled_ = true;
+  // The count most of the last frames had: a doubtful symbol is mostly judged right, so every frame has its say.
+  past_[past_n_++ % SEEN] = skips_;
+  for (int i = 0; i < std::min(past_n_, SEEN); i++)
+    if (std::count(past_, past_ + std::min(past_n_, SEEN), past_[i]) >= SEEN / 2 + 1) expect_ = past_[i];
+  if (!n_unsure_ || expect_ < 0) return true;
+  while (skips_ != expect_) {
+    const bool drop = skips_ < expect_;  // one too few passed over: a taken one goes; else one passed over comes in
+    int best = -1;
+    for (int i = 0; i < n_unsure_; i++)
+      if (!unsure_[i].used && unsure_[i].taken == drop && movable(unsure_[i]) &&
+          (best < 0 || (drop ? unsure_[i].how > unsure_[best].how : unsure_[i].how < unsure_[best].how)))
+        best = i;
+    // Lost symbols' cells differ in number by their pilot phase, and which of them was the one without cells is not
+    // known: one taken back wrongly shifts everything after by a cell. The cells are good up to the first of them.
+    bool known = best >= 0;
+    if (known && drop && unsure_[best].how == 0.5f)
+      for (int i = 0; i < n_unsure_; i++)
+        if (unsure_[i].taken && !unsure_[i].used && unsure_[i].how == 0.5f && unsure_[i].len != unsure_[best].len)
+          known = false;
+    // Nothing doubtful that way, though the count is wrong: the picture's first piece is as likely the one that was
+    // missed (its start found a symbol late, after a new lock), and then no cell is in its place. None of it is drawn.
+    if (best < 0) {
+      if (rhythm_) return true;  // (frames are being found where they should: the cells are in place)
+      n_cells_ = 0;
+      return false;
+    }
+    if (!known) {
+      for (int i = 0; i < n_unsure_; i++)
+        if (movable(unsure_[i]) || near_movable(i)) n_cells_ = std::min<size_t>(n_cells_, unsure_[i].at);
+      return false;
+    }
+    Unsure &u = unsure_[best];
+    u.used = true;
+    // as likely another of them: the cells between the two are in doubt
+    uint32_t lo = u.at, hi = u.at;
+    for (int i = 0; i < n_unsure_; i++)
+      if (i != best && unsure_[i].taken == drop && !unsure_[i].used && std::fabs(unsure_[i].how - u.how) < 0.2f)
+        lo = std::min(lo, unsure_[i].at), hi = std::max(hi, unsure_[i].at);
+    uint8_t *const c = cells_.data();
+    if (drop) {
+      std::memmove(c + u.at, c + u.at + u.len, n_cells_ - u.at - u.len);
+      n_cells_ -= u.len, skips_++;
+    } else {
+      if (n_cells_ + u.len > vtx_mode_.mode().stream() + SLACK) return false;
+      std::memmove(c + u.at + u.len, c + u.at, n_cells_ - u.at);
+      std::memcpy(c + u.at, spare_.data() + u.spare, u.len);
+      n_cells_ += u.len, skips_--;
+    }
+    for (int i = 0; i < n_unsure_; i++)
+      if (i != best && (unsure_[i].at > u.at || (!drop && unsure_[i].at == u.at && unsure_[i].k > u.k)))
+        unsure_[i].at += drop ? 0u - u.len : u.len;  // (those passed over one after another share their place)
+    for (uint32_t i = lo; i < hi && i < n_cells_; i++)
+      c[i] |= kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier;
+  }
+  return true;
+}
+
+FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, bool lost) {
   const int na = LAY.n_all_data;
-  const bool picture = kinds_.picture(s, e.shares);
-  if (picture) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
+  const bool seen_picture = !lost && kinds_.picture(s, e.shares);  // (noise stood in teaches the judge nothing)
+  const bool picture = lost || seen_picture;  // (placeholders say nothing, least of all that a header is here)
+  if (picture && !lost) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
     const double err = double(e.err) / na, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
   }
@@ -882,11 +970,11 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
   const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return {};
-  const bool noise = SymbolKinds::noise_alone(e.shares);
+  const bool noise = !lost && SymbolKinds::noise_alone(e.shares);
   frame_syms_++, frame_bad_ += e.err > BAD_SYM * na, frame_noise_ += noise;
   strip_syms_++, strip_noise_ += noise;
   // whether its picture has begun, and where: learned from a frame begun at its header, in a clean signal
-  picture_.symbol(int(s - frame_start_), picture, kinds_.quiet());
+  if (!lost) picture_.symbol(int(s - frame_start_), picture, kinds_.quiet());
   // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
   // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
   // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
@@ -895,22 +983,72 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   // whose points lie on the axes is the header's until the picture has begun: Place::Before).
   using Place = SymbolKinds::Place;
   const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
-  if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }))
-    doubt_ ? take_cells<true>(ph, e.scale, e.err) : take_cells<false>(ph, e.scale, e.err);
+  const int k = int(s - frame_start_);
+  const bool mid = k >= m.picture_from && k < m.frame;
+  // Lost samples (mark_lost) before the frames' count is known: the picture ends here, given whole, its cells from here
+  // on as cells that never came, doubted (blocks.cpp): the Hide keeps the picture before in them. Without the Hide it
+  // goes.
+  if (lost && (!doubt_ || expect_ < 0)) {
+    in_frame_ = false;
+    if (doubt_ && vtx_mode_.frame_said() && n_cells_ >= size_t(m.row_cells())) {
+      frames_++;
+      return {row_out_, m.rows};
+    }
+    dropped_++;
+    return {};
+  }
+  const bool take = lost || (s >= frame_start_ + picture_.from() &&
+                             kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }));
+  // Doubtful: taken though it does not lie like a picture symbol, or passed over though it does not lie surely like
+  // the others (a picture symbol: -0.6; one without cells: +1).
+  const bool unsure = lost || (take ? e.shares.axes > -0.3f : e.shares.axes < 0.7f);
+  const uint32_t before = uint32_t(n_cells_);
+  if (take || (mid && unsure)) doubt_ ? take_cells<true>(ph, e.scale, e.err) : take_cells<false>(ph, e.scale, e.err);
+  const uint32_t len = uint32_t(n_cells_) - before;
+  if (lost)  // a lost symbol's cells keep their places, all doubted: the Hide keeps the blocks before
+    for (uint32_t i = before; i < n_cells_; i++)
+      cells_[i] |= kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier;
+  if (mid && unsure && n_unsure_ < UNSURE) {
+    unsure_[n_unsure_++] = {k, lost ? 0.5f : e.shares.axes, before, len, uint32_t(spare_.size()), take, false, kinds_.loudness(s)};
+    if (!take) spare_.insert(spare_.end(), cells_.begin() + before, cells_.begin() + n_cells_);
+  }
+  if (!take) n_cells_ = before;
+  if (mid && !take) skips_++;
+  if (!settled_ && k >= m.frame - 1 && !settle()) {  // the cells are right only up to n_cells_ now
+    in_frame_ = false;
+    if (doubt_ && vtx_mode_.frame_said() && n_cells_ >= size_t(m.row_cells())) {
+      frames_++;
+      // given whole: its units past n_cells_ come as cells that never came, every one doubted, and the Hide keeps the
+      // picture before in them (so a frame in strips still reaches the bottom: video.h Frame)
+      return {row_out_, m.rows};
+    }
+    dropped_++;
+    return {};
+  }
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.
-  if (n_cells_ < m.stream() && s != frame_start_ + m.frame + TAIL_END + 1) {
+  if ((n_cells_ < m.stream() || !settled_) && s != frame_start_ + m.frame + TAIL_END + 1) {
     // Strips (set_strips): the rows whose cells are all here, once there are enough of them and the frame has said its
     // mode (one that says another is given up there; one started without a header says none: whether that one is a
     // picture is known at its end only). A strip whose symbols were mostly noise alone is passed over: the picture
     // before stays in its rows (kepyur's, 66ecb98).
-    const int rows = int(n_cells_ / m.row_cells());
+    // Cells settle() may yet move, or doubt, are held: those from the first symbol's on that it may move or that lies
+    // like one (the ones before it stay as they are, whatever it does). (Where it gives up a frame whose start is not confirmed, the strips given stay, as
+    // a frame dropped partway leaves them; holding every such frame's strips to its end cost 7 ms in 13 % of a weak
+    // 720p60 recording's frames as recorded, in 85 % at 14 dB.)
+    size_t sure = n_cells_;
+    if (!settled_ && expect_ >= 0)
+      for (int i = 0; i < n_unsure_; i++)
+        if (movable(unsure_[i]) || near_movable(i)) sure = std::min<size_t>(sure, unsure_[i].at);
+    const int rows = std::min<int>(m.rows, int(sure / m.row_cells()));
     if (strip_rows_ <= 0 || !vtx_mode_.frame_said() || rows - row_out_ < strip_rows_) return {};
     const bool passed_over = 2 * strip_noise_ > strip_syms_;
     strip_syms_ = strip_noise_ = 0;
-    const int from = std::exchange(row_out_, rows);
-    return passed_over ? Rows{} : Rows{from, rows};
+    // (whole strips: after settle() held them, more than one may be in; the rest goes with the next, or the last)
+    const int to = row_out_ + (rows - row_out_) / strip_rows_ * strip_rows_;
+    const int from = std::exchange(row_out_, to);
+    return passed_over ? Rows{} : Rows{from, to};
   }
   in_frame_ = false;
   // started without a header and mostly noise (an input too strong gives whole frames of it), or noise alone with a
@@ -953,7 +1091,7 @@ void FrontEnd::take_cells(int ph, const float *scale, float err) {
     add_doubts(z + 2 * MID, END - MID, scale[1], u, c);
     carriers_.add_doubts(z + 2 * B0, scale, DATA_CELL[ph] + B0, inv_mean, u, c);
   }
-  const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
+  const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() + SLACK - n_cells_);
   uint8_t *const out = cells_.data() + n_cells_;
   const Layout::Piece *p = LAY.piece[ph];
   for (size_t done = 0; done < n; done += p++->len) std::memcpy(out + done, c + p->from, Layout::PIECE);

@@ -595,6 +595,73 @@ static void samples_go_missing() {
   }
 }
 
+// A bank lost on the way (wifi-sdr's 8192 samples, 205 us: five or six symbols) took its samples with it. Stood in for
+// by faint noise of its length, told to the front end (FrontEnd::mark_lost), every symbol after it comes when due.
+// Where the frame's count of symbols without cells is known and the lost ones held none of them, the frame goes on,
+// the lost symbols' cells in their places, all doubted (the Hide keeps the picture before in their blocks), and the
+// cells after them right; where it cannot be known which lost symbol was without cells, the frame is given up to the
+// loss (FrontEnd::settle), and the Hide keeps the picture before below. Either way no frame comes with its cells out of
+// place. A bank in every 37 lost (about two a frame of 720p60), from the lock on: with them stood in for, nearly every
+// frame a clean signal gives, every one with its cells right as far as it was given; with them left out (as the watch
+// did: the front end moves its window, and the frame under way goes) far fewer. 720p60's frames all go on past their
+// losses (its three symbols without cells come early in the frame, out of the losses' way). 1080p30's 22 are spread
+// through the frame, and about half its frames have a loss on one: cut there. 540p90 crop's count goes 3, 4 by the
+// place of its header's kind among the frame's symbols, and most of its frames with a loss are cut there; 540p60's
+// likewise. In both bands, with one antenna and two combined.
+static void a_lost_bank_costs_no_frame() {
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30, &hdz::k540p60}) {
+    for (const Ants ants : {Ants::A, Ants::Combine}) {
+      const double secs = mode == &hdz::k1080p30 ? 1.0 : 0.5;
+      int frames[3] = {};  // kept, left out, stood in for
+      int cut = 0;         // stood in for: frames given only up to a loss
+      double worst = 1;    // stood in for: the frames after the first ten, the share of the cells given that are as sent
+      for (int arm = 0; arm < 3; arm++) {
+        hdztx::Options o;
+        o.mode = mode;
+        o.offset_hz = 1e6;
+        o.snr_db = 30;
+        hdztx::Transmitter tx(o);
+        const bool two = ants == Ants::Combine;
+        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        fe.set_doubt(true);  // (as the watch has it: the Hide keeps the lost symbols' blocks)
+        hdz::AntennaPrep prep;
+        Sent sent{tx};
+        const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+          if (arm == 2 && frames[arm] >= 10) {
+            const double given = double(n) / m.stream();
+            worst = std::min(worst, sent.nearest(cells, n, m).equal / given);
+            cut += given < 0.99;
+          }
+          frames[arm]++;
+        };
+        constexpr size_t kBank = 8192;
+        std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
+        uint32_t r = 7;
+        for (size_t k = 0; k * kBank < size_t(secs * hdztx::kFs); k++) {
+          tx.next(a.data(), two ? b.data() : nullptr, kBank);
+          if (k > 400 && k % 37 == 17 && arm > 0) {
+            if (arm == 1) continue;
+            for (auto *v : {&a, &b})
+              for (int16_t &x : *v) r = r * 1664525u + 1013904223u, x = r >> 31 ? 16 : -16;
+            fe.mark_lost(kBank * size_t(hdz::msps(mode->band)) / 40);
+          }
+          if (two) prep.process(b.data(), kBank);
+          fe.push(a.data(), kBank, on_frame, two ? b.data() : nullptr);
+        }
+      }
+      if (g_verbose)
+        std::printf("%s, %s, a bank in 37 lost: frames %d kept, %d left out, %d stood in for (%d of them cut at a loss; "
+                    "the cells given as sent: worst %.4f)\n",
+                    mode->name, ants == Ants::A ? "one antenna" : "two combined", frames[0], frames[1], frames[2], cut,
+                    worst);
+      CHECK(frames[2] >= frames[0] - 6);
+      CHECK(frames[2] >= frames[1] + frames[0] / 4);
+      CHECK(worst >= 0.95);
+      if (mode == &hdz::k720p60) CHECK(cut == 0);
+    }
+  }
+}
+
 // After missing samples the front end finds the symbols again without a new lock: the cyclic prefix's answer says
 // where they start now, and nothing else has changed (the carrier, the clock, the channel), so the window is moved
 // onto them (FrontEnd::move_window) instead of a lock's 200 symbols. Through one lost bank (wifi-sdr's 8192 samples),
@@ -1624,6 +1691,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_weak_signal),
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
+    KP_CASE(a_lost_bank_costs_no_frame),
     KP_CASE(missing_samples_keep_the_lock),
     KP_CASE(a_header_like_run_after_a_break),
     KP_CASE(what_a_frames_word_proves),

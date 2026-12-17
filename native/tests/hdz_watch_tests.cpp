@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -103,7 +104,15 @@ struct Played {
 // After a wait the pace is the adapter's again. A watch that keeps up seldom waits (built plain: a few banks a watch,
 // while the decoder finishes the frame before, 4 ms at most). A wait of 2 s is a play's last: a watch that stands
 // still fails the checks, it does not hang them.
-static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_for_decoder = true) {
+// Each bank goes with its number in the stream (`seq`: counting on through the rounds). left_out: the numbers of
+// banks lost on the way, which never reach the watch; numbered: false gives every bank 0, as a radio that does not
+// count them would (then the watch cannot tell that any is missing).
+struct Losses {
+  std::function<bool(size_t seq)> left_out;
+  bool numbered = true;
+};
+static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_for_decoder = true,
+                   const Losses &losses = {}) {
   using Clock = std::chrono::steady_clock;
   const auto behind = [&] {
     const HdzWatch::Queued q = watch.queued();
@@ -126,8 +135,10 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
         } while (waits && behind());
         waited += Clock::now() - tw;
       }
+      const size_t seq = n - 1;
+      if (losses.left_out && losses.left_out(seq)) continue;
       const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-      level.add(watch.bank(bank, now));
+      level.add(watch.bank(bank, now, losses.numbered ? static_cast<uint32_t>(seq) : 0));
       if (const std::optional<HdzLevel::Read> lv = level.stretch(40e6)) played.levels++, played.level = lv->rms();
     }
   played.waited_s = std::chrono::duration<double>(waited).count();
@@ -359,6 +370,38 @@ static void a_watch_through_missing_samples() {
                 (unsigned long long)st.fe.frames, (unsigned long long)st.fe.dropped);
   CHECK(frames >= 2 * sent / 3);  // (as it was: the 5 from before the break)
   CHECK(st.fe.locked);
+}
+
+// Banks lost on the way (a full USB queue, the stream's own drops; the radio's bank numbers step over them): a bank in
+// every 37 from the first 0.1 s on, about two a frame. The watch stands faint noise in for each (HdzWatch::fill_lost),
+// so the symbols after it come when due and the frame goes on, the lost symbols' blocks kept from the picture before:
+// every picture after the lock comes, the test card each time. Given banks without their numbers, the watch cannot
+// tell that any is missing, and each loss costs it the frame under way: far fewer.
+static void a_watch_through_lost_banks() {
+  constexpr double kPlay = 0.5;
+  const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kPlay);
+  const auto left_out = [](size_t seq) { return seq * kBank > 0.1 * hdztx::kFs && seq % 37 == 17; };
+  int pictures[2] = {}, wrong = 0;  // numbered, not
+  for (int numbered = 1; numbered >= 0; numbered--) {
+    HdzWatch::Settings settings;
+    std::atomic<int> frames{0}, bad{0};
+    {
+      HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Wide}, settings, [&](const Frame &f) {
+        frames++;
+        if (std::abs(f.data[(100 * f.width + 60) * 4] - 191) > 8) bad++;  // (the card's first bar: 75 % grey)
+      });
+      play(watch, banks, 1, true, {left_out, numbered == 1});
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    pictures[numbered] = frames, wrong += numbered ? bad.load() : 0;
+  }
+  const int sent = static_cast<int>(kPlay * hdz::k720p60.fps());
+  if (g_verbose)
+    std::printf("a bank in 37 lost: %d pictures of %d sent with the banks' numbers (%d not the card), %d without\n",
+                pictures[1], sent, wrong, pictures[0]);
+  CHECK(pictures[1] >= sent - 6);  // (the lock, and the first frames that settle the mode)
+  CHECK(pictures[1] >= pictures[0] + sent / 4);
+  CHECK(wrong == 0);
 }
 
 // The status is of the moment it is asked, as the radio's around it is: the front end's frames, EVM and signal as of
@@ -683,6 +726,7 @@ int main(int argc, char **argv) {
   a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60, "4:3");
   a_watch_in_the_wrong_band();
   a_watch_through_missing_samples();
+  a_watch_through_lost_banks();
   the_status_is_of_the_moment();
   a_watch_hides_blocks_received_badly();
   a_watch_turns_hiding_off_and_on();
