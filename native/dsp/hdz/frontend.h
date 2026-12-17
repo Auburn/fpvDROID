@@ -14,6 +14,7 @@
 #include "mode.h"
 #include "mrc.h"
 #include "resample.h"
+#include "skip_count.h"
 #include "symbol_kind.h"
 
 namespace hdz {
@@ -172,12 +173,21 @@ class FrontEnd {
     int from = 0, to = 0;
   };
   Rows frame_symbol(uint64_t s, int ph, const Equalized &e, bool lost);
+  // frame_symbol's steps, for a symbol from the mode's picture_from on (k: which of its frame's): one the equalizer
+  // read, its cells onto the frame's if it brings any; a lost one (mark_lost), its cells taken and every one doubted
+  // (false: the frame ends with it); and a frame that ends before its stream is whole
+  void seen_cells(uint64_t s, int k, int ph, const Equalized &e, bool picture);
+  bool lost_cells(int k, int ph, const Equalized &e);
+  Rows end_short();
+  // (frames.cpp from here to mode_changed)
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
   template <bool DOUBT>
   void take_cells(int ph, const float *scale, float err);  // DOUBT: with each cell's doubts (set_doubt)
+  // Room for the frame's cells: its stream's, and SLACK more until its count of symbols passed over is settled
+  size_t room() const { return vtx_mode_.mode().stream() + SLACK; }
   // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
   void eq_event(EqIn::Kind k, uint32_t n = 0);
   void eq_apply(EqIn::Kind k, uint32_t n = 0);
@@ -197,7 +207,6 @@ class FrontEnd {
   Resampler rs_, rs_b_;
   std::vector<cf> rs_out_, rs_out_b_, ring_[2];
   uint64_t ny_ = 0;              // samples received (after the resampler)
-  uint64_t lost_from_ = 0, lost_to_ = 0;  // mark_lost(): the last run of placeholders
   uint64_t acq_from_ = 0;        // where the next acquisition attempt reads from
 
   // tracking
@@ -252,6 +261,7 @@ class FrontEnd {
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it
   PictureStart picture_;     // where its frames' pictures begin
   unsigned cycle_ = 0x7f;   // the places in the cycle of the mode's long_every frames this frame can have, a bit each
+  static constexpr unsigned any_cycle(const Mode &m) { return (1u << m.long_every) - 1; }  // ... nothing known: any
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
   // frame_start_ is on the frames' rhythm: whole frames after the start before it (or after a header off the rhythm
   // that the next one agreed with). Only then is a header off it passed over (start_frame): a lock's first header is
@@ -271,30 +281,10 @@ class FrontEnd {
   } gain_[2];
   std::vector<uint8_t> cells_;
   size_t n_cells_ = 0;
-  // One damaged symbol taken for a picture symbol, or passed over, puts every cell after it in the wrong place (the
-  // picture coloured noise from there on). Most frames pass over as many symbols between picture_from and their end
-  // as the frames before (720p60: 3; it varies, 1 to 3): the count most of the last SEEN frames had says which way a
-  // doubtful symbol was misjudged, and before the frame is whole it is put right, where the symbol also looks like
-  // the other kind (settle). From apoorv1in/fpvDROID (GPL-2.0), with the lost-bank filler (mark_lost).
-  struct Unsure {
-    int k;               // the frame's symbol
-    float how;           // how much it looks like a symbol without cells
-    uint32_t at, len;    // its cells: where in cells_ they are (or belong), how many
-    uint32_t spare;      // (passed over) where in spare_
-    bool taken, used;
-    float loud;          // its power against the symbols around it (SymbolKinds::loudness; < 0: not known)
-  };
-  static constexpr int UNSURE = 64;
-  static constexpr size_t SLACK = 4096;  // cells past the stream's end a frame may hold until it is settled
-  Unsure unsure_[UNSURE];
-  int n_unsure_ = 0, skips_ = 0, expect_ = -1, past_n_ = 0;
-  static constexpr int SEEN = 8;
-  int past_[SEEN] = {};
-  bool settled_ = false;
-  std::vector<uint8_t> spare_;
-  bool settle();  // false: the cells' places are not known, the frame goes
-  static bool movable(const Unsure &u);  // settle() may move it
-  bool near_movable(int i) const;         // ... or doubt unsure_[i]'s cells beside one it may move
+  // Cells past the stream's end a frame may hold until count_ has settled it: a symbol too many taken puts as many
+  // cells over (about five symbols' fit; a frame further over loses its last cells, which then come as cells that
+  // never came: blocks.cpp)
+  static constexpr size_t SLACK = 4096;
   int strip_rows_ = 0;                    // set_strips
   int row_out_ = 0;                       // rows of the frame under way given out already, or passed over
   int strip_syms_ = 0, strip_noise_ = 0;  // its picture symbols since, and those of them that are noise alone
@@ -328,6 +318,12 @@ class FrontEnd {
   // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
   // the end, so that the members above stay where they were)
   Mrc mrc_;
+  // mark_lost (sync side): the last run of placeholders, in samples as ny_ counts them (here at the end, as the two
+  // above)
+  uint64_t lost_from_ = 0, lost_to_ = 0;
+  // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
+  // (equalizer's side)
+  SkipCount count_;
 };
 
 }  // namespace hdz

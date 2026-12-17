@@ -678,7 +678,7 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
       const size_t at = (size_t(r) * units + u) * U;
       const uint8_t *unit = cells + at;
       if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
-        std::memset(pad, HIDE ? kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier : 0, U);
+        std::memset(pad, HIDE ? kAllDoubts : 0, U);
         if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
         unit = pad;
       }

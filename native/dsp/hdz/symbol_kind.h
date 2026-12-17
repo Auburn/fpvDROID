@@ -210,6 +210,16 @@ class SymbolKinds {
   // in a row. The lines are the cells' (picture_cells): a symbol between AXES_KIND and AXES_ON, which picture() takes
   // for the header's kind, is of neither here, as it was when those measurements were made.
   static constexpr bool neither(const Shares &c) { return c.axes >= AXES_QAM && c.axes <= AXES_ON; }
+  // Whether how a symbol's cells lie leaves in doubt what picture_cells said of it (`taken`: it brings cells): taken
+  // though they do not lie surely as 16QAM's (a picture symbol: -0.6), or passed over though they do not lie surely
+  // on the axes (the header's kind: +1). The frame's count of symbols passed over may yet move such a one
+  // (skip_count.h); one that is not doubtful stays as judged.
+  static constexpr bool doubtful(const Shares &c, bool taken) {
+    return taken ? c.axes > AXES_SURE_QAM : c.axes < AXES_SURE_ON;
+  }
+  // How loud against its neighbours (loudness) a symbol without points on the axes is of the header's kind all the
+  // same (picture_cells), and a doubtful one looks like that kind (SkipCount)
+  static constexpr float LOUDER = 1.15f;
 
   // The window the median is of. Longer than kepyur's 64: 540p90 crop's header has 52 symbols of its kind in a row,
   // and the median must be a picture symbol's.
@@ -225,10 +235,12 @@ class SymbolKinds {
   // 0.36 with -0.06)
   static constexpr float AXES_NOISE = -0.04f;
   // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
-  // symbol's share is at least; loud enough to be of the header's kind with points on the axes, and without; how far
-  // over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
-  static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, LOUDER = 1.15f, FAR = 0.1f;
+  // symbol's share is at least; loud enough to be of the header's kind with points on the axes (without: LOUDER); how
+  // far over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
+  static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, FAR = 0.1f;
   static constexpr float AXES_EDGE = 0.1f;
+  // doubtful(): `axes` this sure of 16QAM's cells, and of points on the axes
+  static constexpr float AXES_SURE_QAM = -0.3f, AXES_SURE_ON = 0.7f;
   static constexpr int EVERY = 8;
   static constexpr uint64_t NONE = ~uint64_t(0);
   struct Came {

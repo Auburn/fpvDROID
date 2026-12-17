@@ -23,6 +23,9 @@ namespace hdz {
 // again and again.
 constexpr uint8_t kCellBits = 0x0f, kSignDoubt = 0x10, kLevelDoubt = 0x20, kSignDoubtCarrier = 0x40,
                   kLevelDoubtCarrier = 0x80;
+// Every doubt at once: a cell that never came, or one that came but may not be in its place (a lost symbol's, and
+// those SkipCount::settle could not place).
+constexpr uint8_t kAllDoubts = kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier;
 constexpr float kDoubtT = 3;
 constexpr int kCarrierEvery = 9;  // (odd: every one of the 4 pilot phases' cells is counted)
 constexpr float kCarrierRate = 1.0f / 64, kCarrierWorse = 1.5f;
