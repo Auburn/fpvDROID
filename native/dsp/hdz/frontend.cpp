@@ -176,8 +176,33 @@ void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, co
   }
 }
 
+void placeholders(int16_t *iq, size_t n, uint32_t &seed) {
+  for (size_t i = 0; i < n; i++) seed = seed * 1664525u + 1013904223u, iq[i] = int16_t(seed >> 31 ? 16 : -16);
+}
+
+void FrontEnd::push_lost(size_t pairs, const FrameFn &on_frame) {
+  constexpr size_t PIECE = 1024;
+  int16_t a[2 * PIECE], b[2 * PIECE];
+  uint32_t seed = uint32_t(ny_);
+  for (size_t n; pairs; pairs -= n) {
+    n = std::min(pairs, PIECE);
+    placeholders(a, 2 * n, seed);
+    const size_t got = rs_.process(a, n, rs_out_.data());
+    if (ants_ == 2) placeholders(b, 2 * n, seed), rs_b_.process(b, n, rs_out_b_.data());
+    samples(rs_out_.data(), got, on_frame, ants_ == 2 ? rs_out_b_.data() : nullptr, true);
+  }
+}
+
 void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b) {
+  samples(y, n, on_frame, y_b, false);
+}
+
+void FrontEnd::samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost) {
   assert((y_b != nullptr) == (ants_ == 2));
+  if (lost) {  // placeholders: one run with the last, when they follow on from them (track() marks their symbols)
+    if (ny_ != lost_to_) lost_from_ = ny_;
+    lost_to_ = ny_ + n;
+  }
   while (n) {  // in pieces push's size, so the ring never laps what run() still needs
     const size_t m = std::min<size_t>(n, rs_out_.size());
     // (two straight copies: sample by sample with the index masked this was a fifth of the two-antenna front end)
@@ -194,10 +219,10 @@ void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, co
   }
 }
 
-void FrontEnd::push_sync(const cf *y, size_t n, std::vector<EqIn> &out, const cf *y_b) {
+void FrontEnd::push_sync(const cf *y, size_t n, std::vector<EqIn> &out, const cf *y_b, bool lost) {
   static const FrameFn none = [](const uint8_t *, size_t, const Mode &, int, int) {};
   eq_out_ = &out;
-  push_resampled(y, n, none, y_b);
+  samples(y, n, none, y_b, lost);
   eq_out_ = nullptr;
 }
 
@@ -726,7 +751,7 @@ FrontEnd::Rows FrontEnd::end_short() {
 }
 
 FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, bool lost) {
-  // A lost symbol (mark_lost) is placeholders: nothing of it is judged, and it teaches no rule its kind would (the
+  // A lost symbol (push_lost) is placeholders: nothing of it is judged, and it teaches no rule its kind would (the
   // line between the kinds, where pictures begin, the error). It passes for a picture symbol: no header is found in it.
   const bool picture = lost || kinds_.picture(s, e.shares);
   if (picture && !lost) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
@@ -745,9 +770,10 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, bo
   const int k = int(s - frame_start_);
   if (!lost) seen_cells(s, k, ph, e, picture);
   else if (!lost_cells(k, ph, e)) return end_short();
-  // The frame's own symbols are all in: its count of symbols passed over puts a misjudged one right (skip_count.h), or
-  // leaves the cells in place only up to n_cells_
-  if (!count_.settled() && k >= m.frame - 1 && !count_.settle(cells_.data(), n_cells_, room(), rhythm_))
+  // The frame's own symbols are all in: its count of symbols passed over puts a misjudged one right, or leaves the
+  // cells in place only up to n_cells_; and a frame with no doubtful symbol teaches its count (skip_count.h)
+  if (!count_.settled() && k >= m.frame - 1 &&
+      !count_.settle(cells_.data(), n_cells_, room(), rhythm_, !frame_sched_))
     return end_short();
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not

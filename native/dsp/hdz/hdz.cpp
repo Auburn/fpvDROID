@@ -24,6 +24,11 @@ void Decoder::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, con
   fe_.push(iq, pairs, on_cells_, iq_b);
 }
 
+void Decoder::lost(size_t pairs, const FrameFn &on_frame) {
+  on_frame_ = &on_frame;
+  fe_.push_lost(pairs, on_cells_);
+}
+
 Profile Decoder::profile() const {
   Profile p = fe_.profile();
   p.blocks = prof_.blocks, p.colour = prof_.colour;

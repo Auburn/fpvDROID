@@ -15,15 +15,52 @@ namespace {
 constexpr float DROP_HOW = 0.15f, TAKE_HOW = 0.3f, ALIKE = 0.2f;
 }  // namespace
 
-// Whether settle() may move a doubtful symbol: take one that was taken out, or one passed over back. How many symbols
-// without cells a frame has varies, so the count alone is no reason: the symbol must also look like the other kind.
-// One without cells has its points on the axes (how 1.0; a picture symbol -0.9) and is 1.3 x as loud as its
-// neighbours (a picture symbol 1.0). MEASURED (apoorv1in/fpvDROID, S25 Ultra, 2026-12-15, rec-072622 and rec-204034):
-// by the count alone picture symbols in noise were taken out (how -0.19 .. -0.03), and symbols taken back that were
-// loud ones, the frame noise from there down. And one taken back must lie more like a picture symbol than like one
-// without cells (TAKE_HOW): in 540p90 the header's kind at the picture's first symbol (38) comes in some frames and not
-// in others, and is barely louder than its neighbours (1.08 .. 1.12); taken back by its loudness alone, the frame's
-// every cell went a symbol off (kp_hdz_tests two_starts_as_recorded at 8 dB). A lost symbol may go either way.
+SkipCount::SkipCount() { unsure_.reserve(1024); }  // (more than a frame has symbols: 853 at most, mode.h)
+
+void SkipCount::mode() {
+  std::fill(std::begin(had_), std::end(had_), uint16_t(0));
+  taught_ = 0, known_ = false;
+}
+
+bool SkipCount::has(int count) const {
+  return count >= 0 && count < COUNTS && had_[count] >= std::max(TWICE, taught_ / SHARE);
+}
+
+void SkipCount::teach(int count) {
+  had_[std::min(count, COUNTS - 1)]++;
+  if (++taught_ == FULL) {
+    taught_ = 0;
+    for (uint16_t &n : had_) n /= 2, taught_ += n;
+  }
+  known_ = false;
+  for (int c = 0; c < COUNTS && !known_; c++) known_ = has(c);
+}
+
+// The count the frame is to have: its own when that is one of the mode's and none of its symbols was lost. With lost
+// symbols, any of which may have been one without cells, the commonest of the mode's counts it can have with some of
+// them taken out. Else the nearest of the mode's counts, the commoner of two as near.
+int SkipCount::aim() const {
+  int lost = 0;
+  for (const Entry &e : unsure_) lost += e.d.took == Took::Lost && e.d.len;
+  int best = -1;
+  for (int c = skips_; c <= skips_ + lost; c++)
+    if (has(c) && (best < 0 || had_[c] > had_[best])) best = c;
+  for (int d = 1; best < 0 && d < COUNTS; d++) {
+    const bool lo = has(skips_ - d), hi = has(skips_ + d);
+    if (lo || hi) best = lo && (!hi || had_[skips_ - d] >= had_[skips_ + d]) ? skips_ - d : skips_ + d;
+  }
+  return best < 0 ? skips_ : best;
+}
+
+// Whether settle() may move a doubtful symbol: take one that was taken out, or one passed over back. That the count
+// is not one of the mode's is no reason by itself: the symbol must also look like the other kind. One without cells
+// has its points on the axes (how 1.0; a picture symbol -0.9) and is 1.3 x as loud as its neighbours (a picture symbol
+// 1.0). MEASURED (apoorv1in/fpvDROID, S25 Ultra, 2026-12-15, rec-072622 and rec-204034): by the count alone picture
+// symbols in noise were taken out (how -0.19 .. -0.03), and symbols taken back that were loud ones, the frame noise
+// from there down. And one taken back must lie more like a picture symbol than like one without cells (TAKE_HOW): in
+// 540p90 the header's kind at the picture's first symbol (38) comes in some frames and not in others, and is barely
+// louder than its neighbours (1.08 .. 1.12); taken back by its loudness alone, the frame's every cell went a symbol
+// off (kp_hdz_tests two_starts_as_recorded at 8 dB). A lost symbol may go either way.
 bool SkipCount::movable(const Doubtful &d) {
   if (!d.len) return false;
   if (d.took == Took::Lost) return true;
@@ -37,7 +74,6 @@ bool SkipCount::alike(const Doubtful &a, const Doubtful &b) {
 
 void SkipCount::doubtful(const Doubtful &d, const uint8_t *cells) {
   skips_ += !taken(d);
-  if (unsure_.size() == UNSURE) return;
   unsure_.push_back({d, uint32_t(spare_.size()), false, 0, 0});
   if (!taken(d)) spare_.insert(spare_.end(), cells, cells + d.len);
   // firm(): a symbol that may move holds the cells from its own on, and from those of the first before it that lies
@@ -50,29 +86,30 @@ void SkipCount::doubtful(const Doubtful &d, const uint8_t *cells) {
   }
 }
 
-bool SkipCount::settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm) {
+bool SkipCount::settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm, bool header) {
   settled_ = true;
-  // The count most of the last frames had: a doubtful symbol is mostly judged right, so every frame has its say.
-  past_[past_n_++ % SEEN] = skips_;
-  const int seen = std::min(past_n_, SEEN);
-  for (int i = 0; i < seen; i++)
-    if (std::count(past_, past_ + seen, past_[i]) >= SEEN / 2 + 1) expect_ = past_[i];
-  if (unsure_.empty() || expect_ < 0 || skips_ == expect_) return true;
+  if (unsure_.empty()) {  // every symbol's kind was sure: the count is the frame's own
+    if (rhythm && header) teach(skips_);
+    return true;
+  }
+  if (!known_) return true;
+  const int aim = this->aim();
+  if (aim == skips_) return true;
 
-  // Which symbols to move: one too few passed over, and a taken one goes (the one lying most like a symbol without
-  // cells); one too many, and one passed over comes back (the one lying least like one).
-  const bool drop = skips_ < expect_;
+  // Which symbols to move: too few passed over, and a taken one goes (the one lying most like a symbol without
+  // cells); too many, and one passed over comes back (the one lying least like one).
+  const bool drop = skips_ < aim;
   bool whole = true;
   size_t size = n_cells;  // the cells there will be
-  while (skips_ != expect_) {
+  while (skips_ != aim) {
     Entry *best = nullptr;
     for (Entry &e : unsure_)
       if (!e.moved && taken(e.d) == drop && movable(e.d) &&
           (!best || (drop ? e.d.how > best->d.how : e.d.how < best->d.how)))
         best = &e;
-    // Nothing doubtful that way, though the count is wrong: the picture's first piece is as likely the one that was
-    // missed (its start found a symbol late, after a new lock), and then no cell is in its place. On the frames'
-    // rhythm the frame began where it should: the cells stay as they are.
+    // Nothing doubtful that way, though the count is not one of the mode's: the picture's first piece is as likely
+    // the one that was missed (its start found a symbol late, after a new lock), and then no cell is in its place. On
+    // the frames' rhythm the frame began where it should: the cells stay as they are.
     if (!best) {
       if (rhythm) break;
       n_cells = 0;
@@ -92,18 +129,23 @@ bool SkipCount::settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm
       break;
     }
     best->moved = true;
-    // as likely another that lies like it: the cells between the two are in doubt
-    best->lo = best->hi = best->d.at;
-    for (const Entry &e : unsure_)
-      if (!e.moved && alike(e.d, best->d)) best->lo = std::min(best->lo, e.d.at), best->hi = std::max(best->hi, e.d.at);
+    // as likely another that lies like it: the first and the last of those
+    best->lo = best->hi = uint32_t(best - unsure_.data());
+    for (uint32_t i = 0; i < unsure_.size(); i++)
+      if (!unsure_[i].moved && alike(unsure_[i].d, best->d)) best->lo = std::min(best->lo, i), best->hi = std::max(best->hi, i);
     size += drop ? 0 - size_t(best->d.len) : size_t(best->d.len);
     skips_ += drop ? 1 : -1;
   }
-  if (size != n_cells) {
-    move(drop, cells, n_cells);
-    for (const Entry &e : unsure_)
-      if (e.moved)
-        for (size_t i = e.lo; i < e.hi && i < n_cells; i++) cells[i] |= kAllDoubts;
+  if (size == n_cells) return whole;
+  move(drop, cells, n_cells);
+  // Where another symbol was as likely the one, the cells from the first of the two to the end of the last are in
+  // doubt: with the other one moved instead, each of them would be another cell.
+  for (const Entry &e : unsure_) {
+    if (!e.moved || e.lo == e.hi) continue;
+    const Entry &last = unsure_[e.hi];
+    const bool in_cells = taken(last.d) != last.moved;  // (taken and left, or passed over and taken back)
+    const size_t to = std::min<size_t>(n_cells, last.d.at + (in_cells ? last.d.len : 0));
+    for (size_t i = unsure_[e.lo].d.at; i < to; i++) cells[i] |= kAllDoubts;
   }
   return whole;
 }

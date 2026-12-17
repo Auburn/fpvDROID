@@ -1,7 +1,8 @@
 // kp_hdz_rules_tests: the rules the HDZero decoder goes by, each by itself on numbers, no samples (ctest:
 // "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it,
 // where a mode's pictures are taken from (dsp/hdz/mode.h), how a symbol's kind is told and whether it brings picture
-// cells (dsp/hdz/symbol_kind.h), and what a block's bits stand for (dsp/hdz/blocks.cpp). The decoder as a whole on
+// cells (dsp/hdz/symbol_kind.h), the frame's count of symbols passed over and what it puts right
+// (dsp/hdz/skip_count.h), and what a block's bits stand for (dsp/hdz/blocks.cpp). The decoder as a whole on
 // the synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
 #include <algorithm>
 #include <cmath>
@@ -14,8 +15,10 @@
 #include <vector>
 
 #include "blocks.h"
+#include "doubt.h"
 #include "hdz_tx.h"
 #include "mode.h"
+#include "skip_count.h"
 #include "symbol_kind.h"
 #include "tables.h"
 
@@ -644,6 +647,142 @@ static void the_blocks_numbers() {
   }
 }
 
+// A frame as SkipCount sees it (skip_count.h): its symbols from the mode's picture_from on, one after another, and the
+// frame's cells, each symbol's cells bytes of its number (mod 16: the cells' stream bits), so that what settle() moved
+// shows, and what it doubted.
+struct CountFrame {
+  using Took = hdz::SkipCount::Took;
+  hdz::SkipCount &count;
+  std::vector<uint8_t> cells = std::vector<uint8_t>(4096);
+  size_t n = 0;
+  int k = 0;
+  explicit CountFrame(hdz::SkipCount &c) : count(c) { count.frame_begins(); }
+  void write(uint32_t len) { std::fill_n(cells.begin() + n, len, uint8_t(k & 15)), n += len; }
+  // a symbol whose kind is sure: taken (its cells), or passed over
+  CountFrame &sure(bool taken, uint32_t len = 10) {
+    if (taken) write(len);
+    count.sure(taken), k++;
+    return *this;
+  }
+  // a doubtful one: its cells are worked out either way, and kept only when it was taken
+  CountFrame &doubtful(Took took, float how, float loud = 1.0f, uint32_t len = 10) {
+    const uint32_t at = uint32_t(n);
+    write(len);
+    count.doubtful({k, took, how, loud, at, len}, cells.data() + at);
+    if (took == Took::None) n = at;
+    k++;
+    return *this;
+  }
+  bool settle(bool rhythm = true, bool header = true) { return count.settle(cells.data(), n, cells.size(), rhythm, header); }
+  // the symbols whose cells the frame has, in order ("0 2 5": symbols 0, 2 and 5), and those with a cell in doubt
+  std::string symbols(bool doubted = false) const {
+    std::string s;
+    for (size_t i = 0; i < n; i++) {
+      const bool in = !doubted || (cells[i] & hdz::kAllDoubts);
+      if (in && (i == 0 || (cells[i] & 15) != (cells[i - 1] & 15) || (doubted && !(cells[i - 1] & hdz::kAllDoubts))))
+        s += (s.empty() ? "" : " ") + std::to_string(cells[i] & 15);
+    }
+    return s;
+  }
+};
+
+// A frame of n symbols that passes `skips` of them over (its second on), no symbol doubtful: one that teaches.
+static bool sure_frame(hdz::SkipCount &c, int skips, bool rhythm = true, bool header = true) {
+  CountFrame f(c);
+  for (int i = 0; i < 12; i++) f.sure(i == 0 || i > skips);
+  return f.settle(rhythm, header);
+}
+
+// The frame's count of symbols passed over (skip_count.h): which frames teach a mode's counts, that noise does not
+// unlearn them, which symbol a count that is none of the mode's moves, the cells then in doubt, lost symbols, and the
+// cells that are firm before the frame is settled.
+static void the_frames_count_of_symbols_passed_over() {
+  using Took = hdz::SkipCount::Took;
+  {  // what teaches: frames with no doubtful symbol, begun at their header on the frames' rhythm; two with a count
+    hdz::SkipCount c;
+    CHECK(!c.known());
+    CHECK(sure_frame(c, 3) && !c.known());
+    CHECK(sure_frame(c, 3, false) && sure_frame(c, 3, true, false) && !c.known());  // off the rhythm; on schedule
+    CountFrame d(c);
+    d.sure(true).sure(false).sure(false).doubtful(Took::None, 0.6f).sure(true);  // one of its three in doubt
+    CHECK(d.settle() && !c.known());
+    CHECK(sure_frame(c, 3) && c.known());
+    c.mode();  // another mode: nothing of the old one's
+    CHECK(!c.known());
+  }
+  hdz::SkipCount c;
+  sure_frame(c, 3), sure_frame(c, 3);
+  // A taken symbol too many (2 passed over, the mode's frames pass 3): the one lying most like a symbol without cells
+  // goes, and with another lying as much like one, the cells from it to that one's end are in doubt.
+  const auto two = [&](float how1, float how3, float loud = 1.0f) {
+    CountFrame f(c);
+    f.sure(true).doubtful(Took::Cells, how1, loud).sure(true).doubtful(Took::Cells, how3).sure(true).sure(false).sure(false);
+    const bool whole = f.settle();
+    return std::string(whole ? "whole: " : "cut: ") + f.symbols() + " / " + f.symbols(true);
+  };
+  CHECK(two(0.4f, 0.1f) == "whole: 0 2 3 4 / ");       // symbol 1 out, none other like it
+  CHECK(two(0.4f, 0.25f) == "whole: 0 2 3 4 / 2 3");   // 3 lies like it: from 1's place to 3's end
+  CHECK(two(0.25f, 0.4f) == "whole: 0 1 2 4 / 1 2");   // 3 out: from 1's start to 3's place
+  CHECK(two(0.1f, 0.05f) == "whole: 0 1 2 3 4 / ");    // neither looks like one without cells: none moves
+  CHECK(two(0.1f, 0.05f, 1.3f) == "whole: 0 2 3 4 / 2 3");  // (a loud one does)
+  {  // ... and off the frames' rhythm, with nothing to move, no cell is known to be in its place
+    CountFrame f(c);
+    f.sure(true).doubtful(Took::Cells, 0.1f).sure(true).sure(false).sure(false);
+    CHECK(!f.settle(false) && f.n == 0);
+  }
+  // Noise does not unlearn the count: fifty frames judged to pass 2, each with a doubtful symbol, and it is still 3
+  for (int i = 0; i < 50; i++) {
+    CountFrame f(c);
+    f.sure(true).doubtful(Took::Cells, 0.0f).sure(true).sure(false).sure(false);
+    f.settle();
+  }
+  CHECK(two(0.4f, 0.1f) == "whole: 0 2 3 4 / ");
+  // A symbol too many passed over (4): the one lying least like a symbol without cells comes back, where it belongs;
+  // with another passed over lying as little like one, the cells from the first of the two to the last's are in doubt.
+  const auto back = [&](float how1, float how3) {
+    CountFrame f(c);
+    f.sure(true).doubtful(Took::None, how1).sure(true).doubtful(Took::None, how3).sure(true).sure(false).sure(false);
+    const bool whole = f.settle();
+    return std::string(whole ? "whole: " : "cut: ") + f.symbols() + " / " + f.symbols(true);
+  };
+  CHECK(back(0.1f, 0.6f) == "whole: 0 1 2 4 / ");
+  CHECK(back(0.1f, 0.25f) == "whole: 0 1 2 4 / 1 2");   // 3 lies as little like one: 1's cells and those up to 3's place
+  CHECK(back(0.25f, 0.1f) == "whole: 0 2 3 4 / 2 3");   // 3 back: from 1's place through 3's cells
+  CHECK(back(0.5f, 0.6f) == "whole: 0 2 4 / ");         // both lie like symbols without cells: neither comes back
+  // A count the mode's frames also have is left alone: 4, once two frames taught it
+  sure_frame(c, 4), sure_frame(c, 4);
+  CHECK(back(0.1f, 0.6f) == "whole: 0 2 4 / ");
+  CHECK(two(0.4f, 0.1f) == "whole: 0 2 3 4 / ");  // (2 is none of them still: to the nearer, 3)
+  // Lost symbols (their cells taken): the frame is to have the commonest count it can have with some of them out.
+  // 3 is the commoner here (six frames to two).
+  for (int i = 0; i < 4; i++) sure_frame(c, 3);
+  const auto lost = [&](int passed, uint32_t len1, uint32_t len2) {
+    CountFrame f(c);
+    f.sure(true).doubtful(Took::Lost, 0.5f, -1, len1).doubtful(Took::Lost, 0.5f, -1, len2).sure(true);
+    for (int i = 0; i < passed; i++) f.sure(false);
+    const bool whole = f.settle();
+    return std::string(whole ? "whole: " : "cut: ") + f.symbols();
+  };
+  CHECK(lost(3, 10, 12) == "whole: 0 1 2 3");  // 3 passed over: none of the lost ones was without cells
+  CHECK(lost(4, 10, 12) == "whole: 0 1 2 3");  // (4: with one of them out it would be 5, which no frame has)
+  CHECK(lost(2, 10, 10) == "whole: 0 2 3");    // one of them was: as many cells either way, the first goes
+  CHECK(lost(2, 10, 12) == "cut: 0");          // ... but not as many: the cells are in place up to the first
+  CHECK(lost(1, 10, 10) == "whole: 0 3");      // both were
+  // The cells that are firm before the frame is settled: those before the first symbol that may move, or that lies
+  // like one; all of them while no count is known.
+  {
+    CountFrame f(c);
+    f.sure(true).doubtful(Took::Cells, 0.1f);
+    CHECK(c.firm(f.n) == 20);  // (not movable, and none like it that is)
+    f.sure(true).doubtful(Took::Cells, 0.2f);
+    CHECK(c.firm(f.n) == 10);  // the fourth may move, and the second lies like it: from the second's cells on
+    hdz::SkipCount fresh;
+    CountFrame g(fresh);
+    g.sure(true).doubtful(Took::Cells, 0.4f).sure(true);
+    CHECK(fresh.firm(g.n) == 30);
+  }
+}
+
 int main() {
   the_vtx_says_its_mode();
   the_modes_vote();
@@ -653,6 +792,7 @@ int main() {
   a_symbols_kind_by_how_its_cells_lie();
   a_symbols_cells_by_how_they_lie();
   the_share_by_its_own_power_where_weighed();
+  the_frames_count_of_symbols_passed_over();
   the_block_values();
   the_blocks_numbers();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

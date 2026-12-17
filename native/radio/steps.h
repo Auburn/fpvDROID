@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "bank_order.h"
 #include "video.h"
 
 namespace kp {
@@ -48,8 +49,7 @@ private:
   size_t _first_need = 0, _need = 0;
   int _settle = -1;  // banks still to let go by; < 0: the step's first bank is still to come
   int _restarts = 0;
-  uint64_t _last_seq = 0;
-  uint32_t _gen = 0;
+  BankOrder _order;  // the banks given to take()
   double _centre = 0;
   std::vector<std::complex<int16_t>> _cap;
 };

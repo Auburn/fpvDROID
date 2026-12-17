@@ -6,7 +6,7 @@
 //
 //   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames]
 //                       [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17] [--hide LEVELS]
-//                       [--resampler float|half] [--strips ROWS] [--lose N]
+//                       [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--b REC_b.cs16]
 //                       [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half]
 //
@@ -36,8 +36,12 @@
 // phone, float elsewhere. half gives the same numbers on every machine, so a PC shows a phone's.
 // --strips ROWS: the frames in strips of ROWS picture rows, as the app draws them with Vsync off (with --frames, a
 // picture each strip).
-// --lose N: banks lost on the way, about N runs a second (a run is 1 to 3 banks of 8192 samples; it sets --chunk 8192),
-// stood in for by faint noise and told to the decoder as the app's watch does (radio/hdz_watch.cpp fill_lost).
+// --seq REC.seq: the recording's bank numbers (the app writes them beside it: recording.h). Where they step over
+// banks, the stream lost those while the recording was made, and their samples are not in it: they are stood in for
+// as the app's watch does (radio/hdz_watch.cpp fill_lost; hdz::kLostMost at most), so the replay shows what the app
+// showed. The recording is read a bank at a time (8192 samples, whatever --chunk says), --start from a whole bank.
+// --lose N: banks lost on the way, about N runs a second (a run is 1 to 3 banks, read a bank at a time as with
+// --seq), stood in for in the same way.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -71,6 +75,7 @@ struct Args {
   size_t chunk = 65536;
   int strips = 0;   // --strips
   double lose = 0;  // --lose
+  const char *seq = nullptr;  // --seq
   bool frames = false, bench = false, osd = false, select = false;
   float hide = hdz::kHideLimit;  // --hide, levels (blocks.h Hide::limit); 0: none hidden
   float hide_colour = hdz::kHideColour;  // --hide-colour, levels (Hide::colour)
@@ -147,10 +152,24 @@ int replay(const Args &a) {
   }
   FILE *in = std::fopen(a.rec, "rb");
   if (!in) die("cannot open ", a.rec);
-  if (a.start > 0 && std::fseek(in, long(a.start * 40e6) * 4, SEEK_SET) != 0) die("cannot seek in ", a.rec);
+  // --seq and --lose go by the adapter's banks: read a bank at a time, from a whole bank on
+  constexpr size_t kBank = 8192;
+  const bool by_bank = a.seq || a.lose > 0;
+  const size_t chunk = by_bank ? kBank : a.chunk;
+  const long start = by_bank ? long(a.start * 40e6) / long(kBank) * long(kBank) : long(a.start * 40e6);
+  if (start > 0 && std::fseek(in, start * 4, SEEK_SET) != 0) die("cannot seek in ", a.rec);
   FILE *in_b = a.b ? std::fopen(a.b, "rb") : nullptr;
   if (a.b && !in_b) die("cannot open ", a.b);
-  if (in_b && a.start > 0 && std::fseek(in_b, long(a.start * 40e6) * 4, SEEK_SET) != 0) die("cannot seek in ", a.b);
+  if (in_b && start > 0 && std::fseek(in_b, start * 4, SEEK_SET) != 0) die("cannot seek in ", a.b);
+  std::vector<uint32_t> seq;  // --seq: each bank's number
+  if (a.seq) {
+    FILE *f = std::fopen(a.seq, "rb");
+    if (!f) die("cannot open ", a.seq);
+    for (uint32_t n; std::fread(&n, 4, 1, f) == 1;) seq.push_back(n);
+    std::fclose(f);
+  }
+  size_t bank = size_t(start) / kBank;  // (by_bank) the recording's bank in hand
+  uint64_t stood_in = 0;                // banks stood in for
   if (a.select && !a.b) die("--select needs --b");
   const int ants = a.b && !a.select ? 2 : 1;
   hdz::AntennaSelect sel;
@@ -159,7 +178,7 @@ int replay(const Args &a) {
   hdz::Decoder dec({a.offset, a.avg, ants, band, a.hide, a.hide_colour});
   dec.set_strips(a.strips);
   hdz::AntennaPrep prep;
-  std::vector<int16_t> buf(2 * a.chunk), buf_b(in_b ? 2 * a.chunk : 0);
+  std::vector<int16_t> buf(2 * chunk), buf_b(in_b ? 2 * chunk : 0);
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
   const hdz::Mode *last_mode = nullptr;
   uint64_t pairs = 0, last_at = 0, repeats = 0;
@@ -190,7 +209,7 @@ int replay(const Args &a) {
     }
     for (size_t i = 0; i < 2 * n; i++) x[i] = int16_t(std::lrint(std::clamp(x[i] + noise_sd * gauss(rng), -32768.f, 32767.f)));
   };
-  while (left && (got = std::fread(buf.data(), 4, std::min<uint64_t>(left, a.chunk), in)) > 0) {
+  while (left && (got = std::fread(buf.data(), 4, std::min<uint64_t>(left, chunk), in)) > 0) {
     if (a.snr) add_noise(buf.data(), got);
     if (in_b) {
       const size_t got_b = std::fread(buf_b.data(), 4, got, in_b);
@@ -209,16 +228,16 @@ int replay(const Args &a) {
       }
     }
     const int16_t *b = in_b && !a.select ? buf_b.data() : nullptr;
-    if (a.lose > 0 && (losing > 0 || std::generate_canonical<double, 32>(lose_rng) < a.lose / 2 * double(got) / 40e6)) {
-      losing = losing > 0 ? losing - 1 : int(lose_rng() % 3);  // one to three banks in a row
-      for (size_t i = 0; i < 2 * got; i++) {
-        buf[i] = lose_rng() & 1 ? 16 : -16;
-        if (b) buf_b[i] = lose_rng() & 1 ? 16 : -16;
-      }
-      dec.mark_lost(got * size_t(hdz::msps(band)) / 40);
-    }
+    // --lose: this bank is lost (one to three in a row). --seq: banks the stream lost before this one
+    bool lost = a.lose > 0 && (losing > 0 || std::generate_canonical<double, 32>(lose_rng) < a.lose / 2 * double(got) / 40e6);
+    if (lost) losing = losing > 0 ? losing - 1 : int(lose_rng() % 3);
+    const size_t before = bank > size_t(start) / kBank && bank < seq.size() ? size_t(seq[bank] - seq[bank - 1] - 1) : 0;
+    const size_t missing = before <= hdz::kLostMost / kBank ? before : 0;
+    bank++, stood_in += missing + lost;
     const auto t0 = std::chrono::steady_clock::now();
-    dec.push(buf.data(), got, on_frame, b);
+    if (missing) dec.lost(missing * kBank, on_frame);
+    if (lost) dec.lost(got, on_frame);
+    else dec.push(buf.data(), got, on_frame, b);
     wall += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     left -= got, pairs += got;
     // frame periods since the last real frame, less one for the frame that would have come next
@@ -299,7 +318,8 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--seconds")) a.seconds = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--avg")) a.avg = std::atoi(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--strips")) a.strips = std::atoi(argv[++i]);
-      else if (more && !std::strcmp(argv[i], "--lose")) a.lose = std::atof(argv[++i]), a.chunk = 8192;
+      else if (more && !std::strcmp(argv[i], "--lose")) a.lose = std::atof(argv[++i]);
+      else if (more && !std::strcmp(argv[i], "--seq")) a.seq = argv[++i];
       else if (more && !std::strcmp(argv[i], "--snr")) a.snr = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--band")) {
         const int msps = std::atoi(argv[++i]);

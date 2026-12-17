@@ -71,6 +71,7 @@ public:
     Diversity antennas;  // Off: A alone. Combine: both through the decoder. Best: one at a time (dsp/hdz/select.h)
     bool fast_cores;     // its threads kept off the slowest cores (thread_placement.h)
     hdz::Band band = hdz::Band::Wide;  // the wide (every mode but one) or the narrow (540p60)
+    bool fill_lost = true;  // banks the stream lost are stood in for (bank()); false: left out, as they once were
   };
   // The watch as the status and the log show it. As made: a watch before its first bank.
   struct Status {
@@ -130,8 +131,9 @@ public:
   bool half_floats() const { return _rs.arithmetic() == hdz::Resampler::Arithmetic::Half; }
   // DSP thread: one bank of the watch (64-bit words, both paths in each: wifi-sdr stream88xx.h), its last sample taken
   // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
-  // seq: the bank's number in the stream. Banks missing before it are stood in for (fill_lost).
-  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint32_t seq = 0);
+  // missing: banks the stream lost between the one before and this one (BankOrder; 0: it follows on). Placeholders
+  // of their length stand in for them (fill_lost), so that the symbols after them come when they are due.
+  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing);
   Status status() const;  // any thread
   // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
   // dropped_fe + dropped_eq + dropped_decode). Any thread.
@@ -161,13 +163,12 @@ private:
     bool lost = false;                        // placeholders for a lost bank (fill_lost)
   };
   // A lost bank took its samples with it: the symbols after it came sooner than the front end expected, it moved its
-  // window and gave up the frame it was in, one frame a lost bank. Faint noise of the bank's length in its place keeps
-  // every symbol after it where it was due; the few symbols lost hold no picture and the frame goes on.
-  void fill_lost(uint32_t seq, size_t pairs, double t_sampled);
-  void send_bank(size_t pairs, double t_sampled, bool lost = false);  // _iq (and _iq_b) resampled, on to the front end
-  uint32_t _next_seq = 0;
-  bool _have_seq = false;
-  uint64_t _filled = 0;
+  // window and gave up the frame it was in, one frame a lost bank. Placeholders of the bank's length in its place
+  // (hdz::placeholders), told to the front end as such, keep every symbol after it where it was due; the few symbols
+  // lost show nothing and the frame goes on. A hole longer than hdz::kLostMost is left as it is.
+  void fill_lost(uint64_t missing, size_t pairs, double t_sampled);
+  void send_bank(size_t pairs, double t_sampled, bool lost);  // _iq (and _iq_b) resampled, on to the front end
+  uint64_t _filled = 0;  // banks stood in for so far (the log's count)
 
   // the front end's symbols on their way to the equalizer, one batch per block, with the front end that made them
   struct Batch {

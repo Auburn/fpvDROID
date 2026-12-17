@@ -24,12 +24,13 @@ void Recording::request(double seconds, const std::string &prefix) {
   _req_prefix = prefix;
 }
 
-void Recording::bank(const Stream &s, const std::vector<cf> &a, const PathB &path_b) {
+void Recording::bank(const Stream &s, uint32_t seq, const std::vector<cf> &a, const PathB &path_b) {
   if (!_a && !begin(s)) return;
+  if (!_bank) _bank = a.size();
   const size_t ns = std::min<uint64_t>(a.size(), _left);
   std::vector<int16_t> buf;
   write_cs16(_a, a, ns, buf);
-  if (_seq) std::fwrite(&s.seq, 4, 1, _seq);
+  if (_seq) std::fwrite(&seq, 4, 1, _seq);
   if (_b) write_cs16(_b, path_b(), ns, buf);
   _left -= ns;
   _samples += ns;
@@ -70,7 +71,7 @@ bool Recording::begin(const Stream &s) {
   _seq = std::fopen((prefix + ".seq").c_str(), "wb");
   _prefix = prefix;
   _left = static_cast<uint64_t>(secs * s.fs);
-  _samples = 0;
+  _samples = 0, _bank = 0;
   _first = s;
   KP_LOGI("record: %.1f s at %.0f MS/s -> %s.cs16", secs, s.fs / 1e6, prefix.c_str());
   return true;
@@ -80,8 +81,8 @@ bool Recording::begin(const Stream &s) {
 void Recording::end(double gain_db) {
   std::fclose(_a);
   _a = nullptr;
+  const bool with_b = _b != nullptr, with_seq = _seq != nullptr;
   if (_seq) std::fclose(_seq), _seq = nullptr;
-  const bool with_b = _b != nullptr;
   if (_b) std::fclose(_b), _b = nullptr;
   const std::string base = _prefix.substr(_prefix.find_last_of("/\\") + 1);
   if (FILE *j = std::fopen((_prefix + ".json").c_str(), "w")) {
@@ -89,6 +90,7 @@ void Recording::end(double gain_db) {
                  "\"source\":\"fpvDROID watch\",\"gain_db\":%.0f", _first.fs, _first.centre_hz, _first.shift_hz,
                  (unsigned long long)_samples, gain_db);
     if (with_b) std::fprintf(j, ",\"path_b\":\"%s_b.cs16\"", base.c_str());  // beside it, as Play RX writes it
+    if (with_seq) std::fprintf(j, ",\"seq\":\"%s.seq\",\"bank_samples\":%zu", base.c_str(), _bank);
     std::fprintf(j, "}\n");
     std::fclose(j);
   }

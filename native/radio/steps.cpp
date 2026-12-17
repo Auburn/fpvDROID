@@ -32,14 +32,11 @@ bool Steps::take(const std::vector<cf> &bank, uint64_t seq, uint32_t gen, double
   }
   if (_settle > 0) {
     _settle--;
-    _last_seq = seq;
-    _gen = gen;
+    _order.next(seq, gen);
     return false;
   }
-  const bool gap = seq != _last_seq + 1 || gen != _gen;
+  const bool gap = !_order.next(seq, gen).follows();
   if (!_cap.empty() && gap && _restarts++ < kRestarts) _cap.clear();
-  _last_seq = seq;
-  _gen = gen;
   _centre = centre_hz;
   for (size_t i = 0; i < bank.size() && _cap.size() < _need; i++)
     _cap.emplace_back(static_cast<int16_t>(bank[i].real()), static_cast<int16_t>(bank[i].imag()));

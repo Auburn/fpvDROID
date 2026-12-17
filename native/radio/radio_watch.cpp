@@ -132,16 +132,15 @@ void Radio::handle_watch(Bank &b) {
   const int64_t t = now_ms();
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
+  const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
   if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) new_front_end(b);
-  else if (b.gen != _watch_gen) give_up = stream_restarted(b, t);
+  else if (step.restarted) give_up = stream_restarted(b, t);
   if (give_up || blocks_lost(b, t)) {
     fall_back(req);
     return;
   }
   // After a restart, or banks lost on the way here, this bank does not follow on from the last one.
-  const bool gap = b.gen != _watch_gen || b.seq != _watch_seq + 1;
-  _watch_gen = b.gen;
-  _watch_seq = b.seq;
+  const bool gap = !step.follows();
   _iqb_fresh = false;
   take_diversity(b.fs);
   if (gap) _combiner.cut();  // (it must not delay a path with samples from before the hole)

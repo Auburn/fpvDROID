@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "combine.h"
 #include "decode_queue.h"
@@ -304,8 +305,7 @@ private:
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
   std::shared_ptr<FrontEnd> _fe;
-  uint32_t _watch_gen = ~0u;  // the stream the watch's last bank was of (either system's; none yet: ~0)
-  uint64_t _watch_seq = 0;  // the last bank this watch took (with _watch_gen: does the next one follow on from it?)
+  BankOrder _watch_order;  // the watch's banks (either system's): does each follow on from the one before?
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
   size_t _snr_have = 0, _snr_need = 0;
@@ -341,8 +341,8 @@ private:
   std::vector<HdzTry> _hdz_try;
   size_t _scan_analog_n = 0;
   // test
-  uint64_t _test_banks = 0, _test_gaps = 0, _test_last_seq = 0, _test_runs = 0;
-  uint32_t _test_gen = 0;
+  uint64_t _test_banks = 0, _test_gaps = 0, _test_runs = 0;
+  BankOrder _test_order;
   int64_t _test_t0_ms = 0;
   std::atomic<int64_t> _test_end_ms{0};  // set by stream_test() on the caller's thread
   double _test_fs = 0;

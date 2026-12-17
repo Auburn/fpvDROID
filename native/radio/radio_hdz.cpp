@@ -3,6 +3,7 @@
 // channels worth a try (hdz_scan.h). What the two systems' watches share (the bank's test, a restarted stream, the
 // gain's write, the debug recording, the lost blocks) is radio.cpp's.
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -13,6 +14,18 @@
 #include "radio.h"
 
 namespace kp {
+
+namespace {
+// KP_HDZ_FILL=0: banks the stream lost are left out of an HDZero watch, as they were before it stood placeholders in
+// for them (HdzWatch::Setup::fill_lost): for comparing the two on a phone.
+bool fill_lost_banks() {
+  static const bool on = [] {
+    const char *e = std::getenv("KP_HDZ_FILL");
+    return !e || std::atoi(e) != 0;
+  }();
+  return on;
+}
+}  // namespace
 
 // An HDZero watch begins: always at 40 MS/s, with nothing of analog's fallback (its lost blocks are measured for
 // late_busy alone). Its decoder comes with its first bank, in the band of the scan's pilot on that channel if there is
@@ -39,6 +52,9 @@ void Radio::handle_watch_hdz(Bank &b) {
   }
   if (!b.tuned_to(req, kFs)) return;
   const Diversity asked = _diversity.load(), div = _paths >= 2 ? asked : Diversity::Off;
+  // what this bank is to the watch's last: banks lost between the two are stood in for (HdzWatch::bank)
+  const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
+  uint64_t missing = step.missing;
   if (!_hdz || _hdz->setup().shift_hz != b.shift_hz || _hdz->setup().antennas != div || _hdz->setup().band != _hdz_band) {
     end_hdz();
     if (div != asked) KP_LOGW("radio: HDZero on one antenna (the adapter has one path)");
@@ -47,21 +63,22 @@ void Radio::handle_watch_hdz(Bank &b) {
             : div == Diversity::Best  ? "two antennas, the better one at a time"
                                       : "one antenna",
             _hdz_band == hdz::Band::Narrow ? ", narrow band" : "");
-    auto made = std::make_unique<HdzWatch>(HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band},
-                                           _hdz_settings, _gate.sink(), _gate.keeper());
+    auto made = std::make_unique<HdzWatch>(
+        HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band, fill_lost_banks()}, _hdz_settings, _gate.sink(),
+        _gate.keeper());
+    missing = 0;  // (a new decoder: this bank follows on from nothing of its own)
     KP_LOGI("radio: HDZero's resampler in %s floats", made->half_floats() ? "16-bit" : "32-bit");
     std::lock_guard<std::mutex> l(_m);
     _hdz = std::move(made);
-  } else if (b.gen != _watch_gen) {
+  } else if (step.restarted) {
     stream_restarted(b, now_ms());
   }
-  _watch_gen = b.gen;
   if (_rec.wanted()) {  // the debug recording has the samples in its own form: unpacked for it alone
     unpack(b, kPathA, _iq);
     _iqb_fresh = false;
     record_bank(b);
   }
-  hdz_gain(b, _hdz->bank(b.data, b.t_sampled, b.seq));
+  hdz_gain(b, _hdz->bank(b.data, b.t_sampled, missing));
   if (const hdz::Band band = _hdz->band(); band != _hdz->setup().band) {  // the VTX is in the other band: made again
     KP_LOGI("radio: HDZero in the %s band", hdz::band_name(band));
     _hdz_band = band;

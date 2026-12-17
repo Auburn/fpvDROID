@@ -692,26 +692,35 @@ struct RecPaths {
 };
 
 // The seconds asked for, at the first bank's rate, in whole banks and the last one cut to fit; then the .json, with
-// the first bank's stream and the gain as of the last bank. Path B only for the banks written.
+// the first bank's stream and the gain as of the last bank. Path B only for the banks written, and their numbers.
 static void recording_writes_both_paths_then_its_json() {
+  uint32_t seq = 100;  // the banks' numbers
   TempDir d;
   const std::string pre = d / "watch";
   RecPaths p;
   Recording r;
   const Recording::Stream s{40e6, 5770e6, -1e6, 15};
-  r.bank(s, p.a, p.path_b);  // nothing asked for: nothing written, path B left alone
+  r.bank(s, seq++, p.a, p.path_b);  // nothing asked for: nothing written, path B left alone
   CHECK(p.asked_b == 0 && file_size(pre + ".cs16") < 0);
   r.request(1.0 / 1024, pre);  // 39062.5 samples at 40 MS/s: 9 banks and 2198 samples of a 10th
-  for (int i = 0; i < 9; i++) r.bank(s, p.a, p.path_b);
+  for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 9 && file_size(pre + ".cs16") >= 0 && file_size(pre + ".json") < 0);
   Recording::Stream last = s;
   last.centre_hz = 5775e6, last.gain_db = 9;
-  r.bank(last, p.a, p.path_b);
+  seq += 2;  // (two banks lost before this one)
+  r.bank(last, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 10);
   CHECK(file_size(pre + ".cs16") == 39062 * 4 && file_size(pre + "_b.cs16") == 39062 * 4);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
-        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"path_b\":\"watch_b.cs16\"}\n");
+        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"path_b\":\"watch_b.cs16\","
+        "\"seq\":\"watch.seq\",\"bank_samples\":4096}\n");
+  // the number of each bank written: the two lost before the last one show as a step
+  const std::string rs = file_text(pre + ".seq");
+  uint32_t numbers[10] = {};
+  CHECK(rs.size() == sizeof numbers);
+  std::memcpy(numbers, rs.data(), std::min(rs.size(), sizeof numbers));
+  CHECK(numbers[0] == 101 && numbers[8] == 109 && numbers[9] == 112);
   // whole counts (the fraction dropped) << 4
   const std::string ra = file_text(pre + ".cs16"), rb = file_text(pre + "_b.cs16");
   CHECK(cs16_at(ra, 0) == std::make_pair(0, 0) && cs16_at(ra, 5) == std::make_pair(80, -80));
@@ -720,12 +729,13 @@ static void recording_writes_both_paths_then_its_json() {
   CHECK(cs16_at(ra, 39061) == std::make_pair(last_i * 16, -last_i * 16));
   CHECK(cs16_at(rb, 0) == std::make_pair(-48, 80) && cs16_at(rb, 39061) == std::make_pair(-48, 80));
   // done: the banks after it are not written, and path B is not asked for again
-  r.bank(s, p.a, p.path_b);
+  r.bank(s, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 10 && file_size(pre + ".cs16") == 39062 * 4);
 }
 
 // PREFIX_b.cs16 that cannot be written: path A alone, path B never unpacked, and no path_b in the .json.
 static void recording_of_path_a_alone() {
+  uint32_t seq = 100;  // the banks' numbers
   TempDir d;
   const std::string pre = d / "solo";
   std::filesystem::create_directory(pre + "_b.cs16");  // a folder in the file's place
@@ -733,42 +743,44 @@ static void recording_of_path_a_alone() {
   Recording r;
   const Recording::Stream s{20e6, 5800e6, 0, 15};
   r.request(1.0 / 2048, pre);  // 9765.625 samples at 20 MS/s: 2 banks and 1573 samples of a 3rd
-  for (int i = 0; i < 4; i++) r.bank(s, p.a, p.path_b);
+  for (int i = 0; i < 4; i++) r.bank(s, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 0 && file_size(pre + ".cs16") == 9765 * 4);
   CHECK(file_text(pre + ".json") == "{\"format\":\"cs16\",\"sample_rate\":20000000,\"centre_hz\":5800000000,"
-                                    "\"shift_hz\":0,\"samples\":9765,\"source\":\"fpvDROID watch\",\"gain_db\":15}\n");
+                                    "\"shift_hz\":0,\"samples\":9765,\"source\":\"fpvDROID watch\",\"gain_db\":15,"
+                                    "\"seq\":\"solo.seq\",\"bank_samples\":4096}\n");
 }
 
 // A request waits for the recording under way, the last one asked counts and seconds 0 takes one back; one whose
 // file cannot be written is dropped. close() cuts a recording short (what was written stays, no .json) and leaves
 // the request waiting for the next watch.
 static void recording_requests_wait_and_close_cuts_short() {
+  uint32_t seq = 100;  // the banks' numbers
   TempDir d;
   RecPaths p;
   Recording r;
   const Recording::Stream s{40e6, 5770e6, -1e6, 15};
   r.request(1, d / "missing/folder/rec");
-  r.bank(s, p.a, p.path_b);
+  r.bank(s, seq++, p.a, p.path_b);
   CHECK(file_size(d / "missing") < 0);
   r.request(1.0 / 1024, d / "first");
-  r.bank(s, p.a, p.path_b);  // the dropped request did not stay: this one is taken up
+  r.bank(s, seq++, p.a, p.path_b);  // the dropped request did not stay: this one is taken up
   r.request(1.0 / 1024, d / "second");
   r.request(1.0 / 1024, d / "third");
-  for (int i = 0; i < 9; i++) r.bank(s, p.a, p.path_b);  // the first ends with the 10th bank
+  for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);  // the first ends with the 10th bank
   CHECK(file_size(d / "first.json") > 0 && file_size(d / "third.cs16") < 0);
-  r.bank(s, p.a, p.path_b);
-  r.bank(s, p.a, p.path_b);
+  r.bank(s, seq++, p.a, p.path_b);
+  r.bank(s, seq++, p.a, p.path_b);
   r.request(1.0 / 1024, d / "fourth");  // waits
   r.close();
   CHECK(file_size(d / "second.cs16") < 0 && file_size(d / "third.json") < 0);
   const long long two_banks = 2 * 4 * static_cast<long long>(kRecBank);
   CHECK(file_size(d / "third.cs16") == two_banks && file_size(d / "third_b.cs16") == two_banks);
-  r.bank(s, p.a, p.path_b);  // the next watch takes the request up
+  r.bank(s, seq++, p.a, p.path_b);  // the next watch takes the request up
   CHECK(file_size(d / "fourth.cs16") >= 0);
   r.close();
   r.request(1, d / "fifth");
   r.request(0, d / "fifth");
-  r.bank(s, p.a, p.path_b);
+  r.bank(s, seq++, p.a, p.path_b);
   CHECK(file_size(d / "fifth.cs16") < 0);
 }
 

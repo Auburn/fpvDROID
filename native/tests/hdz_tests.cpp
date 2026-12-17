@@ -598,7 +598,7 @@ static void samples_go_missing() {
 }
 
 // A bank lost on the way (wifi-sdr's 8192 samples, 205 us: five or six symbols) took its samples with it. Stood in for
-// by faint noise of its length, told to the front end (FrontEnd::mark_lost), every symbol after it comes when due.
+// by placeholders of its length (FrontEnd::push_lost), every symbol after it comes when due.
 // Where the frame's count of symbols without cells is known and the lost ones held none of them, the frame goes on,
 // the lost symbols' cells in their places, all doubted (the Hide keeps the picture before in their blocks), and the
 // cells after them right; where it cannot be known which lost symbol was without cells, the frame is given up to the
@@ -638,14 +638,11 @@ static void a_lost_bank_costs_no_frame() {
         };
         constexpr size_t kBank = 8192;
         std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
-        uint32_t r = 7;
         for (size_t k = 0; k * kBank < size_t(secs * hdztx::kFs); k++) {
           tx.next(a.data(), two ? b.data() : nullptr, kBank);
           if (k > 400 && k % 37 == 17 && arm > 0) {
-            if (arm == 1) continue;
-            for (auto *v : {&a, &b})
-              for (int16_t &x : *v) r = r * 1664525u + 1013904223u, x = r >> 31 ? 16 : -16;
-            fe.mark_lost(kBank * size_t(hdz::msps(mode->band)) / 40);
+            if (arm == 2) fe.push_lost(kBank, on_frame);
+            continue;
           }
           if (two) prep.process(b.data(), kBank);
           fe.push(a.data(), kBank, on_frame, two ? b.data() : nullptr);

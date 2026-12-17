@@ -319,7 +319,7 @@ Radio::ComboStatus Radio::combine_status() {
 // The debug recording's share of a watched bank (path A of it is in _iq): both paths as they came in, path B
 // unpacked only while a recording writes it.
 void Radio::record_bank(const Bank &b) {
-  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db(), static_cast<uint32_t>(b.seq)}, _iq,
+  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, static_cast<uint32_t>(b.seq), _iq,
             [&]() -> const std::vector<cf> & { return path_b(b); });
 }
 
@@ -375,7 +375,7 @@ void Radio::dsp_loop() {
     if (fresh) {
       // a mode change: set the radio up for it (a new watch builds a new decoder)
       _fe.reset();
-      _watch_gen = ~0u;
+      _watch_order.reset();
       end_hdz();
       if (mode != Mode::Watch) _fb.watch_ended();
       switch (mode) {
@@ -473,7 +473,6 @@ void Radio::begin_test() {
     _test_result.clear();
   }
   _test_banks = _test_gaps = 0;
-  _test_last_seq = 0;
   _test_t0_ms = 0;
   _test_fs = wsdr::Receiver::rate_of(rate);
   KP_LOGI("radio: stream test at %.1f MS/s", _test_fs / 1e6);
@@ -527,7 +526,7 @@ bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
 // from the old stream, the next ones come at 20 MS/s to a new decoder.
 void Radio::fall_back(double hz) {
   _fe.reset();
-  _watch_gen = ~0u;
+  _watch_order.reset();
   tune(hz, 2, true);  // as a watch: off-centre tuning picks the centre for 20 MS/s
 }
 
@@ -738,20 +737,17 @@ void Radio::finish_scan() {
 void Radio::handle_test(Bank &b) {
   if (std::fabs(b.fs - _test_fs) > 1) return;
   const int64_t t = now_ms();
+  const BankOrder::Step step = _test_order.next(b.seq, b.gen);
   if (_test_t0_ms == 0) {
     _test_t0_ms = t;
-    _test_last_seq = b.seq;
-    _test_gen = b.gen;
     _test_runs = 1;
     KP_LOGI("test: first bank at %.1f MS/s (gen %u)", b.fs / 1e6, b.gen);
-  } else if (b.gen != _test_gen) {
-    _test_gen = b.gen;  // a stream restart (seq starts over): counted as a run, not as a gap
+  } else if (step.restarted) {  // (seq starts over: counted as a run, not as a gap)
     _test_runs++;
     KP_LOGW("test: stream restarted (gen %u): %s", b.gen, _rx->status().last_fault.c_str());
-  } else if (b.seq != _test_last_seq + 1) {
+  } else if (step.missing) {
     _test_gaps++;
   }
-  _test_last_seq = b.seq;
   _test_banks++;
   const double el = (t - _test_t0_ms) / 1000.0;
   const double expect = el * b.fs / wsdr::Stream8822b::kBankSamples;
