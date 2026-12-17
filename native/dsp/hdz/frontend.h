@@ -135,7 +135,7 @@ class FrontEnd {
   void samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost);
   void run(const FrameFn &on_frame);
   bool acquire();
-  // (prefix.cpp from here to acq_prefix)
+  // (prefix.cpp from here to prefix_move)
   // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
   // sample against the one N later (re, im), and the samples' power, summed
   // (the sums first and 16-byte aligned, as cp_start's arrays on the stack were)

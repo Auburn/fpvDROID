@@ -599,24 +599,29 @@ static void samples_go_missing() {
 
 // A bank lost on the way (wifi-sdr's 8192 samples, 205 us: five or six symbols) took its samples with it. Stood in for
 // by placeholders of its length (FrontEnd::push_lost), every symbol after it comes when due.
-// Where the frame's count of symbols without cells is known and the lost ones held none of them, the frame goes on,
-// the lost symbols' cells in their places, all doubted (the Hide keeps the picture before in their blocks), and the
-// cells after them right; where it cannot be known which lost symbol was without cells, the frame is given up to the
-// loss (FrontEnd::settle), and the Hide keeps the picture before below. Either way no frame comes with its cells out of
-// place. A bank in every 37 lost (about two a frame of 720p60), from the lock on: with them stood in for, nearly every
-// frame a clean signal gives, every one with its cells right as far as it was given; with them left out (as the watch
-// did: the front end moves its window, and the frame under way goes) far fewer. 720p60's frames all go on past their
-// losses (its three symbols without cells come early in the frame, out of the losses' way). 1080p30's 22 are spread
-// through the frame, and about half its frames have a loss on one: cut there. 540p90 crop's count goes 3, 4 by the
-// place of its header's kind among the frame's symbols, and most of its frames with a loss are cut there; 540p60's
-// likewise. In both bands, with one antenna and two combined.
+// Where the counts of symbols without cells its mode's frames have are known (skip_count.h) and the lost ones held
+// none of them, the frame goes on, the lost symbols' cells in their places, all doubted (the Hide keeps the picture
+// before in their blocks), and the cells after them right; where one of the lost symbols may have been without cells
+// and it cannot be known which, the frame is given up to the loss (SkipCount::settle), and the Hide keeps the picture
+// before below. Either way no frame comes with its cells out of place.
+// A bank in every 37 lost (about two a frame of 720p60), and every third time three in a row (17 symbols: the pilots
+// lose coherence for long enough to ask the cyclic prefix, which must not answer from placeholders:
+// FrontEnd::prefix_move), from 0.08 s on, by when two frames have taught the count. With them stood in for, nearly
+// every frame a clean signal gives, every one with its cells right as far as it was given; with them left out (as the
+// watch did: the front end moves its window, and the frame under way goes) far fewer. 720p60's frames all go on past
+// their losses (its three symbols without cells come early in the frame, out of the losses' way). 1080p30's 22 are
+// spread through the frame, and about half its frames have a loss on one: cut there. The synthetic transmitter's
+// 540p90 crop has 3 in some frames and 4 in more, by the place of its header's kind among the frame's symbols: a frame
+// with a loss that passes 3 over may have had 4, and is cut; 540p60's likewise. In both bands, with one antenna and
+// two combined.
 static void a_lost_bank_costs_no_frame() {
   for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30, &hdz::k540p60}) {
     for (const Ants ants : {Ants::A, Ants::Combine}) {
       const double secs = mode == &hdz::k1080p30 ? 1.0 : 0.5;
       int frames[3] = {};  // kept, left out, stood in for
       int cut = 0;         // stood in for: frames given only up to a loss
-      double worst = 1;    // stood in for: the frames after the first ten, the share of the cells given that are as sent
+      double worst = 1;    // stood in for: the frames after the first ten, the share as sent of the cells given that
+                           // are not a lost symbol's
       for (int arm = 0; arm < 3; arm++) {
         hdztx::Options o;
         o.mode = mode;
@@ -630,9 +635,14 @@ static void a_lost_bank_costs_no_frame() {
         Sent sent{tx};
         const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
           if (arm == 2 && frames[arm] >= 10) {
-            const double given = double(n) / m.stream();
-            worst = std::min(worst, sent.nearest(cells, n, m).equal / given);
-            cut += given < 0.99;
+            // (a lost symbol's cells are doubted in every way, and say nothing: the rest against the frame sent)
+            const int which = sent.nearest(cells, n, m).frame;
+            size_t seen = 0, right = 0;
+            for (size_t i = 0; which >= 0 && i < n; i++)
+              if ((cells[i] & hdz::kAllDoubts) != hdz::kAllDoubts)
+                seen++, right += (cells[i] & hdz::kCellBits) == sent.frames[size_t(which)][i];
+            worst = std::min(worst, double(right) / double(std::max<size_t>(seen, 1)));
+            cut += double(n) < 0.99 * double(m.stream());
           }
           frames[arm]++;
         };
@@ -640,7 +650,8 @@ static void a_lost_bank_costs_no_frame() {
         std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
         for (size_t k = 0; k * kBank < size_t(secs * hdztx::kFs); k++) {
           tx.next(a.data(), two ? b.data() : nullptr, kBank);
-          if (k > 400 && k % 37 == 17 && arm > 0) {
+          const size_t at = k % 37;
+          if (k > 400 && arm > 0 && (at == 17 || (k / 37 % 3 == 2 && (at == 18 || at == 19)))) {
             if (arm == 2) fe.push_lost(kBank, on_frame);
             continue;
           }
@@ -655,7 +666,7 @@ static void a_lost_bank_costs_no_frame() {
                     worst);
       CHECK(frames[2] >= frames[0] - 6);
       CHECK(frames[2] >= frames[1] + frames[0] / 4);
-      CHECK(worst >= 0.95);
+      CHECK(worst >= 0.98);  // (out of place they are 0.5 to 0.8 as sent)
       if (mode == &hdz::k720p60) CHECK(cut == 0);
     }
   }

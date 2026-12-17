@@ -371,16 +371,6 @@ double FrontEnd::fft_symbol(double start) {
   return 2 * M_PI * (frac - BACK) / N;  // the window is `frac - BACK` samples off the prefix's end
 }
 
-// Where the cyclic prefix puts the symbols' start, by the 8 symbols before the one at sym_t_: `move` samples from the
-// window's place (-T / 2 < move <= T / 2). False: they show no prefix (no signal).
-bool FrontEnd::prefix_move(int &move) const {
-  std::complex<double> cw;
-  int at;
-  if (!cp_start(uint64_t(sym_t_) - 8 * T, 8, at, cw)) return false;
-  move = at <= T / 2 ? at : at - T;
-  return true;
-}
-
 void FrontEnd::track(const FrameFn &on_frame) {
   while (locked_) {
     const double w = sym_t_ + CP - BACK;

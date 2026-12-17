@@ -102,4 +102,28 @@ bool FrontEnd::acq_prefix(uint64_t a, int &best_i, std::complex<double> &best_w)
   return false;
 }
 
+// Where the cyclic prefix puts the symbols' start, by the 8 symbols before the one at sym_t_: `move` samples from the
+// window's place (-T / 2 < move <= T / 2). False: they show no prefix (no signal).
+// Symbols with placeholders among their samples (push_lost) are left out, and with fewer than 4 left there is no
+// answer: placeholders are faint, so they take the samples' power down, which is what the prefix's sum is held
+// against, and the few samples of the signal beside them then pass for a prefix wherever they fall. MEASURED
+// (2026-12-17, rec-213551 through the app's watch with 23 loss runs a second): of 24 asks whose 8 symbols held
+// placeholders 13 found a prefix, at up to 500 samples from the window's place, and the window was moved off symbols
+// that had not moved.
+bool FrontEnd::prefix_move(int &move) const {
+  const uint64_t from = uint64_t(sym_t_) - 8 * T;
+  std::complex<double> cw;
+  int at;
+  if (from >= lost_to_ || from + 8 * T + N <= lost_from_) {  // (no placeholders among them: the 8 summed as one)
+    if (!cp_start(from, 8, at, cw)) return false;
+  } else {
+    PrefixSums sums{.syms = 0, .at = from};
+    for (int k = 0; k < 8; k++)
+      if (const uint64_t a = from + uint64_t(k) * T; a >= lost_to_ || a + T + N <= lost_from_) sums.add(prefix_sums(a, 1));
+    if (sums.syms < 4 || !sums.search(PREFIX_LINE, at, cw)) return false;
+  }
+  move = at <= T / 2 ? at : at - T;
+  return true;
+}
+
 }  // namespace hdz

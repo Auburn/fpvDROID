@@ -174,8 +174,7 @@ int replay(const Args &a) {
   const int ants = a.b && !a.select ? 2 : 1;
   hdz::AntennaSelect sel;
   uint64_t on_b = 0, chunks = 0;
-  const hdz::Band band = band_of_recording(a);
-  hdz::Decoder dec({a.offset, a.avg, ants, band, a.hide, a.hide_colour});
+  hdz::Decoder dec({a.offset, a.avg, ants, band_of_recording(a), a.hide, a.hide_colour});
   dec.set_strips(a.strips);
   hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * chunk), buf_b(in_b ? 2 * chunk : 0);
@@ -249,6 +248,7 @@ int replay(const Args &a) {
   if (a.frames && std::fflush(stdout) != 0) die("cannot write frames");
   FILE *const to = a.frames ? stderr : stdout;
   const hdz::Status st = dec.status();
+  if (by_bank) std::fprintf(to, "stood in for %llu lost banks\n", (unsigned long long)stood_in);
   print_status(st, wall > 0 ? double(pairs) / 40e6 / wall : 0, to);
   if (const hdz::StatusMode *said = hdz::undecoded_mode(dec.osd()); said && st.held)
     std::fprintf(to, "held %llu of the %llu frames: the VTX said it was in %s (status 0x%02x), which the decoder does "
@@ -346,5 +346,5 @@ int main(int argc, char **argv) {
   }
   die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] "
       "[--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] [--band 27|17] [--hide LEVELS] "
-      "[--hide-colour LEVELS] [--resampler float|half]");
+      "[--hide-colour LEVELS] [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]");
 }
