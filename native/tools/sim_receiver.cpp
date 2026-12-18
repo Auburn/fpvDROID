@@ -1,6 +1,6 @@
 // A stand-in for wsdr::Receiver that plays a recording back as a live, tunable 8812BU (kp_sim only).
 // The recording's VTX stays at its real frequency: tuning elsewhere moves it in the band, and a step far
-// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16, 40 MS/s; centred where its .json
+// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16 or .pk48, iq_file.h, 40 MS/s; centred where its .json
 // says, recording_meta.h, else on 5770 MHz).
 // RxSettings::centre is honoured like the chip does (the hardware centre moves beside the pilot, shift_hz = freq -
 // centre, and the recording moves with the centre). Path B is a second antenna for the combiner as the 8812BU
@@ -25,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "iq_file.h"
 #include "receiver.h"
 #include "recording_meta.h"
 #include "stream88xx.h"
@@ -80,15 +81,12 @@ void Receiver::set_state(RxState s, const std::string &err, RxGaveUp g) {
 void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::string &, int) {
   const char *f = std::getenv("KP_SIM_FILE");
   if (!f) throw std::runtime_error("KP_SIM_FILE not set");
-  FILE *fp = std::fopen(f, "rb");
-  if (!fp) throw std::runtime_error(std::string("cannot open ") + f);
+  kp::IqFile fp;
+  if (!fp.open(f)) throw std::runtime_error(std::string("cannot open ") + f);
   g_sim = new Sim;
-  std::fseek(fp, 0, SEEK_END);
-  const long bytes = std::min<long>(std::ftell(fp), 40000000L * 4 * 3);  // up to 3 s
-  std::fseek(fp, 0, SEEK_SET);
-  g_sim->rec.resize(bytes / 2);
-  if (std::fread(g_sim->rec.data(), 2, g_sim->rec.size(), fp) != g_sim->rec.size()) throw std::runtime_error("short read");
-  std::fclose(fp);
+  const size_t pairs = static_cast<size_t>(std::min<uint64_t>(fp.pairs(), 40000000ull * 3));  // up to 3 s
+  g_sim->rec.resize(2 * pairs);
+  if (fp.read(g_sim->rec.data(), pairs) != pairs) throw std::runtime_error("short read");
   const double centre = kp::read_recording_meta(f, 40e6).centre;  // kp_gen's, the app's, wsdr_probe's
   if (!std::isnan(centre)) g_sim->rec_centre = centre;
   if (const char *d = std::getenv("KP_SIM_DROP_EVERY")) g_sim->drop_every = static_cast<unsigned>(std::atoi(d));

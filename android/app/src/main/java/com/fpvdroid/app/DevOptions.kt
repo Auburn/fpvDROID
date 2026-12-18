@@ -1,0 +1,107 @@
+package com.fpvdroid.app
+
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import kotlin.math.roundToInt
+
+/**
+ * The foot of the Signal tab, on [page]: a Developer options button, which shows or hides the rows under it: an IQ
+ * capture (how long, then Capture), Save logs, and the folder both are saved to (Open). What they do is the
+ * listener's ([MenuView.Listener]: the activity's [DevTools]); what has become of it comes back in [render].
+ * [showRows] is the menu's: rows shown or hidden, each after the line above it, the last brought into view.
+ */
+internal class DevOptions(
+    page: LinearLayout,
+    private val s: Settings,
+    private val on: MenuView.Listener,
+    private val showRows: (Boolean, List<View>) -> Unit,
+) {
+    private val ctx = page.context
+    private val res = ctx.resources
+    private var open = false
+    private var seconds = LENGTHS_S[1]
+
+    private val toggle = PillButton(ctx, res.getString(R.string.dev_options)).apply { setOnClickListener { flip() } }
+    private val lengthRow = SettingRow(ctx, res.getString(R.string.dev_capture_length), lengthWords(),
+        Segmented(ctx, LENGTHS_S.map { res.getString(R.string.length_s, it.roundToInt()) }, LENGTHS_S.indexOf(seconds)) { i ->
+            seconds = LENGTHS_S[i]
+            showLength()
+        }.apply { layoutParams = LinearLayout.LayoutParams(toggle.dpi(184f), toggle.dpi(38f)) })
+    private val captureButton = PillButton(ctx, res.getString(R.string.dev_capture_button)).apply {
+        setOnClickListener { if (shown.capture is CaptureState.Waiting) on.onCancelCapture() else on.onCapture(seconds) }
+    }
+    private val captureRow = SettingRow(ctx, res.getString(R.string.dev_capture), res.getString(R.string.dev_capture_detail),
+        captureButton)
+    private val logsButton = PillButton(ctx, res.getString(R.string.save)).apply { setOnClickListener { on.onSaveLogs() } }
+    private val logsRow = SettingRow(ctx, res.getString(R.string.dev_logs), res.getString(R.string.dev_logs_detail), logsButton)
+    private val folderRow = SettingRow(ctx, res.getString(R.string.dev_files), DevFolder.PATH,
+        PillButton(ctx, res.getString(R.string.dev_open)).apply { setOnClickListener { on.onOpenDevFolder() } })
+    // under the button: a gap, then the rows, each after a line
+    private val rows: List<View> = listOf(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(-1, toggle.dpi(8f)) },
+        divider(ctx), lengthRow, divider(ctx), captureRow, divider(ctx), logsRow, divider(ctx), folderRow)
+    private var shown = DevState()
+
+    init {
+        page.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply {
+            topMargin = toggle.dpi(16f)
+            gravity = Gravity.START
+        })
+        for (r in rows) page.addView(r)
+        showRows(false, rows)
+    }
+
+    private fun flip() {
+        open = !open
+        toggle.text = res.getString(if (open) R.string.dev_options_hide else R.string.dev_options)
+        if (open) showLength()
+        showRows(open, rows)
+    }
+
+    /** The capture's size, for the length and the sample rate set (a watch that fell back to 20 makes it half). */
+    private fun lengthWords(): String {
+        val msps = if (s.rate40) 40 else 20
+        return res.getString(R.string.dev_capture_length_detail, sizeWords(res, DevTools.captureBytes(seconds, msps.toDouble())), msps)
+    }
+
+    private fun showLength() {
+        val words = lengthWords()
+        if (lengthRow.detailView.text.toString() != words) lengthRow.detailView.text = words
+    }
+
+    fun render(st: DevState) {
+        if (!open || st == shown) return
+        shown = st
+        showLength()   // the sample rate may have been changed above
+        val c = st.capture
+        captureRow.detailView.text = when (c) {
+            CaptureState.Idle -> res.getString(R.string.dev_capture_detail)
+            is CaptureState.Waiting -> res.getString(R.string.dev_capture_waiting)
+            is CaptureState.Capturing -> res.getString(R.string.dev_capture_progress, c.doneS, c.totalS)
+            is CaptureState.Saving -> res.getString(R.string.dev_capture_saving, DevFolder.PATH, (c.share * 100).roundToInt())
+            is CaptureState.Saved -> res.getString(if (c.whole) R.string.dev_capture_saved else R.string.dev_capture_saved_cut,
+                c.name, sizeWords(res, c.bytes))
+            is CaptureState.Failed -> c.why
+        }
+        captureButton.text = res.getString(when (c) {
+            is CaptureState.Waiting -> R.string.cancel
+            is CaptureState.Capturing -> R.string.dev_capture_running
+            is CaptureState.Saving -> R.string.dev_saving
+            else -> R.string.dev_capture_button
+        })
+        captureButton.isEnabled = c !is CaptureState.Capturing && c !is CaptureState.Saving
+        val l = st.logs
+        logsRow.detailView.text = when (l) {
+            LogsState.Idle -> res.getString(R.string.dev_logs_detail)
+            LogsState.Saving -> res.getString(R.string.dev_saving)
+            is LogsState.Saved -> res.getString(R.string.dev_logs_saved, l.name, DevFolder.PATH)
+            is LogsState.Failed -> res.getString(R.string.dev_logs_failed, l.why)
+        }
+        logsButton.isEnabled = l != LogsState.Saving
+    }
+
+    companion object {
+        /** The lengths a capture can be (s): 2 s at 40 MS/s is 640 MB, 10 s 3.2 GB. */
+        val LENGTHS_S = listOf(2.0, 5.0, 10.0)
+    }
+}

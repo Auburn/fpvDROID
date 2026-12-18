@@ -53,6 +53,25 @@ class RecordingUsbManager : ShadowUsbManager() {
     }
 }
 
+/** Download/fpvDROID ([DevFolder]) as a map: each file's type and bytes, by name. */
+class FakeDevFolder : DevFolder {
+    class Saved(val mime: String, val bytes: ByteArray)
+
+    val files = java.util.concurrent.ConcurrentHashMap<String, Saved>()
+    /** A file of this name fails as it is written. */
+    @Volatile var failOn: String? = null
+
+    override fun put(name: String, mime: String, write: (java.io.OutputStream) -> Unit): Long {
+        val out = java.io.ByteArrayOutputStream()
+        write(out)
+        if (name == failOn) throw java.io.IOException("no room for $name")
+        files[name] = Saved(mime, out.toByteArray())
+        return out.size().toLong()
+    }
+
+    override fun count() = files.size
+}
+
 /**
  * What every scenario needs: the fake native side in [Engine.standIn], clean settings and USB state, the activity,
  * and ways to let time pass. UsbLink runs its blocking engine calls on its own thread; [settle] waits for that
@@ -60,6 +79,7 @@ class RecordingUsbManager : ShadowUsbManager() {
  */
 abstract class AppHarness {
     val fake = FakeEngine()
+    val folder = FakeDevFolder()
     val app: Application get() = RuntimeEnvironment.getApplication()
     val usb: UsbManager get() = app.getSystemService(Context.USB_SERVICE) as UsbManager
     val usbShadow: RecordingUsbManager get() = Shadow.extract(usb)
@@ -73,6 +93,7 @@ abstract class AppHarness {
     fun harnessUp() {
         Engine.standIn = fake
         Recorder.standIn = fake
+        DevFolder.standIn = folder
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
         ShadowUsbManager.reset()
         RecordingUsbManager.requests.clear()
@@ -86,6 +107,7 @@ abstract class AppHarness {
         runCatching { drainPhoneState() }   // nor in the thread the phone's state is read on
         Engine.standIn = null
         Recorder.standIn = null
+        DevFolder.standIn = null
     }
 
     // ------------------------------------------------------------------------------------------ the app

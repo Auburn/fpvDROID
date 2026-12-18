@@ -81,6 +81,7 @@ endif()
 if(NOT ANDROID)
   find_package(Threads REQUIRED)
   add_executable(kp_replay tools/kp_replay.cpp)
+  target_include_directories(kp_replay PRIVATE radio)  # pk48.h, for the app's IQ captures (tools/iq_file.h)
   target_link_libraries(kp_replay PRIVATE fpvdroid_dsp)
   target_compile_options(kp_replay PRIVATE -O2 -Wall)
   add_executable(kp_gen tools/kp_gen.cpp)  # a synthetic transmitter: recordings to test with, no hardware
@@ -126,7 +127,7 @@ if(NOT ANDROID)
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
                  radio/fallback_policy.cpp radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp
                  radio/recording.cpp radio/steps.cpp)
-  target_include_directories(kp_radio_tests PRIVATE radio tests)
+  target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)

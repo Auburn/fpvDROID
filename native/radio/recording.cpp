@@ -34,6 +34,7 @@ void Recording::bank(const Stream &s, uint32_t seq, const std::vector<cf> &a, co
   if (_b) write_cs16(_b, path_b(), ns, buf);
   _left -= ns;
   _samples += ns;
+  _done.store(_samples, std::memory_order_relaxed);
   if (_left == 0) end(s.gain_db);
 }
 
@@ -44,36 +45,58 @@ bool Recording::wanted() {
 }
 
 void Recording::close() {
-  if (_a) std::fclose(_a), _a = nullptr;
+  if (!_a) return;
+  std::fclose(_a), _a = nullptr;
   if (_b) std::fclose(_b), _b = nullptr;
   if (_seq) std::fclose(_seq), _seq = nullptr;
+  std::lock_guard<std::mutex> l(_m);
+  ended(End::Cut);
 }
 
-// Takes up a request made with request(). False: there is none, or its file cannot be written.
-bool Recording::begin(const Stream &s) {
-  double secs;
-  std::string prefix;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    secs = _req_s;
-    prefix = _req_prefix;
-    _req_s = 0;
+Recording::Progress Recording::progress() {
+  std::lock_guard<std::mutex> l(_m);
+  Progress p;
+  p.waiting = _req_s > 0;
+  if (_busy) {
+    p.busy = _prefix;
+    p.done_s = static_cast<double>(_done.load(std::memory_order_relaxed)) / _first.fs;
+    p.total_s = static_cast<double>(_total) / _first.fs;
   }
+  p.last = _last;
+  p.last_end = _last_end;
+  return p;
+}
+
+void Recording::ended(End how) {
+  _busy = false;
+  _last = _prefix;
+  _last_end = how;
+}
+
+// Takes up a request made with request(). False: there is none, or its file cannot be written. Under the lock
+// throughout, so that progress() never finds the request gone and its recording not yet under way.
+bool Recording::begin(const Stream &s) {
+  std::lock_guard<std::mutex> l(_m);
+  const double secs = _req_s;
   if (secs <= 0) return false;
-  _a = std::fopen((prefix + ".cs16").c_str(), "wb");
+  _req_s = 0;
+  _prefix = _req_prefix;
+  _a = std::fopen((_prefix + ".cs16").c_str(), "wb");
   if (!_a) {
-    KP_LOGE("record: cannot open %s.cs16", prefix.c_str());
+    KP_LOGE("record: cannot open %s.cs16", _prefix.c_str());
+    ended(End::Failed);
     return false;
   }
   std::setvbuf(_a, nullptr, _IOFBF, 1 << 20);
-  _b = std::fopen((prefix + "_b.cs16").c_str(), "wb");
+  _b = std::fopen((_prefix + "_b.cs16").c_str(), "wb");
   if (_b) std::setvbuf(_b, nullptr, _IOFBF, 1 << 20);
-  _seq = std::fopen((prefix + ".seq").c_str(), "wb");
-  _prefix = prefix;
-  _left = static_cast<uint64_t>(secs * s.fs);
+  _seq = std::fopen((_prefix + ".seq").c_str(), "wb");
+  _left = _total = static_cast<uint64_t>(secs * s.fs);
   _samples = 0, _bank = 0;
+  _done.store(0, std::memory_order_relaxed);
   _first = s;
-  KP_LOGI("record: %.1f s at %.0f MS/s -> %s.cs16", secs, s.fs / 1e6, prefix.c_str());
+  _busy = true;
+  KP_LOGI("record: %.1f s at %.0f MS/s -> %s.cs16", secs, s.fs / 1e6, _prefix.c_str());
   return true;
 }
 
@@ -95,6 +118,8 @@ void Recording::end(double gain_db) {
     std::fclose(j);
   }
   KP_LOGI("record: done, %llu samples -> %s.cs16", (unsigned long long)_samples, _prefix.c_str());
+  std::lock_guard<std::mutex> l(_m);
+  ended(End::Whole);
 }
 
 }  // namespace kp

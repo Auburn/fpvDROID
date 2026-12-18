@@ -1,5 +1,6 @@
 // fpvDROID radio: the watch's debug recording, the samples as they came in (Radio::record(), for kp_replay).
 #pragma once
+#include <atomic>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
@@ -37,7 +38,10 @@ using cf = std::complex<float>;
 //  - close() (the radio closing, and the destructor): a recording cut short keeps what was written, without its
 //    .json (kp_replay then needs --fs). A request still waiting stays for the next watch.
 //
-// request() is for any thread; the rest is the DSP thread's.
+// progress() says how the recordings stand, for the app (the radio's status, "recording"): whether a request waits,
+// the recording under way and how far it has got, and how the last one ended.
+//
+// request() and progress() are for any thread; the rest is the DSP thread's.
 class Recording {
 public:
   // What a bank's samples were taken with: the stream's rate, its hardware centre and the carrier's offset from that
@@ -47,6 +51,16 @@ public:
   };
   // Path B's samples of the bank in hand.
   using PathB = std::function<const std::vector<cf> &()>;
+  // How a recording ended: with its .json; cut short by close() (what was written stays, no .json); or never begun,
+  // its PREFIX.cs16 not to be opened (nothing written).
+  enum class End { None, Whole, Cut, Failed };
+  struct Progress {
+    bool waiting = false;            // a request waits for a bank to take it up
+    std::string busy;                // the recording under way: its prefix ("": none)
+    double done_s = 0, total_s = 0;  // ... the seconds of it written, of those it will have
+    std::string last;                // the last recording to end: its prefix ("": none yet)
+    End last_end = End::None;        // ... and how
+  };
 
   Recording() = default;
   ~Recording() { close(); }
@@ -62,12 +76,14 @@ public:
   bool wanted();
   // A recording under way ends here, without its .json.
   void close();
+  Progress progress();
 
 private:
   bool begin(const Stream &s);
   void end(double gain_db);
+  void ended(End how);  // under _m
 
-  std::mutex _m;  // the request
+  std::mutex _m;  // the request, and what progress() reads but _done
   double _req_s = 0;
   std::string _req_prefix;
   // the recording under way
@@ -77,6 +93,12 @@ private:
   std::string _prefix;
   uint64_t _left = 0, _samples = 0;
   Stream _first{};  // the stream of its first bank
+  // for progress()
+  std::atomic<uint64_t> _done{0};  // _samples, as of the last bank
+  uint64_t _total = 0;             // the samples it will have
+  bool _busy = false;
+  std::string _last;
+  End _last_end = End::None;
 };
 
 }  // namespace kp
