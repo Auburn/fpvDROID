@@ -4,8 +4,8 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 [readme](../README.md) is the short version for people who use the app.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
-streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (fork:
-`gilankpam/wifi-sdr`, branch `kepyur-base`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
+streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
+patch: [patches/README.md](../patches/README.md)) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
 
@@ -170,8 +170,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
   adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
   Once it has ended, a worker packs the two `.cs16` files losslessly as wifi-sdr's pk48
-  (`native/radio/capture_pack.h`; `pk48.h` is copied from wifi-sdr 906e0e9, which the pin predates) straight into
-  the zip, in the banks and to the instants the radio's `.json` gives, adds that `.json` (rewritten for the `.pk48`
+  (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0) straight into the
+  zip, in the banks and to the instants the radio's `.json` gives, adds that `.json` (rewritten for the `.pk48`
   in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples` and
   `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
   for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
@@ -180,8 +180,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
-  it as it is. How it was chosen (2026-12-17, lossless every one; 1 s of the app's recordings with both antennas, the
-  size of the two `.cs16` files over the packed one; speed on one core of the Pixel 8 Pro):
+  it as it is (a capture of fpvDROID 1.0.1 has no file header, which `pk48.py` now wants; `iq_file.h` still reads
+  it). How it was chosen (2026-12-17, lossless every one; 1 s of the app's recordings with both antennas, the size
+  of the two `.cs16` files over the packed one; speed on one core of the Pixel 8 Pro):
 
   | Recording | pk48 | zip (deflate -1) | zip (deflate -6) | pk48, then deflate -1 |
   |---|---|---|---|---|

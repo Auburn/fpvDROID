@@ -89,7 +89,8 @@ private:
 //  - restarts: kFaults of them within kWindowMs. A link that cannot carry 40 MS/s restarts every 0.2-0.3 s
 //    (Chrome's WebUSB: ~14k transfers/s against the 24.4k needed); a healthy one runs minutes without one.
 //  - lost blocks: banks the stream dropped without restarting (collected late or overrun: wifi-sdr
-//    RxStatus::mid_drops), kDrops of them within kWindowMs. At 40 MS/s a bank is 205 us, ~4900 of them a second,
+//    RxStatus::drops, which also has the few a run may drop among its first banks, after a restart that counts
+//    above as well), kDrops of them within kWindowMs. At 40 MS/s a bank is 205 us, ~4900 of them a second,
 //    and each one lost takes 3 lines out of the picture. A host that stalls now and then loses one to three a
 //    minute, at most four at one go: left alone. kDrops in the window is two a second kept up.
 // Neither counts in the first kGraceMs of a watch. On some hosts a fresh stream starts badly for a while: a

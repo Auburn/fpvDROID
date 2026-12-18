@@ -813,9 +813,10 @@ static void recording_requests_wait_and_close_cuts_short() {
   CHECK(r.progress().last == d / "fourth" && r.progress().last_end == Recording::End::Cut);
 }
 
-// The IQ capture's packing (capture_pack.h) and its reading back (tools/iq_file.h): pk48.h's own decoder and the
-// tools' reader both give every sample of both antennas as the .cs16 files had them, the last bank filled out with
-// zeros and the samples cut where the .json says; without path B its fields are 0; what cannot be packed is refused.
+// The IQ capture's packing (capture_pack.h) and its reading back (tools/iq_file.h): wifi-sdr's pk48 decoder (after
+// its file header) and the tools' reader both give every sample of both antennas as the .cs16 files had them, the last
+// bank filled out with zeros and the samples cut where the .json says; the reader also takes a capture of fpvDROID
+// 1.0.1, which had no file header; without path B its fields are 0; what cannot be packed is refused.
 static void a_capture_packs_losslessly_and_reads_back() {
   TempDir d;
   const size_t bank = 4096;
@@ -845,12 +846,16 @@ static void a_capture_packs_losslessly_and_reads_back() {
   // never more than a field's 12 bits of its 16 (and a bank's header and widths): here less (57720 bytes), B's
   // noise taking 6
   CHECK(pk.size() < 6 * n && pk.size() > n);
-  // pk48.h's decoder: four banks, the words as wifi-sdr ships them
+  // wifi-sdr's decoder: the file header (the banks' length, layout 0: the 8812BU's words), then four banks, the words
+  // as wifi-sdr ships them
+  constexpr size_t kHead = wsdr::pk48::kFileHeader;
+  uint16_t layout = 9;
+  CHECK(wsdr::pk48::read_file_header(pk.data(), pk.size(), &layout) == bank && layout == 0);
   std::vector<uint64_t> words(4 * bank);
-  size_t at = 0;
+  size_t at = kHead;
   for (size_t k = 0; k < 4; k++) {
     const size_t used = wsdr::pk48::decode(pk.data() + at, pk.size() - at, bank,
-                                           reinterpret_cast<uint8_t *>(words.data() + k * bank));
+                                           reinterpret_cast<uint8_t *>(words.data() + k * bank), layout);
     CHECK(used > 0);
     at += used;
   }
@@ -865,14 +870,21 @@ static void a_capture_packs_losslessly_and_reads_back() {
       zeros = zeros && words[i] == 0;
   }
   CHECK(same && zeros);
-  // NAME.pk48 with its .json, as the app's zip has them: path A by its name, path B as NAME_b.pk48
-  {
-    FILE *f = std::fopen((d / "cap.pk48").c_str(), "wb");
-    std::fwrite(pk.data(), 1, pk.size(), f);
+  // NAME.pk48 with its .json, as the app's zip has them: path A by its name, path B as NAME_b.pk48; and as fpvDROID
+  // 1.0.1 wrote them, with no file header (old.pk48); one of an 8812CU's words (layout 1) is refused
+  const auto capture = [&](const std::string &name, const uint8_t *p, size_t len) {
+    FILE *f = std::fopen((d / (name + ".pk48").c_str()).c_str(), "wb");
+    std::fwrite(p, 1, len, f);
     std::fclose(f);
-    std::ofstream(d / "cap.json") << "{\"format\":\"pk48\",\"sample_rate\":40000000,\"samples\":" << n
-                                  << ",\"bank_samples\":" << bank << ",\"path\":\"ab\",\"dma\":4}\n";
-  }
+    std::ofstream(d / (name + ".json").c_str())
+        << "{\"format\":\"pk48\",\"sample_rate\":40000000,\"samples\":" << n << ",\"bank_samples\":" << bank
+        << ",\"path\":\"ab\",\"dma\":4}\n";
+  };
+  capture("cap", pk.data(), pk.size());
+  capture("old", pk.data() + kHead, pk.size() - kHead);
+  std::vector<uint8_t> cu = pk;
+  cu[6] = 1;  // the file header's layout
+  capture("cu", cu.data(), cu.size());
   const auto read_all = [](IqFile &f, uint64_t from, size_t most) {
     std::vector<int16_t> v(2 * most);
     f.seek(from);
@@ -881,10 +893,12 @@ static void a_capture_packs_losslessly_and_reads_back() {
     v.resize(2 * got_n);
     return v;
   };
-  IqFile fa, fb, fc;
+  IqFile fa, fb, fc, fo, fob;
   CHECK(fa.open(d / "cap.pk48") && fb.open(d / "cap_b.pk48") && fc.open(d / "cap.cs16"));
-  CHECK(fa.pairs() == n && fb.pairs() == n && fc.pairs() == n);
+  CHECK(fo.open(d / "old.pk48") && fob.open(d / "old_b.pk48") && !IqFile().open(d / "cu.pk48"));
+  CHECK(fa.pairs() == n && fb.pairs() == n && fc.pairs() == n && fo.pairs() == n && fob.pairs() == n);
   CHECK(read_all(fa, 0, n + 10) == a && read_all(fb, 0, n + 10) == b && read_all(fc, 0, n + 10) == a);
+  CHECK(read_all(fo, 0, n + 10) == a && read_all(fob, 0, n + 10) == b);
   const std::vector<int16_t> mid_a(a.begin() + 2 * (2 * bank - 5), a.begin() + 2 * (2 * bank + 5));
   CHECK(read_all(fa, 2 * bank - 5, 10) == mid_a && read_all(fc, 2 * bank - 5, 10) == mid_a);  // across a bank
   CHECK(fa.tell() == 2 * bank + 5 && fc.tell() == 2 * bank + 5);
@@ -894,7 +908,8 @@ static void a_capture_packs_losslessly_and_reads_back() {
   // without path B (none, or none to be opened): its fields 0
   pk.clear();
   CHECK(pack_capture(d / "cap.cs16", "", n, bank, into_pk) > 0 && read == 4 * n);
-  CHECK(wsdr::pk48::decode(pk.data(), pk.size(), bank, reinterpret_cast<uint8_t *>(words.data())) > 0);
+  CHECK(wsdr::pk48::decode(pk.data() + kHead, pk.size() - kHead, bank, reinterpret_cast<uint8_t *>(words.data()),
+                           layout) > 0);
   bool b_zero = true;
   for (size_t i = 0; i < bank; i++) b_zero = b_zero && (words[i] >> 24) == 0 && field(words[i], 0) == a[2 * i];
   CHECK(b_zero);

@@ -1,8 +1,9 @@
 // fpvDROID tools: one antenna's samples of a recording, as int16 I, Q pairs (the 12-bit value << 4), for kp_replay,
 // hdz_replay and kp_sim: from a .cs16 file (wsdr_probe's, kp_gen's, the radio's), or from one of the app's IQ captures
 // packed as wifi-sdr's pk48 (radio/capture_pack.h): NAME.pk48 holds both antennas, and is read as path A by that name
-// and as path B by NAME_b.pk48, the name path B's .cs16 has. Its banks are NAME.json's bank_samples long (8192 where
-// it says none) and its samples end where NAME.json's samples says (the last bank is filled out with zeros).
+// and as path B by NAME_b.pk48, the name path B's .cs16 has. Its banks are as long as its file header says (a capture
+// of fpvDROID 1.0.1 has none: there NAME.json's bank_samples, 8192 where it says none, and the 8812BU's words) and its
+// samples end where NAME.json's samples says (the last bank is filled out with zeros).
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -46,12 +47,22 @@ public:
     const std::string base = file.substr(0, file.size() - 5);
     std::ifstream m(base + ".json");
     const std::string txt((std::istreambuf_iterator<char>(m)), {});
-    if (const double bs = json_number(txt, "bank_samples"); bs > 0) _bank = static_cast<size_t>(bs);
-    if (_bank % wsdr::pk48::kBlock) return close(), false;
+    long first = 0;  // where the banks begin
+    uint8_t fh[wsdr::pk48::kFileHeader];
+    if (std::fread(fh, 1, sizeof fh, _f) == sizeof fh && std::memcmp(fh, "PK48", 4) == 0) {
+      const uint32_t n = wsdr::pk48::read_file_header(fh, sizeof fh, &_layout);
+      if (!n) return close(), false;  // a version or layout this wifi-sdr does not know
+      _bank = n;
+      first = static_cast<long>(sizeof fh);
+    } else if (const double bs = json_number(txt, "bank_samples"); bs > 0) {
+      _bank = static_cast<size_t>(bs);
+    }
+    // (layout 1, an 8812CU's words, has path B elsewhere: no capture is of one)
+    if (_layout != 0 || _bank % wsdr::pk48::kBlock) return close(), false;
     // each bank's header, as pk48.py finds them: a bank cut short at the end (an interrupted write) is not read
     const long size = size_of(_f);
     uint8_t h[4];
-    for (long at = 0; std::fseek(_f, at, SEEK_SET) == 0 && std::fread(h, 1, 4, _f) == 4;) {
+    for (long at = first; std::fseek(_f, at, SEEK_SET) == 0 && std::fread(h, 1, 4, _f) == 4;) {
       uint32_t v;
       std::memcpy(&v, h, 4);
       const long next = at + 4 + static_cast<long>(v & ~wsdr::pk48::kRaw);
@@ -104,7 +115,8 @@ private:
     const long at = _banks[b], end = b + 1 < _banks.size() ? _banks[b + 1] : size_of(_f);
     _raw.resize(static_cast<size_t>(end - at));
     if (std::fseek(_f, at, SEEK_SET) != 0 || std::fread(_raw.data(), 1, _raw.size(), _f) != _raw.size()) return false;
-    if (!wsdr::pk48::decode(_raw.data(), _raw.size(), _bank, reinterpret_cast<uint8_t *>(_words.data()))) return false;
+    if (!wsdr::pk48::decode(_raw.data(), _raw.size(), _bank, reinterpret_cast<uint8_t *>(_words.data()), _layout))
+      return false;
     _in_hand = b;
     return true;
   }
@@ -114,7 +126,7 @@ private:
     _f = nullptr;
     _pk48 = false;
     _banks.clear();
-    _bank = kBank, _path = 0, _pairs = 0, _at = 0, _in_hand = SIZE_MAX;
+    _bank = kBank, _layout = 0, _path = 0, _pairs = 0, _at = 0, _in_hand = SIZE_MAX;
   }
 
   static constexpr size_t kBank = 8192;  // the radio's bank: NAME.json's bank_samples where it says none
@@ -124,6 +136,7 @@ private:
   bool _pk48 = false;
   int _path = 0;                 // 0: A, 1: B (the fields 24 bits up)
   size_t _bank = kBank;          // words a bank
+  uint16_t _layout = 0;          // wsdr::pk48's layout of the words (0: the 8812BU's)
   std::vector<long> _banks;      // each bank's header, from the file's start
   uint64_t _pairs = 0, _at = 0;  // the samples in it, and where it is
   size_t _in_hand = SIZE_MAX;    // the bank in _words
