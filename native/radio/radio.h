@@ -188,6 +188,7 @@ private:
     double fs, centre_hz, shift_hz;
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
+    uint8_t holes;     // quarters lost on the way, zeros in their place (BankMeta::holes; bit k: quarter k)
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
     // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
@@ -320,6 +321,7 @@ private:
   // (path_b(), watch_laid_out()).
   std::vector<cf> _iq, _iqb;
   bool _iqb_fresh = false;    // _iqb is this bank's
+  uint32_t _hole_seed = 1;     // the noise put in watched banks' holes (radio_watch.cpp noise_in_holes)
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;

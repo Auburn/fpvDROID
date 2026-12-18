@@ -121,8 +121,21 @@ index a76a03b..1eb31a5 100644
    // The head slot is free again: JavaScript may land a transfer in it (notify: it may be waiting).
    void release() {
      const size_t i = slot(_head);
+diff --git a/src/fw/stream8822b.S b/src/fw/stream8822b.S
+index d34e3a3..4c91d18 100644
+--- a/src/fw/stream8822b.S
++++ b/src/fw/stream8822b.S
+@@ -199,7 +199,7 @@ bank:   lw      $3, 0x24($16)
+         sw      $2, 0($6)               # length | OWN
+         li      $2, 0
+         sw      $2, 4($6)
+-        sw      $2, 12($6)
++        sw      $5, 12($6)              # fpvDROID: the packets left, this one among them (4..1): which quarter it is
+         sw      $2, 16($6)
+         sw      $2, 20($6)
+         lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index c6653b1..03a675f 100644
+index c6653b1..827ec41 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,8 @@
@@ -134,7 +147,7 @@ index c6653b1..03a675f 100644
  #include <stdexcept>
  #include <tuple>
  
-@@ -19,6 +21,82 @@ using clk = std::chrono::steady_clock;
+@@ -19,6 +21,87 @@ using clk = std::chrono::steady_clock;
  // pulse (StreamCfg::rxdma_pulse_us): the engine takes a 16 KiB packet in 38..49 us at USB 3.
  constexpr unsigned kRxdmaPulseUs = 100;
  
@@ -160,6 +173,8 @@ index c6653b1..03a675f 100644
 +                                // host (0: no pulse)
 +  bool ship_late = false;       // WSDR_SKIP=0: the onboard program ships late banks too (StreamCfg::skip_late_us)
 +  bool time_reader = false;     // WSDR_TIMES=1: the reader times its calls (RxStatus::submit_ns, pass_ns)
++  bool drop_short = false;      // WSDR_KEEPSHORT=0: a bank that lost a packet or two is dropped, not handed on with
++                                // zeros in their places (StreamCfg::keep_short)
 +
 +  static DebugSwitches read() {
 +    const auto num = [](const char *name) -> std::optional<int> {
@@ -176,6 +191,7 @@ index c6653b1..03a675f 100644
 +      d.pulse_us = std::max(0, *v);
 +    d.ship_late = num("WSDR_SKIP") == 0;
 +    d.time_reader = num("WSDR_TIMES").value_or(0) != 0;
++    d.drop_short = num("WSDR_KEEPSHORT") == 0;
 +    return d;
 +  }
 +  // Before the run's skip_late_us is worked out from the guard
@@ -190,6 +206,8 @@ index c6653b1..03a675f 100644
 +    if (ship_late)
 +      c.skip_late_us = 0;
 +    c.time_reader = time_reader;
++    if (drop_short)
++      c.keep_short = false;
 +  }
 +};
 +
@@ -217,7 +235,7 @@ index c6653b1..03a675f 100644
  double utc_now() {
    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
  }
-@@ -180,6 +258,7 @@ const char *rx_gave_up_name(RxGaveUp g) {
+@@ -180,6 +263,7 @@ const char *rx_gave_up_name(RxGaveUp g) {
    case RxGaveUp::StreamFailing: return "stream_failing";
    case RxGaveUp::RetuneFailing: return "retune_failing";
    case RxGaveUp::ReopenFailed: return "reopen_failed";
@@ -225,7 +243,7 @@ index c6653b1..03a675f 100644
    }
    return "?";
  }
-@@ -215,7 +294,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
+@@ -215,7 +299,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
    o.port = port;
    o.sys_fd = sys_fd; // (Session::open then skips the USB reset)
    o.bw = cu && !initial.allow_gapped ? 20 : width_of(initial, cu); // 8812CU at 40 MS/s only gapped
@@ -234,7 +252,7 @@ index c6653b1..03a675f 100644
    const Primary p = primary_for(centre, o.bw);
    o.channel = p.channel;
    o.offset = p.offset;
-@@ -329,7 +408,7 @@ void Receiver::set(const RxSettings &s) {
+@@ -329,7 +413,7 @@ void Receiver::set(const RxSettings &s) {
      const auto hw = [&](const RxSettings &x) {
        const int w = width_of(x, _caps.cu);
        // (a gain the running stream follows by itself is no hardware change)
@@ -243,7 +261,7 @@ index c6653b1..03a675f 100644
                               x.agc || live_gain(x, !_sweep.empty()) ? 0 : igi_for(x.gain_db, _caps.cu),
                               x.depth);
      };
-@@ -429,12 +508,19 @@ void Receiver::worker() {
+@@ -429,12 +513,19 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
    // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
@@ -264,7 +282,7 @@ index c6653b1..03a675f 100644
    while (_active) {
      // Let a burst of setter calls settle before restarting.
      for (;;) {
-@@ -471,6 +557,7 @@ void Receiver::worker() {
+@@ -471,6 +562,7 @@ void Receiver::worker() {
          }
          step = static_cast<int>(_sweep_step % _sweep.size());
          cur.freq = _sweep[step];
@@ -272,7 +290,7 @@ index c6653b1..03a675f 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -484,7 +571,7 @@ void Receiver::worker() {
+@@ -484,7 +576,7 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -281,7 +299,7 @@ index c6653b1..03a675f 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -526,6 +613,10 @@ void Receiver::worker() {
+@@ -526,6 +618,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -292,11 +310,14 @@ index c6653b1..03a675f 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -547,10 +638,15 @@ void Receiver::worker() {
+@@ -547,10 +643,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
-+    dbg.apply(c); // fpvDROID, debug: WSDR_WEDGE_US, WSDR_SKIP, WSDR_TIMES
++    // fpvDROID (from apoorv1in/fpvDROID): a bank that lost a packet or two on the way, or had them cut short, is
++    // handed on with zeros in their places (StreamCfg::keep_short, BankMeta::holes)
++    c.keep_short = true;
++    dbg.apply(c); // fpvDROID, debug: WSDR_WEDGE_US, WSDR_SKIP, WSDR_TIMES, WSDR_KEEPSHORT
      c.on_drop = [&](uint32_t, const std::string &) {
        std::lock_guard<std::mutex> l(_m);
        _st.drops++;
@@ -308,7 +329,7 @@ index c6653b1..03a675f 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -588,6 +684,7 @@ void Receiver::worker() {
+@@ -588,6 +692,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -316,15 +337,17 @@ index c6653b1..03a675f 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -608,16 +705,24 @@ void Receiver::worker() {
+@@ -608,16 +713,26 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
 +      meta.end_us = bi.end_us;
++      meta.holes = bi.holes;
        {
          std::lock_guard<std::mutex> l(_m);
          _st.banks++;
          _st.stale += bi.stale;
++        _st.holed += bi.holes != 0;
 +        _st.polls += bi.polls;
 +        _st.submit_ns += bi.submit_ns;
 +        _st.pass_ns += bi.pass_ns;
@@ -341,7 +364,7 @@ index c6653b1..03a675f 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -643,6 +748,8 @@ void Receiver::worker() {
+@@ -643,6 +758,8 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -350,7 +373,7 @@ index c6653b1..03a675f 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -652,12 +759,16 @@ void Receiver::worker() {
+@@ -652,12 +769,16 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -368,7 +391,7 @@ index c6653b1..03a675f 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -671,6 +782,17 @@ void Receiver::worker() {
+@@ -671,6 +792,17 @@ void Receiver::worker() {
        next = RxState::Lost;
        gave_up = RxGaveUp::AdapterLost;
        why = "adapter lost: " + ss.error;
@@ -387,7 +410,7 @@ index c6653b1..03a675f 100644
        next = RxState::Error;
        gave_up = RxGaveUp::StreamFailing;
 diff --git a/src/receiver.h b/src/receiver.h
-index f8deb7f..2016014 100644
+index f8deb7f..12f155a 100644
 --- a/src/receiver.h
 +++ b/src/receiver.h
 @@ -40,6 +40,9 @@ namespace wsdr {
@@ -411,7 +434,16 @@ index f8deb7f..2016014 100644
  const char *rx_gave_up_name(RxGaveUp g);
  
  struct BankMeta {
-@@ -116,6 +121,9 @@ struct BankMeta {
+@@ -110,12 +115,18 @@ struct BankMeta {
+                          // descriptors and last-sample sentinel), which are not IQ. Blank or drop the bank, as for
+                          // a glitch. A run's first two banks are not checked (the ring has no previous contents
+                          // the stream knows), so they come with false.
++  uint8_t holes = 0;     // fpvDROID: bit k: the bank's k-th quarter (data packet k: bytes 128 + k x 16352 on, 16352 of
++                         // them) was lost on the way, or cut short, and is zeros from where it stopped; the rest is
++                         // whole (StreamCfg::keep_short). Two at most.
+   double gain_db = -1;   // fixed gain this bank was captured at, as the chip has it (gain_step steps); < 0:
+                          // chip AGC, or a gain change was under way (the 8812BU applies a gain change while
+                          // it streams: see Receiver::set)
    // When the bank's first sample was captured (system clock, s since the Unix epoch: comparable between
    // hosts as far as their clocks are synchronised, e.g. chrony). See CaptureClock.
    double t_utc = 0;
@@ -421,7 +453,12 @@ index f8deb7f..2016014 100644
  };
  
  // The system clock (s since the Unix epoch): what BankMeta::t_utc and SweepGrid are on.
-@@ -202,10 +210,15 @@ struct RxStatus {
+@@ -199,13 +210,20 @@ struct RxStatus {
+   uint64_t late_steps = 0;
+   uint64_t drops = 0;    // banks dropped within runs instead of a restart (BankMeta::gap), as they happen
+   uint64_t stale = 0;    // banks delivered stale (BankMeta::stale; a run's first two are not checked), since open()
++  uint64_t holed = 0;    // fpvDROID: banks delivered with a quarter or two lost or cut short, zeros in their place
++                         // (BankMeta::holes), since open(). Without StreamCfg::keep_short each would be in drops.
    unsigned gain_retries = 0; // live-gain transfers the chip refused and the stream sent again (since open())
    unsigned rxdma_stalls = 0; // stream timeouts that found the RX-DMA stall (the C2H request left pending)
    uint64_t rxdma_pulses = 0; // RX DMA pulses the onboard program gave to free it, without a restart (StreamCfg::
@@ -438,7 +475,7 @@ index f8deb7f..2016014 100644
  };
  
  class Receiver {
-@@ -270,8 +283,10 @@ public:
+@@ -270,8 +288,10 @@ public:
        return 20;
      // 8812BU at 20 MS/s: 40 MHz too, but not at the ends of 5 GHz, where the 40 MHz centres stop 10 MHz
      // short (18/231 against 16/233) and would leave the frequency at or past fs/2
@@ -450,7 +487,7 @@ index f8deb7f..2016014 100644
    int lowest_rate_sel(const RxSettings &s) const {
      return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
    }
-@@ -282,7 +297,7 @@ public:
+@@ -282,7 +302,7 @@ public:
      return s;
    }
    // The hardware centre (Hz) for these settings; freq - centre_for is BankMeta::shift_hz.
@@ -502,10 +539,14 @@ index 75c6874..214d9d0 100644
  
  // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 79b4e8a..f61520e 100644
+index 79b4e8a..67f8d3a 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
-@@ -5,7 +5,6 @@
+@@ -2,10 +2,10 @@
+ #include "stream88xx.h"
+ 
+ #include <algorithm>
++#include <bit>
  #include <chrono>
  #include <cstdio>
  #include <cstring>
@@ -513,7 +554,7 @@ index 79b4e8a..f61520e 100644
  #include <optional>
  #include <span>
  #include <stdexcept>
-@@ -34,8 +33,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -34,8 +34,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -549,7 +590,7 @@ index 79b4e8a..f61520e 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -102,26 +127,463 @@ bool c2h_pending(Reg &r) {
+@@ -102,26 +128,554 @@ bool c2h_pending(Reg &r) {
    }
  }
  
@@ -697,22 +738,89 @@ index 79b4e8a..f61520e 100644
 +  drop("part " + std::to_string(_part) + " cut short");
 +}
 +
++// fpvDROID (after apoorv1in/fpvDROID's wifi-sdr patch): StreamCfg::keep_short. The onboard program writes in each data
++// packet's descriptor which quarter of the bank it is (word 3: the packets left, 4 for the first). A packet lost on the
++// way used to cost the whole bank, 205 us of samples at 40 MS/s for 51; now the others stand in their places, zeros in
++// its, and the bank is handed on with BankInfo::holes saying where. With three lost there is no bank to speak of.
++
++// The data packet with this descriptor is next: parts before it that never came are holes.
++void BankAssembler::place(const uint8_t *desc) {
++  uint32_t left;
++  std::memcpy(&left, desc + 12, 4);
++  if (left < 1 || left > 4) return; // (a program that does not number them: they come in order or the bank is short)
++  _numbered = true;
++  if (!_c.keep_short)
++    return;
++  const int part = 4 - static_cast<int>(left);
++  if (part < _part) // (behind the count: not a bank to hand on; it goes on as the count has it)
++    drop("part " + std::to_string(part) + " where part " + std::to_string(_part) + " was due");
++  fill_to(part);
++}
++
++// Parts from the one due up to `part` never came: zeros in their places.
++void BankAssembler::fill_to(int part) {
++  for (; _part < part; _part++) {
++    std::memset(_bank.data() + chunk_off(_part), 0, Stream8822b::kChunk);
++    _holes |= static_cast<uint8_t>(1u << _part);
++    if (!_late && (++_hole_logs <= 4 || _hole_logs % 50 == 0))
++      std::fprintf(stderr, "stream: bank %u part %d lost, zeros in its place (%u such this run)\n", _seq, _part,
++                   _hole_logs);
++  }
++}
++
++// The packet due came short of its end: `len` bytes of it, its descriptor among them. Kept, zeros after what came.
++void BankAssembler::kept_cut(const uint8_t *pkt, int len) {
++  if (!_c.keep_short) {
++    drop_cut();
++    _part++;
++    return;
++  }
++  _st.cut++;
++  uint8_t *to = _bank.data() + chunk_off(_part);
++  const size_t got = static_cast<size_t>(std::clamp(len - 24, 0, static_cast<int>(Stream8822b::kChunk)));
++  std::memcpy(to, pkt + 24, got);
++  std::memset(to + got, 0, Stream8822b::kChunk - got);
++  _holes |= static_cast<uint8_t>(1u << _part);
++  if (++_hole_logs <= 4 || _hole_logs % 50 == 0)
++    std::fprintf(stderr, "stream: bank %u part %d came %zu bytes short, zeros in their place (%u such this run)\n",
++                 _seq, _part, Stream8822b::kChunk - got, _hole_logs);
++  _part++;
++}
++
++// The trailer came with parts still due: they never came. True: they are holes and the bank can go on (two at most
++// in all, and the packets numbered, so that the ones that came are known to be in their places).
++bool BankAssembler::fill_rest() {
++  if (!_c.keep_short || !_numbered || _late)
++    return false;
++  const int holes = std::popcount(_holes) + (4 - _part);
++  if (holes > 2)
++    return false;
++  fill_to(4);
++  return true;
++}
++
++// Where a trailer's number puts it against the count kept here, and the chip's counts with it.
++BankAssembler::Is BankAssembler::where(const TrailerStamps &ts) const {
++  const uint32_t jump = ts.seq - _seq, skips = ts.skipped - _st.skipped, pulses = ts.pulses - _st.rx_pulses;
++  if (skips > kMaxSkips || pulses > kMaxSkips)
++    return Is::Off;
++  if (jump == 0)
++    return Is::InStep;
++  if (jump == skips)
++    return Is::Skipped;
++  if (jump <= kMaxResync)
++    return Is::Ahead;
++  if (_untrailed && ts.seq + 1 == _seq)
++    return Is::Before;
++  return Is::Off;
++}
++
 +// A trailer's number for its bank against the count kept here, and the chip's counts with it. True: the trailer
 +// is taken, and the count goes on from it. If it cannot be placed: with `must` the run ends (throws); without, it
 +// is left unread (false), as a short bank's trailer always was.
 +bool BankAssembler::count_from(const TrailerStamps &ts, bool must) {
-+  const uint32_t jump = ts.seq - _seq, skips = ts.skipped - _st.skipped, pulses = ts.pulses - _st.rx_pulses;
-+  enum class Is { Off, InStep, Skipped, Ahead, Before } is = Is::Off;
-+  if (skips <= kMaxSkips && pulses <= kMaxSkips) {
-+    if (jump == 0)
-+      is = Is::InStep;
-+    else if (jump == skips)
-+      is = Is::Skipped;
-+    else if (jump <= kMaxResync)
-+      is = Is::Ahead;
-+    else if (_untrailed && ts.seq + 1 == _seq)
-+      is = Is::Before;
-+  }
++  const uint32_t jump = ts.seq - _seq, pulses = ts.pulses - _st.rx_pulses;
++  const Is is = where(ts);
 +  if (is == Is::Off) {
 +    // A number behind the count, far ahead of it, or zero mid-run (MEASURED: 17 of 251 new starts on a Pixel 8 Pro,
 +    // cause not known), or counts that ran backwards: nothing says where the stream is.
@@ -788,6 +896,8 @@ index 79b4e8a..f61520e 100644
 +  TrailerStamps ts;
 +  std::memcpy(&ts, pkt + 24 + Stream8822b::kPrefix, sizeof ts);
 +  count_from(ts, true);
++  if (std::popcount(_holes) > 2) // fpvDROID: (keep_short) three of the four parts lost is no bank
++    drop(std::to_string(std::popcount(_holes)) + " of 4 parts lost");
 +  // Play RX (Uncle-Wade's fork, wifi-sdr-0006): stamps that are no time (stamps_sane) say nothing of when the bank
 +  // went out, so nothing is made of them. The bank is dropped here (0.2 ms at 40 MS/s), before it could be judged
 +  // late: not counted as one the host was late for (StreamStats::mid_drops), and no times of it reach the caller.
@@ -849,7 +959,8 @@ index 79b4e8a..f61520e 100644
 +      for (size_t i = 0; i < Stream8822b::kBankBytes - 8 && !_bi.pattern_bad; i++) {
 +        bool win = false;
 +        for (int k = 0; k < 4; k++)
-+          win |= i >= chunk_off(k) - 24 && i < chunk_off(k);
++          win |= (i >= chunk_off(k) - 24 && i < chunk_off(k)) ||
++                 (_holes >> k & 1 && i >= chunk_off(k) && i < chunk_off(k) + Stream8822b::kChunk); // (keep_short)
 +        _bi.pattern_bad = !win && _bank[i] != fill(b, i);
 +      }
 +    } else if (_seen[b]) {
@@ -863,6 +974,8 @@ index 79b4e8a..f61520e 100644
 +    _st.late_max_us = std::max(_st.late_max_us, _bi.late_us);
 +    _st.ship_max_us = std::max(_st.ship_max_us, _bi.ship_us);
 +    _st.end_max_us = std::max(_st.end_max_us, _bi.end_us);
++    _bi.holes = _holes;
++    _st.holed += _holes != 0;
 +    _out = _bi;
 +    _lost_run = 0;
 +    had(false);
@@ -872,6 +985,7 @@ index 79b4e8a..f61520e 100644
 +  _seen[b] = true;
 +  _seq++;
 +  _part = 0;
++  _holes = 0;
 +  _late = _counted = _untrailed = false;
 +  _why.clear();
 +  _strays_here = 0;
@@ -905,8 +1019,14 @@ index 79b4e8a..f61520e 100644
 +          std::fprintf(stderr, "stream: bank %u part %d: the packet came with its first %d bytes twice, put back "
 +                               "together (%u such this run)\n", _seq, _part, k, _odd_k);
 +      } else { // the packet before, cut short, then this one: the next part
-+        drop_cut();
-+        _part++;
++        place(_mend.data());
++        if (_part < 4)
++          kept_cut(_mend.data(), k);
++      }
++      place(_mend.data() + k);
++      if (_part > 3) { // (numbers that do not fit the packets: not a bank to hand on, and the count goes on as before)
++        drop("packets out of their order");
++        _part = 3;
 +      }
 +      std::memcpy(_bank.data() + chunk_off(_part), _mend.data() + k + 24, Stream8822b::kChunk);
 +      _part++;
@@ -939,7 +1059,14 @@ index 79b4e8a..f61520e 100644
 +  }
 +  if (tail) {
 +    if (_part < 4 && std::memcmp(data, _data_desc, 12) == 0) {
-+      drop_cut();
++      if (_c.keep_short) { // fpvDROID: kept, with zeros after what came, and any parts lost after it
++        place(data);
++        kept_cut(data, before);
++        if (_part < 4 && !fill_rest())
++          drop("short (" + std::to_string(_part) + " of 4 parts)");
++      } else {
++        drop_cut();
++      }
 +    } else {
 +      stray(data, before);
 +      drop("came with " + std::to_string(before) + " bytes before its trailer");
@@ -957,6 +1084,9 @@ index 79b4e8a..f61520e 100644
 +    const bool at_start = _seq < Stream8822b::kStartGraceBanks;
 +    TrailerStamps ts;
 +    std::memcpy(&ts, data + 24 + Stream8822b::kPrefix, sizeof ts);
++    // fpvDROID: (keep_short) the last part or two never came: zeros in their places, and the bank is judged as any
++    if (where(ts) != Is::Off && fill_rest())
++      return trailer(data);
 +    const bool placed = count_from(ts, false);
 +    if (!_counted) // (else the trailer of the bank before, which is counted: count_from())
 +      drop("short (" + std::to_string(_part) + " of 4 parts)", at_start);
@@ -1020,6 +1150,8 @@ index 79b4e8a..f61520e 100644
 +      throw std::runtime_error("framing: bank " + std::to_string(_seq) + " part " + std::to_string(_part) +
 +                               " len " + std::to_string(len) + " desc " + hex12(data));
 +    drop("part " + std::to_string(_part) + " overwritten (" + hex12(data) + ")");
++  } else {
++    place(data);
 +  }
 +  std::memcpy(_bank.data() + chunk_off(_part), data + 24, Stream8822b::kChunk);
 +  _part++;
@@ -1029,7 +1161,7 @@ index 79b4e8a..f61520e 100644
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
                               const std::atomic<bool> *stop) {
    StreamStats st;
-@@ -135,7 +597,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -135,7 +689,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    LaRingCfg la_cfg = _c.la;
    la_cfg.filter_rx = false; // rx->apply(true) sets the same MAC RX path just before each configure()
    Cpu8822b cpu(r);
@@ -1040,7 +1172,7 @@ index 79b4e8a..f61520e 100644
    const uint32_t period5 = 512u << (_c.la.rate_sel + _c.clk_shift);
    const int32_t guard5 = _c.guard_us * 5;
    // StreamCfg::skip_late_us in fifths (never in gapped mode, where every round starts afresh)
-@@ -147,9 +611,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -147,9 +703,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    uint8_t data_desc[24], trl_desc[24];
    desc(data_desc, kChunk);
    desc(trl_desc, kTrailerPayload);
@@ -1050,7 +1182,7 @@ index 79b4e8a..f61520e 100644
    const auto t0 = clk::now();
    Marks *mk = _c.marks;
    const auto mark = [&](Marks::tp Marks::*m) {
-@@ -343,284 +804,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -343,284 +896,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -1386,7 +1518,7 @@ index 79b4e8a..f61520e 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -635,6 +878,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -635,6 +970,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    mark(&Marks::halted);
    rd.stop();
    mark(&Marks::cancelled);
@@ -1400,7 +1532,7 @@ index 79b4e8a..f61520e 100644
    if (rx)
      rx->restore();
 diff --git a/src/stream88xx.h b/src/stream88xx.h
-index abf0ebd..380b565 100644
+index abf0ebd..4894936 100644
 --- a/src/stream88xx.h
 +++ b/src/stream88xx.h
 @@ -6,10 +6,11 @@
@@ -1440,7 +1572,7 @@ index abf0ebd..380b565 100644
    // About period - guard - the link's shipping time (set by the Receiver). 0: never; never in gapped mode, and
    // only with drop_late.
    double skip_late_us = 0;
-@@ -79,6 +81,11 @@ struct StreamCfg {
+@@ -79,6 +81,15 @@ struct StreamCfg {
    // ~350 us at high speed. The Receiver sets 100 once a run has met the stall (StreamStats::stalls).
    // Stream8822c ignores it.
    unsigned rxdma_pulse_us = 0;
@@ -1449,20 +1581,27 @@ index abf0ebd..380b565 100644
 +  std::function<void()> on_pulse;
 +  // fpvDROID: the reader times its resubmits and its passes through libusb (BankInfo::submit_ns, pass_ns)
 +  bool time_reader = false;
++  // fpvDROID (from apoorv1in/fpvDROID): a bank that lost one or two of its four data packets on the way, or had them
++  // cut short, is handed on with zeros where they were (BankInfo::holes) instead of being dropped. The onboard
++  // program numbers its packets (descriptor word 3), so a lost one's place is known.
++  bool keep_short = false;
    // Experiments only (fast-retune-probe, src/wsdr_hop.cpp); both off by default.
    Marks *marks = nullptr;         // 8822B: timestamps of the start and stop phases
    std::vector<uint32_t> tab_words; // 8822B: written after the live-gain table; while the stream runs register
-@@ -99,6 +106,9 @@ struct BankInfo {
+@@ -99,6 +110,12 @@ struct BankInfo {
    bool pattern_bad = false; // synthetic: payload differs from the fill pattern
    int igi = -1;            // fixed gain the bank was captured at, both paths (-1: chip AGC, or a live
                             // gain change may be part-way through the bank)
 +  // fpvDROID: what the reader did since the bank delivered before this one (ReaderTally in bulkin88xx.h;
 +  // Stream8822b only; the times only with StreamCfg::time_reader)
 +  unsigned polls = 0, submit_ns = 0, pass_ns = 0;
++  // fpvDROID: bit k set: data packet k (the bank's k-th quarter) was lost, or came cut short, and its place is zeros
++  // from where it stopped (StreamCfg::keep_short). The rest of the bank is as the chip sent it. At most two bits.
++  uint8_t holes = 0;
  };
  
  struct StreamStats {
-@@ -116,6 +126,16 @@ struct StreamStats {
+@@ -116,6 +133,18 @@ struct StreamStats {
    double late_max_us = 0, ship_max_us = 0, end_max_us = 0;
    double wall_s = 0;
    std::string error;       // empty unless the stream stopped on a fault
@@ -1471,15 +1610,17 @@ index abf0ebd..380b565 100644
 +  unsigned mid_drops = 0;        // Play League: banks dropped after them (late, overrun, lost in a slip)
 +  unsigned bogus_stamps = 0;     // Play RX (Uncle-Wade's fork): trailers with a stamp that is no time, their banks
 +                                 // dropped (one dropped already for another fault is in mid_drops too)
-+  unsigned cut = 0;        // packets that came short of their end (their bank is dropped, the run goes on)
++  unsigned cut = 0;        // packets that came short of their end (their bank is dropped, the run goes on; with
++                           // StreamCfg::keep_short kept, zeros after what came)
 +  unsigned resyncs = 0;    // times the count of packets was off and the stream went on from the next trailer: a
 +                           // bank that ended without its trailer, a trailer of a later bank
++  unsigned holed = 0;      // fpvDROID: banks handed on with a packet or two lost or cut short (BankInfo::holes)
 +  bool wedged = false;     // the fault was the RX-DMA stall (stalls): run() has pulsed the RX DMA on its way out,
 +                           // so one new start may bring the stream back, and if not, opening the adapter again does
  };
  
  // What the on-chip program writes behind the trailer's prefix (stream8822b.S, "Trailer payload"). Times are
-@@ -138,11 +158,9 @@ public:
+@@ -138,11 +167,9 @@ public:
    static constexpr size_t kPrefix = 128;
    static constexpr size_t kChunk = 16352;
    static constexpr size_t kTrailerPayload = kPrefix + sizeof(TrailerStamps);
@@ -1494,7 +1635,7 @@ index abf0ebd..380b565 100644
    static constexpr unsigned kMaxStrays = 256; // drop_late: skipped transfers (MAC RX frames, pieces) in one bank: more end the run
  
    Stream8822b(Session &s, const StreamCfg &c) : _s(s), _c(c) {}
-@@ -158,6 +176,101 @@ private:
+@@ -158,6 +185,113 @@ private:
    StreamCfg _c;
  };
  
@@ -1508,6 +1649,8 @@ index abf0ebd..380b565 100644
 +// bank that lost a packet and had another twice does not pass for whole. What does not meet the rule costs the
 +// bank in hand, not the run:
 +//  - a trailer that comes early (a bank short of a packet), a packet cut short or overwritten, a late bank;
++//    with StreamCfg::keep_short, one or two packets lost or cut short leave holes instead (BankInfo::holes), and
++//    the bank is judged as any other;
 +//  - a trailer whose stamps are no time (Play RX's; counted in StreamStats::bogus_stamps, not as a late bank);
 +//  - a trailer at the end of a transfer, after K x 1024 bytes of whatever ran on into it: it still ends its bank;
 +//  - no trailer where one is due: that bank cannot be checked, nor can the next, which did not begin after one;
@@ -1562,6 +1705,13 @@ index abf0ebd..380b565 100644
 +  void drop(const std::string &why);
 +  void drop(const std::string &why, bool at_start);
 +  void drop_cut();
++  void place(const uint8_t *desc);
++  void fill_to(int part);
++  void kept_cut(const uint8_t *pkt, int len);
++  bool fill_rest();
++  // A trailer's number against the count: Off where it cannot be placed (count_from).
++  enum class Is { Off, InStep, Skipped, Ahead, Before };
++  Is where(const TrailerStamps &ts) const;
 +  bool count_from(const TrailerStamps &ts, bool must);
 +  bool trailer(const uint8_t *pkt);
 +  bool end_bank();
@@ -1576,6 +1726,9 @@ index abf0ebd..380b565 100644
 +  BankInfo _bi, _out;
 +  uint32_t _seq = 0;
 +  int _part = 0;
++  uint8_t _holes = 0;      // fpvDROID: BankInfo::holes of the bank in hand, so far
++  bool _numbered = false;  // fpvDROID: the onboard program numbers its packets (a data packet has said so)
++  unsigned _hole_logs = 0; // fpvDROID: packets lost or cut short and kept as holes this run (for the log)
 +  bool _late = false;      // the bank in hand is dropped already: its packets are still read, to stay in step
 +  std::string _why;        // ... what for (told to on_drop when it ends)
 +  bool _held = false;      // _mend has a full transfer that may be a packet's start come twice

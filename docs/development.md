@@ -1142,6 +1142,32 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   bank's number (`PREFIX.seq`, named in its `.json`), so that a recording shows where banks went missing, and
   `hdz_replay --seq` stands placeholders in for them as the watch does (a synthetic recording with 101 of its 4882 banks
   cut out: 7 of 59 frames without it, 56 with); `--lose N` does the same for N runs of banks a second, lost at random.
+- **Banks with holes** (`wsdr::BankMeta::holes`, `StreamCfg::keep_short`; after apoorv1in/fpvDROID's wifi-sdr patch,
+  `patches/README.md`): a bank that lost one or two of its four data packets on the way, or had them cut short, used
+  to be dropped whole. The onboard program now numbers its packets, and the stream hands such a bank on with zeros
+  where they are missing and `holes` saying which quarters (2044 samples each, from 16 + 2044 k; `RxStatus::holed`
+  and the status's `holed` count them). What each side makes of the holes:
+  - The HDZero watch stands placeholders in for them as for a lost bank (`HdzWatch::stand_in`), the bank going on to
+    the front end in pieces, the holes' marked lost (the front end keeps the run of placeholders before the last as
+    well: two holes of a bank are 1.4 symbols apart). Zeros taken for samples, as the fork's app had them, garble
+    pictures: through the watch on 3 s of the phone's five recordings with 100 banks a second hit, 1080p30
+    (rec-221735) gave 16 garbled of 85 (21 of 81 with noise added to 18 dB), told 0 of 82 (1 of 78), the banks lost
+    whole 0 of 79 (2 of 75). Told, the pictures are about as many as with the banks lost whole, or more (+1 to
+    +11 at 100 a second, -1 to +6 at 23), garbled ones about as many (`logs/keep-short` of the PR's worktree:
+    `holerun.cpp`, `hdz.sh`).
+  - The analog watch puts noise in them as strong as the rest of the bank (`noise_in_holes` in `radio_watch.cpp`).
+    Zeros are a carrier standing still, a steady level the decoder took for a field's end: `kp_replay --holes 37
+    --hole-zeros` on the phone's recordings gave 196 to 431 frames in 3 s where 121 to 176 came, and one bank in 200
+    two too many on a strong one. With the noise the frame count is the clean run's on all six recordings, a holed
+    frame differs from the clean one by a streak (3 to 7 rows on average on the strong ones, one bank in 200), and
+    the decoder does not re-phase. A bank lost whole makes it re-phase each time (61 to 77 times in 3 s at one bank
+    in 200, 168 to 393 at one in 37) and tears the frame it was in (FrameGate hides at most 4 a second; `analog2.sh`).
+    A bank with holes is left out of the gain's and the SNR's readings.
+  - A scan or a sweep takes it as lost (its spectrum would read the quiet quarter); the stream test counts it.
+  Off the phone: `kp_sim` with `KP_SIM_HOLES_EVERY=N`, `kp_replay --holes N` (with `--lose-banks N` for the same banks
+  lost whole). Not on a phone: how many banks a phone's stream hands on with holes is not known here (the fork's
+  author, an S25 Ultra at 40 MS/s, had lost banks fall from ~23 to 5.5 a second with this and a shorter wait before
+  the RX DMA pulse, not taken here).
 - **The frame's count of symbols without cells** (`SkipCount`, `native/dsp/hdz/skip_count.h`; the rule from
   apoorv1in/fpvDROID): a doubtful symbol (taken though it lies little like a picture symbol, passed over though it lies
   little like one without cells, or lost) judged the wrong way puts every cell after it one symbol off. A mode's

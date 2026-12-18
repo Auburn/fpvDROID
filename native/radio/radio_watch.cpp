@@ -29,6 +29,44 @@ void unpack_words(const uint8_t *p, size_t n, cf *out) {
   }
 }
 
+// A watched bank with holes (wsdr::BankMeta::holes: a quarter or two lost on the way, zeros in their place): noise in
+// them instead, as strong as the rest of the bank, path by path. Zeros are a carrier that stands still, which the
+// discriminator reads as one steady level for 51 us (102 at 20 MS/s), and the decoder took that for a field's end
+// often enough to tear frames (kp_replay --holes on the phone's recordings: 1 bank in 200 gave 2 frames too many in 3 s
+// of a strong one, 1 in 37 gave 431 frames where 121 came). Noise is a carrier gone for a moment, which the decoder
+// coasts through as through a dropout: the frame count as without the holes on all six recordings, a streak of 3 to 7
+// rows where a hole fell. The bank keeps its place in the stream: a bank dropped instead tears the frame it was in
+// while the decoder re-phases.
+void noise_in_holes(std::vector<uint8_t> &data, uint8_t holes, uint32_t &seed) {
+  constexpr size_t kAt = wsdr::Stream8822b::kPrefix / 8, kLen = wsdr::Stream8822b::kChunk / 8;
+  const size_t ns = data.size() / 8;
+  if (ns != wsdr::Stream8822b::kBankBytes / 8) return;
+  const auto in_hole = [&](size_t i) { return i >= kAt && holes >> ((i - kAt) / kLen) & 1; };
+  double p[2] = {}, n = 0;
+  for (size_t i = 0; i < ns; i += 4) {  // (every 4th: a level, not a sum to the bit)
+    if (in_hole(i)) continue;
+    uint64_t w;
+    std::memcpy(&w, data.data() + 8 * i, 8);
+    for (int path = 0; path < 2; path++) {
+      const uint64_t v = w >> (24 * path);
+      p[path] += double(wsdr::la_i(v)) * wsdr::la_i(v) + double(wsdr::la_q(v)) * wsdr::la_q(v);
+    }
+    n++;
+  }
+  if (n == 0) return;
+  // uniform in +-a has the rms a / sqrt(3): a = sqrt(3) x the rms of each of I and Q
+  const double a[2] = {std::min(2047.0, std::sqrt(1.5 * p[0] / n)), std::min(2047.0, std::sqrt(1.5 * p[1] / n))};
+  const auto draw = [&](double amp) {
+    seed = seed * 1664525u + 1013904223u;
+    return static_cast<uint64_t>(std::lround((double(seed >> 8) / double(1u << 24) * 2 - 1) * amp)) & 0xFFF;
+  };
+  for (size_t i = kAt; i < ns; i++) {
+    if (!in_hole(i)) continue;
+    const uint64_t w = draw(a[0]) | draw(a[0]) << 12 | draw(a[1]) << 24 | draw(a[1]) << 36;
+    std::memcpy(data.data() + 8 * i, &w, 8);
+  }
+}
+
 // The same of path A (0: I [11:0], Q [23:12]) or path B (1: the same 24 bits up, kDmaBothPaths8822b).
 void unpack_path(int path, const uint8_t *p, size_t n, cf *out) {
   if (path)
@@ -108,6 +146,7 @@ std::vector<cf> &Radio::path_b(const Bank &b) {
 // The watched stream read for its level (GainControl): what was looked through of the bank's path A, and of its
 // path B when both antennas are in use (they share the gain; null: A alone).
 void Radio::watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms) {
+  if (b.holes) return;  // (what is in its holes is no level of the signal's: to the gain it is a bank lost)
   if (!_gain.watch(b.seen(), a, lb, t_ms)) return;
   const double before = _gain.asked_db();
   const double db = write_watch_gain();
@@ -129,6 +168,7 @@ void Radio::handle_watch(Bank &b) {
     req_rate = _req_rate;
   }
   if (!b.tuned_to(req, wsdr::Receiver::rate_of(req_rate))) return;  // (the rate: a fallback's change of it)
+  if (b.holes) noise_in_holes(b.data, b.holes, _hole_seed);
   const int64_t t = now_ms();
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
@@ -169,7 +209,7 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
     _iqb_fresh = true;
   }
   watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
-  measure_snr(_iq, b.fs, b.shift_hz, t_ms);  // path A, as without combining
+  if (!b.holes) measure_snr(_iq, b.fs, b.shift_hz, t_ms);  // path A, as without combining (nor its holes' noise)
   record_bank(b);
   // the chip's DC filter undone on each path in use, ahead of the combiner, at the gain the bank was taken at
   _repair.bank({b.fs, b.shift_hz, _gain.bank_db()}, repair, t_ms, _iq, both ? &_iqb : nullptr);

@@ -80,6 +80,17 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   of the stream's where a data packet is due, more than 256 strays in one bank. Every bank lost is in
   `RxStatus::drops` (`StreamStats::mid_drops` and `start_late_skips` say among which banks of the run) and a step
   of `BankMeta::seq`.
+- **A packet lost on the way costs its quarter of the bank, not the bank** (from
+  [apoorv1in/fpvDROID](https://github.com/apoorv1in/fpvDROID)'s wifi-sdr patch). The onboard program writes in each
+  data packet's descriptor which quarter of the bank it is (word 3: the packets left, this one among them, 4 to 1; one
+  instruction in `src/fw/stream8822b.S`), so the framing knows a lost one's place. A bank one or two packets short
+  (lost on the way, or cut short by the chip, where what came of the packet is kept) is handed on with zeros where
+  they are missing, and `BankMeta::holes` says which quarters (`StreamCfg::keep_short`, on in the Receiver;
+  `WSDR_KEEPSHORT=0` drops such a bank as before). Three lost, a packet numbered behind the count, or a program that
+  does not number its packets: the bank is dropped as before. `RxStatus::holed` counts the banks handed on with
+  holes. A late bank is still dropped: its samples are not the ADC's. The fork's patch also waits 55 us for a stuck
+  request instead of 100 and runs the program as a guest of the vendor firmware: neither is taken here (its copy of
+  the prefix while packet 0 is in flight is wifi-sdr's own now).
 - **A stall the onboard program does not free is pulsed from the host**, and gets one new start. A run that waits
   in vain with the request pending says so at once (`StreamStats::wedged`), ahead of the start retry that would
   cycle RXDMA_EN in place, and is pulsed on its way out (`unwedge()`: both RX DMA enables, off for 2 ms: 13 of 13
@@ -107,8 +118,9 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   says when its samples were taken (the picture-delay readout).
 - **Debug switches** (the app's "env" extra): `WSDR_WEDGE_US` (the pulse's wait from the first run on, any host; 0:
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
-  banks too). They, `WSDR_WEDGE_KEEP`, `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one
-  place (`DebugSwitches` in `receiver.cpp`).
+  banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,
+  `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one place (`DebugSwitches` in
+  `receiver.cpp`).
 - **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`), which turned it
   away as "not the requested adapter" (fpvDROID issue 63; why it is taken as the same chip:
   [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the app's USB filter

@@ -109,8 +109,14 @@ struct Played {
 // still fails the checks, it does not hang them.
 // left_out: which banks (counted on through the rounds) are lost on the way and never reach the watch; the bank
 // after them goes with how many were (HdzWatch::bank's `missing`, as the radio counts them: BankOrder).
+// holes: the quarters of a bank lost on the way (wsdr::BankMeta::holes), zeros in their place as the stream hands such
+// a bank on; told: the watch is told which (else it has the zeros as samples).
+struct Holes {
+  std::function<uint8_t(size_t)> of;
+  bool told = true;
+};
 static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_for_decoder = true,
-                   const std::function<bool(size_t)> &left_out = nullptr) {
+                   const std::function<bool(size_t)> &left_out = nullptr, const Holes &holes = {}) {
   using Clock = std::chrono::steady_clock;
   const auto behind = [&] {
     const HdzWatch::Queued q = watch.queued();
@@ -139,7 +145,17 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
         continue;
       }
       const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-      level.add(watch.bank(bank, now, std::exchange(missing, 0)));
+      const uint8_t h = holes.of ? holes.of(n - 1) : 0;
+      if (h) {
+        std::vector<uint8_t> holed = bank;
+        for (int k = 0; k < 4; k++)
+          if (h >> k & 1)
+            std::memset(holed.data() + wsdr::Stream8822b::kPrefix + k * wsdr::Stream8822b::kChunk, 0,
+                        wsdr::Stream8822b::kChunk);
+        level.add(watch.bank(holed, now, std::exchange(missing, 0), holes.told ? h : 0));
+      } else {
+        level.add(watch.bank(bank, now, std::exchange(missing, 0)));
+      }
       if (const std::optional<HdzLevel::Read> lv = level.stretch(40e6)) played.levels++, played.level = lv->rms();
     }
   played.waited_s = std::chrono::duration<double>(waited).count();
@@ -551,6 +567,48 @@ static void a_watch_through_lost_banks() {
   CHECK(wrong == 0);
 }
 
+// Banks with a quarter or two lost on the way (wsdr::BankMeta::holes: the stream hands them on with zeros there, where
+// it once dropped them), as often as the lost banks above, every pattern of one or two holes in turn. Told of them, the
+// watch stands placeholders in for the holes as for a lost bank (HdzWatch::stand_in): every picture after the lock
+// comes, the test card each time, with both antennas through the decoder too (the bank goes on in pieces). As many as
+// with the same banks lost whole and stood in for, and the level the gain reads is not pulled down by the zeros.
+static void a_watch_through_holed_banks() {
+  constexpr double kPlay = 0.5;
+  const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kPlay);
+  const auto hit = [](size_t seq) { return seq * kBank > 0.1 * hdztx::kFs && seq % 37 == 17; };
+  const uint8_t patterns[] = {0x1, 0x2, 0x4, 0x8, 0x3, 0x6, 0xC, 0x5, 0xA, 0x9};
+  const auto of = [&](size_t seq) { return hit(seq) ? patterns[seq / 37 % std::size(patterns)] : uint8_t{0}; };
+  const int sent = static_cast<int>(kPlay * hdz::k720p60.fps());
+  for (const Diversity antennas : {Diversity::Off, Diversity::Combine}) {
+    // holes told, zeros taken for samples, the bank lost whole and stood in for
+    int pictures[3] = {}, wrong[3] = {};
+    double level[3] = {};
+    for (int arm = 0; arm < 3; arm++) {
+      HdzWatch::Settings settings;
+      std::atomic<int> frames{0}, bad{0};
+      Played played;
+      {
+        HdzWatch watch({kOffsetHz, antennas, true, hdz::Band::Wide, true}, settings, [&](const Frame &f) {
+          frames++;
+          if (std::abs(f.data[(100 * f.width + 60) * 4] - 191) > 8) bad++;  // (the card's first bar: 75 % grey)
+        });
+        played = arm == 2 ? play(watch, banks, 1, true, hit) : play(watch, banks, 1, true, nullptr, Holes{of, arm == 0});
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      pictures[arm] = frames, wrong[arm] = bad, level[arm] = played.level;
+    }
+    if (g_verbose)
+      std::printf("%s, a bank in 37 with holes: %d pictures of %d sent with them told (%d not the card), %d with the "
+                  "zeros as samples (%d), %d with those banks lost whole (%d); level %.1f, %.1f, %.1f\n",
+                  antennas == Diversity::Off ? "one antenna" : "combined", pictures[0], sent, wrong[0], pictures[1],
+                  wrong[1], pictures[2], wrong[2], level[0], level[1], level[2]);
+    CHECK(pictures[0] >= sent - 6);  // (the lock, and the first frames that settle the mode)
+    CHECK(pictures[0] >= pictures[2] - 2);
+    CHECK(wrong[0] == 0);
+    CHECK(std::abs(level[0] - level[2]) < 0.02 * level[2]);
+  }
+}
+
 // The status is of the moment it is asked, as the radio's around it is: the front end's frames, EVM and signal as of
 // its last block, not of up to 0.1 s before. Asked after every bank of a watch at the adapter's pace, its frames are
 // as many as the decoder has already given, or one fewer (the front end counts a frame before the decoder has it, but
@@ -874,6 +932,7 @@ int main(int argc, char **argv) {
   a_watch_in_the_wrong_band();
   a_watch_through_missing_samples();
   a_watch_through_lost_banks();
+  a_watch_through_holed_banks();
   the_status_is_of_the_moment();
   a_watch_hides_blocks_received_badly();
   a_watch_turns_hiding_off_and_on();

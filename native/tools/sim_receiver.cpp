@@ -11,6 +11,8 @@
 // colour on it.
 // KP_SIM_DROP_EVERY=N loses every Nth bank the way the adapter's stream drops one it collected too late: not
 // delivered, counted in RxStatus::drops, and BankMeta::seq steps over it (BankMeta::gap says by how much).
+// KP_SIM_HOLES_EVERY=N hands every Nth bank on with a quarter or two of it lost on the way, zeros there, as the
+// stream does (wifi-sdr BankMeta::holes; counted in RxStatus::holed), the patterns of one and two holes in turn.
 // KP_SIM_RESTART_EVERY_MS=N ends each run of the stream after N ms the way a fault does: counted in
 // RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0.
 #include <algorithm>
@@ -62,6 +64,7 @@ struct Sim {
   size_t pos = 0;
   double rec_centre = 5770e6;
   unsigned drop_every = 0;        // KP_SIM_DROP_EVERY
+  unsigned holes_every = 0;       // KP_SIM_HOLES_EVERY
   unsigned restart_every_ms = 0;  // KP_SIM_RESTART_EVERY_MS
   double lead_b = 0;              // KP_SIM_LEAD_NS: path B ahead of path A, seconds
 };
@@ -90,6 +93,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   const double centre = kp::read_recording_meta(f, 40e6).centre;  // kp_gen's, the app's, wsdr_probe's
   if (!std::isnan(centre)) g_sim->rec_centre = centre;
   if (const char *d = std::getenv("KP_SIM_DROP_EVERY")) g_sim->drop_every = static_cast<unsigned>(std::atoi(d));
+  if (const char *d = std::getenv("KP_SIM_HOLES_EVERY")) g_sim->holes_every = static_cast<unsigned>(std::atoi(d));
   if (const char *d = std::getenv("KP_SIM_RESTART_EVERY_MS"))
     g_sim->restart_every_ms = static_cast<unsigned>(std::atoi(d));
   if (const char *d = std::getenv("KP_SIM_LEAD_NS")) g_sim->lead_b = std::max(0.0, std::atof(d)) * 1e-9;
@@ -258,9 +262,18 @@ void Receiver::worker() {
       m.seq = seq++;
       m.gap = gap;
       gap = 0;
+      m.holes = 0;
+      if (g_sim->holes_every && run_banks > 4 && run_banks % g_sim->holes_every == g_sim->holes_every / 2) {
+        static const uint8_t kPatterns[] = {0x1, 0x2, 0x4, 0x8, 0x3, 0x6, 0xC, 0x5, 0xA, 0x9};
+        m.holes = kPatterns[run_banks / g_sim->holes_every % std::size(kPatterns)];
+        for (int k = 0; k < 4; k++)
+          if (m.holes >> k & 1)
+            std::memset(bank.data() + Stream8822b::kPrefix + k * Stream8822b::kChunk, 0, Stream8822b::kChunk);
+      }
       _sink(bank.data(), bank.size(), m);
       std::lock_guard<std::mutex> l(_m);
       _st.banks++;
+      _st.holed += m.holes != 0;
     }
     t_next += std::chrono::nanoseconds(static_cast<int64_t>(N / m.fs * 1e9));
     std::this_thread::sleep_until(t_next);

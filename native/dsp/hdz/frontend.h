@@ -334,6 +334,7 @@ class FrontEnd {
   // The last run of placeholders (samples()), in samples as ny_ counts them (sync side; here at the end, as the two
   // above)
   uint64_t lost_from_ = 0, lost_to_ = 0;
+  uint64_t lost_before_[2] = {0, 0};  // the run of placeholders before that one: from, to
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;

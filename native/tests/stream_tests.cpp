@@ -3,6 +3,7 @@
 // patches/wifi-sdr-0001-playrx-stream.patch puts there; the shapes are the ones in patches/c2h-wedge.md and in the
 // phones' logs. Plain checks, as in radio_tests.cpp; a failed one prints its line on stdout, and the framing's own
 // log lines (stderr) are shown only with KP_STREAM_TESTS_LOG set.
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -105,6 +106,7 @@ struct Stream {
   std::vector<Xfer> x;
   uint32_t n = 0;                    // the chip's number for the bank it is at
   uint32_t pulses = 0, skipped = 0;  // its counts, as its trailers carry them
+  bool numbered = true;              // the onboard program writes which quarter a packet is (descriptor word 3)
 
   explicit Stream(int rate = 1, Layout l = Layout::Continuous) : rate_sel(rate), period5(512u << rate), layout(l) {}
   int half_of(uint32_t bank) const { return layout == Layout::Gapped ? 0 : static_cast<int>(bank & 1); }
@@ -118,6 +120,7 @@ struct Stream {
   Xfer part(int k) const {  // data packet k of bank n
     Xfer p(kData);
     desc(p.data(), kChunk);
+    if (numbered) p[12] = static_cast<uint8_t>(4 - k);  // (the packets left, this one among them)
     std::memcpy(p.data() + 24, bytes().data() + kPrefix + static_cast<size_t>(k) * kChunk, kChunk);
     return p;
   }
@@ -179,6 +182,7 @@ struct Run {
   unsigned drops = 0;      // banks reported lost (StreamCfg::on_drop), the first of a run among them
   unsigned start_drops = 0;  // ... of them, among the first of the run (Stream8822b::kStartGraceBanks)
   unsigned unwedged = 0;   // pulses reported (StreamCfg::on_pulse)
+  std::vector<std::pair<uint32_t, uint8_t>> holed;  // banks handed on with holes (BankInfo::holes): number, holes
   wsdr::StreamStats st;
   std::string error;       // what ended the run, if anything did
   uint32_t next = 0;       // the bank the framing was at when the transfers ran out
@@ -186,9 +190,29 @@ struct Run {
   bool accounts_for(uint32_t chip_banks) const { return error.empty() && banks.size() + drops == chip_banks; }
 };
 
-static Run feed(const Stream &s) {
+// A bank handed on is that bank: byte for byte, but for its holes (BankInfo::holes), where a quarter may be zeros from
+// any point on (a packet lost, or cut short, and what came of it). Two holes at most.
+static bool right(const uint8_t *got, const std::vector<uint8_t> &want, uint8_t holes) {
+  if (std::popcount(holes) > 2 || holes > 0xF || std::memcmp(got, want.data(), kPrefix) != 0) return false;
+  for (int k = 0; k < 4; k++) {
+    const size_t at = kPrefix + static_cast<size_t>(k) * kChunk;
+    if (!(holes >> k & 1)) {
+      if (std::memcmp(got + at, &want[at], kChunk) != 0) return false;
+      continue;
+    }
+    size_t same = 0;  // what came of the packet, then zeros
+    while (same < kChunk && got[at + same] == want[at + same]) same++;
+    for (size_t i = same; i < kChunk; i++)
+      if (got[at + i] != 0) return false;
+  }
+  return true;
+}
+
+// keep_short: StreamCfg::keep_short, as the Receiver has it on.
+static Run feed(const Stream &s, bool keep_short = false) {
   Run r;
   wsdr::StreamCfg c;
+  c.keep_short = keep_short;
   c.la.rate_sel = s.rate_sel;
   c.guard_us = s.rate_sel == 1 && s.layout != Layout::Gapped ? 4 : 20;  // the Receiver's
   c.gapped = s.layout == Layout::Gapped;
@@ -203,7 +227,8 @@ static Run feed(const Stream &s) {
       if (!as.feed(t.data(), static_cast<int>(t.size()))) continue;
       const wsdr::BankInfo &bi = as.info();
       r.banks.push_back(bi.seq);
-      const bool wrong = std::memcmp(as.bank(), s.bytes_of(bi.seq).data(), kBankBytes) != 0 ||
+      if (bi.holes) r.holed.emplace_back(bi.seq, bi.holes);
+      const bool wrong = !right(as.bank(), s.bytes_of(bi.seq), bi.holes) || (bi.holes && !keep_short) ||
                          bi.bank != s.half_of(bi.seq) || bi.stale || bi.pattern_bad;
       if (wrong && !r.wrong++) r.first_wrong = bi.seq;
     }
@@ -344,6 +369,108 @@ static void short_bank() {
   const Run r = feed(s);
   CHECK(r.error.empty() && r.banks == range(0, 12, {1}));
   CHECK(r.drops == 1 && r.st.mid_drops == 0 && r.st.start_late_skips == 1);
+}
+
+// ------------------------------------------------------------------------- packets lost, the bank kept (keep_short)
+
+// The onboard program numbers its data packets (descriptor word 3: the packets left, this one among them). A packet
+// lost on the way leaves zeros in its own place and the bank is handed on with BankInfo::holes saying which quarter,
+// whichever packet it was; two lost likewise; with three lost the bank is dropped. (From apoorv1in/fpvDROID's
+// part_lost.) Without keep_short, or from a program that does not number them, each is dropped as before.
+static void part_lost() {
+  for (int lost = 1; lost < 16; lost++) {
+    for (const bool keep : {true, false}) {
+      for (const bool numbered : {true, false}) {
+        Stream s;
+        s.numbered = numbered;
+        s.whole(10);
+        for (int k = 0; k < 4; k++)
+          if (!(lost >> k & 1)) s.put(s.part(k));
+        s.put(s.trl());
+        s.done();
+        s.whole(10);
+        const Run r = feed(s, keep);
+        const bool kept = keep && numbered && std::popcount(static_cast<unsigned>(lost)) <= 2;
+        CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n));
+        CHECK(r.banks == range(0, 21, kept ? Banks{} : Banks{10}));
+        CHECK((kept ? r.holed == decltype(r.holed){{10, static_cast<uint8_t>(lost)}} : r.holed.empty()));
+        CHECK(r.st.holed == (kept ? 1u : 0u) && r.drops == (kept ? 0u : 1u));
+      }
+    }
+  }
+}
+
+// A packet cut short keeps what came of it, zeros after: the chip's cut at 15360 with the next packet run on in its
+// transfer, and a cut packet with the trailer straight after it (the bank's last, or one before it, the rest lost).
+static void cut_kept() {
+  for (int k = 0; k < 3; k++) {  // the packet after it in the same transfer
+    Stream s;
+    s.whole(6);
+    s.parts(0, k);
+    const Xfer cut = head(s.part(k), 15360), after = s.part(k + 1);
+    s.put(join(cut, head(after, 1024)));
+    s.put(tail_from(after, 1024));
+    s.parts(k + 2, 4);
+    s.put(s.trl());
+    s.done();
+    s.whole(6);
+    const Run r = feed(s, true);
+    CHECK(r.error.empty() && r.wrong == 0 && r.banks == range(0, 13) && r.drops == 0);
+    CHECK((r.holed == decltype(r.holed){{6, static_cast<uint8_t>(1 << k)}} && r.st.cut == 1 && r.st.mended == 0));
+  }
+  for (const size_t at : {size_t{6144}, size_t{9216}, size_t{15360}}) {
+    for (int k = 0; k < 4; k++) {  // a packet cut at `at`, the trailer straight after it
+      Stream s;
+      s.whole(6);
+      s.parts(0, k);
+      s.put(join(head(s.part(k), at), s.trl()));
+      s.done();
+      s.whole(6);
+      const Run r = feed(s, true);
+      const bool kept = k >= 2;  // (the cut one and those after it: two at most)
+      CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n) && r.st.cut == 1);
+      CHECK(r.banks == range(0, 13, kept ? Banks{} : Banks{6}));
+      CHECK((kept ? r.holed == decltype(r.holed){{6, static_cast<uint8_t>(0xF & ~((1 << k) - 1))}} : r.holed.empty()));
+    }
+  }
+  // a packet lost and another cut: two holes, kept; a third lost after them: dropped
+  for (const bool third : {false, true}) {
+    Stream s;
+    s.whole(6);
+    s.put(s.part(1));
+    const Xfer cut = head(s.part(2), 15360), after = s.part(3);
+    if (third) {
+      s.put(join(cut, s.trl()));
+    } else {
+      s.put(join(cut, head(after, 1024)));
+      s.put(tail_from(after, 1024));
+      s.put(s.trl());
+    }
+    s.done();
+    s.whole(6);
+    const Run r = feed(s, true);
+    CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n));
+    CHECK(r.banks == range(0, 13, third ? Banks{6} : Banks{}));
+    CHECK((third ? r.holed.empty() : r.holed == decltype(r.holed){{6, 0x5}}));
+  }
+}
+
+// A data packet whose number is behind the count (no bank's packets come so): the bank is not handed on, and the
+// stream goes on in step.
+static void packet_out_of_place() {
+  Stream s;
+  s.whole(6);
+  s.parts(0, 2);
+  Xfer p = s.part(3);
+  p[12] = 4;  // numbered as the bank's first, where the third is due
+  s.put(p);
+  s.put(s.part(3));
+  s.put(s.trl());
+  s.done();
+  s.whole(6);
+  const Run r = feed(s, true);
+  CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n));
+  CHECK(r.banks == range(0, 13, {6}) && r.holed.empty());
 }
 
 // A packet freed by the onboard program's pulse comes with its first K bytes twice (K = 8192 for a wedged one;
@@ -1297,10 +1424,10 @@ static void nearly_all_lost() {
 // that leaves the count a bank ahead (the two together leave it two ahead, and nothing says so): with it, runs may
 // end. from_start: the faults begin with the run's first banks, where a late or short bank is counted apart, and
 // not after five whole ones.
-static void spells(uint32_t seed, int rounds, int kinds, bool from_start, Layout layout) {
+static void spells(uint32_t seed, int rounds, int kinds, bool from_start, Layout layout, bool keep = false) {
   std::mt19937 rng(seed);
   const auto pick = [&](int n) { return static_cast<int>(rng() % static_cast<uint32_t>(n)); };
-  unsigned ended = 0, runs = 0, lost = 0, sent = 0;
+  unsigned ended = 0, runs = 0, lost = 0, sent = 0, holed = 0;
   for (int round = 0; round < rounds; round++) {
     Stream s(round % 5 == 4 ? 2 : 1, layout);
     std::string made;  // the faults of this stream, kind.packet@bank, for a failed check to show
@@ -1431,7 +1558,7 @@ static void spells(uint32_t seed, int rounds, int kinds, bool from_start, Layout
       }
       s.whole(70);
     }
-    const Run r = feed(s);
+    const Run r = feed(s, keep);
     runs++;
     CHECK(r.wrong == 0);
     if (r.wrong)
@@ -1448,14 +1575,16 @@ static void spells(uint32_t seed, int rounds, int kinds, bool from_start, Layout
     CHECK(r.next == s.n && !r.banks.empty() && r.banks.back() == s.n - 1);
     lost += r.drops;
     sent += s.n;
+    holed += static_cast<unsigned>(r.holed.size());
   }
   // a random piece can pass for something it is not, and two faults on one bank can leave the count where
   // nothing puts it right: rare (in these streams of ~35 faults each, none, but for those with a trailer twice)
   if (kinds <= 17) CHECK(ended == 0);
   else CHECK(ended * 4 < runs);  // (six streams in seven have a trailer twice in them: by itself it ends none)
-  std::printf("spells (%s, %d kinds%s, seed %u): %u streams, %u ended early, %u of %u banks lost\n",
+  std::printf("spells (%s, %d kinds%s%s, seed %u): %u streams, %u ended early, %u of %u banks lost, %u kept with holes\n",
               layout == Layout::Gapped ? "gapped" : layout == Layout::Synthetic ? "synthetic" : "continuous", kinds,
-              from_start ? " from the first bank" : "", seed, runs, ended, lost, sent);
+              from_start ? " from the first bank" : "", keep ? ", lost packets kept as holes" : "", seed, runs, ended,
+              lost, sent, holed);
 }
 
 int main() {
@@ -1463,6 +1592,9 @@ int main() {
   whole_stream();
   synthetic_pattern();
   short_bank();
+  part_lost();
+  cut_kept();
+  packet_out_of_place();
   packet_twice();
   packet_cut();
   chip_skips();
@@ -1485,6 +1617,13 @@ int main() {
   spells(3, 60, 17, true, Layout::Synthetic);
   spells(4, 60, 13, false, Layout::Gapped);
   spells(5, 100, 18, true, Layout::Continuous);
+  // the same faults with keep_short, as the Receiver has it: a bank handed on is still that bank, but for its holes
+  spells(20261210, 200, 13, false, Layout::Continuous, true);
+  spells(1, 100, 17, true, Layout::Continuous, true);
+  spells(2, 100, 17, true, Layout::Gapped, true);
+  spells(3, 60, 17, true, Layout::Synthetic, true);
+  spells(4, 60, 13, false, Layout::Gapped, true);
+  spells(5, 100, 18, true, Layout::Continuous, true);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

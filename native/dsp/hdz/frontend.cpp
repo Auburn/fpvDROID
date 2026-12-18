@@ -200,7 +200,10 @@ void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, co
 void FrontEnd::samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost) {
   assert((y_b != nullptr) == (ants_ == 2));
   if (lost) {  // placeholders: one run with the last, when they follow on from them (track() marks their symbols)
-    if (ny_ != lost_to_) lost_from_ = ny_;
+    if (ny_ != lost_to_) {  // (the run before kept too: a bank's holes come a quarter of it apart, 1.4 symbols)
+      lost_before_[0] = lost_from_, lost_before_[1] = lost_to_;
+      lost_from_ = ny_;
+    }
     lost_to_ = ny_ + n;
   }
   while (n) {  // in pieces push's size, so the ring never laps what run() still needs
@@ -472,7 +475,10 @@ void FrontEnd::track(const FrameFn &on_frame) {
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
     // placeholders in this symbol's window (more than a sixteenth of it)
-    in.lost = sym_t_ + N - N / 16 > double(lost_from_) && sym_t_ + N / 16 < double(lost_to_);
+    const auto in_run = [&](uint64_t from, uint64_t to) {
+      return sym_t_ + N - N / 16 > double(from) && sym_t_ + N / 16 < double(to);
+    };
+    in.lost = in_run(lost_from_, lost_to_) || in_run(lost_before_[0], lost_before_[1]);
     cf *const e = in.band;
     cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
     {

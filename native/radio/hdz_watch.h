@@ -133,7 +133,9 @@ public:
   // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
   // missing: banks the stream lost between the one before and this one (BankOrder; 0: it follows on). Placeholders
   // of their length stand in for them (fill_lost), so that the symbols after them come when they are due.
-  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing);
+  // holes: quarters of this bank lost on the way, zeros in their place (wsdr::BankMeta::holes): stood in for the same
+  // way (stand_in), and left out of the level.
+  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, uint8_t holes = 0);
   Status status() const;  // any thread
   // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
   // dropped_fe + dropped_eq + dropped_decode). Any thread.
@@ -168,6 +170,11 @@ private:
   // lost show nothing and the frame goes on. A hole longer than hdz::kLostMost is left as it is.
   void fill_lost(uint64_t missing, size_t pairs, double t_sampled);
   void send_bank(size_t pairs, double t_sampled, bool lost);  // _iq (and _iq_b) resampled, on to the front end
+  // A bank with holes (bank()): the quarters that came are read for the level, placeholders go in the holes, and the
+  // bank goes on in pieces, the holes' told to the front end as lost. Returns the level of what came.
+  HdzLevel::Looked stand_in(uint8_t holes);
+  void send_span(size_t from, size_t pairs, double t_sampled, bool lost);  // pairs [from, from + pairs) of _iq, _iq_b
+  uint64_t _holed = 0;   // banks with holes stood in for so far (the log's count)
   uint64_t _filled = 0;  // banks stood in for so far (the log's count)
 
   // the front end's symbols on their way to the equalizer, one batch per block, with the front end that made them
@@ -199,6 +206,7 @@ private:
   static constexpr size_t kBLead = 16;
   static_assert(kBLead >= 2 * hdz::AntennaPrep::SKEW);
   HdzLevel::Looked read_level();
+  HdzLevel::Looked note_level(const HdzLevel::Looked &l);  // into the status's stretch
   void to_front_end(Block &&blk);
   void recycle(Block &blk);
   void resample_b_loop();

@@ -198,7 +198,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db});
+    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, m.holes});
   }
   _banks++;
   _qcv.notify_one();
@@ -389,6 +389,10 @@ void Radio::dsp_loop() {
       case Mode::Idle: break;
       }
     }
+    // A bank with holes (quarters lost on the way, wsdr::BankMeta::holes) is for a watch, which keeps its timing with it
+    // (and for the stream test, which counts banks): a scan's or a sweep's spectrum would read the zeros as a quiet
+    // band, so for them it is a bank lost.
+    if (b.holes && (mode == Mode::Scan || mode == Mode::Sweep)) mode = Mode::Idle;
     switch (mode) {
     case Mode::Watch: kind == Kind::Hdz ? handle_watch_hdz(b) : handle_watch(b); break;
     case Mode::Scan: handle_scan(b); break;

@@ -52,7 +52,7 @@ std::string Radio::status_json() {
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
     << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
-    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs)
+    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs) << ",\"holed\":" << rs.holed
     << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
     << ",\"dsp_load\":" << num(_load)
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
@@ -118,12 +118,13 @@ std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
 
 // What the adapter's stream has counted since the adapter was opened, as the status line of either kind of watch has
 // it. stale: blocks that came with samples the ADC never wrote (wsdr::RxStatus::stale): a steady share of all blocks
-// (~4900 a second at 40 MS/s) is a host that sends too slowly for the rate.
+// (~4900 a second at 40 MS/s) is a host that sends too slowly for the rate. holed: blocks that came with a quarter or
+// two lost on the way, zeros in their place (wsdr::BankMeta::holes), each of which the stream would once have dropped.
 static std::string stream_log(const wsdr::RxStatus &rs) {
-  char s[160];
-  std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, gain retries %u",
+  char s[192];
+  std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, holed %llu, gain retries %u",
                 (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)unwedged(rs),
-                rs.gain_retries);
+                (unsigned long long)rs.holed, rs.gain_retries);
   return s;
 }
 
