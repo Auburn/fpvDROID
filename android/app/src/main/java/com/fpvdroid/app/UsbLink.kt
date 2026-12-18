@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Resources
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -13,8 +14,20 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import org.xmlpull.v1.XmlPullParser
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+
+/** The adapters Android starts the app for, as res/xml/device_filter.xml lists them: the ids the app opens. */
+internal fun usbFilterIds(res: Resources): Set<Pair<Int, Int>> = buildSet {
+    res.getXml(R.xml.device_filter).use { x ->
+        while (x.next() != XmlPullParser.END_DOCUMENT)
+            if (x.eventType == XmlPullParser.START_TAG && x.name == "usb-device") {
+                fun id(attribute: String): Int = Integer.decode(x.getAttributeValue(null, attribute))   // 9047 or 0x2357
+                add(id("vendor-id") to id("product-id"))
+            }
+    }
+}
 
 /**
  * The adapter's whole life: found, permitted, switched to USB 3, opened, watched over while it runs, and
@@ -62,6 +75,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
 
     private val ui = Handler(Looper.getMainLooper())
     private val usb = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
+    private val adapters = usbFilterIds(ctx.resources)   // the ids ours() takes
     private val permAction = "com.fpvdroid.app.USB_PERMISSION"
     private var conn: UsbDeviceConnection? = null
     var started = false
@@ -164,9 +178,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     }
 
     // ---------------------------------------------------------------------------------------- connecting
-    private fun ours(d: UsbDevice) = // T4U v3, T5U Plus, T3U, T3U Plus; Realtek's own 8812BU id (res/xml/device_filter.xml)
-        (d.vendorId == 0x2357 && d.productId in setOf(0x0115, 0x0116, 0x012d, 0x0138)) ||
-            (d.vendorId == 0x0bda && d.productId == 0xb812)
+    private fun ours(d: UsbDevice) = (d.vendorId to d.productId) in adapters
 
     private fun set(s: State, msg: String = "", why: String = "") {
         if (s == state && msg == message && why == cause) return

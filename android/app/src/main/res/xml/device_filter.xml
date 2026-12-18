@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The adapters Android starts the app for, and the only ones the app opens (UsbLink reads this list). ctest
+         "adapter_ids" checks that wifi-sdr's open takes each as an RTL8812BU (kUsbAliases, through patches/). -->
     <!-- TP-Link Archer T4U v3 (RTL8812BU) -->
-    <usb-device vendor-id="9047" product-id="277" />
-    <!-- TP-Link Archer T5U Plus (RTL8812BU by Realtek's and Linux's driver tables; untested) -->
-    <usb-device vendor-id="9047" product-id="278" />
+    <usb-device vendor-id="0x2357" product-id="0x0115" />
+    <!-- TP-Link Archer T5U Plus (RTL8812BU by its USB id, docs/development.md; untested) -->
+    <usb-device vendor-id="0x2357" product-id="0x0116" />
     <!-- TP-Link Archer T3U (RTL8812BU) -->
-    <usb-device vendor-id="9047" product-id="301" />
+    <usb-device vendor-id="0x2357" product-id="0x012d" />
     <!-- TP-Link Archer T3U Plus (RTL8812BU) -->
-    <usb-device vendor-id="9047" product-id="312" />
+    <usb-device vendor-id="0x2357" product-id="0x0138" />
     <!-- Realtek RTL8812BU -->
-    <usb-device vendor-id="3034" product-id="47122" />
+    <usb-device vendor-id="0x0bda" product-id="0xb812" />
 </resources>

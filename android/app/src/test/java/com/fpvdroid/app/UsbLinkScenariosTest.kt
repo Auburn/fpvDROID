@@ -10,7 +10,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.xmlpull.v1.XmlPullParser
 import java.time.Duration
 
 /**
@@ -726,29 +725,20 @@ class UsbLinkScenariosTest : AppHarness() {
         assertEquals(List(2) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
     }
 
-    /** The USB ids Android starts the app for, as res/xml/device_filter.xml lists them. */
-    private fun filterIds(): List<Pair<Int, Int>> {
-        val ids = mutableListOf<Pair<Int, Int>>()
-        val x = app.resources.getXml(R.xml.device_filter)
-        while (x.next() != XmlPullParser.END_DOCUMENT)
-            if (x.eventType == XmlPullParser.START_TAG && x.name == "usb-device")
-                ids += Integer.decode(x.getAttributeValue(null, "vendor-id")) to Integer.decode(x.getAttributeValue(null, "product-id"))
-        return ids
-    }
-
+    /** Each adapter res/xml/device_filter.xml lists is opened and watched; another chip is left alone. */
     @Test
     fun everyAdapterAndroidStartsTheAppForIsOpenedAndNoOther() {
-        val ids = filterIds()
-        assertTrue("the T5U Plus (issue 63) is listed: $ids", 0x2357 to 0x0116 in ids)
+        val ids = usbFilterIds(app.resources)
+        assertTrue("the harness's adapter() is one of them: $ids", 0x2357 to 0x0115 in ids)
         saveChannel(5760, 'F')
         launch()
         assertEquals(State.NO_ADAPTER, link.state)
-        for ((vid, pid) in ids) {
+        ids.forEachIndexed { n, (vid, pid) ->
             val id = "%04x:%04x".format(vid, pid)
             val d = adapter(vid, pid)
             plug(d)
             assertEquals("$id plugged in", State.RUNNING, link.state)
-            assertEquals("$id watches", FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+            assertEquals("$id watches", List(n + 1) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
             unplug(d)
             settle()
             assertEquals("$id unplugged", State.NO_ADAPTER, link.state)

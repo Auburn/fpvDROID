@@ -490,16 +490,14 @@ index 81d8a5a..e148ca9 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/session.h b/src/session.h
-index 75c6874..ec8d2b8 100644
+index 75c6874..214d9d0 100644
 --- a/src/session.h
 +++ b/src/session.h
-@@ -34,6 +34,9 @@ inline constexpr UsbAlias kUsbAliases[] = {
+@@ -34,6 +34,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
      {0x2357, 0x0138, kPid8812bu}, // TP-Link Archer T3U Plus
      {0x2357, 0x0115, kPid8812bu}, // TP-Link Archer T4U v3 (tested in gilankpam/kepyur)
      {0x2357, 0x012d, kPid8812bu}, // TP-Link Archer T3U (the same chip; not yet tested)
-+    // fpvDROID: TP-Link Archer T5U Plus (fpvDROID issue 63; Realtek's 88x2bu driver and Linux's rtw88 list the id
-+    // as an RTL8822B; not yet tested). Here only, not in tools/70-wsdr.rules or the studio (fpvDROID uses neither).
-+    {0x2357, 0x0116, kPid8812bu},
++    {0x2357, 0x0116, kPid8812bu}, // fpvDROID: TP-Link Archer T5U Plus (the same chip by its USB id; not yet tested)
  };
  
  // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.

@@ -236,6 +236,13 @@ if(NOT ANDROID)
     target_link_libraries(kp_stream_tests PRIVATE wsdrcore)
     target_compile_options(kp_stream_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME stream COMMAND kp_stream_tests)
+    # every adapter of the app's USB filter (res/xml/device_filter.xml) is one wifi-sdr's open takes (kUsbAliases)
+    add_executable(kp_adapter_ids_tests tests/adapter_ids_tests.cpp)
+    target_link_libraries(kp_adapter_ids_tests PRIVATE wsdrcore)
+    target_compile_definitions(kp_adapter_ids_tests PRIVATE
+                               FPVDROID_DEVICE_FILTER="${FPVDROID_ROOT}/android/app/src/main/res/xml/device_filter.xml")
+    target_compile_options(kp_adapter_ids_tests PRIVATE -O2 -Wall -Wextra)
+    add_test(NAME adapter_ids COMMAND kp_adapter_ids_tests)
   endif()
   # the lost-blocks rule of the fallback from 40 to 20 MS/s that lets one spell pass (radio/fallback_policy.h), on
   # the losses of the phones' own watches, and FallbackPolicy itself on the same polls
