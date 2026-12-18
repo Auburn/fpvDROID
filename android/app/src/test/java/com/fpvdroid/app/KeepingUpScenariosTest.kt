@@ -92,6 +92,27 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         assertNotEquals(str(R.string.hdzero_overload_advice), detail)
     }
 
+    /** On Best already, the advice does not ask for Best: analog keeps its other steps, HDZero has none left. */
+    @Test
+    fun onBestTheAdviceLeavesDiversityOut() {
+        Settings(app).diversity = Diversity.BEST
+        running()
+        advance(6000)
+        fake.dropped = 1
+        advance(500)
+        assertEquals(str(R.string.overload_advice_on_best), detail)
+        assertTrue("the sample rate too: ${statsText()}",
+            statsText().startsWith("${str(R.string.overload_advice_on_best)} ${str(R.string.overload_rate_advice)}\n"))
+
+        advance(6000)
+        fake.watchHdz = true
+        advance(6000)
+        fake.decodeDropped = 3
+        advance(500)
+        assertEquals(str(R.string.hdzero_overload_advice_on_best), detail)
+        assertTrue("no sample rate for HDZero: ${statsText()}", statsText().startsWith("${str(R.string.hdzero_overload_advice_on_best)}\n"))
+    }
+
     @Test
     fun lateUsbBlocksSayItOnlyWhileTheRadioHoldsEnoughOfThemAgainstThePhone() {
         running()

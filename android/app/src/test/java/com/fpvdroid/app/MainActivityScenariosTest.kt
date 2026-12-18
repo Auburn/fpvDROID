@@ -389,7 +389,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().rate40)
 
         fake.clearCalls()
-        pick(control(R.string.diversity) as Segmented, 0, 2)   // Best
+        pick(control(R.string.diversity) as Segmented, Diversity.BEST.ordinal, Diversity.entries.size)
         assertChanges(at20, auto, best, repair, call("setOffsetTuning", true))   // at once: no re-watch
         assertEquals(Diversity.BEST, savedSettings().diversity)
 
@@ -408,7 +408,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().blindSpotRepair)
 
         fake.clearCalls()
-        pick(control(R.string.diversity) as Segmented, 1, 2)   // Combine again
+        pick(control(R.string.diversity) as Segmented, Diversity.COMBINE.ordinal, Diversity.entries.size)   // again
         assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
     }

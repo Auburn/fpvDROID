@@ -775,8 +775,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }.sized(dpi(184f))))
         p.addView(divider(context))
         p.addView(SettingRow(context, str(R.string.diversity), str(R.string.diversity_detail),
-            Segmented(context, listOf(str(R.string.diversity_best), str(R.string.diversity_combine)),
-                Diversity.entries.indexOf(s.diversity)) { i ->
+            Segmented(context, Diversity.entries.map { str(it.label) }, s.diversity.ordinal) { i ->
                 s.diversity = Diversity.entries[i]
                 on.onSignal()
             }.sized(dpi(184f))))
