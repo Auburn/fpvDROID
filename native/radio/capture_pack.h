@@ -2,12 +2,12 @@
 // as wifi-sdr's pk48 (pk48.h), for the Signal tab's IQ capture: the app puts it in one .zip with the .json, the .seq
 // and the log (DevTools.kt). Packed after the recording has ended, not while the DSP thread writes it.
 //
-// The .pk48 is wifi-sdr's (its README, "Recording format"; its tools/pk48.py and wsdr_probe unpack read it): the LA
-// words the two antennas' samples came as, per instant path A's I and Q and path B's in bits [11:0], [23:12],
-// [35:24] and [47:36] (each .cs16 int16 >> 4, its 12-bit value), packed a bank at a time, each bank a u32 header
-// and its payload. The banks are the radio's (the .json's bank_samples): pk48.py takes every bank to be that long,
-// so the last one is filled out with zeros and the .json's samples says where the recording ends.
-// tools/iq_file.h reads it back for kp_replay, hdz_replay and kp_sim.
+// The .pk48 is wifi-sdr's (src/pk48.h, its README's "Recording format"; its tools/pk48.py and wsdr_probe unpack read
+// it): the file header (layout 0, the 8812BU's words; the banks' length), then the LA words the two antennas' samples
+// came as, per instant path A's I and Q and path B's in bits [11:0], [23:12], [35:24] and [47:36] (each .cs16 int16
+// >> 4, its 12-bit value), packed a bank at a time, each bank a u32 header and its payload. The banks are the
+// radio's (the .json's bank_samples too), so the last one is filled out with zeros and the .json's samples says
+// where the recording ends. tools/iq_file.h reads it back for kp_replay, hdz_replay and kp_sim.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -35,11 +35,12 @@ inline int64_t pack_capture(const std::string &a, const std::string &b, uint64_t
   constexpr size_t kBanksAChunk = 32;  // given to `out` together: ~1 MiB of each .cs16 at 8192 a bank
   std::vector<int16_t> ia(2 * bank), ib(2 * bank);
   std::vector<uint64_t> words(bank);
-  std::vector<uint8_t> packed(kBanksAChunk * wsdr::pk48::max_bytes(bank));
-  wsdr::pk48::Encoder enc;
+  const uint16_t layout = wsdr::pk48::layout_for(false);  // the 8812BU's words (not an 8812CU's)
+  std::vector<uint8_t> packed(wsdr::pk48::kFileHeader + kBanksAChunk * wsdr::pk48::max_bytes(bank));
+  wsdr::pk48::file_header(packed.data(), static_cast<uint32_t>(bank), layout);
   uint64_t done = 0, read = 0;
   int64_t total = 0;
-  size_t have = 0, banks = 0;  // bytes in `packed`, banks in it
+  size_t have = wsdr::pk48::kFileHeader, banks = 0;  // bytes in `packed` (the file header first), banks in it
   while (done < samples) {
     const size_t n = static_cast<size_t>(std::min<uint64_t>(bank, samples - done));
     if (std::fread(ia.data(), 4, n, fa.get()) != n) return -1;
@@ -51,7 +52,7 @@ inline int64_t pack_capture(const std::string &a, const std::string &b, uint64_t
       const auto f = [](int16_t v) { return static_cast<uint64_t>(static_cast<uint16_t>(v) >> 4); };
       words[i] = f(ia[2 * i]) | f(ia[2 * i + 1]) << 12 | f(ib[2 * i]) << 24 | f(ib[2 * i + 1]) << 36;
     }
-    have += enc.encode(reinterpret_cast<const uint8_t *>(words.data()), bank, packed.data() + have);
+    have += wsdr::pk48::encode(reinterpret_cast<const uint8_t *>(words.data()), bank, packed.data() + have, layout);
     done += n;
     if (++banks == kBanksAChunk || done == samples) {
       if (!out(packed.data(), have, read)) return -1;

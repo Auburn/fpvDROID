@@ -168,8 +168,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `.seq`, `.json`, 320 MB a second at 40 MS/s) into the app's own folder, the quickest place for it. Once the radio's
   status says it has ended (`"recording"`: a request waiting, the one under way and how far it has got, and how the
   last one ended: whole, cut short by the adapter closing, or not begun because its file could not be opened), a
-  worker packs the two `.cs16` files losslessly as wifi-sdr's pk48 (`native/radio/capture_pack.h`; `pk48.h` is copied
-  from wifi-sdr 906e0e9, which the pin predates) straight into the zip, adds the `.json` (rewritten for the `.pk48`
+  worker packs the two `.cs16` files losslessly as wifi-sdr's pk48 (`native/radio/capture_pack.h`, with wifi-sdr's
+  own `src/pk48.h`: its file header, layout 0) straight into the zip, adds the `.json` (rewritten for the `.pk48`
   in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples`, the
   instants in `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A
   capture asked for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then
@@ -177,8 +177,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
-  it as it is. How it was chosen (2026-12-17, lossless every one; 1 s of the app's recordings with both antennas, the
-  size of the two `.cs16` files over the packed one; speed on one core of the Pixel 8 Pro):
+  it as it is (a capture of fpvDROID 1.0.1 has no file header, which `pk48.py` now wants; `iq_file.h` still reads
+  it). How it was chosen (2026-12-17, lossless every one; 1 s of the app's recordings with both antennas, the size
+  of the two `.cs16` files over the packed one; speed on one core of the Pixel 8 Pro):
 
   | Recording | pk48 | zip (deflate -1) | zip (deflate -6) | pk48, then deflate -1 |
   |---|---|---|---|---|

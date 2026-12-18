@@ -63,15 +63,18 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   - a bank whose trailer does not come is dropped, and so is the next, which did not begin after a trailer; the
     stream is in step again from that one's trailer;
   - a trailer up to 64 banks ahead of the count is believed: the banks between went by unseen and are counted;
-  - banks dropped close together do not end the run (wifi-sdr: more than a quarter of the last 0.5 s does). 50 ms
-    of banks lost in a row, with none handed on between, does, and so does a stream that has handed on fewer than
-    one bank in ten for 200 ms (banks the chip skipped are not counted in that; a bank dropped for a trailer stamp
-    that is no time, Play RX's rule in the table above, is);
+  - banks dropped close together do not end the run (wifi-sdr: more than a quarter of the last 0.5 s does; its
+    `kDropShare` and `kDropWindowS` are taken out, and `StreamCfg::drop_late` only lets the chip skip a late
+    bank). 50 ms of banks lost in a row, with none handed on between, does, and so does a stream that has handed
+    on fewer than one bank in ten for 200 ms (banks the chip skipped are not counted in that; a bank dropped for a
+    trailer stamp that is no time, Play RX's rule in the table above, is);
   - a data packet that is byte for byte the one before it is that packet sent again, and is skipped. Taken for the
     next one, a bank that had lost another packet as well would be handed on with a quarter of it wrong;
   - a short bank's trailer with a number the count cannot place (a trailer that came twice reads as one) leaves
     the count a guess: the bank after it is not handed on, and its trailer puts the count right.
 
+  A bank is marked dropped in one place, `BankAssembler::drop()`, with what for (`StreamCfg::on_drop` hears it as
+  the bank ends); only a bank whose trailer stamp is no time is marked apart, for it is not counted as late.
   Each of the first three and the burst used to be a new start, a hole of ~97 ms at 40 MS/s. Still a new start:
   a trailer numbered zero, behind the count or further ahead, counts that run backwards, a packet that is none
   of the stream's where a data packet is due, more than 256 strays in one bank. Every bank lost is in
@@ -93,7 +96,8 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **The pulses are counted as they happen** (`StreamCfg::on_pulse` into `RxStatus::rxdma_pulses`), not only as a
   run ends: a run that keeps going shows its pulses in the status line.
 - **Every start drains bulk-IN for 10 ms**, not 30 after an open or a retune (a packet ships in ~40 us): each step
-  of the app's scan is a new start.
+  of the app's scan is a new start. It is the run's own setting, which wifi-sdr's shorter drain for a sweep step
+  still overrides.
 - **The stream's reader counts its passes through libusb** (`ReaderTally` in `bulkin88xx.h`, `BankInfo::polls`,
   `RxStatus::polls`), and with `WSDR_TIMES=1` (`StreamCfg::time_reader`) times its resubmits and those passes
   (`RxStatus::submit_ns`, `pass_ns`). With the stream thread's own count of its CPU and its sleeps they are the
@@ -103,7 +107,8 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   says when its samples were taken (the picture-delay readout).
 - **Debug switches** (the app's "env" extra): `WSDR_WEDGE_US` (the pulse's wait from the first run on, any host; 0:
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
-  banks too).
+  banks too). They, `WSDR_WEDGE_KEEP`, `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one
+  place (`DebugSwitches` in `receiver.cpp`).
 
 ## Applying
 

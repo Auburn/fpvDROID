@@ -410,6 +410,19 @@ static void packet_cut() {
   CHECK(r.error.empty() && r.wrong == 0);
   CHECK(r.banks == range(0, 13, {6}));
   CHECK(r.drops == 1 && r.st.cut == 1 && r.st.mid_drops == 1 && r.st.strays == 0);
+  // among the first banks of a run, a bank with a packet cut that then ends short (its trailer after three data
+  // packets): one bank dropped, counted once as one of the run's first
+  Stream u;
+  u.whole(1);
+  u.parts(0, 1);
+  u.put(join(head(u.part(1), 15360), head(u.part(2), 1024)));
+  u.put(tail_from(u.part(2), 1024));
+  u.put(u.trl());
+  u.done();
+  u.whole(6);
+  const Run v = feed(u);
+  CHECK(v.error.empty() && v.wrong == 0 && v.banks == range(0, 8, {1}));
+  CHECK(v.drops == 1 && v.start_drops == 1 && v.st.cut == 1 && v.st.start_late_skips == 1 && v.st.mid_drops == 0);
 }
 
 // The onboard program does not send a bank it is too late for: the next trailer's number and its count of skipped
@@ -482,6 +495,15 @@ static void strays() {
   CHECK(q.drops == 1 && q.st.strays == 1);
 }
 
+// Trailer t with its stamps (TrailerStamps, behind its prefix) as edit(TrailerStamps &) leaves them.
+template <class F> static Xfer with_stamps(Xfer t, F edit) {
+  wsdr::TrailerStamps ts;
+  std::memcpy(&ts, t.data() + 24 + kPrefix, sizeof ts);
+  edit(ts);
+  std::memcpy(t.data() + 24 + kPrefix, &ts, sizeof ts);
+  return t;
+}
+
 // A bank that went out after the ADC was back in it, by the chip's own stamps, and a data packet whose descriptor
 // the ADC has overwritten: dropped, with all their packets read.
 static void late_and_overwritten() {
@@ -520,13 +542,10 @@ static void late_and_overwritten() {
     Stream u;
     u.whole(6);
     u.parts(0, 4);
-    Xfer trl = u.trl();
-    wsdr::TrailerStamps ts;
-    std::memcpy(&ts, trl.data() + 24 + kPrefix, sizeof ts);
-    ts.taken5[3] = ts.target5 + (taken_late ? 1930u : 1920u);  // 386 or 384 us
-    ts.end5 = ts.target5 + 2400u;                               // 480 us
-    std::memcpy(trl.data() + 24 + kPrefix, &ts, sizeof ts);
-    u.put(trl);
+    u.put(with_stamps(u.trl(), [&](wsdr::TrailerStamps &ts) {
+      ts.taken5[3] = ts.target5 + (taken_late ? 1930u : 1920u);  // 386 or 384 us
+      ts.end5 = ts.target5 + 2400u;                               // 480 us
+    }));
     u.done();
     u.whole(6);
     const Run v = feed(u);
@@ -539,17 +558,15 @@ static void late_and_overwritten() {
 
 // The trailer of bank n with one of its stamps put off5 fifths of a us from when the bank was due, as the chip's
 // 32-bit count wraps: 0 when part 0 started, 1 to 3 when parts 0 to 2 had been taken (when parts 1 to 3 started),
-// 4 when the last had gone, 5 when part 3 had been taken; 6 moves when the bank was due, so that every stamp is off5
-// further from it.
+// kEndStamp (4) when the last had gone, 5 when part 3 had been taken; 6 moves when the bank was due, so that every
+// stamp is off5 further from it.
+constexpr int kEndStamp = 4;  // end5: the one stamp no deadline goes by
 static Xfer trl_stamp(const Stream &s, int which, uint32_t off5) {
-  Xfer t = s.trl();
-  wsdr::TrailerStamps ts;
-  std::memcpy(&ts, t.data() + 24 + kPrefix, sizeof ts);
-  uint32_t *const at[6] = {&ts.start5, &ts.taken5[0], &ts.taken5[1], &ts.taken5[2], &ts.end5, &ts.taken5[3]};
-  if (which < 6) *at[which] = ts.target5 + off5;
-  else ts.target5 -= off5;
-  std::memcpy(t.data() + 24 + kPrefix, &ts, sizeof ts);
-  return t;
+  return with_stamps(s.trl(), [&](wsdr::TrailerStamps &ts) {
+    uint32_t *const at[6] = {&ts.start5, &ts.taken5[0], &ts.taken5[1], &ts.taken5[2], &ts.end5, &ts.taken5[3]};
+    if (which < 6) *at[which] = ts.target5 + off5;
+    else ts.target5 -= off5;
+  });
 }
 
 // What the framing writes to stderr while f runs, line by line (through a temporary file, so that no amount of it
@@ -623,7 +640,7 @@ static void stamp_no_time() {
             CHECK(r.error.empty() && r.wrong == 0 && r.accounts_for(s.n));
             if (past) {
               CHECK(r.banks == range(0, 17, {8}) && r.drops == 1 && r.st.bogus_stamps == 1 && r.st.mid_drops == 0);
-            } else if (sign > 0 && layout == Layout::Continuous && which != 4) {
+            } else if (sign > 0 && layout == Layout::Continuous && which != kEndStamp) {
               CHECK(r.banks == range(0, 17, {8}) && r.drops == 1 && r.st.bogus_stamps == 0 && r.st.mid_drops == 1);
             } else {
               CHECK(r.banks == range(0, 17) && r.drops == 0 && r.st.bogus_stamps == 0);

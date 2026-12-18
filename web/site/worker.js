@@ -16,22 +16,20 @@ const handle = (m) => {
 };
 self.onmessage = ({ data }) => (mod ? handle(data) : queue.push(data));
 
-// The stream's bulk-IN reader: wifi-sdr's web/site/wsdr_bulkin.js (src/bulkin_js.h has the contract), copied beside
-// this file by scripts/build-web.sh. Its reads land only in slots the stream has released (a stream that pauses is
-// never overwritten), and its start() waits for the first batch to be posted.
-const bulk = { M: null };
-const { wsdrBulkStart, wsdrBulkStop } = wsdrBulkIn(() => bulk.M, (text) => self.postMessage({ t: 'log', text }));
+const log = (text) => self.postMessage({ t: 'log', text });
 
 try {
   const m = await createFpvDroid({
-    wsdrBulkStart,
-    wsdrBulkStop,
+    // The stream's bulk-IN reader, wifi-sdr's web/site/wsdr_bulkin.js (src/bulkin_js.h has the contract), copied
+    // beside this file by scripts/build-web.sh: its two functions, which ask for the module only once a stream
+    // starts. Its reads land only in slots the stream has released (a stream that pauses is never overwritten), and
+    // its start() waits for the first batch to be posted.
+    ...wsdrBulkIn(() => m, log),
     onEvent: (json) => self.postMessage({ t: 'ev', json }),
     onFrame: (u8, w, h, ts) => self.postMessage({ t: 'frame', buf: u8.buffer, w, h, ts }, [u8.buffer]),
-    print: (text) => self.postMessage({ t: 'log', text }),
-    printErr: (text) => self.postMessage({ t: 'log', text }),
+    print: log,
+    printErr: log,
   });
-  bulk.M = m;
   m._kp_init();
   mod = m;
   self.postMessage({ t: 'ready' });
