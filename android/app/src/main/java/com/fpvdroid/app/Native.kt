@@ -64,12 +64,13 @@ interface Engine {
     fun setBlindSpotRepair(on: Boolean)
     /**
      * The decoder's picture switches (PictureOpts in native/dsp/video.h). At once. [comb]: the picture's colour
-     * told from its brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU). [strips]:
-     * low latency, each part of the picture on screen as soon as its lines are decoded instead of a whole picture
-     * at a time (from the next field), and drawn straight into the buffer the display shows where the phone can
-     * (native/render/front_buffer.h).
+     * told from its brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU).
+     * [holdTorn]: a line torn by interference, or lost in a dropout, shown as it was a frame ago (two frames at most;
+     * a little more decode CPU). [strips]: low latency, each part of the picture on screen as soon as its lines are
+     * decoded instead of a whole picture at a time (from the next field), and drawn straight into the buffer the
+     * display shows where the phone can (native/render/front_buffer.h).
      */
-    fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
+    fun setPicture(comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean)
     /**
      * How old the picture is on screen, over the last second, as JSON (native/render/latency.h, Screen::latency_json):
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
@@ -178,7 +179,7 @@ object Native : Engine {
     external override fun setHdzHide(on: Boolean)
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)
-    external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
+    external override fun setPicture(comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean)
     external override fun latency(): String
     external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)

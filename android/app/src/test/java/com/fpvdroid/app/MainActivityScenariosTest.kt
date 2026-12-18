@@ -68,8 +68,8 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(State.NO_ADAPTER, link.state)
         val c = changes()
         assertTrue(c.toString(), call("setBackdrop", true, true) in c)
-        // comb filter, smooth lines, strips
-        assertTrue(c.toString(), call("setPicture", true, true, true) in c)
+        // comb filter, smooth lines, hold torn lines, strips
+        assertTrue(c.toString(), call("setPicture", true, true, true, true) in c)
         assertTrue(c.toString(), call("setView", ViewOpts(4f / 3f, Settings.FIT, 1f)) in c)
         assertTrue(c.toString(), call("setWatchRate", 1) in c)
         assertTrue(c.toString(), call("setDiversity", Diversity.COMBINE.code) in c)
@@ -316,19 +316,25 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         showTab(R.string.tab_picture)
         assertTrue("on unless it was set", savedSettings().comb)
+        assertTrue("on unless it was set", savedSettings().holdTorn)
         fake.clearCalls()
         click(control(R.string.comb_filter))    // off
-        assertChanges(call("setPicture", false, true, true))
+        assertChanges(call("setPicture", false, true, true, true))
         assertFalse(savedSettings().comb)
 
         fake.clearCalls()
         click(control(R.string.smooth_lines))   // off
-        assertChanges(call("setPicture", false, false, true))
+        assertChanges(call("setPicture", false, false, true, true))
         assertFalse(savedSettings().smoothLines)
 
         fake.clearCalls()
+        click(control(R.string.hold_torn))      // off
+        assertChanges(call("setPicture", false, false, false, true))
+        assertFalse(savedSettings().holdTorn)
+
+        fake.clearCalls()
         click(control(R.string.comb_filter))    // on again
-        assertChanges(call("setPicture", true, false, true))
+        assertChanges(call("setPicture", true, false, false, true))
     }
 
     @Test
@@ -338,11 +344,11 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse("off unless it was set", savedSettings().vsync)
         fake.clearCalls()
         click(control(R.string.vsync))
-        assertChanges(call("setPicture", true, true, false))   // no strips
+        assertChanges(call("setPicture", true, true, true, false))   // no strips
         assertTrue(savedSettings().vsync)
         fake.clearCalls()
         click(control(R.string.vsync))
-        assertChanges(call("setPicture", true, true, true))
+        assertChanges(call("setPicture", true, true, true, true))
         assertFalse(savedSettings().vsync)
     }
 

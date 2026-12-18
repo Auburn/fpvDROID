@@ -5,7 +5,7 @@
 //   kp_live --sweep 5635 5955               the spectrum page's sweep (MHz): the band picture every second
 //   options: --offset-tune (hardware centre beside the pilot), --diversity (antennas A + B combined; their numbers
 //   printed every second), --best (the cleaner of A and B alone, the same numbers), --msps 20 (watch at 20 MS/s
-//   instead of 40), --comb (comb filter), --smooth (lines)
+//   instead of 40), --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
 //   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)
@@ -47,11 +47,12 @@ int main(int argc, char **argv) {
     else if (k == "--msps" && i + 1 < argc) watch_rate = std::atoi(argv[++i]) == 20 ? 2 : 1;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
+    else if (k == "--hold-torn") pic.hold_torn = true;
     else if (k == "--strips") pic.strips = true;  // low latency (the app's Vsync off): pictures in strips
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan | --watch MHZ [--hdz] | --test RATE_SEL SECONDS | --sweep LO HI] [--frames] [-v]\n"
-                   "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--comb] [--smooth] [--strips]\n");
+                   "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--comb] [--smooth] [--hold-torn] [--strips]\n");
       return 2;
     }
   }

@@ -345,8 +345,8 @@ class FakeEngine : Engine, Recorder {
         return (offset != on).also { offset = on }
     }
 
-    @Synchronized override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean) =
-        rec("setPicture", comb, smoothLines, strips)
+    @Synchronized override fun setPicture(comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean) =
+        rec("setPicture", comb, smoothLines, holdTorn, strips)
 
     // HDZero's OSD is kept apart from the calls: the switch is sent again with every picture setting, and the font
     // comes from a thread of its own at launch

@@ -77,6 +77,8 @@ public:
     s.holds = hold.holds();
     s.sync_snr = sync_snr();
     s.depth_ref = depth_ref;
+    s.rows_torn = rows_torn;
+    s.rows_held = rows_held;
     if (!acquiring && line_start >= 0) {
       s.grid = line_start;
       s.field = cur_field;
@@ -117,6 +119,8 @@ public:
       snap = filt;
       snap_at = n;
       piece_rings = rings_due(pn);
+      if (pic.hold_torn) keep_raw(d, pn);
+      else raw_on = false;
       filt.run(R, d, pn, mb, comb, piece_rings);
       if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
@@ -193,6 +197,18 @@ private:
   float acq_mean = 0;       // where the signal lies, for the channel filter (channel_filter.h)
   UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
   std::vector<uint8_t> fieldA, fieldB;
+  // Hold torn lines (PictureOpts::hold_torn). The discriminator's output as it came, by sample index (samples
+  // [raw_from, raw_w) are there, while raw_on), for each line's noise (line_noise); that noise for each row of the
+  // field in hand; and for each field (A, B) each row as it was last shown, how many frames in a row it has been held,
+  // and whether it has been shown yet.
+  std::vector<float> raw = std::vector<float>(SampleRings::kSize, 0.f);
+  uint64_t raw_from = 0, raw_w = 0;
+  bool raw_on = false;
+  std::vector<uint8_t> row_noise;
+  std::vector<uint8_t> shown[2], held[2], shown_ok[2];
+  bool torn_before = false;  // the row drawn before this one was torn
+  int torn_leak = 0;         // torn rows of the last few hundred, times 256 (a leaky count)
+  uint64_t rows_torn = 0, rows_held = 0;
   PictureInHand frame;  // the picture being drawn, and the one before while the keeper has it (emit_frame)
   Deinterlacer deint;
   bool haveA = false, haveB = false;
@@ -396,6 +412,13 @@ private:
     frame.before.reset();
     frame.now = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
     row_t.assign(s.window.lines, 0);
+    row_noise.assign(s.window.lines, 0);
+    for (int f = 0; f < 2; f++) {
+      shown[f].assign(fieldA.size(), 0);
+      held[f].assign(s.window.lines, 0);
+      shown_ok[f].assign(s.window.lines, 0);
+    }
+    forget_shown();
     part_y = 0;
     filters_change([&] { filt.set_std(s); });
     sep.set_std(s);
@@ -407,7 +430,9 @@ private:
 
   // The picture switches as they now stand, for the line that begins.
   void refresh_switches() {
+    const bool held_before = pic.hold_torn;
     pic = picture.load(std::memory_order_relaxed);
+    if (pic.hold_torn != held_before) forget_shown();  // (what was kept of the rows while it was off is not theirs)
     if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
     // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding
@@ -565,6 +590,7 @@ private:
     l.own = own;
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
+    if (picture && pic.hold_torn) row_noise[static_cast<size_t>(l.k)] = line_noise(ls);
     if (comb) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
@@ -610,10 +636,110 @@ private:
     return reinterpret_cast<uint32_t *>((cur_field == 0 ? fieldA : fieldB).data()) + static_cast<size_t>(k) * o.width;
   }
 
-  // Row k of the field has been drawn. With strips, the frame lines that are now final go out once there are a
-  // strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made with the
-  // row after it too.
+  // ---- Hold torn lines (PictureOpts::hold_torn) ----
+  // A line torn by a burst of interference has, for a stretch of it, samples beyond anything the video reaches (more
+  // than a sync depth under the tip, or over white), and so has its blanking. A line's noise is its longest run of
+  // such blocks of ~4.2 us (a few samples out in each); a line whose tip and back porch are both clean (each within a
+  // depth of its mean) is no torn line however busy its picture (a bright sky, a lamp shone into the camera), and
+  // gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to
+  // kHoldMax frames in a row, while fewer than kBurstLines of the last few hundred rows were torn: more is a weak
+  // signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever the count.
+  static constexpr uint8_t kCleanMost = 2, kBurstBegin = 5, kBurstGoesOn = 3, kHoldMax = 2;
+  static constexpr int kBurstLines = 32;
+  static constexpr double kNoiseBlockUs = 4.2;
+  int noise_block() const { return std::max(16, static_cast<int>(std::lround(kNoiseBlockUs * 1e-6 * fs))); }
+
+  // The discriminator's output, a piece of it, into the ring that line_noise reads (from where the switch went on).
+  void keep_raw(const float *d, size_t cnt) {
+    if (!raw_on) raw_from = n;
+    raw_on = true;
+    ring_put(raw.data(), SampleRings::mask, n, d, cnt);
+    raw_w = n + cnt;
+  }
+
+  // The noise of the line that began at ls (0: not known)
+  uint8_t line_noise(double ls) const {
+    const int64_t i0 = static_cast<int64_t>(std::ceil(ls)), i1 = static_cast<int64_t>(ls + T);
+    if (!raw_on || i0 < static_cast<int64_t>(raw_from) || i1 > static_cast<int64_t>(raw_w) ||
+        static_cast<int64_t>(raw_w) - i0 > static_cast<int64_t>(SampleRings::kLook))
+      return 0;
+    const float span = levels.blank - levels.tip;  // (signed: the way of the picture)
+    if (std::fabs(span) < 0.2f) return 0;
+    const float inv = 1.f / span;
+    const auto at = [&](int64_t i) { return raw[static_cast<size_t>(i) & SampleRings::mask]; };
+    const int B = noise_block(), need = std::max(3, (3 * B + 32) / 64);
+    int run = 0, longest = 0;
+    for (int64_t b = i0; b + B <= i1; b += B) {
+      int out = 0;
+      for (int64_t i = b; i < b + B; i++) {
+        const float u = (at(i) - levels.tip) * inv;  // 0 at the tip, 1 at blanking, ~3.5 at white
+        out += u < -1.f || u > 4.5f;
+      }
+      run = out >= need ? run + 1 : 0;
+      longest = std::max(longest, run);
+    }
+    if (longest <= kCleanMost) return static_cast<uint8_t>(longest);
+    const double us = 1e-6 * fs;
+    const auto clean = [&](double from_us, double to_us) {
+      const int64_t j0 = static_cast<int64_t>(ls + from_us * us), j1 = static_cast<int64_t>(ls + to_us * us);
+      float sum = 0;
+      for (int64_t j = j0; j < j1; j++) sum += at(j);
+      const float mean = sum / static_cast<float>(std::max<int64_t>(1, j1 - j0)), lim = std::fabs(span);
+      for (int64_t j = j0; j < j1; j++)
+        if (std::fabs(at(j) - mean) > lim) return false;
+      return true;
+    };
+    if (clean(1.5, 4.2) && clean(5.6, 8.0)) return kCleanMost;  // the tip, and the back porch with its burst
+    return static_cast<uint8_t>(std::min(longest, 255));
+  }
+
+  // Row k of the field in hand has been drawn: held where it was torn (put back as it was shown a frame ago), and
+  // kept as shown for the frame after.
+  void settle_row(int64_t k) {
+    const int f = cur_field;
+    if (f < 0 || f > 1) return;
+    const size_t W4 = static_cast<size_t>(o.width) * 4, r = static_cast<size_t>(k);
+    uint8_t *row = reinterpret_cast<uint8_t *>(field_row(k));
+    uint8_t *was = shown[f].data() + r * W4;
+    const uint8_t noise = row_noise[r];
+    // (with the comb filter a row is combed with the lines lag above and below it: torn, they tear it too)
+    const int lag = comb ? sep.lag() : 0;
+    uint8_t near = 0;
+    if (lag && k - lag >= 0) near = std::max(near, row_noise[r - static_cast<size_t>(lag)]);
+    if (lag && k + lag < std_->window.lines) near = std::max(near, row_noise[r + static_cast<size_t>(lag)]);
+    const bool torn = noise >= (torn_before ? kBurstGoesOn : kBurstBegin);
+    const bool after = torn_before;  // the row after a torn one has some of it still
+    torn_before = torn;
+    torn_leak += (torn ? 256 : 0) - (torn_leak >> 8);
+    rows_torn += torn;
+    const bool lost = noise >= static_cast<int>(T) / noise_block() - 1;  // noise from end to end
+    if ((torn || after || near >= kBurstBegin) && shown_ok[f][r] && held[f][r] < kHoldMax &&
+        (torn_leak < kBurstLines * 256 || lost)) {
+      held[f][r]++;
+      rows_held++;
+      std::memcpy(row, was, W4);
+      return;
+    }
+    if (!torn) held[f][r] = 0;
+    std::memcpy(was, row, W4);
+    shown_ok[f][r] = 1;
+  }
+
+  // Nothing kept of what was shown: a row is held only from the picture after the one it is next shown in.
+  void forget_shown() {
+    for (int f = 0; f < 2; f++) {
+      std::fill(held[f].begin(), held[f].end(), 0);
+      std::fill(shown_ok[f].begin(), shown_ok[f].end(), 0);
+    }
+    torn_before = false;
+    torn_leak = 0;
+  }
+
+  // Row k of the field has been drawn (held, if it was torn: settle_row). With strips, the frame lines that are now
+  // final go out once there are a strip's worth of them. Final: with smooth lines the frame line below an upper
+  // field's row is made with the row after it too.
   void row_drawn(int64_t k) {
+    if (pic.hold_torn) settle_row(k);
     // the newest sample it was drawn from is the newest taken: that far before the end of the block in hand
     row_t[k] = blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0;
     if (!field_strips) return;
@@ -650,6 +776,7 @@ private:
     field_strips = o.fields && pic.strips;
     part_y = 0;
     std::fill(row_t.begin(), row_t.end(), 0);
+    std::fill(row_noise.begin(), row_noise.end(), 0);
   }
 
   // The field being drawn has ended (DecoderOpts::fields): what is not out yet of its frame goes out. All of it, or
