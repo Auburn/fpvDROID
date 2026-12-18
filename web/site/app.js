@@ -4,7 +4,7 @@ import { BUILD } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 const DEBUG = new URLSearchParams(location.search).has('debug');
-const ADAPTERS = [0x0115, 0x012d, 0x0138].map((productId) => ({ vendorId: 0x2357, productId })) // T4U v3, T3U, T3U Plus
+const ADAPTERS = [0x0115, 0x0116, 0x012d, 0x0138].map((productId) => ({ vendorId: 0x2357, productId })) // T4U v3, T5U Plus, T3U, T3U Plus
   .concat({ vendorId: 0x0bda, productId: 0xb812 }); // 8812BU
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.timeOrigin + performance.now(); // epoch ms, the clock the wasm side stamps with

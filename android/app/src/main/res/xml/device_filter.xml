@@ -2,6 +2,8 @@
 <resources>
     <!-- TP-Link Archer T4U v3 (RTL8812BU) -->
     <usb-device vendor-id="9047" product-id="277" />
+    <!-- TP-Link Archer T5U Plus (RTL8812BU by Realtek's and Linux's driver tables; untested) -->
+    <usb-device vendor-id="9047" product-id="278" />
     <!-- TP-Link Archer T3U (RTL8812BU) -->
     <usb-device vendor-id="9047" product-id="301" />
     <!-- TP-Link Archer T3U Plus (RTL8812BU) -->

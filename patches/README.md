@@ -109,6 +109,10 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
   banks too). They, `WSDR_WEDGE_KEEP`, `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one
   place (`DebugSwitches` in `receiver.cpp`).
+- **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`), which turned it
+  away as "not the requested adapter" (fpvDROID issue 63). Realtek's own 88x2bu driver and Linux's `rtw88_8822bu`
+  list the id as an RTL8822B; not yet tested. wifi-sdr's own udev rules and studio do not have it (fpvDROID uses
+  neither): an upstream change would add it there too.
 
 ## Applying
 

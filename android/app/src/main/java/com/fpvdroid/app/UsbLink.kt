@@ -164,8 +164,8 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     }
 
     // ---------------------------------------------------------------------------------------- connecting
-    private fun ours(d: UsbDevice) = // T4U v3, T3U, T3U Plus; Realtek's own 8812BU id
-        (d.vendorId == 0x2357 && d.productId in setOf(0x0115, 0x012d, 0x0138)) ||
+    private fun ours(d: UsbDevice) = // T4U v3, T5U Plus, T3U, T3U Plus; Realtek's own 8812BU id (res/xml/device_filter.xml)
+        (d.vendorId == 0x2357 && d.productId in setOf(0x0115, 0x0116, 0x012d, 0x0138)) ||
             (d.vendorId == 0x0bda && d.productId == 0xb812)
 
     private fun set(s: State, msg: String = "", why: String = "") {
