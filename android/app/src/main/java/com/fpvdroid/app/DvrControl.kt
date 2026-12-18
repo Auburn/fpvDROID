@@ -47,7 +47,7 @@ internal class DvrControl(
     private val engine: Engine,
     private val recorder: Recorder,
     private val settings: Settings,
-    private val ui: Handler,
+    ui: Handler,
     /** A clip has been saved, or has failed while it was made: what to say (already in the log). */
     private val finished: (String) -> Unit,
     /** No clip could be started: what to say (null: the failure did not say why). */
@@ -64,7 +64,7 @@ internal class DvrControl(
     // One automatic attempt per feed and standard, including encoder failures and clips stopped by hand. A channel
     // switch re-arms it ([tuned]) even when the new picture replaces the old between screen draws.
     private var attempted: Pair<PictureFeed, VideoStd>? = null
-    private var closed = false
+    private val offUi = OffUi(ui)
 
     val state: RecordState
         get() {
@@ -112,22 +112,20 @@ internal class DvrControl(
     }
 
     /** The hardware encoders, asked of the phone once. */
-    fun findEncoders() = offUi("DVR formats", recorder::formats, {
+    fun findEncoders() = offUi.run("DVR formats", recorder::formats, {
         engine.log("DVR: encoder discovery failed ($it)")
         emptyMap()
     }, encodersFound)
 
     /** The clips counted again: when the app comes back (the file app may have deleted some), when the DVR tab
      * opens, when a clip has been saved. */
-    fun countClips() = offUi("DVR clips", recorder::clips, {
+    fun countClips() = offUi.run("DVR clips", recorder::clips, {
         engine.log("DVR: clips not counted ($it)")
         null
     }) { clips -> clips?.let(clipsCounted) }
 
     /** The activity has gone: nothing more is said of what comes back. */
-    fun close() {
-        closed = true
-    }
+    fun close() = offUi.close()
 
     private fun start(s: VideoStd) {
         attempted = feed to s
@@ -135,7 +133,7 @@ internal class DvrControl(
             making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, settings.recordingBitrate) { result ->
                 making = null
                 engine.log(result)
-                if (!closed) {
+                if (!offUi.closed) {
                     finished(result)
                     countClips()
                 }
@@ -143,12 +141,5 @@ internal class DvrControl(
         } catch (e: Exception) {
             refused(e.message)
         }
-    }
-
-    private fun <T> offUi(name: String, ask: () -> T, failed: (RuntimeException) -> T, then: (T) -> Unit) {
-        Thread({
-            val answer = try { ask() } catch (e: RuntimeException) { failed(e) }
-            ui.post { if (!closed) then(answer) }
-        }, name).start()
     }
 }

@@ -153,6 +153,41 @@
     <string name="picture_delay_queued">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, before the display</string>
     <string name="picture_delay_display">%1$.0f Hz display</string>
 
+    <!-- the button at the foot of the Signal tab, and the rows it shows under it -->
+    <string name="dev_options">Developer options</string>
+    <string name="dev_options_hide">Hide developer options</string>
+    <string name="dev_capture_length">IQ capture length</string>
+    <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
+    <string name="dev_capture_length_detail">About %1$s at %2$d MS/s, both antennas, before packing</string>
+    <string name="dev_capture">IQ capture</string>
+    <string name="dev_capture_detail">The watched channel\'s raw samples and the app\'s logs, packed into one .zip for kp_replay</string>
+    <string name="dev_capture_button">Capture</string>
+    <!-- on the button while a capture runs, and while a capture or the logs are being saved -->
+    <string name="dev_capture_running">Capturing</string>
+    <string name="dev_saving">Saving</string>
+    <string name="dev_capture_waiting">Waiting for a watched channel. It starts with the next samples</string>
+    <!-- "Capturing 1.2 of 5 s" -->
+    <string name="dev_capture_progress">Capturing %1$.1f of %2$.0f s</string>
+    <!-- "Packing into Download/fpvDROID, 40%" -->
+    <string name="dev_capture_saving">Packing into %1$s, %2$d%%</string>
+    <!-- "Saved rec-20261217-134602.zip · 590 MB" -->
+    <string name="dev_capture_saved">Saved %1$s · %2$s</string>
+    <string name="dev_capture_saved_cut">Cut short when the adapter closed. Saved what came: %1$s · %2$s</string>
+    <string name="dev_capture_no_room">Not enough room on the phone: %1$s needed, %2$s free</string>
+    <string name="dev_capture_not_written">Not captured: the app could not write its file</string>
+    <string name="dev_capture_not_saved">Not saved: %1$s</string>
+    <!-- why a save to Download/fpvDROID failed, after "Not saved:" -->
+    <string name="dev_cannot_create">Cannot create the file</string>
+    <string name="dev_cannot_publish">Cannot publish the file</string>
+    <string name="dev_logs">Logs</string>
+    <string name="dev_logs_detail">The app\'s log and Android\'s log of it, in one text file</string>
+    <!-- "Saved fpvdroid-log-20261217-134602.txt in Download/fpvDROID" -->
+    <string name="dev_logs_saved">Saved %1$s in %2$s</string>
+    <string name="dev_logs_failed">Not saved: %1$s</string>
+    <string name="dev_files">Saved files</string>
+    <string name="dev_open">Open</string>
+    <string name="dev_no_folder_app">No app on this phone shows folders. The files are in %1$s.</string>
+
     <!-- ======================================================================== Spectrum tab -->
     <string name="picker_channels">Channels</string>
     <string name="sweep">Sweep</string>

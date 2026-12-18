@@ -237,6 +237,25 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = PHONE)
     fun signalManualGain() = shoot("signal_gain", Tab.SIGNAL, live, 2400, 1080, { tuned(); gainAuto = false; gainDb = 24f })
 
+    @Test @Config(qualifiers = PHONE)
+    fun signalDeveloperOptions() = shoot("signal_dev", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = Diversity.COMBINE }) { menu ->
+        devOptions(menu, 2400, 1080, live.copy(dev = DevState(CaptureState.Capturing("rec-20261217-134602", 1.2, 5.0),
+            LogsState.Saved("fpvdroid-log-20261217-134540.txt"))))
+    }
+
+    /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its foot. */
+    private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState) {
+        fun all(v: View): List<View> = listOf(v) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
+        val button = all(menu).filterIsInstance<PillButton>().first { it.text.toString() == menu.context.getString(R.string.dev_options) }
+        button.performClick()
+        menu.render(state)
+        layout(menu, w, h)
+        shadowOf(Looper.getMainLooper()).idle()
+        val page = button.parent as View
+        val scroller = page.parent as android.widget.ScrollView
+        scroller.scrollTo(0, page.height - scroller.height)
+    }
+
     /** A band picture as the radio draws it: the floor at 0 dB with a little noise, a hump for each carrier. */
     private fun spectrumOf(vararg carriers: Carrier, at: Double = 0.0, sweeps: Int = 2, lo: Int = 5635, hi: Int = 5955,
                            signals: List<Signal> = emptyList()): Spectrum {

@@ -58,6 +58,9 @@ enum class Diversity(val code: Int) { BEST(2), COMBINE(1) }
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
 
+    /** Every setting kept, by its key: for a bug report ([AppLogs]). */
+    fun all(): Map<String, Any?> = prefs.all.toSortedMap()
+
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')

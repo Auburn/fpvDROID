@@ -1,5 +1,10 @@
 # The C2H wedge and the 40 MS/s deadlines: lab record
 
+(2026-12-17: the onboard pulse, the per-packet deadline, the skip of a late bank, the 4 us guard and the stale count
+recorded here are wifi-sdr's own since its main of 2026-12-15, in wifi-sdr's names: `rxdma_pulse_us` for
+`unwedge_us`, `skip_late_us` for `skip_late`, `RxStatus::drops` for `mid_drops`, `rxdma_pulses` and `rxdma_stalls`
+for `unwedged`. [README.md](README.md) says what is still fpvDROID's.)
+
 What was tried and measured behind fpvDROID's additions to `wifi-sdr-0001-playrx-stream.patch` (its comments
 marked `fpvDROID:`). [README.md](README.md) says what the patch carries, and the code comments give each rule
 with its reason. The numbers behind them are here, in the order the work went.

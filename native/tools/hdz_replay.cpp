@@ -1,5 +1,6 @@
 // hdz_replay: the HDZero decoder (dsp/hdz) over a recording on a PC: one of the app's (recording.h: REC.cs16 and, with
-// both antennas, REC_b.cs16), or kp_gen --hdz's. kepyur's tool (github.com/gilankpam/kepyur, GPL-2.0:
+// both antennas, REC_b.cs16; an IQ capture from its Signal tab, REC.zip unzipped: REC.pk48 and REC_b.pk48, the two
+// antennas of one file, iq_file.h), or kp_gen --hdz's. kepyur's tool (github.com/gilankpam/kepyur, GPL-2.0:
 // native/tools/hdz_replay.cpp at 8eeb161), here with the VTX's modes (dsp/hdz/mode.h), the OSD drawn as the app draws
 // it (--osd-font), and without its picture-stream dumps for the Python comparison (--bits, --from-bits,
 // --coef-from-bits).
@@ -56,6 +57,7 @@
 #include "band.h"
 #include "blocks.h"
 #include "hdz.h"
+#include "iq_file.h"
 #include "osd_draw.h"
 #include "select.h"
 
@@ -131,12 +133,11 @@ bool load_bmp(const char *path, std::vector<uint32_t> &px, int &w, int &h) {
 // The band to decode in: --band's, or the one the recording's first kPairs (from --start) show (the wide if neither).
 hdz::Band band_of_recording(const Args &a) {
   if (a.band) return *a.band;
-  FILE *f = std::fopen(a.rec, "rb");
-  if (!f) die("cannot open ", a.rec);
+  kp::IqFile f;
+  if (!f.open(a.rec)) die("cannot open ", a.rec);
   std::vector<int16_t> iq(2 * hdz::BandProbe::kPairs);
-  if (a.start > 0) std::fseek(f, long(a.start * 40e6) * 4, SEEK_SET);
-  const size_t got = std::fread(iq.data(), 4, hdz::BandProbe::kPairs, f);
-  std::fclose(f);
+  if (a.start > 0) f.seek(uint64_t(a.start * 40e6));
+  const size_t got = f.read(iq.data(), hdz::BandProbe::kPairs);
   const auto at = [&](size_t i) { return std::complex<float>(iq[2 * i], iq[2 * i + 1]); };
   const hdz::Band shown = hdz::band_shown(got, at).value_or(hdz::Band::Wide);
   if (shown == hdz::Band::Narrow) std::fprintf(stderr, "hdz_replay: the narrow band (17 MS/s)\n");
@@ -150,17 +151,16 @@ int replay(const Args &a) {
     int fw = 0, fh = 0;
     if (!load_bmp(a.osd_font, px, fw, fh) || !painter.set_font(px.data(), fw, fh)) die("not a font: ", a.osd_font);
   }
-  FILE *in = std::fopen(a.rec, "rb");
-  if (!in) die("cannot open ", a.rec);
+  kp::IqFile in, in_b;
+  if (!in.open(a.rec)) die("cannot open ", a.rec);
   // --seq and --lose go by the adapter's banks: read a bank at a time, from a whole bank on
   constexpr size_t kBank = 8192;
   const bool by_bank = a.seq || a.lose > 0;
   const size_t chunk = by_bank ? kBank : a.chunk;
   const long start = by_bank ? long(a.start * 40e6) / long(kBank) * long(kBank) : long(a.start * 40e6);
-  if (start > 0 && std::fseek(in, start * 4, SEEK_SET) != 0) die("cannot seek in ", a.rec);
-  FILE *in_b = a.b ? std::fopen(a.b, "rb") : nullptr;
-  if (a.b && !in_b) die("cannot open ", a.b);
-  if (in_b && start > 0 && std::fseek(in_b, start * 4, SEEK_SET) != 0) die("cannot seek in ", a.b);
+  if (start > 0 && !in.seek(uint64_t(start))) die("cannot seek in ", a.rec);
+  if (a.b && !in_b.open(a.b)) die("cannot open ", a.b);
+  if (a.b && start > 0 && !in_b.seek(uint64_t(start))) die("cannot seek in ", a.b);
   std::vector<uint32_t> seq;  // --seq: each bank's number
   if (a.seq) {
     FILE *f = std::fopen(a.seq, "rb");
@@ -177,7 +177,7 @@ int replay(const Args &a) {
   hdz::Decoder dec({a.offset, a.avg, ants, band_of_recording(a), a.hide, a.hide_colour});
   dec.set_strips(a.strips);
   hdz::AntennaPrep prep;
-  std::vector<int16_t> buf(2 * chunk), buf_b(in_b ? 2 * chunk : 0);
+  std::vector<int16_t> buf(2 * chunk), buf_b(a.b ? 2 * chunk : 0);
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
   const hdz::Mode *last_mode = nullptr;
   uint64_t pairs = 0, last_at = 0, repeats = 0;
@@ -208,10 +208,10 @@ int replay(const Args &a) {
     }
     for (size_t i = 0; i < 2 * n; i++) x[i] = int16_t(std::lrint(std::clamp(x[i] + noise_sd * gauss(rng), -32768.f, 32767.f)));
   };
-  while (left && (got = std::fread(buf.data(), 4, std::min<uint64_t>(left, chunk), in)) > 0) {
+  while (left && (got = in.read(buf.data(), std::min<uint64_t>(left, chunk))) > 0) {
     if (a.snr) add_noise(buf.data(), got);
-    if (in_b) {
-      const size_t got_b = std::fread(buf_b.data(), 4, got, in_b);
+    if (a.b) {
+      const size_t got_b = in_b.read(buf_b.data(), got);
       if (a.snr) add_noise(buf_b.data(), got_b);
       if (got_b < got) {
         std::fprintf(stderr, "hdz_replay: %s is shorter than %s: stopped after %.3f s\n", a.b, a.rec, double(pairs + got_b) / 40e6);
@@ -226,7 +226,7 @@ int replay(const Args &a) {
         prep.process(buf_b.data(), got);
       }
     }
-    const int16_t *b = in_b && !a.select ? buf_b.data() : nullptr;
+    const int16_t *b = a.b && !a.select ? buf_b.data() : nullptr;
     // --lose: this bank is lost (one to three in a row). --seq: banks the stream lost before this one
     bool lost = a.lose > 0 && (losing > 0 || std::generate_canonical<double, 32>(lose_rng) < a.lose / 2 * double(got) / 40e6);
     if (lost) losing = losing > 0 ? losing - 1 : int(lose_rng() % 3);
@@ -243,8 +243,6 @@ int replay(const Args &a) {
     while (last_mode && (pairs - last_at) * last_mode->fps() >= double(repeats + 2) * 40e6)
       out_frame(last.data(), last.size()), repeats++;
   }
-  std::fclose(in);
-  if (in_b) std::fclose(in_b);
   if (a.frames && std::fflush(stdout) != 0) die("cannot write frames");
   FILE *const to = a.frames ? stderr : stdout;
   const hdz::Status st = dec.status();
@@ -262,16 +260,15 @@ int replay(const Args &a) {
 
 int bench(const Args &a) {
   const auto load = [&](const char *name) {  // the part --start / --seconds name
-    FILE *f = std::fopen(name, "rb");
-    if (!f) die("cannot open ", name);
+    kp::IqFile f;
+    if (!f.open(name)) die("cannot open ", name);
     std::vector<int16_t> iq;
-    if (a.start > 0 && std::fseek(f, long(a.start * 40e6) * 4, SEEK_SET) != 0) die("cannot seek in ", name);
+    if (a.start > 0 && !f.seek(uint64_t(a.start * 40e6))) die("cannot seek in ", name);
     const size_t most = size_t(std::min(a.seconds * 40e6, 1e18));
     int16_t buf[8192];
     size_t got;
-    while (iq.size() / 2 < most && (got = std::fread(buf, 4, std::min<size_t>(4096, most - iq.size() / 2), f)) > 0)
+    while (iq.size() / 2 < most && (got = f.read(buf, std::min<size_t>(4096, most - iq.size() / 2))) > 0)
       iq.insert(iq.end(), buf, buf + 2 * got);
-    std::fclose(f);
     return iq;
   };
   std::vector<int16_t> iq = load(a.rec), iq_b;

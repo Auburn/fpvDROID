@@ -63,6 +63,8 @@ data class MenuState(
     val videoStd: VideoStd? = null,
     /** The Record button (DvrControl): once a clip is started, Stop stays through a loss of sync. */
     val record: RecordState = RecordState.Off,
+    /** The Signal tab's Developer options (DevTools): an IQ capture and the logs, saved to the phone. */
+    val dev: DevState = DevState(),
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -111,6 +113,14 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onSpectrumSpan() {}
         /** The DVR tab was opened: its count of the clips is wanted ([setDvrClips]). */
         fun onDvrTab() {}
+        /** Developer options: capture the next [seconds] of the watched channel's IQ ([DevTools.startCapture]). */
+        fun onCapture(seconds: Double) {}
+        /** ... take back a capture still waiting for samples. */
+        fun onCancelCapture() {}
+        /** ... save the logs to the phone. */
+        fun onSaveLogs() {}
+        /** ... show the folder they are saved to. */
+        fun onOpenDevFolder() {}
         /** A finger has come down somewhere on the menu. */
         fun onTouched() {}
         fun onStatusAction()
@@ -206,6 +216,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var gainApplied = s.gainDb   // the manual gain the radio was last told
     private lateinit var gainDivider: View
     private val stats = label(ctx, "", 12.5f, Skin.TEXT_2)
+    private lateinit var devOptions: DevOptions
 
     // Everything the pages read while they are built has to be declared above this point: Kotlin runs property
     // initialisers and init blocks in the order they are written.
@@ -805,6 +816,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })
+        devOptions = DevOptions(p, s, on, ::showRows)
         return p
     }
 
@@ -933,6 +945,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
         }
         if (stats.text.toString() != st.stats) stats.text = st.stats
+        devOptions.render(st.dev)
         spectrumPage.render(st)
     }
 }

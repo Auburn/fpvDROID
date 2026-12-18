@@ -77,11 +77,17 @@ if(FPVDROID_RADIO)
   target_compile_options(fpvdroid_radio PRIVATE -O2 -Wall -Wextra)
 endif()
 
+# wifi-sdr's pk48 (header only: src/pk48.h), the IQ capture's packing (radio/capture_pack.h) and its reading back
+# (tools/iq_file.h), with the radio or without it. Last on a target's path: wifi-sdr's src has a recording.h of its own.
+add_library(wsdr_pk48 INTERFACE)
+target_include_directories(wsdr_pk48 INTERFACE ${FPVDROID_ROOT}/third_party/wifi-sdr/src)
+
 # ---- desktop tools ----
 if(NOT ANDROID)
   find_package(Threads REQUIRED)
   add_executable(kp_replay tools/kp_replay.cpp)
-  target_link_libraries(kp_replay PRIVATE fpvdroid_dsp)
+  target_include_directories(kp_replay PRIVATE radio)  # capture_pack.h: the LA words (tools/iq_file.h)
+  target_link_libraries(kp_replay PRIVATE fpvdroid_dsp wsdr_pk48)
   target_compile_options(kp_replay PRIVATE -O2 -Wall)
   add_executable(kp_gen tools/kp_gen.cpp)  # a synthetic transmitter: recordings to test with, no hardware
   target_link_libraries(kp_gen PRIVATE fpvdroid_dsp hdz_dsp)  # the digital transmitter's FFT; HDZero's tables
@@ -89,7 +95,7 @@ if(NOT ANDROID)
   # the HDZero decoder over a recording (kepyur's hdz_replay, with the VTX's modes and the app's OSD drawing)
   add_executable(hdz_replay tools/hdz_replay.cpp radio/osd_draw.cpp)
   target_include_directories(hdz_replay PRIVATE radio dsp)
-  target_link_libraries(hdz_replay PRIVATE hdz_dsp)
+  target_link_libraries(hdz_replay PRIVATE hdz_dsp wsdr_pk48)
   target_compile_options(hdz_replay PRIVATE -O2 -Wall)
   if(TARGET fpvdroid_render)
     add_executable(kp_render tools/kp_render.cpp)  # the app's renderer off screen (needs EGL + OpenGL ES 3)
@@ -126,8 +132,8 @@ if(NOT ANDROID)
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
                  radio/fallback_policy.cpp radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp
                  radio/recording.cpp radio/steps.cpp)
-  target_include_directories(kp_radio_tests PRIVATE radio tests)
-  target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_include_directories(kp_radio_tests PRIVATE radio tests tools)
+  target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
   # the analog Auto gain's rule on level traces, through a model of the receiver's limiter

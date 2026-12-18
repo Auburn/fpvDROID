@@ -13,6 +13,7 @@
 //   below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
 //   Path B of one of the app's recordings (NAME_b.cs16, recording.h) without a .json of its own: path A's, NAME.json.
+//   An IQ capture from the app's Signal tab (NAME.zip, unzipped): NAME.pk48 is path A, NAME_b.pk48 path B (iq_file.h).
 //   The carrier: where the scanner finds video, or for one of the app's recordings too weak for it, where the app
 //   watched it (the .json's shift_hz); --offset HZ to say.
 //   --flash MHZ: the transmitter's frequency down by MHZ for half of every 1/7 s, as when its sync levels jump with
@@ -54,6 +55,7 @@
 #include <vector>
 
 #include "dc_restore.h"
+#include "iq_file.h"
 #include "log.h"
 #include "recording_meta.h"
 #include "spectrum.h"
@@ -224,19 +226,19 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", meta.file.c_str(),
                  fs_asked / 1e6);
   const double fs = meta.fs;
-  FILE *f = std::fopen(file.c_str(), "rb");
-  if (!f) {
+  IqFile f;
+  if (!f.open(file)) {
     std::perror(file.c_str());
     return 1;
   }
-  std::fseek(f, static_cast<long>(start * fs) * 4, SEEK_SET);
+  f.seek(static_cast<uint64_t>(start * fs));
   const size_t total = seconds > 0 ? static_cast<size_t>(seconds * fs) : SIZE_MAX;
 
   std::vector<int16_t> raw(2 * 65536);
   std::vector<cf> x(65536);
   double mix_ph = 0;
   auto read_block = [&](size_t want, size_t at = 0) -> size_t {  // into x from x[at]
-    const size_t n = std::fread(raw.data(), 4, std::min<size_t>(want, 65536 - at), f);
+    const size_t n = f.read(raw.data(), std::min<size_t>(want, 65536 - at));
     for (size_t i = 0; i < n; i++) x[at + i] = cf(raw[2 * i] / 16.f, raw[2 * i + 1] / 16.f);
     if (mix != 0)
       for (size_t i = at; i < at + n; i++) {
@@ -248,7 +250,7 @@ int main(int argc, char **argv) {
 
   // ---- scanner view of the first 25 ms: humps + sync check ----
   {
-    const long pos = std::ftell(f);
+    const uint64_t pos = f.tell();
     const size_t want = static_cast<size_t>(0.1 * fs);
     std::vector<cf> buf;
     while (buf.size() < want) {
@@ -270,7 +272,7 @@ int main(int argc, char **argv) {
                    vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock, vc.dev_mhz);
       if (std::isnan(offset) && vc.video) offset = h.offset_hz;
     }
-    std::fseek(f, pos, SEEK_SET);
+    f.seek(pos);
   }
   if (std::isnan(offset)) {  // no video found: where the app watched the carrier (one of its own), else -1 MHz
     if (!std::isnan(meta.shift)) {
@@ -304,7 +306,7 @@ int main(int argc, char **argv) {
     const double noise_total = p / std::pow(10, cnr / 10) * (fs / 18e6);
     if (cnr > 0) noise_sd = static_cast<float>(std::sqrt(noise_total / 2));
     noise_0db = std::sqrt(p * (fs / 18e6) / 2);
-    std::fseek(f, static_cast<long>(start * fs) * 4, SEEK_SET);
+    f.seek(static_cast<uint64_t>(start * fs));
     std::fprintf(stderr, "adding noise: sd %.1f per component (input power %.1f)\n", noise_sd, p);
   } else if (fades.per_s > 0) {
     std::fprintf(stderr, "--fades without --cnr or --fade: the recording's own noise fades with its signal\n");
@@ -329,7 +331,7 @@ int main(int argc, char **argv) {
   const auto t0 = std::chrono::steady_clock::now();
   // The stream's next block: the recording, round its loop (--loop), without what goes missing (--drop).
   size_t src = 0, drop_i = 0;  // the next sample from the replay's start; the next of the drops
-  auto seek_src = [&] { std::fseek(f, (static_cast<long>(start * fs) + static_cast<long>(src)) * 4, SEEK_SET); };
+  auto seek_src = [&] { f.seek(static_cast<uint64_t>(start * fs) + src); };
   auto next_block = [&](size_t want) -> size_t {
     size_t n = 0;
     while (n < want) {

@@ -4,8 +4,8 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 [readme](../README.md) is the short version for people who use the app.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
-streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (fork:
-`gilankpam/wifi-sdr`, branch `kepyur-base`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
+streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
+patch: [patches/README.md](../patches/README.md)) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
 
@@ -159,6 +159,49 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   the size the gain goes by: the stronger antenna's samples, rms, less their DC line (the adapter's offset, about 10
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
   50 after 0.15 s (at once from 18).
+
+  Under the numbers, **Developer options** shows four more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
+  capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
+  app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
+  only its own files there), where the phone's file app shows it and it can be shared. The DSP thread writes the
+  radio's debug recording (`native/radio/recording.h`, which the `record` extra also asks for: `.cs16`, `_b.cs16`,
+  `.seq`, `.json`, 320 MB a second at 40 MS/s) into the app's own folder, the quickest place for it. The app asks the
+  radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`: the
+  request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
+  adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
+  Once it has ended, a worker packs the two `.cs16` files losslessly as wifi-sdr's pk48
+  (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0) straight into the
+  zip, in the banks and to the instants the radio's `.json` gives, adds that `.json` (rewritten for the `.pk48`
+  in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples` and
+  `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
+  for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
+  it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
+  at the sample rate set and 200 MB more.
+
+  Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
+  name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
+  it as it is (a capture of fpvDROID 1.0.1 has no file header, which `pk48.py` now wants; `iq_file.h` still reads
+  it). How it was chosen (2026-12-17, lossless every one; 1 s of the app's recordings with both antennas, the size
+  of the two `.cs16` files over the packed one; speed on one core of the Pixel 8 Pro):
+
+  | Recording | pk48 | zip (deflate -1) | zip (deflate -6) | pk48, then deflate -1 |
+  |---|---|---|---|---|
+  | analog on the G7, gain 15 / 30 / 45 | 3.27 / 2.75 / 1.98 | 2.70 / 2.22 / 1.65 | 3.22 / 2.49 / 1.74 | 3.57 / 2.94 / 2.09 |
+  | HDZero 540p90 crop, Pixel, gain 21 | 2.20 | 1.85 | 1.98 | 2.30 |
+  | HDZero 1080p30, Pixel, gain 0 (strong) | 1.64 | 1.44 | 1.48 | 1.68 |
+  | an empty channel, gain 15 | 3.18 | 2.62 | 3.10 | 3.46 |
+  | MB of `.cs16` a second, Pixel 8 Pro | 1780 to 1820 (1040 on a middle core) | 75 to 85 | 5 to 6 | 90 to 110 |
+
+  So for 5 s at 40 MS/s (1.6 GB) pk48 leaves 0.5 to 1 GB, and the whole save (reading, packing, the zip into
+  Download/fpvDROID) took 0.9 s for 1 s of capture on the Pixel 8 Pro (2026-12-17, by the `pack` extra below): 4 to
+  5 s for 5 s. Zip's deflate alone took 20 to 28 s for 5 s and left a fifth more, its default level minutes. Deflate over the pk48 adds ~7 % for ten times the time: the samples are
+  stored in the zip as packed. The comparison tool and its runs: `logs/devopts/pkcmp.cpp` in the worktree it was made
+  in (not in the repository). `--es pack NAME` makes a zip of a recording already in the app's folder (the `record`
+  extra's, say), as the capture does.
+
+  **Logs** saves `fpvdroid-log-YYYYMMDD-HHMMSS.txt` there: the app's version, the phone, its Android and the app's
+  settings, then `fpvdroid.log` (its last 16 MB) and Android's log of the app (`logcat -d`, the app's own lines: a
+  crash's stack is there). **Open** shows the folder (`DevFolder.kt`).
 
 A scan marks a channel as found when a picture locks on the signal there. A strong analog transmitter close by (a
 quad on the table next to the phone) can show a copy of itself a few dB weaker beside it, whose picture locks too:

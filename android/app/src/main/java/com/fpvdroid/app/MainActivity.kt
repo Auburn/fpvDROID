@@ -51,6 +51,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private lateinit var settings: Settings
     private val words = StatusWords(this)
     private lateinit var dvr: DvrControl
+    private lateinit var dev: DevTools
     private lateinit var link: UsbLink
 
     private lateinit var root: FrameLayout
@@ -129,8 +130,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             }
         }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
             encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) })
-        engine.init(dataDir().absolutePath + "/fpvdroid.log")
+        val logFile = File(dataDir(), "fpvdroid.log")
+        engine.init(logFile.absolutePath)
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
+        dev = DevTools(this, engine, settings, ui, logFile)
         phone = PhoneState(this, engine::log)
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
@@ -161,6 +164,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * USB debugging: [--es env WSDR_URB_DEPTH=64,OTHER=1] (wifi-sdr / devourer switches, in place from the next
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
+     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.cs16, NAME.json and the rest, made into
+     * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once
+     * it is).
      */
     private fun handleIntent(i: Intent?) {
         i ?: return
@@ -201,6 +207,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             engine.log("debug: display refresh ${refreshOverride?.word ?: "as the settings say"}")
             asked = null
             if (::video.isInitialized) matchDisplay()
+        }
+        i.getStringExtra("pack")?.let { name ->
+            engine.log("debug: pack $name")
+            dev.saveRecording(File(dataDir(), name).absolutePath)
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
@@ -266,6 +276,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onDestroy() {
         dvr.close()
+        dev.close()
         ui.removeCallbacksAndMessages(null)
         link.stop()
         super.onDestroy()
@@ -439,6 +450,28 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onDvrTab() = dvr.countClips()
 
+    // ---------------------------------------------------------------------------------------- developer options
+    override fun onCapture(seconds: Double) {
+        dev.startCapture(seconds)
+        refresh()
+    }
+
+    override fun onCancelCapture() {
+        dev.cancelCapture()
+        refresh()
+    }
+
+    override fun onSaveLogs() {
+        dev.saveLogs()
+        refresh()
+    }
+
+    override fun onOpenDevFolder() = dev.anySaved { any ->
+        // the folder is made with the first file saved there: before that, Download
+        if (!DevFolder.SHARED.open(this, made = any))
+            toast(getString(R.string.dev_no_folder_app, DevFolder.PATH))
+    }
+
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testRunning) return
         scanOnReturn = false
@@ -571,7 +604,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val running = link.state == UsbLink.State.RUNNING
         val base = if (running) radioState() else linkState()
         dvr.update(base.videoStd, watchingOnScreen())
-        val st = base.copy(record = dvr.state)
+        dev.poll()   // whatever the adapter is doing: a capture is cut short by its closing
+        val st = base.copy(record = dvr.state, dev = dev.state)
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)

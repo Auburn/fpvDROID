@@ -1,5 +1,6 @@
 // fpvDROID radio: the watch's debug recording, the samples as they came in (Radio::record(), for kp_replay).
 #pragma once
+#include <atomic>
 #include <complex>
 #include <cstdint>
 #include <cstdio>
@@ -21,7 +22,8 @@ using cf = std::complex<float>;
 // PREFIX_b.cs16 has no .json of its own: kp_replay takes PREFIX.json for it, the paths' rate and centre being one.
 // And PREFIX.seq: the number of every bank written (BankMeta::seq, 4 bytes each as the machine has them), so that
 // the recording shows where the stream lost banks while it was made: their samples are not in it, and the numbers
-// step over them (a number going back: the stream restarted). The .json names it and the samples a bank has:
+// step over them (a number going back: the stream restarted). The .json names it, and always says the samples a
+// bank has:
 //   ...,"seq":"PREFIX.seq","bank_samples":8192}
 // hdz_replay --seq stands placeholders in for the lost banks, as the app's HDZero watch does.
 //  - A request is taken up by the next bank (only a watch gives banks), and its seconds are counted at that bank's
@@ -34,10 +36,14 @@ using cf = std::complex<float>;
 //    cannot: none, and the .json does not name one.
 //  - Path B is asked for (bank()'s path_b) only for the banks written to PREFIX_b.cs16: the radio unpacks it only
 //    when something needs it.
-//  - close() (the radio closing, and the destructor): a recording cut short keeps what was written, without its
-//    .json (kp_replay then needs --fs). A request still waiting stays for the next watch.
+//  - close() (the radio closing, and the destructor): a recording cut short keeps what was written, and its .json
+//    says so: ...,"cut_short":true} (its gain the one of the last bank written). A request still waiting stays for
+//    the next watch.
 //
-// request() is for any thread; the rest is the DSP thread's.
+// progress() says how the recordings stand, for the app (Radio::recording_json, the Signal tab's IQ capture): the
+// request waiting, the recording under way and how far it has got, and how the last one ended.
+//
+// request() and progress() are for any thread; the rest is the DSP thread's.
 class Recording {
 public:
   // What a bank's samples were taken with: the stream's rate, its hardware centre and the carrier's offset from that
@@ -47,6 +53,19 @@ public:
   };
   // Path B's samples of the bank in hand.
   using PathB = std::function<const std::vector<cf> &()>;
+  // How a recording ended: whole; cut short by close() (what was written stays, its .json saying so); or never
+  // begun, its PREFIX.cs16 not to be opened (nothing written).
+  enum class End { None, Whole, Cut, Failed };
+  // "none", "whole", "cut", "failed".
+  static const char *name(End how);
+  // The recordings by their prefixes: the one asked for, the one under way, the last to end.
+  struct Progress {
+    std::string waiting;             // the request waiting for a bank to take it up ("": none)
+    std::string busy;                // the recording under way ("": none)
+    double done_s = 0, total_s = 0;  // ... the seconds of it written, of those it will have
+    std::string last;                // the last recording to end ("": none yet)
+    End last_end = End::None;        // ... and how
+  };
 
   Recording() = default;
   ~Recording() { close(); }
@@ -60,14 +79,16 @@ public:
   // A recording is under way or waiting for the next bank: bank() has something to do (a watch that keeps its samples
   // in another form only unpacks them for it then).
   bool wanted();
-  // A recording under way ends here, without its .json.
+  // A recording under way ends here, cut short.
   void close();
+  Progress progress();
 
 private:
   bool begin(const Stream &s);
-  void end(double gain_db);
+  void finish(End how);  // the files closed and the .json written: Whole or Cut
+  void ended(End how);   // under _m
 
-  std::mutex _m;  // the request
+  std::mutex _m;  // the request, and what progress() reads but _done
   double _req_s = 0;
   std::string _req_prefix;
   // the recording under way
@@ -76,7 +97,14 @@ private:
   size_t _bank = 0;                   // samples in its banks (the first one's)
   std::string _prefix;
   uint64_t _left = 0, _samples = 0;
-  Stream _first{};  // the stream of its first bank
+  Stream _first{};      // the stream of its first bank
+  double _gain_db = 0;  // the gain as of its last bank
+  // for progress()
+  std::atomic<uint64_t> _done{0};  // _samples, as of the last bank
+  uint64_t _total = 0;             // the samples it will have
+  bool _busy = false;
+  std::string _last;
+  End _last_end = End::None;
 };
 
 }  // namespace kp

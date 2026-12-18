@@ -22,6 +22,7 @@
 
 #include "bank_order.h"
 #include "blind_spot_repair.h"
+#include "capture_pack.h"
 #include "combine.h"
 #include "decode_queue.h"
 #include "decoder_helps.h"
@@ -29,6 +30,7 @@
 #include "frame_gate.h"
 #include "gain_control.h"
 #include "hdz_gain.h"
+#include "iq_file.h"
 #include "log.h"
 #include "recording.h"
 #include "steps.h"
@@ -701,16 +703,25 @@ static void recording_writes_both_paths_then_its_json() {
   RecPaths p;
   Recording r;
   const Recording::Stream s{40e6, 5770e6, -1e6, 15};
+  Recording::Progress g = r.progress();
+  CHECK(g.waiting.empty() && g.busy.empty() && g.last.empty() && g.last_end == Recording::End::None);
   r.bank(s, seq++, p.a, p.path_b);  // nothing asked for: nothing written, path B left alone
   CHECK(p.asked_b == 0 && file_size(pre + ".cs16") < 0);
   r.request(1.0 / 1024, pre);  // 39062.5 samples at 40 MS/s: 9 banks and 2198 samples of a 10th
+  g = r.progress();
+  CHECK(g.waiting == pre && g.busy.empty() && g.done_s == 0 && g.total_s == 0);
   for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 9 && file_size(pre + ".cs16") >= 0 && file_size(pre + ".json") < 0);
+  g = r.progress();  // under way: how far, in the seconds of its first bank's rate
+  CHECK(g.waiting.empty() && g.busy == pre && g.last.empty() && g.last_end == Recording::End::None);
+  CHECK(std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12 && std::fabs(g.total_s - 39062 / 40e6) < 1e-12);
   Recording::Stream last = s;
   last.centre_hz = 5775e6, last.gain_db = 9;
   seq += 2;  // (two banks lost before this one)
   r.bank(last, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 10);
+  g = r.progress();  // ended whole: its .json is written by now
+  CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && g.last == pre && g.last_end == Recording::End::Whole);
   CHECK(file_size(pre + ".cs16") == 39062 * 4 && file_size(pre + "_b.cs16") == 39062 * 4);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
@@ -752,8 +763,8 @@ static void recording_of_path_a_alone() {
 }
 
 // A request waits for the recording under way, the last one asked counts and seconds 0 takes one back; one whose
-// file cannot be written is dropped. close() cuts a recording short (what was written stays, no .json) and leaves
-// the request waiting for the next watch.
+// file cannot be written is dropped. close() cuts a recording short (what was written stays, and its .json says
+// so) and leaves the request waiting for the next watch.
 static void recording_requests_wait_and_close_cuts_short() {
   uint32_t seq = 100;  // the banks' numbers
   TempDir d;
@@ -763,26 +774,150 @@ static void recording_requests_wait_and_close_cuts_short() {
   r.request(1, d / "missing/folder/rec");
   r.bank(s, seq++, p.a, p.path_b);
   CHECK(file_size(d / "missing") < 0);
+  Recording::Progress g = r.progress();  // said to have failed, nothing under way or waiting
+  CHECK(g.waiting.empty() && g.busy.empty() && g.last == d / "missing/folder/rec" &&
+        g.last_end == Recording::End::Failed);
   r.request(1.0 / 1024, d / "first");
   r.bank(s, seq++, p.a, p.path_b);  // the dropped request did not stay: this one is taken up
   r.request(1.0 / 1024, d / "second");
+  g = r.progress();  // under way, and another waiting for it to end; the last still the failed one
+  CHECK(g.waiting == d / "second" && g.busy == d / "first" && g.last_end == Recording::End::Failed);
   r.request(1.0 / 1024, d / "third");
   for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);  // the first ends with the 10th bank
   CHECK(file_size(d / "first.json") > 0 && file_size(d / "third.cs16") < 0);
+  g = r.progress();
+  CHECK(g.waiting == d / "third" && g.busy.empty() && g.last == d / "first" && g.last_end == Recording::End::Whole);
   r.bank(s, seq++, p.a, p.path_b);
   r.bank(s, seq++, p.a, p.path_b);
   r.request(1.0 / 1024, d / "fourth");  // waits
   r.close();
-  CHECK(file_size(d / "second.cs16") < 0 && file_size(d / "third.json") < 0);
+  CHECK(file_size(d / "second.cs16") < 0);
+  CHECK(file_text(d / "third.json") ==  // its gain the last bank's; cut_short
+        "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
+        "\"samples\":8192,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"path_b\":\"third_b.cs16\","
+        "\"seq\":\"third.seq\",\"bank_samples\":4096,\"cut_short\":true}\n");
   const long long two_banks = 2 * 4 * static_cast<long long>(kRecBank);
   CHECK(file_size(d / "third.cs16") == two_banks && file_size(d / "third_b.cs16") == two_banks);
+  g = r.progress();  // cut short; the fourth still waiting
+  CHECK(g.waiting == d / "fourth" && g.busy.empty() && g.last == d / "third" && g.last_end == Recording::End::Cut);
+  r.close();  // nothing under way: nothing changes
+  CHECK(r.progress().last == d / "third" && r.progress().last_end == Recording::End::Cut);
   r.bank(s, seq++, p.a, p.path_b);  // the next watch takes the request up
   CHECK(file_size(d / "fourth.cs16") >= 0);
   r.close();
   r.request(1, d / "fifth");
   r.request(0, d / "fifth");
+  CHECK(r.progress().waiting.empty());
   r.bank(s, seq++, p.a, p.path_b);
   CHECK(file_size(d / "fifth.cs16") < 0);
+  CHECK(r.progress().last == d / "fourth" && r.progress().last_end == Recording::End::Cut);
+}
+
+// The IQ capture's packing (capture_pack.h) and its reading back (tools/iq_file.h): wifi-sdr's pk48 decoder (after
+// its file header) and the tools' reader both give every sample of both antennas as the .cs16 files had them, the last
+// bank filled out with zeros and the samples cut where the .json says; the reader also takes a capture of fpvDROID
+// 1.0.1, which had no file header; without path B its fields are 0; what cannot be packed is refused.
+static void a_capture_packs_losslessly_and_reads_back() {
+  TempDir d;
+  const size_t bank = 4096;
+  const uint64_t n = 3 * bank + 1000;  // the last bank part filled
+  std::vector<int16_t> a(2 * n), b(2 * n);
+  std::mt19937 rng(5);
+  for (size_t i = 0; i < 2 * n; i++) {
+    a[i] = static_cast<int16_t>((static_cast<int>(i % 4096) - 2048) * 16);  // every 12-bit value, the extremes too
+    b[i] = static_cast<int16_t>((static_cast<int>(rng() % 61) - 30) * 16);  // noise
+  }
+  const auto write = [](const std::string &path, const std::vector<int16_t> &v) {
+    FILE *f = std::fopen(path.c_str(), "wb");
+    std::fwrite(v.data(), 2, v.size(), f);
+    std::fclose(f);
+  };
+  write(d / "cap.cs16", a);
+  write(d / "cap_b.cs16", b);
+  std::vector<uint8_t> pk;
+  uint64_t read = 0;
+  int calls = 0;
+  const auto into_pk = [&](const uint8_t *p, size_t len, uint64_t r) {
+    pk.insert(pk.end(), p, p + len), read = r, calls++;
+    return true;
+  };
+  const int64_t got = pack_capture(d / "cap.cs16", d / "cap_b.cs16", n, bank, into_pk);
+  CHECK(got == static_cast<int64_t>(pk.size()) && read == 8 * n && calls == 1);
+  // never more than a field's 12 bits of its 16 (and a bank's header and widths): here less (57720 bytes), B's
+  // noise taking 6
+  CHECK(pk.size() < 6 * n && pk.size() > n);
+  // wifi-sdr's decoder: the file header (the banks' length, layout 0: the 8812BU's words), then four banks, the words
+  // as wifi-sdr ships them
+  constexpr size_t kHead = wsdr::pk48::kFileHeader;
+  uint16_t layout = 9;
+  CHECK(wsdr::pk48::read_file_header(pk.data(), pk.size(), &layout) == bank && layout == 0);
+  std::vector<uint64_t> words(4 * bank);
+  size_t at = kHead;
+  for (size_t k = 0; k < 4; k++) {
+    const size_t used = wsdr::pk48::decode(pk.data() + at, pk.size() - at, bank,
+                                           reinterpret_cast<uint8_t *>(words.data() + k * bank), layout);
+    CHECK(used > 0);
+    at += used;
+  }
+  CHECK(at == pk.size());
+  bool same = true, zeros = true;
+  const auto field = [](uint64_t w, int k) { return static_cast<int16_t>(static_cast<uint16_t>((w >> (12 * k)) << 4)); };
+  for (size_t i = 0; i < 4 * bank; i++) {
+    if (i < n)
+      same = same && field(words[i], 0) == a[2 * i] && field(words[i], 1) == a[2 * i + 1] &&
+             field(words[i], 2) == b[2 * i] && field(words[i], 3) == b[2 * i + 1];
+    else
+      zeros = zeros && words[i] == 0;
+  }
+  CHECK(same && zeros);
+  // NAME.pk48 with its .json, as the app's zip has them: path A by its name, path B as NAME_b.pk48; and as fpvDROID
+  // 1.0.1 wrote them, with no file header (old.pk48); one of an 8812CU's words (layout 1) is refused
+  const auto capture = [&](const std::string &name, const uint8_t *p, size_t len) {
+    FILE *f = std::fopen((d / (name + ".pk48").c_str()).c_str(), "wb");
+    std::fwrite(p, 1, len, f);
+    std::fclose(f);
+    std::ofstream(d / (name + ".json").c_str())
+        << "{\"format\":\"pk48\",\"sample_rate\":40000000,\"samples\":" << n << ",\"bank_samples\":" << bank
+        << ",\"path\":\"ab\",\"dma\":4}\n";
+  };
+  capture("cap", pk.data(), pk.size());
+  capture("old", pk.data() + kHead, pk.size() - kHead);
+  std::vector<uint8_t> cu = pk;
+  cu[6] = 1;  // the file header's layout
+  capture("cu", cu.data(), cu.size());
+  const auto read_all = [](IqFile &f, uint64_t from, size_t most) {
+    std::vector<int16_t> v(2 * most);
+    f.seek(from);
+    size_t got_n = 0, step;
+    while (got_n < most && (step = f.read(v.data() + 2 * got_n, std::min<size_t>(777, most - got_n))) > 0) got_n += step;
+    v.resize(2 * got_n);
+    return v;
+  };
+  IqFile fa, fb, fc, fo, fob;
+  CHECK(fa.open(d / "cap.pk48") && fb.open(d / "cap_b.pk48") && fc.open(d / "cap.cs16"));
+  CHECK(fo.open(d / "old.pk48") && fob.open(d / "old_b.pk48") && !IqFile().open(d / "cu.pk48"));
+  CHECK(fa.pairs() == n && fb.pairs() == n && fc.pairs() == n && fo.pairs() == n && fob.pairs() == n);
+  CHECK(read_all(fa, 0, n + 10) == a && read_all(fb, 0, n + 10) == b && read_all(fc, 0, n + 10) == a);
+  CHECK(read_all(fo, 0, n + 10) == a && read_all(fob, 0, n + 10) == b);
+  const std::vector<int16_t> mid_a(a.begin() + 2 * (2 * bank - 5), a.begin() + 2 * (2 * bank + 5));
+  CHECK(read_all(fa, 2 * bank - 5, 10) == mid_a && read_all(fc, 2 * bank - 5, 10) == mid_a);  // across a bank
+  CHECK(fa.tell() == 2 * bank + 5 && fc.tell() == 2 * bank + 5);
+  int16_t one[2];
+  CHECK(fa.seek(n) && fa.read(one, 1) == 0 && !fa.seek(n + 1));
+  CHECK(!IqFile().open(d / "none.pk48") && !IqFile().open(d / "none_b.pk48"));
+  // without path B (none, or none to be opened): its fields 0
+  pk.clear();
+  CHECK(pack_capture(d / "cap.cs16", "", n, bank, into_pk) > 0 && read == 4 * n);
+  CHECK(wsdr::pk48::decode(pk.data() + kHead, pk.size() - kHead, bank, reinterpret_cast<uint8_t *>(words.data()),
+                           layout) > 0);
+  bool b_zero = true;
+  for (size_t i = 0; i < bank; i++) b_zero = b_zero && (words[i] >> 24) == 0 && field(words[i], 0) == a[2 * i];
+  CHECK(b_zero);
+  // refused: a stop from `out`, a bank no multiple of 32, path A shorter than asked, no path A
+  CHECK(pack_capture(d / "cap.cs16", d / "cap_b.cs16", n, bank, [](const uint8_t *, size_t, uint64_t) { return false; }) == -1);
+  CHECK(pack_capture(d / "cap.cs16", d / "cap_b.cs16", n, 100, into_pk) == -1);
+  CHECK(pack_capture(d / "cap.cs16", d / "cap_b.cs16", n + 1, bank, into_pk) == -1);
+  CHECK(pack_capture(d / "none.cs16", "", n, bank, into_pk) == -1);
 }
 
 // ----------------------------------------------------------------------------------- BlindSpotRepair
@@ -1516,6 +1651,7 @@ int main(int argc, char **argv) {
   recording_writes_both_paths_then_its_json();
   recording_of_path_a_alone();
   recording_requests_wait_and_close_cuts_short();
+  a_capture_packs_losslessly_and_reads_back();
   repair_where_the_blind_spot_is_in_the_picture();
   repair_each_path_by_its_own_stage();
   repair_starts_afresh_with_a_new_stream();

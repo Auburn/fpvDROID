@@ -1,6 +1,6 @@
 // A stand-in for wsdr::Receiver that plays a recording back as a live, tunable 8812BU (kp_sim only).
 // The recording's VTX stays at its real frequency: tuning elsewhere moves it in the band, and a step far
-// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16, 40 MS/s; centred where its .json
+// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16 or .pk48, iq_file.h, 40 MS/s; centred where its .json
 // says, recording_meta.h, else on 5770 MHz).
 // RxSettings::centre is honoured like the chip does (the hardware centre moves beside the pilot, shift_hz = freq -
 // centre, and the recording moves with the centre). Path B is a second antenna for the combiner as the 8812BU
@@ -10,7 +10,7 @@
 // "8822B dual-path tap"), an offset for the combiner to find; a combiner that adds the two as they come loses the
 // colour on it.
 // KP_SIM_DROP_EVERY=N loses every Nth bank the way the adapter's stream drops one it collected too late: not
-// delivered, counted in RxStatus::mid_drops, and BankMeta::seq steps over it.
+// delivered, counted in RxStatus::drops, and BankMeta::seq steps over it (BankMeta::gap says by how much).
 // KP_SIM_RESTART_EVERY_MS=N ends each run of the stream after N ms the way a fault does: counted in
 // RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0.
 #include <algorithm>
@@ -25,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "iq_file.h"
 #include "receiver.h"
 #include "recording_meta.h"
 #include "stream88xx.h"
@@ -39,6 +40,18 @@ const char *rx_state_name(RxState s) {
   case RxState::Streaming: return "streaming";
   case RxState::Lost: return "lost";
   case RxState::Error: return "error";
+  }
+  return "?";
+}
+
+const char *rx_gave_up_name(RxGaveUp g) {
+  switch (g) {
+  case RxGaveUp::None: return "none";
+  case RxGaveUp::AdapterLost: return "adapter_lost";
+  case RxGaveUp::StreamFailing: return "stream_failing";
+  case RxGaveUp::RetuneFailing: return "retune_failing";
+  case RxGaveUp::ReopenFailed: return "reopen_failed";
+  case RxGaveUp::Wedged: return "wedged";
   }
   return "?";
 }
@@ -58,24 +71,22 @@ Sim *g_sim = nullptr;
 Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
 Receiver::~Receiver() { close(); }
 
-void Receiver::set_state(RxState s, const std::string &err) {
+void Receiver::set_state(RxState s, const std::string &err, RxGaveUp g) {
   std::lock_guard<std::mutex> l(_m);
   _st.state = s;
   _st.error = err;
+  if (g != RxGaveUp::None) _st.gave_up = g;
 }
 
 void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::string &, int) {
   const char *f = std::getenv("KP_SIM_FILE");
   if (!f) throw std::runtime_error("KP_SIM_FILE not set");
-  FILE *fp = std::fopen(f, "rb");
-  if (!fp) throw std::runtime_error(std::string("cannot open ") + f);
+  kp::IqFile fp;
+  if (!fp.open(f)) throw std::runtime_error(std::string("cannot open ") + f);
   g_sim = new Sim;
-  std::fseek(fp, 0, SEEK_END);
-  const long bytes = std::min<long>(std::ftell(fp), 40000000L * 4 * 3);  // up to 3 s
-  std::fseek(fp, 0, SEEK_SET);
-  g_sim->rec.resize(bytes / 2);
-  if (std::fread(g_sim->rec.data(), 2, g_sim->rec.size(), fp) != g_sim->rec.size()) throw std::runtime_error("short read");
-  std::fclose(fp);
+  const size_t pairs = static_cast<size_t>(std::min<uint64_t>(fp.pairs(), 40000000ull * 3));  // up to 3 s
+  g_sim->rec.resize(2 * pairs);
+  if (fp.read(g_sim->rec.data(), pairs) != pairs) throw std::runtime_error("short read");
   const double centre = kp::read_recording_meta(f, 40e6).centre;  // kp_gen's, the app's, wsdr_probe's
   if (!std::isnan(centre)) g_sim->rec_centre = centre;
   if (const char *d = std::getenv("KP_SIM_DROP_EVERY")) g_sim->drop_every = static_cast<unsigned>(std::atoi(d));
@@ -145,6 +156,7 @@ void Receiver::worker() {
   uint32_t xs = 2463534242u;
   std::vector<std::complex<float>> clean(N + 16);  // the bank before noise, and the next samples path B is ahead by
   uint64_t seq = 0, run_banks = 0;
+  uint32_t gap = 0;  // banks lost just before the next one delivered (BankMeta::gap)
   double ph = 0;
   auto t_next = std::chrono::steady_clock::now(), t_run = t_next;  // the next bank's time; when this run began
   RxSettings s;
@@ -178,6 +190,7 @@ void Receiver::worker() {
       m.gain_db = s.agc ? -1 : std::lround(s.gain_db / 0.95) * 0.95;
       seq = 0;
       run_banks = 0;
+      gap = 0;
       t_next = t_run = std::chrono::steady_clock::now();
       std::lock_guard<std::mutex> l(_m);
       _st.state = RxState::Streaming;
@@ -238,10 +251,13 @@ void Receiver::worker() {
     run_banks++;
     if (g_sim->drop_every && run_banks > 4 && run_banks % g_sim->drop_every == 0) {
       seq++;  // lost: the next bank's seq shows the hole
+      gap++;
       std::lock_guard<std::mutex> l(_m);
-      _st.mid_drops++;
+      _st.drops++;
     } else {
       m.seq = seq++;
+      m.gap = gap;
+      gap = 0;
       _sink(bank.data(), bank.size(), m);
       std::lock_guard<std::mutex> l(_m);
       _st.banks++;
