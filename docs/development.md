@@ -165,15 +165,18 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
   only its own files there), where the phone's file app shows it and it can be shared. The DSP thread writes the
   radio's debug recording (`native/radio/recording.h`, which the `record` extra also asks for: `.cs16`, `_b.cs16`,
-  `.seq`, `.json`, 320 MB a second at 40 MS/s) into the app's own folder, the quickest place for it. Once the radio's
-  status says it has ended (`"recording"`: a request waiting, the one under way and how far it has got, and how the
-  last one ended: whole, cut short by the adapter closing, or not begun because its file could not be opened), a
-  worker packs the two `.cs16` files losslessly as wifi-sdr's pk48 (`native/radio/capture_pack.h`; `pk48.h` is copied
-  from wifi-sdr 906e0e9, which the pin predates) straight into the zip, adds the `.json` (rewritten for the `.pk48`
-  in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples`, the
-  instants in `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A
-  capture asked for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then
-  Cancel takes it back. It is not begun without room for twice the recording and 200 MB more.
+  `.seq`, `.json`, 320 MB a second at 40 MS/s) into the app's own folder, the quickest place for it. The app asks the
+  radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`: the
+  request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
+  adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
+  Once it has ended, a worker packs the two `.cs16` files losslessly as wifi-sdr's pk48
+  (`native/radio/capture_pack.h`; `pk48.h` is copied from wifi-sdr 906e0e9, which the pin predates) straight into
+  the zip, in the banks and to the instants the radio's `.json` gives, adds that `.json` (rewritten for the `.pk48`
+  in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples` and
+  `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
+  for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
+  it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
+  at the sample rate set and 200 MB more.
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads

@@ -81,22 +81,6 @@ class RadioStatus private constructor(s: JSONObject) {
         val json: String = o.toString()
     }
 
-    /**
-     * The IQ recording ([Engine.record]; native/radio/recording.h, Recording::Progress): a request [waiting] for a
-     * watch's samples, the one under way ([busy]: its prefix, "" none) [doneS] of [totalS] seconds in, and the last
-     * one to end ([last], its prefix) and how ([lastEnd]).
-     */
-    class IqRecording(o: JSONObject) {
-        enum class End { NONE, WHOLE, CUT, FAILED }
-
-        val waiting = o.optBoolean("waiting")
-        val busy: String = o.optString("busy")
-        val doneS = o.num("done_s")
-        val totalS = o.num("total_s")
-        val last: String = o.optString("last")
-        val lastEnd = End.entries.firstOrNull { it.name.equals(o.optString("last_end"), ignoreCase = true) } ?: End.NONE
-    }
-
     /** A signal a scan has seen, and how many whole seconds ago the radio last saw it. */
     class Pilot(o: JSONObject) {
         val mhz = o.num("mhz")
@@ -175,9 +159,6 @@ class RadioStatus private constructor(s: JSONObject) {
 
     /** null until a stream test has run. */
     val test: Test? = s.optJSONObject("test")?.let { Test(it) }
-
-    /** null: the status does not say. */
-    val recording: IqRecording? = s.optJSONObject("recording")?.let { IqRecording(it) }
 
     companion object {
         /** Throws [org.json.JSONException] for text that is not JSON at all (cut short, or something else). */

@@ -1,0 +1,85 @@
+package com.fpvdroid.app
+
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.res.Resources
+import android.database.Cursor
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore.MediaColumns
+
+/**
+ * A folder of the app's on the phone's shared storage ([path]: "Movies/fpvDROID"), through MediaStore's [collection]:
+ * the phone's file app shows it, and what is saved there can be shared or copied off. The app asks for no permission,
+ * so it sees only the files this install put there. MediaStore makes the folder with its first file; until then
+ * [open] shows [parent]. [cannotCreate] and [cannotPublish]: what a failed [put] says. [put] and [query] may be slow
+ * (a file may be gigabytes): not on the UI thread.
+ */
+internal class SharedFolder(
+    val path: String,
+    private val collection: Uri,
+    private val parent: String,
+    private val cannotCreate: Int,
+    private val cannotPublish: Int,
+) {
+    /**
+     * A new file there named [name], of type [mime], written by [write] (given its uri): visible to other apps once
+     * [write] has returned, and gone if anything here throws (which this does again), so that a failed write leaves
+     * no broken entry in the file app or the gallery. [write]'s answer.
+     */
+    fun <T> put(context: Context, name: String, mime: String, write: (Uri) -> T): T {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaColumns.DISPLAY_NAME, name)
+            put(MediaColumns.MIME_TYPE, mime)
+            put(MediaColumns.RELATIVE_PATH, path)
+            put(MediaColumns.IS_PENDING, 1)
+        }
+        val uri = checkNotNull(resolver.insert(collection, values)) { context.getString(cannotCreate) }
+        var published = false
+        try {
+            val answer = write(uri)
+            values.clear()
+            values.put(MediaColumns.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) == 1) { context.getString(cannotPublish) }
+            published = true
+            return answer
+        } finally {
+            if (!published) resolver.delete(uri, null, null)
+        }
+    }
+
+    /** Each file of this install's there, [columns] of it at the cursor [each] is given. */
+    fun query(context: Context, columns: Array<String>, each: (Cursor) -> Unit) {
+        context.contentResolver.query(collection, columns, "${MediaColumns.RELATIVE_PATH} = ?", arrayOf("$path/"), null)
+            ?.use { c -> while (c.moveToNext()) each(c) }
+    }
+
+    /**
+     * Show the folder in the phone's file app: Android's own (DocumentsUI, Google's build or AOSP's) by name, as other
+     * apps also offer to view folders and the phone would ask which; any that will, after that. [made]: the folder
+     * exists (a file has been saved there); if not known to, [parent] is shown. False: no app here shows folders.
+     */
+    fun open(context: Context, made: Boolean): Boolean {
+        val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents",
+            "primary:" + if (made) path else parent)
+        for (app in listOf("com.google.android.documentsui", "com.android.documentsui", null)) {
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+            try {
+                context.startActivity(view.setPackage(app))
+                return true
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        return false
+    }
+}
+
+/** The size of what is saved, in the language of [res]: "412 MB", "1.4 GB", "800 kB". */
+fun sizeWords(res: Resources, bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> res.getString(R.string.size_gb, bytes / 1e9)
+    bytes >= 1_000_000 -> res.getString(R.string.size_mb, (bytes + 500_000) / 1_000_000)
+    else -> res.getString(R.string.size_kb, (bytes + 500) / 1000)
+}

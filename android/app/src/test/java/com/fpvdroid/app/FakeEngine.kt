@@ -224,6 +224,7 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun close() {
         rec("close")
+        if (recBusy.isNotEmpty()) recordingEnds("cut")
         endClip()
         isOpen = false
         mode = "idle"
@@ -362,8 +363,8 @@ class FakeEngine : Engine, Recorder {
     @Synchronized override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) =
         rec("setPreview", left, top, right, bottom, radius)
     // ------------------------------------------------------------------------------------- the IQ recording
-    // (native/radio/recording.h, as "recording" in the status: a request waits until the test takes it up, which
-    // writes its samples' files, and ends it)
+    // (native/radio/recording.h, as [recording] says it: a request waits until the test takes it up, which writes its
+    // samples' files, and ends it; [close] cuts it short, as the radio's closing does)
     private var recAsked: Pair<Double, String>? = null   // seconds, prefix
     private var recBusy = ""
     private var recDoneS = 0.0
@@ -386,14 +387,18 @@ class FakeEngine : Engine, Recorder {
         for (end in listOf(".cs16", "_b.cs16", ".seq")) java.io.File(prefix + end).writeBytes(ByteArray(bytes) { it.toByte() })
     }
 
-    /** The recording under way ends: [end] "whole" (its .json written, as recording.h writes it) or "cut" (the radio closed). */
+    /**
+     * The recording under way ends: [end] "whole" or "cut" (the radio closed: [close]), its .json written as
+     * recording.h writes it.
+     */
     @Synchronized fun recordingEnds(end: String = "whole") {
         check(recBusy.isNotEmpty()) { "recordingEnds: none under way" }
         val name = java.io.File(recBusy).name
         val samples = java.io.File("$recBusy.cs16").length() / 4
-        if (end == "whole") java.io.File("$recBusy.json").writeText("{\"format\":\"cs16\",\"sample_rate\":40000000," +
+        java.io.File("$recBusy.json").writeText("{\"format\":\"cs16\",\"sample_rate\":40000000," +
             "\"centre_hz\":5770000000,\"shift_hz\":-1000000,\"samples\":$samples,\"source\":\"fpvDROID watch\"," +
-            "\"gain_db\":30,\"path_b\":\"${name}_b.cs16\",\"seq\":\"$name.seq\",\"bank_samples\":4096}\n")
+            "\"gain_db\":30,\"path_b\":\"${name}_b.cs16\",\"seq\":\"$name.seq\",\"bank_samples\":4096" +
+            (if (end == "cut") ",\"cut_short\":true" else "") + "}\n")
         recLast = recBusy
         recLastEnd = end
         recBusy = ""
@@ -421,6 +426,11 @@ class FakeEngine : Engine, Recorder {
         recLastEnd = "failed"
         recAsked = null
     }
+
+    @Synchronized override fun recording(): String = JSONObject().apply {
+        put("waiting", recAsked?.second ?: ""); put("busy", recBusy); put("done_s", recDoneS); put("total_s", recTotalS)
+        put("last", recLast); put("last_end", recLastEnd)
+    }.toString()
     @Synchronized override fun setSurface(surface: Surface?) = rec("setSurface", surface != null)
     @Synchronized override fun redraw() = rec("redraw")
     @Synchronized override fun setDisplayRefresh(hz: Float) = rec("setDisplayRefresh", hz)
@@ -486,10 +496,6 @@ class FakeEngine : Engine, Recorder {
             put("a_fade", 0); put("rescued", 0); put("coherence", 0)
         })
         o.put("test", testResult ?: JSONObject.NULL)
-        o.put("recording", JSONObject().apply {
-            put("waiting", recAsked != null); put("busy", recBusy); put("done_s", recDoneS); put("total_s", recTotalS)
-            put("last", recLast); put("last_end", recLastEnd)
-        })
         o.put("pilots", JSONArray().apply {
             for (p in pilots) put(JSONObject().apply {
                 put("mhz", p.mhz); put("name", p.name); put("std", p.std); put("snr", p.snr); put("age_s", seenAt[p.mhz]?.let { (SystemClock.elapsedRealtime() - it) / 1000 } ?: 0L)

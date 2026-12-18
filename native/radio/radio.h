@@ -150,15 +150,18 @@ public:
   // does.
   void set_blind_spot_repair_debug(bool on) { _repair.set_allowed(on); }
   // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads them), and path B
-  // as PREFIX_b.cs16 (recording.h). Its progress is the status's "recording".
+  // as PREFIX_b.cs16 (recording.h).
   void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
+  // How record()'s recordings stand (Recording::Progress), for the app's IQ capture: any thread, the radio open or
+  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"last":PREFIX or "","last_end":"none",
+  // "whole", "cut" or "failed"}.
+  std::string recording_json();
 
   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",
   // "hdzero"). A watch has its "kind" too, and says of itself in the same keys whichever it is: "decode_load",
   // "snr_db", "video", "antennas". An HDZero watch fills those its own way and adds its detail under "hdz" and
   // "link" (HdzWatch::Status::json). "decode_dropped" counts what both systems' queues after the DSP thread lost
-  // since open(). "recording": record()'s (Recording::Progress), {"waiting":false,"busy":PREFIX or "","done_s":1.2,
-  // "total_s":5,"last":PREFIX or "","last_end":"none", "whole", "cut" or "failed"}.
+  // since open().
   std::string status_json();
   // The band picture over lo..hi, for the spectrum page (polled while it is shown):
   //   {"first_mhz", "bin_mhz", "db": [dB over the noise floor, null where nothing has been seen],

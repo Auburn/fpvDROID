@@ -312,6 +312,12 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, 
   if (g_radio) g_radio->record(seconds, p);
 }
 
+// How the IQ recording stands (Radio::recording_json), polled by the app's IQ capture, the radio open or not.
+JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_recording(JNIEnv *env, jclass) {
+  const std::string s = g_radio ? g_radio->recording_json() : std::string("{}");
+  return env->NewStringUTF(s.c_str());
+}
+
 // A recording's PREFIX.cs16 (a) and PREFIX_b.cs16 (b, "" none) packed as pk48 (radio/capture_pack.h), the bytes handed
 // to sink.packed(byte[] buf, int len, long read) as they come, on the calling thread (the app's save worker). -1: not
 // packed; with an exception pending when the sink threw one (it goes on to the caller).

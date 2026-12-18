@@ -177,6 +177,9 @@
     <string name="dev_capture_no_room">Not enough room on the phone: %1$s needed, %2$s free</string>
     <string name="dev_capture_not_written">Not captured: the app could not write its file</string>
     <string name="dev_capture_not_saved">Not saved: %1$s</string>
+    <!-- why a save to Download/fpvDROID failed, after "Not saved:" -->
+    <string name="dev_cannot_create">Cannot create the file</string>
+    <string name="dev_cannot_publish">Cannot publish the file</string>
     <string name="dev_logs">Logs</string>
     <string name="dev_logs_detail">The app\'s log and Android\'s log of it, in one text file</string>
     <!-- "Saved fpvdroid-log-20261217-134602.txt in Download/fpvDROID" -->

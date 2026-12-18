@@ -58,11 +58,9 @@ internal class DevOptions(
         showRows(open, rows)
     }
 
-    /** The capture's size, for the length and the sample rate set (a watch that fell back to 20 makes it half). */
-    private fun lengthWords(): String {
-        val msps = if (s.rate40) 40 else 20
-        return res.getString(R.string.dev_capture_length_detail, sizeWords(res, DevTools.captureBytes(seconds, msps.toDouble())), msps)
-    }
+    /** The capture's size, for the length and the sample rate set ([DevTools.captureBytes]). */
+    private fun lengthWords(): String = res.getString(R.string.dev_capture_length_detail,
+        sizeWords(res, DevTools.captureBytes(seconds, s)), DevTools.captureMsps(s))
 
     private fun showLength() {
         val words = lengthWords()

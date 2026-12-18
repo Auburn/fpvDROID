@@ -1,17 +1,16 @@
 package com.fpvdroid.app
 
-import android.content.ContentValues
 import android.content.Context
+import android.os.Environment
 import android.provider.MediaStore
-import java.io.IOException
+import android.provider.MediaStore.MediaColumns
 import java.io.OutputStream
 
 /**
  * Where the Signal tab's Developer options put what they save (IQ captures, logs): Download/fpvDROID on the phone's
- * shared storage, through MediaStore, where the phone's file app shows it and it can be shared or copied off. (The
- * app's own folder, Android/data/com.fpvdroid.app, is closed to the phone's other apps from Android 11 on.) It asks
- * for no permission: it sees only the files this install put there. [PhoneDevFolder] on the phone; a test, which has
- * no MediaStore, sets [standIn]. Both calls may be slow (a capture is gigabytes): not on the UI thread.
+ * shared storage ([SHARED]; the app's own folder, Android/data/com.fpvdroid.app, is closed to the phone's other apps
+ * from Android 11 on). [PhoneDevFolder] on the phone; a test, which has no MediaStore, sets [standIn]. Both calls may
+ * be slow (a capture is gigabytes): not on the UI thread.
  */
 interface DevFolder {
     /**
@@ -24,38 +23,30 @@ interface DevFolder {
 
     companion object {
         const val PATH = "Download/fpvDROID"
+        internal val SHARED = SharedFolder(PATH, MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            Environment.DIRECTORY_DOWNLOADS, R.string.dev_cannot_create, R.string.dev_cannot_publish)
         @Volatile var standIn: DevFolder? = null
         fun get(context: Context): DevFolder = standIn ?: PhoneDevFolder(context.applicationContext)
     }
 }
 
 private class PhoneDevFolder(private val context: Context) : DevFolder {
-    override fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long {
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, DevFolder.PATH)
-            put(MediaStore.Downloads.IS_PENDING, 1)
+    override fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long =
+        DevFolder.SHARED.put(context, name, mime) { uri ->
+            val out = checkNotNull(context.contentResolver.openOutputStream(uri)) {
+                context.getString(R.string.dev_cannot_create)
+            }
+            Counted(out).use {
+                write(it)
+                it.bytes
+            }
         }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IOException("MediaStore made no entry for $name")
-        try {
-            val counted = resolver.openOutputStream(uri)?.let(::Counted) ?: throw IOException("cannot open $name")
-            counted.use(write)
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            return counted.bytes
-        } catch (e: Throwable) {
-            resolver.delete(uri, null, null)
-            throw e
-        }
-    }
 
-    override fun count(): Int = context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-        arrayOf(MediaStore.Downloads._ID), "${MediaStore.Downloads.RELATIVE_PATH} = ?", arrayOf("${DevFolder.PATH}/"),
-        null)?.use { it.count } ?: 0
+    override fun count(): Int {
+        var n = 0
+        DevFolder.SHARED.query(context, arrayOf(MediaColumns._ID)) { n++ }
+        return n
+    }
 }
 
 /** [out], counting the bytes written to it. */

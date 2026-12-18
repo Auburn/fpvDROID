@@ -21,6 +21,20 @@
 
 namespace kp {
 
+// One instant as an LA word: path A's I and Q, then path B's (a and b: I, Q as .cs16 has them, the 12-bit value
+// << 4), in bits [11:0], [23:12], [35:24] and [47:36].
+inline uint64_t la_word(const int16_t *a, const int16_t *b) {
+  const auto f = [](int16_t v) { return static_cast<uint64_t>(static_cast<uint16_t>(v) >> 4); };
+  return f(a[0]) | f(a[1]) << 12 | f(b[0]) << 24 | f(b[1]) << 36;
+}
+
+// Path `path`'s I and Q (0: A, 1: B) of an LA word into iq, as .cs16 has them (the 12-bit value << 4).
+inline void la_iq(uint64_t word, int path, int16_t *iq) {
+  const uint64_t w = word >> (24 * path);
+  iq[0] = static_cast<int16_t>(static_cast<uint16_t>(w << 4));
+  iq[1] = static_cast<int16_t>(static_cast<uint16_t>((w >> 12) << 4));
+}
+
 // Packs `samples` instants of PREFIX.cs16 (`a`) and PREFIX_b.cs16 (`b`; "" or a file that cannot be opened: path B's
 // fields are 0, as they are past its end) in banks of `bank` words (a multiple of 32). `out` is given the packed
 // bytes as they come, with the bytes of the two .cs16 files read so far; false from it stops the packing. Returns the
@@ -47,10 +61,7 @@ inline int64_t pack_capture(const std::string &a, const std::string &b, uint64_t
     read += 4 * (n + nb);
     std::fill(ib.begin() + 2 * nb, ib.end(), int16_t(0));
     std::fill(ia.begin() + 2 * n, ia.end(), int16_t(0));
-    for (size_t i = 0; i < bank; i++) {
-      const auto f = [](int16_t v) { return static_cast<uint64_t>(static_cast<uint16_t>(v) >> 4); };
-      words[i] = f(ia[2 * i]) | f(ia[2 * i + 1]) << 12 | f(ib[2 * i]) << 24 | f(ib[2 * i + 1]) << 36;
-    }
+    for (size_t i = 0; i < bank; i++) words[i] = la_word(&ia[2 * i], &ib[2 * i]);
     have += enc.encode(reinterpret_cast<const uint8_t *>(words.data()), bank, packed.data() + have);
     done += n;
     if (++banks == kBanksAChunk || done == samples) {

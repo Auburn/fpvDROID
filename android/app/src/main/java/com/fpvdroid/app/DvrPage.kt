@@ -44,7 +44,7 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
     }
 
     private fun openFolder() {
-        if (!DvrFolder.open(ctx, made = (clips?.count ?: 0) > 0)) {
+        if (!DvrFolder.shared.open(ctx, made = (clips?.count ?: 0) > 0)) {
             val where = ctx.getString(R.string.dvr_no_folder_app, DvrFolder.PATH)
             Toast.makeText(ctx, where, Toast.LENGTH_LONG).show()
         }

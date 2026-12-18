@@ -138,30 +138,34 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
-    fun aCaptureCutShortIsSavedAndOneThatCannotBeginSaysSo() {
-        running()
+    fun aCaptureCutShortByTheAdapterGoingIsSavedAndOneThatCannotBeginSaysSo() {
+        val adapter = running()
         openDevOptions()
         click(pill(R.string.dev_capture_button))
         val name = File(asked()).name
         fake.recordingRuns(doneS = 0.5)
         advance(300)
-        fake.recordingEnds("cut")   // the adapter closed: what was written stays, without its .json
+        unplug(adapter)   // the radio closes: what was written stays, its .json saying it was cut short
+        settle()
+        assertEquals(UsbLink.State.NO_ADAPTER, link.state)
         waitForWords(R.string.dev_capture, "the capture saved") { it.startsWith("Cut short") }
         val zip = folder.files.getValue("$name.zip")
         assertEquals("Cut short when the adapter closed. Saved what came: $name.zip · ${sizeWords(app.resources, zip.bytes.size.toLong())}",
             words(R.string.dev_capture))
-        // packed in the radio's banks, the instants both files have; a .json from what the app knows
-        assertEquals(FakeEngine.Call("packCapture", listOf("$name.cs16", "${name}_b.cs16", 250L, DevTools.BANK)), fake.last("packCapture"))
+        // packed as the radio's .json says: its samples, in its banks; that .json, for the .pk48, says it was cut short
+        assertEquals(FakeEngine.Call("packCapture", listOf("$name.cs16", "${name}_b.cs16", 250L, 4096)), fake.last("packCapture"))
         val entries = unzip(zip.bytes)
         assertEquals(listOf("$name.pk48", "$name.json", "$name.seq", "$name-log.txt"), entries.keys.toList())
         val json = org.json.JSONObject(entries.getValue("$name.json").decodeToString())
         assertEquals("pk48", json.getString("format"))
         assertTrue(json.getBoolean("cut_short"))
-        assertEquals(40000000L, json.getLong("sample_rate"))   // the watch's, as the status said it
+        assertEquals(40000000L, json.getLong("sample_rate"))
+        assertEquals(5770000000L, json.getLong("centre_hz"))
         assertEquals(250L, json.getLong("samples"))
-        assertEquals(DevTools.BANK, json.getInt("bank_samples"))
-        assertFalse(json.has("centre_hz"))
+        assertEquals(4096, json.getInt("bank_samples"))
+        assertTrue(activity.dataDir().listFiles()!!.none { it.name.startsWith(name) })
 
+        // asked for with no adapter: it waits for the next watch, whose file cannot be opened
         click(pill(R.string.dev_capture_button))
         fake.recordingFails()
         advance(300)
@@ -182,6 +186,23 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         // and a new one can be asked for at once
         click(pill(R.string.dev_capture_button))
         assertTrue((fake.last("record")!!.args[0] as Double) > 0)
+    }
+
+    @Test
+    fun oneTheRadioHadBegunWhenTakenBackRunsToItsEndAndIsSaved() {
+        running()
+        openDevOptions()
+        click(pill(R.string.dev_capture_button))
+        val name = File(asked()).name
+        fake.recordingRuns(doneS = 0.2)   // taken up before the next poll could say so
+        click(pill(R.string.cancel))
+        advance(300)
+        assertEquals("Capturing 0.2 of 5 s", words(R.string.dev_capture))
+        assertFalse(control(R.string.dev_capture).isEnabled)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the capture saved") { it.startsWith("Saved") }
+        assertTrue(folder.files.containsKey("$name.zip"))
+        assertTrue(activity.dataDir().listFiles()!!.none { it.name.startsWith(name) })
     }
 
     @Test
@@ -217,13 +238,23 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
     fun thePackExtraZipsARecordingAlreadyInTheAppsFolder() {
         running()
         val dir = activity.dataDir()
-        File(dir, "rec-1.cs16").writeBytes(ByteArray(4096 * 4) { 1 })   // path A alone, no .json: the extra's own
+        File(dir, "rec-1.cs16").writeBytes(ByteArray(4096 * 4) { 1 })   // path A alone, no .seq
+        File(dir, "rec-1.json").writeText("{\"format\":\"cs16\",\"sample_rate\":20000000,\"samples\":4096,\"bank_samples\":8192}\n")
         controller.newIntent(Intent().putExtra("pack", "rec-1"))
         waitUntil("the zip saved") { folder.files.containsKey("rec-1.zip") && !File(dir, "rec-1.cs16").exists() }
-        assertEquals(FakeEngine.Call("packCapture", listOf("rec-1.cs16", "", 4096L, DevTools.BANK)), fake.last("packCapture"))
+        assertEquals(FakeEngine.Call("packCapture", listOf("rec-1.cs16", "", 4096L, 8192)), fake.last("packCapture"))
         val json = org.json.JSONObject(unzip(folder.files.getValue("rec-1.zip").bytes).getValue("rec-1.json").decodeToString())
         assertEquals("a", json.getString("path"))
+        assertEquals(20000000L, json.getLong("sample_rate"))
         assertFalse(json.has("dma") || json.has("seq"))
+        assertFalse(File(dir, "rec-1.json").exists())
+
+        // a recording without its .json (the radio's account of its samples) is not packed
+        File(dir, "rec-2.cs16").writeBytes(ByteArray(4096 * 4) { 1 })
+        controller.newIntent(Intent().putExtra("pack", "rec-2"))
+        advance(300)
+        assertFalse(folder.files.containsKey("rec-2.zip"))
+        assertTrue(File(dir, "rec-2.cs16").exists())
     }
 
     @Test

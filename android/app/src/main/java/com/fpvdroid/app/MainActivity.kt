@@ -52,8 +52,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val words = StatusWords(this)
     private lateinit var dvr: DvrControl
     private lateinit var dev: DevTools
-    /** The rate of the last watch the radio said it had, MS/s (0: none yet): what an IQ capture is taken at. */
-    private var watchMsps = 0.0
     private lateinit var link: UsbLink
 
     private lateinit var root: FrameLayout
@@ -135,7 +133,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
-        dev = DevTools(this, engine, { dataDir() }, ui) { logFile }
+        dev = DevTools(this, engine, settings, ui, logFile)
         phone = PhoneState(this, engine::log)
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
@@ -166,8 +164,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * USB debugging: [--es env WSDR_URB_DEPTH=64,OTHER=1] (wifi-sdr / devourer switches, in place from the next
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
-     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.cs16 and the rest, made into NAME.zip in
-     * Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once it is).
+     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.cs16, NAME.json and the rest, made into
+     * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once
+     * it is).
      */
     private fun handleIntent(i: Intent?) {
         i ?: return
@@ -211,7 +210,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         i.getStringExtra("pack")?.let { name ->
             engine.log("debug: pack $name")
-            dev.saveRecording(File(dataDir(), name).absolutePath, if (settings.rate40) 40.0 else 20.0)
+            dev.saveRecording(File(dataDir(), name).absolutePath)
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
@@ -453,8 +452,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double) {
-        // the room it needs goes by the watch's rate; before one has said, by the setting
-        dev.startCapture(seconds, watchMsps.takeIf { it > 0 } ?: if (settings.rate40) 40.0 else 20.0)
+        dev.startCapture(seconds)
         refresh()
     }
 
@@ -470,7 +468,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onOpenDevFolder() = dev.anySaved { any ->
         // the folder is made with the first file saved there: before that, Download
-        if (!showFolder(this, if (any) DevFolder.PATH else android.os.Environment.DIRECTORY_DOWNLOADS))
+        if (!DevFolder.SHARED.open(this, made = any))
             toast(getString(R.string.dev_no_folder_app, DevFolder.PATH))
     }
 
@@ -606,7 +604,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val running = link.state == UsbLink.State.RUNNING
         val base = if (running) radioState() else linkState()
         dvr.update(base.videoStd, watchingOnScreen())
-        val st = base.copy(record = dvr.state, dev = DevState(dev.capture, dev.logs))
+        dev.poll()   // whatever the adapter is doing: a capture is cut short by its closing
+        val st = base.copy(record = dvr.state, dev = dev.state)
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
@@ -636,8 +635,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             return MenuState(Tone.BUSY, getString(R.string.status_working), radioReady = !testRunning, found = found)
         }
         statusBroken = false
-        dev.update(st.recording)
-        if (st.mode == Mode.WATCH && st.watchMsps > 0) watchMsps = st.watchMsps
         link.check(st)
         if (link.state != UsbLink.State.RUNNING) return linkState()
         val before = mode

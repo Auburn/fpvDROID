@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "pk48.h"
+#include "capture_pack.h"
 #include "recording_meta.h"
 
 namespace kp {
@@ -49,12 +49,13 @@ public:
     if (const double bs = json_number(txt, "bank_samples"); bs > 0) _bank = static_cast<size_t>(bs);
     if (_bank % wsdr::pk48::kBlock) return close(), false;
     // each bank's header, as pk48.py finds them: a bank cut short at the end (an interrupted write) is not read
+    const long size = size_of(_f);
     uint8_t h[4];
     for (long at = 0; std::fseek(_f, at, SEEK_SET) == 0 && std::fread(h, 1, 4, _f) == 4;) {
       uint32_t v;
       std::memcpy(&v, h, 4);
       const long next = at + 4 + static_cast<long>(v & ~wsdr::pk48::kRaw);
-      if (std::fseek(_f, next, SEEK_SET) != 0 || next > size_of(_f)) break;
+      if (next > size) break;
       _banks.push_back(at);
       at = next;
     }
@@ -72,11 +73,7 @@ public:
       const size_t b = static_cast<size_t>(_at / _bank);
       if (b != _in_hand && !unpack(b)) break;
       const size_t i = static_cast<size_t>(_at % _bank), n = std::min({pairs - got, _bank - i, size_t(_pairs - _at)});
-      for (size_t k = 0; k < n; k++) {
-        const uint64_t w = _words[i + k] >> (24 * _path);
-        iq[2 * (got + k)] = static_cast<int16_t>(static_cast<uint16_t>(w << 4));            // I: bits [11:0] << 4
-        iq[2 * (got + k) + 1] = static_cast<int16_t>(static_cast<uint16_t>((w >> 12) << 4));  // Q
-      }
+      for (size_t k = 0; k < n; k++) la_iq(_words[i + k], _path, iq + 2 * (got + k));
       got += n, _at += n;
     }
     return got;
@@ -117,14 +114,16 @@ private:
     _f = nullptr;
     _pk48 = false;
     _banks.clear();
-    _bank = 8192, _path = 0, _pairs = 0, _at = 0, _in_hand = SIZE_MAX;
+    _bank = kBank, _path = 0, _pairs = 0, _at = 0, _in_hand = SIZE_MAX;
   }
+
+  static constexpr size_t kBank = 8192;  // the radio's bank: NAME.json's bank_samples where it says none
 
   FILE *_f = nullptr;
   // a .pk48
   bool _pk48 = false;
   int _path = 0;                 // 0: A, 1: B (the fields 24 bits up)
-  size_t _bank = 8192;           // words a bank
+  size_t _bank = kBank;          // words a bank
   std::vector<long> _banks;      // each bank's header, from the file's start
   uint64_t _pairs = 0, _at = 0;  // the samples in it, and where it is
   size_t _in_hand = SIZE_MAX;    // the bank in _words

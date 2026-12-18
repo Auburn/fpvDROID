@@ -34,8 +34,9 @@ void Recording::bank(const Stream &s, uint32_t seq, const std::vector<cf> &a, co
   if (_b) write_cs16(_b, path_b(), ns, buf);
   _left -= ns;
   _samples += ns;
+  _gain_db = s.gain_db;
   _done.store(_samples, std::memory_order_relaxed);
-  if (_left == 0) end(s.gain_db);
+  if (_left == 0) finish(End::Whole);
 }
 
 bool Recording::wanted() {
@@ -45,18 +46,23 @@ bool Recording::wanted() {
 }
 
 void Recording::close() {
-  if (!_a) return;
-  std::fclose(_a), _a = nullptr;
-  if (_b) std::fclose(_b), _b = nullptr;
-  if (_seq) std::fclose(_seq), _seq = nullptr;
-  std::lock_guard<std::mutex> l(_m);
-  ended(End::Cut);
+  if (_a) finish(End::Cut);
+}
+
+const char *Recording::name(End how) {
+  switch (how) {
+    case End::Whole: return "whole";
+    case End::Cut: return "cut";
+    case End::Failed: return "failed";
+    case End::None: break;
+  }
+  return "none";
 }
 
 Recording::Progress Recording::progress() {
   std::lock_guard<std::mutex> l(_m);
   Progress p;
-  p.waiting = _req_s > 0;
+  if (_req_s > 0) p.waiting = _req_prefix;
   if (_busy) {
     p.busy = _prefix;
     p.done_s = static_cast<double>(_done.load(std::memory_order_relaxed)) / _first.fs;
@@ -100,8 +106,8 @@ bool Recording::begin(const Stream &s) {
   return true;
 }
 
-// Closes the files and writes PREFIX.json beside them.
-void Recording::end(double gain_db) {
+// Closes the files and writes PREFIX.json beside them: how = Whole, or Cut (close()).
+void Recording::finish(End how) {
   std::fclose(_a);
   _a = nullptr;
   const bool with_b = _b != nullptr, with_seq = _seq != nullptr;
@@ -111,15 +117,18 @@ void Recording::end(double gain_db) {
   if (FILE *j = std::fopen((_prefix + ".json").c_str(), "w")) {
     std::fprintf(j, "{\"format\":\"cs16\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"
                  "\"source\":\"fpvDROID watch\",\"gain_db\":%.0f", _first.fs, _first.centre_hz, _first.shift_hz,
-                 (unsigned long long)_samples, gain_db);
+                 (unsigned long long)_samples, _gain_db);
     if (with_b) std::fprintf(j, ",\"path_b\":\"%s_b.cs16\"", base.c_str());  // beside it, as Play RX writes it
-    if (with_seq) std::fprintf(j, ",\"seq\":\"%s.seq\",\"bank_samples\":%zu", base.c_str(), _bank);
+    if (with_seq) std::fprintf(j, ",\"seq\":\"%s.seq\"", base.c_str());
+    std::fprintf(j, ",\"bank_samples\":%zu", _bank);
+    if (how == End::Cut) std::fprintf(j, ",\"cut_short\":true");
     std::fprintf(j, "}\n");
     std::fclose(j);
   }
-  KP_LOGI("record: done, %llu samples -> %s.cs16", (unsigned long long)_samples, _prefix.c_str());
+  KP_LOGI("record: %s, %llu samples -> %s.cs16", how == End::Cut ? "cut short" : "done", (unsigned long long)_samples,
+          _prefix.c_str());
   std::lock_guard<std::mutex> l(_m);
-  ended(End::Whole);
+  ended(how);
 }
 
 }  // namespace kp

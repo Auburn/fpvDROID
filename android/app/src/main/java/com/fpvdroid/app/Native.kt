@@ -99,6 +99,11 @@ interface Engine {
     /** Debug: save the next [seconds] of watched IQ as [prefix].cs16 + .json. */
     fun record(seconds: Double, prefix: String)
     /**
+     * How [record]'s recordings stand, as JSON ([RecordingProgress] reads it; native Radio::recording_json): the
+     * radio open or not.
+     */
+    fun recording(): String
+    /**
      * A recording's two antennas, [a] (PREFIX.cs16) and [b] (PREFIX_b.cs16; "": none), packed losslessly as
      * wifi-sdr's pk48 (native/radio/capture_pack.h): [samples] of them in banks of [bankSamples] (a multiple of 32),
      * handed to [sink] as they come, on this thread. The bytes packed; -1: not packed (the sink's exception, if it
@@ -188,6 +193,7 @@ object Native : Engine {
     external override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     external override fun setCardLabel(label: String)
     external override fun record(seconds: Double, prefix: String)
+    external override fun recording(): String
     external override fun packCapture(a: String, b: String, samples: Long, bankSamples: Int, sink: PackSink): Long
     external override fun status(): String
     external override fun setSurface(surface: Surface?)

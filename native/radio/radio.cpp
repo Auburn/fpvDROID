@@ -150,7 +150,7 @@ void Radio::close() {
   if (_decoder.joinable()) _decoder.join();
   _decq.clear();
   _fe.reset();
-  _rec.close();  // a recording cut short: what was written stays, without its .json
+  _rec.close();  // a recording cut short: what was written stays, its .json saying so
   // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
   std::unique_ptr<wsdr::Receiver> rx;

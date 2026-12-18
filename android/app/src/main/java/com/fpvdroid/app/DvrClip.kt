@@ -1,13 +1,11 @@
 package com.fpvdroid.app
 
-import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaMuxer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.view.Surface
 import java.io.FileDescriptor
 import java.time.LocalDateTime
@@ -117,28 +115,13 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     /** What went wrong, said to the user by a toast (a failure of Android's own says it in Android's words). */
     private fun str(id: Int): String = context.getString(id)
 
+    /** An empty clip or a failed codec, write or finalization leaves no broken gallery entry ([SharedFolder.put]). */
     private fun saveClip(): String {
-        val resolver = context.contentResolver
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, DvrFolder.PATH)
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+        DvrFolder.shared.put(context, name, "video/mp4") { uri ->
+            checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor) }
         }
-        val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) { str(R.string.dvr_cannot_create) }
-        var published = false
-        try {
-            checkNotNull(resolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor) }
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            check(resolver.update(uri, values, null, null) == 1) { str(R.string.dvr_cannot_publish) }
-            published = true
-            return context.getString(R.string.dvr_saved, "${DvrFolder.PATH}/$name")
-        } finally {
-            // An empty clip or a failed codec, write or finalization leaves no broken gallery entry.
-            if (!published) resolver.delete(uri, null, null)
-        }
+        return context.getString(R.string.dvr_saved, "${DvrFolder.PATH}/$name")
     }
 
     private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)

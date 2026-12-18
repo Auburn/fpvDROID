@@ -704,16 +704,16 @@ static void recording_writes_both_paths_then_its_json() {
   Recording r;
   const Recording::Stream s{40e6, 5770e6, -1e6, 15};
   Recording::Progress g = r.progress();
-  CHECK(!g.waiting && g.busy.empty() && g.last.empty() && g.last_end == Recording::End::None);
+  CHECK(g.waiting.empty() && g.busy.empty() && g.last.empty() && g.last_end == Recording::End::None);
   r.bank(s, seq++, p.a, p.path_b);  // nothing asked for: nothing written, path B left alone
   CHECK(p.asked_b == 0 && file_size(pre + ".cs16") < 0);
   r.request(1.0 / 1024, pre);  // 39062.5 samples at 40 MS/s: 9 banks and 2198 samples of a 10th
   g = r.progress();
-  CHECK(g.waiting && g.busy.empty() && g.done_s == 0 && g.total_s == 0);
+  CHECK(g.waiting == pre && g.busy.empty() && g.done_s == 0 && g.total_s == 0);
   for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 9 && file_size(pre + ".cs16") >= 0 && file_size(pre + ".json") < 0);
   g = r.progress();  // under way: how far, in the seconds of its first bank's rate
-  CHECK(!g.waiting && g.busy == pre && g.last.empty() && g.last_end == Recording::End::None);
+  CHECK(g.waiting.empty() && g.busy == pre && g.last.empty() && g.last_end == Recording::End::None);
   CHECK(std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12 && std::fabs(g.total_s - 39062 / 40e6) < 1e-12);
   Recording::Stream last = s;
   last.centre_hz = 5775e6, last.gain_db = 9;
@@ -721,7 +721,7 @@ static void recording_writes_both_paths_then_its_json() {
   r.bank(last, seq++, p.a, p.path_b);
   CHECK(p.asked_b == 10);
   g = r.progress();  // ended whole: its .json is written by now
-  CHECK(!g.waiting && g.busy.empty() && g.done_s == 0 && g.last == pre && g.last_end == Recording::End::Whole);
+  CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && g.last == pre && g.last_end == Recording::End::Whole);
   CHECK(file_size(pre + ".cs16") == 39062 * 4 && file_size(pre + "_b.cs16") == 39062 * 4);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
@@ -763,8 +763,8 @@ static void recording_of_path_a_alone() {
 }
 
 // A request waits for the recording under way, the last one asked counts and seconds 0 takes one back; one whose
-// file cannot be written is dropped. close() cuts a recording short (what was written stays, no .json) and leaves
-// the request waiting for the next watch.
+// file cannot be written is dropped. close() cuts a recording short (what was written stays, and its .json says
+// so) and leaves the request waiting for the next watch.
 static void recording_requests_wait_and_close_cuts_short() {
   uint32_t seq = 100;  // the banks' numbers
   TempDir d;
@@ -775,26 +775,31 @@ static void recording_requests_wait_and_close_cuts_short() {
   r.bank(s, seq++, p.a, p.path_b);
   CHECK(file_size(d / "missing") < 0);
   Recording::Progress g = r.progress();  // said to have failed, nothing under way or waiting
-  CHECK(!g.waiting && g.busy.empty() && g.last == d / "missing/folder/rec" && g.last_end == Recording::End::Failed);
+  CHECK(g.waiting.empty() && g.busy.empty() && g.last == d / "missing/folder/rec" &&
+        g.last_end == Recording::End::Failed);
   r.request(1.0 / 1024, d / "first");
   r.bank(s, seq++, p.a, p.path_b);  // the dropped request did not stay: this one is taken up
   r.request(1.0 / 1024, d / "second");
   g = r.progress();  // under way, and another waiting for it to end; the last still the failed one
-  CHECK(g.waiting && g.busy == d / "first" && g.last_end == Recording::End::Failed);
+  CHECK(g.waiting == d / "second" && g.busy == d / "first" && g.last_end == Recording::End::Failed);
   r.request(1.0 / 1024, d / "third");
   for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);  // the first ends with the 10th bank
   CHECK(file_size(d / "first.json") > 0 && file_size(d / "third.cs16") < 0);
   g = r.progress();
-  CHECK(g.waiting && g.busy.empty() && g.last == d / "first" && g.last_end == Recording::End::Whole);
+  CHECK(g.waiting == d / "third" && g.busy.empty() && g.last == d / "first" && g.last_end == Recording::End::Whole);
   r.bank(s, seq++, p.a, p.path_b);
   r.bank(s, seq++, p.a, p.path_b);
   r.request(1.0 / 1024, d / "fourth");  // waits
   r.close();
-  CHECK(file_size(d / "second.cs16") < 0 && file_size(d / "third.json") < 0);
+  CHECK(file_size(d / "second.cs16") < 0);
+  CHECK(file_text(d / "third.json") ==  // its gain the last bank's; cut_short
+        "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
+        "\"samples\":8192,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"path_b\":\"third_b.cs16\","
+        "\"seq\":\"third.seq\",\"bank_samples\":4096,\"cut_short\":true}\n");
   const long long two_banks = 2 * 4 * static_cast<long long>(kRecBank);
   CHECK(file_size(d / "third.cs16") == two_banks && file_size(d / "third_b.cs16") == two_banks);
   g = r.progress();  // cut short; the fourth still waiting
-  CHECK(g.waiting && g.busy.empty() && g.last == d / "third" && g.last_end == Recording::End::Cut);
+  CHECK(g.waiting == d / "fourth" && g.busy.empty() && g.last == d / "third" && g.last_end == Recording::End::Cut);
   r.close();  // nothing under way: nothing changes
   CHECK(r.progress().last == d / "third" && r.progress().last_end == Recording::End::Cut);
   r.bank(s, seq++, p.a, p.path_b);  // the next watch takes the request up
@@ -802,7 +807,7 @@ static void recording_requests_wait_and_close_cuts_short() {
   r.close();
   r.request(1, d / "fifth");
   r.request(0, d / "fifth");
-  CHECK(!r.progress().waiting);
+  CHECK(r.progress().waiting.empty());
   r.bank(s, seq++, p.a, p.path_b);
   CHECK(file_size(d / "fifth.cs16") < 0);
   CHECK(r.progress().last == d / "fourth" && r.progress().last_end == Recording::End::Cut);

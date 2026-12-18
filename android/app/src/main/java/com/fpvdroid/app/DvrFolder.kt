@@ -1,12 +1,10 @@
 package com.fpvdroid.app
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.content.res.Resources
 import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.MediaStore.MediaColumns
 
 /** The clips in the folder: how many, their bytes and their length (0 for one the media scanner has not read yet). */
 data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
@@ -25,34 +23,11 @@ data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
     }
 }
 
-/** "412 MB", "1.4 GB", "800 kB", in the language of [res]. */
-fun sizeWords(res: Resources, bytes: Long): String = when {
-    bytes >= 1_000_000_000 -> res.getString(R.string.size_gb, bytes / 1e9)
-    bytes >= 1_000_000 -> res.getString(R.string.size_mb, (bytes + 500_000) / 1_000_000)
-    else -> res.getString(R.string.size_kb, (bytes + 500) / 1000)
-}
-
-/**
- * Show [folder] (a path on the phone's shared storage: "Movies/fpvDROID") in the phone's file app: Android's own
- * (DocumentsUI, Google's build or AOSP's) by name, as other apps also offer to view folders and the phone would ask
- * which; any that will, after that. False: no app here shows folders.
- */
-fun showFolder(context: Context, folder: String): Boolean {
-    val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$folder")
-    for (app in listOf("com.google.android.documentsui", "com.android.documentsui", null)) {
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
-        try {
-            context.startActivity(view.setPackage(app))
-            return true
-        } catch (_: ActivityNotFoundException) {
-        }
-    }
-    return false
-}
-
-/** Where [DvrClip] saves clips, through MediaStore: Movies/fpvDROID on the phone's shared storage. */
+/** Where [DvrClip] saves clips: Movies/fpvDROID on the phone's shared storage. */
 internal object DvrFolder {
     const val PATH = "Movies/fpvDROID"
+    val shared = SharedFolder(PATH, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, Environment.DIRECTORY_MOVIES,
+        R.string.dvr_cannot_create, R.string.dvr_cannot_publish)
 
     /** The clips there that this app can see. It asks for no media permission, so these are the clips it made since
      * it was installed: those of an earlier install, or of another build, are in the folder but not counted. */
@@ -60,22 +35,11 @@ internal object DvrFolder {
         var count = 0
         var bytes = 0L
         var millis = 0L
-        context.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DURATION),
-            "${MediaStore.Video.Media.RELATIVE_PATH} = ?", arrayOf("$PATH/"), null)?.use { c ->
-            while (c.moveToNext()) {
-                count++
-                bytes += c.getLong(0)
-                millis += c.getLong(1)
-            }
+        shared.query(context, arrayOf(MediaColumns.SIZE, MediaColumns.DURATION)) { c ->
+            count++
+            bytes += c.getLong(0)
+            millis += c.getLong(1)
         }
         return DvrClips(count, bytes, millis)
     }
-
-    /**
-     * Show the folder in the phone's file app ([showFolder]). [made]: the folder exists (MediaStore makes it with the
-     * first clip); if not known to, Movies is shown. False: no app here shows folders.
-     */
-    fun open(context: Context, made: Boolean): Boolean =
-        showFolder(context, if (made) PATH else Environment.DIRECTORY_MOVIES)
 }
