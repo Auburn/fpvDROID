@@ -60,8 +60,7 @@ class RadioStatus private constructor(s: JSONObject) {
     }
 
     /** The two antennas, each alone and in the stream out (dB), as [diversity] has them; on Best, [active] is the one in use (0 A, 1 B). */
-    class Antennas(o: JSONObject) {
-        val diversity = o.optString("diversity").let { d -> Diversity.entries.firstOrNull { it.name.equals(d, ignoreCase = true) } } ?: Diversity.OFF
+    class Antennas(o: JSONObject, val diversity: Diversity) {
         val active = o.optInt("active")
         val snrA = o.num("snr_a")
         val snrB = o.num("snr_b")
@@ -147,7 +146,11 @@ class RadioStatus private constructor(s: JSONObject) {
      * picture comes (native/radio/hdz_watch.cpp: "hdz" with "decoded" false). null otherwise.
      */
     val undecodedMode: String? = s.optJSONObject("hdz")?.takeUnless { it.optBoolean("decoded", true) }?.optString("mode")
-    val antennas: Antennas? = s.optJSONObject("antennas")?.let { Antennas(it) }
+    /** null: none in the status, or antenna A alone (the radio's "off": an adapter with one path, or before a watch's first bank). */
+    val antennas: Antennas? = s.optJSONObject("antennas")?.let { o ->
+        val d = o.optString("diversity")
+        Diversity.entries.firstOrNull { it.name.equals(d, ignoreCase = true) }?.let { Antennas(o, it) }
+    }
 
     // the scan
     val scanStep = s.optInt("scan_step")

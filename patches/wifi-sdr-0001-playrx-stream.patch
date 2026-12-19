@@ -489,6 +489,18 @@ index 81d8a5a..e148ca9 100644
    WiFiDriver driver(_log);
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
+diff --git a/src/session.h b/src/session.h
+index 75c6874..214d9d0 100644
+--- a/src/session.h
++++ b/src/session.h
+@@ -34,6 +34,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
+     {0x2357, 0x0138, kPid8812bu}, // TP-Link Archer T3U Plus
+     {0x2357, 0x0115, kPid8812bu}, // TP-Link Archer T4U v3 (tested in gilankpam/kepyur)
+     {0x2357, 0x012d, kPid8812bu}, // TP-Link Archer T3U (the same chip; not yet tested)
++    {0x2357, 0x0116, kPid8812bu}, // fpvDROID: TP-Link Archer T5U Plus (the same chip by its USB id; not yet tested)
+ };
+ 
+ // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
 index 79b4e8a..f61520e 100644
 --- a/src/stream88xx.cpp

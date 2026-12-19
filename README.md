@@ -19,7 +19,8 @@ Glass to glass latency, measured with a 240fps camera:
 - A USB 3 OTG adapter or cable between the two. Video needs USB 3, and the app tells you when the link is only USB 2.
 
 The app accepts an adapter that reports Realtek's own USB ID for the chip (`0bda:b812`), as the Comfast does, or
-one of TP-Link's Archer T4U v3, T3U and T3U Plus. The two T3U models are untested so far. Reports are welcome.
+one of TP-Link's Archer T4U v3, T3U, T3U Plus and T5U Plus. The two T3U models and the T5U Plus are untested so far.
+Reports are welcome.
 
 fpvDROID has been tested on a Pixel 8 Pro, a Pixel 7a and an LG G7+. The adapter takes the phone's USB-C port, so the
 phone cannot charge by cable while you watch.
@@ -153,7 +154,7 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
   itself when 40 keeps dropping out.
 - Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
   other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
-  them without a jump in the picture. Off uses one antenna.
+  them without a jump in the picture.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
 - Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the

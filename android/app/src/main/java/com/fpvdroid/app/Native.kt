@@ -40,7 +40,7 @@ interface Engine {
     fun setWatchRate(rateSel: Int): Boolean
     /** Gain: fixed, in dB; below 0, chosen by the radio (it goes down while the stream is clipped). Never the chip's own. */
     fun setGain(db: Double): Boolean
-    /** What a watch does with the two antennas ([Diversity.code]: 0 A alone, 1 combined, 2 the cleaner). At once. */
+    /** What a watch does with the two antennas ([Diversity.code]: 1 combined, 2 the cleaner). At once. */
     fun setDiversity(mode: Int)
     /**
      * HDZero's OSD: the goggles' font (BTFL_000.bmp as [android.graphics.Bitmap.getPixels] gives it, [w] x [h]), which

@@ -693,13 +693,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 // the VTX says it is in a mode the decoder does not take: no picture will come, whatever else is so
                 undecoded != null -> base.copy(tone = Tone.WARN, headline = where, detail = undecoded,
                     stats = "$undecoded\n$stats")
-                // again on the Signal tab (a small screen may cut the status line short), where the sample rate is
-                overloaded && st.hdzero -> getString(R.string.hdzero_overload_advice).let { advice ->
-                    base.copy(tone = Tone.WARN, headline = where, detail = advice, stats = "$advice\n$stats")
-                }
-                overloaded -> getString(R.string.overload_advice).let { advice ->
-                    base.copy(tone = Tone.WARN, headline = where, detail = advice,
-                        stats = "$advice ${getString(R.string.overload_rate_advice)}\n$stats")
+                // again on the Signal tab (a small screen may cut the status line short), with analog's sample rate
+                // there too (HDZero is at 40 MS/s whatever)
+                overloaded -> overloadAdvice(st.hdzero).let { advice ->
+                    val signalTab = if (st.hdzero) advice else "$advice ${getString(R.string.overload_rate_advice)}"
+                    base.copy(tone = Tone.WARN, headline = where, detail = advice, stats = "$signalTab\n$stats")
                 }
                 v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb))
                 noVideoFound -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_still_looking))
@@ -709,6 +707,15 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 detail = getString(if (noVideoFound) R.string.status_ready_nothing_found else R.string.status_ready_detail))
         }
     }
+
+    /**
+     * What a phone that can't keep up is told, for an HDZero watch or an analog one: Diversity to Best only from
+     * Combine (on Best, HDZero has nothing left to suggest).
+     */
+    private fun overloadAdvice(hdzero: Boolean): String = getString(when (settings.diversity) {
+        Diversity.COMBINE -> if (hdzero) R.string.hdzero_overload_advice else R.string.overload_advice
+        Diversity.BEST -> if (hdzero) R.string.hdzero_overload_advice_on_best else R.string.overload_advice_on_best
+    })
 
     /** The radio is on [mhz] by its own choice (after a scan), as HDZero or not: the picker and the saved channel follow. */
     private fun adoptChannel(mhz: Double, hdz: Boolean) {

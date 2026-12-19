@@ -725,6 +725,32 @@ class UsbLinkScenariosTest : AppHarness() {
         assertEquals(List(2) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
     }
 
+    /** Each adapter res/xml/device_filter.xml lists is opened and watched; another chip is left alone. */
+    @Test
+    fun everyAdapterAndroidStartsTheAppForIsOpenedAndNoOther() {
+        val ids = usbFilterIds(app.resources)
+        assertTrue("the harness's adapter() is one of them: $ids", 0x2357 to 0x0115 in ids)
+        saveChannel(5760, 'F')
+        launch()
+        assertEquals(State.NO_ADAPTER, link.state)
+        ids.forEachIndexed { n, (vid, pid) ->
+            val id = "%04x:%04x".format(vid, pid)
+            val d = adapter(vid, pid)
+            plug(d)
+            assertEquals("$id plugged in", State.RUNNING, link.state)
+            assertEquals("$id watches", List(n + 1) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
+            unplug(d)
+            settle()
+            assertEquals("$id unplugged", State.NO_ADAPTER, link.state)
+        }
+        assertEquals(ids.size, fake.count("open"))
+        // an 8812AU (Realtek's own id): another chip, which the radio cannot stream from, is left alone
+        plug(adapter(0x0bda, 0x8812))
+        advance(1000)
+        assertEquals(State.NO_ADAPTER, link.state)
+        assertEquals(ids.size, fake.count("open"))
+    }
+
     @Test
     fun unplugDuringOpeningStandsDownWhenTheOpenReturns() {
         saveChannel(5760, 'F')

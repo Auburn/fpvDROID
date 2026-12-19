@@ -4,8 +4,9 @@ import { BUILD } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 const DEBUG = new URLSearchParams(location.search).has('debug');
-const ADAPTERS = [0x0115, 0x012d, 0x0138].map((productId) => ({ vendorId: 0x2357, productId })) // T4U v3, T3U, T3U Plus
+const ADAPTERS = [0x0115, 0x0116, 0x012d, 0x0138].map((productId) => ({ vendorId: 0x2357, productId })) // T4U v3, T5U Plus, T3U, T3U Plus
   .concat({ vendorId: 0x0bda, productId: 0xb812 }); // 8812BU
+const isAdapter = (d) => ADAPTERS.some((a) => a.vendorId === d.vendorId && a.productId === d.productId);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.timeOrigin + performance.now(); // epoch ms, the clock the wasm side stamps with
 
@@ -145,12 +146,12 @@ function fail(text, { guide = false } = {}) {
 
 async function pairedAdapters() {
   const ds = navigator.usb ? await navigator.usb.getDevices() : [];
-  return ds.filter((d) => ADAPTERS.some((a) => a.vendorId === d.vendorId && a.productId === d.productId));
+  return ds.filter(isAdapter);
 }
 function waitForAdapter(ms) {
   return new Promise((resolve) => {
     const t = setTimeout(() => done(false), ms);
-    const on = (e) => ADAPTERS.some((a) => a.productId === e.device.productId) && done(true);
+    const on = (e) => isAdapter(e.device) && done(true);
     function done(v) {
       clearTimeout(t);
       navigator.usb.removeEventListener('connect', on);
@@ -396,7 +397,7 @@ wake();
 
 // ---- unplug ----
 navigator.usb?.addEventListener('disconnect', (e) => {
-  if (switching || phase === 'start' || !ADAPTERS.some((a) => a.productId === e.device.productId)) return;
+  if (switching || phase === 'start' || !isAdapter(e.device)) return;
   cmd('close');
   fail('The adapter was unplugged. Plug it back in and click Connect.');
 });
