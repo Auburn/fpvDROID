@@ -360,9 +360,8 @@ struct Options {
   // I and Q, in 12-bit ADC units. The 8812BU's path A has about (-9, +4), its path B (+4.5, +3) in the phone's
   // recordings (docs/development.md, HDZero, "The adapter's offset").
   std::complex<double> leak_a = 0, leak_b = 0;
-  // The adapter's DC canceller on each antenna, as the 8812BU has it (a notch at the samples' 0 Hz, its signal 3 dB
-  // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner
-  // (Hz); 0: none.
+  // The adapter's DC canceller on each antenna, as the 8812BU has it: a notch at the samples' 0 Hz, a high pass of one
+  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/channel.h); 0: none.
   double dc_notch_hz = 0;
   // Symbols sent of the header's kind in place of picture symbols, by the frame's number and the symbol's in it: a
   // header-like run inside a picture, as a fade's turned symbols read on the phone's recordings. They carry no cells:

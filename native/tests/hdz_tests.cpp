@@ -221,12 +221,15 @@ struct Run {
 };
 
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
-// each antenna's samples as the bank unpacks them, the decoder told where the channel is (decoder_offset_hz).
-static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN) {
+// each antenna's samples as the bank unpacks them, the decoder told where the channel is (decoder_offset_hz) and the
+// adapter's DC filter's corner (decoder_corner_hz; by default the transmitter's own, as the radio knows its adapter's).
+static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN,
+                  double decoder_corner_hz = NAN) {
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
   hdz::FrontEnd fe(std::isnan(decoder_offset_hz) ? o.offset_hz : decoder_offset_hz, 8, ants == Ants::Combine ? 2 : 1,
                    o.mode->band);
+  fe.set_dc_corner(std::isnan(decoder_corner_hz) ? o.dc_notch_hz : decoder_corner_hz);
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
@@ -480,6 +483,42 @@ static void the_adapters_dc_notch() {
       CHECK(r.worst >= 0.98);
       CHECK(r.st.dropped == 0);
     }
+}
+
+// The adapter's DC filter among the data carriers, where the 5 MHz tuning grid puts it on most channels (R5, 1 MHz
+// from the grid point: carrier -37.9; R8, 2 MHz: -75.9; and halfway between two carriers), at the corner measured at 0
+// dB of gain and at twice it (the corner widens with the gain): the filter taken out (channel.h), against left in, and
+// with the decoder's corner off by half or double the filter's. Taken out, the cells the filter spoils (its carriers'
+// up to 45 degrees and 3 dB one carrier from the DC, the two sides turned opposite ways) come right but for those of
+// the carrier nearest the DC, which the filter has all but erased, and some of its neighbours', which the filter's tail
+// (6.2 us at the measured corner) spills from one symbol into the next past the 1.2 us prefix: no gain undoes that.
+// Without the filter none of these cells is wrong; with it, as left in 0.46 to 0.84 % of them, taken out 0.16 to 0.29 %
+// (the fewest where the nearest carrier is a comb carrier, which carries no cells), with the corner off by 2 between.
+static void the_adapters_dc_filter_on_data_carriers() {
+  struct Case {
+    double offset_hz, corner_hz;
+  };
+  const double sp = 27e6 / hdz::N;  // a carrier, Hz
+  for (const Case c : {Case{1e6, hdz::kDcCornerHz}, Case{2e6, hdz::kDcCornerHz}, Case{38.5 * sp, hdz::kDcCornerHz},
+                       Case{1e6, 2 * hdz::kDcCornerHz}, Case{2e6, 2 * hdz::kDcCornerHz}}) {
+    hdztx::Options o;
+    o.offset_hz = c.offset_hz;
+    o.dc_notch_hz = c.corner_hz;
+    o.snr_db = 30;
+    const Run out = decode(o, 0.5, Ants::A), in = decode(o, 0.5, Ants::A, NAN, 0);
+    const Run half = decode(o, 0.5, Ants::A, NAN, c.corner_hz / 2);
+    const Run twice = decode(o, 0.5, Ants::A, NAN, 2 * c.corner_hz);
+    if (g_verbose)
+      std::printf("DC filter at carrier %.1f, corner %.1f kHz: cells wrong, mean (worst): taken out %.3f %% (%.3f), "
+                  "left in %.3f %% (%.3f), the corner half %.3f %%, double %.3f %%; evm %.1f / %.1f dB\n",
+                  -c.offset_hz / sp, c.corner_hz / 1e3, 100 * (1 - out.mean), 100 * (1 - out.worst),
+                  100 * (1 - in.mean), 100 * (1 - in.worst), 100 * (1 - half.mean), 100 * (1 - twice.mean),
+                  out.st.evm_db, in.st.evm_db);
+    CHECK(out.frames >= 25 && in.frames >= 25 && half.frames >= 25 && twice.frames >= 25);  // 30 sent
+    CHECK(1 - out.mean < 0.65 * (1 - in.mean));  // taken out: well under the cells wrong left in
+    CHECK(out.worst >= 0.996);
+    CHECK(1 - half.mean < 1 - in.mean && 1 - twice.mean < 1 - in.mean);  // a corner off by 2 still better than none
+  }
 }
 
 // A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
@@ -1197,6 +1236,7 @@ static void the_scans_try() {
     o.mode = &mode;
     o.offset_hz = offset_hz;
     o.snr_db = snr_db;
+    o.dc_notch_hz = hdz::kDcCornerHz;  // as the adapter gives it (try_hdz takes it out)
     hdztx::Transmitter tx(o);
     const size_t n = static_cast<size_t>(kHdzCapture * hdztx::kFs);
     std::vector<int16_t> iq(2 * n);
@@ -1786,6 +1826,7 @@ static const TestCase kCases[] = {
     KP_CASE(two_antennas_combined_through_fades),
     KP_CASE(combined_by_each_antennas_signal),
     KP_CASE(the_adapters_dc_notch),
+    KP_CASE(the_adapters_dc_filter_on_data_carriers),
     KP_CASE(the_better_antenna),
     KP_CASE(the_adapters_offset),
     KP_CASE(the_resampler_in_half_floats),

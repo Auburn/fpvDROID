@@ -608,10 +608,11 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   const int mid = MID, end = END;    // its halves
   const int dl_n = (-12 + 444) / 8;  // the comb carrier next to the data link's cells (below)
   cf dl[3];                          // those cells, equalized but for the scale
+  const float q = float(dc_corner_hz_ / sp_);  // the adapter's DC filter's corner in carriers (channel.h)
   const float *z = reinterpret_cast<const float *>(eq_.data());
   float pw = 0;
   if (!sec) {
-    if (fresh) channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, nullptr);
+    if (fresh) channel_gain(h2r, h2i, cnt, dc, q, band_, amp, ur, ui, g_re, g_im, nullptr);
     const float *x = reinterpret_cast<const float *>(band), *sf = &LAY.scale_f[b0];
     float *o = reinterpret_cast<float *>(&eq_[b0]);
     for (int j = 0; j < nb; j++) {
@@ -626,8 +627,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     // out with the gains (mrc.h)
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
     if (fresh) {
-      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, gain_[0].a2);
-      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, gain_[1].a2);
+      channel_gain(h2r, h2i, cnt, dc, q, band_, amp, ur, ui, g_re, g_im, gain_[0].a2);
+      channel_gain(sec->h2r, sec->h2i, cnt, dc, q, band_, amp2, ur2, ui2, g2_re, g2_im, gain_[1].a2);
       const float *const gr[2] = {g_re, g2_re}, *const gi[2] = {g_im, g2_im}, *const a2[2] = {gain_[0].a2, gain_[1].a2};
       mrc_.weigh(gr, gi, a2, sec->noise);
     }
@@ -639,6 +640,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     const cf h0 = cf(ur[dl_n], -ui[dl_n]) * (k0 * inv / (amp[dl_n] + 1e-30f)), h1 = cf(ur2[dl_n], -ui2[dl_n]) * (k1 * inv / (amp2[dl_n] + 1e-30f));
     for (int i = 0; i < 3; i++) dl[i] = band[bin(-9 - i) - b0] * h0 + sec->band[bin(-9 - i) - b0] * h1;
   }
+  if (q > 0)  // and those cells without the DC filter, as the gains have it taken out (channel_gain)
+    for (int i = 0; i < 3; i++) dl[i] *= cf(1, notch_undo(float(-9 - i) - dc, q));
   if (fresh)  // each antenna's signal for the status: its channel's mean power over the comb carriers
     for (int x = 0; x < (sec ? 2 : 1); x++) {
       float p = 0;

@@ -72,6 +72,9 @@ public:
     bool fast_cores;     // its threads kept off the slowest cores (thread_placement.h)
     hdz::Band band = hdz::Band::Wide;  // the wide (every mode but one) or the narrow (540p60)
     bool fill_lost = true;  // banks the stream lost are stood in for (bank()); false: left out, as they once were
+    // The adapter's DC filter's corner (Hz), taken out of the carriers near the samples' 0 Hz (dsp/hdz/channel.h):
+    // the radio's is the 8812BU's (hdz::kDcCornerHz); 0: left in, for samples that never went through it
+    double dc_corner_hz = 0;
   };
   // The watch as the status and the log show it. As made: a watch before its first bank.
   struct Status {
