@@ -17,6 +17,7 @@ Decoder::Decoder(Options o)
         (*on_frame_)(rgbx_.data(), mode);
       }) {
   fe_.set_doubt(o.hide > 0);
+  fe_.set_dc_corner(o.dc_corner_hz);
 }
 
 void Decoder::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
