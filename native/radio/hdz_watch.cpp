@@ -471,7 +471,7 @@ void HdzWatch::decode_loop() {
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
-      const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
+      const hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
       rows.decode(f.cells, m, into, f.row1 - f.row0, hide ? &h : nullptr);
       const bool finished = f.row1 == m.rows;
       Frame out = picture.frame(m, y0, y1, f.times, finished);

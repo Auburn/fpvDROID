@@ -775,15 +775,17 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, bo
   if ((n_cells_ < m.stream() || !count_.settled()) && s != frame_start_ + m.frame + TAIL_END + 1) {
     // Strips (set_strips): the rows whose cells are all here, once there are enough of them and the frame has said its
     // mode (one that says another is given up there; one started without a header says none: whether that one is a
-    // picture is known at its end only). A strip whose symbols were mostly noise alone is passed over: the picture
-    // before stays in its rows (kepyur's, 66ecb98).
+    // picture is known at its end only). Without the Hide (set_doubt), a strip whose symbols were mostly noise alone
+    // is passed over: the picture before stays in its rows (kepyur's, 66ecb98). With it none is: the Hide keeps the
+    // picture before in the blocks of noise, whose cells are doubted, as in a frame given whole, and the strips give the
+    // same pictures as whole frames (blocks.h HideState).
     // Cells the frame's count may yet move, or doubt, are held (SkipCount::firm): the rows before them go as they
     // come. (Where the count gives up a frame whose start is not confirmed, the strips given stay, as a frame dropped
     // partway leaves them; holding every such frame's strips to its end cost 7 ms in 13 % of a weak 720p60
     // recording's frames as recorded, in 85 % at 14 dB.)
     const int rows = std::min<int>(m.rows, int(count_.firm(n_cells_) / m.row_cells()));
     if (strip_rows_ <= 0 || !vtx_mode_.frame_said() || rows - row_out_ < strip_rows_) return {};
-    const bool passed_over = 2 * strip_noise_ > strip_syms_;
+    const bool passed_over = !doubt_ && 2 * strip_noise_ > strip_syms_;
     strip_syms_ = strip_noise_ = 0;
     // (whole strips: after a hold more than one may be in; the rest goes with the next, or the last)
     const int to = row_out_ + (rows - row_out_) / strip_rows_ * strip_rows_;

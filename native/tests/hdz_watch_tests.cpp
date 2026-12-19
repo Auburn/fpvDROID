@@ -297,7 +297,9 @@ static void a_watch_turns_hiding_off_and_on() {
 // A watch in strips (low latency, Settings::strips): each frame comes as strips of kHdzStripRows rows (80 lines) down
 // the picture, in order, each with the times of its own lines; and the pictures they finish are the whole-frame
 // watch's, picture for picture. (A strip may be larger: one joins the one before it while that waits for a decoder
-// that is behind, as under the thread sanitizer.)
+// that is behind, as under the thread sanitizer.) On a clean signal: through fades a watch's pictures depend on its
+// threads' timing, strips or not, and the decoder's own test has that (kp_hdz_hide_tests
+// strips_give_the_whole_frames_pictures).
 static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   const auto hash = [](const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
@@ -338,8 +340,7 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
                 (unsigned long long)got[1].lost, (unsigned long long)got[0].lost, got[1].waited * 1e3,
                 got[0].waited * 1e3);
   CHECK(got[0].parts == static_cast<int>(got[0].pictures.size()));  // whole frames: one part each
-  CHECK(got[1].pictures.size() >= got[0].pictures.size() * 9 / 10 && !got[1].pictures.empty());
-  CHECK(same == static_cast<int>(got[1].pictures.size()));
+  CHECK(!got[1].pictures.empty() && got[1].pictures == got[0].pictures);  // (`same`: how far off, for -v)
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
 }
