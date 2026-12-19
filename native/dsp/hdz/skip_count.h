@@ -70,7 +70,7 @@ class SkipCount {
   void sure(bool taken) { skips_ += !taken; }
   void doubtful(const Doubtful &d, const uint8_t *cells);
   // Of the frame's n_cells so far, those settle() will neither move nor doubt: the cells before the first symbol it
-  // may move, or that lies like one (strips are given that far: FrontEnd::frame_symbol).
+  // may move (strips are given that far: FrontEnd::frame_symbol).
   size_t firm(size_t n_cells) const { return settled_ || !known_ || hold_ > n_cells ? n_cells : hold_; }
 
   // The frame's last symbol is in (once a frame): it teaches its count, or its count is put right in `cells` (n_cells
@@ -103,7 +103,7 @@ class SkipCount {
   bool settled_ = false;
   std::vector<Entry> unsure_;   // its doubtful symbols, in order
   std::vector<uint8_t> spare_;  // the cells of those passed over
-  size_t hold_ = NONE;          // firm(): where the first of them that settle() may move, or doubt, has its cells
+  size_t hold_ = NONE;          // firm(): where the first of them that settle() may move has its cells
 };
 
 }  // namespace hdz

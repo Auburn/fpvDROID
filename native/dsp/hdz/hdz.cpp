@@ -11,7 +11,7 @@ Decoder::Decoder(Options o)
       hide_(o.hide),
       hide_colour_(o.hide_colour),
       on_cells_([this](const uint8_t *cells, size_t n, const Mode &mode, int from, int to) {  // (set_strips: some rows)
-        const Hide hide = hidden_ ? hidden_->from(mode, from, hide_, hide_colour_) : Hide{};
+        const Hide hide = hidden_ ? hidden_->from(mode, from, to, hide_, hide_colour_) : Hide{};
         decode_rows(mode, cells, n, rgbx_.data() + size_t(8 * from) * mode.w * 4, 0, to - from, &prof_,
                     hidden_ ? &hide : nullptr);
         (*on_frame_)(rgbx_.data(), mode);

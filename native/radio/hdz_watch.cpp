@@ -287,7 +287,10 @@ HdzLevel::Looked HdzWatch::read_level() {
 
 void HdzWatch::to_front_end(Block &&blk) {
   // the front end is behind: its oldest block goes (it locks again), the writer never waits
-  _fq.push(std::move(blk), [this](Block &lost, Block &) { recycle(lost); });
+  _fq.push(std::move(blk), [this](Block &lost, Block &) {
+    recycle(lost);
+    _banks_done++;
+  });
 }
 
 void HdzWatch::recycle(Block &blk) {
@@ -366,11 +369,13 @@ void HdzWatch::frontend_loop() {
       load.add(since_s(ta));
       if (syms.empty()) {
         _epool.give(std::move(syms));
+        _banks_done++;
       } else {
         // the equalizer is behind: its oldest batch goes, and the one after it knows that symbols are missing
         _eq.push(Batch{fe, std::move(syms), false, blk.t_sampled}, [this](Batch &lost, Batch &next) {
           _epool.give(std::move(lost.syms));
           next.gap = true;
+          _banks_done++;
         });
       }
       recycle(blk);
@@ -441,6 +446,7 @@ void HdzWatch::equalize_loop() {
       load.add(since_s(ta));
       b.fe.reset();
       for (auto &v : done) _epool.give(std::move(v));
+      _banks_done++;
     }
     if (load.second() > 0 && cores.look()) _repins++;
   }
@@ -469,7 +475,7 @@ void HdzWatch::decode_loop() {
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
-      const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
+      const hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
       rows.decode(f.cells, m, into, f.row1 - f.row0, hide ? &h : nullptr);
       const bool finished = f.row1 == m.rows;
       Frame out = picture.frame(m, y0, y1, f.times, finished);

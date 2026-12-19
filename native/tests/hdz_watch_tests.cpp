@@ -56,13 +56,15 @@ using Banks = std::vector<std::vector<uint8_t>>;
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
 // link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
 // `seconds` of it, and of those `missing.pairs` samples after `missing.after_s` that are in no bank (they never reach
-// the watch). At snr_db over the noise.
+// the watch). At snr_db over the noise, and through `fade` (both antennas' amplitude against time, s: hdztx::Options
+// fade_a; none: 1).
 struct Missing {
   double after_s = 0;
   size_t pairs = 0;  // (fewer than a bank)
 };
 static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA,
-                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30, int osd_char = 0) {
+                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30, int osd_char = 0,
+                              const std::function<double(double)> &fade = nullptr) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
@@ -71,6 +73,7 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status =
   o.offset_hz = kOffsetHz;
   o.snr_db = snr_db;
   o.b_gain = 0.8;
+  o.fade_a = o.fade_b = fade;
   hdztx::Transmitter tx(o);
   std::vector<int16_t> a(2 * kBank), b(2 * kBank);
   Banks out;
@@ -109,8 +112,10 @@ struct Played {
 // still fails the checks, it does not hang them.
 // left_out: which banks (counted on through the rounds) are lost on the way and never reach the watch; the bank
 // after them goes with how many were (HdzWatch::bank's `missing`, as the radio counts them: BankOrder).
+// lockstep: each bank only once the watch's front end and equalizer are done with the one before
+// (HdzWatch::banks_done), so that a fade gives the same pictures whatever the threads' timing (not with left_out).
 static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_for_decoder = true,
-                   const std::function<bool(size_t)> &left_out = nullptr) {
+                   const std::function<bool(size_t)> &left_out = nullptr, bool lockstep = false) {
   using Clock = std::chrono::steady_clock;
   const auto behind = [&] {
     const HdzWatch::Queued q = watch.queued();
@@ -122,7 +127,7 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
   Clock::duration waited{};
   bool waits = true;  // until a wait of 2 s was not enough
   size_t n = 0;
-  uint64_t missing = 0;  // banks left out since the last one given
+  uint64_t missing = 0, given = 0;  // banks left out since the last one given; banks given
   for (int r = 0; r < rounds; r++)
     for (const auto &bank : banks) {
       std::this_thread::sleep_until(t0 + waited + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
@@ -140,6 +145,15 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
       }
       const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
       level.add(watch.bank(bank, now, std::exchange(missing, 0)));
+      given++;
+      if (lockstep && waits) {
+        const auto tw = Clock::now();
+        while (waits && watch.banks_done() < given) {
+          std::this_thread::sleep_for(std::chrono::microseconds(100));
+          waits = Clock::now() - tw < std::chrono::seconds(2);
+        }
+        waited += Clock::now() - tw;
+      }
       if (const std::optional<HdzLevel::Read> lv = level.stretch(40e6)) played.levels++, played.level = lv->rms();
     }
   played.waited_s = std::chrono::duration<double>(waited).count();
@@ -297,8 +311,15 @@ static void a_watch_turns_hiding_off_and_on() {
 // A watch in strips (low latency, Settings::strips): each frame comes as strips of kHdzStripRows rows (80 lines) down
 // the picture, in order, each with the times of its own lines; and the pictures they finish are the whole-frame
 // watch's, picture for picture. (A strip may be larger: one joins the one before it while that waits for a decoder
-// that is behind, as under the thread sanitizer.)
-static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
+// that is behind, as under the thread sanitizer.) So too on a weak signal through fades, with blocks received badly
+// hidden (Settings::hide; dsp/hdz/blocks.h Hide): there the strips of symbols that were noise alone, frames given up
+// after some of their strips, and frames whose count of symbols passed over (skip_count.h) doubted cells their strips
+// gave, all made the two watches' pictures differ, and then pictures after them where the Hide kept a block (40 of
+// 41 pictures of 720p60 through these fades, 72 of 72 of 540p90 crop). Played in lockstep: in a fade a watch whose
+// threads fall behind gives other pictures, strips or not (HdzWatch::banks_done; at the adapter's pace two whole-frame
+// watches under the address sanitizer gave 9 of 41 pictures apart).
+static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode, const char *signal = "clean",
+                              bool lockstep = false) {
   const auto hash = [](const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
     for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
@@ -324,7 +345,7 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
         next_y = f.finished() ? 0 : f.y1;
         if (f.finished()) g.pictures.push_back(hash(f.data, size_t(f.width) * f.height * 4));
       });
-      g.waited = play(watch, banks, 2).waited_s;
+      g.waited = play(watch, banks, 2, true, nullptr, lockstep).waited_s;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
       g.lost = watch.lost();
     }
@@ -332,14 +353,16 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   const auto in_whole = [&](uint64_t h) { return std::count(got[0].pictures.begin(), got[0].pictures.end(), h) > 0; };
   const int same = static_cast<int>(std::count_if(got[1].pictures.begin(), got[1].pictures.end(), in_whole));
   if (g_verbose)
-    std::printf("%s in strips: %zu pictures from %d strips (%d the whole-frame watch's), whole: %zu; lost %llu, %llu; "
-                "banks waited %.0f, %.0f ms\n",
-                mode.name, got[1].pictures.size(), got[1].parts, same, got[0].pictures.size(),
+    std::printf("%s (%s) in strips: %zu pictures from %d strips (%d the whole-frame watch's, %s in order), whole: %zu; "
+                "lost %llu, %llu; banks waited %.0f, %.0f ms\n",
+                mode.name, signal, got[1].pictures.size(), got[1].parts, same,
+                got[1].pictures == got[0].pictures ? "all" : "NOT all", got[0].pictures.size(),
                 (unsigned long long)got[1].lost, (unsigned long long)got[0].lost, got[1].waited * 1e3,
                 got[0].waited * 1e3);
   CHECK(got[0].parts == static_cast<int>(got[0].pictures.size()));  // whole frames: one part each
   CHECK(got[1].pictures.size() >= got[0].pictures.size() * 9 / 10 && !got[1].pictures.empty());
   CHECK(same == static_cast<int>(got[1].pictures.size()));
+  CHECK(got[1].pictures == got[0].pictures);
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
 }
@@ -878,6 +901,15 @@ int main(int argc, char **argv) {
   a_watch_turns_hiding_off_and_on();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
+  {  // a weak signal (14 dB) through fades: 40 dB down for 6 ms every 37 ms (with edges of 0.1 ms)
+    const auto fade = [](double t) {
+      const double p = std::fmod(t, 0.037), e = 1e-4, len = 6e-3;
+      const double db = p < e ? -40 * p / e : p < len + e ? -40 : p < len + 2 * e ? -40 * (len + 2 * e - p) / e : 0;
+      return std::pow(10, db / 20);
+    };
+    for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop})
+      a_watch_in_strips(banks_of_the_vtx(*m, -1, 0xAA, 0.6, {}, 14, 0, fade), *m, "14 dB, fades", true);
+  }
   a_watch_keeps_pictures_for_the_dvr(banks, hdz::k720p60);
   a_watch_keeps_pictures_for_the_dvr(banks_of_the_vtx(hdz::k1080p30), hdz::k1080p30);
   the_osd_is_a_layer_over_the_pictures();
