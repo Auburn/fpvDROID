@@ -491,8 +491,8 @@ static void the_adapters_dc_notch() {
 // with the decoder's corner off by half or double the filter's. Taken out, the cells the filter spoils (its carriers'
 // up to 45 degrees and 3 dB one carrier from the DC, the two sides turned opposite ways) come right but for those of
 // the carrier nearest the DC, which the filter has all but erased, and some of its neighbours', which the filter's tail
-// (6.2 us at the measured corner) spills from one symbol into the next past the 1.2 us prefix: no gain undoes that.
-// Without the filter none of these cells is wrong; with it, as left in 0.46 to 0.84 % of them, taken out 0.16 to 0.29 %
+// (5.7 us at the measured corner) spills from one symbol into the next past the 1.2 us prefix: no gain undoes that.
+// Without the filter none of these cells is wrong; with it, as left in 0.48 to 0.86 % of them, taken out 0.17 to 0.29 %
 // (the fewest where the nearest carrier is a comb carrier, which carries no cells), with the corner off by 2 between.
 static void the_adapters_dc_filter_on_data_carriers() {
   struct Case {

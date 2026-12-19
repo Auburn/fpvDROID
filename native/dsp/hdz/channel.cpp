@@ -9,7 +9,7 @@ namespace hdz {
 namespace {
 
 // The comb carrier with a neighbour each side (1..110) within 1.5 carriers of the adapter's DC at carrier dc, or -1.
-// The 8812BU's DC canceller leaves a notch at the samples' 0 Hz (channel.h: one pole, 3 dB down at 25.6 kHz MEASURED
+// The 8812BU's DC canceller leaves a notch at the samples' 0 Hz (channel.h: one pole, 3 dB down at 28 kHz MEASURED
 // at 0 dB of gain): a comb carrier one carrier from it (16.6 kHz in the narrow band, 26.4 in the wide) is turned by up
 // to 70 degrees, two carriers off it is not harmed (before the filter was taken out: the synthetic notch of 40 kHz,
 // the DC at every carrier from 101 to 133 and -131 to -99 in the narrow band and 61 to 101 in the wide, each antenna

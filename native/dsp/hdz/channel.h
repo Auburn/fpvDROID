@@ -16,12 +16,13 @@ namespace hdz {
 // carriers apart, too far apart to show it. Undone by 1 / H = 1 - j q / u, held to kNotchMost in size: nearer the DC
 // than q / kNotchMost the filter has taken nearly all of the carrier, and what is left is mostly noise.
 constexpr float kNotchMost = 3;  // |1 / H| at most sqrt(10): 10 dB
-// Carriers either side of the DC it is undone on: farther out it turns a carrier by under q / 64, about a degree at the
-// measured corner in the narrow band (1.5 carriers; 1 in the wide)
+// Carriers either side of the DC it is undone on: farther out it turns a carrier by under q / 64, about 1.5 degrees at
+// the measured corner in the narrow band (1.7 carriers; 1.1 in the wide)
 constexpr float kNotchReach = 64;
-// The corner: 25.6 kHz MEASURED on path A at 0 dB of gain (the RF probe of 2026-12-18: an HDZero VTX on R5 beside the
-// adapter, tuned 5805 MHz against 5800, within 0.5 dB of one pole from 5 to 400 kHz).
-constexpr double kDcCornerHz = 25.6e3;
+// The corner: 28 kHz, MEASURED at 0 dB of gain with an RF probe (2026-12-18 and 19: an HDZero VTX on R5 beside the
+// adapter, tuned 5805 MHz against 5800, the PSD's window in the one-pole fit): 27 to 30 kHz on both paths, the same on
+// the raw ADC samples as after the receive chain and at every RF width (the filter is in the analog chain).
+constexpr double kDcCornerHz = 28e3;
 // 1 / H's imaginary part for a carrier u carriers from the DC (its real part is 1), the corner q carriers (q > 0)
 inline float notch_undo(float u, float q) { return -std::clamp(q / u, -kNotchMost, kNotchMost); }
 
