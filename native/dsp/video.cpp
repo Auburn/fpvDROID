@@ -24,6 +24,7 @@
 #include "rings.h"
 #include "sync_levels.h"
 #include "sync_noise.h"
+#include "torn_lines.h"
 #include "vert_sync.h"
 
 namespace kp {
@@ -35,9 +36,9 @@ namespace kp {
 // (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
 // (field_rhythm.h); the sync path, and the luma and colour paths a piece ahead of the pulse tracking into the sample
 // rings (picture_filters.h, rings.h), and as each line ends, its burst (burst_lock.h), the line into a row
-// (line_draw.h; with the comb filter: the whole-line separator in place of those paths, line_separator.h) and, as
-// each field ends, the frame (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the
-// rows come in.
+// (line_draw.h; with the comb filter: the whole-line separator in place of those paths, line_separator.h), unless
+// the line is torn and its row held (torn_lines.h), and, as each field ends, the frame (deinterlace.h); with strips
+// (PictureOpts::strips), the frame a strip at a time as the rows come in.
 class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
@@ -45,7 +46,7 @@ public:
           const std::atomic<PictureOpts> &picture)
       : fs(fs), sink(std::move(sink)), keep(std::move(keep)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
-        snap(filt), flip(fs), hold(fs, o.coast ? o.coast_s : 0) {
+        snap(filt), flip(fs), torn(fs), spare_row(static_cast<size_t>(o.width)), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
@@ -77,6 +78,8 @@ public:
     s.holds = hold.holds();
     s.sync_snr = sync_snr();
     s.depth_ref = depth_ref;
+    s.rows_torn = torn.rows_torn();
+    s.rows_held = torn.rows_held();
     if (!acquiring && line_start >= 0) {
       s.grid = line_start;
       s.field = cur_field;
@@ -117,6 +120,7 @@ public:
       snap = filt;
       snap_at = n;
       piece_rings = rings_due(pn);
+      if (pic.hold_torn) torn.keep(n, d, pn);
       filt.run(R, d, pn, mb, comb, piece_rings);
       if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
@@ -193,6 +197,10 @@ private:
   float acq_mean = 0;       // where the signal lies, for the channel filter (channel_filter.h)
   UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
   std::vector<uint8_t> fieldA, fieldB;
+  // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h),
+  // and the row a held one is drawn into in place of its own (row_to_draw)
+  TornLines torn;
+  std::vector<uint32_t> spare_row;
   PictureInHand frame;  // the picture being drawn, and the one before while the keeper has it (emit_frame)
   Deinterlacer deint;
   bool haveA = false, haveB = false;
@@ -396,6 +404,7 @@ private:
     frame.before.reset();
     frame.now = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
     row_t.assign(s.window.lines, 0);
+    torn.set_std(s);
     part_y = 0;
     filters_change([&] { filt.set_std(s); });
     sep.set_std(s);
@@ -407,7 +416,9 @@ private:
 
   // The picture switches as they now stand, for the line that begins.
   void refresh_switches() {
+    const bool held_before = pic.hold_torn;
     pic = picture.load(std::memory_order_relaxed);
+    if (pic.hold_torn != held_before) torn.forget();  // (what it kept until now is not the picture's that comes)
     if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
     // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding
@@ -565,6 +576,7 @@ private:
     l.own = own;
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
+    if (picture && pic.hold_torn) torn.line(l.k, ls, T, levels.sign, {levels.tip, levels.blank});
     if (comb) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
@@ -573,7 +585,7 @@ private:
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    drawer.draw(row_to_draw(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
     row_drawn(l.k);
   }
 
@@ -586,7 +598,7 @@ private:
     if (picture) sep.refer(colour(sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked));
     else sep.pass(at);
     const int64_t above = l.k - sep.lag();
-    if (in_picture(above) && sep.draw(field_row(above))) row_drawn(above);
+    if (in_picture(above) && sep.draw(row_to_draw(above))) row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
@@ -608,6 +620,13 @@ private:
   // Row k of the field being built, as pixels.
   uint32_t *field_row(int64_t k) {
     return reinterpret_cast<uint32_t *>((cur_field == 0 ? fieldA : fieldB).data()) + static_cast<size_t>(k) * o.width;
+  }
+  // ... or, where the row is held (Hold torn lines, torn_lines.h), a spare row in its place: the field's own row
+  // keeps what the frame before had. The line is drawn all the same, for what the drawers carry on from one row
+  // into the next (PAL's mean with the line before, a noisy signal's calm colour).
+  uint32_t *row_to_draw(int64_t k) {
+    const bool held = pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0);
+    return held ? spare_row.data() : field_row(k);
   }
 
   // Row k of the field has been drawn. With strips, the frame lines that are now final go out once there are a
@@ -650,6 +669,7 @@ private:
     field_strips = o.fields && pic.strips;
     part_y = 0;
     std::fill(row_t.begin(), row_t.end(), 0);
+    torn.begin_field();
   }
 
   // The field being drawn has ended (DecoderOpts::fields): what is not out yet of its frame goes out. All of it, or

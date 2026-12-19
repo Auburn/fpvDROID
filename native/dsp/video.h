@@ -114,6 +114,8 @@ struct DecoderStats {
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
   float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
+  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as they were a frame ago
+  uint64_t rows_torn = 0, rows_held = 0;
 };
 
 struct DecoderOpts {
@@ -174,6 +176,13 @@ struct PictureOpts {
   // pictures would have to wait for Frame::finished()).
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
+  // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
+  // blanking and across a stretch of its picture, is shown as it was a frame ago, two frames in a row at most, while
+  // such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a dropout) is
+  // held the same way, however many there are, so a dropout of a frame or two shows the picture before instead of
+  // snow. After an idea of tinkerglass's analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog,
+  // AGPL-3.0: the idea only, written anew).
+  bool hold_torn : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,

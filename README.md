@@ -121,12 +121,13 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 |---|---|---|
 | Analog: Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
 | Analog: Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
+| Analog: Hold torn lines | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
 | HDZero: Show OSD | The flight controller's OSD over an HDZero picture | On |
 | HDZero: Hide bad blocks | Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing | On |
 
-Neither of the first two adds delay.
+None of the first three adds delay.
 
 The decoder shows NTSC and PAL in colour, and drops to black and white when the colour signal is too weak. It
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
@@ -240,7 +241,8 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
   is optional, and the channel is remembered.
 - [Recording](#recording) saves the received picture to the device's gallery.
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
-- Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
+- Picture processing: a comb filter over whole lines, for NTSC and PAL, smooth lines, and lines torn by
+  interference held from the frame before.
 - Two-antenna diversity and tuning beside the channel
 - Blind spot repair, for the stripes the adapter leaves at the left edge.
 - At 20 MS/s the adapter's own 20 MHz filter is on, for about 2 dB less noise.

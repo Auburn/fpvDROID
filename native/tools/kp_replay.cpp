@@ -2,15 +2,15 @@
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
-//             [--as20] [--frames] [--woven] [--comb] [--smooth]
+//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
 //             [--filter-in] [--no-filter-colour]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
-//   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: a 40 MS/s recording as
-//   the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then every other sample (Adapter20
-//   below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
+//   --comb, --smooth, --hold-torn: the picture switches of video.h (comb filter, smooth lines, hold torn lines).
+//   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
+//   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
 //   Path B of one of the app's recordings (NAME_b.cs16, recording.h) without a .json of its own: path A's, NAME.json.
 //   An IQ capture from the app's Signal tab (NAME.zip, unzipped): NAME.pk48 is path A, NAME_b.pk48 path B (iq_file.h).
@@ -207,11 +207,12 @@ int main(int argc, char **argv) {
     else if (k == "--woven") dec.fields = false;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
+    else if (k == "--hold-torn") pic.hold_torn = true;
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
-                           "       [--as20] [--frames] [--woven] [--comb] [--smooth]\n"
+                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
                            "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n"
@@ -435,6 +436,9 @@ int main(int argc, char **argv) {
   }
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
                t_decode / (done / fs) * 1e3);
+  if (pic.hold_torn)
+    std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
+                 (unsigned long long)s.rows_held);
   if (undo_dc) {
     const auto d = dc.stats();
     std::fprintf(stderr, "dc filter: undone on %.1f %% of the samples (clipped then: %.1f %%), %llu steps of the gain, "

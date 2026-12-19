@@ -735,6 +735,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         p.addView(toggle(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it })
         p.addView(divider(context))
+        p.addView(toggle(R.string.hold_torn, R.string.hold_torn_detail, s.holdTorn) { s.holdTorn = it })
+        p.addView(divider(context))
         maxHzRow = toggle(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
         p.addView(maxHzRow)
         p.addView(divider(context))
