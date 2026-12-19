@@ -358,7 +358,10 @@ void HdzWatch::frontend_loop() {
                 "ms, dropped %llu", gap * 1e3, depth, kFrontEndQueue, load.busy_s() * 1e3, load.span_s() * 1e3,
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
-      if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band);
+      if (!fe) {
+        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band);
+        fe->set_dc_corner(_setup.dc_corner_hz);
+      }
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data(), blk.lost);

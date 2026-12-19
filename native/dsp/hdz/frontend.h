@@ -9,6 +9,7 @@
 #include <functional>
 #include <vector>
 
+#include "channel.h"
 #include "datalink.h"
 #include "doubt.h"
 #include "mode.h"
@@ -122,6 +123,10 @@ class FrontEnd {
   // (the default: blocks.h Hide is what takes them, and they cost the equalizer about a fifth more). The equalizer's side,
   // from the next picture symbol.
   void set_doubt(bool on) { doubt_ = on; }
+  // The adapter's DC filter's corner (Hz): taken out of the carriers near the samples' 0 Hz (channel.h); 0 (the
+  // default): left in, for samples that never went through the adapter. The equalizer's side, from the next pilot
+  // cycle.
+  void set_dc_corner(double hz) { dc_corner_hz_ = hz; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -336,6 +341,7 @@ class FrontEnd {
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;
+  double dc_corner_hz_ = 0;  // set_dc_corner (equalizer's side)
 };
 
 }  // namespace hdz
