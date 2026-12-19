@@ -731,6 +731,9 @@ static void the_frames_count_of_symbols_passed_over() {
   CHECK(two(0.25f, 0.4f) == "whole: 0 1 2 4 / 1 2");   // 3 out: from 1's start to 3's place
   CHECK(two(0.1f, 0.05f) == "whole: 0 1 2 3 4 / ");    // neither looks like one without cells: none moves
   CHECK(two(0.1f, 0.05f, 1.3f) == "whole: 0 2 3 4 / 2 3");  // (a loud one does)
+  // 1 lies like 3 but may not move: 3 goes, and 1's cells are left as they came, as is everything before the first
+  // symbol that may move (firm(): in strips they may be on the screen already)
+  CHECK(two(0.05f, 0.2f) == "whole: 0 1 2 4 / ");
   {  // ... and off the frames' rhythm, with nothing to move, no cell is known to be in its place
     CountFrame f(c);
     f.sure(true).doubtful(Took::Cells, 0.1f).sure(true).sure(false).sure(false);
@@ -775,14 +778,14 @@ static void the_frames_count_of_symbols_passed_over() {
   CHECK(lost(2, 10, 10) == "whole: 0 2 3");    // one of them was: as many cells either way, the first goes
   CHECK(lost(2, 10, 12) == "cut: 0");          // ... but not as many: the cells are in place up to the first
   CHECK(lost(1, 10, 10) == "whole: 0 3");      // both were
-  // The cells that are firm before the frame is settled: those before the first symbol that may move, or that lies
-  // like one; all of them while no count is known.
+  // The cells that are firm before the frame is settled: those before the first symbol that may move; all of them
+  // while no count is known. Never fewer than before: strips may have gone out with them.
   {
     CountFrame f(c);
     f.sure(true).doubtful(Took::Cells, 0.1f);
-    CHECK(c.firm(f.n) == 20);  // (not movable, and none like it that is)
+    CHECK(c.firm(f.n) == 20);  // (not movable)
     f.sure(true).doubtful(Took::Cells, 0.2f);
-    CHECK(c.firm(f.n) == 10);  // the fourth may move, and the second lies like it: from the second's cells on
+    CHECK(c.firm(f.n) == 30);  // the fourth may move: from its cells on (the second lies like it, but was firm)
     hdz::SkipCount fresh;
     CountFrame g(fresh);
     g.sure(true).doubtful(Took::Cells, 0.4f).sure(true);

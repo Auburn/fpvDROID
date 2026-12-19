@@ -1233,9 +1233,29 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
   their own cells and draws the OSD into its lines only; a strip that finds the one before it still queued for a decoder
   that is behind joins it, so the decode queue holds at most 4 frames either way. A frame started on schedule (its
-  header not seen) comes whole, one given up after some of its strips leaves those on the screen, and a strip whose
-  symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
-  the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
+  header not seen) comes whole, one given up after some of its strips leaves those on the screen, and, with hiding
+  off, a strip whose symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur
+  measured the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
+  With hiding on, the strips give the whole-frame watch's pictures, picture for picture. Before, they did not wherever
+  the signal faded: a strip passed over as noise, a frame given up after some of its strips (whose blocks the Hide's
+  memory then had, where a whole-frame watch never saw them), and cells `SkipCount::settle` doubted at the frame's end
+  after their strips were out (the hold went back to an earlier symbol that lay like the one that may move) each made
+  one picture differ, and the Hide's memory carried it on into the pictures after. Now no strip is passed over (the
+  Hide keeps the picture before in the blocks of noise, as in a frame given whole), `HideState` takes back what the
+  strips of a picture that never finished left in its memory, and `settle` doubts nothing before the hold, which never
+  goes back. Measured with the two front ends side by side on the same samples (`cmp.cpp` of the PR's
+  `logs/strips-hide`), pictures that differ in 8 s, main against this: rec-134602 192 of 549 / 0 (with noise to 16 and
+  13 dB 199 of 510 and 246 of 490 / 0; losing a bank in 40, 122 of 492 / 0), rec-134613 74 of 159 / 0, rec-134831 127
+  of 238 / 0, rec-221735 (1080p30) 4 of 235 / 0 (at 14 dB 60 of 234 / 0). Whole frames change in 0 to 11 pictures of
+  those runs (the cells `settle` no longer doubts), their flashes (8 × 8 blocks that jump by 48 levels for one picture)
+  within 0.003 points of main's; in strips the flashes are now the whole frames', 0.850 → 0.859 % on rec-134602,
+  2.18 → 1.96 % on rec-134613, 1.20 → 1.15 % on rec-134831. Cost: the copy the take-back needs, 22 to 31 us a picture in
+  540p90 crop and 115 in 1080p30 on the PC (2 to 3 % of the decode thread, in strips with hiding on), and the strips that
+  were passed over are decoded, as whole frames always have them. Test: `kp_hdz_watch_tests a_watch_in_strips` through
+  fades at 14 dB (720p60 and 540p90 crop: 40 of 41 and 72 of 72 pictures differed on main), played in lockstep with
+  the watch's threads (`HdzWatch::banks_done`): in a fade the equalizer's word to the front end that it cannot read
+  the symbols lands at a symbol that depends on their timing, so a watch whose threads fall behind (under the address
+  sanitizer) gives other pictures, strips or not.
 - **Hiding blocks received badly** (Picture's HDZero: Hide bad blocks, on by default: `HdzWatch::Settings::hide`,
   `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
   picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:

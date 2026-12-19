@@ -102,7 +102,7 @@ static void hiding_badly_received_blocks() {
     hdz::decode_frame(m, b.data(), b.size(), out.data());
     CHECK(out == B);  // no Hide: the doubts change nothing
     hdz::HideState state;
-    const hdz::Hide hide = state.from(m, 0);
+    const hdz::Hide hide = state.from(m, 0, m.rows);
     hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
     CHECK(out == B);  // nothing before it: none kept ...
     CHECK(std::all_of(hide.age, hide.age + m.rows * m.units * 4, [](uint8_t h) { return h == 0; }));  // ... and every block shown since
@@ -214,7 +214,7 @@ static void the_damage_a_bit_does() {
     for (const auto &[limit, kept] : {std::pair<float, std::vector<int>>{30, {2 * ux, 2 * uz, 2 * uz + 1, 2 * uw, 2 * uw + 1}},
                                       {10, {2 * ux, 2 * us, 2 * uz, 2 * uz + 1, 2 * uw, 2 * uw + 1, 2 * uv}}}) {
       hdz::HideState state;
-      const hdz::Hide hide = state.from(m, 0, limit);
+      const hdz::Hide hide = state.from(m, 0, m.rows, limit);
       hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);  // the picture before: a
       hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
       int wrong = 0;
@@ -231,24 +231,37 @@ static void the_damage_a_bit_does() {
 
 // The Hide's memory (blocks.h HideState): kept from one picture to the next of the same mode, from the row a strip
 // begins at; none for a first picture, one of another mode than the last (as again on going back to the first), or
-// after clear().
+// after clear(); none of a picture given in strips that never finished.
 static void the_hides_memory() {
   hdz::HideState s;
   const hdz::Mode &m = hdz::k720p60, &other = hdz::k540p90crop;
   const size_t row = size_t(m.units) * 4, cells = size_t(m.units) * m.unit.cells();  // ages and cells a row
-  hdz::Hide h = s.from(m, 0, 30, 10);
+  hdz::Hide h = s.from(m, 0, m.rows, 30, 10);
   CHECK(h.limit == 30 && h.colour == 10 &&
         std::all_of(h.age, h.age + m.rows * row, [](uint8_t a) { return a == hdz::kHideNothing; }));
   h.age[5] = 1, h.age[3 * row + 2] = 2;
-  const hdz::Hide h3 = s.from(m, 3);
-  CHECK(h3.age[2] == 2 && h3.shown == h.shown + 3 * cells && h3.came == h.came + 3 * cells && s.from(m, 0).age[5] == 1);
+  const hdz::Hide h3 = s.from(m, 3, m.rows);
+  CHECK(h3.age[2] == 2 && h3.shown == h.shown + 3 * cells && h3.came == h.came + 3 * cells && s.from(m, 0, m.rows).age[5] == 1);
   CHECK(h3.limit == hdz::kHideLimit && h3.colour == hdz::kHideColour);
-  CHECK(s.from(other, 0).age[5] == hdz::kHideNothing);
-  s.from(other, 0).age[7] = 1;
-  CHECK(s.from(m, 0).age[7] == hdz::kHideNothing && s.from(m, 0).age[5] == hdz::kHideNothing);
-  s.from(m, 0).age[7] = 1;
+  CHECK(s.from(other, 0, other.rows).age[5] == hdz::kHideNothing);
+  s.from(other, 0, other.rows).age[7] = 1;
+  CHECK(s.from(m, 0, m.rows).age[7] == hdz::kHideNothing && s.from(m, 0, m.rows).age[5] == hdz::kHideNothing);
+  s.from(m, 0, m.rows).age[7] = 1;
   s.clear();
-  CHECK(s.from(m, 0).age[7] == hdz::kHideNothing);
+  CHECK(s.from(m, 0, m.rows).age[7] == hdz::kHideNothing);
+  // In strips: what the strips of a picture that never finished left is taken back when the next picture begins (as
+  // a decoder of whole frames never had them); a finished picture's stays.
+  const uint8_t was = s.from(m, 0, m.rows).shown[0];
+  s.from(m, 0, m.rows).age[5] = 1;
+  hdz::Hide a = s.from(m, 0, 10);
+  a.age[5] = 2, a.shown[0] = uint8_t(was + 1);
+  s.from(m, 10, 20).age[2] = 3;  // (row 10's)
+  const hdz::Hide b = s.from(m, 0, 10);  // the next picture: the one before never finished
+  CHECK(b.age[5] == 1 && b.shown[0] == was && b.age[10 * row + 2] == hdz::kHideNothing);
+  b.age[5] = 4;
+  s.from(m, 10, m.rows).age[2] = 5;  // its last rows
+  const hdz::Hide c = s.from(m, 0, m.rows);
+  CHECK(c.age[5] == 4 && c.age[10 * row + 2] == 5);
 }
 
 // Each cell's doubts (doubt.h kSignDoubt, kLevelDoubt), as the front end gives them: on a clean signal no sign bit

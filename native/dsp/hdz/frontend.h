@@ -116,7 +116,8 @@ class FrontEnd {
   int antennas() const { return ants_; }
   // Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what is
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
-  // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
+  // whole, and a frame given up or dropped after some of its strips leaves those on the screen (but not in the Hide's
+  // memory: blocks.h HideState). The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
   // Each cell's doubts (kSignDoubt, kLevelDoubt and the carrier's two) worked out and given with it (on), or none
   // (the default: blocks.h Hide is what takes them, and they cost the equalizer about a fifth more). The equalizer's side,
