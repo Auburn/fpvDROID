@@ -71,6 +71,7 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status =
   o.offset_hz = kOffsetHz;
   o.snr_db = snr_db;
   o.b_gain = 0.8;
+  o.dc_notch_hz = hdz::kDcCornerHz;  // through the adapter's DC filter, as its banks are (the watch takes it out)
   hdztx::Transmitter tx(o);
   std::vector<int16_t> a(2 * kBank), b(2 * kBank);
   Banks out;
@@ -144,6 +145,25 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
     }
   played.waited_s = std::chrono::duration<double>(waited).count();
   return played;
+}
+
+// The banks into a watch twice over, as play(watch, banks, 2) gives them, and how many pictures it had finished when
+// they started again (`finished`, which its sink counts): those of the first time through, but for the last one or
+// two while its threads still have them. Up to there two watches of the same banks give the same pictures, strips or
+// not. Where the banks start again the decoder locks again, and how depends on its threads' timing: with any cells
+// wrong (from noise, or the few near the DC that the adapter's filter, taken out, leaves) the pictures after that may
+// differ from one watch to the next. The decoder's own test compares strips with whole frames through fades and lost
+// banks, single-threaded (kp_hdz_hide_tests strips_give_the_whole_frames_pictures).
+struct TwicePlayed {
+  size_t first = 0;     // pictures finished when the banks started again
+  double waited_s = 0;  // the banks, for the watch (play), both times
+};
+static TwicePlayed play_twice(HdzWatch &watch, const Banks &banks, const std::atomic<size_t> &finished) {
+  TwicePlayed p;
+  p.waited_s = play(watch, banks, 1).waited_s;
+  p.first = finished;
+  p.waited_s += play(watch, banks, 1).waited_s;
+  return p;
 }
 
 // A watch of the banks, `rounds` times over, at the adapter's pace: its pictures, its level readings, what it says
@@ -296,10 +316,8 @@ static void a_watch_turns_hiding_off_and_on() {
 
 // A watch in strips (low latency, Settings::strips): each frame comes as strips of kHdzStripRows rows (80 lines) down
 // the picture, in order, each with the times of its own lines; and the pictures they finish are the whole-frame
-// watch's, picture for picture. (A strip may be larger: one joins the one before it while that waits for a decoder
-// that is behind, as under the thread sanitizer.) On a clean signal: through fades a watch's pictures depend on its
-// threads' timing, strips or not, and the decoder's own test has that (kp_hdz_hide_tests
-// strips_give_the_whole_frames_pictures).
+// watch's, picture for picture, the first time through the banks (play_twice). (A strip may be larger: one joins the
+// one before it while that waits for a decoder that is behind, as under the thread sanitizer.)
 static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   const auto hash = [](const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
@@ -308,6 +326,8 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   };
   struct Got {
     std::vector<uint64_t> pictures;  // each finished picture's hash
+    std::atomic<size_t> finished{0};  // ... counted as it comes
+    size_t first = 0;                 // of them, the first time through the banks (play_twice)
     int parts = 0, out_of_order = 0, odd_size = 0, bad_times = 0;
     double waited = 0;  // the banks, for the watch (play)
     uint64_t lost = 0;
@@ -324,32 +344,38 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
         g.odd_size += !f.finished() && (f.y1 - f.y0) % (8 * kHdzStripRows) != 0;
         g.bad_times += !(f.times.t_first < f.times.t_last);
         next_y = f.finished() ? 0 : f.y1;
-        if (f.finished()) g.pictures.push_back(hash(f.data, size_t(f.width) * f.height * 4));
+        if (f.finished()) g.pictures.push_back(hash(f.data, size_t(f.width) * f.height * 4)), g.finished++;
       });
-      g.waited = play(watch, banks, 2).waited_s;
+      const TwicePlayed p = play_twice(watch, banks, g.finished);
+      g.first = p.first, g.waited = p.waited_s;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
       g.lost = watch.lost();
     }
   }
   const auto in_whole = [&](uint64_t h) { return std::count(got[0].pictures.begin(), got[0].pictures.end(), h) > 0; };
   const int same = static_cast<int>(std::count_if(got[1].pictures.begin(), got[1].pictures.end(), in_whole));
+  const size_t first = std::min(got[0].first, got[1].first);  // the first time through, as far as both had it
   if (g_verbose)
-    std::printf("%s in strips: %zu pictures from %d strips (%d the whole-frame watch's), whole: %zu; lost %llu, %llu; "
-                "banks waited %.0f, %.0f ms\n",
-                mode.name, got[1].pictures.size(), got[1].parts, same, got[0].pictures.size(),
+    std::printf("%s in strips: %zu pictures from %d strips (%d the whole-frame watch's; the first %zu compared), "
+                "whole: %zu; lost %llu, %llu; banks waited %.0f, %.0f ms\n",
+                mode.name, got[1].pictures.size(), got[1].parts, same, first, got[0].pictures.size(),
                 (unsigned long long)got[1].lost, (unsigned long long)got[0].lost, got[1].waited * 1e3,
                 got[0].waited * 1e3);
   CHECK(got[0].parts == static_cast<int>(got[0].pictures.size()));  // whole frames: one part each
-  CHECK(!got[1].pictures.empty() && got[1].pictures == got[0].pictures);  // (`same`: how far off, for -v)
+  CHECK(first >= static_cast<size_t>(kSeconds * mode.fps() / 3) &&
+        std::equal(got[1].pictures.begin(), got[1].pictures.begin() + static_cast<std::ptrdiff_t>(first),
+                   got[0].pictures.begin()));
+  CHECK(got[1].pictures.size() >= got[0].pictures.size() * 9 / 10);  // and the second time through as many, near enough
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
 }
 
 // A keeper (the DVR) takes every finished picture's storage, after the sink has had the frame, and gives a spare for
 // the next, as the DVR's queue does (render/dvr_queue.h): one of the size of the mode's picture, holding a picture long
-// gone, and never one the watch still reads (Frame::rest). The pictures it keeps are the whole-frame watch's, none
-// written to after it took them; and in strips the preview the sink builds from the new lines alone is, after every
-// strip, the picture as it stands (its lower lines from the picture kept).
+// gone, and never one the watch still reads (Frame::rest). The pictures it keeps are the whole-frame watch's (the
+// first time through the banks: play_twice), none written to after it took them; and in strips the preview the sink
+// builds from the new lines alone is, after every strip, the picture as it stands (its lower lines from the picture
+// kept).
 static void a_watch_keeps_pictures_for_the_dvr(const Banks &banks, const hdz::Mode &mode) {
   const auto hash = [](const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
@@ -375,6 +401,8 @@ static void a_watch_keeps_pictures_for_the_dvr(const Banks &banks, const hdz::Mo
     };
     std::deque<Kept> kept;  // the last few, as the queue's slots hold them
     std::vector<uint64_t> pictures;
+    std::atomic<size_t> finished{0};  // (pictures, counted as they come)
+    size_t first = 0;                 // of them, the first time through the banks
     std::vector<uint8_t> preview, snapshot;
     int strips_seen = 0, torn = 0, wrong_size = 0, written_after = 0, not_finished = 0;
     {
@@ -399,22 +427,25 @@ static void a_watch_keeps_pictures_for_the_dvr(const Banks &banks, const hdz::Mo
         std::fill(spare->begin(), spare->end(), 0xa5);  // a picture long gone
         const uint64_t h = hash(picture->data(), bytes);
         pictures.push_back(h);
+        finished++;
         picture.swap(spare);
         kept.push_back({std::move(spare), h});
       });
-      play(watch, banks, 2);
+      first = play_twice(watch, banks, finished).first;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     for (const Kept &k : kept) written_after += hash(k.picture->data(), bytes) != k.hash;
     const auto in_whole = [&](uint64_t h) { return std::count(whole.begin(), whole.end(), h) > 0; };
     const int same = static_cast<int>(std::count_if(pictures.begin(), pictures.end(), in_whole));
+    const auto first_end = pictures.begin() + static_cast<std::ptrdiff_t>(first);
+    const int same_first = static_cast<int>(std::count_if(pictures.begin(), first_end, in_whole));
     if (g_verbose)
-      std::printf("%s kept%s: %zu pictures (%d the whole-frame watch's) of %zu, %d frames; torn previews %d, written "
-                  "after keeping %d\n",
-                  mode.name, strips ? " in strips" : "", pictures.size(), same, whole.size(), strips_seen, torn,
-                  written_after);
+      std::printf("%s kept%s: %zu pictures (%d the whole-frame watch's; of the first %zu, %d) of %zu, %d frames; torn "
+                  "previews %d, written after keeping %d\n",
+                  mode.name, strips ? " in strips" : "", pictures.size(), same, first, same_first, whole.size(),
+                  strips_seen, torn, written_after);
     CHECK(pictures.size() >= whole.size() * 9 / 10 && !pictures.empty());
-    CHECK(same == static_cast<int>(pictures.size()));
+    CHECK(first >= static_cast<size_t>(kSeconds * mode.fps() / 3) && same_first == static_cast<int>(first));
     CHECK(torn == 0 && wrong_size == 0 && written_after == 0 && not_finished == 0);
     CHECK(strips ? strips_seen >= static_cast<int>(pictures.size()) * 3 : strips_seen == static_cast<int>(pictures.size()));
   }
@@ -422,8 +453,9 @@ static void a_watch_keeps_pictures_for_the_dvr(const Banks &banks, const hdz::Mo
 
 // HDZero's OSD is a layer over the pictures (Frame::layer), not in them: from a VTX whose data link sends character 65
 // at the OSD's top left, whole frames and strips. The pictures the keeper takes (the DVR's) are those of a watch that
-// shows no OSD. Once the data link's row has come (a matter of the threads' timing) every frame has the layer, of the
-// picture's size: the character as OsdPainter draws it, the rest clear. A watch that shows no OSD has none.
+// shows no OSD (the first time through the banks: play_twice). Once the data link's row has come (a matter of the
+// threads' timing) every frame has the layer, of the picture's size: the character as OsdPainter draws it, the rest
+// clear. A watch that shows no OSD has none.
 static void the_osd_is_a_layer_over_the_pictures() {
   const hdz::Mode &m = hdz::k720p60;
   const Banks banks = banks_of_the_vtx(m, 0x99, 0xAA, kSeconds, {}, 30, 65);
@@ -457,6 +489,8 @@ static void the_osd_is_a_layer_over_the_pictures() {
       settings.osd_shown = shown;
       settings.strips = strips;
       std::vector<uint64_t> pictures;
+      std::atomic<size_t> finished{0};  // (pictures, counted as they come)
+      size_t first = 0;                 // of them, the first time through the banks
       int frames = 0, layered = 0, wrong = 0, after_none = 0;
       {
         HdzWatch watch({kOffsetHz, Diversity::Off, true, m.band}, settings, [&](const Frame &f) {
@@ -472,20 +506,25 @@ static void the_osd_is_a_layer_over_the_pictures() {
             std::copy_n(px, size_t(hi - lo) * m.w * 4, got.data() + size_t(lo) * m.w * 4);
           });
           wrong += f.layer->width != f.width || f.layer->height != f.height || got != expected;
-        }, [&](const Frame &, PictureBuffer &picture) { pictures.push_back(hash(picture->data(), bytes)); });
-        play(watch, banks, 2);
+        }, [&](const Frame &, PictureBuffer &picture) {
+          pictures.push_back(hash(picture->data(), bytes));
+          finished++;
+        });
+        first = play_twice(watch, banks, finished).first;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
       if (!shown) plain.insert(plain.end(), pictures.begin(), pictures.end());
-      const int unlike = static_cast<int>(std::count_if(pictures.begin(), pictures.end(), [&](uint64_t h) {
+      const auto first_end = pictures.begin() + static_cast<std::ptrdiff_t>(first);
+      const int unlike = static_cast<int>(std::count_if(pictures.begin(), first_end, [&](uint64_t h) {
         return std::find(plain.begin(), plain.end(), h) == plain.end();
       }));
       if (g_verbose)
-        std::printf("OSD %s%s: %zu pictures (%d not the plain watch's), %d frames, %d with the layer (%d wrong)\n",
-                    shown ? "shown" : "not shown", strips ? ", in strips" : "", pictures.size(), unlike, frames, layered,
-                    wrong);
+        std::printf("OSD %s%s: %zu pictures (of the first %zu, %d not the plain watch's), %d frames, %d with the layer "
+                    "(%d wrong)\n",
+                    shown ? "shown" : "not shown", strips ? ", in strips" : "", pictures.size(), first, unlike, frames,
+                    layered, wrong);
       CHECK(static_cast<int>(pictures.size()) >= static_cast<int>(2 * kSeconds * m.fps()) / 3);  // (a_watch's third)
-      CHECK(unlike == 0 && wrong == 0 && after_none == 0);
+      CHECK(first >= static_cast<size_t>(kSeconds * m.fps() / 3) && unlike == 0 && wrong == 0 && after_none == 0);
       CHECK(shown ? 2 * layered > frames : layered == 0);
     }
 }

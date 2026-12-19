@@ -903,9 +903,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   not there (the diagonal stripes of carriers weak in every symbol, and the colour blocks at the adapter's centre that
   keep going wrong, below). Now the pilots' squares are divided by H^2 before they are interpolated, and the gains of
   the carriers within 64 of the DC by H (1 / H held to 10 dB: the carriers nearer than q / 3 are all but erased; the
-  per-carrier doubts take those), and the data link's three cells likewise. The radio sets the corner
-  (`hdz::kDcCornerHz`, 28 kHz) for the watch (`HdzWatch::Setup::dc_corner_hz`) and the scan's try; `hdz_replay` takes it
-  out by default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
+  per-carrier doubts take those), and the data link's three cells likewise. The watch and the scan's try take it out at
+  `hdz::kDcCornerHz` (28 kHz), and the watch tests' banks carry it, as the adapter's do; `hdz_replay` takes it out by
+  default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
   adapter; `kp_gen --hdz` puts it on its recordings, as the adapter would. Measured. Synthetic (`kp_hdz_tests`
   `the_adapters_dc_filter_on_data_carriers`, 30 dB, the DC at carriers -37.9, -75.9 and -38.5, the corner 28 and 56
   kHz): cells wrong 0.48 to 0.86 % left in, 0.17 to 0.29 % taken out, none without the filter; the decoder's corner off

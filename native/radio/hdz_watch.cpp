@@ -360,7 +360,7 @@ void HdzWatch::frontend_loop() {
       t_prev = ta;
       if (!fe)
         fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band,
-                                             _setup.dc_corner_hz);
+                                             hdz::kDcCornerHz);  // (the banks came through the adapter's DC filter)
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data(), blk.lost);
