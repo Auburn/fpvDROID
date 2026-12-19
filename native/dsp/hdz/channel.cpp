@@ -9,7 +9,7 @@ namespace hdz {
 namespace {
 
 // The comb carrier with a neighbour each side (1..110) within 1.5 carriers of the adapter's DC at carrier dc, or -1.
-// The 8812BU's DC canceller leaves a notch at the samples' 0 Hz (channel.h: one pole, 3 dB down at 28 kHz MEASURED
+// The 8812BU's DC canceller leaves a notch at the samples' 0 Hz (kDcCornerHz: one pole, 3 dB down at 28 kHz MEASURED
 // at 0 dB of gain): a comb carrier one carrier from it (16.6 kHz in the narrow band, 26.4 in the wide) is turned by up
 // to 70 degrees, two carriers off it is not harmed (before the filter was taken out: the synthetic notch of 40 kHz,
 // the DC at every carrier from 101 to 133 and -131 to -99 in the narrow band and 61 to 101 in the wide, each antenna
@@ -22,6 +22,12 @@ int dc_comb(float dc) {
   const int n = int(std::lround((dc + 444) / 8));  // the comb carriers are -444 + 8 n
   return n > 0 && n < 111 && std::abs(float(-444 + 8 * n) - dc) <= 1.5f ? n : -1;
 }
+
+// Carriers either side of the DC its filter is taken out of (AdapterDc::undo), pilots and gains alike. Farther out the
+// filter turns a carrier by under q / 64, about 1.5 degrees at the measured corner in the narrow band (1.7 carriers;
+// 1.1 in the wide), and changes too little from one comb carrier to the next to be lost between the pilots: there the
+// channel estimate has it, as it has the channel.
+constexpr float kReach = 64;
 
 struct Turn {  // exp(i t)
   float r = 1, i = 0;  // (no turn)
@@ -74,14 +80,14 @@ void unwrap(float *ur, float *ui, Turn t) {
 
 }  // namespace
 
-void channel_gain(const float *h2r, const float *h2i, const float *cnt, float dc, float q, Band band, float *amp,
-                  float *ur, float *ui, float *g_re, float *g_im, float *a2) {
+void channel_gain(const float *h2r, const float *h2i, const float *cnt, AdapterDc dc, Band band, float *amp, float *ur,
+                  float *ui, float *g_re, float *g_im, float *a2) {
   // the DC filter taken out of the pilots first (h2 times (1 / H)^2: they are squared), so that what is interpolated
   // between them is the channel without it, smooth where the filter is not (a comb carrier within 1.5 carriers of the
   // DC is filled from its neighbours below all the same: the filter has taken most of it)
   float nr[112], ni[112];
   for (int n = 0; n < 112; n++) {
-    const float u = float(-444 + 8 * n) - dc, r = q > 0 && std::abs(u) <= kNotchReach ? notch_undo(u, q) : 0.0f;
+    const float c = float(-444 + 8 * n), r = std::abs(c - dc.at) <= kReach ? dc.undo(c) : 0.0f;
     nr[n] = 1 - r * r, ni[n] = 2 * r;
   }
   // channel per comb carrier from the scattered pilots (z^2: their sign is unknown), interpolated over carriers:
@@ -103,7 +109,7 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float dc
   // to 8 dB, 8 seeds, Combine: 57 frames of 472 went static from a row down with the comb carrier by the DC filled
   // and the unwrapping against no turn, none with this). (Not yet in the wide band: there it moved 17 of 37 recorded
   // cases, most for the better but not all.)
-  const int fill = dc_comb(dc);
+  const int fill = dc_comb(dc.at);
   const bool along = band == Band::Narrow;
   const Turn turn = along || fill >= 0 ? mean_turn(ur, ui) : Turn{};
   if (fill >= 0) fill_from_neighbours(fill, turn, amp, ur, ui);
@@ -141,11 +147,11 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float dc
     std::memcpy(&g_re[8 * n], &lo_r[4 * n], 4 * sizeof(float)), std::memcpy(&g_re[8 * n + 4], &hi_r[4 * n], 4 * sizeof(float));
     std::memcpy(&g_im[8 * n], &lo_i[4 * n], 4 * sizeof(float)), std::memcpy(&g_im[8 * n + 4], &hi_i[4 * n], 4 * sizeof(float));
   }
-  // and the DC filter taken out of the gains of the carriers within kNotchReach of the DC: times 1 / H
-  if (q > 0) {
-    const int j0 = std::max(0, int(std::ceil(dc + 444 - kNotchReach))), j1 = std::min(895, int(dc + 444 + kNotchReach));
+  // and the DC filter taken out of the gains of the carriers within kReach of the DC: times 1 / H
+  if (dc.q > 0) {
+    const int j0 = std::max(0, int(std::ceil(dc.at + 444 - kReach))), j1 = std::min(895, int(dc.at + 444 + kReach));
     for (int j = j0; j <= j1; j++) {
-      const float r = notch_undo(float(j - 444) - dc, q), gr = g_re[j], gi = g_im[j];
+      const float r = dc.undo(float(j - 444)), gr = g_re[j], gi = g_im[j];
       g_re[j] = gr - gi * r, g_im[j] = gi + gr * r;
     }
   }

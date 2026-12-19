@@ -21,7 +21,7 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
   Band band = Band::Wide;      // the band (FrontEnd): the narrow is 540p60's
   float hide = 0;              // blocks received badly are shown as they were before (blocks.h Hide: its limit); 0: none
   float hide_colour = kHideColour;  // ... and a colour block by itself (Hide::colour)
-  double dc_corner_hz = 0;     // the adapter's DC filter, taken out (FrontEnd::set_dc_corner); 0: left in
+  double dc_corner_hz = 0;     // the adapter's DC filter, taken out (FrontEnd: kDcCornerHz); 0: left in
 };
 
 class Decoder {

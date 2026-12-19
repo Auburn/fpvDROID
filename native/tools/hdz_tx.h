@@ -361,7 +361,7 @@ struct Options {
   // recordings (docs/development.md, HDZero, "The adapter's offset").
   std::complex<double> leak_a = 0, leak_b = 0;
   // The adapter's DC canceller on each antenna, as the 8812BU has it: a notch at the samples' 0 Hz, a high pass of one
-  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/channel.h); 0: none.
+  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/frontend.h); 0: none.
   double dc_notch_hz = 0;
   // Symbols sent of the header's kind in place of picture symbols, by the frame's number and the symbol's in it: a
   // header-like run inside a picture, as a fade's turned symbols read on the phone's recordings. They carry no cells:

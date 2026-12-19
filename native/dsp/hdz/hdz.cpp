@@ -5,7 +5,7 @@
 namespace hdz {
 
 Decoder::Decoder(Options o)
-    : fe_(o.offset_hz, o.avg_cycles, o.antennas, o.band),
+    : fe_(o.offset_hz, o.avg_cycles, o.antennas, o.band, o.dc_corner_hz),
       rgbx_(size_t(MAX_W) * MAX_H * 4),
       hidden_(o.hide > 0 ? std::optional<HideState>(std::in_place) : std::nullopt),
       hide_(o.hide),
@@ -17,7 +17,6 @@ Decoder::Decoder(Options o)
         (*on_frame_)(rgbx_.data(), mode);
       }) {
   fe_.set_doubt(o.hide > 0);
-  fe_.set_dc_corner(o.dc_corner_hz);
 }
 
 void Decoder::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {

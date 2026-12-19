@@ -84,7 +84,7 @@ struct Args {
   bool frames = false, bench = false, osd = false, select = false;
   float hide = hdz::kHideLimit;  // --hide, levels (blocks.h Hide::limit); 0: none hidden
   float hide_colour = hdz::kHideColour;  // --hide-colour, levels (Hide::colour)
-  double dc_corner = hdz::kDcCornerHz;    // --dc-corner, Hz (FrontEnd::set_dc_corner)
+  double dc_corner = hdz::kDcCornerHz;    // --dc-corner, Hz (FrontEnd's dc_corner_hz)
 };
 
 void print_status(const hdz::Status &s, double speed, FILE *to) {

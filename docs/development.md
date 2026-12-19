@@ -888,8 +888,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   watch. No setting: it is not a stage of its own. This code has not run on a phone, nor live on a 540p60 VTX (none
   on hand). Measurements and scripts: the PR's (`logs/rev40/scratch/nb60` and `nb72` in the 40 MS/s review's
   worktree) and its review's (`logs/pr77-review`).
-- **The adapter's DC filter, taken out** (`native/dsp/hdz/channel.h` `notch_undo`, `channel.cpp` `channel_gain`,
-  `FrontEnd::set_dc_corner`): the DC canceller is a high pass of one pole at the samples' 0 Hz. MEASURED with an RF
+- **The adapter's DC filter, taken out** (`native/dsp/hdz/channel.h` `AdapterDc`, `channel.cpp` `channel_gain`,
+  `FrontEnd`'s `dc_corner_hz`): the DC canceller is a high pass of one pole at the samples' 0 Hz. MEASURED with an RF
   probe on 2026-12-18 and 19 (an HDZero VTX on R5 beside the adapter, 0 dB of gain, tuned to 5805 MHz against 5800 MHz,
   so that the same RF frequencies are compared with and without the DC among them; the PSD's Hann window in the one-pole
   fit): within 0.5 dB of one pole from 5 to 400 kHz, 3 dB down at 27 to 30 kHz (a time constant of about 5.7 us) on both
