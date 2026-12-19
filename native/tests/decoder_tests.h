@@ -1,5 +1,6 @@
-// What the decoder's two test programs share (kp_decoder_tests: decoder_tests.cpp, kp_weak_signal_tests:
-// weak_signal_tests.cpp): plain checks, as in radio_tests.cpp, a test signal made here, and what a decoder makes of it.
+// What the decoder's test programs share (kp_decoder_tests: decoder_tests.cpp, kp_weak_signal_tests:
+// weak_signal_tests.cpp, kp_torn_lines_tests: torn_lines_tests.cpp): plain checks, as in radio_tests.cpp, a test
+// signal made here, and what a decoder makes of it.
 #pragma once
 
 #include <algorithm>
@@ -144,16 +145,19 @@ inline const DecoderStats &clean() {
   return st;
 }
 
-// A picture that differs from line to line, across each line, and from one field to the next (diagonal stripes
-// moving down), so that a line out of place or a frame's line from the wrong field shows.
-inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv) {
+// A picture that differs from line to line and across each line: diagonal stripes. Moving: from one field to the
+// next as well (the stripes go down), so that a line out of place or a frame's line from the wrong field shows.
+// Still: the same in every frame (a line's place in its frame sets them, not its number).
+inline Signal stripes(double seconds, bool moving, const Tv &tv = kNtscTv) {
   return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
     for (double us = tv.pic0; us < tv.pic1; us += 0.05) {
-      const double ph = us * 0.9 + static_cast<double>(line) * 0.71;
+      const double ph = us * 0.9 + static_cast<double>(moving ? line : line % tv.per_field) * 0.71;
       s.put(start + us * kUs, start + (us + 0.05) * kUs, static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(ph))));
     }
   }, tv);
 }
+inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv) { return stripes(seconds, true, tv); }
+inline Signal still_stripes(double seconds, const Tv &tv = kNtscTv) { return stripes(seconds, false, tv); }
 
 // ---------------------------------------------------------------------------------------- its pictures
 

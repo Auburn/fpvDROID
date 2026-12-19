@@ -1,6 +1,6 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
-// picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture and torn lines held.
-// A weak signal has a program of its own (weak_signal_tests.cpp); what the two share is in decoder_tests.h.
+// picture window, levels that jump or slide, the vertical flywheel, and the comb filter's picture. A weak
+// signal has a program of its own (weak_signal_tests.cpp); what the two share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -986,123 +986,6 @@ static void the_sync_path_four_samples_a_step() {
                  "301: %.2g)\n", worst, worst301);
 }
 
-// ---------------------------------------------------------------------------------------- hold torn lines
-// PictureOpts::hold_torn, by itself and with the app's other picture switches (the comb filter, smooth lines).
-constexpr PictureOpts kHoldAlone{.hold_torn = true}, kAppPicture{.comb = true, .smooth_lines = true},
-    kAppHolding{.comb = true, .smooth_lines = true, .hold_torn = true};
-
-// A still picture: stripes across each line and down the frame, the same in every frame (a line's place in its frame
-// sets them, not its number).
-static Signal still_stripes(double seconds) {
-  return video(seconds, on_the_grid, [](Signal &s, int64_t line, double start) {
-    for (double us = kNtscTv.pic0; us < kNtscTv.pic1; us += 0.05) {
-      const double ph = us * 0.9 + static_cast<double>(line % kHalfLinesPerField) * 0.71;
-      s.put(start + us * kUs, start + (us + 0.05) * kUs, static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(ph))));
-    }
-  });
-}
-
-// Interference strong enough to capture the discriminator, over [t0, t1) seconds: its output anywhere in its range
-// (+-10 MHz at 20 MS/s), a fresh value every sample.
-static void interference(Signal &s, double t0, double t1, uint64_t seed) {
-  Noise nz{seed};
-  const size_t a = static_cast<size_t>(t0 * kFs), b = std::min(s.d.size(), static_cast<size_t>(t1 * kFs));
-  for (size_t i = a; i < b; i++) s.d[i] = static_cast<float>((nz.uniform() - 0.5) * 20);
-}
-
-// How many rows of got differ from the same rows of the clean decode's picture that began where it did (in over 2 %
-// of their pixels, by more than 40 in a colour). A picture that began where none of the clean ones did: all of them.
-static int rows_apart(const std::vector<Picture> &clean, const Picture &got) {
-  const Picture *c = nullptr;
-  for (const Picture &p : clean)
-    if (std::fabs(p.times.t_first - got.times.t_first) < 0.3 * kT / kFs) c = &p;
-  const size_t rowb = 720 * 4, rows = got.px.size() / rowb;
-  if (!c || c->px.size() != got.px.size()) return static_cast<int>(rows);
-  int n = 0;
-  for (size_t r = 0; r < rows; r++) {
-    int off = 0;
-    for (size_t i = r * rowb; i < (r + 1) * rowb; i++) off += std::abs(c->px[i] - got.px[i]) > 40;
-    n += off > static_cast<int>(rowb / 50);
-  }
-  return n;
-}
-
-// Bursts of interference 0.6 ms long (a Wi-Fi beacon's length, ~9 lines of a field), one every 102.4 ms (a beacon's
-// period) on a still picture: in the picture each lands in, the rows it tears are put back as they were a frame ago,
-// so that picture is the clean one but for a row at the burst's edge. Without the switch they are torn.
-// (Only the pictures the bursts land in are looked at: with or without the switch alike, the picture a frame after a
-// burst has its top rows a little to one side, and with the comb filter the noise in the burst's place turns colour
-// on for a few fields, which here is off.)
-static void a_burst_shows_the_rows_before() {
-  const Signal clean = still_stripes(0.9);
-  Signal hit = clean;
-  std::vector<double> at;  // when each burst begins (s)
-  for (double t = 0.2; t + 0.0006 < 0.9; t += 0.1024) {
-    interference(hit, t, t + 0.0006, 0x5eed0000u + at.size());
-    at.push_back(t);
-  }
-  const int bursts = static_cast<int>(at.size());
-  const DecoderOpts grey{.colour = false};
-  for (const auto &[base, holding] : {std::pair{PictureOpts{}, kHoldAlone}, std::pair{kAppPicture, kAppHolding}}) {
-    const std::vector<Picture> ref = frames_of(clean, base, nullptr, grey);
-    const Watched torn = watched(hit, base, nullptr, grey), held = watched(hit, holding, nullptr, grey);
-    // the rows apart in the pictures the bursts land in
-    const auto apart = [&](const std::vector<Picture> &got) {
-      int n = 0;
-      for (const Picture &p : got)
-        for (const double t : at) n += p.times.t_first <= kT0 + t && kT0 + t < p.times.t_last ? rows_apart(ref, p) : 0;
-      return n;
-    };
-    const int apart_torn = apart(torn.pics), apart_held = apart(held.pics);
-    const bool ok = apart_torn >= 12 * bursts && apart_held <= 2 * bursts && held.st.rows_held > 0 &&
-                    torn.pics.size() == held.pics.size();
-    CHECK(ok);
-    if (shown(ok))
-      std::fprintf(stderr, "  %d bursts (comb %d, smooth %d): rows apart from the clean picture %d torn, %d held; rows "
-                   "torn %llu, held %llu; pictures %zu / %zu\n", bursts, base.comb, base.smooth_lines, apart_torn,
-                   apart_held, (unsigned long long)held.st.rows_torn, (unsigned long long)held.st.rows_held,
-                   torn.pics.size(), held.pics.size());
-  }
-}
-
-// A clean picture, moving, is never held: the same pictures with the switch as without it, to the byte.
-static void a_clean_picture_is_never_held() {
-  const Signal s = moving_stripes(0.5);
-  for (const auto &[base, holding] : {std::pair{PictureOpts{}, kHoldAlone}, std::pair{kAppPicture, kAppHolding}}) {
-    const Watched w = watched(s, holding);
-    CHECK(same_pictures(frames_of(s, base), w.pics));
-    CHECK(w.st.rows_torn == 0 && w.st.rows_held == 0);
-  }
-}
-
-// A dropout of 0.2 s (interference in place of the signal): each row is held two frames in a row at most, so the
-// first two frames of it (four pictures, a field each) are the picture before, and the rest is noise. Without the
-// switch none is. Once the signal is back, so is the picture.
-static void a_dropout_is_held_two_frames_at_most() {
-  const Signal clean = still_stripes(0.9);
-  Signal hit = clean;
-  const double t0 = 0.4, t1 = 0.6;
-  interference(hit, t0, t1, 0xd209);
-  for (const auto &[base, holding] : {std::pair{PictureOpts{}, kHoldAlone}, std::pair{kAppPicture, kAppHolding}}) {
-    const std::vector<Picture> ref = frames_of(clean, base);
-    const auto like_clean = [&](const std::vector<Picture> &got, double from, double to) {
-      int n = 0;
-      for (const Picture &p : got)
-        if (p.times.t_first > kT0 + from && p.times.t_last < kT0 + to)
-          n += rows_apart(ref, p) * 20 < static_cast<int>(p.px.size() / (720 * 4));  // under 5 % of its rows
-      return n;
-    };
-    const std::vector<Picture> torn = frames_of(hit, base), held = frames_of(hit, holding);
-    const int in_torn = like_clean(torn, t0 + kT / kFs, t1), in_held = like_clean(held, t0 + kT / kFs, t1);
-    const int after = like_clean(held, t1 + 2 * kLockS, 0.9), pictures_after = like_clean(ref, t1 + 2 * kLockS, 0.9);
-    const bool ok = in_torn == 0 && in_held >= 2 && in_held <= 4 && after == pictures_after && after > 0;
-    CHECK(ok);
-    if (shown(ok))
-      std::fprintf(stderr, "  a dropout (comb %d, smooth %d): pictures in it like the clean one %d torn, %d held; after "
-                   "it %d of %d\n", base.comb, base.smooth_lines, in_torn, in_held, after, pictures_after);
-  }
-}
-
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -1129,9 +1012,6 @@ int main() {
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
   the_sync_path_four_samples_a_step();
-  a_burst_shows_the_rows_before();
-  a_clean_picture_is_never_held();
-  a_dropout_is_held_two_frames_at_most();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

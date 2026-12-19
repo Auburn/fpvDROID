@@ -13,7 +13,7 @@ add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp
             dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp
             dsp/filter_colour.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
             dsp/picture_filters.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp
-            dsp/vert_sync.cpp dsp/log.cpp)
+            dsp/torn_lines.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)
@@ -158,6 +158,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(weak_signal kp_weak_signal_tests)
+  # ... and with lines torn by interference (Hold torn lines), and that switch's rule by itself
+  add_executable(kp_torn_lines_tests tests/torn_lines_tests.cpp)
+  target_link_libraries(kp_torn_lines_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_torn_lines_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(torn_lines kp_torn_lines_tests)
   # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
   add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)

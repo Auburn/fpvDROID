@@ -811,7 +811,10 @@ static void the_colour_is_evened_out_behind_the_filter() {
 //    comb took its lines against blanking on the wrong side of 0, and the picture was darker by twice blanking's
 //    distance from 0: most of it black;
 //  - a noisy one, with the channel filter in, and its middle where the signal's is: at minus the upright one's. It
-//    was put on the upright one's side, off by twice the middle's distance from the carrier.
+//    was put on the upright one's side, off by twice the middle's distance from the carrier. And with its torn
+//    lines held (torn_lines.h), which are told by samples beyond what the video reaches: the same rows are torn and
+//    held either way up. Read against the levels the upright way, an upside-down signal's bright parts were the
+//    ones out of reach, and its noisy lines with a bright picture were held as lost.
 // (The levels are kept the signal's right way up, sync_levels.h: what works in the stream has to turn them back.)
 static void a_signal_upside_down_is_the_same_picture() {
   const auto over = [](std::vector<cf> x) {
@@ -837,16 +840,24 @@ static void a_signal_upside_down_is_the_same_picture() {
   }
   {
     const std::vector<cf> up = on_a_carrier(moving_stripes(0.8), 6, above), down = over(up);
-    const Watched u = watch(up, tuned), d = watch(down, -tuned);
-    const bool ok = u.st.sign > 0 && d.st.sign < 0 && u.st.filter_mhz >= 7 && d.st.filter_mhz == u.st.filter_mhz &&
-                    d.st.lines_locked == u.st.lines_locked && d.st.losses == u.st.losses &&
-                    same_pictures(u.pics, d.pics, 0, 1);
-    CHECK(ok);
-    if (shown(ok))
-      std::fprintf(stderr, "  upside down, carrier 6 dB over the noise: filter %.0f MHz (upright %.0f), lines locked "
-                   "%llu (upright %llu), %zu pictures (upright %zu), the same: %s\n", d.st.filter_mhz, u.st.filter_mhz,
-                   (unsigned long long)d.st.lines_locked, (unsigned long long)u.st.lines_locked, d.pics.size(),
-                   u.pics.size(), same_pictures(u.pics, d.pics, 0, 1) ? "yes" : "no");
+    for (const bool hold_torn : {false, true}) {
+      PictureOpts pic;
+      pic.hold_torn = hold_torn;
+      const Watched u = watch(up, tuned, {}, pic), d = watch(down, -tuned, {}, pic);
+      const bool ok = u.st.sign > 0 && d.st.sign < 0 && u.st.filter_mhz >= 7 && d.st.filter_mhz == u.st.filter_mhz &&
+                      d.st.lines_locked == u.st.lines_locked && d.st.losses == u.st.losses &&
+                      (u.st.rows_torn > 0) == hold_torn && d.st.rows_torn == u.st.rows_torn &&
+                      d.st.rows_held == u.st.rows_held && same_pictures(u.pics, d.pics, 0, 1);
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  upside down, carrier 6 dB over the noise, torn lines %s: filter %.0f MHz (upright "
+                     "%.0f), lines locked %llu (upright %llu), rows torn %llu, held %llu (upright %llu, %llu), %zu "
+                     "pictures (upright %zu), the same: %s\n", hold_torn ? "held" : "not held", d.st.filter_mhz,
+                     u.st.filter_mhz, (unsigned long long)d.st.lines_locked, (unsigned long long)u.st.lines_locked,
+                     (unsigned long long)d.st.rows_torn, (unsigned long long)d.st.rows_held,
+                     (unsigned long long)u.st.rows_torn, (unsigned long long)u.st.rows_held, d.pics.size(),
+                     u.pics.size(), same_pictures(u.pics, d.pics, 0, 1) ? "yes" : "no");
+    }
   }
   // ... and the filter's middle by itself: 1.75 sync depths above the tip for an upright signal, at minus that
   // for one upside down

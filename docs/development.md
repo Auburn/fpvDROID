@@ -126,7 +126,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   lines next to each line, PAL with the lines two away; off, a 3 MHz low-pass and a notch, for an eighth to a
   fifth less of the decoder's time on a phone) and smooth lines (no stair steps, no shimmer). Both are on by
   default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
-  `PictureOpts::hold_torn` in `native/dsp/video.h`) shows a line torn by a short burst of interference (noise in its
+  `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as it was a frame ago, two frames in a row
   at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise from
   end to end (a dropout) is held the same way however many there are. Off saves its share of the decoding (on a PC
