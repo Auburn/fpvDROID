@@ -216,6 +216,8 @@ struct Run {
   hdz::Status st{};
   hdz::Osd link{};         // the data link, as the decoder had it at the end
   uint64_t switches = 0;   // Best: changes of antenna
+  int active = 0;          // Best: the antenna in use at the end (0 = A)
+  double over_db[2] = {};  // Best: each antenna's power over its own floor at the end, dB (select.h)
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
   std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
   std::vector<double> quads;  // each frame's share of cells in the right quadrant (their sign bits: a slip's damage)
@@ -267,6 +269,8 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   r.mean = r.frames ? sum / r.frames : 0;
   if (r.frames == 0) r.worst = 0;
   r.switches = sel.switches();
+  r.active = sel.active();
+  for (int t = 0; t < 2; t++) r.over_db[t] = sel.over_floor_db(t);
   return r;
 }
 
@@ -1013,6 +1017,60 @@ static void the_better_antenna() {
   CHECK(keep.switches == 0);
   CHECK(keep.frames >= 15);
   CHECK(keep.worst >= 0.999);
+}
+
+// Best by each antenna's power over its own floor, not its power alone (select.h): the paths' floors differ by a few
+// dB on real adapters. Weak (10 dB), with noise from the whole 40 MHz, the power is half noise: B hearing 6 dB more
+// noise than A had more power than A by 1.6 dB, over the 1.5 dB step, though its signal is 6 dB further under its
+// noise; and B's chain 6 dB under A's, its antenna 3 dB the better, had less power than A, though its signal is 3 dB
+// further over its noise. The floors are read where the band is empty and come out as the paths have them.
+static void best_by_each_floor() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 10;
+  o.b_noise_db = 6;
+  const Run noisy_b = decode(o, 0.4, Ants::Best);
+  show("B's floor 6 dB up, best", noisy_b);
+  if (g_verbose) std::printf("  over floor A %.1f B %.1f dB\n", noisy_b.over_db[0], noisy_b.over_db[1]);
+  CHECK(noisy_b.switches == 0 && noisy_b.active == 0);
+  CHECK(noisy_b.over_db[0] > noisy_b.over_db[1] + 2);
+  CHECK(noisy_b.frames >= 15 && noisy_b.mean >= 0.6);  // (A alone at 10 dB: 0.66 of the cells)
+  hdztx::Options g;
+  g.offset_hz = 1e6;
+  g.snr_db = 10;
+  g.b_chain_db = -6;
+  g.b_gain = std::pow(10, 3 / 20.0);
+  const Run a = decode(g, 0.4, Ants::A), low_b = decode(g, 0.4, Ants::Best);
+  show("B's chain 6 dB down, its antenna 3 dB up, A alone", a);
+  show("B's chain 6 dB down, its antenna 3 dB up, best", low_b);
+  if (g_verbose) std::printf("  over floor A %.1f B %.1f dB\n", low_b.over_db[0], low_b.over_db[1]);
+  CHECK(low_b.switches == 1 && low_b.active == 1);
+  CHECK(low_b.over_db[1] > low_b.over_db[0] + 1.5);
+  CHECK(low_b.mean > a.mean);
+}
+
+// The floors themselves (select.h): B's chain 4 dB under A's, a weak signal on both. Each floor as its path has it,
+// and each antenna's power over it the same.
+static void each_antennas_floor() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 10;
+  o.b_chain_db = -4;
+  hdztx::Transmitter tx(o);
+  hdz::AntennaSelect sel;
+  constexpr size_t kBank = 16384;
+  std::vector<int16_t> a(2 * kBank), b(2 * kBank);
+  for (int i = 0; i < 240; i++) {  // 0.1 s
+    tx.next(a.data(), b.data(), kBank);
+    sel.process(a.data(), b.data(), kBank, true, 30);
+  }
+  const double gap = 10 * std::log10(sel.floor(1) / sel.floor(0));
+  if (g_verbose)
+    std::printf("floors A %.0f B %.0f (%+.2f dB), over floor A %.2f B %.2f dB\n", sel.floor(0), sel.floor(1), gap,
+                sel.over_floor_db(0), sel.over_floor_db(1));
+  CHECK(std::fabs(gap + 4) < 0.5);
+  CHECK(std::fabs(sel.over_floor_db(1) - sel.over_floor_db(0)) < 0.5);
+  CHECK(sel.over_floor_db(0) > 3);  // (a 10 dB signal on 22 of the 40 MHz, over a floor read where it is not)
 }
 
 // The adapter's own offset (its LO leak: about 10 LSB on path A and 6 on B in the phone's recordings; here twice that
@@ -1834,6 +1892,8 @@ static const TestCase kCases[] = {
     KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_adapters_dc_filter_on_data_carriers),
     KP_CASE(the_better_antenna),
+    KP_CASE(best_by_each_floor),
+    KP_CASE(each_antennas_floor),
     KP_CASE(the_adapters_offset),
     KP_CASE(the_resampler_in_half_floats),
     KP_CASE(the_resampler_is_the_same_on_every_machine),

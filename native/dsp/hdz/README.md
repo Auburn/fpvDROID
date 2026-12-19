@@ -830,7 +830,13 @@ the selector's own sums are over an eighth of the samples, about 9 ms per second
 
 - Every 4096 pairs (0.1 ms): each antenna's power with its own offset out, smoothed over 0.8 ms.
 - **It changes antenna only while the front end is unlocked or reads the antenna in use under 20 dB, and the other
-  has 1.5 dB more power.** No minimum time on an antenna.
+  has 1.5 dB more power over its own noise floor.** No minimum time on an antenna.
+- Each antenna's floor (2026-12-19): every eighth block, a 64-point spectrum of its first 256 pairs, the mean of its
+  12 quietest bins (not 0 Hz's, not the stream's edges: a wide band leaves 13 of the 40 MHz empty), smoothed over
+  6.4 ms. Until then it compared power alone, and the paths' floors differ: path B's sat 4.6 dB under A's to 2 dB
+  over it on the phone's adapter by which antennas were on, 0.1 to 2 dB under on the PC's. Weak, the power is mostly
+  noise, so the path with the higher floor was taken whatever its signal (`hdz_tests` `best_by_each_floor`: B
+  with 6 dB more noise taken by power, a third of the cells right where A gives two thirds).
 - The antenna in use goes on with its own offset removed (B's is ~21 LSB, A's 2.4: one shared estimate is wrong
   for milliseconds after a change). B's 6-sample delay runs whether B is in use or not, so a symbol sits at the
   same samples on both.

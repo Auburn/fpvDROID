@@ -352,6 +352,9 @@ struct Options {
   // with noise of its own.
   double b_gain = 1, b_phase = 0.7;
   int b_lead = 6;
+  // B's receive chain against A's (dB): b_chain_db its gain, its signal and noise alike; b_noise_db the noise it
+  // hears more than A (the floor up, the signal as it was). The paths' floors differ on real adapters by a few dB.
+  double b_chain_db = 0, b_noise_db = 0;
   // B's input dead: its samples all zeros, signal and noise (its noise is drawn all the same, so A's is as with B live)
   bool b_dead = false;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
@@ -423,9 +426,11 @@ public:
     const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
     // An antenna's sample s with its noise, through the DC canceller (dc_notch_hz: what it has followed of the samples,
     // dc, comes off them), with the adapter's leak on it, quantized into iq
-    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
-      const double ni = nd(_rng), nq = nd(_rng);
-      std::complex<double> x(s.real() + ni, s.imag() + nq);
+    const double chain_b = std::pow(10, _o.b_chain_db / 20), noise_b = std::pow(10, _o.b_noise_db / 20);
+    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> leak, int16_t *iq, double chain = 1,
+                         double noise = 1) {
+      const double ni = nd(_rng) * noise, nq = nd(_rng) * noise;
+      std::complex<double> x((s.real() + ni) * chain, (s.imag() + nq) * chain);
       if (notch > 0) dc += notch * (x - dc), x -= dc;
       iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
     };
@@ -440,7 +445,7 @@ public:
       const cf osc(float(_osc.real()), float(_osc.imag()));
       put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
       if (b) {
-        put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
+        put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i, chain_b, noise_b);
         if (_o.b_dead) b[2 * i] = b[2 * i + 1] = 0;
       }
       _clean.erase(_clean.begin());
