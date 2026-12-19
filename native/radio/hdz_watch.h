@@ -148,12 +148,6 @@ public:
     size_t blocks = 0, batches = 0, frames = 0;
   };
   Queued queued() const { return {_bq.size() + _fq.size(), _eq.size(), _dq.size()}; }
-  // Banks its front end and equalizer are done with (their symbols equalized and their frames or strips queued for the
-  // decoder, or lost to a full queue), of those given and stood in for since it was made. The equalizer's word to the
-  // front end that it cannot read the symbols (hdz::FrontEnd) reaches the front end at a symbol that depends on the
-  // threads' timing, and in a fade it changes the pictures: a caller that gives each bank only once the one before is
-  // done with has the same pictures every time (the tests, through fades). Any thread.
-  uint64_t banks_done() const { return _banks_done; }
   // The band its samples show while its front end has no lock (dsp/hdz/band.h BandProbe: two stretches of 3.3 ms in a
   // row, a quarter of a second apart): another than Setup::band means the VTX is in the other band, and the watch must
   // be made again for it. Setup::band until then. Any thread.
@@ -242,7 +236,6 @@ private:
   std::atomic<float> _fe_reading{0};    // use's signal over noise, dB (what Best's selector goes by)
   std::atomic<int> _active{-1};         // Status::active
   std::atomic<uint64_t> _switches{0}, _repins{0};
-  std::atomic<uint64_t> _banks_done{0};  // banks_done()
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};

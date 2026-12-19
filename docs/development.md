@@ -1256,11 +1256,13 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   within 0.003 points of main's; in strips the flashes are now the whole frames', 0.850 → 0.859 % on rec-134602,
   2.18 → 1.96 % on rec-134613, 1.20 → 1.15 % on rec-134831. Cost: the copy the take-back needs, 22 to 31 us a picture in
   540p90 crop and 115 in 1080p30 on the PC (2 to 3 % of the decode thread, in strips with hiding on), and the strips that
-  were passed over are decoded, as whole frames always have them. Test: `kp_hdz_watch_tests a_watch_in_strips` through
-  fades at 14 dB (720p60 and 540p90 crop: 40 of 41 and 72 of 72 pictures differed on main), played in lockstep with
-  the watch's threads (`HdzWatch::banks_done`): in a fade the equalizer's word to the front end that it cannot read
-  the symbols lands at a symbol that depends on their timing, so a watch whose threads fall behind (under the address
-  sanitizer) gives other pictures, strips or not.
+  were passed over are decoded, as whole frames always have them. Test: `kp_hdz_hide_tests
+  strips_give_the_whole_frames_pictures`, two front ends on the same samples through fades at 14 dB, and with every
+  40th bank lost as well (on main 17 of 20 and 8 of 26 pictures of 720p60 differed, 18 of 35 and 14 of 30 of 540p90
+  crop). The decoder's test, not a watch's: through fades a threaded watch (`HdzWatch`) does not give the same
+  pictures twice, strips or not. The equalizer's word to the front end that it cannot read the symbols lands at a
+  symbol that depends on the threads' timing (two whole-frame watches under the address sanitizer gave 9 of 41
+  pictures apart).
 - **Hiding blocks received badly** (Picture's HDZero: Hide bad blocks, on by default: `HdzWatch::Settings::hide`,
   `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
   picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:

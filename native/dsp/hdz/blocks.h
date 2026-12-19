@@ -68,42 +68,40 @@ class HideState {
   // picture that never finished (its frame given up partway) left in it is taken back when the next begins, as a
   // decoder of whole frames never had them, so that strips and whole frames give the same pictures. (Their rows stay
   // on the screen until the next picture's cover them, and blocks kept there are then as the picture before had them.)
+  // A strip's rows are set aside for that as they are before it is decoded: a frame given whole costs no copy.
   Hide from(const Mode &mode, int row0, int row1, float limit = kHideLimit, float colour = kHideColour) {
     if (&mode != mode_) clear(), mode_ = &mode;
-    if (to_ && row0 != to_) restore();
-    const size_t u = size_t(row0) * mode.units, c = size_t(mode.unit.cells()) * u;
-    if (row1 < mode.rows) {  // a strip: what its rows' memory holds, should its picture not finish
-      const size_t n = size_t(row1 - row0) * mode.units, nc = size_t(mode.unit.cells()) * n;
-      std::copy_n(age_.begin() + 4 * u, 4 * n, age_was_.begin() + 4 * u);
-      std::copy_n(shown_.begin() + c, nc, shown_was_.begin() + c);
-      std::copy_n(came_.begin() + c, nc, came_was_.begin() + c);
+    if (to_ && row0 != to_) now_.take(before_, mode, from_, to_), to_ = 0;  // the picture under way never finished
+    if (row1 < mode.rows) {  // a strip, and not its picture's last
+      before_.take(now_, mode, row0, row1);
       if (!to_) from_ = row0;
       to_ = row1;
     } else {
       to_ = 0;
     }
-    return {age_.data() + 4 * u, shown_.data() + c, came_.data() + c, limit, colour};
+    const size_t u = size_t(row0) * mode.units, c = size_t(mode.unit.cells()) * u;
+    return {now_.age.data() + 4 * u, now_.shown.data() + c, now_.came.data() + c, limit, colour};
   }
   // Nothing before the next picture: what is kept is decoded again from the cells it was last shown from, which are
   // of a picture long gone after one decoded without the Hide (hdz_watch.cpp: hiding off).
-  void clear() { std::fill(age_.begin(), age_.end(), kHideNothing), to_ = 0; }
+  void clear() { std::fill(now_.age.begin(), now_.age.end(), kHideNothing), to_ = 0; }
 
  private:
-  // The memory of the rows from_ <= r < to_ back as it was before the strips of the picture under way.
-  void restore() {
-    const size_t u = size_t(from_) * mode_->units, n = size_t(to_ - from_) * mode_->units;
-    const size_t c = size_t(mode_->unit.cells()) * u, nc = size_t(mode_->unit.cells()) * n;
-    std::copy_n(age_was_.begin() + 4 * u, 4 * n, age_.begin() + 4 * u);
-    std::copy_n(shown_was_.begin() + c, nc, shown_.begin() + c);
-    std::copy_n(came_was_.begin() + c, nc, came_.begin() + c);
-    to_ = 0;
-  }
-
-  std::vector<uint8_t> age_ = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * 4);
-  std::vector<uint8_t> shown_ = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * kMaxUnitCells), came_ = shown_;
-  std::vector<uint8_t> age_was_ = age_, shown_was_ = shown_, came_was_ = shown_;  // (restore)
+  struct Memory {  // what a Hide points into (age, shown, came), for every unit of the largest picture
+    std::vector<uint8_t> age = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * 4);
+    std::vector<uint8_t> shown = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * kMaxUnitCells), came = shown;
+    // `mode`'s rows row0 <= r < row1 as `o` has them
+    void take(const Memory &o, const Mode &mode, int row0, int row1) {
+      const size_t u = size_t(row0) * mode.units, n = size_t(row1 - row0) * mode.units, c = size_t(mode.unit.cells());
+      std::copy_n(o.age.begin() + 4 * u, 4 * n, age.begin() + 4 * u);
+      std::copy_n(o.shown.begin() + c * u, c * n, shown.begin() + c * u);
+      std::copy_n(o.came.begin() + c * u, c * n, came.begin() + c * u);
+    }
+  };
+  Memory now_;     // the pictures', as decode_rows leaves it
+  Memory before_;  // rows from_ <= r < to_ as they were before the picture under way's strips
   const Mode *mode_ = nullptr;
-  int from_ = 0, to_ = 0;  // the rows of the picture under way given so far, in strips (to_ 0: none)
+  int from_ = 0, to_ = 0;  // the rows of the picture under way given so far, in strips (to_ 0: none under way)
 };
 
 // One frame's picture stream (n_cells bytes, sending order), in units of mode.unit.cells() cells (1080p30's blocks are

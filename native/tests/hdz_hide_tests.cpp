@@ -1,6 +1,7 @@
 // kp_hdz_hide_tests: HDZero's blocks received badly, hidden (dsp/hdz/blocks.h Hide), on the synthetic transmitter
 // (tools/hdz_tx.h) (ctest: "hdz_hide"): which blocks the block decoder keeps and for how long, what a doubted bit
-// counts, the cells' doubts as the front end gives them, and a clean signal's pictures left as they are.
+// counts, the cells' doubts as the front end gives them, a clean signal's pictures left as they are, and the pictures
+// in strips the whole frames' through fades.
 //
 //   kp_hdz_hide_tests          every case; exits 1 if any fails
 //   kp_hdz_hide_tests -v       ... with each run's numbers
@@ -426,6 +427,68 @@ static void hiding_leaves_a_clean_picture() {
   }
 }
 
+// With hiding on, a front end in strips (FrontEnd::set_strips) gives the whole-frame front end's pictures, picture for
+// picture: two front ends on the same samples, each one's rows decoded as hdz::Decoder decodes them (hdz.cpp), on a
+// weak signal (14 dB) through fades, 40 dB down for 6 ms every 37 ms (with edges of 0.1 ms), and then with every 40th
+// bank of samples lost as well (FrontEnd::push_lost). There frames are given up after some of their strips (what
+// those left in the Hide's memory is taken back: HideState), strips are of symbols that are noise alone (none is
+// passed over: FrontEnd::frame_symbol) and the frame's count of symbols passed over moves a symbol (it doubts no cell a
+// strip may have given: SkipCount::settle). Each of those once made a picture differ, and the Hide's memory carried
+// it on into the pictures after.
+static void strips_give_the_whole_frames_pictures() {
+  constexpr size_t kBank = 8192;
+  const auto fade = [](double t) {
+    const double p = std::fmod(t, 0.037), e = 1e-4, len = 6e-3;
+    const double db = p < e ? -40 * p / e : p < len + e ? -40 : p < len + 2 * e ? -40 * (len + 2 * e - p) / e : 0;
+    return std::pow(10, db / 20);
+  };
+  struct Side {  // a front end, and the pictures its rows make
+    hdz::FrontEnd fe;
+    hdz::HideState hidden;
+    std::vector<uint8_t> rgbx = std::vector<uint8_t>(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
+    std::vector<uint64_t> pictures;  // each finished one's hash (FNV-1a)
+    int parts = 0, under_way = 0, cut = 0;  // calls; rows of the picture under way; pictures that never finished
+    const hdz::FrontEnd::FrameFn on_rows = [this](const uint8_t *cells, size_t n, const hdz::Mode &m, int row0, int row1) {
+      parts++, cut += row0 != under_way;
+      const hdz::Hide hide = hidden.from(m, row0, row1);
+      hdz::decode_rows(m, cells, n, rgbx.data() + size_t(8 * row0) * m.w * 4, 0, row1 - row0, nullptr, &hide);
+      under_way = row1 == m.rows ? 0 : row1;
+      if (under_way) return;
+      uint64_t h = 1469598103934665603ull;
+      for (size_t i = 0; i < size_t(m.w) * m.h * 4; i++) h = (h ^ rgbx[i]) * 1099511628211ull;
+      pictures.push_back(h);
+    };
+    Side(const hdz::Mode &m, int strip_rows) : fe(1e6, 8, 1, m.band) { fe.set_doubt(true), fe.set_strips(strip_rows); }
+  };
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop})
+    for (const size_t lose_every : {size_t(0), size_t(40)}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 14;
+      o.fade_a = fade;
+      hdztx::Transmitter tx(o);
+      Side whole(*m, 0), strips(*m, 10);
+      std::vector<int16_t> a(2 * kBank);
+      for (size_t bank = 0; bank < size_t(0.6 * hdztx::kFs) / kBank; bank++) {
+        tx.next(a.data(), nullptr, kBank);
+        for (Side *s : {&whole, &strips})
+          if (lose_every && bank % lose_every == lose_every - 1) s->fe.push_lost(kBank, s->on_rows);
+          else s->fe.push(a.data(), kBank, s->on_rows);
+      }
+      int differ = 0;
+      for (size_t i = 0; i < whole.pictures.size(); i++) differ += i >= strips.pictures.size() || strips.pictures[i] != whole.pictures[i];
+      if (g_verbose)
+        std::printf("strips, %s through fades%s: %zu pictures whole, %zu from %d strips, %d given up after some of "
+                    "theirs; %d differ\n", m->name, lose_every ? " and lost banks" : "", whole.pictures.size(),
+                    strips.pictures.size(), strips.parts, strips.cut, differ);
+      CHECK(whole.pictures.size() >= size_t(0.3 * m->fps()) && whole.parts == int(whole.pictures.size()));
+      // (with banks lost these runs give no frame up after a strip: the take-back is the fades' to show)
+      CHECK(strips.parts >= 2 * int(strips.pictures.size()) && (lose_every || strips.cut > 0));
+      CHECK(strips.pictures == whole.pictures);
+    }
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   hiding_badly_received_blocks();
@@ -435,6 +498,7 @@ int main(int argc, char **argv) {
   the_doubt_knows_a_bad_carrier();
   the_carrier_noise_is_its_cells();
   hiding_leaves_a_clean_picture();
+  strips_give_the_whole_frames_pictures();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
