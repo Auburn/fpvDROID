@@ -5,6 +5,7 @@
 // blocks, the live SNR) is radio.cpp's, but for a bank's path unpacked whole (unpack, path_b: here with the unpacking
 // they share), which the debug recording asks for in either; HDZero's half is radio_hdz.cpp.
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -133,17 +134,20 @@ void Radio::handle_watch(Bank &b) {
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
   const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
+  uint64_t lost = 0;  // samples of discriminator output lost before this bank, for the decoder to run on over
   if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) new_front_end(b);
   else if (step.restarted) give_up = stream_restarted(b, t);
+  else lost = lost_samples(step.missing, b);
   if (give_up || blocks_lost(b, t)) {
     fall_back(req);
     return;
   }
-  // After a restart, or banks lost on the way here, this bank does not follow on from the last one.
-  const bool gap = !step.follows();
+  // After a restart, or banks lost on the way here, this bank does not follow on from the last one. Banks lost the
+  // decoder runs on over; anything else is a gap, whose frames are torn.
+  const bool cut = !step.follows(), gap = cut && !lost;
   _iqb_fresh = false;
   take_diversity(b.fs);
-  if (gap) _combiner.cut();  // (it must not delay a path with samples from before the hole)
+  if (cut) _combiner.cut();  // (it must not delay a path with samples from before the hole)
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, a recording,
   // the repair. The rest of the time the combiner takes both paths from the bank's words itself.
@@ -153,7 +157,21 @@ void Radio::handle_watch(Bank &b) {
   else
     watch_laid_out(b, repair, t);
   note_combiner(b.fs, t);
-  demod_for_decoder(gap, b.t_sampled);
+  demod_for_decoder(lost, gap, b.t_sampled);
+}
+
+// Banks of the watch lost on the way here (BankOrder::Step::missing) as samples of discriminator output, for the
+// decoder to run its line grid on over (FrontEnd::lost): their frames are whole, the lines they cut into keep the
+// picture before. 0: none, more than kLostMostS of them (no picture to keep), or KP_ANALOG_LOST=0 (the stream joined
+// over them as it was before the decoder was told of them, for comparing the two on a phone).
+uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
+  static const bool told = [] {
+    const char *e = std::getenv("KP_ANALOG_LOST");
+    return !e || std::atoi(e) != 0;
+  }();
+  const double per_bank = static_cast<double>(b.data.size() / 8) * _fe->fs_demod() / b.fs;
+  if (!told || missing == 0 || static_cast<double>(missing) * per_bank > kLostMostS * _fe->fs_demod()) return 0;
+  return missing * static_cast<uint64_t>(per_bank);
 }
 
 // A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read
@@ -224,11 +242,13 @@ void Radio::note_combiner(double fs, int64_t t_ms) {
             cs.s.lag_measured ? "measured" : "none until measured");
 }
 
-// _iq through the discriminator (this thread's half of the work), then on to the decode thread. gap: the frames
-// around this block are torn (FrameGate). t_sampled: when its last sample was taken.
-void Radio::demod_for_decoder(bool gap, double t_sampled) {
+// _iq through the discriminator (this thread's half of the work), then on to the decode thread. lost: samples of
+// discriminator output lost before it (DemodBlock::lost). gap: the frames around this block are torn (FrameGate).
+// t_sampled: when its last sample was taken.
+void Radio::demod_for_decoder(uint64_t lost, bool gap, double t_sampled) {
   DemodBlock blk = _decq.blank();
   blk.fe = _fe;
+  blk.lost = lost;
   blk.gap = gap;
   blk.t_sampled = t_sampled;
   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block

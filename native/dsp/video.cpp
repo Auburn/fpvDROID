@@ -80,6 +80,7 @@ public:
     s.depth_ref = depth_ref;
     s.rows_torn = torn.rows_torn();
     s.rows_held = torn.rows_held();
+    s.lines_lost = lines_lost;
     if (!acquiring && line_start >= 0) {
       s.grid = line_start;
       s.field = cur_field;
@@ -133,6 +134,30 @@ public:
       d += pn;
       cnt -= pn;
     }
+  }
+
+  // fpvDROID: cnt samples of the stream were lost before the next block (FrontEnd::lost). The tracking moves on past
+  // them: the line in hand and every line after it that ends inside them end on the grid, at its period, as lost
+  // lines (lost_line), and the fields begin by their rhythm; so do the lines the hole cuts into, as they end. The
+  // rings keep nothing of the hole (its places in them are left as they were: only lost lines would read them). While
+  // acquiring there is no grid to keep: the stream is taken joined over the hole, as it comes.
+  void lost(uint64_t cnt) {
+    if (cnt == 0) return;
+    stream_epoch++;  // (no line is combed with one on the other side of the hole)
+    if (acquiring) return;
+    const uint64_t end = n + cnt;
+    const double settle = kSettleUs * 1e-6 * fs;
+    if (static_cast<double>(n) - settle >= lost_to) lost_from = static_cast<double>(n) - settle;  // (else one with the last)
+    lost_to = static_cast<double>(end) + settle;
+    R.n = n;  // (the samples before the hole are all there for a line that ends before it, its hsync cut by the hole)
+    low = longrun = false;  // (a pulse under way is cut)
+    stray_run = 0;
+    last_stray = -1;
+    pending_start.reset();  // (the line after it, which was to say whether the field begins there, is lost)
+    vert.reset();
+    while (!acquiring && line_start >= 0 && line_start + T <= static_cast<double>(end)) end_line(line_start + T, false);
+    filt.skip(end - R.w);
+    n = R.n = R.w = end;
   }
 
 private:
@@ -218,6 +243,15 @@ private:
   int miss_run = 0, stray_run = 0;
   double last_stray = -1;
   uint64_t rephases = 0;
+  // fpvDROID: samples lost on the way, the decoder told (lost()). A line with any of [lost_from, lost_to) in it is a
+  // lost line (lost_line): the hole and kSettleUs either side of it, after it for the filters to forget what came
+  // before it (the front end's, the notch chain's), and both ways for what reads a little beyond a line's ends (the
+  // whole-line separator's margins).
+  static constexpr double kSettleUs = 4;
+  double lost_from = 0, lost_to = 0;  // (samples)
+  uint64_t lines_lost = 0;
+  std::vector<uint8_t> row_lost;  // the field's rows whose lines were lost, which are not drawn
+  bool after_lost = false;        // the line before the one in hand was a lost one
   // fpvDROID: lock quality over a sliding window of lines (the spike counted since acquisition)
   static constexpr int kRecent = 1024;
   uint8_t recent[kRecent] = {};
@@ -295,6 +329,10 @@ private:
   // it is counted, its sync looked at for levels that have moved (DecoderOpts::follow_levels), drawn and closed.
   void end_line(double next_start, bool locked) {
     const double ls = line_start;
+    if (ls < lost_to && next_start > lost_from) {  // (some of its samples were lost: lost())
+      lost_line(next_start);
+      return;
+    }
     count_line(locked);
     LineLevels sync;
     if (!hold.holding()) {  // (held by the fold, the levels are the fold's)
@@ -308,6 +346,42 @@ private:
     }
     render_line(ls, locked, sync.own);
     close_line(next_start, sync.own.has_value());
+    check_lost();
+  }
+
+  // fpvDROID: a line some of whose samples were lost (lost()) has ended, on the grid; the next begins at next_start.
+  // Nothing is made of it: it is not counted (the lock, the hold's say whether the grid is right) or measured (the
+  // levels, the sync's noise, the fold, the vertical sync, the burst), and it is not drawn: its row keeps the picture
+  // before. The fields go on by their rhythm (the flywheel).
+  void lost_line(double next_start) {
+    lines_lost++;
+    after_lost = true;
+    if (cur_field >= 0) {
+      const int64_t k = line_idx - field_line0 - std_->window.first_line;
+      if (in_picture(k)) {
+        row_lost[static_cast<size_t>(k)] = 1;
+        if (!comb) drawer.lost_row(cur_field, k);
+      }
+      // (the whole-line separator has its place, and draws the line it is combed with above, without it below)
+      if (comb) {
+        LineInfo l;
+        l.ls = line_start;
+        l.k = k;
+        l.field = cur_field;
+        comb_line(l, false, false);
+      }
+    }
+    if (const std::optional<FieldStart> due =
+            rhythm.overdue({cur_field, field_line0}, line_idx - (hold.holding() ? VertSync::kWait : 0))) {
+      fields_coasted++;
+      start_field(*due);
+    }
+    prev_line_vsync = false;
+    line_idx++;
+    line_low = 0;
+    line_has_longrun = false;
+    line_start = next_start;
+    refresh_switches();
     check_lost();
   }
 
@@ -404,6 +478,7 @@ private:
     frame.before.reset();
     frame.now = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
     row_t.assign(s.window.lines, 0);
+    row_lost.assign(s.window.lines, 0);
     torn.set_std(s);
     part_y = 0;
     filters_change([&] { filt.set_std(s); });
@@ -568,6 +643,7 @@ private:
   // the kept ones). Levels are measured on it, then its burst, and it is drawn: through the notch chain, or with
   // the comb filter through the whole-line separator.
   void render_line(double ls, bool locked, const std::optional<LevelPair> &own) {
+    const bool after = std::exchange(after_lost, false);
     if (cur_field < 0) return;
     LineInfo l;
     l.ls = ls;
@@ -578,15 +654,18 @@ private:
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
     if (picture && pic.hold_torn) torn.line(l.k, ls, T, levels.sign, {levels.tip, levels.blank});
     if (comb) comb_line(l, picture, locked);
-    else if (picture) notch_line(l, locked);
+    else if (picture) notch_line(l, locked, after);
   }
 
-  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
-  void notch_line(LineInfo &l, bool locked) {
+  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h). PAL-D
+  // means each line's colour with the line drawn before it: the first after lost ones (after) is drawn beside the
+  // picture, to be that line for the next, and its row keeps the picture before, as theirs do.
+  void notch_line(LineInfo &l, bool locked, bool after) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    drawer.draw(row_to_draw(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
-    row_drawn(l.k);
+    const bool beside = after && std_ == &kPal;
+    drawer.draw(beside ? spare_row.data() : row_to_draw(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    if (!beside) row_drawn(l.k);
   }
 
   // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
@@ -598,7 +677,9 @@ private:
     if (picture) sep.refer(colour(sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked));
     else sep.pass(at);
     const int64_t above = l.k - sep.lag();
-    if (in_picture(above) && sep.draw(row_to_draw(above))) row_drawn(above);
+    if (!in_picture(above)) return;
+    if (row_lost[static_cast<size_t>(above)]) sep.lost_row(l.field, above);
+    else if (sep.draw(row_to_draw(above))) row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
@@ -669,6 +750,7 @@ private:
     field_strips = o.fields && pic.strips;
     part_y = 0;
     std::fill(row_t.begin(), row_t.end(), 0);
+    std::fill(row_lost.begin(), row_lost.end(), 0);
     torn.begin_field();
   }
 
@@ -825,6 +907,12 @@ private:
       return;
     }
     const double pred = line_start + T;
+    // fpvDROID: a pulse that begins inside a hole's lost samples or soon after (lost()) is in samples the filters have
+    // not settled on: it moves nothing. One where the line's hsync is due ends the line on the grid; any other is let be.
+    if (edge < lost_to && edge + len > lost_from) {
+      if (std::fabs(edge - pred) <= 0.08 * T) end_line(pred, true);
+      return;
+    }
     // Where the hsync began. A dip in the signal just ahead of the pulse (a click, the black edge of an OSD
     // character at the end of the picture) runs into it, and the pulse seems to begin early; one inside it
     // splits it, and the part that is left begins late. The pulse's end is then still right, and where the hsync
@@ -934,6 +1022,8 @@ void FrontEnd::decode(const std::vector<float> &d, double t_end) {
   _dec->push_block(d.data(), d.size(), t_end);
   if (_chan) _chan->steer(_dec->sync(), static_cast<double>(d.size()) / _fs_out);
 }
+
+void FrontEnd::lost(uint64_t n) { _dec->lost(n); }
 
 void FrontEnd::feed(const cf *xs, size_t n) {
   demod(xs, n, _dbuf);
