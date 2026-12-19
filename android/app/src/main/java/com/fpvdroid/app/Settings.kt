@@ -122,6 +122,8 @@ class Settings(private val prefs: SharedPreferences) {
     private val widePicture get() = if (hdzero) hdzWide else wide
     /** The picture's shape. */
     val aspect get() = if (widePicture) 16f / 9f else 4f / 3f
+    /** The decoder's picture switches ([Engine.setPicture]): without Vsync the picture goes up in strips. */
+    val picture get() = PictureOpts(comb, smoothLines, holdTorn, strips = !vsync)
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */
     val view: ViewOpts get() {
         if (!goggles) return ViewOpts(aspect, fit, scale)
