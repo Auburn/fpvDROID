@@ -433,7 +433,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
 
     /**
      * The View tab's Info: Minimal keeps the channel, the antennas and the picture's share; None no figures, the Record
-     * button still; Full them all again. Each is kept, and the line under the choice says what it has.
+     * button still; Full them all again. Each is kept.
      */
     @Test
     fun infoSetsHowManyFiguresThereAre() {
@@ -445,7 +445,6 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
             viewTab()
             pick(control(R.string.info_detail) as Segmented, d.ordinal, InfoDetail.entries.size)
             assertEquals(d, savedSettings().infoDetail)
-            assertTrue(views(menu).filterIsInstance<TextView>().any { it.text.toString() == str(d.words) && it.isShown })
             closeTheMenu()
             advance(300)
         }

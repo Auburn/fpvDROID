@@ -58,12 +58,10 @@ enum class Diversity(val code: Int, val label: Int) {
 /**
  * How much of the info section the full-screen picture has ([InfoLine]): none of its figures (the Record button
  * still), the few that say whether the picture arrives ([InfoLine.MINIMAL_RANK]), or all. In the View tab's order,
- * [label] its choice there and [words] the line under it.
+ * [label] its choice there.
  */
-enum class InfoDetail(val label: Int, val words: Int) {
-    NONE(R.string.info_detail_none, R.string.info_detail_none_detail),
-    MINIMAL(R.string.info_detail_minimal, R.string.info_detail_minimal_detail),
-    FULL(R.string.info_detail_full, R.string.info_detail_full_detail),
+enum class InfoDetail(val label: Int) {
+    NONE(R.string.info_detail_none), MINIMAL(R.string.info_detail_minimal), FULL(R.string.info_detail_full)
 }
 
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */

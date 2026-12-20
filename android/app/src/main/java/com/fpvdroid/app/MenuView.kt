@@ -687,13 +687,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(sizeRow)
         p.addView(divider(context))
         // (the section is away while the menu is open: it comes with its figures as the menu closes)
-        lateinit var infoRow: SettingRow
-        infoRow = SettingRow(context, str(R.string.info_detail), str(s.infoDetail.words),
+        p.addView(SettingRow(context, str(R.string.info_detail), str(R.string.info_detail_detail),
             Segmented(context, InfoDetail.entries.map { str(it.label) }, s.infoDetail.ordinal) { i ->
                 s.infoDetail = InfoDetail.entries[i]
-                infoRow.detailView.text = str(s.infoDetail.words)
-            }.sized(dpi(240f)))
-        p.addView(infoRow)
+            }.sized(dpi(240f))))
         p.addView(divider(context))
         // Set: the value's row under the choice
         val brightnessRows = listOf(divider(context),
