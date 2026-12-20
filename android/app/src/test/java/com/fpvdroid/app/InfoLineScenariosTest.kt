@@ -432,7 +432,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     }
 
     /**
-     * The View tab's Info: Minimal keeps the channel, the antennas and the picture's share; None no figures, the Record
+     * The View tab's Fullscreen Info: Minimal keeps the channel, the antennas and the picture's share; None no figures, the Record
      * button still; Full them all again. Each is kept.
      */
     @Test

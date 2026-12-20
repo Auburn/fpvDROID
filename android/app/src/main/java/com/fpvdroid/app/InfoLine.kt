@@ -48,7 +48,7 @@ import kotlin.math.roundToInt
  * there is not room for every figure, the one of the highest rank gives way, and so on (gain, the format, load, heat,
  * battery, the offset ...: the antennas, the picture's share and the channel go last).
  *
- * The View tab's Info ([InfoDetail]) has all the figures, those last four alone (Minimal), or none: the Record button
+ * The View tab's Fullscreen Info ([InfoDetail]) has all the figures, those last four alone (Minimal), or none: the Record button
  * stays whatever it is.
  *
  * It lies over the whole screen, but only the Record button takes a touch: anywhere else a tap is a tap on the picture.
@@ -95,7 +95,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         }
 
         val on get() = visibility != GONE
-        /** The Info setting has it ([detail]). */
+        /** The Fullscreen Info setting has it ([detail]). */
         val wanted get() = rank <= maxRank
         /** It has a place ... */
         val placed get() = wanted && when (hold) {
@@ -150,7 +150,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
 
     private val all = ArrayList<Figure>()
     private var hdzero = false   // the watch's: the signal's figure is HDZero's corrupt blocks, else analog's lock
-    /** How much of the section the Info setting asks for: the figures of a rank above [maxRank] are not shown. */
+    /** How much of the section the Fullscreen Info setting asks for: the figures of a rank above [maxRank] are not shown. */
     private var detail = InfoDetail.FULL
     private val maxRank get() = when (detail) {
         InfoDetail.NONE -> -1

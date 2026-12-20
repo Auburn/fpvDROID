@@ -104,8 +104,8 @@
     <string name="size_detail">%1$d%% of the screen</string>
 
     <!-- how many figures the full-screen picture has beside it (the info section) -->
-    <string name="info_detail">Info</string>
-    <string name="info_detail_detail">Stats show in fullscreen view</string>
+    <string name="info_detail">Fullscreen Info</string>
+    <string name="info_detail_detail">Stats shown in fullscreen view</string>
     <string name="info_detail_none">None</string>
     <string name="info_detail_minimal">Minimal</string>
     <string name="info_detail_full">Full</string>
