@@ -149,7 +149,7 @@
 
     <!-- ======================================================================== Signal tab -->
     <string name="sample_rate">SDR sample rate MS/s</string>
-    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out</string>
+    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
     <string name="sample_rate_20" translatable="false">20</string>
     <string name="diversity">Diversity</string>

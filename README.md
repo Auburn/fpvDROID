@@ -165,8 +165,8 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 
 ![The Signal tab, with Diversity on Combine](https://github.com/user-attachments/assets/0b162e6a-8b9e-4702-8bb0-486e0bf9b335)
 
-- SDR sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. The app switches to 20 by
-  itself when 40 keeps dropping out.
+- SDR sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. Auto, the default, runs at
+  40 and switches to 20 by itself when 40 keeps dropping out; 40 stays at 40 whatever happens.
 - Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
   other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
   them without a jump in the picture.

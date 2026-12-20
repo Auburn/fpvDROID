@@ -426,19 +426,22 @@ void Radio::dsp_loop() {
 void Radio::begin_watch() {
   double hz;
   int rate;
+  bool may_fall_back;
   Kind kind;
   {
     std::lock_guard<std::mutex> l(_m);
     hz = _watch_hz;
     kind = _watch_kind;
-    // 40 MS/s, or 20 MS/s after a fallback. Both on a 40 MHz channel (wifi-sdr RxSettings::wide).
-    rate = _fb.rate_for(_watch_rate);
+    // 40 MS/s, or 20 MS/s after a fallback; 40 MS/s held never falls back. All on a 40 MHz channel (wifi-sdr
+    // RxSettings::wide).
+    may_fall_back = _watch_rate != kRate40Held;
+    rate = may_fall_back ? _fb.rate_for(_watch_rate) : 1;
     _snr_db = -1;
     _carrier_hz = 0;
   }
   if (kind == Kind::Hdz) return begin_watch_hdz(hz);
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
-  _fb.watch_started(now_ms());
+  _fb.watch_started(now_ms(), may_fall_back);
   _gain.watch_started(hz);
   _snr_psd.reset();
   _snr_t_ms = 0;

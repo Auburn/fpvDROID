@@ -148,9 +148,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
-- **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
-  itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
-  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
+- **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
+  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
+  and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
+  never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
   by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each

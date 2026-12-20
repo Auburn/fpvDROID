@@ -63,6 +63,14 @@ enum class InfoDetail(val label: Int) {
     NONE(R.string.info_detail_none), MINIMAL(R.string.info_detail_minimal), FULL(R.string.info_detail_full)
 }
 
+/**
+ * The sample rate a watch runs at (native Radio::set_watch_rate, by [code]), in the Signal tab's order, [label] its
+ * choice there: Auto is 40 MS/s that falls back to 20 when it keeps dropping out; 40 stays at 40 whatever happens.
+ */
+enum class SampleRate(val code: Int, val label: Int, val msps: Int) {
+    AUTO(1, R.string.choice_auto, 40), R40(3, R.string.sample_rate_40, 40), R20(2, R.string.sample_rate_20, 20)
+}
+
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -103,7 +111,8 @@ class Settings(private val prefs: SharedPreferences) {
     var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
     var hdzHide by pref("hdz_hide", true)                    // HDZero: blocks received badly keep the picture before
     // signal
-    var rate40 by pref("rate40", true)
+    // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
+    var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
     // a saved Off (antenna A alone) is Best, the cheap one now; before Off, Diversity was a switch ("diversity", on
     // by default): on is Combine, off Best
     var diversity by pref("diversity_mode",
