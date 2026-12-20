@@ -88,7 +88,11 @@ fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeWidth: Int = 0) = 
     if (strokeWidth > 0) setStroke(strokeWidth, stroke)
 }
 
-fun label(ctx: Context, text: String, size: Float, color: Int, medium: Boolean = false) = TextView(ctx).apply {
+fun label(ctx: Context, text: String, size: Float, color: Int, medium: Boolean = false) =
+    TextView(ctx).asLabel(text, size, color, medium)
+
+/** [this] made a [label]: for a TextView of a class of its own. */
+fun <T : TextView> T.asLabel(text: String, size: Float, color: Int, medium: Boolean = false) = apply {
     this.text = text
     setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
     setTextColor(color)

@@ -26,7 +26,7 @@ sealed interface RecordState {
     data object Off : RecordState
     data class Ready(override val std: VideoStd) : RecordState
     /** [since]: when the clip was started (SystemClock.elapsedRealtime), for how long it has run. */
-    data class Recording(override val std: VideoStd, val since: Long = 0) : RecordState
+    data class Recording(override val std: VideoStd, val since: Long) : RecordState
     /** The clip takes no more pictures and is being saved. */
     data class Saving(override val std: VideoStd) : RecordState
 }

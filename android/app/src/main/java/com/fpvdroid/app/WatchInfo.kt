@@ -22,13 +22,8 @@ data class WatchInfo(
     val snrB: Double? = null,
     /** Diversity Best: the antenna in use (0 A, 1 B); null: both are (Combine), or there is only one. */
     val using: Int? = null,
-    /** An analog picture's lines that found their sync lately, %. */
-    val lock: Int? = null,
-    /**
-     * Of an HDZero picture's blocks lately, the share received corrupt (0..1), as the decoder judges them where it hides
-     * them (HDZero: Hide bad blocks; native/dsp/hdz/blocks.h HideCount).
-     */
-    val corrupt: Double? = null,
+    /** How much of the picture arrived lately ([Reception]); null: nothing to say of it. */
+    val reception: Reception? = null,
     /** The blocks of samples that came over USB, % of those the adapter sent, lately. */
     val usb: Int? = null,
     /** The rate the stream fell back to (MS/s), 40 having kept dropping out; null: it has not. */
@@ -42,6 +37,18 @@ data class WatchInfo(
     /** An HDZero watch (else analog). */
     val hdzero: Boolean = false,
 )
+
+/** How much of the picture arrived lately, as each system tells it. */
+sealed interface Reception {
+    /** An analog picture's lines that found their sync, %. */
+    data class Lock(val percent: Int) : Reception
+
+    /**
+     * Of an HDZero picture's blocks, the share received corrupt (0..1), as the decoder judges them where it hides them
+     * (HDZero: Hide bad blocks; native/dsp/hdz/blocks.h HideCount).
+     */
+    data class Corrupt(val share: Double) : Reception
+}
 
 /**
  * The phone as the info section shows it: its battery's charge (%) and temperature (°C), and Android's own judgement of
@@ -85,6 +92,10 @@ object Levels {
         share >= CORRUPT_LOW -> Level.LOW
         else -> Level.OK
     }
+    fun reception(r: Reception): Level = when (r) {
+        is Reception.Lock -> lock(r.percent)
+        is Reception.Corrupt -> corrupt(r.share)
+    }
     fun usb(percent: Int): Level = under(percent, USB_LOW, USB_BAD)
     fun load(percent: Int): Level = when {
         percent >= LOAD_BAD -> Level.BAD
@@ -117,14 +128,16 @@ object Levels {
  */
 internal class WatchFigures {
     private val usb = RecentShare(WINDOW_MS)
-    private val blocks = RecentCounts(WINDOW_MS)
+    private val corrupt = RecentShare(WINDOW_MS)
     private val lock = RecentMean(WINDOW_MS)
     private val offset = RecentMean(WINDOW_MS)
+    private var watched: Pair<Int, Boolean>? = null   // the frequency and the system counted for
 
-    /** Another channel, or no watch at all: what was counted before says nothing of what comes. */
+    /** No watch: what was counted before says nothing of what comes. (Another channel clears them itself.) */
     fun clear() {
+        watched = null
         usb.clear()
-        blocks.clear()
+        corrupt.clear()
         lock.clear()
         offset.clear()
     }
@@ -134,14 +147,19 @@ internal class WatchFigures {
      * [phone]. [now]: ms of the uptime clock.
      */
     fun update(st: RadioStatus, channel: String?, mhz: Int, phone: PhoneReading?, now: Long): WatchInfo {
+        if (watched != mhz to st.hdzero) {   // another channel's figures are no measure of this one
+            clear()
+            watched = mhz to st.hdzero
+        }
         val v = st.video
         val a = st.antennas
         // (HDZero's "lock" is its picture or none: its blocks say more. None decoded lately, none of them: no picture,
         // or hiding off, which does not judge them)
-        val corrupt = if (!st.hdzero) null else st.hdzBlocks?.let { b ->
-            blocks.update(longArrayOf(b.all, b.bad), now)?.takeIf { it[0] > 0 }?.let { (all, bad) -> bad.toDouble() / all }
+        val reception = if (st.hdzero) {
+            st.hdzBlocks?.let { b -> corrupt.update(b.bad, b.all - b.bad, now) }?.let { Reception.Corrupt(it) }
+        } else {
+            v?.let { lock.update(it.lock, now) }?.let { Reception.Lock((it * 100).roundToInt().coerceIn(0, 100)) }
         }
-        val lines = if (st.hdzero || v == null) null else lock.update(v.lock, now)?.let { (it * 100).roundToInt().coerceIn(0, 100) }
         val streaming = st.watchMsps > 0
         return WatchInfo(
             channel = channel,
@@ -151,10 +169,9 @@ internal class WatchFigures {
             snrA = a?.snrA ?: st.snrDb,   // (one path: the watch's own figure is antenna A's)
             snrB = a?.snrB,
             using = a?.takeIf { it.diversity == Diversity.BEST }?.active,
-            lock = lines,
-            corrupt = corrupt,
+            reception = reception,
             // blocks the adapter's stream gave up on never came; ones the app's own queues lost did (KeepingUp)
-            usb = if (st.banks >= 0) usb.update(st.banks, st.streamDropped, now) else null,
+            usb = if (st.banks >= 0) usb.update(st.banks, st.streamDropped, now)?.let { (it * 100).roundToInt() } else null,
             fallbackMsps = if (st.fallback && streaming) st.watchMsps.roundToInt() else null,
             gainDb = if (st.gainAuto && streaming) st.gainDb.roundToInt() else null,
             load = (st.load * 100).roundToInt().coerceIn(0, 100),
@@ -170,41 +187,27 @@ internal class WatchFigures {
 }
 
 /**
- * Of counts that only rise, what the last [windowMs] added to each. A count that has gone down is a new counter (the
- * adapter opened again, another watch), and counts not heard of for longer than the window have not been followed:
- * either way it starts over.
+ * Of two counts that only rise, the first one's share (0..1) of what the last [windowMs] added to both: blocks that
+ * came of those that came or were lost, blocks corrupt of those corrupt or not. A count that has gone down is a new
+ * counter (the adapter opened again, another watch), and counts not heard of for longer than the window have not been
+ * followed: either way it starts over.
  */
-internal class RecentCounts(private val windowMs: Long) {
-    private class Seen(val at: Long, val counts: LongArray)
+internal class RecentShare(private val windowMs: Long) {
+    private class Seen(val at: Long, val first: Long, val second: Long)
     private val seen = ArrayDeque<Seen>()
 
     fun clear() = seen.clear()
 
-    /** After the counts stood at [counts] at [now] (ms), what the window added to each; null: nothing to measure from. */
-    fun update(counts: LongArray, now: Long): LongArray? {
-        seen.lastOrNull()?.let { last ->
-            if (now - last.at > windowMs || last.counts.size != counts.size || counts.indices.any { counts[it] < last.counts[it] })
-                seen.clear()
-        }
-        seen.addLast(Seen(now, counts.copyOf()))
+    /** After the counts stood at [first] and [second] at [now] (ms). null: nothing to measure from, or nothing added. */
+    fun update(first: Long, second: Long, now: Long): Double? {
+        seen.lastOrNull()?.let { if (now - it.at > windowMs || first < it.first || second < it.second) seen.clear() }
+        seen.addLast(Seen(now, first, second))
         // measured from the newest count that is a whole window old (the one before it, until there is such a one)
         while (seen.size > 2 && seen[1].at <= now - windowMs) seen.removeFirst()
         if (seen.size < 2) return null
-        val from = seen.first().counts
-        return LongArray(counts.size) { counts[it] - from[it] }
-    }
-}
-
-/** Of two counts that only rise, the first one's share of what the last [windowMs] added to both, in % ([RecentCounts]). */
-internal class RecentShare(windowMs: Long) {
-    private val counts = RecentCounts(windowMs)
-
-    fun clear() = counts.clear()
-
-    /** After the counts stood at [good] and [bad] at [now] (ms). null: the window added nothing to either. */
-    fun update(good: Long, bad: Long, now: Long): Int? {
-        val (g, b) = counts.update(longArrayOf(good, bad), now) ?: return null
-        return if (g + b <= 0) null else (100.0 * g / (g + b)).roundToInt()
+        val a = first - seen.first().first
+        val b = second - seen.first().second
+        return if (a + b <= 0) null else a.toDouble() / (a + b)
     }
 }
 

@@ -84,7 +84,7 @@ class MenuScreenshotTest {
         tone = Tone.LIVE, headline = "R4 · 5769 MHz", detail = "NTSC · 60 fps · 27 dB", radioReady = true, locked = true,
         found = listOf(Found(5769.2, "R4", 31f, "NTSC"), Found(5843.0, "R6", 22f, "NTSC"), Found(5760.4, "F2", 12f, "PAL")),
         stats = "USB 3 · 40 MS/s · processing 46% · 0 dropped · 0 restarts",
-        info = WatchInfo("R4", 5769, offsetMhz = 0.3, format = "NTSC", snrA = 27.0, lock = 98,
+        info = WatchInfo("R4", 5769, offsetMhz = 0.3, format = "NTSC", snrA = 27.0, reception = Reception.Lock(98),
             usb = 100, gainDb = 30, load = 46, phone = PhoneReading(54, 36.4)),
     )
     /** The same watch with two antennas on Best (B in use), and an HDZero one on Combine with a little lost. */
@@ -92,10 +92,10 @@ class MenuScreenshotTest {
         info = live.info!!.copy(snrA = 19.0, snrB = 24.0, using = 1))
     private val liveHdzero = live.copy(record = RecordState.Recording(VideoStd.HDZERO_720P60, since = -42_000),
         info = WatchInfo("F4", 5800, offsetMhz = 0.04, format = "HDZero 720p60", snrA = 21.0, snrB = 17.0,
-            corrupt = 37.0 / 21600, usb = 99, gainDb = 27, load = 71, phone = PhoneReading(54, 36.4), hdzero = true))
+            reception = Reception.Corrupt(37.0 / 21600), usb = 99, gainDb = 27, load = 71, phone = PhoneReading(54, 36.4), hdzero = true))
     /** A weak, struggling watch: what is low in amber, what is bad in red. */
     private val liveWeak = live.copy(record = RecordState.Ready(VideoStd.NTSC), info = WatchInfo("R4", 5769, offsetMhz = -2.4,
-        format = "NTSC", snrA = 9.0, snrB = 13.0, using = 1, lock = 71, usb = 93,
+        format = "NTSC", snrA = 9.0, snrB = 13.0, using = 1, reception = Reception.Lock(71), usb = 93,
         fallbackMsps = 20, gainDb = 36, load = 96, phone = PhoneReading(15, 39.2)))
 
     /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
@@ -133,7 +133,7 @@ class MenuScreenshotTest {
         val canvas = Canvas(bitmap)
         // closed: the picture full, where the view settings put it on the screen
         standIn(canvas, quiet, whole = quiet.peeking, full = if (menu.isOpen) null
-            else pictureBox(w.toFloat(), h.toFloat(), settings.aspect, settings.fit, settings.scale))
+            else pictureBox(w.toFloat(), h.toFloat(), settings.view))
         canvas.drawBitmap(window, 0f, 0f, null)
         File(outDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -214,7 +214,7 @@ class MenuScreenshotTest {
     /** A clip being recorded: the button's square. */
     @Test @Config(qualifiers = PHONE)
     fun fullScreenRecording() = shoot("full_screen_recording", Tab.CHANNEL,
-        live.copy(record = RecordState.Recording(VideoStd.NTSC)), 2400, 1080, tuned, closed(2400, 1080))
+        live.copy(record = RecordState.Recording(VideoStd.NTSC, since = 0)), 2400, 1080, tuned, closed(2400, 1080))
 
     /** A 16:9 picture: half the bar, the column still in it. */
     @Test @Config(qualifiers = PHONE)

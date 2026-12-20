@@ -25,7 +25,7 @@ import java.time.Duration
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class InfoLineScenariosTest : MenuScenarioSteps() {
     private val info get() = menu.infoLine
-    private val channelSide get() = listOf(info.channel, info.mhz, info.offset, info.format, info.battery, info.heat)
+    private val channelSide get() = listOf<TextView>(info.channel, info.mhz, info.offset, info.format, info.battery, info.heat)
 
     /** The figures showing (laid out on a screen of [w] x [h], with room), in their order; none while the section is away. */
     private fun shown(w: Int = 2400, h: Int = 1080): List<TextView> {
@@ -51,7 +51,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
 
     /** Where the picture lies on the screen as the test lays it out, by the settings the app has kept. */
     private fun picture(): Box =
-        savedSettings().let { pictureBox(root.width.toFloat(), root.height.toFloat(), it.aspect, it.fit, it.scale) }
+        savedSettings().let { pictureBox(root.width.toFloat(), root.height.toFloat(), it.view) }
 
     /** [v]'s box in the window: left, top, right, bottom. */
     private fun boxOf(v: View) = at(v, 0f, 0f) + at(v, 1f, 1f)

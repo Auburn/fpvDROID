@@ -63,6 +63,7 @@ class PhoneState(context: Context, private val log: (String) -> Unit,
     }
 
     private fun read(): PhoneReading {
+        // (the last battery broadcast, which Android keeps: nothing is registered)
         val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
@@ -76,12 +77,10 @@ class PhoneState(context: Context, private val log: (String) -> Unit,
 
     private fun line(): String {
         val parts = ArrayList<String>()
-        // (the last battery broadcast, which Android keeps: nothing is registered)
-        val tenths = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
-        if (tenths != Int.MIN_VALUE) parts += "battery %.1f C".format(Locale.US, tenths / 10.0)
+        val r = read()
+        r.batteryC?.let { parts += "battery %.1f C".format(Locale.US, it) }
         ctx.getSystemService(PowerManager::class.java)?.let { pm ->
-            parts += "thermal status ${pm.currentThermalStatus}"
+            parts += "thermal status ${r.thermal}"
             if (Build.VERSION.SDK_INT >= 30) {
                 // (NaN: the phone has no forecast, or was asked less than a second ago)
                 val headroom = try { pm.getThermalHeadroom(HEADROOM_AHEAD_S) } catch (e: Exception) { Float.NaN }

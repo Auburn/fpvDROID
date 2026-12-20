@@ -388,7 +388,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         dvr.tuned(newFeed = fresh)
         noVideoFound = false
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
-        if (fresh) figures.clear()   // another channel's are no measure of this one
         engine.watch(hz, fresh, settings.hdzero)
         mode = Mode.WATCH
     }

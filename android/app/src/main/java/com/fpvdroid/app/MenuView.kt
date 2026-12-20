@@ -317,21 +317,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * by the view settings, which the menu may have changed since it was last closed, and the picture's shape.
      */
     private fun placeInfo(w: Int, h: Int) {
-        val to = InfoPlace.of(w, h, pictureBox(w.toFloat(), h.toFloat(), s.aspect, s.fit, s.scale), cutLeft, cutRight,
-            cutBottom, resources.displayMetrics.density)
+        val to = InfoPlace.of(w, h, pictureBox(w.toFloat(), h.toFloat(), s.view), cutLeft, cutRight, cutBottom,
+            resources.displayMetrics.density)
         // a column stops under the status line's row, the Record button is level with it
         infoLine.place(to, InfoFrame(cutLeft, cutRight, cutBottom, top = group.paddingTop + dpi(STATUS_ROW_DP),
             statusTop = group.paddingTop))
-        // Closed, the status line ends short of the Record button at the top (its words cut short, its action before the
-        // button); open, or with goggles on (no section), it has the whole width again.
-        val rec = if (isOpen || s.goggles) null else infoLine.recordAtTop(w)
+        // While the section is up the status line ends short of the Record button at the top (its words cut short, its
+        // action before the button); else it has the whole width.
+        val (fromLeft, fromRight) = infoLine.recordReach(w)
         val pad = dpi(STATUS_PAD_DP)
-        var start = pad
-        var end = pad
-        if (rec != null) {
-            if (rec.first >= w / 2) end = max(pad, w - group.paddingRight - rec.first + pad)
-            else start = max(pad, rec.last + pad - group.paddingLeft)
-        }
+        val start = max(pad, fromLeft + pad - group.paddingLeft)
+        val end = max(pad, fromRight + pad - group.paddingRight)
         if (statusLine.paddingLeft != start || statusLine.paddingRight != end) statusLine.setPadding(start, 0, end, 0)
     }
 
@@ -356,7 +352,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         if (isOpen) return
         isOpen = true
         isClickable = true   // touches stop here again: nothing behind the menu reacts
-        requestLayout()      // the status line has the whole width again (placeInfo)
         render(state)        // the pages catch up with what they were not shown while it was closed
         body.animate().cancel()
         body.visibility = View.VISIBLE
@@ -372,7 +367,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         isOpen = false        // before the peek ends: the listener hears of that with the menu already closed
         endPeek()
         isClickable = false   // a tap anywhere but on the line's action is a tap on the picture
-        requestLayout()       // the info section goes where the view settings, as they now are, leave room
         render(state)
         body.animate().cancel()
         slide(0f, dp(SLIDE_DP), CLOSE_MS) { body.visibility = View.INVISIBLE }   // not GONE: the preview keeps its place

@@ -44,20 +44,20 @@ class InfoPlaceTest {
     @Test
     fun thePictureLiesWhereTheNativeScreenDrawsIt() {
         // Fit: the screen's short side limits it; black bars where the shapes differ
-        assertBox(Box(480f, 0f, 1920f, 1080f), pictureBox(2400f, 1080f, fourThirds, fit, 1f))
-        assertBox(Box(0f, 300f, 1600f, 1500f), pictureBox(1600f, 1800f, fourThirds, fit, 1f))
+        assertBox(Box(480f, 0f, 1920f, 1080f), pictureBox(2400f, 1080f, ViewOpts(fourThirds, fit, 1f)))
+        assertBox(Box(0f, 300f, 1600f, 1500f), pictureBox(1600f, 1800f, ViewOpts(fourThirds, fit, 1f)))
         // Stretch: the screen's shape; Crop: the screen filled, the picture's overflow past it
-        assertBox(Box(0f, 0f, 2400f, 1080f), pictureBox(2400f, 1080f, fourThirds, Settings.STRETCH, 1f))
-        assertBox(Box(0f, -360f, 2400f, 1440f), pictureBox(2400f, 1080f, fourThirds, Settings.CROP, 1f))
+        assertBox(Box(0f, 0f, 2400f, 1080f), pictureBox(2400f, 1080f, ViewOpts(fourThirds, Settings.STRETCH, 1f)))
+        assertBox(Box(0f, -360f, 2400f, 1440f), pictureBox(2400f, 1080f, ViewOpts(fourThirds, Settings.CROP, 1f)))
         // its size is about the screen's middle
-        assertBox(Box(840f, 270f, 1560f, 810f), pictureBox(2400f, 1080f, fourThirds, fit, 0.5f))
-        assertBox(Box(300f, -135f, 2100f, 1215f), pictureBox(2400f, 1080f, fourThirds, fit, 1.25f))
+        assertBox(Box(840f, 270f, 1560f, 810f), pictureBox(2400f, 1080f, ViewOpts(fourThirds, fit, 0.5f)))
+        assertBox(Box(300f, -135f, 2100f, 1215f), pictureBox(2400f, 1080f, ViewOpts(fourThirds, fit, 1.25f)))
     }
 
     // ------------------------------------------------------------------------------------------ the section
     /** On a screen of [w] x [h] px at 2 px a dp. */
     private fun place(w: Int, h: Int, aspect: Float, fit: Int = this.fit, scale: Float = 1f, cutLeft: Int = 0, cutRight: Int = 0) =
-        InfoPlace.of(w, h, pictureBox(w.toFloat(), h.toFloat(), aspect, fit, scale), cutLeft, cutRight, 0, 2f)
+        InfoPlace.of(w, h, pictureBox(w.toFloat(), h.toFloat(), ViewOpts(aspect, fit, scale)), cutLeft, cutRight, 0, 2f)
 
     @Test
     fun onAPhoneItIsSplitBetweenTheBarsEitherSideOfThePicture() {

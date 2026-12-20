@@ -21,8 +21,8 @@ class WatchFiguresTest {
     fun aShareIsOfWhatTheWindowAdded() {
         val s = RecentShare(window)
         assertNull("the first count has nothing to be measured from", s.update(1000, 0, 0))
-        assertEquals(100, s.update(2000, 0, 250))
-        assertEquals("1800 of 2000", 90, s.update(2800, 200, 500))
+        assertEquals(1.0, s.update(2000, 0, 250)!!, 1e-12)
+        assertEquals("1800 of 2000", 0.9, s.update(2800, 200, 500)!!, 1e-12)
         assertNull("nothing came, nothing was lost", RecentShare(window).run { update(5, 5, 0); update(5, 5, 250) })
     }
 
@@ -30,30 +30,28 @@ class WatchFiguresTest {
     fun whatIsOlderThanTheWindowNoLongerCounts() {
         val s = RecentShare(window)
         s.update(0, 0, 0)
-        assertEquals(50, s.update(100, 100, 250))   // a bad quarter of a second
+        assertEquals(0.5, s.update(100, 100, 250)!!, 1e-12)   // a bad quarter of a second
         var t = 250L
         var good = 100L
         // ... stays in the share, ever smaller, for as long as the window reaches back to it
         while (t < window) {
             t += 250
             good += 100
-            val share = checkNotNull(s.update(good, 100, t))
-            assertEquals("at $t ms", (100.0 * good / (good + 100)).toInt(), share.coerceAtMost((100.0 * good / (good + 100)).toInt()))
-            assertEquals("at $t ms: still counted", true, share < 100)
+            assertEquals("at $t ms: still counted", good / (good + 100.0), s.update(good, 100, t)!!, 1e-12)
         }
         // measured from the count after it: clean
-        assertEquals(100, s.update(good + 100, 100, t + 250))
+        assertEquals(1.0, s.update(good + 100, 100, t + 250)!!, 1e-12)
     }
 
     @Test
     fun aCountGoneDownOrNotHeardOfForAWindowStartsOver() {
         val s = RecentShare(window)
         s.update(1000, 50, 0)
-        assertEquals(50, s.update(1050, 100, 250))
+        assertEquals(0.5, s.update(1050, 100, 250)!!, 1e-12)
         assertNull("the adapter was opened again: its counts begin at 0", s.update(10, 0, 500))
-        assertEquals(100, s.update(20, 0, 750))
+        assertEquals(1.0, s.update(20, 0, 750)!!, 1e-12)
         assertNull("nobody polled for longer than the window", s.update(5000, 4000, 750 + window + 1))
-        assertEquals(100, s.update(5010, 4000, 1000 + window + 1))
+        assertEquals(1.0, s.update(5010, 4000, 1000 + window + 1)!!, 1e-12)
         s.clear()
         assertNull(s.update(5020, 4000, 1250 + window + 1))
     }
@@ -84,17 +82,17 @@ class WatchFiguresTest {
     @Test
     fun anAnalogWatchSaysItsLinesLockedAndItsStreamsBlocks() {
         val f = WatchFigures()
-        assertEquals(WatchInfo("R4", 5769, format = "NTSC", snrA = 27.0, lock = 90, load = 0),
+        assertEquals(WatchInfo("R4", 5769, format = "NTSC", snrA = 27.0, reception = Reception.Lock(90), load = 0),
             f.update(analog(1000, 0, 0.9), "R4", 5769, null, 0))
         // the stream lost 10 blocks of 1000; of the two polls' lines 80 % were locked
         val next = f.update(analog(1990, 10, 0.7), "R4", 5769, null, 250)
         assertEquals(99, next.usb)
-        assertEquals(80, next.lock)
+        assertEquals(Reception.Lock(80), next.reception)
         // another channel: what the last one counted is no measure of it
         f.clear()
         val other = f.update(analog(3000, 500, 1.0), "R5", 5806, null, 500)
         assertNull(other.usb)
-        assertEquals(100, other.lock)
+        assertEquals(Reception.Lock(100), other.reception)
     }
 
     @Test
@@ -103,7 +101,7 @@ class WatchFiguresTest {
         assertNull("on no channel: the frequency chosen alone", info.channel)
         assertEquals(5772, info.mhz)
         assertNull(info.format)
-        assertEquals(4, info.lock)
+        assertEquals(Reception.Lock(4), info.reception)
     }
 
     @Test
@@ -122,22 +120,23 @@ class WatchFiguresTest {
         assertNull(one.using)
     }
 
+    private fun corrupt(info: WatchInfo) = (info.reception as Reception.Corrupt?)?.share
+
     /** An HDZero watch's blocks received corrupt: their share of all the window's. */
     @Test
     fun anHdzeroWatchSaysItsBlocksReceivedCorrupt() {
         val f = WatchFigures()
         val first = f.update(hdzero(21600, 0), "F4", 5800, null, 0)
         assertEquals(listOf("F4", 5800, "HDZero 720p60"), listOf(first.channel, first.mhz, first.format))
-        assertNull("none counted yet", first.corrupt)
-        assertNull("no lines on HDZero", first.lock)
+        assertNull("none counted yet, and no lines on HDZero", first.reception)
         // 15 frames more, 540 of their blocks corrupt: 1 in 600
-        assertEquals(540.0 / (15 * 21600), f.update(hdzero(16 * 21600L, 540), "F4", 5800, null, 250).corrupt!!, 1e-12)
+        assertEquals(540.0 / (15 * 21600), corrupt(f.update(hdzero(16 * 21600L, 540), "F4", 5800, null, 250))!!, 1e-12)
         // a new watch counts from 0 again
-        assertNull(f.update(hdzero(21600, 0), "F4", 5800, null, 500).corrupt)
-        assertEquals(0.0, f.update(hdzero(2 * 21600L, 0), "F4", 5800, null, 750).corrupt!!, 0.0)
+        assertNull(corrupt(f.update(hdzero(21600, 0), "F4", 5800, null, 500)))
+        assertEquals(0.0, corrupt(f.update(hdzero(2 * 21600L, 0), "F4", 5800, null, 750))!!, 0.0)
         // no picture lately (nothing decoded in the window), or hiding off (nothing judged): none
-        assertNull(f.update(hdzero(2 * 21600L, 0), "F4", 5800, null, 3000).corrupt)
-        assertNull(WatchFigures().run { update(hdzero(0, null), "F4", 5800, null, 0); update(hdzero(0, null), "F4", 5800, null, 250) }.corrupt)
+        assertNull(corrupt(f.update(hdzero(2 * 21600L, 0), "F4", 5800, null, 3000)))
+        assertNull(WatchFigures().run { update(hdzero(0, null), "F4", 5800, null, 0); update(hdzero(0, null), "F4", 5800, null, 250) }.reception)
     }
 
     /** Where the radio measures the VTX, against the channel's own frequency: a mean of the window, none once it is out. */
