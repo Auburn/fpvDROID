@@ -836,7 +836,9 @@ the selector's own sums are over an eighth of the samples, about 9 ms per second
   6.4 ms. Until then it compared power alone, and the paths' floors differ: path B's sat 4.6 dB under A's to 2 dB
   over it on the phone's adapter by which antennas were on, 0.1 to 2 dB under on the PC's. Weak, the power is mostly
   noise, so the path with the higher floor was taken whatever its signal (`hdz_tests` `best_by_each_floor`: B
-  with 6 dB more noise taken by power, a third of the cells right where A gives two thirds).
+  with 6 dB more noise taken by power, a third of the cells right where A gives two thirds; on the phone's weak
+  recordings with B's floor 3.5 dB under, power and power over the floor took different antennas in 21 to 46 % of
+  the stretches looked at).
 - The antenna in use goes on with its own offset removed (B's is ~21 LSB, A's 2.4: one shared estimate is wrong
   for milliseconds after a change). B's 6-sample delay runs whether B is in use or not, so a symbol sits at the
   same samples on both.

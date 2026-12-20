@@ -1019,15 +1019,24 @@ static void the_better_antenna() {
   CHECK(keep.worst >= 0.999);
 }
 
+// A weak signal (10 dB) 1 MHz off the samples' centre, B's receive chain chain_db against A's: its signal and its
+// noise alike (hdz_tx: b_gain is B's signal alone, b_noise_db its noise alone).
+static hdztx::Options weak_b_chain(double chain_db) {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 10;
+  o.b_gain = std::pow(10, chain_db / 20);
+  o.b_noise_db = chain_db;
+  return o;
+}
+
 // Best by each antenna's power over its own floor, not its power alone (select.h): the paths' floors differ by a few
 // dB on real adapters. Weak (10 dB), with noise from the whole 40 MHz, the power is half noise: B hearing 6 dB more
 // noise than A had more power than A by 1.6 dB, over the 1.5 dB step, though its signal is 6 dB further under its
 // noise; and B's chain 6 dB under A's, its antenna 3 dB the better, had less power than A, though its signal is 3 dB
 // further over its noise. The floors are read where the band is empty and come out as the paths have them.
 static void best_by_each_floor() {
-  hdztx::Options o;
-  o.offset_hz = 1e6;
-  o.snr_db = 10;
+  hdztx::Options o = weak_b_chain(0);
   o.b_noise_db = 6;
   const Run noisy_b = decode(o, 0.4, Ants::Best);
   show("B's floor 6 dB up, best", noisy_b);
@@ -1035,11 +1044,8 @@ static void best_by_each_floor() {
   CHECK(noisy_b.switches == 0 && noisy_b.active == 0);
   CHECK(noisy_b.over_db[0] > noisy_b.over_db[1] + 2);
   CHECK(noisy_b.frames >= 15 && noisy_b.mean >= 0.6);  // (A alone at 10 dB: 0.66 of the cells)
-  hdztx::Options g;
-  g.offset_hz = 1e6;
-  g.snr_db = 10;
-  g.b_chain_db = -6;
-  g.b_gain = std::pow(10, 3 / 20.0);
+  hdztx::Options g = weak_b_chain(-6);
+  g.b_gain *= std::pow(10, 3 / 20.0);
   const Run a = decode(g, 0.4, Ants::A), low_b = decode(g, 0.4, Ants::Best);
   show("B's chain 6 dB down, its antenna 3 dB up, A alone", a);
   show("B's chain 6 dB down, its antenna 3 dB up, best", low_b);
@@ -1052,11 +1058,7 @@ static void best_by_each_floor() {
 // The floors themselves (select.h): B's chain 4 dB under A's, a weak signal on both. Each floor as its path has it,
 // and each antenna's power over it the same.
 static void each_antennas_floor() {
-  hdztx::Options o;
-  o.offset_hz = 1e6;
-  o.snr_db = 10;
-  o.b_chain_db = -4;
-  hdztx::Transmitter tx(o);
+  hdztx::Transmitter tx(weak_b_chain(-4));
   hdz::AntennaSelect sel;
   constexpr size_t kBank = 16384;
   std::vector<int16_t> a(2 * kBank), b(2 * kBank);
@@ -1064,10 +1066,10 @@ static void each_antennas_floor() {
     tx.next(a.data(), b.data(), kBank);
     sel.process(a.data(), b.data(), kBank, true, 30);
   }
-  const double gap = 10 * std::log10(sel.floor(1) / sel.floor(0));
+  const double gap = 10 * std::log10(sel.noise_floor(1) / sel.noise_floor(0));
   if (g_verbose)
-    std::printf("floors A %.0f B %.0f (%+.2f dB), over floor A %.2f B %.2f dB\n", sel.floor(0), sel.floor(1), gap,
-                sel.over_floor_db(0), sel.over_floor_db(1));
+    std::printf("floors A %.0f B %.0f (%+.2f dB), over floor A %.2f B %.2f dB\n", sel.noise_floor(0),
+                sel.noise_floor(1), gap, sel.over_floor_db(0), sel.over_floor_db(1));
   CHECK(std::fabs(gap + 4) < 0.5);
   CHECK(std::fabs(sel.over_floor_db(1) - sel.over_floor_db(0)) < 0.5);
   CHECK(sel.over_floor_db(0) > 3);  // (a 10 dB signal on 22 of the 40 MHz, over a floor read where it is not)
