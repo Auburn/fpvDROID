@@ -360,7 +360,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     fun aPictureThatFillsTheScreenHasTheSectionOverItsFoot() {
         Settings(app).fit = Settings.CROP
         watchingFullScreen()
-        assertEquals(listOf("F2", "5760 MHz", "NTSC", "A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), figures())
+        assertEquals(listOf("F2", "5760 MHz", "NTSC", "A 27 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), figures())
         val boxes = shown().map { boxOf(it) }
         assertEquals("one line", 1, boxes.map { ((it[1] + it[3]) / 2).toInt() }.distinct().size)
         val lefts = boxes.map { it[0] }
@@ -394,7 +394,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         drainPhoneState()
         advance(300)
         assertEquals(listOf("F2", "5760 MHz", "+0.3 MHz", "NTSC", "54%", "36 °C", "A 24 dB", "B 19 dB", "Lock 95%",
-            "USB 100%", "CPU 30%", "Gain 30 dB"), figures())
+            "USB 100%", "CPU 30%", "40 MS/s", "Gain 30 dB"), figures())
         for ((a, b) in shown().zipWithNext()) {
             if (a === info.heat) {
                 assertTrue("the middle", boxOf(b)[0] - boxOf(a)[2] >= info.dpi(InfoLine.MIDDLE_DP))
