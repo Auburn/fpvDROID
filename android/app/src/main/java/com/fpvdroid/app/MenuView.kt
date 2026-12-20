@@ -794,7 +794,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(SettingRow(context, str(R.string.sample_rate), str(R.string.sample_rate_detail),
             Segmented(context, SampleRate.entries.map { str(it.label) }, s.sampleRate.ordinal) { i ->
                 s.sampleRate = SampleRate.entries[i]
-                offsetRow.setAvailable(s.sampleRate.msps == 40)
+                offsetRow.setAvailable(s.sampleRate.tunesBeside)
                 on.onSignal()
             }.sized(dpi(216f))))
         p.addView(divider(context))
@@ -807,7 +807,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         // at 20 MS/s the stream is too narrow to sit beside the channel, and the radio stays centred whatever this says
         offsetRow = SettingRow(context, str(R.string.offset_tune), str(R.string.offset_tune_detail),
             Toggle(context, s.offsetTune) { v -> s.offsetTune = v; on.onSignal() })
-        offsetRow.setAvailable(s.sampleRate.msps == 40)
+        offsetRow.setAvailable(s.sampleRate.tunesBeside)
         p.addView(offsetRow)
         p.addView(divider(context))
         // where the radio is not beside the channel (20 MS/s, the switch above off): the same stripes, undone in the

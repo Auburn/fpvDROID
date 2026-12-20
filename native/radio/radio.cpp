@@ -306,10 +306,11 @@ void Radio::idle() {
   _mode_epoch++;
 }
 
-bool Radio::set_watch_rate(int rate_sel) {
+bool Radio::set_watch_rate(int rate_sel, bool may_fall_back) {
   std::lock_guard<std::mutex> l(_m);
-  if (_watch_rate == rate_sel) return false;
+  if (_watch_rate == rate_sel && _watch_may_fall_back == may_fall_back) return false;
   _watch_rate = rate_sel;
+  _watch_may_fall_back = may_fall_back;
   _fb.watch_rate_set();
   return true;
 }
@@ -432,10 +433,10 @@ void Radio::begin_watch() {
     std::lock_guard<std::mutex> l(_m);
     hz = _watch_hz;
     kind = _watch_kind;
-    // 40 MS/s, or 20 MS/s after a fallback; 40 MS/s held never falls back. All on a 40 MHz channel (wifi-sdr
-    // RxSettings::wide).
-    may_fall_back = _watch_rate != kRate40Held;
-    rate = may_fall_back ? _fb.rate_for(_watch_rate) : 1;
+    // the rate asked for, or 20 MS/s after a fallback where the watch may fall back. All on a 40 MHz channel
+    // (wifi-sdr RxSettings::wide).
+    may_fall_back = _watch_may_fall_back;
+    rate = may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate;
     _snr_db = -1;
     _carrier_hz = 0;
   }

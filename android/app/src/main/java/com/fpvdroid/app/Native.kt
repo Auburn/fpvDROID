@@ -36,8 +36,11 @@ interface Engine {
     fun streamTest(rateSel: Int, seconds: Double)
     // A setter that returns a Boolean sets something a watch only takes when it starts: true when that changed,
     // so that a channel being watched has to be watched again ([watch], not fresh) to have it.
-    /** The rate watch uses ([SampleRate.code]: 1 = 40 MS/s falling back to 20, 2 = 20, 3 = 40 held). A change also clears a 20 MS/s fallback. */
-    fun setWatchRate(rateSel: Int): Boolean
+    /**
+     * The rate watch uses (1 = 40 MS/s, 2 = 20 MS/s), and whether a watch at 40 [fallsBack] to 20 when it keeps
+     * dropping out ([SampleRate]). A change of either also clears a 20 MS/s fallback.
+     */
+    fun setWatchRate(rateSel: Int, fallsBack: Boolean): Boolean
     /** Gain: fixed, in dB; below 0, chosen by the radio (it goes down while the stream is clipped). Never the chip's own. */
     fun setGain(db: Double): Boolean
     /** What a watch does with the two antennas ([Diversity.code]: 1 combined, 2 the cleaner). At once. */
@@ -174,7 +177,7 @@ object Native : Engine {
     external override fun sweep(loHz: Double, hiHz: Double)
     external override fun spectrum(loHz: Double, hiHz: Double): String
     external override fun streamTest(rateSel: Int, seconds: Double)
-    external override fun setWatchRate(rateSel: Int): Boolean
+    external override fun setWatchRate(rateSel: Int, fallsBack: Boolean): Boolean
     external override fun setGain(db: Double): Boolean
     external override fun setDiversity(mode: Int)
     external override fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean

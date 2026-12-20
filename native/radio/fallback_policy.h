@@ -104,7 +104,9 @@ private:
 // cleared would never get past the grace, so the watch would go round for ever. Such a stop falls back at once,
 // and that fallback holds over the reopens until the watch rate is set anew (watch_rate_set()). Not after a
 // wedge, nor once the falling back has been given up.
-// A watch that may not fall back (HDZero's: it is only ever decoded at 40 MS/s) takes no evidence of any kind.
+// A watch that may not fall back (HDZero's: it is only ever decoded at 40 MS/s; analog's when the rate is set so,
+// Radio::set_watch_rate) takes no evidence of any kind. So a 40 MS/s stream that never streams is started again for
+// as long as that watch is asked for.
 // What these rules were measured against on the phones is in patches/c2h-wedge.md ("The app's fallback").
 //
 // The lost blocks are also counted at every sample rate, and in a watch that may not fall back, for late_busy(): how

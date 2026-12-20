@@ -60,6 +60,7 @@ class MainActivityScenariosTest : AppHarness() {
     private fun assertChanges(vararg expected: Call) = assertEquals(expected.toList(), changes())
 
     private fun call(name: String, vararg args: Any?) = Call(name, args.toList())
+    private fun rateCall(rate: SampleRate) = call("setWatchRate", rate.rateSel, rate.fallsBack)
 
     // ------------------------------------------------------------------------------------------ 1. no adapter
     @Test
@@ -73,7 +74,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue(c.toString(), call("setBackdrop", true, true) in c)
         assertTrue(c.toString(), call("setPicture", asInstalled) in c)
         assertTrue(c.toString(), call("setView", ViewOpts(4f / 3f, Settings.FIT, 1f)) in c)
-        assertTrue(c.toString(), call("setWatchRate", 1) in c)
+        assertTrue(c.toString(), rateCall(SampleRate.AUTO) in c)
         assertTrue(c.toString(), call("setDiversity", Diversity.COMBINE.code) in c)
         assertTrue(c.toString(), call("setBlindSpotRepair", true) in c)
         assertTrue(c.toString(), call("setOffsetTuning", true) in c)
@@ -385,8 +386,8 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         showTab(R.string.tab_signal)
         val auto = call("setGain", -1.0)
-        val atAuto = call("setWatchRate", SampleRate.AUTO.code)
-        val at20 = call("setWatchRate", SampleRate.R20.code)
+        val atAuto = rateCall(SampleRate.AUTO)
+        val at20 = rateCall(SampleRate.R20)
         val repair = call("setBlindSpotRepair", true)
         val combine = call("setDiversity", Diversity.COMBINE.code)
         val best = call("setDiversity", Diversity.BEST.code)
@@ -403,7 +404,7 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         pickRate(SampleRate.R40)   // 40 that never falls back
-        val at40 = call("setWatchRate", SampleRate.R40.code)
+        val at40 = rateCall(SampleRate.R40)
         assertChanges(at40, auto, best, repair, call("setOffsetTuning", true), call("watch", f2, false))
         assertEquals(SampleRate.R40, savedSettings().sampleRate)
 
@@ -543,19 +544,19 @@ class MainActivityScenariosTest : AppHarness() {
         fake.clearCalls()
         pick(control(R.string.gain) as Segmented, 1, 2)   // Manual
         val rest = arrayOf(call("setDiversity", Diversity.COMBINE.code), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
-        assertChanges(call("setWatchRate", 1), call("setGain", 30.0), *rest)
+        assertChanges(rateCall(SampleRate.AUTO), call("setGain", 30.0), *rest)
         assertFalse(savedSettings().gainAuto)
         layOut()
         assertTrue(gainRow.isShown)
 
         fake.clearCalls()
         slide(gainRow as Slider, 40f)
-        assertChanges(call("setWatchRate", 1), call("setGain", 40.0), *rest)
+        assertChanges(rateCall(SampleRate.AUTO), call("setGain", 40.0), *rest)
         assertEquals(40f, savedSettings().gainDb, 0.01f)
 
         fake.clearCalls()
         pick(control(R.string.gain) as Segmented, 0, 2)   // Auto
-        assertChanges(call("setWatchRate", 1), call("setGain", -1.0), *rest)
+        assertChanges(rateCall(SampleRate.AUTO), call("setGain", -1.0), *rest)
         assertTrue(savedSettings().gainAuto)
     }
 

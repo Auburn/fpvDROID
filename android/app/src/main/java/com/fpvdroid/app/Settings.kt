@@ -64,11 +64,16 @@ enum class InfoDetail(val label: Int) {
 }
 
 /**
- * The sample rate a watch runs at (native Radio::set_watch_rate, by [code]), in the Signal tab's order, [label] its
- * choice there: Auto is 40 MS/s that falls back to 20 when it keeps dropping out; 40 stays at 40 whatever happens.
+ * The sample rate a watch runs at, in the Signal tab's order, [label] its choice there: the radio's [rateSel] and
+ * whether a watch at 40 MS/s [fallsBack] to 20 when it keeps dropping out (native Radio::set_watch_rate). Auto is 40
+ * that falls back; 40 stays at 40 whatever happens.
  */
-enum class SampleRate(val code: Int, val label: Int, val msps: Int) {
-    AUTO(1, R.string.choice_auto, 40), R40(3, R.string.sample_rate_40, 40), R20(2, R.string.sample_rate_20, 20)
+enum class SampleRate(val rateSel: Int, val fallsBack: Boolean, val msps: Int, val label: Int) {
+    AUTO(1, true, 40, R.string.choice_auto), R40(1, false, 40, R.string.sample_rate_40),
+    R20(2, true, 20, R.string.sample_rate_20);   // (20 has nothing to fall back to: the radio's default kept)
+
+    /** Wide enough for the radio to sit beside the channel (Tune beside the channel): 20 MS/s is not. */
+    val tunesBeside get() = msps == 40
 }
 
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
