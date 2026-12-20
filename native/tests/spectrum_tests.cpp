@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -345,6 +346,44 @@ static void time_it() {
   std::printf("a sweep step's spectrum (%d FFTs of 1024): %.2f ms\n", psd.frames(), ms);
 }
 
+// A watch's live spectrum as the radio takes it (radio.cpp: measure_snr): fs wide, 1024 bins (fftshifted, dB)
+// centred on the hardware centre, an FM video hump width_mhz wide db over the noise vtx_hz from the centre (none with
+// db 0), the adapter's DC at 0 Hz (a spike 25 dB up), noise, and at 40 MS/s the chip's passband.
+static std::vector<float> watch_db(double fs, double vtx_hz, double width_mhz, float db, std::mt19937 &rng) {
+  constexpr int kN = 1024;
+  std::normal_distribution<float> noise(0, 1);
+  std::vector<float> out(kN);
+  for (int i = 0; i < kN; i++) {
+    const double off = (i - kN / 2) * fs / kN, x = (off - vtx_hz) / (width_mhz * 1e6 / 2);
+    double p = 1.0 + (db > 0 ? std::pow(10.0, db / 10) * std::exp(-x * x * 1.6) : 0);
+    if (std::abs(i - kN / 2) <= 1) p += std::pow(10.0, 2.5);
+    out[i] = static_cast<float>(10 * std::log10(p) + (fs == 40e6 ? bw40_passband_db(off) : 0) + 0.3 * noise(rng));
+  }
+  return out;
+}
+
+// A watch places its VTX as a scan does (carrier_centre), on its channel or a few MHz off it: at 40 MS/s with the
+// carrier expected 7 MHz over the stream's centre (off-centre tuning: the adapter's DC inside the span), and at 20
+// MS/s on the centre. Nothing on the air, or a carrier too weak to place, is not placed.
+static void a_watch_places_its_carrier() {
+  std::mt19937 rng(9);
+  const auto placed = [](std::optional<double> at, double vtx_hz, double within_hz, const char *what) {
+    const bool ok = at && std::fabs(*at - vtx_hz) < within_hz;
+    CHECK(ok);
+    if (!ok) std::fprintf(stderr, "  %s: the VTX at %+.2f MHz placed at %s%+.2f MHz\n", what, vtx_hz / 1e6,
+                          at ? "" : "(none) ", at ? *at / 1e6 : 0.0);
+  };
+  constexpr double kShift = 7e6, kSpan = 8e6;
+  for (double off : {0.0, 1.5e6, -2.5e6, 4e6})
+    placed(carrier_centre(watch_db(40e6, kShift + off, 16, 20, rng), 40e6, kShift, kSpan, kUse), kShift + off, 0.25e6,
+           "40 MS/s");
+  for (double off : {0.0, 1e6, -2e6})
+    placed(carrier_centre(watch_db(20e6, off, 10, 15, rng), 20e6, 0, kSpan, kSpan), off, 0.3e6, "20 MS/s");
+  CHECK(!carrier_centre(watch_db(40e6, kShift, 16, 0, rng), 40e6, kShift, kSpan, kUse));
+  CHECK(!carrier_centre(watch_db(40e6, kShift, 16, 3, rng), 40e6, kShift, kSpan, kUse));
+  CHECK(!carrier_centre(watch_db(20e6, 0, 10, 0, rng), 20e6, 0, kSpan, kSpan));
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::strcmp(argv[1], "--time") == 0) {
     time_it();
@@ -358,6 +397,7 @@ int main(int argc, char **argv) {
   forget_and_bridge();
   a_signal_between_two_steps_is_cut_in_both();
   cut_signals_whole_wide_and_slivers();
+  a_watch_places_its_carrier();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

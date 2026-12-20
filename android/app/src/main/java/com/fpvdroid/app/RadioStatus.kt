@@ -39,6 +39,8 @@ class RadioStatus private constructor(s: JSONObject) {
     /** The decoder's view of the picture. */
     class Video(o: JSONObject) {
         val locked = o.optBoolean("locked")
+        /** Analog: the share of the last two fields' lines that found their own sync, 0..1. HDZero: 1 with a picture, else 0. */
+        val lock = o.num("lock")
         // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" / "HDZero 1080p30" (the VTX's mode)
         val std: String = o.optString("std")
         /** [std], where it is one the app knows the pictures of (null: it is not, or nothing is locked). */
@@ -66,6 +68,12 @@ class RadioStatus private constructor(s: JSONObject) {
         val snrB = o.num("snr_b")
         val snrC = o.num("snr_c")
     }
+
+    /**
+     * An HDZero watch's picture blocks since it began, with hiding on: all decoded ([all]), and those received corrupt
+     * ([bad]: native/dsp/hdz/blocks.h HideCount).
+     */
+    class Blocks(val all: Long, val bad: Long)
 
     /** A stream test: how far it has got, or with [done] its result. */
     class Test(o: JSONObject) {
@@ -140,12 +148,20 @@ class RadioStatus private constructor(s: JSONObject) {
     val gainDb = s.num("gain_db")
     /** null: not measured (not watching, or not yet). */
     val snrDb: Double? = if (s.has("snr_db")) s.num("snr_db") else null
+    /**
+     * Where the VTX watched is, as the radio measures it (MHz): an HDZero VTX's by its carrier loop, an analog one's by
+     * the middle of its power (native/dsp/spectrum.h carrier_centre). null: not measured (not watching, or too weak).
+     */
+    val carrierMhz: Double? = if (s.has("carrier_mhz")) s.num("carrier_mhz").takeIf { it > 0 } else null
     val video: Video? = s.optJSONObject("video")?.let { Video(it) }
     /**
      * An HDZero watch whose VTX says it is in a mode the decoder does not take: that mode ("1080p24"), of which no
      * picture comes (native/radio/hdz_watch.cpp: "hdz" with "decoded" false). null otherwise.
      */
     val undecodedMode: String? = s.optJSONObject("hdz")?.takeUnless { it.optBoolean("decoded", true) }?.optString("mode")
+    /** null: not an HDZero watch (or its status does not count them). */
+    val hdzBlocks: Blocks? = s.optJSONObject("hdz")?.takeIf { it.has("blocks") }
+        ?.let { Blocks(it.optLong("blocks"), it.optLong("bad_blocks")) }
     /** null: none in the status, or antenna A alone (the radio's "off": an adapter with one path, or before a watch's first bank). */
     val antennas: Antennas? = s.optJSONObject("antennas")?.let { o ->
         val d = o.optString("diversity")

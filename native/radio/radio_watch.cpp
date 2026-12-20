@@ -169,7 +169,7 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
     _iqb_fresh = true;
   }
   watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
-  measure_snr(_iq, b.fs, b.shift_hz, t_ms);  // path A, as without combining
+  measure_snr(_iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
   record_bank(b);
   // the chip's DC filter undone on each path in use, ahead of the combiner, at the gain the bank was taken at
   _repair.bank({b.fs, b.shift_hz, _gain.bank_db()}, repair, t_ms, _iq, both ? &_iqb : nullptr);

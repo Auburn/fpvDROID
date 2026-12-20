@@ -53,7 +53,33 @@
     <string name="scan_progress">%1$d of %2$d</string>
     <string name="scan_found_nothing">No video found on any channel</string>
     <string name="scan_hint">Looks for video on every channel</string>
-    <!-- the Record button: on the Channel tab, and over the picture -->
+    <!-- ======================================================================== over the full-screen picture -->
+    <!-- The info section, in the black beside the picture: two columns or a line, each figure by itself. The channel's
+         and the phone's:   R4   5769 MHz   +0.3 MHz   NTSC   [battery] 54%   36 °C   and the link's:   A 27 dB   B 24 dB
+         Lock 98%   USB 100%   20 MS/s   CPU 46%   Gain 30 dB -->
+    <!-- how far the VTX is from the channel, as measured: a signed number ("+0.3", "−1.2", "±0.0") -->
+    <string name="info_offset">%1$s MHz</string>
+    <!-- an antenna's signal over noise -->
+    <string name="info_antenna_a">A %1$.0f dB</string>
+    <string name="info_antenna_b">B %1$.0f dB</string>
+    <!-- how much of the picture arrived lately: an analog picture's lines that found their sync ... -->
+    <string name="info_lock">Lock %1$d%%</string>
+    <!-- ... the share of an HDZero picture's blocks received corrupt lately (with HDZero: Hide bad blocks on): a whole
+         number the app writes ("0", "<1", "12") -->
+    <string name="info_corrupt">Corrupt %1$s%%</string>
+    <!-- how much of the adapter's stream arrived over USB lately -->
+    <string name="info_usb">USB %1$d%%</string>
+    <!-- the sample rate, shown only when 40 MS/s kept dropping out and the radio fell back -->
+    <string name="info_rate">%1$d MS/s</string>
+    <!-- the phone's battery: its charge beside a battery sign, and for a screen reader; its temperature -->
+    <string name="info_battery">%1$d%%</string>
+    <string name="a11y_battery">Battery %1$d%%</string>
+    <string name="info_heat">%1$.0f °C</string>
+    <!-- the busier processing thread's share of its time (the Signal tab's "processing") -->
+    <string name="info_load">CPU %1$d%%</string>
+    <!-- the adapter's gain, shown while it is automatic -->
+    <string name="info_gain">Gain %1$d dB</string>
+    <!-- the Record button after them, a sign (a dot, a square): what a screen reader says of it -->
     <string name="record">Record</string>
     <string name="record_stop">Stop recording</string>
     <string name="record_saving">Saving…</string>

@@ -106,6 +106,25 @@ static void hiding_badly_received_blocks() {
     hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &hide);
     CHECK(out == B);  // nothing before it: none kept ...
     CHECK(std::all_of(hide.age, hide.age + m.rows * m.units * 4, [](uint8_t h) { return h == 0; }));  // ... and every block shown since
+    {
+      // What it judges, counted (HideCount), kept or not: b's doubts find 14 blocks received badly (u1's half and the
+      // unit's colour, u2's four, u6's half and colour, u7's Cr, u9's Cb, u11's colour), whatever came before; a's none.
+      // Rows decoded apart add up.
+      const uint64_t all = uint64_t(m.rows) * m.units * 4;
+      hdz::HideState judged;
+      hdz::HideCount count;
+      hdz::Hide counted = judged.from(m, 0);
+      counted.count = &count;
+      hdz::decode_frame(m, b.data(), b.size(), out.data(), nullptr, &counted);
+      CHECK(count.blocks == all && count.bad == 14);
+      hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &counted);
+      CHECK(count.blocks == 2 * all && count.bad == 14);
+      hdz::decode_rows(m, b.data(), b.size(), out.data(), 0, r, nullptr, &counted);
+      hdz::decode_rows(m, b.data(), b.size(), out.data(), r, m.rows, nullptr, &counted);
+      CHECK(count.blocks == 3 * all && count.bad == 28);
+      if (g_verbose) std::printf("%s: %llu blocks, %llu received badly\n", m.name, (unsigned long long)count.blocks,
+                                 (unsigned long long)count.bad);
+    }
     // b after a, its colour another every frame: what is kept is a's, the luma for 2 frames in a row, the colour for 4
     state.clear();
     hdz::decode_frame(m, a.data(), a.size(), out.data(), nullptr, &hide);

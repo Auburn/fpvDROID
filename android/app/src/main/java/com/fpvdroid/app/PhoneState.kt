@@ -27,11 +27,16 @@ import java.util.concurrent.Executors
  * is left out of the line.
  *
  * None of it needs a permission. The line is put together on a thread of its own: the clocks are files to read.
+ *
+ * The info section of the full-screen picture shows some of it too ([reading]): the battery's charge and
+ * temperature, and the thermal status that colours it, read on the same thread every [READ_EVERY_MS].
  */
 class PhoneState(context: Context, private val log: (String) -> Unit,
                  private val cpus: File = File("/sys/devices/system/cpu")) {
     private val ctx: Context = context.applicationContext
     private var saidAt = -EVERY_MS   // (the uptime clock starts at 0: a first line is always due)
+    private var readAt = -READ_EVERY_MS
+    @Volatile private var last: PhoneReading? = null
 
     /** A line now. [now]: ms of the uptime clock. */
     fun say(now: Long) {
@@ -43,6 +48,30 @@ class PhoneState(context: Context, private val log: (String) -> Unit,
     /** At each status poll of a watch or a stream test: a line when the last one is [EVERY_MS] old. */
     fun watching(now: Long) {
         if (now - saidAt >= EVERY_MS) say(now)
+    }
+
+    /**
+     * The phone as last read (null: not yet); asked at a status poll, a new reading is taken off this thread when that
+     * one is [READ_EVERY_MS] old. [now]: ms of the uptime clock.
+     */
+    fun reading(now: Long): PhoneReading? {
+        if (now - readAt >= READ_EVERY_MS) {
+            readAt = now
+            worker.execute { last = try { read() } catch (e: Exception) { null } }
+        }
+        return last
+    }
+
+    private fun read(): PhoneReading {
+        val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val tenths = b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+        return PhoneReading(
+            batteryPct = if (level >= 0 && scale > 0) level * 100 / scale else null,
+            batteryC = if (tenths != Int.MIN_VALUE) tenths / 10.0 else null,
+            thermal = ctx.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE,
+        )
     }
 
     private fun line(): String {
@@ -95,6 +124,7 @@ class PhoneState(context: Context, private val log: (String) -> Unit,
 
     companion object {
         const val EVERY_MS = 5000L          // as often as the radio's status line of a watch
+        const val READ_EVERY_MS = 2000L     // the info section's reading: battery and heat change slowly
         private const val HEADROOM_AHEAD_S = 10
         private const val MAX_CPUS = 64
         /** One thread for the process, idle but for a line's worth of reading every few seconds. */

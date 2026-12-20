@@ -95,6 +95,9 @@ public:
     uint64_t dropped_fe = 0, dropped_eq = 0, dropped_decode = 0;   // lost to each full queue, since the watch was made
     uint64_t repins = 0;     // times Android moved the front end off its core, or one of the threads off its cores
     uint64_t link_packets = 0, link_bad = 0;  // the data link: packets with both checksums right; headers that failed
+    // With hiding on (Settings::hide), the picture's blocks decoded since the watch was made, and of those the ones
+    // received badly (blocks.h HideCount): none counted with it off, which leaves the doubts out
+    uint64_t blocks = 0, bad_blocks = 0;
     std::string fc;          // the flight controller's name as the VTX sends it ("BTFL"; none without one)
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
@@ -239,6 +242,7 @@ private:
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};
+  hdz::HideCount _judged;  // Status::blocks, bad_blocks: what the decode thread's Hide judged
   mutable std::mutex _fm;  // _stat (a lock of its own: the decode thread holds _sm for each frame's copy of _osd)
   hdz::Status _stat{};     // the front end's, after its last block (frontend_loop)
   mutable std::mutex _sm;  // the status's values below

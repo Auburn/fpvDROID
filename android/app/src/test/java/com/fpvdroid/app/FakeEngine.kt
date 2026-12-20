@@ -97,6 +97,11 @@ class FakeEngine : Engine, Recorder {
     var hdzUndecoded: String? = null
     /** HDZero: the shape the VTX says its picture is ("16:9", "4:3"), in the status while a picture comes; null: not said. */
     var hdzAspect: String? = null
+    /**
+     * HDZero: the watch's picture blocks so far, all decoded and those received corrupt ("blocks", "bad_blocks" under
+     * "hdz"); null: not said (hiding off).
+     */
+    var hdzBlocks: Pair<Long, Long>? = null
     /** HDZero's OSD drawn over the picture, as last set; null: never. */
     var osdShown: Boolean? = null
         private set
@@ -123,6 +128,13 @@ class FakeEngine : Engine, Recorder {
     /** How many of those the radio holds against the watch now running ("late_busy": its last 5 s, lost while busy). */
     var lateBusy = 0L
     var dspLoad = 0.3
+    /** Where the radio measures the VTX watched, MHz ("carrier_mhz"); null: not measured. */
+    var carrierMhz: Double? = null
+    /** 40 MS/s kept dropping out: the watch fell back to 20 ("fallback", "watch_msps"). */
+    var fallback = false
+    /** The gain left to the app ("gain_auto"), and the one the adapter has ("gain_db"). */
+    var gainAuto = false
+    var gainDb = 30.0
     /** The antennas in the status: "diversity" as Radio::status_json names it, and on "best" the one in use (0 A, 1 B). */
     var diversity = "off"
     var activeAntenna = 0
@@ -465,8 +477,11 @@ class FakeEngine : Engine, Recorder {
         o.put("restarts", 0)
         o.put("dsp_load", dspLoad)
         o.put("decode_load", dspLoad)
-        o.put("watch_msps", if (mode == "watch") 40 else 0)
-        o.put("fallback", false)
+        o.put("watch_msps", if (mode == "watch") (if (fallback) 20 else 40) else 0)
+        o.put("fallback", fallback)
+        o.put("gain_auto", gainAuto)
+        o.put("gain_db", gainDb)
+        if (mode == "watch") carrierMhz?.let { o.put("carrier_mhz", it) }
         o.put("dead", dead || wedged)
         o.put("wedged", wedged)
         o.put("offset_tuning", offset)
@@ -488,6 +503,7 @@ class FakeEngine : Engine, Recorder {
         // (of an HDZero watch's own keys, what the app reads)
         if (mode == "watch" && watchHdz) o.put("hdz", JSONObject().apply {
             put("mode", undecoded ?: hdzStd.name.removePrefix("HDZero ")); put("decoded", undecoded == null)
+            hdzBlocks?.let { (all, bad) -> put("blocks", all); put("bad_blocks", bad) }
         })
         o.put("antennas", JSONObject().apply {
             put("diversity", diversity); put("active", activeAntenna); put("switches", 0)

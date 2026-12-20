@@ -25,7 +25,8 @@ sealed interface RecordState {
     /** Nothing to record: no button. */
     data object Off : RecordState
     data class Ready(override val std: VideoStd) : RecordState
-    data class Recording(override val std: VideoStd) : RecordState
+    /** [since]: when the clip was started (SystemClock.elapsedRealtime), for how long it has run. */
+    data class Recording(override val std: VideoStd, val since: Long = 0) : RecordState
     /** The clip takes no more pictures and is being saved. */
     data class Saving(override val std: VideoStd) : RecordState
 }
@@ -55,7 +56,7 @@ internal class DvrControl(
     private val encodersFound: (Map<DvrFormat, List<DvrEncoder>>) -> Unit,
     private val clipsCounted: (DvrClips) -> Unit,
 ) {
-    private class Making(val clip: Clip, val std: VideoStd, val feed: PictureFeed)
+    private class Making(val clip: Clip, val std: VideoStd, val feed: PictureFeed, val since: Long = SystemClock.elapsedRealtime())
 
     private var std: VideoStd? = null         // what a clip would be recorded in now (null: Record is not offered)
     private var making: Making? = null
@@ -69,7 +70,7 @@ internal class DvrControl(
     val state: RecordState
         get() {
             val m = making ?: return std?.let { RecordState.Ready(it) } ?: RecordState.Off
-            return if (m.clip.stopping) RecordState.Saving(m.std) else RecordState.Recording(m.std)
+            return if (m.clip.stopping) RecordState.Saving(m.std) else RecordState.Recording(m.std, m.since)
         }
 
     /** The Record button. [watching]: a channel is watched on screen. */

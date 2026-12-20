@@ -23,21 +23,21 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         running()
         fake.locked = true
         advance(300)
-        assertFalse(pill(R.string.record).isShown)
+        assertFalse(recordButton(R.string.record).isShown)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertFalse(menuShowing)
         fake.locked = false
         fake.screenGeneration = 2
         advance(300)
         assertFalse(fake.clipStopped)
-        assertTrue(pill(R.string.record_stop).isEnabled)
+        assertTrue(recordButton(R.string.record_stop).isEnabled)
         activity.onBackPressed()
         fades()
         click(pill(R.string.scan))
         assertTrue(fake.clipStopped)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
-        assertFalse(pill(R.string.record).isShown)
+        assertFalse(recordButton(R.string.record).isShown)
     }
 
     @Test
@@ -76,7 +76,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         advance(1500)
         val first = checkNotNull(fake.clipDone)
         closeTheMenu()
-        tapOn(pill(R.string.record_stop))
+        tapOn(recordButton(R.string.record_stop))
         first("Saved test clip")
         advance(1500)
         assertTrue(fake.clipDone === first)
@@ -142,7 +142,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         advance(300)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         fake.clips = DvrClips(4, 1_412_300_000, 3_752_400)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         waitUntil("the new clip counted") { row.detailView.text.startsWith("4 clips") }
@@ -181,7 +181,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals(8_750_000, DvrFormat.sizes(VideoStd.NTSC, false).first().mediaFormat("video/hevc", 8_750_000)
             .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertEquals(8_750_000, fake.clipBitrate)
         activity.onBackPressed()
         fades()
@@ -302,11 +302,11 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.hdzAspect = "16:9"
         advance(300)
         closeTheMenu()
-        tapOn(pill("Record"))
+        tapOn(recordButton("Record"))
         assertEquals(VideoStd.HDZERO_720P60, fake.clipStd)
         assertTrue("the VTX's shape, not the analog camera's", fake.clipWide)
         assertEquals(11_000_000, fake.clipBitrate)
-        assertTrue(pill("Stop recording").isEnabled)
+        assertTrue(recordButton("Stop recording").isEnabled)
         // the same channel tuned again for a setting: the clip goes on
         activity.onBackPressed()
         fades()
@@ -343,9 +343,9 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         advance(300)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertTrue(fake.clipOsd)
-        tapOn(pill(R.string.record_stop))
+        tapOn(recordButton(R.string.record_stop))
         assertTrue(fake.clipStopped)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         activity.onBackPressed()
@@ -356,7 +356,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals("the OSD is still shown", true, fake.osdShown)
         advance(300)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertFalse(fake.clipOsd)
     }
 
@@ -406,7 +406,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         chooser.listView.performItemClick(null, 0, 0)
         assertTrue((control(R.string.dvr_quality) as PillButton).text.contains("4 Mb/s"))
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertEquals(4_000_000, fake.clipBitrate)
     }
 
