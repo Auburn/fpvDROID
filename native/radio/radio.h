@@ -222,7 +222,7 @@ private:
   std::vector<cf> &path_b(const Bank &b);
   void record_bank(const Bank &b);
   bool snr_due(int64_t t_ms) const;
-  void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms);
+  void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   uint64_t lost_samples(uint64_t missing, const Bank &b) const;
   void demod_for_decoder(const Bank &b, uint64_t lost, bool gap);
@@ -318,6 +318,9 @@ private:
   size_t _snr_have = 0, _snr_need = 0;
   int64_t _snr_t_ms = 0;
   float _snr_db = -1;  // < 0: none yet (under _m)
+  // ... and of the same spectrum, where the watched analog carrier is (carrier_centre), Hz: the status's
+  // "carrier_mhz". 0: not measured, or the last spectrum did not place it (under _m)
+  double _carrier_hz = 0;
   double _fe_fs = 0, _fe_shift = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
   // (path_b(), watch_laid_out()).

@@ -1,6 +1,7 @@
 // Block decoder: picture stream (one byte per cell) -> DCT coefficients -> frame. Port of spike/thumb.py.
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -51,12 +52,20 @@ constexpr float kHideAgree = 20;                    // levels apart, RMS
 constexpr uint8_t kHideNothing = 255;               // an age that keeps nothing: no picture before it
 constexpr int kMaxUnits = MAX_W / 16;               // units a row, and cells a unit, of any mode
 constexpr int kMaxUnitCells = largest([](const Mode &m) { return m.unit.cells(); });
+// What a Hide judged, added up (decode_rows adds each call's rows, from any thread): the blocks it decoded (four a unit),
+// and of those the ones its rule finds received badly, whether kept or shown all the same (kHideFrames,
+// kHideColourFrames, kHideAgree): a luma block of a half over the limit, a colour block over its own limit or of a unit
+// with such a half. Cells past the end of the stream are received badly too. (The app's count of corrupt blocks.)
+struct HideCount {
+  std::atomic<uint64_t> blocks{0}, bad{0};
+};
 struct Hide {
   // Per unit of the picture (mode.units a row), from the first row decode_rows is given:
   uint8_t *age;    // 4 each: frames in a row its two luma blocks, its Cb and its Cr have been kept (kHideNothing: none)
   uint8_t *shown;  // mode.unit.cells() each: its cells as each of those blocks was last shown
   uint8_t *came;   // the same: a colour block's cells as they last came, where it was kept instead
   float limit = kHideLimit, colour = kHideColour;
+  HideCount *count = nullptr;  // where what it judges is added up; null: nowhere
 };
 // A Hide's memory: that of the last picture decoded with it, of whichever mode.
 class HideState {

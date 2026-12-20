@@ -63,6 +63,8 @@ data class MenuState(
     val videoStd: VideoStd? = null,
     /** The Record button (DvrControl): once a clip is started, Stop stays through a loss of sync. */
     val record: RecordState = RecordState.Off,
+    /** The watch's figures for the info section of the full-screen picture ([InfoLine]); null: no watch. */
+    val info: WatchInfo? = null,
     /** The Signal tab's Developer options (DevTools): an IQ capture and the logs, saved to the phone. */
     val dev: DevState = DevState(),
 ) {
@@ -83,8 +85,10 @@ data class MenuState(
  * [Settings] itself and tells the [Listener] which kind of thing changed; it knows nothing of the radio. The
  * preview is a hole: it tells the [Listener] where it is, and the native screen draws the picture there.
  *
- * Closed ([close]), the status line is all that is left of it: in its place, over the picture, while it has
- * something to say ([MenuState.sayOverPicture]). Touches then go through it to the picture, but for the line's action.
+ * Closed ([close]), the status line is left of it: in its place, over the picture, while it has something to say
+ * ([MenuState.sayOverPicture]). And in the screen's black beside the picture the info section comes ([InfoLine]; not
+ * with goggles on): the watch's figures and the Record button. Touches then go through to the picture, but for the
+ * status line's action and that button.
  */
 @SuppressLint("ViewConstructor")
 class MenuView(ctx: Context, private val s: Settings, private val on: Listener) : FrameLayout(ctx) {
@@ -136,7 +140,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     /** The tab chosen (whether or not the menu is open). */
     var tab = Tab.CHANNEL
         private set
-    /** Open: the whole menu. Closed: the status line alone, while it has something to say. */
+    /** Open: the whole menu. Closed: the status line, while it has something to say, and the info section. */
     var isOpen = true
         private set
     /** The Spectrum tab is on screen: only then is the spectrum worth reading for it. */
@@ -157,8 +161,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var peekBody: LinearLayout? = null   // the page whose other rows the peek has faded
     private var peekShade = 255                  // how much of the scrim and the card is showing, 0..255
     private var peekAnim: ValueAnimator? = null
-    private var cutLeft = 0    // a camera cutout's share of either end of the screen, px
+    private var cutLeft = 0    // a camera cutout's share of either end of the screen, and of its foot, px
     private var cutRight = 0
+    private var cutBottom = 0
 
     // status: the dot and the headline over the preview; the words along the top
     private val dot = View(ctx)
@@ -167,6 +172,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         ellipsize = TextUtils.TruncateAt.END
     }
     internal val statusLine = StatusLine(ctx) { on.onStatusAction() }
+    internal val infoLine = InfoLine(ctx) { on.onRecord() }
 
     // rail
     private val tabViews = ArrayList<TextView>()
@@ -186,12 +192,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
-    private val recordButton = PictureButton(ctx, str(R.string.record)).apply { setOnClickListener { on.onRecord() } }
-    private val recordingDot = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Skin.ERROR)  // a bright red indicator stays visible on the translucent dark surface
-        setBounds(0, 0, dpi(10f), dpi(10f))
-    }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
@@ -245,29 +245,25 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
         // the card's words are; under it the rail and the card
-        statusLine.setPadding(dpi(22f), 0, dpi(22f), 0)
+        statusLine.setPadding(dpi(STATUS_PAD_DP), 0, dpi(STATUS_PAD_DP), 0)
         group.addView(statusLine, LinearLayout.LayoutParams(-1, dpi(STATUS_ROW_DP)))
         body.addView(rail, LinearLayout.LayoutParams(dpi(RAIL_DP), -1))
         body.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(12f) })
         group.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(group, LayoutParams(-1, -1, Gravity.CENTER))
-        // Above the menu's closed status line so the control receives its own taps on the maximized picture.
-        addView(recordButton, LayoutParams(-2, dpi(48f), Gravity.TOP or Gravity.RIGHT).apply {
-            topMargin = dpi(8f)
-            rightMargin = dpi(8f)
-        })
+        // over the closed menu, the whole screen, so that its Record button receives its own taps (where it lies:
+        // placeInfo); a touch anywhere else goes through it
+        addView(infoLine, LayoutParams(-1, -1))
         setOnApplyWindowInsetsListener { _, insets ->
-            // keep clear of a camera cutout at either end (the picture runs under it, the menu does not)
+            // keep clear of a camera cutout at either end (the picture runs under it, the menu and the info section do not)
             val cut = insets.displayCutout
             val left = cut?.safeInsetLeft ?: 0
             val right = cut?.safeInsetRight ?: 0
-            val button = recordButton.layoutParams as LayoutParams
-            button.topMargin = (cut?.safeInsetTop ?: 0) + dpi(8f)
-            button.rightMargin = right + dpi(8f)
-            recordButton.layoutParams = button
-            if (left != cutLeft || right != cutRight) {
+            val bottom = cut?.safeInsetBottom ?: 0
+            if (left != cutLeft || right != cutRight || bottom != cutBottom) {
                 cutLeft = left
                 cutRight = right
+                cutBottom = bottom
                 requestLayout()
             }
             insets
@@ -299,6 +295,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val base = dpi(if (lp.height < dpi(SHORT_DP)) 12f else 18f)
         val ends = (base * VERTICAL_MARGIN).roundToInt()
         group.setPadding(max(base, cutLeft + dpi(8f)), ends, max(base, cutRight + dpi(8f)), ends)
+        placeInfo(MeasureSpec.getSize(w), MeasureSpec.getSize(h))
         val cardHeight = lp.height - group.paddingTop - group.paddingBottom - dpi(STATUS_ROW_DP)
         fitRail(cardHeight - rail.paddingTop - rail.paddingBottom)
         // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
@@ -313,6 +310,25 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         super.onLayout(changed, l, t, r, b)
         railPanel.hole(Rect().also(previewBox::getHitRect), preview.radius)   // (the box is the rail's own child)
         placePreview()
+    }
+
+    /**
+     * The info section goes where the picture, full on a screen of [w] x [h] px, leaves the screen black ([InfoPlace]):
+     * by the view settings, which the menu may have changed since it was last closed, and the picture's shape.
+     */
+    private fun placeInfo(w: Int, h: Int) {
+        val to = InfoPlace.of(w, h, pictureBox(w.toFloat(), h.toFloat(), s.view), cutLeft, cutRight, cutBottom,
+            resources.displayMetrics.density)
+        // a column stops under the status line's row, the Record button is level with it
+        infoLine.place(to, InfoFrame(cutLeft, cutRight, cutBottom, top = group.paddingTop + dpi(STATUS_ROW_DP),
+            statusTop = group.paddingTop))
+        // While the section is up the status line ends short of the Record button at the top (its words cut short, its
+        // action before the button); else it has the whole width.
+        val (fromLeft, fromRight) = infoLine.recordReach(w)
+        val pad = dpi(STATUS_PAD_DP)
+        val start = max(pad, fromLeft + pad - group.paddingLeft)
+        val end = max(pad, fromRight + pad - group.paddingRight)
+        if (statusLine.paddingLeft != start || statusLine.paddingRight != end) statusLine.setPadding(start, 0, end, 0)
     }
 
     /**
@@ -855,8 +871,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** The preview is no lower than this (dp), and sits at least this far below the tabs. */
         const val PREVIEW_MIN_DP = 64f
         const val PREVIEW_GAP_DP = 8f
-        /** Along the top, the whole width: one line of the status's words, with a gap under it (dp). */
+        /** Along the top, the whole width: one line of the status's words, with a gap under it (dp), in from either end
+         * as far as the tabs' and the card's words are. */
         const val STATUS_ROW_DP = 24f
+        const val STATUS_PAD_DP = 22f
         /** The margin above and below the menu, against the one at its sides. */
         const val VERTICAL_MARGIN = 0.65f
         /** A page's padding above and below (dp). */
@@ -877,28 +895,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     // ------------------------------------------------------------------------------------------ state
-    private fun renderRecord(record: RecordState) {
-        recordButton.visibility = if (!isOpen && record != RecordState.Off) View.VISIBLE else View.GONE
-        val caption = when (record) {
-            is RecordState.Saving -> str(R.string.record_saving)
-            is RecordState.Recording -> str(R.string.record_stop)
-            else -> str(R.string.record)
-        }
-        if (recordButton.text != caption) {
-            recordButton.text = caption
-            recordButton.compoundDrawablePadding = dpi(6f)
-            recordButton.setCompoundDrawablesRelative(if (record is RecordState.Recording) recordingDot else null, null, null, null)
-        }
-        val enabled = record !is RecordState.Saving
-        if (recordButton.isEnabled != enabled) recordButton.isEnabled = enabled
-    }
-
     fun render(new: MenuState) {
         val standardChanged = new.record.std != state.record.std
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)
-        renderRecord(state.record)
+        infoLine.render(state, isOpen, s.goggles)
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 

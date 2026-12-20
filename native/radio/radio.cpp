@@ -434,6 +434,7 @@ void Radio::begin_watch() {
     // 40 MS/s, or 20 MS/s after a fallback. Both on a 40 MHz channel (wifi-sdr RxSettings::wide).
     rate = _fb.rate_for(_watch_rate);
     _snr_db = -1;
+    _carrier_hz = 0;
   }
   if (kind == Kind::Hdz) return begin_watch_hdz(hz);
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
@@ -550,7 +551,7 @@ double Radio::write_watch_gain() {
 // The live SNR's spectrum is being taken, or is due: the bank in hand goes into it (measure_snr).
 bool Radio::snr_due(int64_t t_ms) const { return _snr_psd || t_ms - _snr_t_ms >= kSnrEveryMs; }
 
-void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms) {
+void Radio::measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms) {
   if (!snr_due(t_ms)) return;
   if (!_snr_psd) {
     _snr_psd = std::make_unique<Psd>(1024);
@@ -562,12 +563,15 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, i
   if (_snr_have < _snr_need) return;
   // Around the carrier (at shift_hz: beside the centre with off-centre tuning), within the band the RX filter
   // passes: the BW40 DFIR's +-ScanPlan::kEdge at 40 MS/s, the BW20 set's +-kSnrSpan at 20 MS/s.
-  const double pass = fs >= 40e6 ? ScanPlan::kEdge : std::min(kSnrSpan, 0.4 * fs);
-  const float snr = carrier_snr(_snr_psd->db(), fs, std::min(kSnrSpan, 0.4 * fs), shift_hz, pass);
+  // Its SNR, and where it is in the same span: the VTX's frequency (no carrier placed: none).
+  const double span = std::min(kSnrSpan, 0.4 * fs);
+  const double pass = fs >= 40e6 ? ScanPlan::kEdge : span;
+  const CarrierReading c = read_carrier(_snr_psd->db(), fs, shift_hz, span, pass);
   _snr_psd.reset();
   _snr_t_ms = now_ms();
   std::lock_guard<std::mutex> l(_m);
-  _snr_db = snr;
+  _snr_db = c.snr_db;
+  _carrier_hz = c.centre_hz ? centre_hz + *c.centre_hz : 0;
 }
 
 void Radio::decode_loop() {

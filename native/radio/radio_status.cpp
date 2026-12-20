@@ -63,11 +63,16 @@ std::string Radio::status_json() {
     << ",\"gain_db\":" << num(_gain.asked_db()) << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
   if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step.load() << ",\"scan_steps\":" << _plan_n.load();
   // what the watch says of itself, in the same keys whichever system it decodes
+  // "carrier_mhz": where the VTX watched is, as measured (MHz; none while it is not): an HDZero VTX's by its
+  // carrier loop, an analog one's by the middle of its power (carrier_centre)
   if (_mode == Mode::Watch && _watch_kind == Kind::Hdz) {
-    (_hdz ? _hdz->status() : HdzWatch::Status()).json(o);
+    const HdzWatch::Status hs = _hdz ? _hdz->status() : HdzWatch::Status();
+    hs.json(o);
+    if (hs.fe.locked && rs.centre_hz > 0) o << ",\"carrier_mhz\":" << num((rs.centre_hz + hs.fe.carrier_hz) / 1e6);
   } else {
     o << ",\"decode_load\":" << num(_dload);
     if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
+    if (_mode == Mode::Watch && _carrier_hz > 0) o << ",\"carrier_mhz\":" << num(_carrier_hz / 1e6);
     // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder
     // holds its grid by the fold of the lines (holding; lock is then the few lines that still find theirs).
     o << ",\"video\":{\"locked\":"

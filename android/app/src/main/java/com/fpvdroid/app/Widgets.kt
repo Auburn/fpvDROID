@@ -88,7 +88,11 @@ fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeWidth: Int = 0) = 
     if (strokeWidth > 0) setStroke(strokeWidth, stroke)
 }
 
-fun label(ctx: Context, text: String, size: Float, color: Int, medium: Boolean = false) = TextView(ctx).apply {
+fun label(ctx: Context, text: String, size: Float, color: Int, medium: Boolean = false) =
+    TextView(ctx).asLabel(text, size, color, medium)
+
+/** [this] made a [label]: for a TextView of a class of its own. */
+fun <T : TextView> T.asLabel(text: String, size: Float, color: Int, medium: Boolean = false) = apply {
     this.text = text
     setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
     setTextColor(color)
@@ -258,6 +262,76 @@ class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
             rounded(Color.argb(150, 10, 12, 15), dp(24f), Color.argb(70, 255, 255, 255), dpi(1f)), rounded(Color.WHITE, dp(24f)))
     }
 
+}
+
+/**
+ * The Record button of the info section over the full-screen picture ([InfoLine]): a dark disc, the Menu button's
+ * surface, with the sign of what a press does. A red dot: record. A red square: stop (a clip is being recorded). The
+ * square greyed: the clip is being saved, and there is nothing to press. A screen reader hears it in words.
+ *
+ * It is drawn smaller than it is to touch: the disc is [DISC_DP] across, in the middle of [SIZE_DP].
+ */
+class RecordButton(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sign = RectF()
+
+    /** What it shows and does; [RecordState.Off] is drawn as ready (the info section hides it then). */
+    var state: RecordState = RecordState.Off
+        set(v) {
+            if (field == v && contentDescription != null) return
+            field = v
+            contentDescription = context.getString(when (v) {
+                is RecordState.Saving -> R.string.record_saving
+                is RecordState.Recording -> R.string.record_stop
+                else -> R.string.record
+            })
+            isEnabled = v !is RecordState.Saving
+            invalidate()
+        }
+
+    init {
+        isClickable = true
+        isFocusable = true
+        state = RecordState.Off
+    }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        invalidate()   // pressed, or let go
+    }
+
+    override fun onDraw(c: Canvas) {
+        val d = min(dp(DISC_DP), min(height.toFloat(), width.toFloat()))
+        if (d <= 0) return
+        val cx = width / 2f
+        val cy = height / 2f
+        paint.style = Paint.Style.FILL
+        paint.color = if (isPressed) Color.argb(190, 70, 72, 76) else Color.argb(150, 10, 12, 15)
+        c.drawCircle(cx, cy, d / 2, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1f)
+        paint.color = Color.argb(70, 255, 255, 255)
+        c.drawCircle(cx, cy, d / 2 - dp(0.5f), paint)
+        paint.style = Paint.Style.FILL
+        when (state) {
+            is RecordState.Recording, is RecordState.Saving -> {
+                paint.color = if (state is RecordState.Saving) Skin.TEXT_3 else Skin.ERROR
+                val r = d * 0.19f
+                sign.set(cx - r, cy - r, cx + r, cy + r)
+                c.drawRoundRect(sign, d * 0.05f, d * 0.05f, paint)
+            }
+            else -> {
+                paint.color = Skin.ERROR
+                c.drawCircle(cx, cy, d * 0.23f, paint)
+            }
+        }
+    }
+
+    companion object {
+        /** Its side as a touch target, and the disc drawn in it (dp). */
+        const val SIZE_DP = 56f
+        const val DISC_DP = 40f
+    }
 }
 
 /** One choice out of a few, side by side; the white thumb slides to the chosen one. */

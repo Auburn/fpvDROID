@@ -6,6 +6,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "video.h"
@@ -99,12 +100,34 @@ StepSignals find_step_signals(const std::vector<float> &db, double fs, double ed
 // Its humps alone.
 std::vector<Hump> find_humps(const std::vector<float> &db, double fs, double edge_hz);
 
-// Live SNR of the carrier being watched (dB): the strongest point of the smoothed spectrum against the noise
-// floor (10th percentile) inside +-span_hz of the carrier, which sits carrier_hz from the stream centre (0 unless
-// the hardware centre is put beside it). pass_hz > 0 also keeps the span inside +-pass_hz of the stream centre, the
-// band the RX filter passes (an offset carrier's span would reach past it otherwise). Comparable with
-// Hump::snr_db for a signal that leaves part of the span free; a very wide, close signal reads lower.
-float carrier_snr(const std::vector<float> &db, double fs, double span_hz, double carrier_hz = 0, double pass_hz = 0);
+// The carrier being watched, as one spectrum (Psd::db(), fs wide) shows it, smoothed once (smooth_db) for both
+// figures. It is expected carrier_hz from the stream centre (0 unless the hardware centre is put beside it), within
+// +-span_hz of there; pass_hz > 0 keeps what is read inside +-pass_hz of the stream centre, the band the RX filter
+// passes (an offset carrier's span would reach past it otherwise; 0: all of it).
+struct CarrierReading {
+  // Live SNR (dB): the strongest point against the noise floor (10th percentile) inside the span, as the smoothed
+  // spectrum is. Comparable with Hump::snr_db for a signal that leaves part of the span free; a very wide, close
+  // signal reads lower.
+  float snr_db = 0;
+  // Where the carrier is (Hz from the stream centre), by the middle of its power, so that a watch can say how far off
+  // its channel the VTX is. Like Hump::offset_hz a centroid of power over a floor, but not that measure: each bin's
+  // power over the floor (the noise's own left out), within +-span_hz of the place as far as the band lets the span
+  // reach both ways, with the adapter's DC (kDcNotchHz) drawn across from the bins either side and at 40 MS/s the
+  // chip's passband taken out (passband_out). Left as they are, the DC and the passband would move the middle off the
+  // carrier, and a span the band cuts on one side would too. The floor is the 10th percentile of the whole usable band,
+  // not of the span alone, which a strong carrier fills. The place starts at carrier_hz and moves to that middle, up to
+  // kCentreSteps times, so that a VTX off its channel is measured in a span about itself. For an FM carrier the middle
+  // of its power is its mean frequency: a VTX's carrier, for video coupled through a capacitor, as every analog VTX's
+  // is. nullopt: no bin kCentreDb over the floor in the span (no carrier, or one too weak to place), a place within
+  // kMinReachHz of the band's edge, or a middle that ends up further than span_hz from carrier_hz.
+  std::optional<double> centre_hz;
+};
+CarrierReading read_carrier(const std::vector<float> &db, double fs, double carrier_hz, double span_hz,
+                            double pass_hz = 0);
+
+// A retune's spectrum (fftshifted, fs wide, centred on the hardware centre) with the chip's passband taken out: at
+// 40 MS/s (bw40_passband_db); at another rate, as it is.
+std::vector<float> passband_out(std::vector<float> db, double fs);
 
 // A stretch of the band in bins of bin_hz from lo_hz, each with the time it was last written (0: never, or forgotten):
 // the grid that the band picture (BandMap) and the Wi-Fi networks' bursts (wifi.cpp) lay their retunes on, and what

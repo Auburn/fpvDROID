@@ -597,9 +597,10 @@ template <Unit K, class D>
 // What is kept of a unit (blocks.h Hide), its blocks as they came already in y, cb, cr (p: as unit_of parsed them,
 // with their doubts' damage; d: its cells' doubts). Hide's memory is unit n's: each of its four blocks is shown as it
 // came and remembered (Hide::shown), or kept: shown again as it was last shown, from the cells it was shown from.
+// Returns how many of its four blocks the rule finds received badly, kept or not (HideCount).
 template <Unit K>
-void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Doubts d, float *y, float *cb,
-          float *cr) {
+int keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Doubts d, float *y, float *cb,
+         float *cr) {
   constexpr int LC = K.luma, CC = K.chroma, U = K.cells(), W = widest<K>();
   uint8_t *const age = hide.age + 4 * n, *const was = hide.shown + size_t(U) * n;
   // a colour block's own damage, with its carriers' doubts where they give it more (parsed once more where they do)
@@ -613,16 +614,18 @@ void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, D
     own[j] = dw.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
   }
   const float colour = p.colour[0] + p.colour[1];
+  // received badly (HideCount): a luma block of a half over the limit; a colour block over its own, or of such a unit
   const bool whole[2] = {p.luma[0] + colour > hide.limit, p.luma[1] + colour > hide.limit}, any = whole[0] || whole[1];
-  if (!(any || own[0] > hide.colour || own[1] > hide.colour)) {  // nothing: shown as it came, and remembered
+  const bool bad_c[2] = {any || own[0] > hide.colour, any || own[1] > hide.colour};
+  if (!bad_c[0] && !bad_c[1]) {  // nothing: shown as it came, and remembered
     std::memcpy(was, unit, U);
     std::memset(age, 0, 4);
-    return;
+    return 0;
   }
   for (int j = 0; j < 2; j++) {
     const int lo = LC * j, co = 2 * LC + CC * j;  // luma block j, and Cb (j = 0) or Cr
     const bool keep_l = whole[j] && age[j] < kHideFrames;
-    bool keep_c = (any || own[j] > hide.colour) && age[2 + j] < kHideColourFrames;
+    bool keep_c = bad_c[j] && age[2 + j] < kHideColourFrames;
     int32_t shown_c[16];  // keep_c: the colour block shown, as was's cells give it
     if (keep_c) {
       // ... unless it is as the one shown, or as the one that came before it (kept then: Hide::came): then it is
@@ -656,6 +659,7 @@ void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, D
     if (keep_c) idct<16, 16, 5, 4>(shown_c, CHROMA_SCALE, j ? cr : cb, W);
     else std::memcpy(was + co, unit + co, CC);
   }
+  return int(whole[0]) + int(whole[1]) + int(bad_c[0]) + int(bad_c[1]);
 }
 
 // decode_rows for one kind of unit (mode.h Unit), with a Hide (HIDE) or without. The blocks' lengths are constants,
@@ -672,6 +676,7 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
   // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2)
   float Y[8][W], Cb[8][W], Cr[8][W];
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+  [[maybe_unused]] uint64_t bad = 0;  // HIDE: the blocks its rule finds received badly (HideCount)
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
     for (int u = 0; u < units; u++) {
@@ -690,12 +695,18 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
         const Doubts d = doubts_of<U>(unit);
         if (d.any) unit_of<K, Damage>(unit, y, cb, cr, p);
         else unit_of<K, NoDamage>(unit, y, cb, cr, p);
-        keep<K>(unit, *hide, size_t(r) * units + u, p, d, y, cb, cr);
+        bad += unsigned(keep<K>(unit, *hide, size_t(r) * units + u, p, d, y, cb, cr));
       }
     }
     const double t1 = prof ? now() : 0;
     for (int i = 0; i < 8; i++) colour_line(Y[i], Cb[i], Cr[i], rgbx + (size_t(r) * 8 + i) * w * 4, w);
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
+  }
+  if constexpr (HIDE) {
+    if (hide->count && row1 > row0) {
+      hide->count->blocks.fetch_add(uint64_t(row1 - row0) * units * 4, std::memory_order_relaxed);
+      hide->count->bad.fetch_add(bad, std::memory_order_relaxed);
+    }
   }
 }
 

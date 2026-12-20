@@ -56,6 +56,21 @@ and stays installed until you remove it.
 To get the menu back, press Back, or tap the picture and then the MENU button that shows for three seconds.
 The app remembers your channel for next time.
 
+With the menu closed, figures in the black beside the picture say how the channel is arriving. On the left: the
+channel, its frequency, how far the VTX is from it as the radio measures it, the picture's format, and the phone's
+battery and temperature. At the top right, the record button (with the clip's time under it while it records). Lower
+on the right: each antenna's signal in dB; for analog, **Lock**, the share of the picture's lines in sync, and for HDZero, **Corrupt**, the share of the
+picture's blocks that came in corrupt (with **HDZero: Hide bad blocks** on, which judges them); how much of the
+adapter's stream arrives over **USB**; those three over the past two seconds; the sample rate if 40 MS/s kept
+dropping out; **CPU**, how much of its time the app's busiest processing thread is at work
+(at 100 % it falls behind and the picture breaks up); and the gain while it is automatic. A figure that is low turns
+amber, or red when it is bad.
+
+Each figure keeps its place while the menu is closed, so nothing moves as the numbers change. Where the picture
+leaves no black bars at its sides, the figures go in the bar under it, in a line (the record button stays at the top
+right); only a picture that fills the screen (Stretch, Crop, or enlarged) has them over its bottom edge. Where there is not
+room for them all, the least important give way. With goggles on they are not shown.
+
 ![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/99bc9308-f722-4517-8e93-835b44e3eaa4)
 
 ## Features
@@ -172,9 +187,10 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 You can record NTSC or PAL on any analog band, including Raceband and Lowband, and HDZero in every mode the app
 shows (720p60, 960x720p60, 540p90, 540p90 crop, 540p60 and 1080p30).
 
-1. Open the channel's picture full screen. Once the picture locks, tap **Record** in the top right.
-2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or open the
-   folder from **Menu → DVR**.
+1. Open the channel's picture full screen. Once the picture locks, tap the record button: the red dot at the top
+   right. (With goggles on there is no button: use **Auto-record**, below.)
+2. Tap it again, now a red square, to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or
+   open the folder from **Menu → DVR**.
 
 Each clip is a video-only MP4 of the received picture, including the on-screen display. An analog OSD is part of
 the received picture and is always recorded; HDZero's can be left out (**HDZero: Record OSD**, below).

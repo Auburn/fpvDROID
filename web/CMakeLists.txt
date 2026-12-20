@@ -40,6 +40,7 @@ add_library(hdz_dsp STATIC ${ROOT}/native/dsp/hdz/tables.cpp ${ROOT}/native/dsp/
             ${ROOT}/native/dsp/hdz/select.cpp ${ROOT}/native/dsp/hdz/prefix.cpp ${ROOT}/native/dsp/hdz/doubt.cpp
             ${ROOT}/native/dsp/hdz/frames.cpp ${ROOT}/native/dsp/hdz/skip_count.cpp)
 target_include_directories(hdz_dsp PUBLIC ${ROOT}/native/dsp/hdz)
+target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)  # (select.cpp: the noise floors' FFT, spectrum.h)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math)
 
 set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")

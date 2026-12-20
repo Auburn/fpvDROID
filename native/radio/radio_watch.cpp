@@ -202,7 +202,7 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
   }
   if (!b.holes) {
     watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
-    measure_snr(_iq, b.fs, b.shift_hz, t_ms);  // path A, as without combining
+    measure_snr(_iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
   }
   record_bank(b);
   if (b.holes) {

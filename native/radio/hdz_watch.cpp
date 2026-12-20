@@ -490,7 +490,8 @@ void HdzWatch::decode_loop() {
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
-      const hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
+      hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
+      if (hide) h.count = &_judged;
       rows.decode(f.cells, m, into, f.row1 - f.row0, hide ? &h : nullptr);
       const bool finished = f.row1 == m.rows;
       Frame out = picture.frame(m, y0, y1, f.times, finished);
@@ -547,6 +548,7 @@ HdzWatch::Status HdzWatch::status() const {
   s.undecoded = hdz::undecoded_mode(_osd);
   s.aspect = hdz::picture_aspect(*s.fe.mode, _osd);
   s.link_packets = _osd.packets, s.link_bad = _osd.bad;
+  s.blocks = _judged.blocks.load(std::memory_order_relaxed), s.bad_blocks = _judged.bad.load(std::memory_order_relaxed);
   s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
   // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)
   for (int i = 1; i < 5 && _osd.have_status; i++)
@@ -582,7 +584,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
     << ",\"level\":" << num(level) << ",\"level_a\":" << num(level_a) << ",\"level_b\":" << num(level_b)
     << ",\"fe_load\":" << num(load_fe) << ",\"eq_load\":" << num(load_eq) << ",\"decode_load\":" << num(load_decode)
     << ",\"resample_b\":" << num(load_b) << ",\"fe_dropped\":" << dropped_fe << ",\"eq_dropped\":" << dropped_eq
-    << ",\"decode_dropped\":" << dropped_decode << ",\"repins\":" << repins << "}";
+    << ",\"decode_dropped\":" << dropped_decode << ",\"repins\":" << repins << ",\"blocks\":" << blocks
+    << ",\"bad_blocks\":" << bad_blocks << "}";
   o << ",\"link\":{\"packets\":" << link_packets << ",\"bad\":" << link_bad << ",\"fc\":\"" << fc
     << "\",\"cols\":" << osd_cols << ",\"rows\":" << osd_rows << "}";
 }
@@ -593,15 +596,16 @@ std::string HdzWatch::Status::log() const {
   std::snprintf(s, sizeof s,
                 "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
                 "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s%s carrier %.0f Hz clock %.1f "
-                "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, link packets %llu bad %llu",
+                "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, blocks %llu received badly %llu, link packets %llu "
+                "bad %llu",
                 antennas == Diversity::Off ? 1 : 2, active < 0 ? "" : active ? " (best: B)" : " (best: A)", level,
                 level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
                 (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
                 (unsigned long long)repins, fe.locked ? "locked" : "searching", mode_name(),
                 undecoded ? " (not decoded)" : shape.c_str(),
                 fe.carrier_hz, fe.clock_ppm, fe.evm_db,
-                (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
-                (unsigned long long)link_bad);
+                (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)blocks,
+                (unsigned long long)bad_blocks, (unsigned long long)link_packets, (unsigned long long)link_bad);
   return s;
 }
 
