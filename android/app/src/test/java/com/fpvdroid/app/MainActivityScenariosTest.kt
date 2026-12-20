@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.os.PowerManager
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
 import kotlin.math.abs
@@ -910,7 +912,7 @@ class MainActivityScenariosTest : AppHarness() {
     @Test
     fun theScreenGoingOffLetsTheAdapterGoAtOnceAndTurningItOnOpensAndWatchesAgain() {
         running()
-        val power = org.robolectric.Shadows.shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
+        val power = shadowOf(activity.getSystemService(PowerManager::class.java))
         power.setIsInteractive(false)
         controller.pause().stop()
         settle()

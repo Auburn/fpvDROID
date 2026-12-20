@@ -224,7 +224,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onStart() {
         super.onStart()
         foreground = true
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // only while the app is on screen (onStop)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // cleared in onStop: why there
         ui.removeCallbacks(closeInBackground)
         ui.removeCallbacks(poll)
         ui.post(poll)
@@ -257,6 +257,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onStop() {
         foreground = false
+        // the screen is held on only while the app is on it: on a phone with no lock screen the window counts as
+        // shown while the display sleeps, and the window manager kept its wake lock in the app's name all that time
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui.removeCallbacks(poll)
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
@@ -272,16 +275,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             if (getSystemService(PowerManager::class.java)?.isInteractive == false) closeAdapter("the screen is off")
             else ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
         }
-        // and the screen is no longer held on: on a phone with no lock screen the window counts as shown while the
-        // display sleeps, and the window manager kept its wake lock in the app's name all that time
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onStop()
     }
 
     private val closeInBackground = Runnable { closeAdapter("in the background for ${BACKGROUND_CLOSE_MS / 1000} s") }
 
     private fun closeAdapter(why: String) {
-        ui.removeCallbacks(closeInBackground)
         engine.log("$why: closing the adapter")
         link.stop()
         mode = null
