@@ -41,21 +41,6 @@ class UsbLinkScenariosTest : AppHarness() {
         return d
     }
 
-    @Test
-    fun lateDetachOfPreviousAddressKeepsActiveReceiver() {
-        val old = adapter()
-        val active = flying()
-        val closes = fake.count("close")
-        plug(old, broadcast = false)
-        unplug(old)
-        advance(500)
-        assertEquals(closes, fake.count("close"))
-        assertFalse(menu.isOpen)
-        unplug(active)
-        advance(500)
-        assertEquals(State.NO_ADAPTER, link.state)
-    }
-
     private fun logged() = fake.calls("log").map { it.args[0] as String }
 
     // ------------------------------------------------------------------------------------------ 4. open fails
@@ -554,6 +539,78 @@ class UsbLinkScenariosTest : AppHarness() {
         advance(20_000)
         assertTrue("ended, not still switching: ${link.state}", link.state == State.NO_ADAPTER || link.state == State.FAILED)
         assertNotEquals(State.SWITCHING, link.state)
+    }
+
+    /**
+     * Asked for USB 3, and the adapter is back as a USB 3 device (with or without [permission]) while Android has
+     * yet to tell of the USB 2 device's going: its detach broadcast comes late (a Pixel 11 Pro XL: 0.9 s after the
+     * USB 3 device appeared). The USB 2 device, for [unplug] to tell of at last.
+     */
+    private fun backAtUsb3BeforeTheOldDetachIsTold(permission: Boolean = true): android.hardware.usb.UsbDevice {
+        saveChannel(5760, 'F')
+        fake.switchResults += "requested"
+        val old = adapter()
+        plug(old, broadcast = false)
+        launch()
+        assertEquals(State.SWITCHING, link.state)
+        unplug(old, broadcast = false)
+        plug(adapter(), permission)
+        return old
+    }
+
+    @Test
+    fun usb3SwitchOldDetachToldOnceTheNewDeviceIsWatchingChangesNothing() {
+        val old = backAtUsb3BeforeTheOldDetachIsTold()
+        assertEquals(State.RUNNING, link.state)
+        click(preview())
+        advance(500)
+        assertFalse(menu.isOpen)
+        unplug(old)
+        advance(500)
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(0, fake.count("close"))
+        assertFalse(menu.isOpen)
+    }
+
+    @Test
+    fun usb3SwitchOldDetachToldWhileTheNewDeviceAwaitsPermissionChangesNothing() {
+        val old = backAtUsb3BeforeTheOldDetachIsTold(permission = false)
+        assertEquals(State.PERMISSION, link.state)
+        unplug(old)
+        settle()
+        assertEquals(State.PERMISSION, link.state)
+        answerPermission(true)
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+    }
+
+    @Test
+    fun usb3SwitchOldDetachToldWhileTheNewDeviceWaitsToBeTriedAgainLeavesTheRetry() {
+        fake.openResults += "boom"
+        val old = backAtUsb3BeforeTheOldDetachIsTold()
+        assertEquals(State.WAITING, link.state)
+        unplug(old)
+        settle()
+        assertEquals(State.WAITING, link.state)
+        advanceUntil("the retry", 3000) { link.state == State.RUNNING }
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+    }
+
+    /** In flight: the detach of an address the adapter has left changes nothing, and its own still takes it away. */
+    @Test
+    fun detachOfAnAddressTheAdapterHasLeftChangesNothingAndItsOwnStillTakesItAway() {
+        val old = adapter()
+        val active = flying()
+        val closes = fake.count("close")
+        plug(old, broadcast = false)
+        unplug(old)
+        advance(500)
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(closes, fake.count("close"))
+        assertFalse(menu.isOpen)
+        unplug(active)
+        advance(500)
+        assertEquals(State.NO_ADAPTER, link.state)
     }
 
     @Test
