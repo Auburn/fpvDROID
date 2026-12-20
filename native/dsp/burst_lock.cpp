@@ -17,9 +17,7 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   const bool mean = now == Way::mean;
   if (mean != _mean) {
     _mean = mean;
-    _z = cf{};
-    _zn = 0;
-    _zmag = _nvar = 0;
+    _avg = {};
   }
   pal_v = false;
   if (mean) return follow_mean(b, mag, burst.noise, pred, li);
@@ -32,10 +30,9 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   }
   if (_last_line < 0) {
     _phase = pred + e;
-    _dphi = 0;
   } else {
     _phase = pred + 0.2 * e;
-    drift(0.01 * e / static_cast<double>(std::max<int64_t>(1, li - _last_line)));
+    drift(0.01 * e, li);
   }
   _phase = std::remainder(_phase, 2 * M_PI);
   note(li, mag, static_cast<float>(std::fabs(e)));
@@ -46,23 +43,18 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
 
 bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) {
   const cf d = b * std::polar(1.f, static_cast<float>(-pred));
-  _zn = std::min(_zn + 1, kLines);
-  const float a = 1.f / static_cast<float>(_zn);
-  _z += a * (d - _z);
-  _zmag += a * (mag - _zmag);
-  _nvar += a * (nv - _nvar);
-  // how much of the bursts is left in the mean (0 until there is a mean to go by)
-  const float coh = _zn >= kMin && _zmag > 0 ? std::min(1.f, std::abs(_z) / _zmag) : 0;
-  const double ez = std::arg(_z), step = kStep * ez;
-  if (coh > kOff) drift(kDrift * ez / static_cast<double>(std::max<int64_t>(1, li - _last_line)));  // (see the header)
+  _avg.add(d, mag, nv);
+  const float coh = _avg.coherence();
+  const double ez = std::arg(_avg.z), step = kStep * ez;
+  if (_avg.leads()) drift(kDrift * ez, li);  // (not through a fade: see the header)
   _phase = std::remainder(pred + step, 2 * M_PI);
-  _z *= std::polar(1.f, static_cast<float>(-step));  // (the mean is against the reference, and turns with it)
+  _avg.z *= std::polar(1.f, static_cast<float>(-step));  // (the mean is against the reference, and turns with it)
   note(li, mag, std::fabs(std::arg(d)));
-  if (_zn < kMin) return _on;  // (as it was, until there is a mean to go by)
+  if (!_avg.known()) return _on;  // (as it was, until there is a mean to go by)
   const bool on = killer(coh > (_on ? kOff : kOn));
   // the burst's size as the mean has it, and the saturation down by the signal's share (LineColour::size divides)
-  const float s = std::norm(_z), share = s / std::max(s + kNoise * _nvar, 1e-12f);
-  _size = std::abs(_z) / std::max(share, 0.02f);
+  const float s = std::norm(_avg.z), share = s / std::max(s + kNoise * _avg.noise, 1e-12f);
+  _size = std::abs(_avg.z) / std::max(share, 0.02f);
   return on;
 }
 

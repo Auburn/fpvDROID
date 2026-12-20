@@ -1,8 +1,8 @@
 // kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal.*"): the hold and its fold,
 // acquisition's two ways with a buffer, a fade, a weak signal from the start, nothing for a moment, a dropout, a
-// block missing, colour in noise (and back after a long hold through it), the channel filter and the colour behind it, how noisy a clean signal's sync
-// reads, and a signal upside down (from the start, and only at first). What it shares with kp_decoder_tests
-// (decoder_tests.cpp) is in decoder_tests.h.
+// block missing, colour in noise, the channel filter and the colour behind it, how noisy a clean signal's sync
+// reads, and a signal upside down (from the start, and only at first). (The colour reference by itself: burst_lock_tests.cpp.)
+// What it shares with kp_decoder_tests (decoder_tests.cpp) is in decoder_tests.h.
 //
 //   kp_weak_signal_tests              every case; exits 1 if any fails
 //   kp_weak_signal_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -12,13 +12,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
-#include <initializer_list>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "acquire.h"
-#include "burst_lock.h"
 #include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
@@ -439,129 +437,6 @@ static void a_clean_signal_reads_clean() {
     std::fprintf(stderr, "  sync snr of a clean signal in colour %.0f, with a bright picture from 8.7 us %.0f, with a "
                  "ripple on a quarter of the sync tips %.0f, on all of them and with that picture %.0f\n", a.sync_snr,
                  b.sync_snr, c.sync_snr, d.sync_snr);
-}
-
-// A moderately noisy signal's colour is still taken line by line, and drawn calm, the more the noisier its sync
-// (BurstLock::calm): as it comes while the sync's snr is not known and at 50 and over, three tenths of each line's
-// own down the field and 2 cells either side along it at 30 and under, half way there at 40. By the snr of the
-// last ten judgements or so: one noisy one does not blur a clean signal's colour. NTSC only.
-static void a_moderately_noisy_signal_has_calm_colour() {
-  const auto at = [](std::initializer_list<float> snrs, bool pal = false) {
-    BurstLock b(true);
-    b.set_std(pal);
-    for (const float snr : snrs) b.sync_snr(snr);
-    return b.calm();
-  };
-  const Calm unknown = at({}), clean = at({57}), mid = at({40}), most = at({30}), under = at({20});
-  CHECK(unknown.share == 0 && clean.share == 0);
-  CHECK(std::fabs(mid.share - 0.65f) < 1e-3f && mid.cells == 1);
-  CHECK(std::fabs(most.share - 0.3f) < 1e-3f && most.cells == 2);
-  CHECK(under.share == most.share && under.cells == most.cells);
-  CHECK(at({57, 30}).share == 0 && at({57, 30, 30, 30, 30}).share > 0.5f);
-  CHECK(at({30}, true).share == 0);
-}
-
-// Line by line wants the bursts themselves clean too, not only the sync (BurstLock: behind the channel filter the
-// sync's snr rises much more than the colour's). A sync clean enough for line by line, and bursts of 0.25 MHz: with
-// a thirtieth of their power as the colour path's noise over them, line by line; as much noise as burst, averaged;
-// 2.5 times the noise, line by line still, having begun so (it goes under 2). PAL keeps line by line: it averages
-// nothing.
-static void the_colour_goes_by_its_bursts_as_well() {
-  const auto averaged = [](float noise, bool pal) {
-    BurstLock b(true);
-    b.set_std(pal);
-    for (int k = 0; k < 20; k++) b.sync_snr(40);
-    bool pal_v = false;
-    for (int64_t li = 0; li < 200; li++) b.line(Burst{std::polar(0.25f, 0.f), noise}, li, 1.5f, pal_v);
-    return b.averaging();
-  };
-  const bool clean = averaged(0.002f, false), snowy = averaged(0.0625f, false), between = averaged(0.025f, false),
-             pal = averaged(0.0625f, true);
-  const bool ok = !clean && snowy && !between && !pal;
-  CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  bursts 31 times the noise: %s; as much as the noise: %s; 2.5 times: %s; PAL as much: %s\n",
-                 clean ? "averaged" : "line by line", snowy ? "averaged" : "line by line",
-                 between ? "averaged" : "line by line", pal ? "averaged" : "line by line");
-}
-
-// A long hold through a signal at the noise, then a clean signal: its colour is back at once. Held, the bursts are
-// averaged (BurstLock, Way::mean), and the reference's drift used to follow that mean's phase however little of the
-// bursts was left in it: the noise made a random walk of it, and from 2 rad a line or so off, the clean signal's
-// line-by-line loop slipped cycles for ever and the picture stayed grey until a retune (an LG G7, 2026-12-20: about
-// 70 s at full strength, after half a minute held through a signal at the noise). Now the drift follows only a mean
-// that holds the bursts (over kOff), and is kept within kDriftMost. A subcarrier 0.02 rad a line off the nominal
-// (that G7's VTX), clean for half a second, then 30 s of bursts a tenth the size of the noise over them with the
-// sync noisy (averaged), then clean again: colour within a quarter of a second and the reference on the bursts,
-// for each of sixteen runs of noise. And a noisy signal's bursts, averaged from the start, 0.05 rad a line off: the
-// reference follows them still, in colour.
-static void colour_comes_back_after_a_long_hold() {
-  constexpr int64_t kSecond = 15734;  // NTSC lines
-  constexpr float kDepth = 1.5f;
-  // line li's burst: `size` MHz at the phase a drift of dphi rad a line gives it, and noise of sd (each of I and Q)
-  const auto burst = [](Noise &n, int64_t li, double dphi, float size, double sd, float noise) {
-    const auto [nr, ni] = n.normal2(sd);
-    const cf b = std::polar(size, static_cast<float>(std::remainder(dphi * static_cast<double>(li), 2 * M_PI)));
-    return Burst{b + cf(static_cast<float>(nr), static_cast<float>(ni)), noise};
-  };
-  // the reference against line li's burst without its noise, rad
-  const auto off = [](const BurstLock &b, int64_t li, double dphi) {
-    return std::fabs(std::remainder(b.phase() - dphi * static_cast<double>(li), 2 * M_PI));
-  };
-  constexpr double kDphi = 0.02;
-  int64_t slowest = 0;
-  double worst = 0;
-  bool ok = true;
-  for (uint64_t seed = 1; seed <= 16; seed++) {
-    BurstLock b(true);
-    b.set_std(false);
-    Noise n{0x9e3779b97f4a7c15ull * seed};
-    bool pal_v = false;
-    int64_t li = 0, back = -1;
-    const auto lines = [&](int64_t count, float snr, float size, double sd, float noise) {
-      for (const int64_t end = li + count; li < end; li++) {
-        if (li % 16 == 0) b.sync_snr(snr);  // (about as often as the decoder judges the sync)
-        b.line(burst(n, li, kDphi, size, sd, noise), li, kDepth, pal_v);
-        if (back < 0 && b.on() && snr > 30) back = li;
-      }
-    };
-    lines(kSecond / 2, 60, 0.25f, 0.003, 0.002f);
-    const bool before = b.on();
-    lines(30 * kSecond, 2, 0.025f, 0.25, 0.1f);
-    const bool held_grey = !b.on();
-    back = -1;
-    const int64_t clean = li;
-    lines(kSecond / 2, 60, 0.25f, 0.003, 0.002f);
-    const int64_t took = back < 0 ? kSecond / 2 : back - clean;
-    const double e = off(b, li - 1, kDphi);
-    const bool one = before && held_grey && back >= 0 && took < kSecond / 4 && e < 0.2;
-    ok = ok && one;
-    slowest = std::max(slowest, took);
-    worst = std::max(worst, e);
-    if (!one)
-      std::fprintf(stderr, "  run %llu: colour %s before the hold, %s at its end; after it %s (%lld lines), the "
-                   "reference %.2f rad off\n", (unsigned long long)seed, before ? "on" : "off",
-                   held_grey ? "off" : "on", back >= 0 ? "on" : "not back", (long long)took, e);
-  }
-  CHECK(ok);
-  // a noisy signal, its drift followed from 0
-  BurstLock b(true);
-  b.set_std(false);
-  Noise n{0x2545f4914f6cdd1dull};
-  bool pal_v = false;
-  constexpr double kDphi2 = 0.05;
-  int64_t li = 0;
-  for (; li < 2 * kSecond; li++) {
-    if (li % 16 == 0) b.sync_snr(2);
-    b.line(burst(n, li, kDphi2, 0.25f, 0.25, 0.1f), li, kDepth, pal_v);
-  }
-  const double noisy_off = off(b, li - 1, kDphi2);
-  const bool noisy_ok = b.averaging() && b.on() && noisy_off < 0.3;
-  CHECK(noisy_ok);
-  if (shown(ok && noisy_ok))
-    std::fprintf(stderr, "  after 30 s held through noise: colour back within %lld lines (the slowest of 16 runs), the "
-                 "reference at most %.3f rad off; a noisy signal 0.05 rad a line off: colour %s, the reference "
-                 "%.2f rad off\n", (long long)slowest, worst, b.on() ? "on" : "off", noisy_off);
 }
 
 // A noisy signal keeps its colour. One line's burst is mostly noise then, and the decoder used to show no colour
@@ -987,9 +862,6 @@ static const TestCase kCases[] = {
     KP_CASE(a_dropout_is_coasted_through),
     KP_CASE(a_block_missing_from_a_weak_signal),
     KP_CASE(a_clean_signal_reads_clean),
-    KP_CASE(a_moderately_noisy_signal_has_calm_colour),
-    KP_CASE(the_colour_goes_by_its_bursts_as_well),
-    KP_CASE(colour_comes_back_after_a_long_hold),
     KP_CASE(a_noisy_signal_keeps_its_colour),
     KP_CASE(a_noisy_signal_gets_a_channel_filter),
     KP_CASE(a_weak_signal_under_its_tuning_is_acquired),
