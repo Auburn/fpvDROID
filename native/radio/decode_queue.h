@@ -1,5 +1,6 @@
 // fpvDROID radio: demodulated blocks on their way from the DSP thread to the decode thread.
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -19,6 +20,9 @@ struct DemodBlock {
   uint64_t lost = 0;
   // ... or a hole it cannot run on over: the frames around it are torn (a restart, too many banks lost)
   bool gap = false;
+  // Stretches of d itself lost on the way, which it runs on over too: the holes of a bank handed on short, as far as
+  // they reach (FrontEnd::reached; a bank has two at most). Empty ones are none.
+  std::array<FrontEnd::Stretch, 2> holes{};
   double t_sampled = 0;          // when its last sample was taken (steady clock, s; 0: not known)
 };
 

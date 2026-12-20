@@ -1195,19 +1195,27 @@ watch's decoder, made with the watch's first block of samples and gone with the 
     `holerun.cpp`, `hdz.sh`).
   - The analog watch lays such a bank out whole and puts noise in the holes of each path, as strong as the rest of
     it (`noise_in_holes` in `bank_holes.h`; `Radio::watch_laid_out`), once the debug recording has had the bank as it
-    came. Zeros are a carrier standing still, a steady level the decoder took for a field's end: `kp_replay --holes 37
-    --hole-zeros` on the phone's recordings gave 196 to 431 frames in 3 s where 121 to 176 came, and one bank in 200
-    two too many on a strong one. With the noise the frame count is the clean run's on all six recordings, a holed
-    frame differs from the clean one by a streak (3 to 7 rows on average on the strong ones, one bank in 200), and
-    the decoder does not re-phase. A bank lost whole makes it re-phase each time (61 to 77 times in 3 s at one bank
-    in 200, 168 to 393 at one in 37) and tears the frame it was in (FrameGate hides at most 4 a second; `analog2.sh`).
-    A bank with holes is left out of the gain's and the SNR's readings.
+    came, and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
+    the channel filter's and the discriminator's history after each, 34 samples at most, into the next block's
+    output where a hole ends the bank; `DemodBlock::holes`). With its line grid, the decoder runs on over them as
+    over banks lost on the way (`FrontEnd::decode`'s stretches, `FrontEnd::lost`), the lines they cut into keeping
+    the picture before. While it acquires, it takes the noise as it comes: joined over, as it joins over lost banks
+    then, the holes broke up the stretch it reads the line period from, and a weak recording with a bank in 37
+    holed acquired a quarter of a second late, 11 frames fewer in 3 s. Zeros there are a carrier standing still, a
+    steady level it takes for a field's end (`--hole-zeros`: a strong recording acquired wrong, 24660 rows hit).
+    `kp_replay --holes N` on the phone's six recordings, 3 s each, rows hit against the clean run
+    (`logs/pr132-review/rv132an3.sh` of the PR's worktree), told / the noise taken for samples / the banks lost
+    whole and told: a bank in 200, 6 to 620 / 188 to 976 / 12 to 1028; a bank in 37, 26 to 2408 / 994 to 42790 /
+    42 to 43988 (7 frames gone). On the sixth, weak and snowy, told is 1342 and 10000 against 1048 and 2664 lost
+    whole, as good to the eye (its frames side by side), every frame there. A bank with holes is left out of the
+    gain's and the SNR's readings.
   - A scan or a sweep takes it as lost (its spectrum would read the quiet quarter: `Radio::capture_step`); the
     stream test counts it.
   - The debug recording, of either watch, has the holes as they came, zeros, and does not say where they were:
     `hdz_replay` and `kp_replay` of such a recording take them for samples.
   Off the phone: `kp_sim` with `KP_SIM_HOLES_EVERY=N` (`--record SECONDS PREFIX` for its debug recording),
-  `kp_replay --holes N`, with the radio's own noise (`--lose-banks N` for the same banks lost whole). Not on a phone:
+  `kp_replay --holes N`, with the radio's own noise, the decoder told as the radio tells it (`--joined`: not;
+  `--lose-banks N` for the same banks lost whole). Not on a phone:
   how many banks a phone's stream hands on with holes is not known here (the fork's
   author, an S25 Ultra at 40 MS/s, had lost banks fall from ~23 to 5.5 a second with this and a shorter wait before
   the RX DMA pulse, not taken here).

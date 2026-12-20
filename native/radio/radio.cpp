@@ -586,8 +586,8 @@ void Radio::decode_loop() {
       _fps_t0_ms = now_ms();
     }
     if (blk.gap) _gate.gap(now_ms());  // the frame this block is in is torn, and the next while the decoder re-phases
-    cur->lost(blk.lost);               // (samples lost before it: the decoder runs on over them)
-    cur->decode(blk.d, blk.t_sampled);
+    cur->lost(blk.lost);               // (samples lost before it: the decoder runs on over them, as over its holes)
+    cur->decode(blk.d, blk.t_sampled, blk.holes);
     busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
     _decq.recycle(std::move(blk));
     const int64_t t = now_ms();

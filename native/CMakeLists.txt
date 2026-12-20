@@ -165,6 +165,7 @@ if(NOT ANDROID)
   kp_case_tests(torn_lines kp_torn_lines_tests)
   # ... and with samples lost on the way, which the decoder is told of (FrontEnd::lost)
   add_executable(kp_lost_samples_tests tests/lost_samples_tests.cpp)
+  target_include_directories(kp_lost_samples_tests PRIVATE radio)  # bank_holes.h
   target_link_libraries(kp_lost_samples_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_lost_samples_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(lost_samples kp_lost_samples_tests)

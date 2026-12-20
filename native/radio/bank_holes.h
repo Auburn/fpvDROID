@@ -51,8 +51,8 @@ struct BankHoles {
 };
 
 // Noise in the holes of one path of a bank (kBank samples at iq), as strong as the rest of the bank: uniform, at the rms
-// of what came. For the analog watch, whose decoder takes the zeros for a field's end (radio_watch.cpp,
-// Radio::watch_laid_out).
+// of what came. For the analog watch, whose decoder takes what is in them as it comes while it acquires, and zeros
+// for a field's end (radio_watch.cpp, Radio::watch_laid_out).
 inline void noise_in_holes(std::complex<float> *iq, BankHoles holes, uint32_t &seed) {
   double power = 0;
   size_t n = 0;

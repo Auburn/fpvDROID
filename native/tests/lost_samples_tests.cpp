@@ -1,6 +1,7 @@
 // kp_lost_samples_tests: samples lost on the way to the decoder, which it is told of (FrontEnd::lost) (ctest:
 // "lost_samples.*"). What the decoder shows of a signal made here with banks lost from it as a phone's USB lost
-// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires.
+// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires. And
+// banks handed on short, with holes in them: the same, and how far the holes reach.
 // What it shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_lost_samples_tests              every case; exits 1 if any fails
@@ -13,7 +14,9 @@
 #include <utility>
 #include <vector>
 
+#include "bank_holes.h"
 #include "cases.h"
+#include "channel_filter.h"
 #include "decoder_tests.h"
 #include "log.h"
 #include "video.h"
@@ -158,12 +161,146 @@ static void lost_banks_while_acquiring() {
                  (unsigned long long)lost.st.rephases, (unsigned long long)lost.st.lines_lost);
 }
 
+// The banks above handed on short instead (radio/bank_holes.h: a quarter or two of each lost on the way), every
+// pattern of one and two holes in turn, with what the discriminator makes of the noise the radio puts in them (here
+// uniform over +-8 MHz). told: the decoder is told of them as the radio's decode thread tells it (FrontEnd::decode's
+// stretches; this signal is the discriminator's output, so a hole reaches no further than itself); else it takes them
+// for samples.
+static Watched banks_with_holes(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom) {
+  Watched w;
+  FrontEnd fe(kFs, 0, [&](const Frame &f) {
+    if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
+  }, DecoderOpts{}, p);
+  std::vector<float> block;
+  uint32_t seed = 1;
+  for (size_t bank = 0, holed = 0; (bank + 1) * kBank <= s.d.size(); bank++) {
+    block.assign(s.d.begin() + bank * kBank, s.d.begin() + (bank + 1) * kBank);
+    std::vector<FrontEnd::Stretch> holes;
+    if (bank_lost(bank, from))
+      BankHoles::pattern(holed++).runs(kBank, [&](size_t a, size_t b, bool hole) {
+        if (!hole) return;
+        for (size_t i = a; i < b; i++) {
+          seed = seed * 1664525u + 1013904223u;
+          block[i] = static_cast<float>(seed >> 8) / static_cast<float>(1u << 23) * 8 - 8;
+        }
+        if (told) holes.push_back({a, b});
+      });
+    fe.decode(block, kT0 + static_cast<double>((bank + 1) * kBank - 1) / kFs, holes);
+  }
+  w.st = fe.stats();
+  return w;
+}
+
+// Told of a bank's holes, the decoder keeps its grid and its fields through them, and a still picture comes out as it
+// does without them, as through banks lost whole (lost_banks_keep_the_grid): the lines they cut into keep what the
+// frame before had. Taking what is in them for samples, it draws them (and the radio's noise had it put its levels
+// wrong: kp_replay --holes --joined).
+static void a_banks_holes_keep_the_grid() {
+  for (const Tv *tv : kBothTv)
+    for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}}) {
+      const Signal s = still_stripes(1.0, *tv);
+      const Watched clean_w = watched(s, p), told = banks_with_holes(s, p, true), taken = banks_with_holes(s, p, false);
+      const bool same = same_pictures(clean_w.pics, told.pics, 0, kPllJitter);
+      const bool ok = told.st.rephases == 0 && told.st.acquisitions == 1 && told.st.losses == 0 &&
+                      told.st.fields == clean_w.st.fields && told.st.lines_lost > 0 && same &&
+                      !same_pictures(clean_w.pics, taken.pics, 0, kPllJitter);
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, comb %d: told: %llu re-phases, %llu fields (clean %llu), %llu lines lost, pictures "
+                     "%s; taken for samples: %llu re-phases, %llu level jumps\n", tv->std.name, p.comb,
+                     (unsigned long long)told.st.rephases, (unsigned long long)told.st.fields,
+                     (unsigned long long)clean_w.st.fields, (unsigned long long)told.st.lines_lost,
+                     same ? "the same" : "NOT the same", (unsigned long long)taken.st.rephases,
+                     (unsigned long long)taken.st.level_jumps);
+    }
+}
+
+// Holes from the start: while it acquires, the decoder takes what is in them as it comes (FrontEnd::decode: joined
+// over, the acquisition's stretch would not keep the line period), and acquires all the same; after that it is told
+// of them, and keeps its grid through them.
+static void a_banks_holes_while_acquiring() {
+  const Signal s = still_stripes(0.6);
+  const Watched w = banks_with_holes(s, PictureOpts{}, true, 0);
+  const bool ok = w.st.acquisitions == 1 && w.st.losses == 0 && w.st.rephases <= 1 && w.st.lines_lost > 0 &&
+                  same_pictures(frames_of(s, PictureOpts{}), w.pics, 4, kPllJitter);
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  holes from the start: %llu acquisitions, %llu losses, %llu re-phases, %llu lines lost\n",
+                 (unsigned long long)w.st.acquisitions, (unsigned long long)w.st.losses,
+                 (unsigned long long)w.st.rephases, (unsigned long long)w.st.lines_lost);
+}
+
+// How far a bank's holes reach into the discriminator's output (FrontEnd::reached), at 40 MS/s and 20 MS/s, without
+// the channel filter, with it out (as it starts) and with it in. Two front ends given the same banks of an FM signal,
+// but for the holes of one (their samples swapped two by two: the same sums, so the same DC taken out), make the same
+// output outside the stretches reached() gives (to a rounding), and differ through each nearly to its ends: the
+// halfband's taps at its ends are a ten-thousandth, which the rounding allowed takes in at 40 MS/s, and so are the
+// channel filter's ends, which in or out delays the stream by half its length. Holes at a bank's start, at its end
+// (reaching into the next bank's output), and two.
+static void holes_reach_no_further_than_told() {
+  constexpr size_t kBanks = 4, kHit = 2;  // the bank with the holes
+  for (const double fs : {40e6, 20e6})
+    for (const DecoderOpts o : {DecoderOpts{.channel_filter = false}, DecoderOpts{}, DecoderOpts{.channel_filter_in = true}})
+      for (const uint8_t bits : {0x1, 0x8, 0x5}) {
+        // a carrier 1 MHz off the centre, swinging +-3 MHz at 15.7 kHz, in noise, beside a DC
+        std::vector<cf> x(kBanks * kBank);
+        uint32_t seed = 3;
+        const auto noise = [&] {
+          seed = seed * 1664525u + 1013904223u;
+          return static_cast<float>(seed >> 8) / static_cast<float>(1u << 23) * 60 - 60;
+        };
+        double ph = 0;
+        for (size_t i = 0; i < x.size(); i++) {
+          ph += 2 * M_PI * (1e6 + 3e6 * std::sin(2 * M_PI * 15.7e3 * static_cast<double>(i) / fs)) / fs;
+          x[i] = cf(static_cast<float>(500 * std::cos(ph)) + 30 + noise(), static_cast<float>(500 * std::sin(ph)) - 20 + noise());
+        }
+        std::vector<cf> y = x;
+        FrontEnd fx(fs, 0, [](const Frame &) {}, o), fy(fs, 0, [](const Frame &) {}, o);
+        std::vector<FrontEnd::Stretch> told;
+        BankHoles{bits}.runs(kBank, [&](size_t from, size_t to, bool hole) {
+          if (!hole) return;
+          for (size_t i = kHit * kBank + from; i < kHit * kBank + to; i += 2) std::swap(y[i], y[i + 1]);
+          told.push_back(fx.reached(from, to));
+        });
+        std::vector<float> dx, dy, block;
+        for (size_t k = 0; k < kBanks; k++) {
+          fx.demod(x.data() + k * kBank, kBank, block);
+          dx.insert(dx.end(), block.begin(), block.end());
+          fy.demod(y.data() + k * kBank, kBank, block);
+          dy.insert(dy.end(), block.begin(), block.end());
+        }
+        const size_t at = kHit * (dx.size() / kBanks);  // the output of the bank with the holes
+        const size_t ends = (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 : 0);
+        bool ok = dx.size() == dy.size();
+        for (const FrontEnd::Stretch s : told) {
+          size_t first = SIZE_MAX, last = 0;
+          for (size_t j = 0; j < dx.size(); j++) {
+            if (std::fabs(dx[j] - dy[j]) <= 1e-3f) continue;
+            const bool in = j >= at + s.from && j < at + s.to;
+            ok &= in || std::any_of(told.begin(), told.end(), [&](FrontEnd::Stretch t) {
+              return j >= at + t.from && j < at + t.to;
+            });
+            if (in) first = std::min(first, j), last = j;
+          }
+          ok &= first <= at + s.from + ends && last + 1 + ends >= at + s.to;
+          if (shown(ok))
+            std::fprintf(stderr, "  %.0f MS/s, channel filter %s, holes 0x%x: told %zu to %zu of the bank's output, "
+                         "differs from %zd to %zd\n", fs / 1e6, !o.channel_filter ? "none" : o.channel_filter_in ? "in" : "out",
+                         bits, s.from, s.to, static_cast<ptrdiff_t>(first - at), static_cast<ptrdiff_t>(last + 1 - at));
+        }
+        CHECK(ok);
+      }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(lost_banks_keep_the_grid),
     KP_CASE(lost_rows_keep_the_picture_before),
     KP_CASE(lost_banks_keep_the_colours),
     KP_CASE(lost_banks_while_acquiring),
+    KP_CASE(a_banks_holes_keep_the_grid),
+    KP_CASE(a_banks_holes_while_acquiring),
+    KP_CASE(holes_reach_no_further_than_told),
 };
 
 int main(int argc, char **argv) {

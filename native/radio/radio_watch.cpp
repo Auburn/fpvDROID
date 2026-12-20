@@ -158,7 +158,7 @@ void Radio::handle_watch(Bank &b) {
   else
     watch_laid_out(b, repair, t);
   note_combiner(b.fs, t);
-  demod_for_decoder(lost, gap, b.t_sampled);
+  demod_for_decoder(b, lost, gap);
 }
 
 // Banks of the watch lost on the way here (BankOrder::Step::missing) as samples of discriminator output, for the
@@ -182,13 +182,16 @@ uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
 //
 // A bank with holes (BankHoles: a quarter or two lost on the way, zeros in their place) comes this way too. To the
 // gain and the SNR it is a bank lost: what they read of it would be the zeros' as well. The recording has it as it
-// came. Then noise goes in the holes, as strong as the rest of the bank, path by path (noise_in_holes). Zeros are a
-// carrier that stands still, which the discriminator reads as one steady level for 51 us (102 at 20 MS/s), and the
-// decoder took that for a field's end often enough to tear frames (kp_replay --holes --hole-zeros on the phone's
-// recordings: 1 bank in 200 gave 2 frames too many in 3 s of a strong one, 1 in 37 gave 431 frames where 121 came).
-// Noise is a carrier gone for a moment, which the decoder coasts through as through a dropout: the frame count as
-// without the holes on all six recordings, a streak of 3 to 7 rows where a hole fell. The bank keeps its place in the
-// stream: a bank dropped instead tears the frame it was in while the decoder re-phases.
+// came. Then noise goes in the holes, as strong as the rest of the bank, path by path (noise_in_holes), and the
+// decoder is told of the output they reach (demod_for_decoder: DemodBlock::holes). Once it has its line grid it runs
+// on over them as over a bank lost on the way, the lines they cut into keeping the picture before, and the three
+// quarters that came reach the picture. While it acquires it takes the noise as it comes, a carrier gone for a moment
+// (FrontEnd::decode). Zeros are a carrier that stands still, a steady level it takes for a field's end: told of the
+// holes, with zeros in them it acquired a strong recording wrong (a bank in 37 holed: 24660 rows hit in 3 s, 3 frames
+// gone; with the noise 530). MEASURED with kp_replay --holes on the phone's six recordings, 3 s each, rows that differ
+// from the clean run's (logs/pr132-review rv132an3.sh): fewer than with the same banks lost whole and told on five
+// (a bank in 37: 26 to 2408, lost whole 42 to 43988 with 7 frames gone), on the sixth, weak and snowy, as good to
+// the eye with every frame there; with the noise taken for samples, 994 to 42790 and the decoder's levels jumping.
 void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
   LevelReading::Looked looked[2];
   unpack(b, kPathA, _iq, &looked[kPathA]);
@@ -259,17 +262,21 @@ void Radio::note_combiner(double fs, int64_t t_ms) {
             cs.s.lag_measured ? "measured" : "none until measured");
 }
 
-// _iq through the discriminator (this thread's half of the work), then on to the decode thread. lost: samples of
-// discriminator output lost before it (DemodBlock::lost). gap: the frames around this block are torn (FrameGate).
-// t_sampled: when its last sample was taken.
-void Radio::demod_for_decoder(uint64_t lost, bool gap, double t_sampled) {
+// Bank b's stream in _iq through the discriminator (this thread's half of the work), then on to the decode thread,
+// with the output its holes reach (DemodBlock::holes). lost: samples of discriminator output lost before it
+// (DemodBlock::lost). gap: the frames around this block are torn (FrameGate).
+void Radio::demod_for_decoder(const Bank &b, uint64_t lost, bool gap) {
   DemodBlock blk = _decq.blank();
   blk.fe = _fe;
   blk.lost = lost;
   blk.gap = gap;
-  blk.t_sampled = t_sampled;
+  blk.t_sampled = b.t_sampled;
   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
   _fe->demod(_iq.data(), _iq.size(), blk.d);
+  size_t k = 0;
+  b.holes.runs(_iq.size(), [&](size_t from, size_t to, bool hole) {
+    if (hole) blk.holes[k++] = _fe->reached(from, to);
+  });
   _decq.push(std::move(blk));
 }
 

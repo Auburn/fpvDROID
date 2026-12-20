@@ -54,8 +54,9 @@
 //   --holes N: every Nth of the adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the
 //   way (radio/bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
 //   puts there, as strong as the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the
-//   stream hands on instead. --lose-banks N: the same banks lost whole, as the stream dropped them before, told to the
-//   decoder as --drop's are (--joined: not). Not with --as20.
+//   stream hands on instead. The decoder is told of the output they reach, as the radio's watch tells it
+//   (FrontEnd::reached; --joined: not, it takes what is in them for samples). --lose-banks N: the same banks lost
+//   whole, as the stream dropped them before, told to the decoder as --drop's are (--joined: not). Not with --as20.
 //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
 #include <chrono>
 #include <cmath>
@@ -386,6 +387,7 @@ int main(int argc, char **argv) {
       if (hit(b)) drops.emplace_back(static_cast<double>((b - lost++) * kBank) / fs, static_cast<double>(kBank));
   size_t holed = 0;
   uint32_t hole_seed = 1;
+  std::vector<FrontEnd::Stretch> told;  // the block's output its holes reach, for the decoder
   std::optional<RandomFades> random_fades;
   if (fades.per_s > 0) random_fades.emplace(fades, fs);
   FILE *grid = grid_file.empty() ? nullptr : std::fopen(grid_file.c_str(), "w");
@@ -474,18 +476,20 @@ int main(int argc, char **argv) {
       const float sd = static_cast<float>(noise_0db / std::pow(10, db / 20));
       for (size_t j = i; j < std::min(n, i + 256); j++) x[j] += cf(sd * nd(rng), sd * nd(rng));
     }
-    // --holes: the banks hit as the radio's analog watch has them (Radio::watch_laid_out), or with the stream's zeros.
-    // (A block is whole banks of the stream as delivered, but for the recording's last.)
+    // --holes: the banks hit as the radio's analog watch has them (Radio::watch_laid_out), or with the stream's zeros,
+    // and the output they reach told to the decoder (--joined: not). (A block is whole banks of the stream as
+    // delivered, but for the recording's last.)
+    told.clear();
     for (size_t i = 0; holes_every && done % kBank == 0 && i + kBank <= n; i += kBank) {
       const size_t bank = (done + i) / kBank;
       if (!hit(bank)) continue;
       const BankHoles quarters = BankHoles::pattern(bank / every);
-      if (hole_zeros)
-        quarters.runs(kBank, [&](size_t from, size_t to, bool hole) {
-          if (hole) std::fill(x.begin() + (i + from), x.begin() + (i + to), cf(0));
-        });
-      else
-        noise_in_holes(x.data() + i, quarters, hole_seed);
+      if (!hole_zeros) noise_in_holes(x.data() + i, quarters, hole_seed);
+      quarters.runs(kBank, [&](size_t from, size_t to, bool hole) {
+        if (!hole) return;
+        if (hole_zeros) std::fill(x.begin() + (i + from), x.begin() + (i + to), cf(0));
+        if (!joined) told.push_back(fe.reached(i + from, i + to));
+      });
       holed++;
     }
     const auto tu = std::chrono::steady_clock::now();
@@ -496,7 +500,7 @@ int main(int argc, char **argv) {
     if (as20) nn = adapter20.run(x.data(), n);
     fe.demod(x.data(), nn, dbuf);
     const auto tb = std::chrono::steady_clock::now();
-    fe.decode(dbuf);
+    fe.decode(dbuf, 0, told);
     t_demod += std::chrono::duration<double>(tb - ta).count();
     t_decode += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb).count();
     done += n;
