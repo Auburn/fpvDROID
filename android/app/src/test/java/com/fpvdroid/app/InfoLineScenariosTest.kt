@@ -367,7 +367,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertEquals(lefts.sorted(), lefts)
         assertTrue("the link's at the right", boxOf(info.mhz)[0] < root.width / 2 && boxOf(info.usb)[2] > root.width / 2)
         assertEquals("the last against the screen's right edge, as far in as a column",
-            root.width - info.dpi(InfoLine.SIDE_PAD_DP).toFloat(), boxOf(info.load)[2], 1.5f)
+            root.width - info.dpi(InfoLine.SIDE_PAD_DP).toFloat(), boxOf(info.rate)[2], 1.5f)
         assertTrue("the Record button at the top right", at(info.record)[1] < root.height * 0.2f &&
             at(info.record)[0] > root.width * 0.9f)
         assertEquals("the channel from the screen's left edge, as far in as a column", info.dpi(InfoLine.SIDE_PAD_DP).toFloat(),
