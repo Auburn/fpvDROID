@@ -35,7 +35,7 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
     _dphi = 0;
   } else {
     _phase = pred + 0.2 * e;
-    _dphi += 0.01 * e / std::max<int64_t>(1, li - _last_line);
+    drift(0.01 * e / static_cast<double>(std::max<int64_t>(1, li - _last_line)));
   }
   _phase = std::remainder(_phase, 2 * M_PI);
   note(li, mag, static_cast<float>(std::fabs(e)));
@@ -51,13 +51,14 @@ bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) 
   _z += a * (d - _z);
   _zmag += a * (mag - _zmag);
   _nvar += a * (nv - _nvar);
+  // how much of the bursts is left in the mean (0 until there is a mean to go by)
+  const float coh = _zn >= kMin && _zmag > 0 ? std::min(1.f, std::abs(_z) / _zmag) : 0;
   const double ez = std::arg(_z), step = kStep * ez;
-  _dphi += kDrift * ez / static_cast<double>(std::max<int64_t>(1, li - _last_line));
+  if (coh > kOff) drift(kDrift * ez / static_cast<double>(std::max<int64_t>(1, li - _last_line)));  // (see the header)
   _phase = std::remainder(pred + step, 2 * M_PI);
   _z *= std::polar(1.f, static_cast<float>(-step));  // (the mean is against the reference, and turns with it)
   note(li, mag, std::fabs(std::arg(d)));
   if (_zn < kMin) return _on;  // (as it was, until there is a mean to go by)
-  const float coh = _zmag > 0 ? std::min(1.f, std::abs(_z) / _zmag) : 0;  // how much of the bursts is left in it
   const bool on = killer(coh > (_on ? kOff : kOn));
   // the burst's size as the mean has it, and the saturation down by the signal's share (LineColour::size divides)
   const float s = std::norm(_z), share = s / std::max(s + kNoise * _nvar, 1e-12f);

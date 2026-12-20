@@ -24,6 +24,16 @@
 // the colour path's noise, over the last kLines lines, at least kBurstOff; once under it, kBurstOn to be clean again.
 // (Until kMin lines are in, the sync alone says.) Where line by line is right it is 10 and more: a fair signal at a
 // sync snr of 30, 11; clean ones 40 to 180. The snowy ones, 0.7 to 1.5.
+//
+// The reference's drift (rad a line: how far the subcarrier is off the oscillator, which is the VTX camera's crystal
+// and the adapter's; 0.02, 50 Hz, on an LG G7's field capture) follows the bursts as its phase does. Averaged, it
+// follows the mean only while that holds the bursts (over kOff): a mean of noise has a phase at random, and following
+// it made a random walk of the drift (0.02 to 1.18 rad a line in 8 s of a weak field capture's hold). Line by line
+// pulls a drift back from about 1.5 rad a line off; from 2 or so it slips cycles for ever, so a G7 that held its grid
+// for half a minute through a signal at the noise stayed grey for 70 s at full strength (2026-12-20), until a
+// retune. As a guard the drift is kept within kDriftMost too: 0.3 rad a line (750 Hz: 210 ppm of NTSC's subcarrier,
+// 170 of PAL's), well inside what line by line pulls back from and far over what two crystals give (some tens of ppm
+// each).
 #pragma once
 #include <algorithm>
 #include <complex>
@@ -66,7 +76,7 @@ public:
   // can_average: the decoder has every line's start, found or not (DecoderOpts::hold), so that a noisy signal's
   // bursts can be averaged
   explicit BurstLock(bool can_average) : _can_average(can_average) {}
-  // A new standard: no colour until its bursts say so, and no reference yet.
+  // A new standard: no colour until its bursts say so, and no reference yet (nor its drift: another subcarrier).
   void set_std(bool pal) {
     _pal = pal;
     _on = false;
@@ -74,6 +84,13 @@ public:
     _last_line = -1;
     _snr = 0;
     _bursts = {};
+    _phase = _dphi = 0;
+    _mag = 0;
+    _err = 1;
+    _mean = false;
+    _z = {};
+    _zmag = _nvar = 0;
+    _zn = 0;
   }
   // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). The burst of a signal whose sync is
   // noisier than kSnrOff is not one to take colour from line by line: its phase is mostly the noise's. Judged over
@@ -112,6 +129,7 @@ private:
   static constexpr int kLines = 128, kMin = 32;
   static constexpr float kOn = 0.4f, kOff = 0.25f;
   static constexpr double kStep = 0.05, kDrift = 0.0005;
+  static constexpr double kDriftMost = 0.3;  // rad a line: 750 Hz off the nominal subcarrier (see the top)
   static constexpr float kNoise = 0.3f;
   static constexpr float kBurstOn = 3, kBurstOff = 2;  // the bursts' power over the colour path's noise (see above)
   // The bursts' power and the colour path's noise over them, each the mean of the last kLines lines (of `lines` so
@@ -138,6 +156,8 @@ private:
   static constexpr Calm kEachCalm{0.3f, 2};
   static constexpr float kEachHi = 50, kEachLo = 30;
 
+  // The reference's drift moved by `by` rad a line, and kept within kDriftMost (see the top).
+  void drift(double by) { _dphi = std::clamp(_dphi + by, -kDriftMost, kDriftMost); }
   bool follow_mean(std::complex<float> b, float mag, float nv, double pred, int64_t line);
   void note(int64_t line, float mag, float e);
   bool killer(bool ok);
