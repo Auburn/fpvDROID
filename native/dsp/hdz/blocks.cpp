@@ -614,8 +614,10 @@ int keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Do
     own[j] = dw.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
   }
   const float colour = p.colour[0] + p.colour[1];
+  // received badly (HideCount): a luma block of a half over the limit; a colour block over its own, or of such a unit
   const bool whole[2] = {p.luma[0] + colour > hide.limit, p.luma[1] + colour > hide.limit}, any = whole[0] || whole[1];
-  if (!(any || own[0] > hide.colour || own[1] > hide.colour)) {  // nothing: shown as it came, and remembered
+  const bool bad_c[2] = {any || own[0] > hide.colour, any || own[1] > hide.colour};
+  if (!bad_c[0] && !bad_c[1]) {  // nothing: shown as it came, and remembered
     std::memcpy(was, unit, U);
     std::memset(age, 0, 4);
     return 0;
@@ -623,7 +625,7 @@ int keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Do
   for (int j = 0; j < 2; j++) {
     const int lo = LC * j, co = 2 * LC + CC * j;  // luma block j, and Cb (j = 0) or Cr
     const bool keep_l = whole[j] && age[j] < kHideFrames;
-    bool keep_c = (any || own[j] > hide.colour) && age[2 + j] < kHideColourFrames;
+    bool keep_c = bad_c[j] && age[2 + j] < kHideColourFrames;
     int32_t shown_c[16];  // keep_c: the colour block shown, as was's cells give it
     if (keep_c) {
       // ... unless it is as the one shown, or as the one that came before it (kept then: Hide::came): then it is
@@ -657,7 +659,7 @@ int keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Do
     if (keep_c) idct<16, 16, 5, 4>(shown_c, CHROMA_SCALE, j ? cr : cb, W);
     else std::memcpy(was + co, unit + co, CC);
   }
-  return int(whole[0]) + int(whole[1]) + int(any || own[0] > hide.colour) + int(any || own[1] > hide.colour);
+  return int(whole[0]) + int(whole[1]) + int(bad_c[0]) + int(bad_c[1]);
 }
 
 // decode_rows for one kind of unit (mode.h Unit), with a Hide (HIDE) or without. The blocks' lengths are constants,

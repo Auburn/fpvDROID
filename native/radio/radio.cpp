@@ -559,16 +559,15 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, 
   if (_snr_have < _snr_need) return;
   // Around the carrier (at shift_hz: beside the centre with off-centre tuning), within the band the RX filter
   // passes: the BW40 DFIR's +-ScanPlan::kEdge at 40 MS/s, the BW20 set's +-kSnrSpan at 20 MS/s.
-  const double pass = fs >= 40e6 ? ScanPlan::kEdge : std::min(kSnrSpan, 0.4 * fs);
-  const std::vector<float> db = _snr_psd->db();
-  const float snr = carrier_snr(db, fs, std::min(kSnrSpan, 0.4 * fs), shift_hz, pass);
-  // where the carrier is, in the same span: the VTX's frequency, as a scan measures it (no carrier placed: none)
-  const std::optional<double> at = carrier_centre(db, fs, shift_hz, std::min(kSnrSpan, 0.4 * fs), pass);
+  // Its SNR, and where it is in the same span: the VTX's frequency (no carrier placed: none).
+  const double span = std::min(kSnrSpan, 0.4 * fs);
+  const double pass = fs >= 40e6 ? ScanPlan::kEdge : span;
+  const CarrierReading c = read_carrier(_snr_psd->db(), fs, shift_hz, span, pass);
   _snr_psd.reset();
   _snr_t_ms = now_ms();
   std::lock_guard<std::mutex> l(_m);
-  _snr_db = snr;
-  _carrier_hz = at ? centre_hz + *at : 0;
+  _snr_db = c.snr_db;
+  _carrier_hz = c.centre_hz ? centre_hz + *c.centre_hz : 0;
 }
 
 void Radio::decode_loop() {

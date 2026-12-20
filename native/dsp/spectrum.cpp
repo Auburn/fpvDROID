@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace kp {
 
@@ -182,10 +183,18 @@ std::vector<Hump> find_humps(const std::vector<float> &db, double fs, double edg
   return find_step_signals(db, fs, edge_hz).whole;
 }
 
-float carrier_snr(const std::vector<float> &db, double fs, double span_hz, double carrier_hz, double pass_hz) {
+std::vector<float> passband_out(std::vector<float> db, double fs) {
+  if (fs != 40e6) return db;
   const int n = static_cast<int>(db.size());
   const double bin = fs / n;
-  const std::vector<float> sm = smooth_db(db, bin);
+  for (int i = 0; i < n; i++) db[i] -= bw40_passband_db((i - n / 2) * bin);
+  return db;
+}
+
+namespace {
+// CarrierReading::snr_db, of the smoothed spectrum sm (bins of bin Hz)
+float carrier_snr(const std::vector<float> &sm, double bin, double carrier_hz, double span_hz, double pass_hz) {
+  const int n = static_cast<int>(sm.size());
   std::vector<float> in;
   float pk = -1e9f;
   for (int i = 0; i < n; i++) {
@@ -199,18 +208,16 @@ float carrier_snr(const std::vector<float> &db, double fs, double span_hz, doubl
   return pk - in[in.size() / 10];
 }
 
-std::optional<double> carrier_centre(const std::vector<float> &db, double fs, double carrier_hz, double span_hz,
+// CarrierReading::centre_hz, of the smoothed spectrum (fs wide), taken as sm
+std::optional<double> carrier_centre(std::vector<float> sm, double fs, double carrier_hz, double span_hz,
                                      double pass_hz) {
   constexpr int kCentreSteps = 4;      // the place moved to the middle so many times at most (it settles in two or three)
   constexpr float kCentreDb = 6.f;     // a carrier stands this far over the floor to be placed (as a scan's hump does)
   constexpr double kMinReachHz = 2e6;  // a place nearer the band's edge than this is not measured
   constexpr size_t kMinBins = 16;      // bins enough for a floor
-  const int n = static_cast<int>(db.size());
-  if (n < 8 || fs <= 0) return std::nullopt;
+  const int n = static_cast<int>(sm.size());
   const double bin = fs / n;
-  std::vector<float> sm = smooth_db(db, bin);
-  if (fs == 40e6)
-    for (int i = 0; i < n; i++) sm[i] -= bw40_passband_db((i - n / 2) * bin);
+  sm = passband_out(std::move(sm), fs);
   // The adapter's DC, which the chip's filter digs out, is drawn straight across from the bins either side of it: left
   // out instead, it would take that much off one side of a carrier it lies under, and move the middle away from it.
   const int dc = static_cast<int>(std::ceil(kDcNotchHz / bin));
@@ -250,22 +257,23 @@ std::optional<double> carrier_centre(const std::vector<float> &db, double fs, do
   if (std::fabs(at - carrier_hz) > span_hz) return std::nullopt;
   return at;
 }
+}  // namespace
+
+CarrierReading read_carrier(const std::vector<float> &db, double fs, double carrier_hz, double span_hz,
+                            double pass_hz) {
+  const int n = static_cast<int>(db.size());
+  if (n < 8 || fs <= 0) return {};
+  const double bin = fs / n;
+  std::vector<float> sm = smooth_db(db, bin);
+  const float snr = carrier_snr(sm, bin, carrier_hz, span_hz, pass_hz);
+  return {snr, carrier_centre(std::move(sm), fs, carrier_hz, span_hz, pass_hz)};
+}
 
 namespace {
 constexpr int64_t kAverageMs = 5000;  // a bin seen this recently is averaged with the new value
 constexpr double kBridgeHz = 3e6;     // the widest gap get() fills in
 constexpr size_t kAnchorBins = 4;     // overlap with fresh bins needed to carry their floor over (2 MHz)
 constexpr float kAnchorDb = 3.f;      // ... and how far under this step's own quartile it has to be
-
-// A retune's spectrum (fftshifted, fs wide, centred on the hardware centre) with the chip's passband taken out: at
-// 40 MS/s, the rate every scan and sweep step is taken at (bw40_passband_db); at another rate, as it is.
-std::vector<float> passband_out(std::vector<float> db, double fs) {
-  if (fs != 40e6) return db;
-  const int n = static_cast<int>(db.size());
-  const double bin = fs / n;
-  for (int i = 0; i < n; i++) db[i] -= bw40_passband_db((i - n / 2) * bin);
-  return db;
-}
 }  // namespace
 
 TimedBins::TimedBins(double lo_hz, double hi_hz, double bin_hz)

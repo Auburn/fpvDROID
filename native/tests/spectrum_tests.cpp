@@ -362,7 +362,7 @@ static std::vector<float> watch_db(double fs, double vtx_hz, double width_mhz, f
   return out;
 }
 
-// A watch places its VTX as a scan does (carrier_centre), on its channel or a few MHz off it: at 40 MS/s with the
+// A watch places its VTX (read_carrier: centre_hz), on its channel or a few MHz off it: at 40 MS/s with the
 // carrier expected 7 MHz over the stream's centre (off-centre tuning: the adapter's DC inside the span), and at 20
 // MS/s on the centre. Nothing on the air, or a carrier too weak to place, is not placed.
 static void a_watch_places_its_carrier() {
@@ -375,13 +375,13 @@ static void a_watch_places_its_carrier() {
   };
   constexpr double kShift = 7e6, kSpan = 8e6;
   for (double off : {0.0, 1.5e6, -2.5e6, 4e6})
-    placed(carrier_centre(watch_db(40e6, kShift + off, 16, 20, rng), 40e6, kShift, kSpan, kUse), kShift + off, 0.25e6,
+    placed(read_carrier(watch_db(40e6, kShift + off, 16, 20, rng), 40e6, kShift, kSpan, kUse).centre_hz, kShift + off, 0.25e6,
            "40 MS/s");
   for (double off : {0.0, 1e6, -2e6})
-    placed(carrier_centre(watch_db(20e6, off, 10, 15, rng), 20e6, 0, kSpan, kSpan), off, 0.3e6, "20 MS/s");
-  CHECK(!carrier_centre(watch_db(40e6, kShift, 16, 0, rng), 40e6, kShift, kSpan, kUse));
-  CHECK(!carrier_centre(watch_db(40e6, kShift, 16, 3, rng), 40e6, kShift, kSpan, kUse));
-  CHECK(!carrier_centre(watch_db(20e6, 0, 10, 0, rng), 20e6, 0, kSpan, kSpan));
+    placed(read_carrier(watch_db(20e6, off, 10, 15, rng), 20e6, 0, kSpan, kSpan).centre_hz, off, 0.3e6, "20 MS/s");
+  CHECK(!read_carrier(watch_db(40e6, kShift, 16, 0, rng), 40e6, kShift, kSpan, kUse).centre_hz);
+  CHECK(!read_carrier(watch_db(40e6, kShift, 16, 3, rng), 40e6, kShift, kSpan, kUse).centre_hz);
+  CHECK(!read_carrier(watch_db(20e6, 0, 10, 0, rng), 20e6, 0, kSpan, kSpan).centre_hz);
 }
 
 int main(int argc, char **argv) {
