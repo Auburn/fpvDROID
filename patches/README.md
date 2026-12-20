@@ -94,17 +94,20 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   is still dropped: its samples are not the ADC's. The fork's patch also waits 55 us for a stuck
   request instead of 100 and runs the program as a guest of the vendor firmware: neither is taken here (its copy of
   the prefix while packet 0 is in flight is wifi-sdr's own now).
-- **A stall the onboard program does not free is pulsed from the host**, and gets one new start. A run that waits
+- **A stall the onboard program does not free is freed from the host**, and gets one new start. A run that waits
   in vain with the request pending says so at once (`StreamStats::wedged`), ahead of the start retry that would
-  cycle RXDMA_EN in place, and is pulsed on its way out (`unwedge()`: both RX DMA enables, off for 2 ms: 13 of 13
-  stalls freed on a Pixel 8 Pro, where a new start alone freed none). Stalled again before a bank came, the
-  Receiver gives up with `RxGaveUp::Wedged`, so that its owner opens the adapter again at once instead of waiting
-  out five more failed starts (the app's FallbackPolicy).
-- **Android starts with the chip's recovery enabled** on supported USB 3 adapters. On a Pixel 11 Pro XL
-  the first stall could leave bulk IN silent across repeated opens. After a wedge, once the reader has drained
-  its transfers and the host has tried the DMA pulse, reselect alternate setting 0 on the claimed Wi-Fi
-  interface. This keeps Android's granted file descriptor open. Other platforms remember the first stall
-  for the process (`g_stall_seen`). With `WSDR_WEDGE_KEEP=0` each worker waits for its own first stall.
+  cycle RXDMA_EN in place, and is freed on its way out, at both ends (`unwedge()`). The chip's: both RX DMA
+  enables, off for 2 ms (13 of 13 stalls freed on a Pixel 8 Pro, where a new start alone freed none). The host's:
+  the claimed interface selected again (`Session::reselect`; lesharodin's, fpvDROID PR 136), which has the host set
+  up its end of the bulk pipe anew and leaves the adapter open, so an fd Android granted stays good. On a Galaxy Z
+  Fold8 and a Pixel 11 Pro XL the pulse alone left bulk IN silent through the new start and every open after it;
+  with the interface selected again the Fold8's next start delivered 9 times of 9. Stalled again before a bank
+  came, the Receiver gives up with `RxGaveUp::Wedged`, so that its owner opens the adapter again at once instead
+  of waiting out five more failed starts (the app's FallbackPolicy).
+- **That this host stalls is kept for the process** (`g_stall_seen` in `receiver.cpp`). An app makes a new
+  Receiver at every open of the adapter, and each used to find out for itself: one stalled run, ~0.3 s of stream,
+  a second or so into every open. Now only the first open of a process pays it, and a Receiver made after it has
+  the pulse armed from its first run. `WSDR_WEDGE_KEEP=0` makes each find out for itself again.
   `WSDR_GIVE_UP_S=N` (debug) ends a Receiver N seconds after its first bank as a stall that would not come free
   ends it (`RxGaveUp::Wedged`), so that its owner opens the adapter again: the way to see a second open in one
   process without waiting for one.

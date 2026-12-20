@@ -135,7 +135,7 @@ index d34e3a3..4c91d18 100644
          sw      $2, 20($6)
          lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index c6653b1..6af2542 100644
+index c6653b1..827ec41 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,8 @@
@@ -261,7 +261,7 @@ index c6653b1..6af2542 100644
                               x.agc || live_gain(x, !_sweep.empty()) ? 0 : igi_for(x.gain_db, _caps.cu),
                               x.depth);
      };
-@@ -429,12 +513,23 @@ void Receiver::worker() {
+@@ -429,12 +513,19 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
    // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
@@ -275,18 +275,14 @@ index c6653b1..6af2542 100644
 +  // fpvDROID: or one of an earlier Receiver of this process (g_stall_seen; WSDR_WEDGE_KEEP=0: of this worker only)
 +  const DebugSwitches dbg = DebugSwitches::read();
 +  if (dbg.wedge_keep)
-+#ifdef __ANDROID__
-+    stall_seen = true; // arm the onboard pulse before the first stall, including after a physical reconnect
-+#else
 +    stall_seen = g_stall_seen.load();
-+#endif
 +  bool unwedge_tried = false; // fpvDROID: the last run ended on the stall and this one is its one new start
 +  GiveUpClock give_up_clock(dbg.give_up_s); // fpvDROID, debug: WSDR_GIVE_UP_S
 +  bool give_up = false;
    while (_active) {
      // Let a burst of setter calls settle before restarting.
      for (;;) {
-@@ -471,6 +566,7 @@ void Receiver::worker() {
+@@ -471,6 +562,7 @@ void Receiver::worker() {
          }
          step = static_cast<int>(_sweep_step % _sweep.size());
          cur.freq = _sweep[step];
@@ -294,7 +290,7 @@ index c6653b1..6af2542 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -484,7 +580,7 @@ void Receiver::worker() {
+@@ -484,7 +576,7 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -303,7 +299,7 @@ index c6653b1..6af2542 100644
      const double fs = rate_of(cur.rate_sel);
      const double centre = centre_of(ch);
      try {
-@@ -526,6 +622,10 @@ void Receiver::worker() {
+@@ -526,6 +618,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -314,7 +310,7 @@ index c6653b1..6af2542 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -547,10 +647,18 @@ void Receiver::worker() {
+@@ -547,10 +643,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
@@ -333,7 +329,7 @@ index c6653b1..6af2542 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -588,6 +696,7 @@ void Receiver::worker() {
+@@ -588,6 +692,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -341,7 +337,7 @@ index c6653b1..6af2542 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -608,16 +717,26 @@ void Receiver::worker() {
+@@ -608,16 +713,26 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
@@ -368,7 +364,7 @@ index c6653b1..6af2542 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -643,6 +762,8 @@ void Receiver::worker() {
+@@ -643,6 +758,8 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -377,7 +373,7 @@ index c6653b1..6af2542 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -652,12 +773,16 @@ void Receiver::worker() {
+@@ -652,12 +769,16 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -395,7 +391,7 @@ index c6653b1..6af2542 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -671,6 +796,17 @@ void Receiver::worker() {
+@@ -671,6 +792,17 @@ void Receiver::worker() {
        next = RxState::Lost;
        gave_up = RxGaveUp::AdapterLost;
        why = "adapter lost: " + ss.error;
@@ -501,7 +497,7 @@ index f8deb7f..1b7a026 100644
    static bool in_reach(const RxSettings &s, bool cu) {
      return std::abs(s.freq - centre_for(s, cu)) <= rate_of(s.rate_sel) / 2 + 1;
 diff --git a/src/session.cpp b/src/session.cpp
-index 81d8a5a..e148ca9 100644
+index 81d8a5a..7242187 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
 @@ -2,6 +2,7 @@
@@ -512,6 +508,17 @@ index 81d8a5a..e148ca9 100644
  #include <stdexcept>
  
  #include "UsbOpen.h"
+@@ -118,8 +119,8 @@ void Session::open(const OpenOpts &o) {
+   }
+   std::shared_ptr<devourer::UsbDeviceLock> lock;
+   // (never a USB reset on a granted fd: it can re-enumerate the device and invalidate the fd)
+-  if (devourer::claim_interface_then_reset(h, devourer::find_wifi_interface(h), _log, o.reset && o.sys_fd < 0,
+-                                           lock) != 0) {
++  _iface = devourer::find_wifi_interface(h);
++  if (devourer::claim_interface_then_reset(h, _iface, _log, o.reset && o.sys_fd < 0, lock) != 0) {
+     _s.adopt_handle(h);
+     throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
+   }
 @@ -135,6 +136,17 @@ void Session::open(const OpenOpts &o) {
    // users own bulk-IN and want fixed gain. The switch (tuning.j3_runtime_thread, OpenIPC/devourer#498)
    // is required: the pinned devourer (external/devourer) has it, and a build without it must fail.
@@ -530,8 +537,15 @@ index 81d8a5a..e148ca9 100644
    WiFiDriver driver(_log);
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
+@@ -182,4 +194,6 @@ void Session::hop(int channel, int bw, int offset) {
+   _offset = offset;
+ }
+ 
++int Session::reselect() { return libusb_set_interface_alt_setting(handle(), _iface, 0); }
++
+ } // namespace wsdr
 diff --git a/src/session.h b/src/session.h
-index 75c6874..214d9d0 100644
+index 75c6874..0268304 100644
 --- a/src/session.h
 +++ b/src/session.h
 @@ -34,6 +34,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
@@ -542,11 +556,29 @@ index 75c6874..214d9d0 100644
  };
  
  // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
+@@ -100,10 +101,17 @@ public:
+   // 3.8 dB once seen came from a live-hop replica, not from FastRetune); the level settles within about
+   // 2 ms of a hop. The 8822C/E path is not measured: Receiver uses this on the 8822B only.
+   void hop(int channel, int bw, int offset);
++  // fpvDROID: the claimed interface selected again (its alternate setting 0, the only one it has), which has the host
++  // set up its end of the interface's pipes anew (Linux, and so Android, drops the interface's endpoints and makes
++  // them again). For a bulk-IN pipe left silent by an RX-DMA stall (unwedge() in stream88xx.cpp, which says what
++  // was measured). The adapter stays open and stays the same USB device, so an fd Android granted stays good, as it
++  // would not through a USB reset. Only with no transfer posted. Returns libusb's code.
++  int reselect();
+ 
+ private:
+   Logger_t _log;
+   devourer::DeviceSession _s;
++  int _iface = 0; // fpvDROID: the interface claimed at open (reselect())
+   std::unique_ptr<Reg> _reg;
+   bool _ss = false;
+   std::string _chip;
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 79b4e8a..f5102bf 100644
+index 79b4e8a..eb4f36e 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
-@@ -2,10 +2,13 @@
+@@ -2,10 +2,10 @@
  #include "stream88xx.h"
  
  #include <algorithm>
@@ -555,13 +587,10 @@ index 79b4e8a..f5102bf 100644
  #include <cstdio>
  #include <cstring>
 -#include <deque>
-+#ifdef __ANDROID__
-+#include "UsbOpen.h"
-+#endif
  #include <optional>
  #include <span>
  #include <stdexcept>
-@@ -34,8 +37,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -34,8 +34,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -597,7 +626,7 @@ index 79b4e8a..f5102bf 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -102,26 +131,527 @@ bool c2h_pending(Reg &r) {
+@@ -102,26 +128,536 @@ bool c2h_pending(Reg &r) {
    }
  }
  
@@ -617,18 +646,27 @@ index 79b4e8a..f5102bf 100644
 -  if (std::memcmp(two, two + k, static_cast<size_t>(std::min(k, kFull - k))) != 0)
 -    return 0; // the bytes before K are not this packet's start (at 15360: the packet before, cut short)
 -  return k;
-+// fpvDROID: what frees a stalled engine from the host, for a stall that got past the onboard program's pulse (or
-+// came before it was armed): the RX DMA enables in REG_CR (HCI_RXDMA_EN and RXDMA_EN, 0x100 bits 1 and 3) off and
-+// on, 2 ms apart. MEASURED on a Pixel 8 Pro at 20 MS/s, 93 stalls, each given one of nine candidates in turn and then
-+// a new start: this one brought the stream back 13 times of 13, and REG_CR = 0 and back 13 of 13; a new start alone,
-+// 0x294 = 0, RW_RELEASE_EN, RXPKT_RELEASE_POLL, the RXDMA mode and aggregation off and on, SET_INTERFACE and a USB
-+// port reset, 0 of 13 or 14 each (fpvDROID's patches/c2h-wedge.md). A stalled chip reads RXDMA_REQ (0x284 BIT19)
-+// clear where a streaming one has it set; the pulse sets it again.
-+void unwedge(Reg &r) {
++// fpvDROID: what frees a stalled stream from the host, for a stall that got past the onboard program's pulse (or
++// came before it was armed). It has two ends.
++// The chip's: the RX DMA enables in REG_CR (HCI_RXDMA_EN and RXDMA_EN, 0x100 bits 1 and 3) off and on, 2 ms apart.
++// MEASURED on a Pixel 8 Pro at 20 MS/s, 93 stalls, each given one of nine candidates in turn and then a new start:
++// this one brought the stream back 13 times of 13, and REG_CR = 0 and back 13 of 13; a new start alone, 0x294 = 0,
++// RW_RELEASE_EN, RXPKT_RELEASE_POLL, the RXDMA mode and aggregation off and on, SET_INTERFACE and a USB port reset,
++// 0 of 13 or 14 each (fpvDROID's patches/c2h-wedge.md). A stalled chip reads RXDMA_REQ (0x284 BIT19) clear where a
++// streaming one has it set; the pulse sets it again.
++// The host's: the interface selected again (Session::reselect), after the pulse. On a Galaxy Z Fold8 and a Pixel 11
++// Pro XL the pulse alone left bulk IN silent, on the new start and on every open of the adapter after it (each a
++// whole bring-up, the endpoint's halt cleared: 23 opens in a row without a bank on the Fold8, some 35 on the
++// Pixel). With the interface selected again the Fold8's next start delivered, 9 times of 9 (app logs of fpvDROID
++// issue 115 and PR 136, 2026-12-20; c2h-wedge.md). Not run on the hosts the pulse alone frees. A chip that does
++// not answer the pulse is not asked the second (the Receiver reports it lost).
++void unwedge(Session &s) {
++  Reg &r = s.reg();
 +  const uint16_t cr = r.r16(0x0100);
 +  r.w16(0x0100, static_cast<uint16_t>(cr & ~0x000Au));
 +  std::this_thread::sleep_for(std::chrono::milliseconds(2));
 +  r.w16(0x0100, cr);
++  std::fprintf(stderr, "stream: RX-DMA stall: RX DMA pulsed, interface selected again (libusb %d)\n", s.reselect());
  }
  
  } // namespace
@@ -1141,7 +1179,7 @@ index 79b4e8a..f5102bf 100644
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
                               const std::atomic<bool> *stop) {
    StreamStats st;
-@@ -135,7 +665,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -135,7 +671,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    LaRingCfg la_cfg = _c.la;
    la_cfg.filter_rx = false; // rx->apply(true) sets the same MAC RX path just before each configure()
    Cpu8822b cpu(r);
@@ -1152,7 +1190,7 @@ index 79b4e8a..f5102bf 100644
    const uint32_t period5 = 512u << (_c.la.rate_sel + _c.clk_shift);
    const int32_t guard5 = _c.guard_us * 5;
    // StreamCfg::skip_late_us in fifths (never in gapped mode, where every round starts afresh)
-@@ -147,9 +679,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -147,9 +685,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    uint8_t data_desc[24], trl_desc[24];
    desc(data_desc, kChunk);
    desc(trl_desc, kTrailerPayload);
@@ -1162,7 +1200,7 @@ index 79b4e8a..f5102bf 100644
    const auto t0 = clk::now();
    Marks *mk = _c.marks;
    const auto mark = [&](Marks::tp Marks::*m) {
-@@ -343,284 +872,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -343,284 +878,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -1498,25 +1536,16 @@ index 79b4e8a..f5102bf 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -635,6 +946,22 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -635,6 +952,13 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    mark(&Marks::halted);
    rd.stop();
    mark(&Marks::cancelled);
-+  if (st.wedged) { // fpvDROID: free the engine for the next start; the Receiver allows that start one try
++  if (st.wedged) { // fpvDROID: free the stream for the next start, the reader's transfers all in by now; the
++                   // Receiver allows that start one try
 +    try {
-+      unwedge(r);
++      unwedge(_s);
 +    } catch (...) {
 +    }
-+#ifdef __ANDROID__
-+    // On Pixel 11 Pro XL a chip reset alone can leave bulk IN silent. Re-select the claimed Wi-Fi
-+    // interface after draining the reader. A whole-device reset could invalidate Android's granted fd.
-+    auto *h = _s.handle();
-+    const int iface = devourer::find_wifi_interface(h);
-+    if (iface >= 0) {
-+      const int rc = libusb_set_interface_alt_setting(h, iface, 0);
-+      std::fprintf(stderr, "stream: RX-DMA stall: set interface %d alt 0: %d\n", iface, rc);
-+    }
-+#endif
 +  }
    la.restore();
    if (rx)
