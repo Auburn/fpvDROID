@@ -247,8 +247,12 @@ those are only counted, under Signal, since nothing the advice names would help.
 for such a reason while the menu is closed (the adapter
 unplugged, the radio being started again, a reopen at once that did not bring the radio back: the picture kept
 for it is let go then), the menu opens by itself to say so, and closes again when the
-picture is back unless it was touched meanwhile. After 30 s in the background the adapter is let go; it is
-opened and tuned again when the app returns.
+picture is back unless it was touched meanwhile. The adapter is let go at once when the screen goes off, and
+after 30 s behind another app (a quick look elsewhere comes back to the picture without the bring-up); it is
+opened and tuned again when the app returns. The screen is held on (FLAG_KEEP_SCREEN_ON) only between onStart
+and onStop: on a phone with no lock screen (the LG G7) the window counts as shown while the display sleeps, and
+the window manager kept its screen wake lock in the app's name all that while, which Android's battery pages
+report as the app's background use.
 
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the

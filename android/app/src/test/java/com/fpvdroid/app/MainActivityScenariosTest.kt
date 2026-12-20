@@ -906,6 +906,41 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(State.RUNNING, link.state)
     }
 
+    /** The screen turned off with the app in front: nobody is watching, and the adapter goes at once. */
+    @Test
+    fun theScreenGoingOffLetsTheAdapterGoAtOnceAndTurningItOnOpensAndWatchesAgain() {
+        running()
+        val power = org.robolectric.Shadows.shadowOf(activity.getSystemService(android.os.PowerManager::class.java))
+        power.setIsInteractive(false)
+        controller.pause().stop()
+        settle()
+        assertEquals("closed with the screen", 1, fake.count("close"))
+
+        fake.clearCalls()
+        power.setIsInteractive(true)
+        controller.restart().resume()
+        waitUntil("the radio up again") { link.state == State.RUNNING }
+        settle()
+        assertEquals(1, fake.count("open"))
+        assertEquals(listOf(call("watch", f2, true)), fake.calls("watch"))
+        advance(MainActivity.BACKGROUND_CLOSE_MS + 1000)
+        assertEquals("no 30 s close left over from the stop", 0, fake.count("close"))
+        assertEquals(State.RUNNING, link.state)
+    }
+
+    /** The screen is held on only while the app is on it: a window with the flag that the display sleeps under (no
+     * lock screen over it) kept the window manager's wake lock in the app's name. */
+    @Test
+    fun theScreenIsHeldOnOnlyWhileTheAppIsOnIt() {
+        running()
+        val keepOn = { activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 }
+        assertTrue("on screen", keepOn())
+        controller.pause().stop()
+        assertFalse("stopped", keepOn())
+        controller.restart().resume()
+        assertTrue("back", keepOn())
+    }
+
     @Test
     fun scanCutShortByTheBackgroundStartsOverOnReturn() {
         running()

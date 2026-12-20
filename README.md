@@ -242,7 +242,8 @@ when there is something to report. Nothing in it needs your attention unless it 
 - When the phone cannot keep up, the app says so and names the settings to turn off.
 - If the picture goes away while the menu is closed (the adapter unplugged, for one), the menu opens to say
   why, and closes again when the picture is back.
-- After 30 seconds in the background the app lets go of the adapter, and opens it again when you return.
+- When the screen goes off the app lets go of the adapter at once, and after 30 seconds behind another app; it
+  opens it again when you return. It holds the screen on only while it is on it.
 
 ## What changed since kepyur
 
