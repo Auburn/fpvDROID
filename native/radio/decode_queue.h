@@ -41,10 +41,10 @@ public:
   // falls behind loses blocks many times a second (a hot phone, a weak signal), and hiding a frame for each would
   // freeze the picture. A stream gap the lost block carried moves on to the block after it.
   void push(DemodBlock &&b) {
-    _q.push(std::move(b), [this](DemodBlock &lost, DemodBlock &next) {
-      if (lost.fe == next.fe) next.lost += lost.lost + lost.d.size();
-      next.gap |= lost.gap;
-      _pool.give(std::move(lost.d));
+    _q.push(std::move(b), [this](DemodBlock &dropped, DemodBlock &next) {
+      if (dropped.fe == next.fe) next.lost += dropped.lost + dropped.d.size();
+      next.gap |= dropped.gap;
+      _pool.give(std::move(dropped.d));
     });
   }
   // Decode thread: the oldest block, waiting up to wait_ms for one (or for wake() with stop set). False: none.

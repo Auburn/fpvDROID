@@ -195,9 +195,6 @@ private:
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
-  // An analog watch's decoder runs its grid on over banks lost on the way (lost_samples) up to this long a hole
-  // (s): six fields. A longer one is no stutter of the stream but an outage, which tears the frames as a restart does.
-  static constexpr double kLostMostS = 0.1;
   void dsp_loop();
   void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);

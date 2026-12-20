@@ -37,9 +37,9 @@
 //   Where they step over banks, the stream lost those while the recording was made, and their samples are not in
 //   it. --start from a whole bank (8192 samples).
 //   What goes missing (--drop, --seq) the decoder is told of, as the app's watch tells it of lost banks and its decode
-//   thread of a block it drops (FrontEnd::lost; a hole of up to kLostMostS, as the app): it runs its grid on over
-//   them. --joined: not told, the stream joined over them, as the app was before (a hole moves the grid, the decoder
-//   finds it again a few lines later).
+//   thread of a block it drops (FrontEnd::lost; a hole of up to FrontEnd::kLostMostS, as the app): it runs its grid
+//   on over them. --joined: not told, the stream joined over them, as the app was before (a hole moves the grid, the
+//   decoder finds it again a few lines later).
 //   --fades N: deep fades at random times, as when the quad flies through a multipath null or behind something: N a
 //   second on average while none is under way (so a few less with long ones), each 0.2 to --fade-ms ms long (3; at
 //   random between) and --fade-db dB deep (30), the signal stepping down and back up while the noise of --cnr and
@@ -69,11 +69,6 @@
 #include "video.h"
 
 using namespace kp;
-
-// --seq: the radio's bank, in samples (an IQ capture's NAME.json says so: bank_samples). And the longest hole the
-// decoder is told of, as the app's watch (Radio::kLostMostS, radio.h): one longer is joined over.
-constexpr size_t kSeqBank = 8192;
-constexpr double kLostMostS = 0.1;
 
 // "a:b,a:b,...": pairs of numbers
 static std::vector<std::pair<double, double>> pairs_of(const char *s) {
@@ -248,32 +243,32 @@ int main(int argc, char **argv) {
     return 1;
   }
   // --seq: where the recording's banks step over others, the holes (the recording's sample, from --start, before
-  // which so many samples are missing), each told to the decoder; one longer than kLostMostS is joined, as the app does
+  // which so many samples are missing), each told to the decoder; one longer than the decoder is told of
+  // (FrontEnd::kLostMostS) is joined, as the app does
+  constexpr size_t kBank = kRadioBank;
   const size_t start_at = seq_file.empty() ? static_cast<size_t>(start * fs)
-                                           : static_cast<size_t>(start * fs) / kSeqBank * kSeqBank;
+                                           : static_cast<size_t>(start * fs) / kBank * kBank;
   std::vector<std::pair<size_t, size_t>> holes;
   if (!seq_file.empty()) {
     if (loop) {
       std::fprintf(stderr, "--seq does not go with --loop\n");
       return 2;
     }
-    FILE *sf = std::fopen(seq_file.c_str(), "rb");
-    if (!sf) {
+    BankNumbers banks;
+    if (!banks.read(seq_file)) {
       std::perror(seq_file.c_str());
       return 1;
     }
-    std::vector<uint32_t> seq;
-    for (uint32_t b; std::fread(&b, 4, 1, sf) == 1;) seq.push_back(b);
-    std::fclose(sf);
     size_t too_long = 0;
-    for (size_t i = std::max<size_t>(1, start_at / kSeqBank); i < seq.size(); i++) {
-      const uint32_t missing = seq[i] - seq[i - 1] - 1;  // (a number that went back: very many)
+    for (size_t i = start_at / kBank; i < banks.seq.size(); i++) {
+      const uint32_t missing = banks.missing_before(i);
       if (missing == 0) continue;
-      if (missing * static_cast<double>(kSeqBank) > kLostMostS * fs) too_long++;
-      else holes.emplace_back(i * kSeqBank - start_at, missing * kSeqBank);
+      if (missing * static_cast<double>(kBank) > FrontEnd::kLostMostS * fs) too_long++;
+      else holes.emplace_back(i * kBank - start_at, missing * kBank);
     }
-    std::fprintf(stderr, "--seq: %zu banks, %zu holes of up to %.0f ms%s\n", seq.size(), holes.size(),
-                 kLostMostS * 1e3, too_long ? (", and " + std::to_string(too_long) + " longer (joined)").c_str() : "");
+    std::fprintf(stderr, "--seq: %zu banks, %zu holes of up to %.0f ms%s\n", banks.seq.size(), holes.size(),
+                 FrontEnd::kLostMostS * 1e3,
+                 too_long ? (", and " + std::to_string(too_long) + " longer (joined)").c_str() : "");
   }
   f.seek(start_at);
   const size_t total = seconds > 0 ? static_cast<size_t>(seconds * fs) : SIZE_MAX;

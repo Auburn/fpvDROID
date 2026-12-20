@@ -162,16 +162,16 @@ void Radio::handle_watch(Bank &b) {
 
 // Banks of the watch lost on the way here (BankOrder::Step::missing) as samples of discriminator output, for the
 // decoder to run its line grid on over (FrontEnd::lost): their frames are whole, the lines they cut into keep the
-// picture before. 0: none, more than kLostMostS of them (no picture to keep), or KP_ANALOG_LOST=0 (the stream joined
-// over them as it was before the decoder was told of them, for comparing the two on a phone).
+// picture before. 0: none, a longer hole than the decoder is told of (FrontEnd::kLostMostS: no picture to keep), or
+// KP_ANALOG_LOST=0 (the stream joined over them as it was before the decoder was told of them, for comparing the two
+// on a phone).
 uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
   static const bool told = [] {
     const char *e = std::getenv("KP_ANALOG_LOST");
     return !e || std::atoi(e) != 0;
   }();
-  const double per_bank = static_cast<double>(b.data.size() / 8) * _fe->fs_demod() / b.fs;
-  if (!told || missing == 0 || static_cast<double>(missing) * per_bank > kLostMostS * _fe->fs_demod()) return 0;
-  return missing * static_cast<uint64_t>(per_bank);
+  const double s = static_cast<double>(missing) * static_cast<double>(b.data.size() / 8) / b.fs;  // the hole, seconds
+  return told && s <= FrontEnd::kLostMostS ? static_cast<uint64_t>(std::llround(s * _fe->fs_demod())) : 0;
 }
 
 // A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read

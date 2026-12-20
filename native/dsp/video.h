@@ -216,6 +216,9 @@ public:
   // the picture before. (The stream joined over them instead, the grid moves by their length less whole lines, and
   // the decoder finds it again a few lines later, the picture torn meanwhile.)
   void lost(uint64_t n);
+  // The longest hole it is to be told of so (s): six fields. A longer one is no stutter of the stream but an outage,
+  // which whoever feeds it joins over: its frames are torn, as a restart's are.
+  static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
 

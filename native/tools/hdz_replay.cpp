@@ -158,20 +158,15 @@ int replay(const Args &a) {
   kp::IqFile in, in_b;
   if (!in.open(a.rec)) die("cannot open ", a.rec);
   // --seq and --lose go by the adapter's banks: read a bank at a time, from a whole bank on
-  constexpr size_t kBank = 8192;
+  constexpr size_t kBank = kp::kRadioBank;
   const bool by_bank = a.seq || a.lose > 0;
   const size_t chunk = by_bank ? kBank : a.chunk;
   const long start = by_bank ? long(a.start * 40e6) / long(kBank) * long(kBank) : long(a.start * 40e6);
   if (start > 0 && !in.seek(uint64_t(start))) die("cannot seek in ", a.rec);
   if (a.b && !in_b.open(a.b)) die("cannot open ", a.b);
   if (a.b && start > 0 && !in_b.seek(uint64_t(start))) die("cannot seek in ", a.b);
-  std::vector<uint32_t> seq;  // --seq: each bank's number
-  if (a.seq) {
-    FILE *f = std::fopen(a.seq, "rb");
-    if (!f) die("cannot open ", a.seq);
-    for (uint32_t n; std::fread(&n, 4, 1, f) == 1;) seq.push_back(n);
-    std::fclose(f);
-  }
+  kp::BankNumbers seq;  // --seq: each bank's number
+  if (a.seq && !seq.read(a.seq)) die("cannot open ", a.seq);
   size_t bank = size_t(start) / kBank;  // (by_bank) the recording's bank in hand
   uint64_t stood_in = 0;                // banks stood in for
   if (a.select && !a.b) die("--select needs --b");
@@ -234,7 +229,7 @@ int replay(const Args &a) {
     // --lose: this bank is lost (one to three in a row). --seq: banks the stream lost before this one
     bool lost = a.lose > 0 && (losing > 0 || std::generate_canonical<double, 32>(lose_rng) < a.lose / 2 * double(got) / 40e6);
     if (lost) losing = losing > 0 ? losing - 1 : int(lose_rng() % 3);
-    const size_t before = bank > size_t(start) / kBank && bank < seq.size() ? size_t(seq[bank] - seq[bank - 1] - 1) : 0;
+    const size_t before = bank > size_t(start) / kBank ? seq.missing_before(bank) : 0;
     const size_t missing = before <= hdz::kLostMost / kBank ? before : 0;
     bank++, stood_in += missing + lost;
     const auto t0 = std::chrono::steady_clock::now();

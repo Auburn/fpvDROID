@@ -141,8 +141,8 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
   }
   KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
           "stream %llu usb %llu decode %llu, %s, %s %s%s lock %.2f fps %.0f, acq %llu "
-          "lost %llu rephase %llu, lines lost on the way %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
-          "%.1f, channel filter %.0f MHz, torn frames hidden %llu",
+          "lost %llu rephase %llu, lines lost on the way %llu, level jumps %llu, fields coasted %llu put right %llu, "
+          "holds %llu, sync snr %.1f, channel filter %.0f MHz, torn frames hidden %llu",
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
           _load * 100, _dload * 100, (unsigned long long)rs.drops,
           (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
