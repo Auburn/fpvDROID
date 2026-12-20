@@ -41,6 +41,21 @@ class UsbLinkScenariosTest : AppHarness() {
         return d
     }
 
+    @Test
+    fun lateDetachOfPreviousAddressKeepsActiveReceiver() {
+        val old = adapter()
+        val active = flying()
+        val closes = fake.count("close")
+        plug(old, broadcast = false)
+        unplug(old)
+        advance(500)
+        assertEquals(closes, fake.count("close"))
+        assertFalse(menu.isOpen)
+        unplug(active)
+        advance(500)
+        assertEquals(State.NO_ADAPTER, link.state)
+    }
+
     private fun logged() = fake.calls("log").map { it.args[0] as String }
 
     // ------------------------------------------------------------------------------------------ 4. open fails

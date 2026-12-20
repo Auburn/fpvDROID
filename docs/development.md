@@ -1663,10 +1663,10 @@ time its two calls into the kernel as well, and the line ends `a resubmit 20.4 u
 posting one transfer again took by the clock (the call does not sleep), and the thread's time on a core in one
 pass through libusb (the transfers it collects there; not the time it is asleep in one). Those are a Pixel 8
 Pro's at 40 MS/s, where five resubmits a block are about two thirds of the thread (`patches/c2h-wedge.md`, "The
-stream thread on a Pixel 8 Pro"). `WSDR_WEDGE_KEEP=0` makes every open forget that this phone locks the adapter
-up: by default that is remembered for as long as the app runs, and every open after the first lock-up has the
-chip's own recovery on from its start, where each open used to pay a stream restart for finding out again
-(measured on a Pixel 8 Pro only; on a phone that seldom locks the adapter up this switch is the way back).
+stream thread on a Pixel 8 Pro"). `WSDR_WEDGE_KEEP=0` makes each receiver wait for its own first RX-DMA stall
+before enabling the chip's recovery. By default Android arms recovery from the first run on supported USB 3
+adapters. If the chip stays wedged, look for `RX-DMA stall: set interface` in the log. A return code of 0
+means Android accepted the request. Check the subsequent bank and frame counts to confirm recovery.
 `WSDR_GIVE_UP_S=20` makes the receiver stop 20 s after every open, saying a lock-up did not come free, so that
 the app opens the adapter again: several opens in one run of the app, to see what the later ones do (the app
 takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).

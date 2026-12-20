@@ -78,6 +78,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     private val adapters = usbFilterIds(ctx.resources)   // the ids ours() takes
     private val permAction = "com.fpvdroid.app.USB_PERMISSION"
     private var conn: UsbDeviceConnection? = null
+    private var connectedPath: String? = null
     var started = false
         private set
 
@@ -240,6 +241,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             return
         }
         conn = c
+        connectedPath = d.deviceName
         val fd = c.fileDescriptor
         val gen = ++generation
         engine.log("adapter ${d.deviceName} ${"%04x:%04x".format(d.vendorId, d.productId)} fd=$fd")
@@ -260,6 +262,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                     generation++
                     c.close()
                     conn = null
+                    connectedPath = null
                     switchDeadline = SystemClock.elapsedRealtime() + SWITCH_WAIT_MS
                     awaitSwitch()
                 }
@@ -384,6 +387,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         generation++
         val c = conn
         conn = null
+        connectedPath = null
         worker.execute {
             if (holder === me) {
                 engine.close()
@@ -505,7 +509,14 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     // really gone? (a detach nobody sent would otherwise take the adapter away for good; if this
                     // one is real and the list is merely behind, the radio dying brings us back here anyway)
-                    if (usb.deviceList.values.any { it.deviceName == d.deviceName }) return
+                    val devices = usb.deviceList
+                    if (devices.containsKey(d.deviceName)) return
+                    // Android may deliver the old USB 2 detach after we have opened the new USB 3 address.
+                    val active = connectedPath
+                    if (active != null && devices.containsKey(active)) {
+                        engine.log("ignoring late detach of ${d.deviceName}, still using $active")
+                        return
+                    }
                     val switching = SystemClock.elapsedRealtime() < switchDeadline
                     engine.log("adapter detached${if (switching) " (USB 3 switch)" else ""}")
                     ui.removeCallbacks(retry)
