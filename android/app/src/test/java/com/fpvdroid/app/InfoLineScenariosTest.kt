@@ -431,6 +431,37 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertOffThePicture()
     }
 
+    /**
+     * The View tab's Info: Minimal keeps the channel, the antennas and the picture's share; None no figures, the Record
+     * button still; Full them all again. Each is kept, and the line under the choice says what it has.
+     */
+    @Test
+    fun infoSetsHowManyFiguresThereAre() {
+        watchingFullScreen()
+        assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
+        fun choose(d: InfoDetail) {
+            activity.onBackPressed()
+            fades()
+            viewTab()
+            pick(control(R.string.info_detail) as Segmented, d.ordinal, InfoDetail.entries.size)
+            assertEquals(d, savedSettings().infoDetail)
+            assertTrue(views(menu).filterIsInstance<TextView>().any { it.text.toString() == str(d.words) && it.isShown })
+            closeTheMenu()
+            advance(300)
+        }
+        choose(InfoDetail.MINIMAL)
+        assertEquals(listOf("F2"), channelFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%"), linkFigures())
+        assertOffThePicture()
+        choose(InfoDetail.NONE)
+        assertTrue(info.isShown)
+        assertEquals(emptyList<String>(), figures())
+        assertTrue("the Record button stays", recordButton(R.string.record).isShown)
+        choose(InfoDetail.FULL)
+        assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
+    }
+
     /** Goggles: nothing lies across the two eyes' pictures, the Record button neither; without them the section is back. */
     @Test
     fun withGogglesOnThereIsNoSection() {

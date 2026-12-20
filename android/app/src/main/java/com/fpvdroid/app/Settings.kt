@@ -55,6 +55,17 @@ enum class Diversity(val code: Int, val label: Int) {
     BEST(2, R.string.diversity_best), COMBINE(1, R.string.diversity_combine)
 }
 
+/**
+ * How much of the info section the full-screen picture has ([InfoLine]): none of its figures (the Record button
+ * still), the few that say whether the picture arrives ([InfoLine.MINIMAL_RANK]), or all. In the View tab's order,
+ * [label] its choice there and [words] the line under it.
+ */
+enum class InfoDetail(val label: Int, val words: Int) {
+    NONE(R.string.info_detail_none, R.string.info_detail_none_detail),
+    MINIMAL(R.string.info_detail_minimal, R.string.info_detail_minimal_detail),
+    FULL(R.string.info_detail_full, R.string.info_detail_full_detail),
+}
+
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -78,6 +89,7 @@ class Settings(private val prefs: SharedPreferences) {
     var fit by pref("fit", FIT)
     var scale by pref("scale", 1f)                           // SCALE_MIN..SCALE_MAX
     var goggles by pref("goggles", false)
+    var infoDetail by pref("info_detail", InfoDetail.FULL)   // the full-screen picture's figures
     // goggles: their own size, in place of scale, and the pictures lined up with their lenses (-1..1, 0 in the middle)
     var gogglesScale by pref("goggles_scale", 1f)            // SCALE_MIN..SCALE_MAX
     var eyeSpacing by pref("eye_spacing", 0f)                // pictures apart .. together: ±EYE_SHIFT_MAX of the width

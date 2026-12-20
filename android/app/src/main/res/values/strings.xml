@@ -103,6 +103,16 @@
     <string name="size">Size</string>
     <string name="size_detail">%1$d%% of the screen</string>
 
+    <!-- how many figures the full-screen picture has beside it (the info section) -->
+    <string name="info_detail">Info</string>
+    <string name="info_detail_none">None</string>
+    <string name="info_detail_minimal">Minimal</string>
+    <string name="info_detail_full">Full</string>
+    <!-- under Info, for the choice made -->
+    <string name="info_detail_none_detail">No figures beside the picture, only the Record button</string>
+    <string name="info_detail_minimal_detail">The channel, each antenna\'s signal, and Lock or Corrupt</string>
+    <string name="info_detail_full_detail">Also the frequency, format, USB, CPU, gain, battery and heat</string>
+
     <string name="screen_brightness">Screen brightness</string>
     <string name="screen_brightness_detail">Forced screen brightness</string>
     <string name="screen_brightness_set">Set</string>

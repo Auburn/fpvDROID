@@ -48,6 +48,9 @@ import kotlin.math.roundToInt
  * there is not room for every figure, the one of the highest rank gives way, and so on (gain, the format, load, heat,
  * battery, the offset ...: the antennas, the picture's share and the channel go last).
  *
+ * The View tab's Info ([InfoDetail]) has all the figures, those last four alone (Minimal), or none: the Record button
+ * stays whatever it is.
+ *
  * It lies over the whole screen, but only the Record button takes a touch: anywhere else a tap is a tap on the picture.
  * With goggles on there is no section, nor its button: it would lie across the two eyes' pictures, half in each. (A
  * clip is then started and saved by Auto-record, or before the goggles are put on.)
@@ -92,8 +95,10 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         }
 
         val on get() = visibility != GONE
+        /** The Info setting has it ([detail]). */
+        val wanted get() = rank <= maxRank
         /** It has a place ... */
-        val placed get() = when (hold) {
+        val placed get() = wanted && when (hold) {
             Hold.ALWAYS -> true
             Hold.ANALOG -> !hdzero || seen
             Hold.SEEN -> seen
@@ -109,7 +114,8 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         }
 
         /** [words] ([color] as it is, amber or red by [level]), their name and unit as [styled] has them; none: it goes. */
-        fun say(words: Words?, color: Int = Skin.TEXT, level: Level? = null) {
+        fun say(given: Words?, color: Int = Skin.TEXT, level: Level? = null) {
+            val words = given?.takeIf { wanted }
             val c = when (level) {
                 Level.BAD -> Skin.ERROR
                 Level.LOW -> Skin.WARN
@@ -144,6 +150,13 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
 
     private val all = ArrayList<Figure>()
     private var hdzero = false   // the watch's: the signal's figure is HDZero's corrupt blocks, else analog's lock
+    /** How much of the section the Info setting asks for: the figures of a rank above [maxRank] are not shown. */
+    private var detail = InfoDetail.FULL
+    private val maxRank get() = when (detail) {
+        InfoDetail.NONE -> -1
+        InfoDetail.MINIMAL -> MINIMAL_RANK
+        InfoDetail.FULL -> Int.MAX_VALUE
+    }
 
     private fun figure(link: Boolean, rank: Int, hold: Hold = Hold.ALWAYS, size: Float = TEXT_SP, medium: Boolean = false,
                        template: () -> Words?) = Figure(link, rank, hold, size, medium, template).also {
@@ -238,8 +251,16 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         timeH = 0
     }
 
-    /** What [st] has for the section, with the menu closed; with it open, or with [goggles] on, the section is away. */
-    fun render(st: MenuState, menuOpen: Boolean, goggles: Boolean) {
+    /**
+     * What [st] has for the section, with the menu closed, as much of it as [detail] asks for; with it open, or with
+     * [goggles] on, the section is away.
+     */
+    fun render(st: MenuState, menuOpen: Boolean, goggles: Boolean, detail: InfoDetail = InfoDetail.FULL) {
+        if (detail != this.detail) {   // (set in the menu: the places start again)
+            this.detail = detail
+            forget()
+            requestLayout()
+        }
         val want = !menuOpen && !goggles
         // (also while it is away: the button is right the moment the section comes)
         record.state = st.record
@@ -451,6 +472,8 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         /** The words, and the channel's name, sp. */
         const val TEXT_SP = 12.5f
         const val CHANNEL_SP = 22f
+        /** Info: Minimal keeps the figures of this rank and lower: the channel, the antennas, the picture's share. */
+        const val MINIMAL_RANK = 3
         /** Between two figures of a line, after the channel's name, and between its two groups at the least (dp): every
          * figure of an analog watch with two antennas and automatic gain fits in an unfolded foldable's, 760 dp. */
         const val GAP_DP = 12f
