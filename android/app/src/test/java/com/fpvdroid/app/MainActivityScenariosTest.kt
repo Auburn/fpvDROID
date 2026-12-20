@@ -418,12 +418,12 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         click(control(R.string.blind_spot_repair))   // off, for a phone short of processing: at once, no re-watch
-        assertChanges(at40, auto, best, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(atAuto, auto, best, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertFalse(savedSettings().blindSpotRepair)
 
         fake.clearCalls()
         pick(control(R.string.diversity) as Segmented, Diversity.COMBINE.ordinal, Diversity.entries.size)   // again
-        assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(atAuto, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
     }
 
