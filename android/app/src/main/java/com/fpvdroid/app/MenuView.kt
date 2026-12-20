@@ -115,10 +115,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onSweep(on: Boolean) {}
         /** The Spectrum tab now shows another span (another band or system: [Plans.of] says which). */
         fun onSpectrumSpan() {}
-        /** The DVR tab was opened: its count of the clips is wanted ([setDvrClips]). */
-        fun onDvrTab() {}
-        /** The space kept for the DVR's clips was changed ([Settings.dvrKeepGb]): the oldest beyond it are to go. */
-        fun onDvrKeep() {}
+        /** The DVR tab wants the clips kept within the space set for them and counted ([setDvrClips]): it was opened,
+         * or that space ([Settings.dvrKeepGb]) was changed. */
+        fun onDvrCount() {}
         /** Developer options: capture the next [seconds] of the watched channel's IQ ([DevTools.startCapture]). */
         fun onCapture(seconds: Double) {}
         /** ... take back a capture still waiting for samples. */
@@ -242,7 +241,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrKeep) { state.record.std } }
+            Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount) { state.record.std } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -441,7 +440,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         tab = to
         if (to == Tab.DVR) {
             dvrPage.sync()
-            on.onDvrTab()
+            on.onDvrCount()
         }
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
@@ -621,10 +620,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         dvrPage.formats = formats
     }
 
-    /** The clips in the DVR's folder, as the app last counted them. */
-    fun setDvrClips(clips: DvrClips) {
-        dvrPage.clips = clips
-    }
+    /** The clips in the DVR's folder, as the app last counted them, and the bytes [free] where they are (null: not
+     * known). */
+    fun setDvrClips(clips: DvrClips, free: Long?) = dvrPage.counted(clips, free)
 
     /**
      * The pickers follow [Settings.band] / [Settings.channelMhz] / [Settings.hdzero] (after a tap here, or when a scan

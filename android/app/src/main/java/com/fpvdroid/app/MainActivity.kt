@@ -131,10 +131,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 refresh()
             }
         }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
-            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) },
-            deletedWords = { gone, keepGb ->
-                resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
+            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { clips, free -> menu.setDvrClips(clips, free) },
+            oldestDeleted = { gone, keepGb ->
+                val said = resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
                     sizeWords(resources, gone.bytes), getString(R.string.dvr_keep_gb, keepGb))
+                engine.log("DVR: $said")
+                if (foreground) toast(said)
             })
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
@@ -233,7 +235,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         ui.post(poll)
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
-        dvr.countClips()
+        dvr.keepAndCountClips()
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -454,8 +456,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.SWEEP) startSweep()   // the sweep moves to the new span
     }
 
-    override fun onDvrTab() = dvr.countClips()
-    override fun onDvrKeep() = dvr.countClips()
+    override fun onDvrCount() = dvr.keepAndCountClips()
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double) {

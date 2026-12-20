@@ -36,15 +36,17 @@ class FakeEngine : Engine, Recorder {
     var clipBitrate = 0
     override fun formats() = DvrFormat.all
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
-    var clips = DvrClips(0, 0, 0)
+    /** The clips in the DVR's folder; [delete] takes them out, and [deleted] lists the ids it took, in order. */
+    @Volatile var clips = emptyList<SavedClip>()
+    val deleted = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    @Volatile var free: Long? = null
     override fun clips() = clips
-    /** The limits [keep] was asked for, in bytes; what it says it deleted is [kept] (none by default). */
-    val keepAsked = java.util.concurrent.CopyOnWriteArrayList<Long>()
-    @Volatile var kept = DvrClips(0, 0, 0)
-    override fun keep(bytes: Long): DvrClips {
-        keepAsked += bytes
-        return kept
+    @Synchronized override fun delete(clip: SavedClip): Boolean {
+        clips = clips - clip
+        deleted += clip.id
+        return true
     }
+    override fun free() = free
     override fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
         clipStd = std
         clipWide = wide

@@ -42,7 +42,7 @@ internal fun Settings.wideFor(std: VideoStd) = if (std.hdzero) hdzWide else wide
  * ([tuned]). The clip ends by itself when the radio sends the picture elsewhere (another channel, a scan, the radio
  * closed: [Engine]); Auto-record also ends it when the picture is lost, by the [PictureFeed], also when it came back
  * between two polls. It also asks the [Recorder] for the DVR tab's figures, off the UI thread: the encoders
- * ([findEncoders]) and the clips ([countClips]).
+ * ([findEncoders]) and the clips ([keepAndCountClips]).
  */
 internal class DvrControl(
     private val engine: Engine,
@@ -54,11 +54,14 @@ internal class DvrControl(
     /** No clip could be started: what to say (null: the failure did not say why). */
     private val refused: (String?) -> Unit,
     private val encodersFound: (Map<DvrFormat, List<DvrEncoder>>) -> Unit,
-    private val clipsCounted: (DvrClips) -> Unit,
-    /** "Deleted 2 oldest clips (3.1 GB) to keep within 20 GB": [gone] deleted to keep within [keepGb]. */
-    private val deletedWords: (gone: DvrClips, keepGb: Int) -> String,
+    /** The clips in the folder, and the bytes [free] where they are (null: not known). */
+    private val clipsCounted: (clips: DvrClips, free: Long?) -> Unit,
+    /** The oldest clips were deleted, [gone], to keep the rest within [keepGb] ([Settings.dvrKeepGb]). */
+    private val oldestDeleted: (gone: DvrClips, keepGb: Int) -> Unit,
 ) {
     private class Making(val clip: Clip, val std: VideoStd, val feed: PictureFeed, val since: Long = SystemClock.elapsedRealtime())
+    /** What [keepAndCountClips] found: the clips left, the bytes free, and the oldest deleted. */
+    private class Counted(val clips: DvrClips, val free: Long?, val gone: DvrClips)
 
     private var std: VideoStd? = null         // what a clip would be recorded in now (null: Record is not offered)
     private var making: Making? = null
@@ -120,25 +123,23 @@ internal class DvrControl(
         emptyMap()
     }, encodersFound)
 
-    /** The clips counted again: when the app comes back (the file app may have deleted some), when the DVR tab
-     * opens, when a clip has been saved, when the space kept for them changes. First, with [Settings.dvrKeepGb] set,
-     * the oldest are deleted until the rest fit in it (said as [finished] says a clip saved). */
-    fun countClips() {
+    /** The clips kept within the space set for them ([Settings.dvrKeepGb]: the oldest beyond it deleted), then
+     * counted: when the app comes back (the file app may have deleted some), when the DVR tab opens, when a clip has
+     * been saved, when that space changes. */
+    fun keepAndCountClips() {
         val keepGb = settings.dvrKeepGb
-        val keep = settings.dvrKeepBytes
+        val keepBytes = settings.dvrKeepBytes
         offUi.run("DVR clips", {
-            val gone = if (keep > 0) recorder.keep(keep) else null
-            gone to recorder.clips()
+            val saved = recorder.clips()
+            val gone = oldestBeyond(saved, keepBytes).filter(recorder::delete)
+            Counted(DvrClips.of(saved - gone.toSet()), recorder.free(), DvrClips.of(gone))
         }, {
             engine.log("DVR: clips not counted ($it)")
-            null to null
-        }) { (gone, clips) ->
-            if (gone != null && gone.count > 0) {
-                val said = deletedWords(gone, keepGb)
-                engine.log("DVR: $said")
-                finished(said)
-            }
-            clips?.let(clipsCounted)
+            null
+        }) { counted ->
+            if (counted == null) return@run
+            if (counted.gone.count > 0) oldestDeleted(counted.gone, keepGb)
+            clipsCounted(counted.clips, counted.free)
         }
     }
 
@@ -153,7 +154,7 @@ internal class DvrControl(
                 engine.log(result)
                 if (!offUi.closed) {
                     finished(result)
-                    countClips()
+                    keepAndCountClips()
                 }
             }, s, feed)
         } catch (e: Exception) {

@@ -7,7 +7,7 @@ import org.junit.Test
 class DvrKeepTest {
     private val gb = 1_000_000_000L
     private fun clip(id: Long, gbs: Double, added: Long, name: String = "fpvDROID-$id.mp4") =
-        SavedClip(id, (gbs * gb).toLong(), added, name)
+        SavedClip(id, (gbs * gb).toLong(), millis = 0, added = added, name = name)
     private fun ids(clips: List<SavedClip>) = clips.map { it.id }
 
     @Test
@@ -26,6 +26,12 @@ class DvrKeepTest {
         assertEquals(listOf(1L), ids(oldestBeyond(clips, 5 * gb)))
         assertEquals(emptyList<Long>(), ids(oldestBeyond(listOf(clip(1, 8.0, 100)), 5 * gb)))
         assertEquals(emptyList<Long>(), ids(oldestBeyond(emptyList(), 5 * gb)))
+    }
+
+    @Test
+    fun allIsNoLimit() {
+        assertEquals(emptyList<Long>(), ids(oldestBeyond(listOf(clip(1, 900.0, 100), clip(2, 900.0, 200)), keepBytes(0))))
+        assertEquals(20 * gb, keepBytes(20))
     }
 
     @Test

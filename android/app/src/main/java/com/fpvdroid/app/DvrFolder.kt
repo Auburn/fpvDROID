@@ -7,9 +7,13 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 
-/** The clips in the folder: how many, their bytes and their length (0 for one the media scanner has not read yet);
- * [free]: the bytes free on the phone's shared storage, where they are (-1: not known). */
-data class DvrClips(val count: Int, val bytes: Long, val millis: Long, val free: Long = -1) {
+/** A clip in the folder: its MediaStore id, its bytes, its length (0 for one the media scanner has not read yet), when
+ * it was added (s) and its name (the app's names hold the time to the millisecond: they order clips added in the same
+ * second). */
+data class SavedClip(val id: Long, val bytes: Long, val millis: Long, val added: Long, val name: String)
+
+/** Clips summed up: how many, their bytes and their length. */
+data class DvrClips(val count: Int, val bytes: Long, val millis: Long) {
     /** "3 clips · 412 MB · 9 min 12 s", or "No clips", in the language of [res]. */
     fun summary(res: Resources): String {
         if (count == 0) return res.getString(R.string.dvr_no_clips)
@@ -23,6 +27,10 @@ data class DvrClips(val count: Int, val bytes: Long, val millis: Long, val free:
         }
         return listOf(clips, size, length).joinToString(SEP)
     }
+
+    internal companion object {
+        fun of(clips: Collection<SavedClip>) = DvrClips(clips.size, clips.sumOf { it.bytes }, clips.sumOf { it.millis })
+    }
 }
 
 /** Where [DvrClip] saves clips: Movies/fpvDROID on the phone's shared storage. */
@@ -32,50 +40,33 @@ internal object DvrFolder {
         R.string.dvr_cannot_create, R.string.dvr_cannot_publish)
 
     /** The clips there that this app can see. It asks for no media permission, so these are the clips it made since
-     * it was installed: those of an earlier install, or of another build, are in the folder but not counted. */
-    fun clips(context: Context): DvrClips {
-        var count = 0
-        var bytes = 0L
-        var millis = 0L
-        shared.query(context, arrayOf(MediaColumns.SIZE, MediaColumns.DURATION)) { c ->
-            count++
-            bytes += c.getLong(0)
-            millis += c.getLong(1)
-        }
-        return DvrClips(count, bytes, millis, freeBytes(context))
-    }
-
-    /** The bytes free where the clips are saved: the app's own folder on shared storage is on the same volume. */
-    private fun freeBytes(context: Context): Long =
-        try { StatFs(context.dataDir().path).availableBytes } catch (_: IllegalArgumentException) { -1 }
-
-    /**
-     * The oldest clips of this install's deleted until the rest come to at most [keepBytes] (the newest is kept even
-     * when it alone is more). A clip still being saved is not seen ([SharedFolder.query] leaves out pending files).
-     * Returns what was deleted (its length not counted: 0).
-     */
-    fun keep(context: Context, keepBytes: Long): DvrClips {
+     * it was installed: those of an earlier install, or of another build, are in the folder but not counted. A clip
+     * still being saved is not seen either ([SharedFolder.query] leaves out pending files). */
+    fun clips(context: Context): List<SavedClip> {
         val saved = ArrayList<SavedClip>()
-        shared.query(context, arrayOf(MediaColumns._ID, MediaColumns.SIZE, MediaColumns.DATE_ADDED, MediaColumns.DISPLAY_NAME)) { c ->
-            saved += SavedClip(c.getLong(0), c.getLong(1), c.getLong(2), c.getString(3) ?: "")
+        val columns = arrayOf(MediaColumns._ID, MediaColumns.SIZE, MediaColumns.DURATION, MediaColumns.DATE_ADDED,
+            MediaColumns.DISPLAY_NAME)
+        shared.query(context, columns) { c ->
+            saved += SavedClip(c.getLong(0), c.getLong(1), c.getLong(2), c.getLong(3), c.getString(4) ?: "")
         }
-        var count = 0
-        var bytes = 0L
-        for (clip in oldestBeyond(saved, keepBytes)) if (shared.delete(context, clip.id)) {
-            count++
-            bytes += clip.bytes
-        }
-        return DvrClips(count, bytes, 0)
+        return saved
     }
+
+    /** [clip] deleted; false: it was not (gone already, or not this install's to delete). */
+    fun delete(context: Context, clip: SavedClip) = shared.delete(context, clip.id)
+
+    /** The bytes free where the clips are saved (null: not known): the app's own folder on shared storage is on the
+     * same volume. */
+    fun free(context: Context): Long? =
+        try { StatFs(context.dataDir().path).availableBytes } catch (_: IllegalArgumentException) { null }
 }
 
-/** A clip saved, for [oldestBeyond]: its MediaStore id, its bytes, when it was added (s) and its name (the app's
- * names hold the time to the millisecond: they order clips added in the same second). */
-data class SavedClip(val id: Long, val bytes: Long, val added: Long, val name: String)
+/** [gb] (0: all) as the most bytes the clips may come to: no limit for all. */
+internal fun keepBytes(gb: Int) = if (gb == 0) Long.MAX_VALUE else gb * 1_000_000_000L
 
 /** The oldest of [clips] to delete so that the rest come to at most [keepBytes]: oldest first. The newest is never
  * among them, even when it alone is more than [keepBytes]. */
-fun oldestBeyond(clips: List<SavedClip>, keepBytes: Long): List<SavedClip> {
+internal fun oldestBeyond(clips: List<SavedClip>, keepBytes: Long): List<SavedClip> {
     val byAge = clips.sortedWith(compareBy<SavedClip> { it.added }.thenBy { it.name })
     var total = byAge.sumOf { it.bytes }
     val gone = ArrayList<SavedClip>()

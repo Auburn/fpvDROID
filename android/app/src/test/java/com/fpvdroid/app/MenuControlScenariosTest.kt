@@ -125,7 +125,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun dvrTabCountsTheClipsAndOpensTheirFolder() {
-        fake.clips = DvrClips(3, 412_300_000, 552_400)
+        fake.clips = listOf(clip(1, 200_000_000, 300_000), clip(2, 112_300_000, 152_400), clip(3, 100_000_000, 100_000))
         running()
         showTab(R.string.tab_dvr)
         val row = control(R.string.dvr_recordings).parent as SettingRow
@@ -143,7 +143,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         advance(300)
         closeTheMenu()
         tapOn(recordButton(R.string.record))
-        fake.clips = DvrClips(4, 1_412_300_000, 3_752_400)
+        fake.clips = fake.clips + clip(4, 1_000_000_000, 3_200_000)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         waitUntil("the new clip counted") { row.detailView.text.startsWith("4 clips") }
         assertEquals("4 clips · 1.4 GB · 1 h 2 min in Movies/fpvDROID", row.detailView.text.toString())
@@ -151,17 +151,23 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals("No clips", DvrClips(0, 0, 0).summary(app.resources))
     }
 
+    /** A clip of [bytes] and [millis] in the DVR's folder: the higher its [id], the later it was added. */
+    private fun clip(id: Long, bytes: Long, millis: Long) = SavedClip(id, bytes, millis, added = id * 100, name = "fpvDROID-$id.mp4")
+
     @Test
     fun dvrTabShowsTheSpaceFreeAndKeepsTheClipsToALimit() {
-        fake.clips = DvrClips(3, 31_400_000_000, 552_400, free = 41_234_000_000)
+        // oldest first: 9 + 3.1 + 15 + 4.3 = 31.4 GB
+        fake.clips = listOf(clip(1, 9_000_000_000, 100_000), clip(2, 3_100_000_000, 152_400),
+            clip(3, 15_000_000_000, 200_000), clip(4, 4_300_000_000, 100_000))
+        fake.free = 41_234_000_000
         running()
         showTab(R.string.tab_dvr)
         val row = control(R.string.dvr_recordings).parent as SettingRow
         waitUntil("the clips counted") { row.detailView.text.toString() != DvrFolder.PATH }
-        assertEquals("3 clips · 31.4 GB · 9 min 12 s in Movies/fpvDROID\n41.2 GB free on this phone",
+        assertEquals("4 clips · 31.4 GB · 9 min 12 s in Movies/fpvDROID\n41.2 GB free on this phone",
             row.detailView.text.toString())
-        assertEquals(emptyList<Long>(), fake.keepAsked.toList())   // all kept: nothing is asked to go
-        val keepButton = control(R.string.dvr_keep) as android.widget.TextView
+        assertEquals(emptyList<Long>(), fake.deleted.toList())   // all kept: none deleted
+        val keepButton = control(R.string.dvr_keep) as TextView
         assertEquals("All", keepButton.text.toString())
         fun choose(label: String) {
             click(keepButton)
@@ -178,26 +184,20 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         settle()
         assertEquals(0, savedSettings().dvrKeepGb)
         assertEquals("All", keepButton.text.toString())
-        // Delete: kept, and the oldest beyond it go at once, said as a saved clip is
-        fake.kept = DvrClips(2, 12_100_000_000, 0)
-        fake.clips = DvrClips(1, 4_300_000_000, 200_000, free = 53_334_000_000)
+        // Delete: kept, and the oldest go at once until the rest fit, said in a toast
+        fake.free = 53_334_000_000
         choose("20 GB")
         confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
-        waitUntil("the clips counted again") { row.detailView.text.startsWith("1 clip ") }
+        waitUntil("the clips counted again") { row.detailView.text.startsWith("2 clips ") }
+        assertEquals("2 clips · 19.3 GB · 5 min 0 s in Movies/fpvDROID\n53.3 GB free on this phone",
+            row.detailView.text.toString())
         assertEquals(20, savedSettings().dvrKeepGb)
         assertEquals("20 GB", keepButton.text.toString())
-        assertEquals(listOf(20_000_000_000L), fake.keepAsked.toList())
+        assertEquals(listOf(1L, 2L), fake.deleted.toList())
         assertEquals("Deleted 2 oldest clips (12.1 GB) to keep within 20 GB",
             org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
-        assertTrue(row.detailView.text.endsWith("53.3 GB free on this phone"))
-        // above what they come to: no question; each count keeps to the limit
-        fake.kept = DvrClips(0, 0, 0)
-        choose("5 GB")
-        waitUntil("asked to keep 5 GB") { fake.keepAsked.size == 2 }
-        assertEquals(5_000_000_000L, fake.keepAsked.last())
-        assertEquals(5, savedSettings().dvrKeepGb)
-        // the presets, then a custom figure, checked
+        // the presets, then a custom figure, checked; above what the clips come to it asks nothing and deletes none
         click(keepButton)
         val presets = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         assertEquals(listOf("All", "1 GB", "5 GB", "20 GB", "Custom..."),
@@ -206,20 +206,21 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         choose("Custom...")
         val editor = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         val field = views(editor.window!!.decorView).filterIsInstance<android.widget.EditText>().single()
-        assertEquals("5", field.text.toString())
+        assertEquals("20", field.text.toString())
         field.setText("0")
         editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
         assertTrue(editor.isShowing)
+        assertEquals("Enter a whole number of GB, 1 to 10000", field.error.toString())
         field.setText("35")
         editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
-        assertTrue(!editor.isShowing)
-        waitUntil("asked to keep 35 GB") { fake.keepAsked.size == 3 }
+        assertFalse(editor.isShowing)
+        assertEquals(35, savedSettings().dvrKeepGb)
         assertEquals("35 GB", keepButton.text.toString())
-        // back to All: nothing more is asked to go
+        // back to All: nothing more deleted
         choose("All")
         settle()
         assertEquals(0, savedSettings().dvrKeepGb)
-        assertEquals(3, fake.keepAsked.size)
+        assertEquals(listOf(1L, 2L), fake.deleted.toList())
     }
 
     @Test

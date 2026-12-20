@@ -9,11 +9,11 @@ import android.widget.Toast
 /**
  * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD in the clips, the bitrate, the space kept for the clips and
  * their folder, with the space free on the phone (README's DVR settings). It changes [Settings] itself (a clip takes
- * them as they stand when it starts); the clips are [DvrControl]'s, and [keepChanged] has it delete the oldest beyond
- * a new limit. [standard]: the analog standard or HDZero mode the menu's status last said a clip would be, or is,
- * recorded in (null: none), for the bitrates the encoder can do for it.
+ * them as they stand when it starts); the clips are [DvrControl]'s, and [countAgain] has it keep them within a new
+ * limit and count them. [standard]: the analog standard or HDZero mode the menu's status last said a clip would be, or
+ * is, recorded in (null: none), for the bitrates the encoder can do for it.
  */
-internal class DvrPage(page: LinearLayout, private val s: Settings, private val keepChanged: () -> Unit,
+internal class DvrPage(page: LinearLayout, private val s: Settings, private val countAgain: () -> Unit,
                        private val standard: () -> VideoStd?) {
     private val ctx = page.context
     private val bitrateButton = PillButton(ctx, ctx.getString(s.dvrQuality.title)).apply { setOnClickListener { chooseQuality() } }
@@ -25,16 +25,9 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         }
     private val folderRow = SettingRow(ctx, ctx.getString(R.string.dvr_recordings), DvrFolder.PATH,
         PillButton(ctx, ctx.getString(R.string.dvr_open)).apply { setOnClickListener { openFolder() } })
-    private val keepButton = PillButton(ctx, keepLabel()).apply { setOnClickListener { chooseKeep() } }
-    /** The clips in the folder, as the app last counted them, and the space free on the phone (null: not yet). */
-    var clips: DvrClips? = null
-        set(value) {
-            field = value
-            val where = value?.let { ctx.getString(R.string.dvr_clips_in, it.summary(ctx.resources), DvrFolder.PATH) }
-                ?: DvrFolder.PATH
-            folderRow.detailView.text = if (value == null || value.free < 0) where
-                else where + "\n" + ctx.getString(R.string.dvr_free, sizeWords(ctx.resources, value.free))
-        }
+    private val keepButton = PillButton(ctx, keepLabel(s.dvrKeepGb)).apply { setOnClickListener { chooseKeep() } }
+    /** The clips in the folder, as the app last counted them (null: not yet). */
+    private var clips: DvrClips? = null
 
     init {
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_auto_record), ctx.getString(R.string.dvr_auto_record_detail),
@@ -50,37 +43,32 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         page.addView(folderRow)
     }
 
-    private fun keepLabel(gb: Int = s.dvrKeepGb) =
+    /** The clips in the folder as the app has counted them, and the bytes [free] on the phone (null: not known). */
+    fun counted(clips: DvrClips, free: Long?) {
+        this.clips = clips
+        val where = ctx.getString(R.string.dvr_clips_in, clips.summary(ctx.resources), DvrFolder.PATH)
+        folderRow.detailView.text =
+            if (free == null) where else where + "\n" + ctx.getString(R.string.dvr_free, sizeWords(ctx.resources, free))
+    }
+
+    private fun keepLabel(gb: Int) =
         if (gb == 0) ctx.getString(R.string.dvr_keep_all) else ctx.getString(R.string.dvr_keep_gb, gb)
 
     private fun chooseKeep() {
-        val choices = KEEP_CHOICES + CUSTOM
-        val labels = choices.map { if (it == CUSTOM) ctx.getString(R.string.dvr_keep_custom_choice) else keepLabel(it) }
-        val now = choices.indexOf(s.dvrKeepGb).let { if (it < 0) choices.lastIndex else it }
-        AlertDialog.Builder(ctx).setTitle(R.string.dvr_keep_title)
-            .setSingleChoiceItems(labels.toTypedArray(), now) { dialog, index ->
-                dialog.dismiss()
-                if (choices[index] == CUSTOM) editKeep() else keep(choices[index])
-            }.setNegativeButton(R.string.cancel, null).show()
+        val labels = KEEP_CHOICES.map { keepLabel(it) } + ctx.getString(R.string.dvr_keep_custom_choice)
+        val now = KEEP_CHOICES.indexOf(s.dvrKeepGb).let { if (it < 0) KEEP_CHOICES.size else it }
+        choose(R.string.dvr_keep_title, labels, now) { index ->
+            if (index < KEEP_CHOICES.size) keep(KEEP_CHOICES[index]) else editKeep()
+        }
     }
 
     private fun editKeep() {
-        val input = EditText(ctx).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setSingleLine()
-            if (s.dvrKeepGb > 0) setText(s.dvrKeepGb.toString())
-            selectAll()
-            contentDescription = ctx.getString(R.string.dvr_keep_field)
-        }
-        val dialog = AlertDialog.Builder(ctx).setTitle(R.string.dvr_keep_custom_title).setView(input)
-            .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.save, null).show()
-        // as the bitrate's: a wrong entry keeps the editor open
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val gb = input.text.toString().trim().toIntOrNull()?.takeIf { it in 1..MAX_KEEP_GB }
-            if (gb == null) input.error = ctx.getString(R.string.dvr_keep_not_a_number, MAX_KEEP_GB)
-            else {
-                dialog.dismiss()
+        val now = if (s.dvrKeepGb > 0) s.dvrKeepGb.toString() else ""
+        editNumber(R.string.dvr_keep_custom_title, R.string.dvr_keep_field, now) { text ->
+            val gb = text.trim().toIntOrNull()?.takeIf { it in 1..MAX_KEEP_GB }
+            if (gb == null) ctx.getString(R.string.dvr_keep_not_a_number, MAX_KEEP_GB) else {
                 keep(gb)
+                null
             }
         }
     }
@@ -88,8 +76,7 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
     /** Keep [gb] (0: all). A limit under what the clips come to deletes the oldest at once: asked first. */
     private fun keep(gb: Int) {
         val clips = clips
-        val limit = gb * 1_000_000_000L
-        if (gb == 0 || clips != null && clips.bytes <= limit) return saveKeep(gb)
+        if (gb == 0 || clips != null && clips.bytes <= keepBytes(gb)) return saveKeep(gb)
         val message = if (clips == null) ctx.getString(R.string.dvr_keep_confirm_unknown, keepLabel(gb))
             else ctx.getString(R.string.dvr_keep_confirm, sizeWords(ctx.resources, clips.bytes), keepLabel(gb))
         AlertDialog.Builder(ctx).setTitle(R.string.dvr_keep_confirm_title).setMessage(message)
@@ -99,8 +86,8 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
 
     private fun saveKeep(gb: Int) {
         s.dvrKeepGb = gb
-        keepButton.text = keepLabel()
-        keepChanged()
+        keepButton.text = keepLabel(gb)
+        countAgain()
     }
 
     private fun openFolder() {
@@ -136,42 +123,60 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) ctx.getString(R.string.dvr_quality_custom_choice) else
                 bitrateLabel(DvrBitrate(quality, s.dvrBitrate))
-        }.toTypedArray()
-        AlertDialog.Builder(ctx).setTitle(R.string.dvr_bitrate_title)
-            .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
-                dialog.dismiss()
-                val quality = choices[index]
-                if (quality == DvrQuality.CUSTOM) editBitrate() else saveQuality(quality)
-            }.setNegativeButton(R.string.cancel, null).show()
+        }
+        choose(R.string.dvr_bitrate_title, labels, choices.indexOf(s.dvrQuality)) { index ->
+            val quality = choices[index]
+            if (quality == DvrQuality.CUSTOM) editBitrate() else saveQuality(quality)
+        }
     }
 
     private fun editBitrate() {
-        val input = EditText(ctx).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setSingleLine()
-            setText(bitrateMbps(s.dvrBitrate))
-            selectAll()
-            contentDescription = ctx.getString(R.string.dvr_bitrate_field)
-        }
-        val dialog = AlertDialog.Builder(ctx).setTitle(R.string.dvr_bitrate_custom_title).setView(input)
-            .setNegativeButton(R.string.cancel, null)
-            .setNeutralButton(R.string.dvr_use_balanced) { _, _ -> saveQuality(DvrQuality.BALANCED) }
-            .setPositiveButton(R.string.save, null).show()
-        // The platform's default Save handler dismisses even on an invalid entry. Keep the editor open
-        // so the user can correct the number without losing it or changing the previous preference.
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val rate = parseBitrateMbps(input.text.toString())
+        editNumber(R.string.dvr_bitrate_custom_title, R.string.dvr_bitrate_field, bitrateMbps(s.dvrBitrate),
+            decimal = true, neutral = R.string.dvr_use_balanced to { saveQuality(DvrQuality.BALANCED) }) { text ->
+            val rate = parseBitrateMbps(text)
             val formats = formats
             when {
-                rate == null -> input.error = ctx.getString(R.string.dvr_bitrate_not_a_number)
-                formats == null -> input.error = ctx.getString(R.string.dvr_bitrate_checking)
-                !supports(formats, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
-                    input.error = ctx.getString(R.string.dvr_bitrate_unsupported)
+                rate == null -> ctx.getString(R.string.dvr_bitrate_not_a_number)
+                formats == null -> ctx.getString(R.string.dvr_bitrate_checking)
+                !supports(formats, DvrBitrate(DvrQuality.CUSTOM, rate)) -> ctx.getString(R.string.dvr_bitrate_unsupported)
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
-                    dialog.dismiss()
+                    null
                 }
             }
+        }
+    }
+
+    /** A list of [labels] under [title], the one at [checked] ticked; [picked] is given the one tapped. */
+    private fun choose(title: Int, labels: List<String>, checked: Int, picked: (Int) -> Unit) {
+        AlertDialog.Builder(ctx).setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, index ->
+                dialog.dismiss()
+                picked(index)
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /**
+     * A number to enter under [title] ([field]: the field's name, read aloud), starting from [text] (with a decimal
+     * point if [decimal]); [neutral]: a third button's words and what it does. Save gives the words to [save], which
+     * answers what is wrong with them, or null when it has taken them. A wrong entry keeps the editor open (the
+     * platform's own Save would close it), so it can be put right without losing it or changing the setting.
+     */
+    private fun editNumber(title: Int, field: Int, text: String, decimal: Boolean = false,
+                           neutral: Pair<Int, () -> Unit>? = null, save: (String) -> String?) {
+        val input = EditText(ctx).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or (if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
+            setSingleLine()
+            setText(text)
+            selectAll()
+            contentDescription = ctx.getString(field)
+        }
+        val builder = AlertDialog.Builder(ctx).setTitle(title).setView(input).setNegativeButton(R.string.cancel, null)
+        neutral?.let { (words, then) -> builder.setNeutralButton(words) { _, _ -> then() } }
+        val dialog = builder.setPositiveButton(R.string.save, null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val wrong = save(input.text.toString())
+            if (wrong == null) dialog.dismiss() else input.error = wrong
         }
     }
 
@@ -199,9 +204,8 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
     }
 
     private companion object {
-        /** The limits offered, in GB (0: keep all); [CUSTOM] asks for a figure. */
+        /** The limits offered, in GB (0: keep all), before Custom. */
         val KEEP_CHOICES = listOf(0, 1, 5, 20)
-        const val CUSTOM = -1
         const val MAX_KEEP_GB = 10_000
     }
 }
