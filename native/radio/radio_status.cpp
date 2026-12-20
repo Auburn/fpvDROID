@@ -110,7 +110,7 @@ std::string Radio::recording_json() {
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   std::ostringstream o;
   o << "{\"waiting\":" << jstr(p.waiting) << ",\"busy\":" << jstr(p.busy) << ",\"done_s\":" << num(p.done_s)
-    << ",\"total_s\":" << num(p.total_s) << ",\"last\":" << jstr(p.last) << ",\"last_end\":\""
+    << ",\"total_s\":" << num(p.total_s) << ",\"written\":" << num(p.written) << ",\"last\":" << jstr(p.last) << ",\"last_end\":\""
     << Recording::name(p.last_end) << "\"}";
   return o.str();
 }

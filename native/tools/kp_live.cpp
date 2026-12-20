@@ -7,7 +7,7 @@
 //   printed every second), --best (the cleaner of A and B alone, the same numbers), --msps 20 (watch at 20 MS/s
 //   instead of 40), --no-fallback (a 40 MS/s watch stays at 40 however it holds: the app's 40, not its Auto),
 //   --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference),
-//   --record SECONDS PREFIX (the watched stream as the app's debug recording has it: PREFIX.cs16, PREFIX_b.cs16)
+//   --record SECONDS PREFIX (the watched stream as the app's IQ capture has it: PREFIX.pk48, .json and .seq)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
 //   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)

@@ -153,7 +153,7 @@ void Radio::close() {
   if (_decoder.joinable()) _decoder.join();
   _decq.clear();
   _fe.reset();
-  _rec.close();  // a recording cut short: what was written stays, its .json saying so
+  _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
   // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
   std::unique_ptr<wsdr::Receiver> rx;
@@ -324,11 +324,11 @@ Radio::ComboStatus Radio::combine_status() {
   return _comb_status;
 }
 
-// The debug recording's share of a watched bank (path A of it is in _iq): both paths as they came in, path B
-// unpacked only while a recording writes it.
+// The debug recording's share of a watched bank: its words as they came in, both paths (recording.h: copied while a
+// recording is under way, nothing done otherwise).
 void Radio::record_bank(const Bank &b) {
-  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, static_cast<uint32_t>(b.seq), _iq,
-            [&]() -> const std::vector<cf> & { return path_b(b); });
+  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, static_cast<uint32_t>(b.seq), b.data.data(),
+            b.data.size() / 8);
 }
 
 void Radio::dsp_loop() {

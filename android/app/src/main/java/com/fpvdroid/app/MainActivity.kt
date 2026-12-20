@@ -166,7 +166,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * USB debugging: [--es env WSDR_URB_DEPTH=64,OTHER=1] (wifi-sdr / devourer switches, in place from the next
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
-     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.cs16, NAME.json and the rest, made into
+     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.pk48, NAME.json and the rest, made into
      * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once
      * it is).
      */

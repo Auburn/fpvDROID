@@ -152,12 +152,12 @@ public:
   // Debug (KP_DC): false leaves the filter as it is whatever set_blind_spot_repair() says, to see what undoing it
   // does.
   void set_blind_spot_repair_debug(bool on) { _repair.set_allowed(on); }
-  // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads them), and path B
-  // as PREFIX_b.cs16 (recording.h).
+  // Debug, and the Signal tab's IQ capture: save the next `seconds` of watched IQ, both antennas, as PREFIX.pk48 +
+  // PREFIX.json + PREFIX.seq (kp_replay reads them; recording.h).
   void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
   // How record()'s recordings stand (Recording::Progress), for the app's IQ capture: any thread, the radio open or
-  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"last":PREFIX or "","last_end":"none",
-  // "whole", "cut" or "failed"}.
+  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"written":0.8,"last":PREFIX or "",
+  // "last_end":"none", "whole", "cut" or "failed"}.
   std::string recording_json();
 
   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",
@@ -221,7 +221,6 @@ private:
   void watch_from_words(const Bank &b, int64_t t_ms);
   void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
   double write_watch_gain();
-  std::vector<cf> &path_b(const Bank &b);
   void record_bank(const Bank &b);
   bool snr_due(int64_t t_ms) const;
   void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
@@ -278,7 +277,7 @@ private:
   bool _offset = false;      // off-centre tuning
   bool _dead = false;        // the DSP thread exited because the receiver stopped (cleared by open())
   bool _wedged = false;      // ... because the chip's C2H path wedged: only open() again recovers (RxGaveUp::Wedged)
-  Recording _rec;  // record(): the DSP thread writes it, the request is for any thread
+  Recording _rec;  // record(): the DSP thread hands it the banks, the request is for any thread
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
@@ -326,9 +325,8 @@ private:
   double _carrier_hz = 0;
   double _fe_fs = 0, _fe_shift = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
-  // (path_b(), watch_laid_out()).
+  // (watch_laid_out()).
   std::vector<cf> _iq, _iqb;
-  bool _iqb_fresh = false;    // _iqb is this bank's
   uint32_t _hole_seed = 1;    // the noise put in a watched bank's holes (watch_laid_out)
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).

@@ -177,20 +177,43 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   Under the numbers, **Developer options** shows four more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
   capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
-  only its own files there), where the phone's file app shows it and it can be shared. The DSP thread writes the
-  radio's debug recording (`native/radio/recording.h`, which the `record` extra also asks for: `.cs16`, `_b.cs16`,
-  `.seq`, `.json`, 320 MB a second at 40 MS/s) into the app's own folder, the quickest place for it. The app asks the
-  radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`: the
-  request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
+  only its own files there), where the phone's file app shows it and it can be shared. The radio writes its debug
+  recording (`native/radio/recording.h`, which the `record` extra also asks for: `.pk48`, `.seq`, `.json`) into the
+  app's own folder, the quickest place for it, on three threads: the DSP thread copies each bank's words (320 MB a
+  second at 40 MS/s) onto a queue (64 MB); a packer packs them losslessly as wifi-sdr's pk48
+  (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0; 1.3 to 3.3 times
+  smaller, a strong signal the least) into 4 MB chunks held in memory, up to half of the phone's free memory
+  (`MemAvailable`) and 1 GB; and a writer writes the chunks out as fast as the storage takes them, after the stream
+  part of the capture has ended if it must (the Signal tab then says "Writing to the phone"). Up to 1.1.0 the DSP
+  thread wrote the samples as two `.cs16` files, packed only once the recording had ended; on an LG G7 Android took
+  the first 3 s of a 10 s capture into its cache, then held the DSP thread up on every write, and the live stream and
+  the recording lost half of every 100 ms from there (19 % and 38 % of the banks, 2026-12-20). Now the DSP thread
+  never waits: only when the memory is full too does a bank find no room on the queue, and it is left out of the
+  recording alone, counted in its `.json` (`"left_out"`), and missing from its `.seq` as a bank lost on the way; the
+  Signal tab says what share of the capture was left out. The writer also sends what it has written to the storage
+  32 MB at a time and lets it go from Android's cache once it is there, so that a capture does not fill the cache
+  (2 GB for 10 s of a strong signal) and the phone does not reclaim it while the stream goes on. MEASURED on the
+  LG G7 (2026-12-20, 10 s captures at 40 MS/s, Combine, gain 30; banks missing from the `.seq`, and lost by the live
+  stream; logs/recq in the worktree it was made in):
+
+  | 10 s capture | noise (stream 15-23 counts) | strong NTSC on R8 beside the phone (1100 counts) |
+  |---|---|---|
+  | 1.1.0 (`.cs16` from the DSP thread) | 20.3 %, first hole at 4.1 s; picture lost the same | 32.8 %, first hole at 1.4 s; the same |
+  | queue + packer + writer, RAM held | 0 | 0.2 % (78 banks), 0, 1.2 % (one hole of 618): stalls of the DSP thread |
+  | ... and the cache let go | 0 | 0, 0 |
+
+  The G7's storage took the packed stream as fast as it came, 1.4 GB (noise) to 2.3 GB (strong, 1.39 to 1) in 10 s,
+  with at most 16 MB held in memory. The DSP thread's load rose from ~60 % to 70-95 % while it recorded (the other
+  two threads and the kernel's writing share the fast cores with it). The app
+  asks the radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`:
+  the request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
   adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
-  Once it has ended, a worker packs the two `.cs16` files losslessly as wifi-sdr's pk48
-  (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0) straight into the
-  zip, in the banks and to the instants the radio's `.json` gives, adds that `.json` (rewritten for the `.pk48`
-  in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples` and
-  `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
+  Once it has ended (its files written out), a worker puts the `.pk48` as it is into the zip, with its `.json` (in
+  the keys `wsdr_probe` writes for pk48: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples`
+  and `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
   for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
   it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
-  at the sample rate set and 200 MB more.
+  unpacked at the sample rate set and 200 MB more.
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
@@ -206,10 +229,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   | an empty channel, gain 15 | 3.18 | 2.62 | 3.10 | 3.46 |
   | MB of `.cs16` a second, Pixel 8 Pro | 1780 to 1820 (1040 on a middle core) | 75 to 85 | 5 to 6 | 90 to 110 |
 
-  So for 5 s at 40 MS/s (1.6 GB) pk48 leaves 0.5 to 1 GB, and the whole save (reading, packing, the zip into
-  Download/fpvDROID) took 0.9 s for 1 s of capture on the Pixel 8 Pro (2026-12-17, by the `pack` extra below): 4 to
-  5 s for 5 s. Zip's deflate alone took 20 to 28 s for 5 s and left a fifth more, its default level minutes. Deflate over the pk48 adds ~7 % for ten times the time: the samples are
-  stored in the zip as packed. The comparison tool and its runs: `logs/devopts/pkcmp.cpp` in the worktree it was made
+  So for 5 s at 40 MS/s (1.6 GB) pk48 leaves 0.5 to 1 GB (on the G7's field captures 2.1 to 1, and 1.3 to 1 for a
+  strong signal close by). In 1.1.0, which packed after the recording, the whole save (reading, packing, the zip into
+  Download/fpvDROID) took 0.9 s for 1 s of capture on the Pixel 8 Pro (2026-12-17). Zip's deflate alone took 20 to
+  28 s for 5 s and left a fifth more, its default level minutes. Deflate over the pk48 adds ~7 % for ten times the
+  time: the samples are stored in the zip as packed. The comparison tool and its runs: `logs/devopts/pkcmp.cpp` in the worktree it was made
   in (not in the repository). `--es pack NAME` makes a zip of a recording already in the app's folder (the `record`
   extra's, say), as the capture does.
 

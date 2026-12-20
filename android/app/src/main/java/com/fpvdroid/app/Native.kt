@@ -93,20 +93,13 @@ interface Engine {
     fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     /** What the card shown where there is no picture says: the chosen channel ("R8"), or "" for NO SIGNAL. */
     fun setCardLabel(label: String)
-    /** Debug: save the next [seconds] of watched IQ as [prefix].cs16 + .json. */
+    /** Save the next [seconds] of watched IQ as [prefix].pk48, .json and .seq (native/radio/recording.h). */
     fun record(seconds: Double, prefix: String)
     /**
      * How [record]'s recordings stand, as JSON ([RecordingProgress] reads it; native Radio::recording_json): the
      * radio open or not.
      */
     fun recording(): String
-    /**
-     * A recording's two antennas, [a] (PREFIX.cs16) and [b] (PREFIX_b.cs16; "": none), packed losslessly as
-     * wifi-sdr's pk48 (native/radio/capture_pack.h): [samples] of them in banks of [bankSamples] (a multiple of 32),
-     * handed to [sink] as they come, on this thread. The bytes packed; -1: not packed (the sink's exception, if it
-     * threw one, comes through instead). Slow (a second or two a GB): not on the UI thread.
-     */
-    fun packCapture(a: String, b: String, samples: Long, bankSamples: Int, sink: PackSink): Long
     /** What the radio says of itself, as JSON: [RadioStatus.parse] reads it. */
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
@@ -131,11 +124,6 @@ interface Engine {
         @Volatile var standIn: Engine? = null
         fun get(): Engine = standIn ?: Native
     }
-}
-
-/** Where [Engine.packCapture] puts what it packs: [len] bytes of [buf], with [read] bytes of the .cs16 files read so far. */
-fun interface PackSink {
-    fun packed(buf: ByteArray, len: Int, read: Long)
 }
 
 /**
@@ -204,7 +192,6 @@ object Native : Engine {
     external override fun setCardLabel(label: String)
     external override fun record(seconds: Double, prefix: String)
     external override fun recording(): String
-    external override fun packCapture(a: String, b: String, samples: Long, bankSamples: Int, sink: PackSink): Long
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
     external override fun redraw()

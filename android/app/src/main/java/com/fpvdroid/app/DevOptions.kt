@@ -75,10 +75,13 @@ internal class DevOptions(
         captureRow.detailView.text = when (c) {
             CaptureState.Idle -> res.getString(R.string.dev_capture_detail)
             is CaptureState.Waiting -> res.getString(R.string.dev_capture_waiting)
-            is CaptureState.Capturing -> res.getString(R.string.dev_capture_progress, c.doneS, c.totalS)
+            is CaptureState.Capturing ->
+                if (c.writingOut) res.getString(R.string.dev_capture_writing, (c.written * 100).roundToInt())
+                else res.getString(R.string.dev_capture_progress, c.doneS, c.totalS)
             is CaptureState.Saving -> res.getString(R.string.dev_capture_saving, DevFolder.PATH, (c.share * 100).roundToInt())
             is CaptureState.Saved -> res.getString(if (c.whole) R.string.dev_capture_saved else R.string.dev_capture_saved_cut,
-                c.name, sizeWords(res, c.bytes))
+                c.name, sizeWords(res, c.bytes)) +
+                if (c.leftOutPercent > 0) ". " + res.getString(R.string.dev_capture_left_out, c.leftOutPercent) else ""
             is CaptureState.Failed -> c.why
         }
         captureButton.text = res.getString(when (c) {
