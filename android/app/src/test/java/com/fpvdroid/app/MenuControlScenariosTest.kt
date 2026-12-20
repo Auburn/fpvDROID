@@ -152,6 +152,77 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
+    fun dvrTabShowsTheSpaceFreeAndKeepsTheClipsToALimit() {
+        fake.clips = DvrClips(3, 31_400_000_000, 552_400, free = 41_234_000_000)
+        running()
+        showTab(R.string.tab_dvr)
+        val row = control(R.string.dvr_recordings).parent as SettingRow
+        waitUntil("the clips counted") { row.detailView.text.toString() != DvrFolder.PATH }
+        assertEquals("3 clips · 31.4 GB · 9 min 12 s in Movies/fpvDROID\n41.2 GB free on this phone",
+            row.detailView.text.toString())
+        assertEquals(emptyList<Long>(), fake.keepAsked.toList())   // all kept: nothing is asked to go
+        val keepButton = control(R.string.dvr_keep) as android.widget.TextView
+        assertEquals("All", keepButton.text.toString())
+        fun choose(label: String) {
+            click(keepButton)
+            val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            val at = (0 until chooser.listView.count).first { chooser.listView.adapter.getItem(it).toString() == label }
+            chooser.listView.performItemClick(null, at, 0)
+        }
+        // under what the clips come to: asked first, and Cancel keeps them all
+        choose("20 GB")
+        var confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertEquals("The clips come to 31.4 GB. The oldest are deleted now, until the rest fit in 20 GB.",
+            org.robolectric.Shadows.shadowOf(confirm).message.toString())
+        confirm.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick()
+        settle()
+        assertEquals(0, savedSettings().dvrKeepGb)
+        assertEquals("All", keepButton.text.toString())
+        // Delete: kept, and the oldest beyond it go at once, said as a saved clip is
+        fake.kept = DvrClips(2, 12_100_000_000, 0)
+        fake.clips = DvrClips(1, 4_300_000_000, 200_000, free = 53_334_000_000)
+        choose("20 GB")
+        confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("the clips counted again") { row.detailView.text.startsWith("1 clip ") }
+        assertEquals(20, savedSettings().dvrKeepGb)
+        assertEquals("20 GB", keepButton.text.toString())
+        assertEquals(listOf(20_000_000_000L), fake.keepAsked.toList())
+        assertEquals("Deleted 2 oldest clips (12.1 GB) to keep within 20 GB",
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        assertTrue(row.detailView.text.endsWith("53.3 GB free on this phone"))
+        // above what they come to: no question; each count keeps to the limit
+        fake.kept = DvrClips(0, 0, 0)
+        choose("5 GB")
+        waitUntil("asked to keep 5 GB") { fake.keepAsked.size == 2 }
+        assertEquals(5_000_000_000L, fake.keepAsked.last())
+        assertEquals(5, savedSettings().dvrKeepGb)
+        // the presets, then a custom figure, checked
+        click(keepButton)
+        val presets = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertEquals(listOf("All", "1 GB", "5 GB", "20 GB", "Custom..."),
+            (0 until presets.listView.count).map { presets.listView.adapter.getItem(it).toString() })
+        presets.dismiss()
+        choose("Custom...")
+        val editor = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val field = views(editor.window!!.decorView).filterIsInstance<android.widget.EditText>().single()
+        assertEquals("5", field.text.toString())
+        field.setText("0")
+        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        assertTrue(editor.isShowing)
+        field.setText("35")
+        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        assertTrue(!editor.isShowing)
+        waitUntil("asked to keep 35 GB") { fake.keepAsked.size == 3 }
+        assertEquals("35 GB", keepButton.text.toString())
+        // back to All: nothing more is asked to go
+        choose("All")
+        settle()
+        assertEquals(0, savedSettings().dvrKeepGb)
+        assertEquals(3, fake.keepAsked.size)
+    }
+
+    @Test
     fun bitrateEditorValidatesTheEncoderRangeAndOnlyChangesSubsequentClips() {
         running()
         fake.locked = true

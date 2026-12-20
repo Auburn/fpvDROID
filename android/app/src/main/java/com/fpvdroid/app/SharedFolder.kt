@@ -1,6 +1,7 @@
 package com.fpvdroid.app
 
 import android.content.ActivityNotFoundException
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -55,6 +56,14 @@ internal class SharedFolder(
     fun query(context: Context, columns: Array<String>, each: (Cursor) -> Unit) {
         context.contentResolver.query(collection, columns, "${MediaColumns.RELATIVE_PATH} = ?", arrayOf("$path/"), null)
             ?.use { c -> while (c.moveToNext()) each(c) }
+    }
+
+    /** The file of this install's there with MediaStore id [id] deleted; false: it was not (gone already, or not
+     * this install's to delete). */
+    fun delete(context: Context, id: Long): Boolean = try {
+        context.contentResolver.delete(ContentUris.withAppendedId(collection, id), null, null) == 1
+    } catch (_: SecurityException) {
+        false
     }
 
     /**

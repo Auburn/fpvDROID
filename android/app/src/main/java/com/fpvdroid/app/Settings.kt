@@ -71,6 +71,8 @@ class Settings(private val prefs: SharedPreferences) {
     var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
     var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)
     val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)
+    var dvrKeepGb by pref("dvr_keep_gb", 0)                  // the clips kept to this many GB, the oldest deleted (0: all)
+    val dvrKeepBytes get() = dvrKeepGb * 1_000_000_000L
     var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9

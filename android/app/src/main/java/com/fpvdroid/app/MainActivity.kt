@@ -131,7 +131,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 refresh()
             }
         }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
-            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) })
+            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) },
+            deletedWords = { gone, keepGb ->
+                resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
+                    sizeWords(resources, gone.bytes), getString(R.string.dvr_keep_gb, keepGb))
+            })
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
@@ -451,6 +455,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onDvrTab() = dvr.countClips()
+    override fun onDvrKeep() = dvr.countClips()
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double) {

@@ -38,6 +38,13 @@ class FakeEngine : Engine, Recorder {
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
     var clips = DvrClips(0, 0, 0)
     override fun clips() = clips
+    /** The limits [keep] was asked for, in bytes; what it says it deleted is [kept] (none by default). */
+    val keepAsked = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    @Volatile var kept = DvrClips(0, 0, 0)
+    override fun keep(bytes: Long): DvrClips {
+        keepAsked += bytes
+        return kept
+    }
     override fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
         clipStd = std
         clipWide = wide

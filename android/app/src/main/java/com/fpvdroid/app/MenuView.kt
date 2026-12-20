@@ -117,6 +117,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onSpectrumSpan() {}
         /** The DVR tab was opened: its count of the clips is wanted ([setDvrClips]). */
         fun onDvrTab() {}
+        /** The space kept for the DVR's clips was changed ([Settings.dvrKeepGb]): the oldest beyond it are to go. */
+        fun onDvrKeep() {}
         /** Developer options: capture the next [seconds] of the watched channel's IQ ([DevTools.startCapture]). */
         fun onCapture(seconds: Double) {}
         /** ... take back a capture still waiting for samples. */
@@ -240,7 +242,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.DVR -> page().also { dvrPage = DvrPage(it, s) { state.record.std } }
+            Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrKeep) { state.record.std } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
