@@ -21,11 +21,6 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr double kFs = 40e6;   // HDZero is only ever watched at 40 MS/s
-// The adapter's bank in pairs, and its quarters (wsdr::BankMeta::holes): the first kQuarterAt pairs (its prefix, which
-// comes with the trailer), then data packet k's kQuarterPairs from kQuarterAt + k x kQuarterPairs.
-constexpr size_t kBankPairs = wsdr::Stream8822b::kBankBytes / 8, kQuarterAt = wsdr::Stream8822b::kPrefix / 8,
-                 kQuarterPairs = wsdr::Stream8822b::kChunk / 8;
-static_assert(kQuarterAt + 4 * kQuarterPairs == kBankPairs);
 constexpr int kAvgCycles = 8;  // scattered-pilot cycles the front end's channel estimate averages
 // When a frame's lines were taken, from the bank whose symbols completed it: its last line in the symbol that
 // completed its stream (the next frame's symbol 2: mode.h TAIL_END), which the equalizer takes half its channel
@@ -43,11 +38,9 @@ int64_t ms_now() {
 // up, kDmaBothPaths8822b), the 12-bit value x 16 as .cs16 recordings have it. "Is there a path B" is asked once,
 // and each layout has its loop through plain pointers: asked at every sample, the loop stays scalar on arm64 (18
 // instructions a sample where these are 4, 8 samples a pass).
-void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> *b, size_t lead) {
-  const size_t ns = data.size() / 8;
+void unpack16(const uint8_t *p, size_t ns, std::vector<int16_t> &a, std::vector<int16_t> *b, size_t lead) {
   a.resize(2 * ns);
   if (b) b->resize(lead + 2 * ns);
-  const uint8_t *p = data.data();
   int16_t *pa = a.data();
   if (!b) {
     for (size_t i = 0; i < ns; i++) {
@@ -227,13 +220,30 @@ HdzWatch::~HdzWatch() {
   for (auto &t : _threads) t.join();
 }
 
-// One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
-HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, uint8_t holes) {
-  fill_lost(missing, words.size() / 8, t_sampled);
-  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
-  if (_iq.size() != 2 * kBankPairs) holes = 0;  // (only the adapter's banks have its quarters)
-  const HdzLevel::Looked level = holes ? stand_in(holes) : read_level();
-  const size_t pairs = _iq.size() / 2;
+// One bank of the watch: what came of it on to the front end, and placeholders for what did not, the banks lost before
+// it and its own holes (BankHoles::runs: a bank without holes is one run, all of it). A hole is lost samples like any
+// others: the front end is told of them the same way, and neither the level nor Best's selector nor the band's probe
+// is shown them.
+HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, BankHoles holes) {
+  const size_t pairs = words.size() / 8;
+  fill_lost(missing, pairs, t_sampled);
+  HdzLevel::Looked level;
+  uint32_t seed = static_cast<uint32_t>(_holed);
+  holes.runs(pairs, [&](size_t from, size_t to, bool hole) {
+    const double t = t_sampled - static_cast<double>(pairs - to) / kFs;  // when the run's last sample was taken
+    if (!hole) level += came(words.data() + 8 * from, to - from, t);
+    else if (_setup.fill_lost) stand_in(to - from, t, seed);
+  });
+  if (holes && _setup.fill_lost && ++_holed % 256 == 1)
+    KP_LOGI("radio: hdz %llu banks with holes stood in for", static_cast<unsigned long long>(_holed));
+  return level;
+}
+
+// `pairs` samples that came, in their 64-bit words: unpacked, their level read, the antenna taken (Best), resampled, on
+// to the front end.
+HdzLevel::Looked HdzWatch::came(const uint8_t *words, size_t pairs, double t_sampled) {
+  unpack16(words, pairs, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
+  const HdzLevel::Looked level = read_level();
   int16_t *const iq_b = uses_b() ? _iq_b.data() + kBLead : nullptr;
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
     _sel.process(_iq.data(), iq_b, pairs, _fe_locked, _fe_reading);
@@ -244,76 +254,27 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
   // the band the samples show (dsp/hdz/band.h), and band() tells the radio to make the watch again for it
   if (_fe_locked) _probe.locked();
   else _band = _probe.push(_band, _iq.data(), iq_b, pairs);
-  if (!holes) {
-    send_bank(pairs, t_sampled, false);
-    return level;
-  }
-  // in pieces: the runs of quarters that came (the bank's first 16 pairs, its prefix, with quarter 0), and the holes
-  size_t from = 0;
-  for (int k = 0; k < 4; k++) {
-    const bool hole = holes >> k & 1;
-    const size_t to = k == 3 ? pairs : kQuarterAt + (k + 1) * kQuarterPairs;
-    if (k < 3 && hole == bool(holes >> (k + 1) & 1)) continue;  // (the run goes on)
-    const size_t at = hole ? std::max(from, kQuarterAt) : from;  // a hole at quarter 0 begins after the prefix
-    if (at > from) send_span(from, at - from, t_sampled - double(pairs - at) / kFs, false);
-    send_span(at, to - at, t_sampled - double(pairs - to) / kFs, hole);
-    from = to;
-  }
+  send_bank(pairs, t_sampled, false);
   return level;
-}
-
-HdzLevel::Looked HdzWatch::stand_in(uint8_t holes) {
-  HdzLevel::Looked level;
-  int16_t *const b = uses_b() ? _iq_b.data() + kBLead : nullptr;
-  uint32_t seed = static_cast<uint32_t>(_holed);
-  size_t from = 0;
-  for (int k = 0; k <= 4; k++) {
-    if (k < 4 && !(holes >> k & 1)) continue;
-    const size_t to = k < 4 ? kQuarterAt + k * kQuarterPairs : kBankPairs;
-    if (to > from) {  // what came, up to this hole
-      const HdzLevel::Looked l = HdzLevel::look(_iq.data() + 2 * from, b ? b + 2 * from : nullptr, to - from);
-      level.power_a += l.power_a, level.power_b += l.power_b, level.samples += l.samples;
-    }
-    if (k == 4) break;
-    hdz::placeholders(_iq.data() + 2 * to, 2 * kQuarterPairs, seed);
-    if (b) hdz::placeholders(b + 2 * to, 2 * kQuarterPairs, seed);
-    from = to + kQuarterPairs;
-  }
-  if (++_holed % 256 == 1) KP_LOGI("radio: hdz %llu banks with holes stood in for", static_cast<unsigned long long>(_holed));
-  return note_level(level);
-}
-
-void HdzWatch::send_span(size_t from, size_t pairs, double t_sampled, bool lost) {
-  Block blk;
-  blk.t_sampled = t_sampled;
-  blk.lost = lost;
-  blk.y = _ypool.take();
-  blk.y.resize(_rs.capacity(pairs));
-  blk.y.resize(_rs.process(_iq.data() + 2 * from, pairs, blk.y.data()));
-  if (two()) {  // (a copy of B's piece, with its room: Block::iq_b)
-    blk.iq_b = _bpool.take();
-    blk.iq_b.resize(kBLead + 2 * pairs);
-    std::memcpy(blk.iq_b.data() + kBLead, _iq_b.data() + kBLead + 2 * from, 2 * pairs * sizeof(int16_t));
-    _bq.push_waiting(std::move(blk));
-  } else {
-    to_front_end(std::move(blk));
-  }
 }
 
 void HdzWatch::fill_lost(uint64_t missing, size_t pairs, double t_sampled) {
   if (!_setup.fill_lost || missing == 0 || pairs == 0 || missing > hdz::kLostMost / pairs) return;
   uint32_t seed = static_cast<uint32_t>(_filled);
-  for (uint64_t k = 0; k < missing; k++) {
-    _iq.resize(2 * pairs);
-    hdz::placeholders(_iq.data(), _iq.size(), seed);
-    if (uses_b()) {
-      _iq_b.resize(kBLead + 2 * pairs);
-      hdz::placeholders(_iq_b.data() + kBLead, 2 * pairs, seed);
-    }
-    send_bank(pairs, t_sampled, true);
-  }
+  for (uint64_t k = 0; k < missing; k++) stand_in(pairs, t_sampled, seed);
   _filled += missing;
   if (_filled % 256 < missing) KP_LOGI("radio: hdz %llu lost banks stood in for", static_cast<unsigned long long>(_filled));
+}
+
+// `pairs` samples that never came: placeholders in their place, on to the front end as such.
+void HdzWatch::stand_in(size_t pairs, double t_sampled, uint32_t &seed) {
+  _iq.resize(2 * pairs);
+  hdz::placeholders(_iq.data(), _iq.size(), seed);
+  if (uses_b()) {
+    _iq_b.resize(kBLead + 2 * pairs);
+    hdz::placeholders(_iq_b.data() + kBLead, 2 * pairs, seed);
+  }
+  send_bank(pairs, t_sampled, true);
 }
 
 void HdzWatch::send_bank(size_t pairs, double t_sampled, bool lost) {
@@ -334,10 +295,7 @@ void HdzWatch::send_bank(size_t pairs, double t_sampled, bool lost) {
 
 // The bank's level sums (HdzLevel), into the status's stretch.
 HdzLevel::Looked HdzWatch::read_level() {
-  return note_level(HdzLevel::look(_iq.data(), uses_b() ? _iq_b.data() + kBLead : nullptr, _iq.size() / 2));
-}
-
-HdzLevel::Looked HdzWatch::note_level(const HdzLevel::Looked &l) {
+  const HdzLevel::Looked l = HdzLevel::look(_iq.data(), uses_b() ? _iq_b.data() + kBLead : nullptr, _iq.size() / 2);
   _lv.add(l);
   if (const std::optional<HdzLevel::Read> r = _lv.stretch(kFs)) {
     std::lock_guard<std::mutex> lk(_sm);

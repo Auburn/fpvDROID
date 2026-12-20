@@ -27,6 +27,7 @@
 #include <thread>
 #include <vector>
 
+#include "bank_holes.h"
 #include "iq_file.h"
 #include "receiver.h"
 #include "recording_meta.h"
@@ -264,11 +265,9 @@ void Receiver::worker() {
       gap = 0;
       m.holes = 0;
       if (g_sim->holes_every && run_banks > 4 && run_banks % g_sim->holes_every == g_sim->holes_every / 2) {
-        static const uint8_t kPatterns[] = {0x1, 0x2, 0x4, 0x8, 0x3, 0x6, 0xC, 0x5, 0xA, 0x9};
-        m.holes = kPatterns[run_banks / g_sim->holes_every % std::size(kPatterns)];
-        for (int k = 0; k < 4; k++)
-          if (m.holes >> k & 1)
-            std::memset(bank.data() + Stream8822b::kPrefix + k * Stream8822b::kChunk, 0, Stream8822b::kChunk);
+        const kp::BankHoles holes = kp::BankHoles::pattern(run_banks / g_sim->holes_every);
+        holes.zero(bank.data());
+        m.holes = holes.bits;
       }
       _sink(bank.data(), bank.size(), m);
       std::lock_guard<std::mutex> l(_m);

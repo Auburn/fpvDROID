@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "band.h"
+#include "bank_holes.h"
 #include "blocks.h"
 #include "cases.h"
 #include "hdz.h"
@@ -668,6 +669,88 @@ static void a_lost_bank_costs_no_frame() {
       CHECK(frames[2] >= frames[1] + frames[0] / 4);
       CHECK(worst >= 0.98);  // (out of place they are 0.5 to 0.8 as sent)
       if (mode == &hdz::k720p60) CHECK(cut == 0);
+    }
+  }
+}
+
+// A bank the stream hands on with holes (radio/bank_holes.h: a quarter or two of it lost on the way) reaches the front
+// end as the watch gives it: what came of it pushed, placeholders for each hole (push_lost). A bank in 37 so, every
+// pattern of one and two holes in turn. And runs of placeholders 16 samples apart: a bank's last quarter and the next
+// bank's first, and every other time a bank lost whole and the next one's first quarter. There a symbol can lie nearly
+// all in the first run and be taken when the second is the last one pushed: it is a lost symbol all the same
+// (LostRuns keeps more than the last run). That is about nine banks hit in a frame of 720p60, far more than a phone's
+// stream has: a frame whose header went with one is not given, and most still are. None comes with cells that are
+// neither a lost symbol's nor as sent: not out of place, and no symbol's worth of them from placeholders. MEASURED
+// (2026-12-20): as sent 0.996 to 0.999 of them, 9 to 16 in a row not (beside a hole, a symbol with a few placeholders
+// in it); with the last run kept alone, 540p60 had 29 and 30 in a row, the cells of a lost symbol not told; with no
+// symbol told, 151 to 271 in a row and 0.52 to 0.91 as sent. In both bands, with one antenna and two combined.
+static void a_holed_bank_costs_no_frame() {
+  const auto on_the_way = [](size_t k, bool &lost) -> kp::BankHoles {
+    const size_t at = k % 37, n = k / 37;
+    lost = k > 400 && at == 30 && n % 2 == 0;
+    if (k <= 400) return {};
+    if (at == 17) return kp::BankHoles::pattern(n);
+    if (at == 25) return {0x8};
+    if (at == 26 || (at == 31 && n % 2 == 0)) return {0x1};
+    return {};
+  };
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30, &hdz::k540p60}) {
+    for (const Ants ants : {Ants::A, Ants::Combine}) {
+      const double secs = mode == &hdz::k1080p30 ? 1.0 : 0.5;
+      int frames[2] = {};  // the banks whole, with holes
+      double worst = 1;    // with holes: the frames after the first ten, the share as sent of the cells given that are
+                           // not a lost symbol's
+      size_t longest = 0;  // ... and the most of them in a row that are not as sent
+      for (int arm = 0; arm < 2; arm++) {
+        hdztx::Options o;
+        o.mode = mode;
+        o.offset_hz = 1e6;
+        o.snr_db = 30;
+        hdztx::Transmitter tx(o);
+        const bool two = ants == Ants::Combine;
+        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        fe.set_doubt(true);
+        hdz::AntennaPrep prep;
+        Sent sent{tx};
+        const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+          if (arm == 1 && frames[arm] >= 10) {
+            const int which = sent.nearest(cells, n, m).frame;
+            size_t seen = 0, right = 0, row = 0;
+            for (size_t i = 0; which >= 0 && i < n; i++) {
+              if ((cells[i] & hdz::kAllDoubts) == hdz::kAllDoubts) continue;
+              const bool as_sent = (cells[i] & hdz::kCellBits) == sent.frames[size_t(which)][i];
+              seen++, right += as_sent;
+              row = as_sent ? 0 : row + 1;
+              longest = std::max(longest, row);
+            }
+            worst = std::min(worst, double(right) / double(std::max<size_t>(seen, 1)));
+          }
+          frames[arm]++;
+        };
+        constexpr size_t kBank = kp::BankHoles::kBank;
+        std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
+        for (size_t k = 0; k * kBank < size_t(secs * hdztx::kFs); k++) {
+          tx.next(a.data(), two ? b.data() : nullptr, kBank);
+          bool lost = false;
+          const kp::BankHoles holes = on_the_way(k, lost);
+          if (arm == 1 && lost) {
+            fe.push_lost(kBank, on_frame);
+            continue;
+          }
+          if (two) prep.process(b.data(), kBank);
+          (arm == 1 ? holes : kp::BankHoles{}).runs(kBank, [&](size_t from, size_t to, bool hole) {
+            if (hole) fe.push_lost(to - from, on_frame);
+            else fe.push(a.data() + 2 * from, to - from, on_frame, two ? b.data() + 2 * from : nullptr);
+          });
+        }
+      }
+      if (g_verbose)
+        std::printf("%s, %s, banks with holes: frames %d whole, %d with the holes (the cells given as sent: worst %.4f, "
+                    "%zu in a row not)\n",
+                    mode->name, ants == Ants::A ? "one antenna" : "two combined", frames[0], frames[1], worst, longest);
+      CHECK(frames[1] >= frames[0] * 3 / 5);
+      CHECK(worst >= 0.98);
+      CHECK(longest <= 22);
     }
   }
 }
@@ -1777,6 +1860,7 @@ static const TestCase kCases[] = {
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
     KP_CASE(a_lost_bank_costs_no_frame),
+    KP_CASE(a_holed_bank_costs_no_frame),
     KP_CASE(missing_samples_keep_the_lock),
     KP_CASE(a_header_like_run_after_a_break),
     KP_CASE(what_a_frames_word_proves),

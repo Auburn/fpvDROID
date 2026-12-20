@@ -11,6 +11,7 @@
 
 #include "datalink.h"
 #include "doubt.h"
+#include "lost_runs.h"
 #include "mode.h"
 #include "mrc.h"
 #include "resample.h"
@@ -331,10 +332,9 @@ class FrontEnd {
   // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
   // the end, so that the members above stay where they were)
   Mrc mrc_;
-  // The last run of placeholders (samples()), in samples as ny_ counts them (sync side; here at the end, as the two
-  // above)
-  uint64_t lost_from_ = 0, lost_to_ = 0;
-  uint64_t lost_before_[2] = {0, 0};  // the run of placeholders before that one: from, to
+  // The runs of placeholders lately pushed (samples()), in samples as ny_ counts them (sync side; here at the end, as
+  // the two above)
+  LostRuns lost_;
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;

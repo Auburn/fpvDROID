@@ -17,6 +17,7 @@
 #include "blocks.h"
 #include "doubt.h"
 #include "hdz_tx.h"
+#include "lost_runs.h"
 #include "mode.h"
 #include "skip_count.h"
 #include "symbol_kind.h"
@@ -793,8 +794,32 @@ static void the_frames_count_of_symbols_passed_over() {
   }
 }
 
+// The runs of placeholders the front end was lately given (lost_runs.h), for whoever asks whether placeholders are
+// among the samples it reads. Placeholders that follow on from the last are one run with it. A run before the last is
+// still known, also one that ended 16 samples before it began (a bank's last quarter lost, and the next bank's first):
+// the last LostRuns::kRuns of them, and no more.
+static void the_runs_of_placeholders() {
+  hdz::LostRuns r;
+  CHECK(!r.among(0, 1e12));
+  r.add(1000, 500);
+  CHECK(r.among(1499, 1600) && !r.among(1500, 1600) && r.among(0, 1001) && !r.among(0, 1000));
+  r.add(1500, 100);  // more of the same run
+  CHECK(r.among(1550, 1560) && r.among(900, 1001) && !r.among(1600, 1700));
+  r.add(1616, 2000);  // another, 16 samples on
+  CHECK(r.among(1400, 1610) && r.among(1610, 1620) && !r.among(1600, 1616) && r.among(1500, 1700));
+  hdz::LostRuns q;
+  const auto at = [](int i) { return 10000.0 * (i + 1); };
+  for (int i = 0; i <= hdz::LostRuns::kRuns; i++) q.add(static_cast<uint64_t>(at(i)), 100);
+  CHECK(!q.among(at(0), at(0) + 100));  // (the oldest of one more than it keeps)
+  for (int i = 1; i <= hdz::LostRuns::kRuns; i++) CHECK(q.among(at(i) + 50, at(i) + 60) && !q.among(at(i) + 100, at(i) + 200));
+  hdz::LostRuns first;  // (a run from the very first sample)
+  first.add(0, 64);
+  CHECK(first.among(0, 1) && first.among(63, 100) && !first.among(64, 100));
+}
+
 int main() {
   the_vtx_says_its_mode();
+  the_runs_of_placeholders();
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
   where_pictures_are_taken_from();

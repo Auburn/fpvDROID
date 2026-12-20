@@ -107,16 +107,16 @@ struct Played {
 // After a wait the pace is the adapter's again. A watch that keeps up seldom waits (built plain: a few banks a watch,
 // while the decoder finishes the frame before, 4 ms at most). A wait of 2 s is a play's last: a watch that stands
 // still fails the checks, it does not hang them.
-// left_out: which banks (counted on through the rounds) are lost on the way and never reach the watch; the bank
-// after them goes with how many were (HdzWatch::bank's `missing`, as the radio counts them: BankOrder).
-// holes: the quarters of a bank lost on the way (wsdr::BankMeta::holes), zeros in their place as the stream hands such
-// a bank on; told: the watch is told which (else it has the zeros as samples).
-struct Holes {
-  std::function<uint8_t(size_t)> of;
-  bool told = true;
+// on_the_way: what becomes of a bank (counted on through the rounds) on its way to the watch. Lost, it never reaches
+// it, and the bank after it goes with how many were (HdzWatch::bank's `missing`, as the radio counts them: BankOrder).
+// Or it comes with holes: quarters lost, zeros in their place as the stream hands such a bank on, and the watch told
+// which (BankHoles).
+struct OnTheWay {
+  bool lost = false;
+  BankHoles holes = {};
 };
 static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_for_decoder = true,
-                   const std::function<bool(size_t)> &left_out = nullptr, const Holes &holes = {}) {
+                   const std::function<OnTheWay(size_t)> &on_the_way = nullptr) {
   using Clock = std::chrono::steady_clock;
   const auto behind = [&] {
     const HdzWatch::Queued q = watch.queued();
@@ -140,22 +140,15 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
         } while (waits && behind());
         waited += Clock::now() - tw;
       }
-      if (left_out && left_out(n - 1)) {
+      const OnTheWay way = on_the_way ? on_the_way(n - 1) : OnTheWay{};
+      if (way.lost) {
         missing++;
         continue;
       }
       const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-      const uint8_t h = holes.of ? holes.of(n - 1) : 0;
-      if (h) {
-        std::vector<uint8_t> holed = bank;
-        for (int k = 0; k < 4; k++)
-          if (h >> k & 1)
-            std::memset(holed.data() + wsdr::Stream8822b::kPrefix + k * wsdr::Stream8822b::kChunk, 0,
-                        wsdr::Stream8822b::kChunk);
-        level.add(watch.bank(holed, now, std::exchange(missing, 0), holes.told ? h : 0));
-      } else {
-        level.add(watch.bank(bank, now, std::exchange(missing, 0)));
-      }
+      std::vector<uint8_t> holed;
+      if (way.holes) holed = bank, way.holes.zero(holed.data());
+      level.add(watch.bank(way.holes ? holed : bank, now, std::exchange(missing, 0), way.holes));
       if (const std::optional<HdzLevel::Read> lv = level.stretch(40e6)) played.levels++, played.level = lv->rms();
     }
   played.waited_s = std::chrono::duration<double>(waited).count();
@@ -553,7 +546,7 @@ static void a_watch_through_lost_banks() {
         frames++;
         if (std::abs(f.data[(100 * f.width + 60) * 4] - 191) > 8) bad++;  // (the card's first bar: 75 % grey)
       });
-      play(watch, banks, 1, true, left_out);
+      play(watch, banks, 1, true, [&](size_t seq) { return OnTheWay{left_out(seq)}; });
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     pictures[fill] = frames, wrong += fill ? bad.load() : 0;
@@ -567,45 +560,70 @@ static void a_watch_through_lost_banks() {
   CHECK(wrong == 0);
 }
 
-// Banks with a quarter or two lost on the way (wsdr::BankMeta::holes: the stream hands them on with zeros there, where
-// it once dropped them), as often as the lost banks above, every pattern of one or two holes in turn. Told of them, the
-// watch stands placeholders in for the holes as for a lost bank (HdzWatch::stand_in): every picture after the lock
-// comes, the test card each time, with both antennas through the decoder too (the bank goes on in pieces). As many as
-// with the same banks lost whole and stood in for, and the level the gain reads is not pulled down by the zeros.
+// Banks with a quarter or two lost on the way (BankHoles: the stream hands them on with zeros there, where it once
+// dropped them), as often as the lost banks above, every pattern of one or two holes in turn; and now and then a
+// bank's last quarter and the next bank's first, two runs of placeholders 16 samples apart. The watch stands
+// placeholders in for the holes as for a lost bank, what came of the bank going on around them: every picture after
+// the lock comes, and each is the test card all over, with one antenna, with both through the decoder and with the
+// better one taken. As many as with the same banks lost whole and stood in for, and the level the gain reads is not
+// pulled down by the zeros.
 static void a_watch_through_holed_banks() {
   constexpr double kPlay = 0.5;
   const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kPlay);
-  const auto hit = [](size_t seq) { return seq * kBank > 0.1 * hdztx::kFs && seq % 37 == 17; };
-  const uint8_t patterns[] = {0x1, 0x2, 0x4, 0x8, 0x3, 0x6, 0xC, 0x5, 0xA, 0x9};
-  const auto of = [&](size_t seq) { return hit(seq) ? patterns[seq / 37 % std::size(patterns)] : uint8_t{0}; };
+  const auto holes_of = [](size_t seq) -> BankHoles {
+    if (seq * kBank <= 0.1 * hdztx::kFs) return {};
+    if (seq % 37 == 17) return BankHoles::pattern(seq / 37);
+    if (seq % 111 == 60) return {0x8};
+    if (seq % 111 == 61) return {0x1};
+    return {};
+  };
   const int sent = static_cast<int>(kPlay * hdz::k720p60.fps());
-  for (const Diversity antennas : {Diversity::Off, Diversity::Combine}) {
-    // holes told, zeros taken for samples, the bank lost whole and stood in for
-    int pictures[3] = {}, wrong[3] = {};
-    double level[3] = {};
-    for (int arm = 0; arm < 3; arm++) {
+  std::vector<uint8_t> card;  // the card: the last picture of the banks as they are
+  {
+    HdzWatch::Settings settings;
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Wide, true}, settings, [&](const Frame &f) {
+      card.assign(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4);
+    });
+    play(watch, banks, 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  for (const Diversity antennas : {Diversity::Off, Diversity::Combine, Diversity::Best}) {
+    int pictures[2] = {}, wrong[2] = {}, most_off[2] = {};  // the holes told; the same banks lost whole
+    double level[2] = {};
+    for (int arm = 0; arm < 2; arm++) {
       HdzWatch::Settings settings;
-      std::atomic<int> frames{0}, bad{0};
+      std::atomic<int> frames{0}, bad{0}, most{0};
+      bool whole = false;  // a picture has been the card (the first ones are not yet all of it)
       Played played;
       {
         HdzWatch watch({kOffsetHz, antennas, true, hdz::Band::Wide, true}, settings, [&](const Frame &f) {
           frames++;
-          if (std::abs(f.data[(100 * f.width + 60) * 4] - 191) > 8) bad++;  // (the card's first bar: 75 % grey)
+          int off = 0;  // its points far off the card's: every 4th of every 4th line, by their first colour
+          for (int y = 0; y < f.height; y += 4)
+            for (int x = 0; x < f.width; x += 4) {
+              const size_t at = (static_cast<size_t>(y) * f.width + x) * 4;
+              off += at >= card.size() || std::abs(f.data[at] - card[at]) > 48;
+            }
+          if (off <= 16) whole = true;
+          else if (whole) bad++, most = std::max(most.load(), off);
         });
-        played = arm == 2 ? play(watch, banks, 1, true, hit) : play(watch, banks, 1, true, nullptr, Holes{of, arm == 0});
+        played = play(watch, banks, 1, true, [&](size_t seq) {
+          const BankHoles holes = holes_of(seq);
+          return arm == 0 ? OnTheWay{false, holes} : OnTheWay{static_cast<bool>(holes)};
+        });
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
-      pictures[arm] = frames, wrong[arm] = bad, level[arm] = played.level;
+      pictures[arm] = frames, wrong[arm] = bad, most_off[arm] = most, level[arm] = played.level;
     }
     if (g_verbose)
-      std::printf("%s, a bank in 37 with holes: %d pictures of %d sent with them told (%d not the card), %d with the "
-                  "zeros as samples (%d), %d with those banks lost whole (%d); level %.1f, %.1f, %.1f\n",
-                  antennas == Diversity::Off ? "one antenna" : "combined", pictures[0], sent, wrong[0], pictures[1],
-                  wrong[1], pictures[2], wrong[2], level[0], level[1], level[2]);
+      std::printf("%s, a bank in 37 with holes: %d pictures of %d sent (%d not the card: %d of its points off at the "
+                  "most), %d with those banks lost whole (%d, %d); level %.1f, %.1f\n",
+                  antennas == Diversity::Off ? "one antenna" : antennas == Diversity::Combine ? "combined" : "the better",
+                  pictures[0], sent, wrong[0], most_off[0], pictures[1], wrong[1], most_off[1], level[0], level[1]);
     CHECK(pictures[0] >= sent - 6);  // (the lock, and the first frames that settle the mode)
-    CHECK(pictures[0] >= pictures[2] - 2);
+    CHECK(pictures[0] >= pictures[1] - 2);
     CHECK(wrong[0] == 0);
-    CHECK(std::abs(level[0] - level[2]) < 0.02 * level[2]);
+    CHECK(std::abs(level[0] - level[1]) < 0.02 * level[1]);
   }
 }
 
@@ -628,7 +646,7 @@ static void the_status_is_of_the_moment() {
     for (int r = 0; r < 4; r++)
       for (const auto &bank : banks) {
         std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
-        watch.bank(bank, std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), 0);
+        watch.bank(bank, std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), 0, {});
         const int had = given;  // (before the status is asked: a frame given since is not held against it)
         const int short_by = had - static_cast<int>(watch.status().fe.frames);
         asked++, behind += short_by > 1, most_behind = std::max(most_behind, short_by);
@@ -700,7 +718,7 @@ static void a_watch_cut_short(const Banks &banks) {
   std::atomic<int> frames{0};
   for (const Diversity d : {Diversity::Off, Diversity::Combine, Diversity::Best}) {
     HdzWatch watch({kOffsetHz, d, true}, settings, [&](const Frame &) { frames++; });
-    for (size_t i = 0; i < 300 && i < banks.size(); i++) watch.bank(banks[i], 0, 0);  // as fast as they go in
+    for (size_t i = 0; i < 300 && i < banks.size(); i++) watch.bank(banks[i], 0, 0, {});  // as fast as they go in
   }
   CHECK(frames >= 0);  // (it came back)
 }

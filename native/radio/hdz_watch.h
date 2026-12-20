@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "band.h"
+#include "bank_holes.h"
 #include "diversity.h"
 #include "hdz.h"
 #include "hdz_gain.h"
@@ -133,9 +134,9 @@ public:
   // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
   // missing: banks the stream lost between the one before and this one (BankOrder; 0: it follows on). Placeholders
   // of their length stand in for them (fill_lost), so that the symbols after them come when they are due.
-  // holes: quarters of this bank lost on the way, zeros in their place (wsdr::BankMeta::holes): stood in for the same
-  // way (stand_in), and left out of the level.
-  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, uint8_t holes = 0);
+  // holes: quarters of this bank lost on the way, zeros in their place (BankHoles): stood in for the same way, what
+  // came of the bank going on around them, and left out of the level.
+  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, BankHoles holes);
   Status status() const;  // any thread
   // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
   // dropped_fe + dropped_eq + dropped_decode). Any thread.
@@ -162,20 +163,18 @@ private:
     std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only): kBLead
                                               // values of room, then the bank
     double t_sampled = 0;                     // its bank's
-    bool lost = false;                        // placeholders for a lost bank (fill_lost)
+    bool lost = false;                        // placeholders for lost samples (stand_in)
   };
   // A lost bank took its samples with it: the symbols after it came sooner than the front end expected, it moved its
   // window and gave up the frame it was in, one frame a lost bank. Placeholders of the bank's length in its place
   // (hdz::placeholders), told to the front end as such, keep every symbol after it where it was due; the few symbols
   // lost show nothing and the frame goes on. A hole longer than hdz::kLostMost is left as it is.
   void fill_lost(uint64_t missing, size_t pairs, double t_sampled);
+  void stand_in(size_t pairs, double t_sampled, uint32_t &seed);  // the placeholders for `pairs` lost samples
+  HdzLevel::Looked came(const uint8_t *words, size_t pairs, double t_sampled);  // samples that came (bank())
   void send_bank(size_t pairs, double t_sampled, bool lost);  // _iq (and _iq_b) resampled, on to the front end
-  // A bank with holes (bank()): the quarters that came are read for the level, placeholders go in the holes, and the
-  // bank goes on in pieces, the holes' told to the front end as lost. Returns the level of what came.
-  HdzLevel::Looked stand_in(uint8_t holes);
-  void send_span(size_t from, size_t pairs, double t_sampled, bool lost);  // pairs [from, from + pairs) of _iq, _iq_b
-  uint64_t _holed = 0;   // banks with holes stood in for so far (the log's count)
   uint64_t _filled = 0;  // banks stood in for so far (the log's count)
+  uint64_t _holed = 0;   // ... and banks whose holes were (bank())
 
   // the front end's symbols on their way to the equalizer, one batch per block, with the front end that made them
   struct Batch {
@@ -206,7 +205,6 @@ private:
   static constexpr size_t kBLead = 16;
   static_assert(kBLead >= 2 * hdz::AntennaPrep::SKEW);
   HdzLevel::Looked read_level();
-  HdzLevel::Looked note_level(const HdzLevel::Looked &l);  // into the status's stretch
   void to_front_end(Block &&blk);
   void recycle(Block &blk);
   void resample_b_loop();

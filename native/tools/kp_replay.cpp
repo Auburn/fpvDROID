@@ -45,11 +45,11 @@
 //   anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time constant to start
 //   from (5.6), --undc-fixed: and to stay with (not measured).
 //   --holes N: every Nth of the adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the
-//   way (wifi-sdr BankMeta::holes: data packet k's 2044 samples from 16 + 2044 k), the patterns of one and two holes
-//   in turn, and noise in them as strong as the rest of the block, as the radio puts there (radio_watch.cpp
-//   noise_in_holes); --hole-zeros: the zeros the stream hands on instead. --lose-banks N: the same banks lost whole,
-//   as the stream dropped them before (the radio then tells the decoder of the gap, and FrameGate hides up to 4 torn
-//   frames a second: kp_replay does not). Not with --as20.
+//   way (radio/bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
+//   puts there, as strong as the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the
+//   stream hands on instead. --lose-banks N: the same banks lost whole, as the stream dropped them before (the radio
+//   then tells the decoder of the gap, and FrameGate hides up to 4 torn frames a second: kp_replay does not). Not
+//   with --as20.
 //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
 #include <chrono>
 #include <cmath>
@@ -60,6 +60,7 @@
 #include <string>
 #include <vector>
 
+#include "bank_holes.h"
 #include "dc_restore.h"
 #include "iq_file.h"
 #include "log.h"
@@ -337,15 +338,17 @@ int main(int argc, char **argv) {
       }
     return t < fade.front().first ? fade.front().second : fade.back().second;
   };
-  // --holes, --lose-banks: the adapter's banks hit (from the replay's start), and each one's quarters lost
-  constexpr size_t kBank = 8192, kQuarterAt = 16, kQuarter = 2044;
+  // --holes, --lose-banks: the adapter's banks hit (from the replay's start)
+  constexpr size_t kBank = BankHoles::kBank;
   const size_t every = holes_every ? holes_every : lose_every;
   const auto hit = [&](size_t bank) { return every && bank >= every && bank % every == every / 2; };
-  const uint8_t patterns[] = {0x1, 0x2, 0x4, 0x8, 0x3, 0x6, 0xC, 0x5, 0xA, 0x9};
-  if (lose_every)  // (as --drop: the stream's sample counts, each bank lost moving the ones after it on)
-    for (size_t b = 0, lost = 0; (b + 1) * kBank <= std::min(total, static_cast<size_t>(1e10)) && b < 1000000; b++)
+  // (as --drop: the stream's sample counts, each bank lost moving the ones after it on; of the replay's first million
+  // banks, 205 s at 40 MS/s, where no --seconds says how long it is)
+  if (lose_every)
+    for (size_t b = 0, lost = 0; b < 1000000 && (b + 1) * kBank <= total; b++)
       if (hit(b)) drops.emplace_back(static_cast<double>((b - lost++) * kBank) / fs, static_cast<double>(kBank));
   size_t holed = 0;
+  uint32_t hole_seed = 1;
   std::optional<RandomFades> random_fades;
   if (fades.per_s > 0) random_fades.emplace(fades, fs);
   FILE *grid = grid_file.empty() ? nullptr : std::fopen(grid_file.c_str(), "w");
@@ -412,26 +415,20 @@ int main(int argc, char **argv) {
       const float sd = static_cast<float>(noise_0db / std::pow(10, db / 20));
       for (size_t j = i; j < std::min(n, i + 256); j++) x[j] += cf(sd * nd(rng), sd * nd(rng));
     }
-    float fill_sd = 0;  // the noise in the holes: as strong as the block (the radio's: the rest of the bank)
-    if (holes_every && !hole_zeros) {
-      double p = 0;
-      for (size_t i = 0; i < n; i++) p += std::norm(x[i]);
-      fill_sd = float(std::sqrt(p / double(std::max<size_t>(n, 1)) / 2));
+    // --holes: the banks hit as the radio's analog watch has them (Radio::watch_laid_out), or with the stream's zeros.
+    // (A block is whole banks of the stream as delivered, but for the recording's last.)
+    for (size_t i = 0; holes_every && done % kBank == 0 && i + kBank <= n; i += kBank) {
+      const size_t bank = (done + i) / kBank;
+      if (!hit(bank)) continue;
+      const BankHoles holes = BankHoles::pattern(bank / every);
+      if (hole_zeros)
+        holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+          if (hole) std::fill(x.begin() + (i + from), x.begin() + (i + to), cf(0));
+        });
+      else
+        noise_in_holes(x.data() + i, holes, hole_seed);
+      holed++;
     }
-    if (holes_every)  // (the stream's samples here are the delivered stream's: no --drop, no --loop with it)
-      for (size_t i = 0; i < n;) {
-        const size_t at = done + i, bank = at / kBank, in = at % kBank, end = std::min(n, i + kBank - in);
-        if (hit(bank)) {
-          const uint8_t h = patterns[bank / every % std::size(patterns)];
-          for (size_t j = i; j < end; j++) {
-            const size_t q = (done + j) % kBank;
-            if (q >= kQuarterAt && h >> ((q - kQuarterAt) / kQuarter) & 1)
-              x[j] = cf(fill_sd * nd(rng), fill_sd * nd(rng));
-          }
-          holed += in == 0;
-        }
-        i = end;
-      }
     const auto tu = std::chrono::steady_clock::now();
     if (undo_dc) dc.run(x.data(), n);
     const auto ta = std::chrono::steady_clock::now();

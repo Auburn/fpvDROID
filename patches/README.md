@@ -83,12 +83,15 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **A packet lost on the way costs its quarter of the bank, not the bank** (from
   [apoorv1in/fpvDROID](https://github.com/apoorv1in/fpvDROID)'s wifi-sdr patch). The onboard program writes in each
   data packet's descriptor which quarter of the bank it is (word 3: the packets left, this one among them, 4 to 1; one
-  instruction in `src/fw/stream8822b.S`), so the framing knows a lost one's place. A bank one or two packets short
-  (lost on the way, or cut short by the chip, where what came of the packet is kept) is handed on with zeros where
-  they are missing, and `BankMeta::holes` says which quarters (`StreamCfg::keep_short`, on in the Receiver;
-  `WSDR_KEEPSHORT=0` drops such a bank as before). Three lost, a packet numbered behind the count, or a program that
-  does not number its packets: the bank is dropped as before. `RxStatus::holed` counts the banks handed on with
-  holes. A late bank is still dropped: its samples are not the ADC's. The fork's patch also waits 55 us for a stuck
+  instruction in `src/fw/stream8822b.S`), so the framing knows a lost one's place, and a bank short of a packet for
+  what it is wherever the packet is missing (`BankAssembler::place`). A bank one or two packets short (lost on the
+  way, or cut short by the chip: the same to its bank) is handed on with zeros where they are missing, and
+  `BankMeta::holes` says which quarters (`StreamCfg::keep_short`, on in the Receiver, asked in one place:
+  `BankAssembler::keep`; `WSDR_KEEPSHORT=0` drops such a bank as before). Three lost, a packet numbered behind the
+  count, or one that came without its number (its place is then the count's guess): the bank is dropped as before.
+  Its trailer is read as a short bank's always was, so one whose number cannot be placed costs that bank and the
+  next, not the run, whichever packet was lost. `RxStatus::holed` counts the banks handed on with holes. A late bank
+  is still dropped: its samples are not the ADC's. The fork's patch also waits 55 us for a stuck
   request instead of 100 and runs the program as a guest of the vendor firmware: neither is taken here (its copy of
   the prefix while packet 0 is in flight is wifi-sdr's own now).
 - **A stall the onboard program does not free is pulsed from the host**, and gets one new start. A run that waits

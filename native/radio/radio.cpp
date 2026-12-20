@@ -175,6 +175,10 @@ void Radio::close() {
   _q.clear();
 }
 
+// (BankHoles spells out where a bank's quarters lie: wifi-sdr's numbers)
+static_assert(BankHoles::kBank == wsdr::Stream8822b::kBankSamples && 8 * BankHoles::kAt == wsdr::Stream8822b::kPrefix &&
+              8 * BankHoles::kQuarter == wsdr::Stream8822b::kChunk);
+
 // Receiver stream thread: copy only.
 void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
   const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -198,7 +202,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, m.holes});
+    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}});
   }
   _banks++;
   _qcv.notify_one();
@@ -389,10 +393,6 @@ void Radio::dsp_loop() {
       case Mode::Idle: break;
       }
     }
-    // A bank with holes (quarters lost on the way, wsdr::BankMeta::holes) is for a watch, which keeps its timing with it
-    // (and for the stream test, which counts banks): a scan's or a sweep's spectrum would read the zeros as a quiet
-    // band, so for them it is a bank lost.
-    if (b.holes && (mode == Mode::Scan || mode == Mode::Sweep)) mode = Mode::Idle;
     switch (mode) {
     case Mode::Watch: kind == Kind::Hdz ? handle_watch_hdz(b) : handle_watch(b); break;
     case Mode::Scan: handle_scan(b); break;
@@ -623,7 +623,9 @@ bool Radio::next_step() {
 
 // A bank for the step under way: only those of its own retune, at 40 MS/s. True once its capture is whole.
 bool Radio::capture_step(const Bank &b) {
-  if (!b.tuned_to(_steps.hz(), kFs)) return false;
+  // (a bank with holes is none of a capture's: its spectrum would read the zeros as a quiet band. Left out, it is a
+  // bank lost to the step, which the next one's number shows: Steps::take)
+  if (b.holes || !b.tuned_to(_steps.hz(), kFs)) return false;
   unpack(b, kPathA, _iq);
   return _steps.take(_iq, b.seq, b.gen, b.centre_hz);
 }
