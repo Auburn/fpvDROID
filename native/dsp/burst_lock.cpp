@@ -11,7 +11,7 @@ using cf = std::complex<float>;
 bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   const cf b = burst.mean;
   const float mag = std::abs(b);
-  const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
+  double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
   _bursts.add(b, burst.noise);
   const Way now = way();
   const bool mean = now == Way::mean;
@@ -25,6 +25,14 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   if (mean) return follow_mean(b, mag, burst.noise, pred, li);
   double e = std::arg(b * std::polar(1.f, static_cast<float>(-pred)));
   if (_pal) {
+    // Half a turn off (see the header)? The reference is turned to the bursts' side, and this burst is taken against
+    // it as turned.
+    _side += kSideStep * (static_cast<float>(std::cos(e)) - _side);
+    if (_side < kTurn) {
+      pred += M_PI;
+      e = std::remainder(e - M_PI, 2 * M_PI);
+      _side = -_side;
+    }
     // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg
     // in U/V) lands at -45, a V-switched line's (225 deg) at +45.
     pal_v = e > 0;

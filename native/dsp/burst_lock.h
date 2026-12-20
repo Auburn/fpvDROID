@@ -24,6 +24,22 @@
 // the colour path's noise, over the last kLines lines, at least kBurstOff; once under it, kBurstOn to be clean again.
 // (Until kMin lines are in, the sync alone says.) Where line by line is right it is 10 and more: a fair signal at a
 // sync snr of 30, 11; clean ones 40 to 180. The snowy ones, 0.7 to 1.5.
+//
+// PAL: a reference half a turn off. Which of its two bursts a line has is read from the side of the reference the
+// burst lies on, which is right within 45 degrees of the subcarrier, and from as far as 135 the loop still pulls in.
+// Within 45 degrees of half a turn off, though, each line is taken for the other kind: its burst is then found 90
+// degrees off, one way and the other by turns, the steps cancel, and the loop is pulled to exactly half a turn off
+// and held there, the errors too large for the colour killer and every V switch read wrong. That is one phase in
+// four, and the reference is anywhere against the subcarrier when a signal comes up at full strength whose bursts
+// were not there to follow: a camera or a transmitter switched on (a battery changed), another one on the channel.
+// (A re-acquisition of the same standard keeps the reference.) 7 of 32 such restarts of the test signal stayed
+// grey. Noise shakes the loop out of it, the sooner the more there is: a signal that fades back in comes back in
+// colour, and one that is suddenly there with its carrier 20 dB over the noise was grey for a third of a second on
+// average, at 12 dB for 30 ms; at 30 dB and over, for as long as it lasted.
+// But both kinds of burst lie 45 degrees from the reference that is right, and as far from straight across for the
+// one half a turn off: the cosine of a burst's angle against the reference is 0.7 on every line of the one, -0.7 of
+// the other, and 0 on average for noise. Its mean over the last twenty lines or so (_side) under kTurn says the
+// reference is half a turn off, and it is turned: colour is back some 90 lines after such a signal begins.
 #pragma once
 #include <algorithm>
 #include <complex>
@@ -74,6 +90,7 @@ public:
     _last_line = -1;
     _snr = 0;
     _bursts = {};
+    _side = 0;
   }
   // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). The burst of a signal whose sync is
   // noisier than kSnrOff is not one to take colour from line by line: its phase is mostly the noise's. Judged over
@@ -114,6 +131,10 @@ private:
   static constexpr double kStep = 0.05, kDrift = 0.0005;
   static constexpr float kNoise = 0.3f;
   static constexpr float kBurstOn = 3, kBurstOff = 2;  // the bursts' power over the colour path's noise (see above)
+  // PAL, the reference half a turn off (see above): the mean's step a line, and what it is under then. (Noise
+  // alone, whose mean swings 0.11 either way, gets there once in a million lines, and a turn changes nothing for it;
+  // a reference that is right, never: not in 20 million lines with 1.5 rad of phase noise on the bursts.)
+  static constexpr float kSideStep = 0.05f, kTurn = -0.5f;
   // The bursts' power and the colour path's noise over them, each the mean of the last kLines lines (of `lines` so
   // far), and whether that is clean enough for line by line (see above).
   struct BurstsOverNoise {
@@ -148,6 +169,7 @@ private:
   double _phase = 0, _dphi = 0;  // the reference phase (rad) and its drift per line
   int64_t _last_line = -1;       // the line of the last burst (-1: none yet)
   float _mag = 0, _err = 1;      // the bursts' amplitude (MHz) and mean |phase error| (rad), smoothed
+  float _side = 0;               // PAL: the cosine of the bursts' angle against the reference, smoothed (see the top)
   float _size = 0;
   float _snr = 0;                // the sync's snr lately (0: not known)
   bool _on = false;
