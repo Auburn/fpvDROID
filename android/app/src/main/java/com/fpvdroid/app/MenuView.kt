@@ -786,11 +786,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private fun buildSignalPage(): View {
         val p = page()
         p.addView(SettingRow(context, str(R.string.sample_rate), str(R.string.sample_rate_detail),
-            Segmented(context, listOf(str(R.string.sample_rate_40), str(R.string.sample_rate_20)), if (s.rate40) 0 else 1) { i ->
-                s.rate40 = i == 0
-                offsetRow.setAvailable(s.rate40)
+            Segmented(context, SampleRate.entries.map { str(it.label) }, s.sampleRate.ordinal) { i ->
+                s.sampleRate = SampleRate.entries[i]
+                offsetRow.setAvailable(s.sampleRate.msps == 40)
                 on.onSignal()
-            }.sized(dpi(184f))))
+            }.sized(dpi(216f))))
         p.addView(divider(context))
         p.addView(SettingRow(context, str(R.string.diversity), str(R.string.diversity_detail),
             Segmented(context, Diversity.entries.map { str(it.label) }, s.diversity.ordinal) { i ->
@@ -801,7 +801,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         // at 20 MS/s the stream is too narrow to sit beside the channel, and the radio stays centred whatever this says
         offsetRow = SettingRow(context, str(R.string.offset_tune), str(R.string.offset_tune_detail),
             Toggle(context, s.offsetTune) { v -> s.offsetTune = v; on.onSignal() })
-        offsetRow.setAvailable(s.rate40)
+        offsetRow.setAvailable(s.sampleRate.msps == 40)
         p.addView(offsetRow)
         p.addView(divider(context))
         // where the radio is not beside the channel (20 MS/s, the switch above off): the same stripes, undone in the

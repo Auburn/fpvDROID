@@ -385,16 +385,16 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         showTab(R.string.tab_signal)
         val auto = call("setGain", -1.0)
-        val at40 = call("setWatchRate", 1)
-        val at20 = call("setWatchRate", 2)
+        val atAuto = call("setWatchRate", SampleRate.AUTO.code)
+        val at20 = call("setWatchRate", SampleRate.R20.code)
         val repair = call("setBlindSpotRepair", true)
         val combine = call("setDiversity", Diversity.COMBINE.code)
         val best = call("setDiversity", Diversity.BEST.code)
 
         fake.clearCalls()
-        pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s
+        pickRate(SampleRate.R20)
         assertChanges(at20, auto, combine, repair, call("setOffsetTuning", true), call("watch", f2, false))
-        assertFalse(savedSettings().rate40)
+        assertEquals(SampleRate.R20, savedSettings().sampleRate)
 
         fake.clearCalls()
         pick(control(R.string.diversity) as Segmented, Diversity.BEST.ordinal, Diversity.entries.size)
@@ -402,12 +402,18 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(Diversity.BEST, savedSettings().diversity)
 
         fake.clearCalls()
-        pick(control(R.string.sample_rate) as Segmented, 0, 2)   // back to 40
+        pickRate(SampleRate.R40)   // 40 that never falls back
+        val at40 = call("setWatchRate", SampleRate.R40.code)
         assertChanges(at40, auto, best, repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertEquals(SampleRate.R40, savedSettings().sampleRate)
+
+        fake.clearCalls()
+        pickRate(SampleRate.AUTO)   // back to Auto: 40 with the fallback
+        assertChanges(atAuto, auto, best, repair, call("setOffsetTuning", true), call("watch", f2, false))
 
         fake.clearCalls()
         click(control(R.string.offset_tune))
-        assertChanges(at40, auto, best, repair, call("setOffsetTuning", false), call("watch", f2, false))
+        assertChanges(atAuto, auto, best, repair, call("setOffsetTuning", false), call("watch", f2, false))
         assertFalse(savedSettings().offsetTune)
 
         fake.clearCalls()
@@ -446,6 +452,21 @@ class MainActivityScenariosTest : AppHarness() {
         assertNull(antennas())
     }
 
+    /** The sample rate was a switch, 40 or 20: 40 fell back to 20 when it kept dropping out, which is Auto now. */
+    @Test
+    fun aSavedRateSwitchBecomesAutoOr20() {
+        fun saved(rate40: Boolean? = null): SampleRate {
+            val p = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+            p.edit().clear().apply { if (rate40 != null) putBoolean("rate40", rate40) }.commit()
+            return Settings(app).sampleRate
+        }
+        assertEquals(SampleRate.AUTO, saved())   // nothing saved: the default, Auto
+        assertEquals(SampleRate.AUTO, saved(rate40 = true))
+        assertEquals(SampleRate.R20, saved(rate40 = false))
+        Settings(app).sampleRate = SampleRate.R40   // and once chosen, the choice is what is read
+        assertEquals(SampleRate.R40, Settings(app).sampleRate)
+    }
+
     /**
      * Diversity had an Off, and before that was a switch: a phone that had Off saved, or the switch off, gets Best (the
      * cheap one); the switch on is Combine.
@@ -478,7 +499,7 @@ class MainActivityScenariosTest : AppHarness() {
         val row = toggle.parent as SettingRow
         assertTrue("offered at 40", toggle.isEnabled)
 
-        pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s: the radio stays on the channel whatever it says
+        pickRate(SampleRate.R20)   // 20 MS/s: the radio stays on the channel whatever it says
         assertFalse("not at 20", toggle.isEnabled)
         fake.clearCalls()
         row.performClick()   // the row itself, which works its switch
@@ -487,13 +508,16 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("a dead control changes nothing: ${fake.calls}", fake.calls.none { it.name == "setOffsetTuning" })
         assertTrue(savedSettings().offsetTune)
 
-        pick(control(R.string.sample_rate) as Segmented, 0, 2)
+        pickRate(SampleRate.R40)
         assertTrue("offered again at 40", toggle.isEnabled)
+        pickRate(SampleRate.R20)
+        pickRate(SampleRate.AUTO)
+        assertTrue("and at Auto", toggle.isEnabled)
     }
 
     @Test
     fun tuningBesideTheChannelIsGreyedOutFromTheStartWhenTheSavedRateIs20() {
-        Settings(app).rate40 = false
+        Settings(app).sampleRate = SampleRate.R20
         running()
         showTab(R.string.tab_signal)
         val toggle = control(R.string.offset_tune)
@@ -504,8 +528,8 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("it says why", words.any { it.text.toString().endsWith("Needs sample rate 40") })
         assertTrue("greyed out", words.isNotEmpty() && words.all { it.alpha == 0.4f })
 
-        pick(control(R.string.sample_rate) as Segmented, 0, 2)
-        assertTrue("offered at 40", toggle.isEnabled)
+        pickRate(SampleRate.AUTO)
+        assertTrue("offered at Auto", toggle.isEnabled)
         assertTrue(row.isEnabled)
     }
 

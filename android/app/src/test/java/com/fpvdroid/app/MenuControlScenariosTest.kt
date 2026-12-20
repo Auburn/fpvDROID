@@ -311,7 +311,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         activity.onBackPressed()
         fades()
         showTab("Signal")
-        pick(control(R.string.sample_rate) as Segmented, 1, 2)
+        pickRate(SampleRate.R20)
         assertEquals(call("watch", f2, false, "hdzero"), fake.calls("watch").last())
         advance(300)
         assertFalse(fake.clipStopped)

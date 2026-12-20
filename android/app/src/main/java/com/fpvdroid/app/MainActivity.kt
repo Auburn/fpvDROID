@@ -306,7 +306,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * settings those are, and whether this is a change (Engine).
      */
     private fun applySignal(): Boolean {
-        val rate = engine.setWatchRate(if (settings.rate40) 1 else 2)
+        val rate = engine.setWatchRate(settings.sampleRate.code)
         val gain = engine.setGain(if (settings.gainAuto) -1.0 else settings.gainDb.toDouble())
         engine.setDiversity(settings.diversity.code)
         engine.setBlindSpotRepair(settings.blindSpotRepair)

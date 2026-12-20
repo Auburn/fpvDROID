@@ -88,8 +88,11 @@ public:
   // The three setters below only take effect at the next watch() (the next tune). Each returns true when it
   // changed something, so that a watch already running has to be started again (watch()) to have it.
   //
-  // The rate watch uses (1 = 40 MS/s, the default; 2 = 20 MS/s). A change also clears a 20 MS/s fallback, even
-  // one that holds over reopens (FallbackPolicy::watch_rate_set); the same rate again changes nothing.
+  // The rate watch uses: 1 = 40 MS/s, falling back to 20 MS/s when it does not hold (FallbackPolicy; the default,
+  // the app's Auto); 2 = 20 MS/s; kRate40Held = 40 MS/s that never falls back, however it holds. A change also clears
+  // a 20 MS/s fallback, even one that holds over reopens (FallbackPolicy::watch_rate_set); the same rate again
+  // changes nothing.
+  static constexpr int kRate40Held = 3;
   bool set_watch_rate(int rate_sel);
   // Gain: fixed, in dB (CCA off, IGI pinned). < 0 = chosen here (gain_control.h: 30 dB, or 15 or 0 while the
   // watched stream would reach the receiver's ceiling; for HDZero the gain that keeps the samples at its level,
@@ -259,7 +262,7 @@ private:
   uint64_t _mode_epoch = 0;  // bumped on every mode change; the DSP thread restarts its state
   double _watch_hz = 0, _req_hz = 0;
   int _req_rate = 1;
-  int _watch_rate = 1;
+  int _watch_rate = 1;  // set_watch_rate's: 1, 2 or kRate40Held
   Kind _watch_kind = Kind::Analog;   // what the watch decodes
   Kind _resume_kind = Kind::Analog;  // what the scan's _resume_hz is
   double _gain_max = 0;              // the receiver's top gain (HDZero's Auto goes no higher, nor past HdzGain::kTop)

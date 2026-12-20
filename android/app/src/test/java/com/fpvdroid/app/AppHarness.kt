@@ -369,6 +369,9 @@ abstract class AppHarness {
         tap(seg, seg.width * (index + 0.5f) / count)
     }
 
+    /** Pick [rate] on the Signal tab's sample rate (the tab shown). */
+    fun pickRate(rate: SampleRate) = pick(control(R.string.sample_rate) as Segmented, rate.ordinal, SampleRate.entries.size)
+
     /** A tap on a laid-out [Slider] where [value] sits: it takes that value. */
     fun slide(s: Slider, value: Float) {
         if (s.width == 0) fail("the Slider is not laid out (is its tab shown?)")
