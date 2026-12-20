@@ -59,10 +59,11 @@
 // average, at 12 dB for 30 ms; at 30 dB and over, for as long as it lasted.
 // But both kinds of burst lie 45 degrees from the reference that is right, and as far from straight across for the
 // one half a turn off: the cosine of a burst's angle against the reference is 0.7 on every line of the one, -0.7 of
-// the other, and 0 on average for noise. Its mean over the last twenty lines or so (_side) under kTurn says the
+// the other, and 0 on average for noise. Its mean over the last twenty lines or so (HalfTurn) under kTurn says the
 // reference is half a turn off, and it is turned: colour is back some 90 lines after such a signal begins.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 
@@ -152,10 +153,6 @@ private:
   static constexpr int kFade = 12000;        // lines (3/4 s): a mean without the bursts for longer is no fade
   static constexpr float kNoise = 0.3f;
   static constexpr float kBurstOn = 3, kBurstOff = 2;  // the bursts' power over the colour path's noise (see above)
-  // PAL, the reference half a turn off (see above): the mean's step a line, and what it is under then. (Noise
-  // alone, whose mean swings 0.11 either way, gets there once in a million lines, and a turn changes nothing for it;
-  // a reference that is right, never: not in 20 million lines with 1.5 rad of phase noise on the bursts.)
-  static constexpr float kSideStep = 0.05f, kTurn = -0.5f;
   // The bursts' power and the colour path's noise over them, each the mean of the last kLines lines (of `lines` so
   // far), and whether that is clean enough for line by line (see above).
   struct BurstsOverNoise {
@@ -202,6 +199,26 @@ private:
     bool leads() const { return lost == 0 || lost == kFade; }
   };
 
+  // PAL: whether the reference is half a turn off (see the top). `side`: the cosine of the bursts' angle against
+  // the reference, its mean over the last twenty lines or so (kSideStep a line); under kTurn the reference is half a
+  // turn off. (Noise alone, whose mean swings 0.11 either way, gets there once in a million lines, and a turn changes
+  // nothing for it; a reference that is right, never: not in 20 million lines with 1.5 rad of phase noise on the
+  // bursts.)
+  struct HalfTurn {
+    static constexpr float kSideStep = 0.05f, kTurn = -0.5f;
+    float side = 0;
+    // e: a burst's angle against the reference, rad. Is the reference to be turned half a turn? If so, the mean is
+    // then against it as turned: the other way round, cos(e - pi) being -cos(e).
+    bool add(double e) {
+      side += kSideStep * (static_cast<float>(std::cos(e)) - side);
+      if (side < kTurn) {
+        side = -side;
+        return true;
+      }
+      return false;
+    }
+  };
+
   // The reference's drift follows a phase error of e rad, found on line `line` (before note() has it): by e over
   // the lines since the last burst, and kept within kDriftMost (see the top).
   void drift(double e, int64_t line) {
@@ -218,7 +235,6 @@ private:
   double _phase = 0, _dphi = 0;  // the reference phase (rad) and its drift per line
   int64_t _last_line = -1;       // the line of the last burst (-1: none yet)
   float _mag = 0, _err = 1;      // the bursts' amplitude (MHz) and mean |phase error| (rad), smoothed
-  float _side = 0;               // PAL: the cosine of the bursts' angle against the reference, smoothed (see the top)
   float _size = 0;
   float _snr = 0;                // the sync's snr lately (0: not known)
   bool _on = false;
@@ -226,6 +242,7 @@ private:
   BurstsOverNoise _bursts;
   bool _mean = false;            // the last burst was taken by Way::mean, into ...
   BurstsMean _avg;               // ... the mean of the bursts since that began
+  HalfTurn _half;                // PAL: is the reference half a turn off?
 };
 
 }  // namespace kp

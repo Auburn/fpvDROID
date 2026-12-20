@@ -1,8 +1,7 @@
 // kp_burst_lock_tests: the colour reference by itself (burst_lock.h), on bursts made here (ctest: "burst_lock.*"):
-// how calm a moderately noisy signal's colour is drawn, which way the bursts are taken, the reference's drift
-// (bounded through noise, kept through a fade, and found by a noisy signal), and PAL's reference half a turn off.
-// (The decoder's colour in noise, and when a PAL camera restarts: weak_signal_tests.cpp.) Its checks and its noise
-// are decoder_tests.h's.
+// how calm a moderately noisy signal's colour is drawn, which way the bursts are taken, and the reference's drift:
+// bounded through noise, kept through a fade, and found by a noisy signal; and PAL's reference half a turn off,
+// turned. (The decoder's colour in noise: weak_signal_tests.cpp.) Its checks and its noise are decoder_tests.h's.
 //
 //   kp_burst_lock_tests              every case; exits 1 if any fails
 //   kp_burst_lock_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -76,28 +75,44 @@ constexpr Lines kClean{60, 0.25f, 0.003, 0.002f};  // taken line by line
 constexpr Lines kNoisy{2, 0.25f, 0.25, 0.1f};      // a burst as large as its noise: averaged, and in colour
 constexpr Lines kAtNoise{2, 0.025f, 0.25, 0.1f};   // a tenth of its noise: no colour to be had
 
-// A BurstLock (NTSC) on the bursts of a subcarrier `dphi` rad a line off the nominal, with noise that is the same
-// from run to run. hold: the decoder has every line's start, so that a noisy signal's bursts are averaged.
+// A BurstLock on the bursts of a subcarrier `dphi` rad a line off the nominal, with noise that is the same from run
+// to run. hold: the decoder has every line's start, so that a noisy signal's bursts are averaged. pal: PAL's bursts,
+// 45 degrees either side of the subcarrier by turns (every odd line's V switched).
 struct Bursts {
   BurstLock lock;
   double dphi;
   Noise noise;
+  bool pal;
+  double jump = 0;  // the subcarrier's phase from here on, against where it was (rad: a camera switched off and on)
   int64_t line = 0;
-  Bursts(double dphi_, uint64_t seed, bool hold = true) : lock(hold), dphi(dphi_), noise{seed} { lock.set_std(false); }
+  // Of the last run: how many of its lines the last one without colour was, and the last whose V switch was read
+  // wrong (PAL; 0: none); and the reference's furthest from the subcarrier after its first 1000 lines, rad.
+  int64_t grey_until = 0, v_wrong_until = 0;
+  double furthest = 0;
+  Bursts(double dphi_, uint64_t seed, bool hold = true, bool pal_ = false)
+      : lock(hold), dphi(dphi_), noise{seed}, pal(pal_) {
+    lock.set_std(pal);
+  }
   // `count` more lines like `l`. How many of them it took for colour to be on (count: it never was).
   int64_t run(int64_t count, const Lines &l) {
     int64_t took = count;
+    grey_until = v_wrong_until = 0, furthest = 0;
     bool pal_v = false;
     for (int64_t k = 0; k < count; k++, line++) {
       if (line % 16 == 0) lock.sync_snr(l.sync_snr);  // (about as often as the decoder judges the sync)
       const auto [nr, ni] = noise.normal2(l.sd);
-      const cf b = std::polar(l.burst, static_cast<float>(std::remainder(at(line), 2 * M_PI)));
+      const cf b = std::polar(l.burst, static_cast<float>(std::remainder(at(line) + swing(line), 2 * M_PI)));
       lock.line(Burst{b + cf(static_cast<float>(nr), static_cast<float>(ni)), l.noise}, line, kDepth, pal_v);
       if (lock.on()) took = std::min(took, k);
+      else grey_until = k + 1;
+      if (pal && pal_v != v_switched(line)) v_wrong_until = k + 1;
+      if (k >= 1000) furthest = std::max(furthest, std::fabs(std::remainder(lock.phase() - at(line), 2 * M_PI)));
     }
     return took;
   }
-  double at(int64_t li) const { return dphi * static_cast<double>(li); }  // the subcarrier's phase on line li
+  double at(int64_t li) const { return jump + dphi * static_cast<double>(li); }  // the subcarrier's phase on line li
+  static bool v_switched(int64_t li) { return li % 2 == 1; }                     // PAL: line li's V switch
+  double swing(int64_t li) const { return !pal ? 0 : v_switched(li) ? M_PI / 4 : -M_PI / 4; }  // its burst's
   // The reference against the subcarrier on the last line, rad.
   double off() const { return std::fabs(std::remainder(lock.phase() - at(line - 1), 2 * M_PI)); }
 };
@@ -184,53 +199,30 @@ static void a_noisy_signal_comes_into_colour() {
 
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
 
-// PAL's colour reference half a turn off the subcarrier is turned (burst_lock.h).
-// Clean PAL bursts of 0.25 MHz, 45 degrees either side of a subcarrier 0.02 rad a line off the nominal, by turns:
-// half a second of them, then 1000 lines without any and the subcarrier's phase jumped by each 64th of a turn in
-// turn (a camera switched off and on), then a second more. After every jump the picture is in colour with each
-// line's V switch read right inside 150 lines, and stays so, the reference then within 0.05 rad of the subcarrier.
-// (Before, the 14 jumps within 45 degrees of half a turn left it without colour for the whole second, the reference
-// 2.97 rad off and every V switch read wrong.) And a reference that is right is not turned by noise: five seconds
-// of bursts with a phase noise of 0.4 rad, in colour all the way, and never as much as a quarter turn off.
+constexpr int64_t kPalSecond = 15625;               // PAL lines
+constexpr Lines kPalClean{60, 0.25f, 0, 0.002f};    // bursts without noise
+constexpr Lines kPalShaky{60, 0.25f, 0.1, 0.002f};  // 0.4 rad of phase noise on each
+
+// PAL's colour reference half a turn off the subcarrier is turned (burst_lock.h; in the whole decoder:
+// weak_signal_tests.cpp). Clean PAL bursts of 0.25 MHz, 45 degrees either side of a subcarrier 0.02 rad a line off
+// the nominal, by turns: half a second of them, then 1000 lines without any and the subcarrier's phase jumped by each
+// 64th of a turn in turn (a camera switched off and on), then a second more. After every jump the picture is in
+// colour with each line's V switch read right inside 150 lines, and stays so, the reference then within 0.05 rad of
+// the subcarrier. (Before, the 14 jumps within 45 degrees of half a turn left it without colour for the whole
+// second, the reference 2.97 rad off and every V switch read wrong.) And a reference that is right is not turned by
+// noise: five seconds of bursts with a phase noise of 0.4 rad, in colour all the way, and never as much as a quarter
+// turn off.
 static void a_pal_reference_half_a_turn_off_is_turned() {
-  constexpr int64_t kPalSecond = 15625;  // PAL lines
-  struct Pal {
-    BurstLock lock{true};
-    Noise noise{0x9e3779b97f4a7c15ull};
-    double jump = 0;
-    int64_t line = 0;
-    // Of the last run: how many lines in the last one without colour was, and the last whose V switch was read
-    // wrong (0: none); and the reference's furthest from the subcarrier after the first 1000 lines, rad.
-    int64_t grey_until = 0, v_wrong_until = 0;
-    double furthest = 0;
-    Pal() {
-      lock.set_std(true);
-      lock.sync_snr(60);
-    }
-    // `count` more lines, each burst with noise of sd MHz on it.
-    void run(int64_t count, double sd) {
-      grey_until = v_wrong_until = 0, furthest = 0;
-      for (int64_t k = 0; k < count; k++, line++) {
-        const double sub = jump + 0.02 * static_cast<double>(line), swing = line % 2 ? M_PI / 4 : -M_PI / 4;
-        const auto [nr, ni] = noise.normal2(sd);
-        const cf b = std::polar(0.25f, static_cast<float>(std::remainder(sub + swing, 2 * M_PI)));
-        bool pal_v = false;
-        lock.line(Burst{b + cf(static_cast<float>(nr), static_cast<float>(ni)), 0.002f}, line, kDepth, pal_v);
-        if (!lock.on()) grey_until = k + 1;
-        if (pal_v != (line % 2 == 1)) v_wrong_until = k + 1;
-        if (k >= 1000) furthest = std::max(furthest, std::fabs(std::remainder(lock.phase() - sub, 2 * M_PI)));
-      }
-    }
-  };
+  constexpr uint64_t kSeed = 0x9e3779b97f4a7c15ull;
   int64_t slowest = 0, stuck = 0;
   double worst = 0;
   for (int k = 0; k < 64; k++) {
-    Pal s;
-    s.run(kPalSecond / 2, 0);
+    Bursts s(0.02, kSeed, true, true);
+    s.run(kPalSecond / 2, kPalClean);
     const bool before = s.lock.on() && s.v_wrong_until < 100;
     s.line += 1000;
     s.jump = 2 * M_PI * k / 64;
-    s.run(kPalSecond, 0);
+    s.run(kPalSecond, kPalClean);
     const int64_t took = std::max(s.grey_until, s.v_wrong_until);
     const bool one = before && took < 150 && s.furthest < 0.05;
     CHECK(one);
@@ -246,14 +238,14 @@ static void a_pal_reference_half_a_turn_off_is_turned() {
     std::fprintf(stderr, "  PAL, 64 jumps of the subcarrier: %lld left without colour or with the V switch wrong for "
                  "the whole second; right again within %lld lines, the reference then at most %.3f rad off\n",
                  (long long)stuck, (long long)slowest, worst);
-  Pal noisy;
-  noisy.run(kPalSecond / 2, 0);
-  noisy.run(5 * kPalSecond, 0.1);
-  const bool steady = noisy.grey_until == 0 && noisy.furthest < M_PI / 2;
+  Bursts shaky(0.02, kSeed, true, true);
+  shaky.run(kPalSecond / 2, kPalClean);
+  shaky.run(5 * kPalSecond, kPalShaky);
+  const bool steady = shaky.grey_until == 0 && shaky.furthest < M_PI / 2;
   CHECK(steady);
   if (shown(steady))
     std::fprintf(stderr, "  PAL, bursts with 0.4 rad of phase noise for 5 s: without colour for %lld lines, the "
-                 "reference at most %.2f rad off\n", (long long)noisy.grey_until, noisy.furthest);
+                 "reference at most %.2f rad off\n", (long long)shaky.grey_until, shaky.furthest);
 }
 
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
