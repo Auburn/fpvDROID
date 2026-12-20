@@ -355,6 +355,22 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertEquals("all back on a taller screen", 7, linkFigures().size)
     }
 
+    /** The phone's battery is of Fullscreen Info's Minimal, so among the last to give way: before it, the frequency. */
+    @Test
+    fun theBatteryOutlastsTheFrequency() {
+        @Suppress("DEPRECATION")
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 364)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 54).putExtra(BatteryManager.EXTRA_SCALE, 100))
+        watchingFullScreen()
+        drainPhoneState()
+        advance(300)
+        assertTrue(channelFigures().toString(), "54%" in channelFigures() && "5760 MHz" in channelFigures())
+        val kept = (1080 downTo 200 step 20).map { h -> shown(2400, h).let { (info.mhz in it) to (info.battery in it) } }
+        assertTrue("never the frequency without the battery: $kept", kept.none { (mhz, battery) -> mhz && !battery })
+        assertTrue("a screen with room for the battery and not the frequency: $kept",
+            kept.any { (mhz, battery) -> battery && !mhz })
+    }
+
     /** No black to keep to: a line over the picture's foot, the channel's from the left edge, the link's to the right. */
     @Test
     fun aPictureThatFillsTheScreenHasTheSectionOverItsFoot() {
