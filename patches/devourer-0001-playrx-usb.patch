@@ -123,3 +123,57 @@ index c86a080..ef42f58 100644
    if (!ok && _batch_open)
      _aw->write_errors++; /* the fallback failed too (see write32_wide) */
    return ok;
+diff --git a/src/jaguar2/RtlJaguar2Device.cpp b/src/jaguar2/RtlJaguar2Device.cpp
+index 8a6d3a1..e5db598 100644
+--- a/src/jaguar2/RtlJaguar2Device.cpp
++++ b/src/jaguar2/RtlJaguar2Device.cpp
+@@ -62,6 +62,7 @@ RtlJaguar2Device::~RtlJaguar2Device() {
+       (void)_station.clear(_device, _logger, "Jaguar2");
+   } catch (...) {
+   }
++  usb_power_down(); /* last: the station clear above needs the chip powered */
+ }
+ 
+ void RtlJaguar2Device::bring_up(SelectedChannel channel) {
+@@ -856,6 +857,26 @@ void RtlJaguar2Device::pcie_quiesce() {
+   _logger->info("Jaguar2 PCIe: DMA quiesced (card-disable) before transport teardown");
+ }
+ 
++/* fpvDROID: the chip powered down as the device goes, on USB too. Left
++ * powered, an adapter plugged into a phone kept drawing from its battery after
++ * the app had let it go: an LG G7 with the screen off drew 95 mA with a freshly
++ * plugged adapter and 285 mA after a session had closed it. The order of the
++ * PCIe teardown above and of Jaguar3's rtw_hal_deinit: RX filter closed, TRX
++ * off, card-disable. The next bring-up's power_on() starts from power_off()
++ * anyway, so reopening is unchanged. Best effort: the adapter may be gone. */
++void RtlJaguar2Device::usb_power_down() {
++  if (!_device.is_usb() || !_brought_up)
++    return;
++  try {
++    std::lock_guard<std::mutex> lk(_reg_mu);
++    _device.rtw_write32(0x0608, 0); /* RCR: accept nothing more */
++    _device.rtw_write16(0x0100, 0); /* CR: MACRXEN/MACTXEN off */
++    _hal.power_off();               /* card-disable */
++  } catch (const std::exception &e) {
++    _logger->info("Jaguar2 USB: power-down incomplete: {}", e.what());
++  }
++}
++
+ void RtlJaguar2Device::stop_dig() {
+   _dig_stop = true;
+   if (_dig_thread.joinable())
+diff --git a/src/jaguar2/RtlJaguar2Device.h b/src/jaguar2/RtlJaguar2Device.h
+index 0173275..db7e4dc 100644
+--- a/src/jaguar2/RtlJaguar2Device.h
++++ b/src/jaguar2/RtlJaguar2Device.h
+@@ -433,6 +433,10 @@ private:
+    * (Stop() and the destructor; idempotent). */
+   void pcie_quiesce();
+   bool _pcie_quiesced = false;
++  /* fpvDROID: USB only: the chip powered down as the device goes (the
++   * destructor), so that an adapter left plugged in stops drawing from its
++   * host (a phone's battery). */
++  void usb_power_down();
+ 
+   void start_rx_loop(Action_ParsedRadioPacket packetProcessor, bool clear_stale);
+ 

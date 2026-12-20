@@ -7,7 +7,7 @@ fpvDROID itself, and are regenerated against the submodule commits this reposito
 | Patch | Applies in | What it carries |
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | Play RX's: `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's own** are listed below |
-| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes |
+| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the RTL8812BU's chip powered down (RX filter closed, TRX off, card-disable) as the device goes, on USB too: devourer leaves it powered there, and an adapter left plugged into a phone after a session drew ~190 mA more from an LG G7's battery than a freshly plugged one |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 
@@ -124,6 +124,11 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,
   `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one place (`DebugSwitches` in
   `receiver.cpp`).
+- **The USB 3 link may sleep again when a session ends** (`Session::~Session`): `Session::open` has the 8812BU
+  refuse the host's U1 and U2 (above), and a session that ended left it refusing, so an adapter left plugged into a
+  phone held its idle link awake. With the chip powered down as well (the devourer patch), an LG G7 with the screen
+  off drew 111-113 mA after a session (95 with a freshly plugged adapter, at USB 2); with the chip powered down
+  alone, 165; with neither, 285.
 - **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`), which turned it
   away as "not the requested adapter" (fpvDROID issue 63; why it is taken as the same chip:
   [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the app's USB filter

@@ -252,7 +252,10 @@ after 30 s behind another app (a quick look elsewhere comes back to the picture 
 opened and tuned again when the app returns. The screen is held on (FLAG_KEEP_SCREEN_ON) only between onStart
 and onStop: on a phone with no lock screen (the LG G7) the window counts as shown while the display sleeps, and
 the window manager kept its screen wake lock in the app's name all that while, which Android's battery pages
-report as the app's background use.
+report as the app's background use. Letting go of an RTL8812BU powers its chip down (devourer
+leaves it powered on USB) and lets its USB 3 link sleep again (a session has the chip refuse U1 and U2), both in
+fpvDROID's patches (patches/README.md): on the LG G7 with the screen off, an adapter left plugged in after a
+session drew 285 mA before, 111-113 mA after (95 mA freshly plugged, at USB 2).
 
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the

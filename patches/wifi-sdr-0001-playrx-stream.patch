@@ -497,7 +497,7 @@ index f8deb7f..1b7a026 100644
    static bool in_reach(const RxSettings &s, bool cu) {
      return std::abs(s.freq - centre_for(s, cu)) <= rate_of(s.rate_sel) / 2 + 1;
 diff --git a/src/session.cpp b/src/session.cpp
-index 81d8a5a..e148ca9 100644
+index 81d8a5a..0dff024 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
 @@ -2,6 +2,7 @@
@@ -508,7 +508,23 @@ index 81d8a5a..e148ca9 100644
  #include <stdexcept>
  
  #include "UsbOpen.h"
-@@ -135,6 +136,17 @@ void Session::open(const OpenOpts &o) {
+@@ -55,6 +56,15 @@ static void check_width(bool j3, int bw) {
+ Session::Session(Logger_t logger) : _log(std::move(logger)), _s(_log) {}
+ 
+ Session::~Session() {
++  // fpvDROID: the USB 3 link may sleep again once the session is over (open() has the chip refuse U1 and U2,
++  // below): an adapter left plugged into a phone otherwise holds its idle link awake. Best effort: the adapter
++  // may be gone. devourer then powers the chip down as the device goes (fpvDROID's devourer patch).
++  if (_reg && _ss && _chip == "RTL8822B") {
++    try {
++      _reg->m8(0xFF08, 0x18, 0x18);
++    } catch (...) {
++    }
++  }
+   _reg.reset();
+   _s.close();
+ }
+@@ -135,6 +145,17 @@ void Session::open(const OpenOpts &o) {
    // users own bulk-IN and want fixed gain. The switch (tuning.j3_runtime_thread, OpenIPC/devourer#498)
    // is required: the pinned devourer (external/devourer) has it, and a build without it must fail.
    cfg.tuning.j3_runtime_thread = false;

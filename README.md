@@ -243,7 +243,8 @@ when there is something to report. Nothing in it needs your attention unless it 
 - If the picture goes away while the menu is closed (the adapter unplugged, for one), the menu opens to say
   why, and closes again when the picture is back.
 - When the screen goes off the app lets go of the adapter at once, and after 30 seconds behind another app; it
-  opens it again when you return. It holds the screen on only while it is on it.
+  opens it again when you return. It holds the screen on only while it is on it, and powers the RTL8812BU's
+  chip down as it lets go, so an adapter left plugged in does not keep drawing from the battery.
 
 ## What changed since kepyur
 
