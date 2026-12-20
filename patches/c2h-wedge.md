@@ -739,7 +739,16 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
   the next start delivered 9 times of 9, ~0.4 s from the watch beginning to the stream back; runs then went to
   92877 and 185749 banks. The PR's author reports the same build stable on the Pixel; there is no log of it.
   In place of the pulse, SET_INTERFACE freed none of 13 on the Pixel 8 Pro ("The pulse that frees a wedge"): it is
-  the second of two, and `unwedge()` now does both, on every host. Not run on the hosts the pulse alone frees.
+  the second of two, and `unwedge()` now does both, on every host.
+- **On the Pixel 8 Pro, which the pulse alone frees, the second request changes nothing** (2026-12-20: this
+  branch and main at 81a07e2 by turns as one test copy, no transmitter). With the onboard pulse off
+  (`WSDR_WEDGE_US=0`), so that every wedge is the host's to free, in two 75 s watches each at 20 MS/s: 231 wedges
+  with it, the request taken every time and the stream back at the next start after 228; 227 without it, back
+  after 225. The others took an open, which brought the stream back each time. Banks delivered a second: 1227
+  and 1369 with it, 1119 and 1340 without. At 40 MS/s, 12 of 12 and 2 of 2. Ordinary watches at 20 and 40 MS/s
+  and five opens 20 s apart (`WSDR_WEDGE_KEEP=0,WSDR_GIVE_UP_S=20`) went alike on both. Transfers that came back in
+  error, most at an open's start ("USB errors and run-to-run variation on the Pixel 8 Pro"): 5 in 13 opens with
+  it, 3 in 11 without.
 - **Not in: the pulse armed from the first run of every receiver on Android,** which PR 136's build also had. It
   is what the Pixel's three failures on main began with (the process had seen a wedge), and with it the Fold8's
   first run still stopped at bank 48. "The first wedge of every open" has why it waits for a first wedge.
