@@ -186,6 +186,7 @@ int write_hdz(const std::string &out, double vtx_mhz, double centre_mhz, double 
   o.status = kp::hdztx::vtx_byte(mode);  // as a VTX sends it ...
   // ... with a camera of the shape the mode is shown at (a RunCam's 1080p30 is 16:9), 4:3 where that is the camera's
   o.ratio = mode.shown == hdz::Aspect::Wide ? 0x55 : 0xAA;
+  o.dc_notch_hz = hdz::kDcCornerHz;  // ... through the adapter's DC filter, as the watch has it (it takes it out)
   kp::hdztx::Transmitter tx(o);
   FILE *f = std::fopen((out + ".cs16").c_str(), "wb");
   if (!f) { std::fprintf(stderr, "cannot write %s.cs16\n", out.c_str()); return 1; }

@@ -852,14 +852,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
 - **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`): the 8812BU's DC canceller leaves a
-  notch at the samples' 0 Hz, its signal 3 dB down at about ±50 kHz (measured on the recordings of 2026-12-05), and
-  the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The equalizer has the channel's
-  rotation per comb carrier from the scattered pilots squared (their signs are unknown), so it unwraps the square
-  roots from one comb carrier to the next; a comb carrier within a carrier or so of the notch is turned by up to 90
-  degrees against its neighbours, the unwrapping took the wrong root there now and then, and every carrier from there
-  to the band's centre was equalized upside down. On the one 540p60 recording (a Nano 90 in the narrow band,
-  pilot1-20261205-213904; the DC at carrier 114.9, a carrier under the comb carrier 116) that was a grid of wrong
-  blocks at the same places in every frame with any antenna setting, and antenna B alone gave no frame. The narrow
+  notch at the samples' 0 Hz (a high pass of one pole, 3 dB down at 28 kHz at 0 dB of gain: "The adapter's DC
+  filter, taken out", below), and the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The
+  equalizer has the channel's rotation per comb carrier from the scattered pilots squared (their signs are unknown), so
+  it unwraps the square roots from one comb carrier to the next; a comb carrier within a carrier or so of the notch is
+  turned by up to 90 degrees against its neighbours, the unwrapping took the wrong root there now and then, and every
+  carrier from there to the band's centre was equalized upside down. On the one 540p60 recording (a Nano 90 in the
+  narrow band, pilot1-20261205-213904; the DC at carrier 114.9, a carrier under the comb carrier 116) that was a grid of
+  wrong blocks at the same places in every frame with any antenna setting, and antenna B alone gave no frame. The narrow
   band sets it off: there the channel turns by -45 to -60 degrees from one comb carrier to the next (mostly the FFT
   window's place in the prefix; -52 and -59 on that recording's antennas), so unwrapping against no turn had 30 to 45
   degrees in hand on one side, and noise took the rest. Now the comb carrier within 1.5 carriers of the DC (where the
@@ -888,6 +888,39 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   watch. No setting: it is not a stage of its own. This code has not run on a phone, nor live on a 540p60 VTX (none
   on hand). Measurements and scripts: the PR's (`logs/rev40/scratch/nb60` and `nb72` in the 40 MS/s review's
   worktree) and its review's (`logs/pr77-review`).
+- **The adapter's DC filter, taken out** (`native/dsp/hdz/channel.h` `AdapterDc`, `channel.cpp` `channel_gain`,
+  `FrontEnd`'s `dc_corner_hz`): the DC canceller is a high pass of one pole at the samples' 0 Hz. MEASURED with an RF
+  probe on 2026-12-18 and 19 (an HDZero VTX on R5 beside the adapter, 0 dB of gain, tuned to 5805 MHz against 5800 MHz,
+  so that the same RF frequencies are compared with and without the DC among them; the PSD's Hann window in the one-pole
+  fit): within 0.5 dB of one pole from 5 to 400 kHz, 3 dB down at 27 to 30 kHz (a time constant of about 5.7 us) on both
+  paths; narrower than the +-50 kHz read off the recordings of 2026-12-05. The notch is the same on the raw ADC samples
+  (the LA's 160 MS/s tap, before the DFIR) as after the receive chain at 40 and 80 MS/s, and at 20, 40 and 80 MHz of RF
+  width: it is made in the analog chain. No RF register narrows it, and the tuning cannot move it off the 5 MHz grid
+  (the probe's other findings: a 10-bit offset in RF 0xBD moves the synthesizer by 0 to +1.8 kHz, nothing more). A
+  carrier u carriers from the DC gets H = j u / (q + j u), q the corner in carriers (about 1.1 in the wide band, 1.7 in
+  the narrow): one carrier away about 3 dB and 45 degrees, the two sides turned opposite ways. The scattered pilots are
+  8 carriers apart, so the channel estimate ran straight over it, and the carriers there were equalized as if it were
+  not there (the diagonal stripes of carriers weak in every symbol, and the colour blocks at the adapter's centre that
+  keep going wrong, below). Now the pilots' squares are divided by H^2 before they are interpolated, and the gains of
+  the carriers within 64 of the DC by H (1 / H held to 10 dB: the carriers nearer than q / 3 are all but erased; the
+  per-carrier doubts take those), and the data link's three cells likewise. The watch and the scan's try take it out at
+  `hdz::kDcCornerHz` (28 kHz), and the watch tests' banks carry it, as the adapter's do; `hdz_replay` takes it out by
+  default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
+  adapter; `kp_gen --hdz` puts it on its recordings, as the adapter would. Measured. Synthetic (`kp_hdz_tests`
+  `the_adapters_dc_filter_on_data_carriers`, 30 dB, the DC at carriers -37.9, -75.9 and -38.5, the corner 28 and 56
+  kHz): cells wrong 0.48 to 0.86 % left in, 0.17 to 0.29 % taken out, none without the filter; the decoder's corner off
+  by half or double still better than none. What is left: the carrier nearest the DC, and its neighbours' spill from one
+  symbol into the next (the filter's tail is 5.7 us, the prefix 1.2 us), which no gain undoes. The adapter's recordings
+  (path A, 2 s each): the error of the data carriers 2 to 6 from the DC over the median carrier's, left in / taken out
+  at 28 kHz, R5 at 0, 3, 42 and 48 dB of gain +7.4 / +4.2, +9.5 / +6.6, +1.0 / +0.4, +8.2 / +4.7 dB, R8 at 21, 24 and 33
+  dB +3.0 / +1.9, +1.8 / +1.2, +3.6 / +2.3 dB; the best corner between 19 and 38 kHz at every gain, so one corner for
+  all (25.6 kHz, the first, plain fit, comes out within 0.2 dB of 28; the nearest carrier alone, all but erased, 0.5 to
+  1 dB better there). Pictures of the still R5 recordings, both antennas (hzcompare.py: 8 x 8 blocks over 25 levels off
+  the median picture): damaged block-frames 3.9 to 3.6 % and 9.4 to 9.2 %, the one-symbol period of the damage x22 to x8
+  and x23 to x11; the weak rec-224955 12.0 to 11.7 % (the same at 25.6 kHz). Cost: within the bench's noise (`hdz_replay
+  --bench`, 2 s of 720p60 with both antennas, three rounds by turns: equalize and demap 0.249 to 0.253 s on main, 0.251
+  to 0.257 s with this). Not run on a phone. Scripts: `logs/rfprobe` (the probe) and `logs/dcnotch` in the worktree
+  chip-tuning-step-reduction-753a50.
 - **The adapter's offset** (`native/dsp/hdz/resample.cpp`, `Resampler::process`): the 8812BU leaves an offset of its own
   (its LO leak) at the samples' 0 Hz, and wifi-sdr tunes that to the 5 MHz Wi-Fi grid: 2 MHz from the carrier on R1, R3,
   R6 and R8 and 1 MHz on R4 and R5, where it lands on data carriers (about +-76 or +-38, plus the VTX's own offset); on
@@ -1238,9 +1271,31 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
   their own cells and draws the OSD into its lines only; a strip that finds the one before it still queued for a decoder
   that is behind joins it, so the decode queue holds at most 4 frames either way. A frame started on schedule (its
-  header not seen) comes whole, one given up after some of its strips leaves those on the screen, and a strip whose
-  symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
-  the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
+  header not seen) comes whole, one given up after some of its strips leaves those on the screen, and, with hiding
+  off, a strip whose symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur
+  measured the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
+  With hiding on, the strips give the whole-frame watch's pictures, picture for picture. Before, they did not wherever
+  the signal faded: a strip passed over as noise, a frame given up after some of its strips (whose blocks the Hide's
+  memory then had, where a whole-frame watch never saw them), and cells `SkipCount::settle` doubted at the frame's end
+  after their strips were out (the hold went back to an earlier symbol that lay like the one that may move) each made
+  one picture differ, and the Hide's memory carried it on into the pictures after. Now no strip is passed over (the
+  Hide keeps the picture before in the blocks of noise, as in a frame given whole), `HideState` takes back what the
+  strips of a picture that never finished left in its memory, and `settle` doubts nothing before the hold, which never
+  goes back. Measured with the two front ends side by side on the same samples (`cmp.cpp` of the PR's
+  `logs/strips-hide`), pictures that differ in 8 s, main against this: rec-134602 192 of 549 / 0 (with noise to 16 and
+  13 dB 199 of 510 and 246 of 490 / 0; losing a bank in 40, 122 of 492 / 0), rec-134613 74 of 159 / 0, rec-134831 127
+  of 238 / 0, rec-221735 (1080p30) 4 of 235 / 0 (at 14 dB 60 of 234 / 0). Whole frames change in 0 to 11 pictures of
+  those runs (the cells `settle` no longer doubts), their flashes (8 × 8 blocks that jump by 48 levels for one picture)
+  within 0.003 points of main's; in strips the flashes are now the whole frames', 0.850 → 0.859 % on rec-134602,
+  2.18 → 1.96 % on rec-134613, 1.20 → 1.15 % on rec-134831. Cost: the copy the take-back needs, 22 to 31 us a picture in
+  540p90 crop and 115 in 1080p30 on the PC (2 to 3 % of the decode thread, in strips with hiding on), and the strips that
+  were passed over are decoded, as whole frames always have them. Test: `kp_hdz_hide_tests
+  strips_give_the_whole_frames_pictures`, two front ends on the same samples through fades at 14 dB, and with every
+  40th bank lost as well (on main 17 of 20 and 8 of 26 pictures of 720p60 differed, 18 of 35 and 14 of 30 of 540p90
+  crop). The decoder's test, not a watch's: through fades a threaded watch (`HdzWatch`) does not give the same
+  pictures twice, strips or not. The equalizer's word to the front end that it cannot read the symbols lands at a
+  symbol that depends on the threads' timing (two whole-frame watches under the address sanitizer gave 9 of 41
+  pictures apart).
 - **Hiding blocks received badly** (Picture's HDZero: Hide bad blocks, on by default: `HdzWatch::Settings::hide`,
   `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
   picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:

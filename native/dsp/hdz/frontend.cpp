@@ -126,7 +126,7 @@ void turn_to(const float *__restrict xr, const float *__restrict xi, const float
 
 }  // namespace
 
-FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
+FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band, double dc_corner_hz)
     : band_(band),
       fs_(msps(band_) * 1e6),
       sp_(fs_ / N),
@@ -161,7 +161,8 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band)
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM + SLACK + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
-      shown_mode_(&vtx_mode_.mode()) {}
+      shown_mode_(&vtx_mode_.mode()),
+      dc_q_(float(dc_corner_hz / sp_)) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
@@ -608,10 +609,11 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
   const int mid = MID, end = END;    // its halves
   const int dl_n = (-12 + 444) / 8;  // the comb carrier next to the data link's cells (below)
   cf dl[3];                          // those cells, equalized but for the scale
+  const AdapterDc adc{dc, dc_q_};    // the adapter's DC, and its filter to take out (channel.h)
   const float *z = reinterpret_cast<const float *>(eq_.data());
   float pw = 0;
   if (!sec) {
-    if (fresh) channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, nullptr);
+    if (fresh) channel_gain(h2r, h2i, cnt, adc, band_, amp, ur, ui, g_re, g_im, nullptr);
     const float *x = reinterpret_cast<const float *>(band), *sf = &LAY.scale_f[b0];
     float *o = reinterpret_cast<float *>(&eq_[b0]);
     for (int j = 0; j < nb; j++) {
@@ -626,8 +628,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     // out with the gains (mrc.h)
     float *const amp2 = gain_[1].amp, *const ur2 = gain_[1].ur, *const ui2 = gain_[1].ui, *const g2_re = gain_[1].g_re, *const g2_im = gain_[1].g_im;
     if (fresh) {
-      channel_gain(h2r, h2i, cnt, dc, band_, amp, ur, ui, g_re, g_im, gain_[0].a2);
-      channel_gain(sec->h2r, sec->h2i, cnt, dc, band_, amp2, ur2, ui2, g2_re, g2_im, gain_[1].a2);
+      channel_gain(h2r, h2i, cnt, adc, band_, amp, ur, ui, g_re, g_im, gain_[0].a2);
+      channel_gain(sec->h2r, sec->h2i, cnt, adc, band_, amp2, ur2, ui2, g2_re, g2_im, gain_[1].a2);
       const float *const gr[2] = {g_re, g2_re}, *const gi[2] = {g_im, g2_im}, *const a2[2] = {gain_[0].a2, gain_[1].a2};
       mrc_.weigh(gr, gi, a2, sec->noise);
     }
@@ -639,6 +641,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(uint64_t s, const cf *band, const 
     const cf h0 = cf(ur[dl_n], -ui[dl_n]) * (k0 * inv / (amp[dl_n] + 1e-30f)), h1 = cf(ur2[dl_n], -ui2[dl_n]) * (k1 * inv / (amp2[dl_n] + 1e-30f));
     for (int i = 0; i < 3; i++) dl[i] = band[bin(-9 - i) - b0] * h0 + sec->band[bin(-9 - i) - b0] * h1;
   }
+  // (those cells without the DC filter too, as the gains have it taken out: channel_gain)
+  for (int i = 0; i < 3; i++) dl[i] *= cf(1, adc.undo(float(-9 - i)));
   if (fresh)  // each antenna's signal for the status: its channel's mean power over the comb carriers
     for (int x = 0; x < (sec ? 2 : 1); x++) {
       float p = 0;
@@ -771,15 +775,17 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e, bo
   if ((n_cells_ < m.stream() || !count_.settled()) && s != frame_start_ + m.frame + TAIL_END + 1) {
     // Strips (set_strips): the rows whose cells are all here, once there are enough of them and the frame has said its
     // mode (one that says another is given up there; one started without a header says none: whether that one is a
-    // picture is known at its end only). A strip whose symbols were mostly noise alone is passed over: the picture
-    // before stays in its rows (kepyur's, 66ecb98).
+    // picture is known at its end only). Without the Hide (set_doubt), a strip whose symbols were mostly noise alone
+    // is passed over: the picture before stays in its rows (kepyur's, 66ecb98). With it none is: the Hide keeps the
+    // picture before in the blocks of noise, whose cells are doubted, as in a frame given whole, and the strips give the
+    // same pictures as whole frames (blocks.h HideState).
     // Cells the frame's count may yet move, or doubt, are held (SkipCount::firm): the rows before them go as they
     // come. (Where the count gives up a frame whose start is not confirmed, the strips given stay, as a frame dropped
     // partway leaves them; holding every such frame's strips to its end cost 7 ms in 13 % of a weak 720p60
     // recording's frames as recorded, in 85 % at 14 dB.)
     const int rows = std::min<int>(m.rows, int(count_.firm(n_cells_) / m.row_cells()));
     if (strip_rows_ <= 0 || !vtx_mode_.frame_said() || rows - row_out_ < strip_rows_) return {};
-    const bool passed_over = 2 * strip_noise_ > strip_syms_;
+    const bool passed_over = !doubt_ && 2 * strip_noise_ > strip_syms_;
     strip_syms_ = strip_noise_ = 0;
     // (whole strips: after a hold more than one may be in; the rest goes with the next, or the last)
     const int to = row_out_ + (rows - row_out_) / strip_rows_ * strip_rows_;

@@ -358,7 +358,9 @@ void HdzWatch::frontend_loop() {
                 "ms, dropped %llu", gap * 1e3, depth, kFrontEndQueue, load.busy_s() * 1e3, load.span_s() * 1e3,
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
-      if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band);
+      if (!fe)
+        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band,
+                                             hdz::kDcCornerHz);  // (the banks came through the adapter's DC filter)
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data(), blk.lost);
@@ -469,8 +471,8 @@ void HdzWatch::decode_loop() {
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
-      hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
-      h.count = &_judged;
+      hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
+      if (hide) h.count = &_judged;
       rows.decode(f.cells, m, into, f.row1 - f.row0, hide ? &h : nullptr);
       const bool finished = f.row1 == m.rows;
       Frame out = picture.frame(m, y0, y1, f.times, finished);

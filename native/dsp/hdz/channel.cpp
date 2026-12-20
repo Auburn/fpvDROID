@@ -9,19 +9,25 @@ namespace hdz {
 namespace {
 
 // The comb carrier with a neighbour each side (1..110) within 1.5 carriers of the adapter's DC at carrier dc, or -1.
-// The 8812BU's DC canceller leaves a notch at the samples' 0 Hz, its signal 3 dB down at about +-50 kHz (MEASURED on
-// the owner's recordings of 2026-12-05): a comb carrier one carrier from it (16.6 kHz in the narrow band, 26.4 in the
-// wide) is turned by up to 70 degrees, two carriers off it is not harmed (the synthetic notch of 40 kHz, the DC at
-// every carrier from 101 to 133 and -131 to -99 in the narrow band and 61 to 101 in the wide, each antenna setting:
-// with a comb carrier one off the DC 0.89 to 0.98 of the frames' cells right on average, on it 0.94 to 0.99, two or
-// more off 0.99; filled, 0.99 at every place). The DC is where the tuning and the carrier loop put it (status()'s
-// carrier: on the owner's 540p60 recording at 114.9, where the given offset alone says 119.5); a carrier either way
-// only changes which is filled. (The band's end carriers are never that near: the tuning puts the DC within 2.5 MHz of
-// the channel's centre.)
+// The 8812BU's DC canceller leaves a notch at the samples' 0 Hz (kDcCornerHz: one pole, 3 dB down at 28 kHz MEASURED
+// at 0 dB of gain): a comb carrier one carrier from it (16.6 kHz in the narrow band, 26.4 in the wide) is turned by up
+// to 70 degrees, two carriers off it is not harmed (before the filter was taken out: the synthetic notch of 40 kHz,
+// the DC at every carrier from 101 to 133 and -131 to -99 in the narrow band and 61 to 101 in the wide, each antenna
+// setting: with a comb carrier one off the DC 0.89 to 0.98 of the frames' cells right on average, on it 0.94 to 0.99,
+// two or more off 0.99; filled, 0.99 at every place). The DC is where the tuning and the carrier loop put it
+// (status()'s carrier: on the owner's 540p60 recording at 114.9, where the given offset alone says 119.5); a carrier
+// either way only changes which is filled. (The band's end carriers are never that near: the tuning puts the DC within
+// 2.5 MHz of the channel's centre.)
 int dc_comb(float dc) {
   const int n = int(std::lround((dc + 444) / 8));  // the comb carriers are -444 + 8 n
   return n > 0 && n < 111 && std::abs(float(-444 + 8 * n) - dc) <= 1.5f ? n : -1;
 }
+
+// Carriers either side of the DC its filter is taken out of (AdapterDc::undo), pilots and gains alike. Farther out the
+// filter turns a carrier by under q / 64, about 1.5 degrees at the measured corner in the narrow band (1.7 carriers;
+// 1.1 in the wide), and changes too little from one comb carrier to the next to be lost between the pilots: there the
+// channel estimate has it, as it has the channel.
+constexpr float kReach = 64;
 
 struct Turn {  // exp(i t)
   float r = 1, i = 0;  // (no turn)
@@ -74,15 +80,24 @@ void unwrap(float *ur, float *ui, Turn t) {
 
 }  // namespace
 
-void channel_gain(const float *h2r, const float *h2i, const float *cnt, float dc, Band band, float *amp, float *ur, float *ui,
-                  float *g_re, float *g_im, float *a2) {
+void channel_gain(const float *h2r, const float *h2i, const float *cnt, AdapterDc dc, Band band, float *amp, float *ur,
+                  float *ui, float *g_re, float *g_im, float *a2) {
+  // the DC filter taken out of the pilots first (h2 times (1 / H)^2: they are squared), so that what is interpolated
+  // between them is the channel without it, smooth where the filter is not (a comb carrier within 1.5 carriers of the
+  // DC is filled from its neighbours below all the same: the filter has taken most of it)
+  float nr[112], ni[112];
+  for (int n = 0; n < 112; n++) {
+    const float c = float(-444 + 8 * n), r = std::abs(c - dc.at) <= kReach ? dc.undo(c) : 0.0f;
+    nr[n] = 1 - r * r, ni[n] = 2 * r;
+  }
   // channel per comb carrier from the scattered pilots (z^2: their sign is unknown), interpolated over carriers:
   // amplitude sqrt |h2| and rotation exp(i a / 2), a = arg h2 unwrapped over the carriers (np.unwrap), without
   // atan2: the rotation is a square root of h2 / |h2|, and unwrapping keeps neighbouring angles within pi, so
   // neighbouring rotations within pi / 2 of each other: of the two roots, the one nearer the last
   // (everything per comb carrier is a plain float loop over all 112, so it vectorises)
   for (int n = 0; n < 112; n++) {
-    const float hr = cnt[n] > 0 ? h2r[n] / cnt[n] : 1.0f, hi = cnt[n] > 0 ? h2i[n] / cnt[n] : 0.0f;
+    const float sr = cnt[n] > 0 ? h2r[n] / cnt[n] : 1.0f, si = cnt[n] > 0 ? h2i[n] / cnt[n] : 0.0f;
+    const float hr = sr * nr[n] - si * ni[n], hi = sr * ni[n] + si * nr[n];
     const float m = std::sqrt(hr * hr + hi * hi), c = m > 0 ? hr / m : 1.0f;
     amp[n] = std::sqrt(m);
     ur[n] = std::sqrt(std::max(0.0f, (1 + c) / 2)), ui[n] = std::copysign(std::sqrt(std::max(0.0f, (1 - c) / 2)), hi);  // the half angle
@@ -94,7 +109,7 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float dc
   // to 8 dB, 8 seeds, Combine: 57 frames of 472 went static from a row down with the comb carrier by the DC filled
   // and the unwrapping against no turn, none with this). (Not yet in the wide band: there it moved 17 of 37 recorded
   // cases, most for the better but not all.)
-  const int fill = dc_comb(dc);
+  const int fill = dc_comb(dc.at);
   const bool along = band == Band::Narrow;
   const Turn turn = along || fill >= 0 ? mean_turn(ur, ui) : Turn{};
   if (fill >= 0) fill_from_neighbours(fill, turn, amp, ur, ui);
@@ -131,6 +146,14 @@ void channel_gain(const float *h2r, const float *h2i, const float *cnt, float dc
   for (int n = 0; n < 112; n++) {
     std::memcpy(&g_re[8 * n], &lo_r[4 * n], 4 * sizeof(float)), std::memcpy(&g_re[8 * n + 4], &hi_r[4 * n], 4 * sizeof(float));
     std::memcpy(&g_im[8 * n], &lo_i[4 * n], 4 * sizeof(float)), std::memcpy(&g_im[8 * n + 4], &hi_i[4 * n], 4 * sizeof(float));
+  }
+  // and the DC filter taken out of the gains of the carriers within kReach of the DC: times 1 / H
+  if (dc.q > 0) {
+    const int j0 = std::max(0, int(std::ceil(dc.at + 444 - kReach))), j1 = std::min(895, int(dc.at + 444 + kReach));
+    for (int j = j0; j <= j1; j++) {
+      const float r = dc.undo(float(j - 444)), gr = g_re[j], gi = g_im[j];
+      g_re[j] = gr - gi * r, g_im[j] = gi + gr * r;
+    }
   }
   if (a2)
     for (int n = 0; n < 112; n++) {

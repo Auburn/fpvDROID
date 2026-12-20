@@ -70,21 +70,47 @@ struct Hide {
 // A Hide's memory: that of the last picture decoded with it, of whichever mode.
 class HideState {
  public:
-  // The Hide for decode_rows given `mode`'s rows from row0 on (the cells and the pixels from that row's). A picture of
+  // The Hide for decode_rows given `mode`'s rows row0 <= r < row1 (the cells and the pixels from row0's). A picture of
   // another mode than the last has nothing before it: none of it is kept.
-  Hide from(const Mode &mode, int row0, float limit = kHideLimit, float colour = kHideColour) {
+  // A picture comes whole or in strips (FrontEnd::set_strips), top to bottom: rows that do not follow on from the last
+  // strip's begin another. The memory is of finished pictures alone (those whose last row came): what the strips of a
+  // picture that never finished (its frame given up partway) left in it is taken back when the next begins, as a
+  // decoder of whole frames never had them, so that strips and whole frames give the same pictures. (Their rows stay
+  // on the screen until the next picture's cover them, and blocks kept there are then as the picture before had them.)
+  // A strip's rows are set aside for that as they are before it is decoded: a frame given whole costs no copy.
+  Hide from(const Mode &mode, int row0, int row1, float limit = kHideLimit, float colour = kHideColour) {
     if (&mode != mode_) clear(), mode_ = &mode;
+    if (to_ && row0 != to_) now_.take(before_, mode, from_, to_), to_ = 0;  // the picture under way never finished
+    if (row1 < mode.rows) {  // a strip, and not its picture's last
+      before_.take(now_, mode, row0, row1);
+      if (!to_) from_ = row0;
+      to_ = row1;
+    } else {
+      to_ = 0;
+    }
     const size_t u = size_t(row0) * mode.units, c = size_t(mode.unit.cells()) * u;
-    return {age_.data() + 4 * u, shown_.data() + c, came_.data() + c, limit, colour};
+    return {now_.age.data() + 4 * u, now_.shown.data() + c, now_.came.data() + c, limit, colour};
   }
   // Nothing before the next picture: what is kept is decoded again from the cells it was last shown from, which are
   // of a picture long gone after one decoded without the Hide (hdz_watch.cpp: hiding off).
-  void clear() { std::fill(age_.begin(), age_.end(), kHideNothing); }
+  void clear() { std::fill(now_.age.begin(), now_.age.end(), kHideNothing), to_ = 0; }
 
  private:
-  std::vector<uint8_t> age_ = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * 4);
-  std::vector<uint8_t> shown_ = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * kMaxUnitCells), came_ = shown_;
+  struct Memory {  // what a Hide points into (age, shown, came), for every unit of the largest picture
+    std::vector<uint8_t> age = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * 4);
+    std::vector<uint8_t> shown = std::vector<uint8_t>(size_t(MAX_ROWS) * kMaxUnits * kMaxUnitCells), came = shown;
+    // `mode`'s rows row0 <= r < row1 as `o` has them
+    void take(const Memory &o, const Mode &mode, int row0, int row1) {
+      const size_t u = size_t(row0) * mode.units, n = size_t(row1 - row0) * mode.units, c = size_t(mode.unit.cells());
+      std::copy_n(o.age.begin() + 4 * u, 4 * n, age.begin() + 4 * u);
+      std::copy_n(o.shown.begin() + c * u, c * n, shown.begin() + c * u);
+      std::copy_n(o.came.begin() + c * u, c * n, came.begin() + c * u);
+    }
+  };
+  Memory now_;     // the pictures', as decode_rows leaves it
+  Memory before_;  // rows from_ <= r < to_ as they were before the picture under way's strips
   const Mode *mode_ = nullptr;
+  int from_ = 0, to_ = 0;  // the rows of the picture under way given so far, in strips (to_ 0: none under way)
 };
 
 // One frame's picture stream (n_cells bytes, sending order), in units of mode.unit.cells() cells (1080p30's blocks are

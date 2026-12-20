@@ -73,6 +73,11 @@ void placeholders(int16_t *iq, size_t n, uint32_t &seed);
 // fork's number, not measured here). A longer hole is left a hole: the front end finds the symbols again by itself
 // (move_window, or a new lock).
 constexpr size_t kLostMost = 16 * 8192;
+// The corner of the adapter's DC filter (the 8812BU's DC canceller, a high pass of one pole at the samples' 0 Hz), for
+// FrontEnd's dc_corner_hz: 28 kHz, MEASURED at 0 dB of gain with an RF probe (2026-12-18 and 19: an HDZero VTX on R5
+// beside the adapter, tuned 5805 MHz against 5800, the PSD's window in the one-pole fit): 27 to 30 kHz on both paths,
+// the same on the raw ADC samples as after the receive chain and at every RF width (the filter is in the analog chain).
+constexpr double kDcCornerHz = 28e3;
 
 class FrontEnd {
  public:
@@ -85,7 +90,11 @@ class FrontEnd {
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
-  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide);
+  // dc_corner_hz: the corner of the DC filter the samples came through, which the equalizer takes out of the carriers
+  // near the samples' 0 Hz (channel.h AdapterDc): the adapter's is kDcCornerHz; 0: none to take out (samples that never
+  // went through the adapter).
+  explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide,
+                    double dc_corner_hz = 0);
   // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
   // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
@@ -116,7 +125,8 @@ class FrontEnd {
   int antennas() const { return ants_; }
   // Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what is
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
-  // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
+  // whole, and a frame given up or dropped after some of its strips leaves those on the screen (but not in the Hide's
+  // memory: blocks.h HideState). The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
   // Each cell's doubts (kSignDoubt, kLevelDoubt and the carrier's two) worked out and given with it (on), or none
   // (the default: blocks.h Hide is what takes them, and they cost the equalizer about a fifth more). The equalizer's side,
@@ -336,6 +346,7 @@ class FrontEnd {
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;
+  const float dc_q_;  // dc_corner_hz in carriers (channel.h AdapterDc::q)
 };
 
 }  // namespace hdz

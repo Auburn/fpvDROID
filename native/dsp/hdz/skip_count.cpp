@@ -76,14 +76,9 @@ void SkipCount::doubtful(const Doubtful &d, const uint8_t *cells) {
   skips_ += !taken(d);
   unsure_.push_back({d, uint32_t(spare_.size()), false, 0, 0});
   if (!taken(d)) spare_.insert(spare_.end(), cells, cells + d.len);
-  // firm(): a symbol that may move holds the cells from its own on, and from those of the first before it that lies
-  // like it (the symbols come in order: the first such is the one whose cells come first)
-  if (!movable(d)) return;
-  hold_ = std::min<size_t>(hold_, d.at);
-  for (const Entry &e : unsure_) {
-    if (e.d.at >= hold_) break;
-    if (alike(e.d, d)) hold_ = e.d.at;
-  }
+  // firm(): a symbol that may move holds the cells from its own on. (Not from an earlier one that lies like it: the
+  // cells before it may be given already: settle() doubts none of them.)
+  if (movable(d)) hold_ = std::min<size_t>(hold_, d.at);
 }
 
 bool SkipCount::settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm, bool header) {
@@ -138,13 +133,15 @@ bool SkipCount::settle(uint8_t *cells, size_t &n_cells, size_t room, bool rhythm
   if (size == n_cells) return whole;
   move(drop, cells, n_cells);
   // Where another symbol was as likely the one, the cells from the first of the two to the end of the last are in
-  // doubt: with the other one moved instead, each of them would be another cell.
+  // doubt: with the other one moved instead, each of them would be another cell. But not those before the first
+  // symbol that may move (firm()): in strips they may be on the screen already, as they came, and a frame given whole
+  // has them the same, so that the two give the same pictures (blocks.h HideState).
   for (const Entry &e : unsure_) {
     if (!e.moved || e.lo == e.hi) continue;
     const Entry &last = unsure_[e.hi];
     const bool in_cells = taken(last.d) != last.moved;  // (taken and left, or passed over and taken back)
     const size_t to = std::min<size_t>(n_cells, last.d.at + (in_cells ? last.d.len : 0));
-    for (size_t i = unsure_[e.lo].d.at; i < to; i++) cells[i] |= kAllDoubts;
+    for (size_t i = std::max<size_t>(unsure_[e.lo].d.at, hold_); i < to; i++) cells[i] |= kAllDoubts;
   }
   return whole;
 }
