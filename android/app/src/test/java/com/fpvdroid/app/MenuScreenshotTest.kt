@@ -216,7 +216,7 @@ class MenuScreenshotTest {
     fun fullScreenRecording() = shoot("full_screen_recording", Tab.CHANNEL,
         live.copy(record = RecordState.Recording(VideoStd.NTSC, since = 0)), 2400, 1080, tuned, closed(2400, 1080))
 
-    /** Info Minimal: the channel, the antennas, the picture's share. */
+    /** Info Minimal: the channel, the antennas, the picture's share, the battery. */
     @Test @Config(qualifiers = PHONE)
     fun fullScreenMinimal() = shoot("full_screen_minimal", Tab.CHANNEL, liveBest, 2400, 1080,
         { tuned(); infoDetail = InfoDetail.MINIMAL }, closed(2400, 1080))

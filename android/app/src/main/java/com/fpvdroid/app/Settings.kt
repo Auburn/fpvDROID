@@ -57,8 +57,8 @@ enum class Diversity(val code: Int, val label: Int) {
 
 /**
  * How much of the info section the full-screen picture has ([InfoLine]): none of its figures (the Record button
- * still), the few that say whether the picture arrives ([InfoLine.MINIMAL_RANK]), or all. In the View tab's order,
- * [label] its choice there.
+ * still), a few: the channel, whether the picture arrives and the phone's battery ([InfoLine.Figure.minimal]), or all.
+ * In the View tab's order, [label] its choice there.
  */
 enum class InfoDetail(val label: Int) {
     NONE(R.string.info_detail_none), MINIMAL(R.string.info_detail_minimal), FULL(R.string.info_detail_full)

@@ -432,13 +432,18 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     }
 
     /**
-     * The View tab's Fullscreen Info: Minimal keeps the channel, the antennas and the picture's share; None no figures, the Record
-     * button still; Full them all again. Each is kept.
+     * The View tab's Fullscreen Info: Minimal keeps the channel, the antennas, the picture's share and the phone's
+     * battery; None no figures, the Record button still; Full them all again. Each is kept.
      */
     @Test
     fun infoSetsHowManyFiguresThereAre() {
+        @Suppress("DEPRECATION")
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 364)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 54).putExtra(BatteryManager.EXTRA_SCALE, 100))
         watchingFullScreen()
-        assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
+        drainPhoneState()
+        advance(300)
+        assertEquals(listOf("F2", "5760 MHz", "NTSC", "54%", "36 °C"), channelFigures())
         fun choose(d: InfoDetail) {
             activity.onBackPressed()
             fades()
@@ -449,7 +454,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
             advance(300)
         }
         choose(InfoDetail.MINIMAL)
-        assertEquals(listOf("F2"), channelFigures())
+        assertEquals(listOf("F2", "54%"), channelFigures())
         assertEquals(listOf("A 27 dB", "Lock 95%"), linkFigures())
         assertOffThePicture()
         choose(InfoDetail.NONE)
@@ -457,7 +462,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertEquals(emptyList<String>(), figures())
         assertTrue("the Record button stays", recordButton(R.string.record).isShown)
         choose(InfoDetail.FULL)
-        assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
+        assertEquals(listOf("F2", "5760 MHz", "NTSC", "54%", "36 °C"), channelFigures())
         assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
     }
 
