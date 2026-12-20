@@ -18,7 +18,12 @@ PictureFilters::PictureFilters(double fs, bool colour) : _fs(fs), _colour(colour
 void PictureFilters::set_std(const VideoStd &s) {
   const double a = 2 * M_PI * s.fsc / _fs;
   _lo_step = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+  _lo_rad = a;
   _luma_notch.notch(s.fsc, _fs, 1.5);  // the subcarrier out of the picture (also the B/W herringbone)
+}
+
+void PictureFilters::skip(uint64_t cnt) {
+  _lo *= std::polar(1.f, static_cast<float>(std::remainder(_lo_rad * static_cast<double>(cnt), 2 * M_PI)));
 }
 
 std::optional<Burst> PictureFilters::burst(const SampleRings &R, double ls) const {

@@ -195,6 +195,9 @@ private:
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
+  // An analog watch's decoder runs its grid on over banks lost on the way (lost_samples) up to this long a hole
+  // (s): six fields. A longer one is no stutter of the stream but an outage, which tears the frames as a restart does.
+  static constexpr double kLostMostS = 0.1;
   void dsp_loop();
   void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
@@ -222,7 +225,8 @@ private:
   bool snr_due(int64_t t_ms) const;
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
-  void demod_for_decoder(bool gap, double t_sampled);
+  uint64_t lost_samples(uint64_t missing, const Bank &b) const;
+  void demod_for_decoder(uint64_t lost, bool gap, double t_sampled);
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);

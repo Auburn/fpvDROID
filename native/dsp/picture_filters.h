@@ -33,6 +33,10 @@ public:
   // notch chain's spare lane (kepyur's, gilankpam/kepyur 3c9f51d); and with raw, where there is no chain to ride
   // in, it goes four samples a step (FourAhead, biquad.h), the fours counted by the sample index R.w.
   void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings);
+  // cnt samples of the stream went by without coming here (lost on the way: Decoder::lost): the colour's oscillator
+  // moves on by as many, so that its phase still belongs to the absolute sample index, as the burst lock has it
+  // (without, every hole was a step in the reference, and the lines after it were drawn in the wrong hues).
+  void skip(uint64_t cnt);
   // The sync path: its low-pass, and the last two samples it gave (a: the later), for the median.
   struct SyncPath {
     Biquad lp;
@@ -63,6 +67,7 @@ private:
   // between them, it moved those 176 bytes on, and the phone's compiler gave the chain's loop other registers and
   // 0.6 % more instructions with the comb filter off.
   FourAhead _sync_four;
+  double _lo_rad = 0;  // the oscillator's step, rad (skip)
 };
 
 }  // namespace kp
