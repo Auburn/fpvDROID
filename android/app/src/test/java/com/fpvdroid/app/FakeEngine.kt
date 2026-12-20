@@ -334,13 +334,14 @@ class FakeEngine : Engine, Recorder {
     }
 
     // what a watch takes only when it starts, as the real radio has it at first: each setter says whether it changed
-    private var watchRate = 1
+    private var watchRate = SampleRate.AUTO.let { it.rateSel to it.fallsBack }
     private var gain = -1.0
     private var offset = false
 
-    @Synchronized override fun setWatchRate(rateSel: Int): Boolean {
-        rec("setWatchRate", rateSel)
-        return (watchRate != rateSel).also { watchRate = rateSel }
+    @Synchronized override fun setWatchRate(rateSel: Int, fallsBack: Boolean): Boolean {
+        rec("setWatchRate", rateSel, fallsBack)
+        val asked = rateSel to fallsBack
+        return (watchRate != asked).also { watchRate = asked }
     }
 
     @Synchronized override fun setGain(db: Double): Boolean {

@@ -55,6 +55,27 @@ enum class Diversity(val code: Int, val label: Int) {
     BEST(2, R.string.diversity_best), COMBINE(1, R.string.diversity_combine)
 }
 
+/**
+ * How much of the info section the full-screen picture has ([InfoLine]): none of its figures (the Record button
+ * still), the few that go last ([InfoLine.MINIMAL_RANK]), or all. In the View tab's order, [label] its choice there.
+ */
+enum class InfoDetail(val label: Int) {
+    NONE(R.string.info_detail_none), MINIMAL(R.string.info_detail_minimal), FULL(R.string.info_detail_full)
+}
+
+/**
+ * The sample rate a watch runs at, in the Signal tab's order, [label] its choice there: the radio's [rateSel] and
+ * whether a watch at 40 MS/s [fallsBack] to 20 when it keeps dropping out (native Radio::set_watch_rate). Auto is 40
+ * that falls back; 40 stays at 40 whatever happens.
+ */
+enum class SampleRate(val rateSel: Int, val fallsBack: Boolean, val msps: Int, val label: Int) {
+    AUTO(1, true, 40, R.string.choice_auto), R40(1, false, 40, R.string.sample_rate_40),
+    R20(2, true, 20, R.string.sample_rate_20);   // (20 has nothing to fall back to: the radio's default kept)
+
+    /** Wide enough for the radio to sit beside the channel (Tune beside the channel): 20 MS/s is not. */
+    val tunesBeside get() = msps == 40
+}
+
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -78,6 +99,7 @@ class Settings(private val prefs: SharedPreferences) {
     var fit by pref("fit", FIT)
     var scale by pref("scale", 1f)                           // SCALE_MIN..SCALE_MAX
     var goggles by pref("goggles", false)
+    var infoDetail by pref("info_detail", InfoDetail.FULL)   // the full-screen picture's figures
     // goggles: their own size, in place of scale, and the pictures lined up with their lenses (-1..1, 0 in the middle)
     var gogglesScale by pref("goggles_scale", 1f)            // SCALE_MIN..SCALE_MAX
     var eyeSpacing by pref("eye_spacing", 0f)                // pictures apart .. together: ±EYE_SHIFT_MAX of the width
@@ -94,7 +116,8 @@ class Settings(private val prefs: SharedPreferences) {
     var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
     var hdzHide by pref("hdz_hide", true)                    // HDZero: blocks received badly keep the picture before
     // signal
-    var rate40 by pref("rate40", true)
+    // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
+    var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
     // a saved Off (antenna A alone) is Best, the cheap one now; before Off, Diversity was a switch ("diversity", on
     // by default): on is Combine, off Best
     var diversity by pref("diversity_mode",

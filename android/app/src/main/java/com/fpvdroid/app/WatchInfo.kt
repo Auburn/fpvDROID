@@ -26,8 +26,10 @@ data class WatchInfo(
     val reception: Reception? = null,
     /** The blocks of samples that came over USB, % of those the adapter sent, lately. */
     val usb: Int? = null,
-    /** The rate the stream fell back to (MS/s), 40 having kept dropping out; null: it has not. */
-    val fallbackMsps: Int? = null,
+    /** The stream's sample rate (MS/s); null: none streams. */
+    val rateMsps: Int? = null,
+    /** [rateMsps] is the one the stream fell back to, 40 having kept dropping out. */
+    val fellBack: Boolean = false,
     /** The adapter's gain (dB) where it is the app's to set (Auto); null: set by hand. */
     val gainDb: Int? = null,
     /** The busier of the two processing threads, % of its time. */
@@ -172,7 +174,8 @@ internal class WatchFigures {
             reception = reception,
             // blocks the adapter's stream gave up on never came; ones the app's own queues lost did (KeepingUp)
             usb = if (st.banks >= 0) usb.update(st.banks, st.streamDropped, now)?.let { (it * 100).roundToInt() } else null,
-            fallbackMsps = if (st.fallback && streaming) st.watchMsps.roundToInt() else null,
+            rateMsps = if (streaming) st.watchMsps.roundToInt() else null,
+            fellBack = st.fallback && streaming,
             gainDb = if (st.gainAuto && streaming) st.gainDb.roundToInt() else null,
             load = (st.load * 100).roundToInt().coerceIn(0, 100),
             phone = phone,

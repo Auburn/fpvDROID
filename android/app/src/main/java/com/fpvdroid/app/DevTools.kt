@@ -278,7 +278,7 @@ internal class DevTools(
 
         /** The rate a capture's size and the room it needs are reckoned at, MS/s: the one set (a watch that has fallen
          * back to 20 takes half as much). */
-        fun captureMsps(s: Settings) = if (s.rate40) 40 else 20
+        fun captureMsps(s: Settings) = s.sampleRate.msps
 
         /** A capture's bytes as the radio writes them: two antennas' int16 I/Q pairs, [captureMsps] million a second. */
         fun captureBytes(seconds: Double, s: Settings) = (seconds * captureMsps(s) * 1e6).toLong() * 4 * 2

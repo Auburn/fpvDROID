@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
  * arrives, in a few figures ([WatchInfo]), in two groups, and the Record button ([RecordButton]) with, while a clip
  * runs, its time. The channel's: its name, frequency, the VTX's measured offset from it and the picture's format, then
  * the phone's battery and heat. The link's: each antenna's signal, how much of the picture and of the adapter's stream
- * arrives, the processing's load, the gain, and the rate where it fell back. A figure that is not as it should be
+ * arrives, the processing's load, the stream's sample rate, and the gain. A figure that is not as it should be
  * turns amber, or red ([Levels]).
  *
  * It keeps to the screen's black ([InfoPlace]): the channel's column up from the foot of the left bar, the link's up
@@ -41,12 +41,15 @@ import kotlin.math.roundToInt
  *
  * Nothing moves as the figures change. Each has its place for as long as the section is up, as large as the figure's
  * widest value (its template: the digits all of one width, "tnum") or as it has been, whichever is the more, and a
- * figure that goes (the offset no longer measured, the format with no picture locked, the rate back at 40 MS/s) leaves
- * its place empty. The figures the watch may have hold theirs from the start ([Hold]), the rest (the second antenna,
- * the gain while automatic: there or not from the watch's start) from when they first come; and the places are laid
- * out afresh each time the section comes. (A value on the right grows to the left, from the screen's edge.) Where
- * there is not room for every figure, the one of the highest rank gives way, and so on (gain, the format, load, heat,
- * battery, the offset ...: the antennas, the picture's share and the channel go last).
+ * figure that goes (the offset no longer measured, the format with no picture locked) leaves its place empty. The
+ * figures the watch may have hold theirs from the start ([Hold]), the rest (the second antenna, the gain while
+ * automatic: there or not from the watch's start) from when they first come; and the places are laid out afresh each
+ * time the section comes. (A value on the right grows to the left, from the screen's edge.) Where there is not room
+ * for every figure, the one of the highest rank gives way, and so on (gain, the format, load, heat, the offset, the
+ * rate ...: the battery, the antennas, the picture's share and the channel go last).
+ *
+ * The View tab's Fullscreen Info ([InfoDetail]) has all the figures, the few that go last (to [MINIMAL_RANK]: the
+ * channel, the antennas, the picture's share and the phone's battery), or none: the Record button stays whatever it is.
  *
  * It lies over the whole screen, but only the Record button takes a touch: anywhere else a tap is a tap on the picture.
  * With goggles on there is no section, nor its button: it would lie across the two eyes' pictures, half in each. (A
@@ -64,17 +67,15 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     /** From when a figure's place is held while the section is up: from the start ... */
     enum class Hold {
         ALWAYS,
-        /** ... on an analog watch, which may come to have it in the middle of a flight (the rate it fell back to) ... */
-        ANALOG,
         /** ... or from when it first has words (the second antenna, the gain while automatic). */
         SEEN,
     }
 
     /**
      * A figure: whether it is the link's ([link]: on the right, in its column or the line), its [rank] (the highest
-     * gives way first), when its place is held ([hold]), and its widest words ([template]; null: none known, its place is
-     * as large as it has been). While the section is up it keeps its place ([placeW] x [placeH]), and knows whether it
-     * has had words ([seen]) and has no room ([dropped]).
+     * gives way first, the lowest are Fullscreen Info's Minimal), when its place is held ([hold]), and its widest words
+     * ([template]; null: none known, its place is as large as it has been). While the section is up it keeps its place
+     * ([placeW] x [placeH]), and knows whether it has had words ([seen]) and has no room ([dropped]).
      */
     @SuppressLint("ViewConstructor")
     inner class Figure(val link: Boolean, val rank: Int, private val hold: Hold, size: Float, medium: Boolean,
@@ -92,10 +93,15 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         }
 
         val on get() = visibility != GONE
+        /** The Fullscreen Info setting has it ([detail]). */
+        val wanted get() = when (detail) {
+            InfoDetail.NONE -> false
+            InfoDetail.MINIMAL -> rank <= MINIMAL_RANK
+            InfoDetail.FULL -> true
+        }
         /** It has a place ... */
-        val placed get() = when (hold) {
+        val placed get() = wanted && when (hold) {
             Hold.ALWAYS -> true
-            Hold.ANALOG -> !hdzero || seen
             Hold.SEEN -> seen
         }
         /** ... and room for it. */
@@ -109,7 +115,8 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         }
 
         /** [words] ([color] as it is, amber or red by [level]), their name and unit as [styled] has them; none: it goes. */
-        fun say(words: Words?, color: Int = Skin.TEXT, level: Level? = null) {
+        fun say(given: Words?, color: Int = Skin.TEXT, level: Level? = null) {
+            val words = given?.takeIf { wanted }
             val c = when (level) {
                 Level.BAD -> Skin.ERROR
                 Level.LOW -> Skin.WARN
@@ -144,6 +151,14 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
 
     private val all = ArrayList<Figure>()
     private var hdzero = false   // the watch's: the signal's figure is HDZero's corrupt blocks, else analog's lock
+    /** How much of the section the Fullscreen Info setting asks for ([Figure.wanted]); another lays the places out afresh. */
+    private var detail = InfoDetail.FULL
+        set(v) {
+            if (v == field) return
+            field = v
+            forget()
+            requestLayout()
+        }
 
     private fun figure(link: Boolean, rank: Int, hold: Hold = Hold.ALWAYS, size: Float = TEXT_SP, medium: Boolean = false,
                        template: () -> Words?) = Figure(link, rank, hold, size, medium, template).also {
@@ -153,11 +168,11 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
 
     // the channel's, top down, and the phone's under it
     val channel = figure(link = false, rank = 0, size = CHANNEL_SP, medium = true) { Words("W8") }
-    val mhz = figure(link = false, rank = 5) { Words("5888", R.string.info_mhz) }
-    val offset = figure(link = false, rank = 7) { Words("\u22128.8", R.string.info_mhz) }
+    val mhz = figure(link = false, rank = 6) { Words("5888", R.string.info_mhz) }
+    val offset = figure(link = false, rank = 8) { Words("\u22128.8", R.string.info_mhz) }
     val format = figure(link = false, rank = 11) { null }
     // (a place as wide as the figure mostly is: one wider, such as a full battery, widens it from the start)
-    val battery = figure(link = false, rank = 8) { Words("88", R.string.info_battery) }
+    val battery = figure(link = false, rank = 4) { Words("88", R.string.info_battery) }
     val heat = figure(link = false, rank = 9) { Words("88", R.string.info_heat) }
     // the link's, top down
     val antennaA = figure(link = true, rank = 1) { Words("88", R.string.info_antenna_a) }
@@ -165,20 +180,18 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     val signal = figure(link = true, rank = 3) {
         if (hdzero) Words("88", R.string.info_corrupt) else Words("100", R.string.info_lock)
     }
-    val usb = figure(link = true, rank = 4) { Words("100", R.string.info_usb) }
+    val usb = figure(link = true, rank = 5) { Words("100", R.string.info_usb) }
     val load = figure(link = true, rank = 10) { Words("88", R.string.info_load) }
-    // (an HDZero watch is at 40 MS/s whatever, and has none)
-    val rate = figure(link = true, rank = 6, hold = Hold.ANALOG) { Words("88", R.string.info_rate) }
+    // (at 40 MS/s as it should be, amber at a rate it fell back to; an HDZero watch is at 40 whatever)
+    val rate = figure(link = true, rank = 7) { Words("88", R.string.info_rate) }
     val gain = figure(link = true, rank = 12, hold = Hold.SEEN) { Words("88", R.string.info_gain) }
 
     /** Every figure, in its order: the channel's, then the link's. */
     val figures: List<TextView> = all
 
-    // The two groups: the channel's, the link's; and the link's as the line has them, the rate's place first (an analog
-    // watch holds it, and mostly has nothing in it: next to the gap in the middle, where its blank is not seen)
+    // The two groups: the channel's, the link's
     private val channelSide = all.filter { !it.link }
     private val linkSide = all.filter { it.link }
-    private val linkInLine = linkSide.sortedBy { it !== rate }
 
     /** How long the clip under way has run, under the Record button. */
     val time = label(ctx, "", TEXT_SP, Skin.TEXT).overPicture().apply {
@@ -238,8 +251,12 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         timeH = 0
     }
 
-    /** What [st] has for the section, with the menu closed; with it open, or with [goggles] on, the section is away. */
-    fun render(st: MenuState, menuOpen: Boolean, goggles: Boolean) {
+    /**
+     * What [st] has for the section, with the menu closed, as much of it as [detail] asks for; with it open, or with
+     * [goggles] on, the section is away.
+     */
+    fun render(st: MenuState, menuOpen: Boolean, goggles: Boolean, detail: InfoDetail) {
+        this.detail = detail
         val want = !menuOpen && !goggles
         // (also while it is away: the button is right the moment the section comes)
         record.state = st.record
@@ -277,7 +294,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         heat.say(p?.batteryC?.let { Words(whole(it), R.string.info_heat) }, Skin.TEXT_2, p?.let(Levels::heat))
         load.say(info?.load?.let { Words(whole(it), R.string.info_load) }, level = info?.load?.let(Levels::load))
         gain.say(info?.gainDb?.let { Words(whole(it), R.string.info_gain) })
-        rate.say(info?.fallbackMsps?.let { Words(whole(it), R.string.info_rate) }, level = Level.LOW)
+        rate.say(info?.rateMsps?.let { Words(whole(it), R.string.info_rate) }, level = if (info?.fellBack == true) Level.LOW else null)
     }
 
     /** [words] in [color], as [styled] has them. */
@@ -368,7 +385,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     }
 
     /** The line's two groups, with room, each in its order. */
-    private fun lineGroups() = channelSide.filter { it.laid } to linkInLine.filter { it.laid }
+    private fun lineGroups() = channelSide.filter { it.laid } to linkSide.filter { it.laid }
 
     /** The space after [f] in its group of the line: after the channel's name, or a figure's. */
     private fun lineGap(f: Figure) = dpi(if (f === channel) CHANNEL_GAP_DP else GAP_DP)
@@ -451,6 +468,8 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         /** The words, and the channel's name, sp. */
         const val TEXT_SP = 12.5f
         const val CHANNEL_SP = 22f
+        /** Fullscreen Info's Minimal: the figures of this rank and below, the last to give way. */
+        const val MINIMAL_RANK = 4
         /** Between two figures of a line, after the channel's name, and between its two groups at the least (dp): every
          * figure of an analog watch with two antennas and automatic gain fits in an unfolded foldable's, 760 dp. */
         const val GAP_DP = 12f

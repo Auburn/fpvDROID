@@ -148,9 +148,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
-- **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
-  itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
-  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
+- **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
+  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
+  and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
+  never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
   by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
@@ -1808,6 +1809,7 @@ build/desktop/kp_wifi_tests --time   # what reading a sweep step's bursts for Wi
 KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's framing fed broken transfers, with its own log lines: what costs a block, what ends a run
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height

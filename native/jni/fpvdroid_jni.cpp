@@ -235,8 +235,9 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_streamTest(JNIEnv *, jclass,
 }
 
 // The setters that return a jboolean: true when the radio says a watch must be started again to have the change.
-JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setWatchRate(JNIEnv *, jclass, jint rate_sel) {
-  return g_radio && g_radio->set_watch_rate(rate_sel);
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setWatchRate(JNIEnv *, jclass, jint rate_sel,
+                                                                     jboolean may_fall_back) {
+  return g_radio && g_radio->set_watch_rate(rate_sel, may_fall_back);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setGain(JNIEnv *, jclass, jdouble db) {

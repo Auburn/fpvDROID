@@ -103,6 +103,13 @@
     <string name="size">Size</string>
     <string name="size_detail">%1$d%% of the screen</string>
 
+    <!-- how many figures the full-screen picture has beside it (the info section) -->
+    <string name="info_detail">Fullscreen Info</string>
+    <string name="info_detail_detail">Stats shown in fullscreen view</string>
+    <string name="info_detail_none">None</string>
+    <string name="info_detail_minimal">Minimal</string>
+    <string name="info_detail_full">Full</string>
+
     <string name="screen_brightness">Screen brightness</string>
     <string name="screen_brightness_detail">Forced screen brightness</string>
     <string name="screen_brightness_set">Set</string>
@@ -124,8 +131,8 @@
     <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
     <string name="smooth_lines">Analog: Smooth lines</string>
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
-    <string name="hold_torn">Analog: Hold torn lines</string>
-    <string name="hold_torn_detail">Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing</string>
+    <string name="hold_torn">Analog: Hide static rows</string>
+    <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
     <string name="max_screen_hz">Max screen Hz</string>
     <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
     <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->
@@ -142,7 +149,7 @@
 
     <!-- ======================================================================== Signal tab -->
     <string name="sample_rate">SDR sample rate MS/s</string>
-    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out</string>
+    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
     <string name="sample_rate_20" translatable="false">20</string>
     <string name="diversity">Diversity</string>

@@ -77,7 +77,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         closeTheMenu()
         advance(WatchFigures.WINDOW_MS + 300)
         assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
-        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
+        assertEquals("the rate as it should be", Skin.TEXT, info.rate.currentTextColor)
         assertOffThePicture()
         val p = picture()
         for (v in shown()) {
@@ -188,7 +189,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         advance(300)
         // (one path and no lock: the fake has no figure for the antenna)
         assertEquals(listOf("F2", "5760 MHz"), channelFigures())
-        assertEquals(listOf("Lock 0%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("Lock 0%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
         assertEquals("the status line says why, along the top", str(R.string.status_looking), line)
     }
 
@@ -213,7 +214,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         fake.diversity = "best"
         fake.activeAntenna = 1
         watchingFullScreen()
-        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
         assertEquals(Skin.TEXT_3, info.antennaA.currentTextColor)
         assertEquals(Skin.TEXT, info.antennaB.currentTextColor)
         fake.diversity = "combine"
@@ -240,7 +241,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
 
     /**
      * The phone's battery and heat under the channel's figures; the processing's load, the gain while automatic and the
-     * rate where it fell back, the link's.
+     * sample rate (amber where it fell back), the link's.
      */
     @Test
     fun thePhoneIsTheChannelsSideAndTheLoadTheGainAndAFallenBackRateTheLinks() {
@@ -268,8 +269,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     }
 
     /**
-     * HDZero: its mode, and the share of its blocks received corrupt, whole (amber from 1 in 100, red from 1 in 10); no
-     * place for a sample rate, which an HDZero watch never falls back from.
+     * HDZero: its mode, and the share of its blocks received corrupt, whole (amber from 1 in 100, red from 1 in 10); its
+     * sample rate, 40 MS/s whatever.
      */
     @Test
     fun anHdzeroWatchSaysItsModeAndItsCorruptBlocks() {
@@ -278,7 +279,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         fake.gainAuto = true
         watchingFullScreen()
         layOut()
-        assertTrue("the gain straight under the load", boxOf(info.gain)[1] - boxOf(info.load)[3] < info.dpi(8f))
+        assertTrue("the gain straight under the rate", boxOf(info.gain)[1] - boxOf(info.rate)[3] < info.dpi(8f))
+        assertTrue(figures().toString(), "40 MS/s" in figures())
         assertEquals(listOf("F2", "5760 MHz", "HDZero 720p60"), channelFigures())
         fake.hdzBlocks = 11 * 21600L to 120L   // 10 frames more, 12 corrupt blocks a frame: 1 in 1800
         advance(300)
@@ -333,7 +335,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         fake.gainAuto = true
         watchingFullScreen()
         assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
-        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%", "Gain 30 dB"), linkFigures())
+        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s", "Gain 30 dB"), linkFigures())
         assertOffThePicture()
     }
 
@@ -353,19 +355,35 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertEquals("all back on a taller screen", 7, linkFigures().size)
     }
 
+    /** The phone's battery is of Fullscreen Info's Minimal, so among the last to give way: before it, the frequency. */
+    @Test
+    fun theBatteryOutlastsTheFrequency() {
+        @Suppress("DEPRECATION")
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 364)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 54).putExtra(BatteryManager.EXTRA_SCALE, 100))
+        watchingFullScreen()
+        drainPhoneState()
+        advance(300)
+        assertTrue(channelFigures().toString(), "54%" in channelFigures() && "5760 MHz" in channelFigures())
+        val kept = (1080 downTo 200 step 20).map { h -> shown(2400, h).let { (info.mhz in it) to (info.battery in it) } }
+        assertTrue("never the frequency without the battery: $kept", kept.none { (mhz, battery) -> mhz && !battery })
+        assertTrue("a screen with room for the battery and not the frequency: $kept",
+            kept.any { (mhz, battery) -> battery && !mhz })
+    }
+
     /** No black to keep to: a line over the picture's foot, the channel's from the left edge, the link's to the right. */
     @Test
     fun aPictureThatFillsTheScreenHasTheSectionOverItsFoot() {
         Settings(app).fit = Settings.CROP
         watchingFullScreen()
-        assertEquals(listOf("F2", "5760 MHz", "NTSC", "A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), figures())
+        assertEquals(listOf("F2", "5760 MHz", "NTSC", "A 27 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), figures())
         val boxes = shown().map { boxOf(it) }
         assertEquals("one line", 1, boxes.map { ((it[1] + it[3]) / 2).toInt() }.distinct().size)
         val lefts = boxes.map { it[0] }
         assertEquals(lefts.sorted(), lefts)
         assertTrue("the link's at the right", boxOf(info.mhz)[0] < root.width / 2 && boxOf(info.usb)[2] > root.width / 2)
         assertEquals("the last against the screen's right edge, as far in as a column",
-            root.width - info.dpi(InfoLine.SIDE_PAD_DP).toFloat(), boxOf(info.load)[2], 1.5f)
+            root.width - info.dpi(InfoLine.SIDE_PAD_DP).toFloat(), boxOf(info.rate)[2], 1.5f)
         assertTrue("the Record button at the top right", at(info.record)[1] < root.height * 0.2f &&
             at(info.record)[0] > root.width * 0.9f)
         assertEquals("the channel from the screen's left edge, as far in as a column", info.dpi(InfoLine.SIDE_PAD_DP).toFloat(),
@@ -392,7 +410,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         drainPhoneState()
         advance(300)
         assertEquals(listOf("F2", "5760 MHz", "+0.3 MHz", "NTSC", "54%", "36 °C", "A 24 dB", "B 19 dB", "Lock 95%",
-            "USB 100%", "CPU 30%", "Gain 30 dB"), figures())
+            "USB 100%", "CPU 30%", "40 MS/s", "Gain 30 dB"), figures())
         for ((a, b) in shown().zipWithNext()) {
             if (a === info.heat) {
                 assertTrue("the middle", boxOf(b)[0] - boxOf(a)[2] >= info.dpi(InfoLine.MIDDLE_DP))
@@ -429,6 +447,41 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         advance(300)
         assertTrue(boxOf(info.channel)[2] <= picture().left)
         assertOffThePicture()
+    }
+
+    /**
+     * The View tab's Fullscreen Info: Minimal keeps the channel, the antennas, the picture's share and the phone's
+     * battery; None no figures, the Record button still; Full them all again. Each is kept.
+     */
+    @Test
+    fun infoSetsHowManyFiguresThereAre() {
+        @Suppress("DEPRECATION")
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 364)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 54).putExtra(BatteryManager.EXTRA_SCALE, 100))
+        watchingFullScreen()
+        drainPhoneState()
+        advance(300)
+        assertEquals(listOf("F2", "5760 MHz", "NTSC", "54%", "36 °C"), channelFigures())
+        fun choose(d: InfoDetail) {
+            activity.onBackPressed()
+            fades()
+            viewTab()
+            pick(control(R.string.info_detail) as Segmented, d.ordinal, InfoDetail.entries.size)
+            assertEquals(d, savedSettings().infoDetail)
+            closeTheMenu()
+            advance(300)
+        }
+        choose(InfoDetail.MINIMAL)
+        assertEquals(listOf("F2", "54%"), channelFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%"), linkFigures())
+        assertOffThePicture()
+        choose(InfoDetail.NONE)
+        assertTrue(info.isShown)
+        assertEquals(emptyList<String>(), figures())
+        assertTrue("the Record button stays", recordButton(R.string.record).isShown)
+        choose(InfoDetail.FULL)
+        assertEquals(listOf("F2", "5760 MHz", "NTSC", "54%", "36 °C"), channelFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
     }
 
     /** Goggles: nothing lies across the two eyes' pictures, the Record button neither; without them the section is back. */

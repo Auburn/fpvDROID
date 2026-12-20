@@ -157,13 +157,13 @@ class WatchFiguresTest {
     }
 
     @Test
-    fun theRateIsSaidOnlyWhenItFellBackAndTheGainOnlyWhenAutomatic() {
+    fun theRateIsSaidWhateverItIsAndTheGainOnlyWhenAutomatic() {
         val f = WatchFigures()
         val plain = f.update(analog(1, 0, 1.0, more = ""","watch_msps":40,"gain_db":30,"dsp_load":0.46"""), "R4", 5769, null, 0)
-        assertEquals(listOf(null, null, 46), listOf(plain.fallbackMsps, plain.gainDb, plain.load))
+        assertEquals(listOf(40, false, null, 46), listOf(plain.rateMsps, plain.fellBack, plain.gainDb, plain.load))
         val fell = f.update(analog(1, 0, 1.0, more = ""","watch_msps":20,"fallback":true,"gain_auto":true,"gain_db":29.6,
             "dsp_load":0.2,"decode_load":0.91"""), "R4", 5769, PhoneReading(54, 36.2), 250)
-        assertEquals(listOf(20, 30, 91), listOf(fell.fallbackMsps, fell.gainDb, fell.load))
+        assertEquals(listOf(20, true, 30, 91), listOf(fell.rateMsps, fell.fellBack, fell.gainDb, fell.load))
         assertEquals("the phone as read", PhoneReading(54, 36.2), fell.phone)
     }
 
