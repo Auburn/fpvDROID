@@ -512,6 +512,29 @@ static void queue_full_loses_the_oldest_and_keeps_its_gap() {
   CHECK(!q.pop(b, 1, stop));
 }
 
+// A lost block's samples, and those lost before it, are lost before the block after it, for its decoder to run on
+// over (FrontEnd::lost); not when that block is for another decoder.
+static void queue_full_carries_the_lost_samples_on() {
+  const auto a = std::make_shared<FrontEnd>(20e6, 0, FrameSink{}), b = std::make_shared<FrontEnd>(20e6, 0, FrameSink{});
+  const std::atomic<bool> stop{false};
+  DemodBlock got;
+  for (const bool same : {true, false}) {
+    DecodeQueue q;
+    DemodBlock first = block(q, 0);
+    first.fe = a;
+    first.lost = 7;  // (a bank lost before it)
+    q.push(std::move(first));
+    for (size_t i = 1; i <= DecodeQueue::kCap; i++) {
+      DemodBlock next = block(q, static_cast<float>(i));
+      next.fe = same ? a : b;
+      q.push(std::move(next));
+    }
+    CHECK(q.dropped() == 1);
+    CHECK(q.pop(got, 1, stop) && got.d[0] == 1 && got.lost == (same ? 7u + 4u : 0u) && !got.gap);
+    CHECK(q.pop(got, 1, stop) && got.lost == 0);
+  }
+}
+
 static void queue_buffers_go_round() {
   DecodeQueue q;
   const std::atomic<bool> stop{false};
@@ -1723,6 +1746,7 @@ int main(int argc, char **argv) {
   gate_offers_the_keeper_only_pictures_shown();
   queue_in_order();
   queue_full_loses_the_oldest_and_keeps_its_gap();
+  queue_full_carries_the_lost_samples_on();
   queue_buffers_go_round();
   queue_pop_gives_up_when_told_to_stop();
   recording_writes_both_paths_then_its_json();

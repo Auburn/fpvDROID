@@ -852,14 +852,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
 - **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`): the 8812BU's DC canceller leaves a
-  notch at the samples' 0 Hz, its signal 3 dB down at about ±50 kHz (measured on the recordings of 2026-12-05), and
-  the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The equalizer has the channel's
-  rotation per comb carrier from the scattered pilots squared (their signs are unknown), so it unwraps the square
-  roots from one comb carrier to the next; a comb carrier within a carrier or so of the notch is turned by up to 90
-  degrees against its neighbours, the unwrapping took the wrong root there now and then, and every carrier from there
-  to the band's centre was equalized upside down. On the one 540p60 recording (a Nano 90 in the narrow band,
-  pilot1-20261205-213904; the DC at carrier 114.9, a carrier under the comb carrier 116) that was a grid of wrong
-  blocks at the same places in every frame with any antenna setting, and antenna B alone gave no frame. The narrow
+  notch at the samples' 0 Hz (a high pass of one pole, 3 dB down at 28 kHz at 0 dB of gain: "The adapter's DC
+  filter, taken out", below), and the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The
+  equalizer has the channel's rotation per comb carrier from the scattered pilots squared (their signs are unknown), so
+  it unwraps the square roots from one comb carrier to the next; a comb carrier within a carrier or so of the notch is
+  turned by up to 90 degrees against its neighbours, the unwrapping took the wrong root there now and then, and every
+  carrier from there to the band's centre was equalized upside down. On the one 540p60 recording (a Nano 90 in the
+  narrow band, pilot1-20261205-213904; the DC at carrier 114.9, a carrier under the comb carrier 116) that was a grid of
+  wrong blocks at the same places in every frame with any antenna setting, and antenna B alone gave no frame. The narrow
   band sets it off: there the channel turns by -45 to -60 degrees from one comb carrier to the next (mostly the FFT
   window's place in the prefix; -52 and -59 on that recording's antennas), so unwrapping against no turn had 30 to 45
   degrees in hand on one side, and noise took the rest. Now the comb carrier within 1.5 carriers of the DC (where the
@@ -888,6 +888,39 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   watch. No setting: it is not a stage of its own. This code has not run on a phone, nor live on a 540p60 VTX (none
   on hand). Measurements and scripts: the PR's (`logs/rev40/scratch/nb60` and `nb72` in the 40 MS/s review's
   worktree) and its review's (`logs/pr77-review`).
+- **The adapter's DC filter, taken out** (`native/dsp/hdz/channel.h` `AdapterDc`, `channel.cpp` `channel_gain`,
+  `FrontEnd`'s `dc_corner_hz`): the DC canceller is a high pass of one pole at the samples' 0 Hz. MEASURED with an RF
+  probe on 2026-12-18 and 19 (an HDZero VTX on R5 beside the adapter, 0 dB of gain, tuned to 5805 MHz against 5800 MHz,
+  so that the same RF frequencies are compared with and without the DC among them; the PSD's Hann window in the one-pole
+  fit): within 0.5 dB of one pole from 5 to 400 kHz, 3 dB down at 27 to 30 kHz (a time constant of about 5.7 us) on both
+  paths; narrower than the +-50 kHz read off the recordings of 2026-12-05. The notch is the same on the raw ADC samples
+  (the LA's 160 MS/s tap, before the DFIR) as after the receive chain at 40 and 80 MS/s, and at 20, 40 and 80 MHz of RF
+  width: it is made in the analog chain. No RF register narrows it, and the tuning cannot move it off the 5 MHz grid
+  (the probe's other findings: a 10-bit offset in RF 0xBD moves the synthesizer by 0 to +1.8 kHz, nothing more). A
+  carrier u carriers from the DC gets H = j u / (q + j u), q the corner in carriers (about 1.1 in the wide band, 1.7 in
+  the narrow): one carrier away about 3 dB and 45 degrees, the two sides turned opposite ways. The scattered pilots are
+  8 carriers apart, so the channel estimate ran straight over it, and the carriers there were equalized as if it were
+  not there (the diagonal stripes of carriers weak in every symbol, and the colour blocks at the adapter's centre that
+  keep going wrong, below). Now the pilots' squares are divided by H^2 before they are interpolated, and the gains of
+  the carriers within 64 of the DC by H (1 / H held to 10 dB: the carriers nearer than q / 3 are all but erased; the
+  per-carrier doubts take those), and the data link's three cells likewise. The watch and the scan's try take it out at
+  `hdz::kDcCornerHz` (28 kHz), and the watch tests' banks carry it, as the adapter's do; `hdz_replay` takes it out by
+  default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
+  adapter; `kp_gen --hdz` puts it on its recordings, as the adapter would. Measured. Synthetic (`kp_hdz_tests`
+  `the_adapters_dc_filter_on_data_carriers`, 30 dB, the DC at carriers -37.9, -75.9 and -38.5, the corner 28 and 56
+  kHz): cells wrong 0.48 to 0.86 % left in, 0.17 to 0.29 % taken out, none without the filter; the decoder's corner off
+  by half or double still better than none. What is left: the carrier nearest the DC, and its neighbours' spill from one
+  symbol into the next (the filter's tail is 5.7 us, the prefix 1.2 us), which no gain undoes. The adapter's recordings
+  (path A, 2 s each): the error of the data carriers 2 to 6 from the DC over the median carrier's, left in / taken out
+  at 28 kHz, R5 at 0, 3, 42 and 48 dB of gain +7.4 / +4.2, +9.5 / +6.6, +1.0 / +0.4, +8.2 / +4.7 dB, R8 at 21, 24 and 33
+  dB +3.0 / +1.9, +1.8 / +1.2, +3.6 / +2.3 dB; the best corner between 19 and 38 kHz at every gain, so one corner for
+  all (25.6 kHz, the first, plain fit, comes out within 0.2 dB of 28; the nearest carrier alone, all but erased, 0.5 to
+  1 dB better there). Pictures of the still R5 recordings, both antennas (hzcompare.py: 8 x 8 blocks over 25 levels off
+  the median picture): damaged block-frames 3.9 to 3.6 % and 9.4 to 9.2 %, the one-symbol period of the damage x22 to x8
+  and x23 to x11; the weak rec-224955 12.0 to 11.7 % (the same at 25.6 kHz). Cost: within the bench's noise (`hdz_replay
+  --bench`, 2 s of 720p60 with both antennas, three rounds by turns: equalize and demap 0.249 to 0.253 s on main, 0.251
+  to 0.257 s with this). Not run on a phone. Scripts: `logs/rfprobe` (the probe) and `logs/dcnotch` in the worktree
+  chip-tuning-step-reduction-753a50.
 - **The adapter's offset** (`native/dsp/hdz/resample.cpp`, `Resampler::process`): the 8812BU leaves an offset of its own
   (its LO leak) at the samples' 0 Hz, and wifi-sdr tunes that to the 5 MHz Wi-Fi grid: 2 MHz from the carrier on R1, R3,
   R6 and R8 and 1 MHz on R4 and R5, where it lands on data carriers (about +-76 or +-38, plus the VTX's own offset); on

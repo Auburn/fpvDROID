@@ -116,6 +116,8 @@ struct DecoderStats {
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
   // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as they were a frame ago
   uint64_t rows_torn = 0, rows_held = 0;
+  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
+  uint64_t lines_lost = 0;
 };
 
 struct DecoderOpts {
@@ -208,6 +210,15 @@ public:
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
   void demod(const cf *x, size_t n, std::vector<float> &out);
   void decode(const std::vector<float> &d, double t_end = 0);
+  // The decode half: n samples of discriminator output (at fs_demod()) were lost just before the block decode() is
+  // given next: banks the adapter dropped, or a block the decode thread had no time for. The line grid runs on over
+  // them at its period and the fields at their rhythm, and the lines they cut into are not drawn: their rows keep
+  // the picture before. (The stream joined over them instead, the grid moves by their length less whole lines, and
+  // the decoder finds it again a few lines later, the picture torn meanwhile.)
+  void lost(uint64_t n);
+  // The longest hole it is to be told of so (s): six fields. A longer one is no stutter of the stream but an outage,
+  // which whoever feeds it joins over: its frames are torn, as a restart's are.
+  static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
 

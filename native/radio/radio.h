@@ -224,7 +224,8 @@ private:
   bool snr_due(int64_t t_ms) const;
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
-  void demod_for_decoder(bool gap, double t_sampled);
+  uint64_t lost_samples(uint64_t missing, const Bank &b) const;
+  void demod_for_decoder(uint64_t lost, bool gap, double t_sampled);
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
