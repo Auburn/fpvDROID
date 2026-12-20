@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
  * arrives, in a few figures ([WatchInfo]), in two groups, and the Record button ([RecordButton]) with, while a clip
  * runs, its time. The channel's: its name, frequency, the VTX's measured offset from it and the picture's format, then
  * the phone's battery and heat. The link's: each antenna's signal, how much of the picture and of the adapter's stream
- * arrives, the processing's load, the gain, and the rate where it fell back. A figure that is not as it should be
+ * arrives, the processing's load, the stream's sample rate, and the gain. A figure that is not as it should be
  * turns amber, or red ([Levels]).
  *
  * It keeps to the screen's black ([InfoPlace]): the channel's column up from the foot of the left bar, the link's up
@@ -41,12 +41,12 @@ import kotlin.math.roundToInt
  *
  * Nothing moves as the figures change. Each has its place for as long as the section is up, as large as the figure's
  * widest value (its template: the digits all of one width, "tnum") or as it has been, whichever is the more, and a
- * figure that goes (the offset no longer measured, the format with no picture locked, the rate back at 40 MS/s) leaves
- * its place empty. The figures the watch may have hold theirs from the start ([Hold]), the rest (the second antenna,
- * the gain while automatic: there or not from the watch's start) from when they first come; and the places are laid
- * out afresh each time the section comes. (A value on the right grows to the left, from the screen's edge.) Where
- * there is not room for every figure, the one of the highest rank gives way, and so on (gain, the format, load, heat,
- * battery, the offset ...: the antennas, the picture's share and the channel go last).
+ * figure that goes (the offset no longer measured, the format with no picture locked) leaves its place empty. The
+ * figures the watch may have hold theirs from the start ([Hold]), the rest (the second antenna, the gain while
+ * automatic: there or not from the watch's start) from when they first come; and the places are laid out afresh each
+ * time the section comes. (A value on the right grows to the left, from the screen's edge.) Where there is not room
+ * for every figure, the one of the highest rank gives way, and so on (gain, the format, load, heat, battery, the
+ * offset, the rate ...: the antennas, the picture's share and the channel go last).
  *
  * The View tab's Fullscreen Info ([InfoDetail]) has all the figures, a few ([Figure.minimal]: the channel, the
  * antennas, the picture's share and the phone's battery), or none: the Record button stays whatever it is.
@@ -67,8 +67,6 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     /** From when a figure's place is held while the section is up: from the start ... */
     enum class Hold {
         ALWAYS,
-        /** ... on an analog watch, which may come to have it in the middle of a flight (the rate it fell back to) ... */
-        ANALOG,
         /** ... or from when it first has words (the second antenna, the gain while automatic). */
         SEEN,
     }
@@ -104,7 +102,6 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         /** It has a place ... */
         val placed get() = wanted && when (hold) {
             Hold.ALWAYS -> true
-            Hold.ANALOG -> !hdzero || seen
             Hold.SEEN -> seen
         }
         /** ... and room for it. */
@@ -180,18 +177,16 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     }
     val usb = figure(link = true, rank = 4) { Words("100", R.string.info_usb) }
     val load = figure(link = true, rank = 10) { Words("88", R.string.info_load) }
-    // (an HDZero watch is at 40 MS/s whatever, and has none)
-    val rate = figure(link = true, rank = 6, hold = Hold.ANALOG) { Words("88", R.string.info_rate) }
+    // (at 40 MS/s as it should be, amber at a rate it fell back to; an HDZero watch is at 40 whatever)
+    val rate = figure(link = true, rank = 6) { Words("88", R.string.info_rate) }
     val gain = figure(link = true, rank = 12, hold = Hold.SEEN) { Words("88", R.string.info_gain) }
 
     /** Every figure, in its order: the channel's, then the link's. */
     val figures: List<TextView> = all
 
-    // The two groups: the channel's, the link's; and the link's as the line has them, the rate's place first (an analog
-    // watch holds it, and mostly has nothing in it: next to the gap in the middle, where its blank is not seen)
+    // The two groups: the channel's, the link's
     private val channelSide = all.filter { !it.link }
     private val linkSide = all.filter { it.link }
-    private val linkInLine = linkSide.sortedBy { it !== rate }
 
     /** How long the clip under way has run, under the Record button. */
     val time = label(ctx, "", TEXT_SP, Skin.TEXT).overPicture().apply {
@@ -298,7 +293,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         heat.say(p?.batteryC?.let { Words(whole(it), R.string.info_heat) }, Skin.TEXT_2, p?.let(Levels::heat))
         load.say(info?.load?.let { Words(whole(it), R.string.info_load) }, level = info?.load?.let(Levels::load))
         gain.say(info?.gainDb?.let { Words(whole(it), R.string.info_gain) })
-        rate.say(info?.fallbackMsps?.let { Words(whole(it), R.string.info_rate) }, level = Level.LOW)
+        rate.say(info?.rateMsps?.let { Words(whole(it), R.string.info_rate) }, level = if (info?.fellBack == true) Level.LOW else null)
     }
 
     /** [words] in [color], as [styled] has them. */
@@ -389,7 +384,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     }
 
     /** The line's two groups, with room, each in its order. */
-    private fun lineGroups() = channelSide.filter { it.laid } to linkInLine.filter { it.laid }
+    private fun lineGroups() = channelSide.filter { it.laid } to linkSide.filter { it.laid }
 
     /** The space after [f] in its group of the line: after the channel's name, or a figure's. */
     private fun lineGap(f: Figure) = dpi(if (f === channel) CHANNEL_GAP_DP else GAP_DP)

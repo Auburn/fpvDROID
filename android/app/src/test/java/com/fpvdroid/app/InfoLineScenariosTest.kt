@@ -77,7 +77,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         closeTheMenu()
         advance(WatchFigures.WINDOW_MS + 300)
         assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
-        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
+        assertEquals("the rate as it should be", Skin.TEXT, info.rate.currentTextColor)
         assertOffThePicture()
         val p = picture()
         for (v in shown()) {
@@ -188,7 +189,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         advance(300)
         // (one path and no lock: the fake has no figure for the antenna)
         assertEquals(listOf("F2", "5760 MHz"), channelFigures())
-        assertEquals(listOf("Lock 0%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("Lock 0%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
         assertEquals("the status line says why, along the top", str(R.string.status_looking), line)
     }
 
@@ -213,7 +214,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         fake.diversity = "best"
         fake.activeAntenna = 1
         watchingFullScreen()
-        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
         assertEquals(Skin.TEXT_3, info.antennaA.currentTextColor)
         assertEquals(Skin.TEXT, info.antennaB.currentTextColor)
         fake.diversity = "combine"
@@ -240,7 +241,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
 
     /**
      * The phone's battery and heat under the channel's figures; the processing's load, the gain while automatic and the
-     * rate where it fell back, the link's.
+     * sample rate (amber where it fell back), the link's.
      */
     @Test
     fun thePhoneIsTheChannelsSideAndTheLoadTheGainAndAFallenBackRateTheLinks() {
@@ -268,8 +269,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     }
 
     /**
-     * HDZero: its mode, and the share of its blocks received corrupt, whole (amber from 1 in 100, red from 1 in 10); no
-     * place for a sample rate, which an HDZero watch never falls back from.
+     * HDZero: its mode, and the share of its blocks received corrupt, whole (amber from 1 in 100, red from 1 in 10); its
+     * sample rate, 40 MS/s whatever.
      */
     @Test
     fun anHdzeroWatchSaysItsModeAndItsCorruptBlocks() {
@@ -278,7 +279,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         fake.gainAuto = true
         watchingFullScreen()
         layOut()
-        assertTrue("the gain straight under the load", boxOf(info.gain)[1] - boxOf(info.load)[3] < info.dpi(8f))
+        assertTrue("the gain straight under the rate", boxOf(info.gain)[1] - boxOf(info.rate)[3] < info.dpi(8f))
+        assertTrue(figures().toString(), "40 MS/s" in figures())
         assertEquals(listOf("F2", "5760 MHz", "HDZero 720p60"), channelFigures())
         fake.hdzBlocks = 11 * 21600L to 120L   // 10 frames more, 12 corrupt blocks a frame: 1 in 1800
         advance(300)
@@ -333,7 +335,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         fake.gainAuto = true
         watchingFullScreen()
         assertEquals(listOf("F2", "5760 MHz", "NTSC"), channelFigures())
-        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%", "Gain 30 dB"), linkFigures())
+        assertEquals(listOf("A 24 dB", "B 19 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s", "Gain 30 dB"), linkFigures())
         assertOffThePicture()
     }
 
@@ -463,7 +465,7 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertTrue("the Record button stays", recordButton(R.string.record).isShown)
         choose(InfoDetail.FULL)
         assertEquals(listOf("F2", "5760 MHz", "NTSC", "54%", "36 °C"), channelFigures())
-        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%"), linkFigures())
+        assertEquals(listOf("A 27 dB", "Lock 95%", "USB 100%", "CPU 30%", "40 MS/s"), linkFigures())
     }
 
     /** Goggles: nothing lies across the two eyes' pictures, the Record button neither; without them the section is back. */
