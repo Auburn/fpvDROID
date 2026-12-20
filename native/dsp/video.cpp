@@ -90,6 +90,8 @@ public:
     return s;
   }
 
+  // There is a line grid to run on over samples lost (lost()): not while acquiring.
+  bool has_grid() const { return !acquiring; }
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   ChannelFilter::Sync sync() const {
     return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
@@ -918,12 +920,44 @@ DecoderStats FrontEnd::stats() const {
   return s;
 }
 
-void FrontEnd::decode(const std::vector<float> &d, double t_end) {
-  // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
-  // a moment after it, which matters to a few lines' colour when the filter changes)
-  if (_chan) _dec->filtered_by(_chan->in_use());
-  _dec->push_block(d.data(), d.size(), t_end);
-  if (_chan) _chan->steer(_dec->sync(), static_cast<double>(d.size()) / _fs_out);
+void FrontEnd::decode(const std::vector<float> &d, double t_end) { decode(d, t_end, {}); }
+
+void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in) {
+  size_t at = 0;  // d decoded up to here
+  const auto decode_to = [&](size_t to) {
+    if (to <= at) return;
+    // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
+    // a moment after it, which matters to a few lines' colour when the filter changes)
+    if (_chan) _dec->filtered_by(_chan->in_use());
+    _dec->push_block(d.data() + at, to - at, t_end != 0 ? t_end - static_cast<double>(d.size() - to) / _fs_out : 0);
+    if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / _fs_out);
+    at = to;
+  };
+  // (While it acquires, the decoder has no grid to run on over a stretch and would join over it: taken as it comes,
+  // what fills it keeps the stream's timing, which the acquisition goes by. With a bank in 37 holed, joined over
+  // the holes a weak signal took a quarter of a second longer to acquire: kp_replay --holes on ant-155036.)
+  const auto lose = [&](Stretch s) {
+    const size_t from = std::max(s.from, at), to = std::min(s.to, d.size());  // (within d, after the one before)
+    if (from >= to) return;
+    decode_to(from);
+    if (!_dec->has_grid()) return;  // (decoded with what comes after it)
+    _dec->lost(to - from);
+    at = to;
+  };
+  lose({0, std::exchange(_lost_ahead, 0)});
+  for (const Stretch &s : lost_in) {
+    lose(s);
+    if (s.to > d.size()) _lost_ahead = s.to - d.size();
+  }
+  decode_to(d.size());
+}
+
+// At 40 MS/s output j's halfband window is the input's 2j - 22 to 2j (from where the stream's first window began, 0 or
+// 1): a sample reaches from its own half place to kHb / 2 outputs after it. The channel filter's window is the
+// kHistory outputs before each and the output itself, the discriminator's the one before.
+FrontEnd::Stretch FrontEnd::reached(size_t from, size_t to) const {
+  const size_t k = _decimate ? 2 : 1;
+  return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1};
 }
 
 void FrontEnd::lost(uint64_t n) { _dec->lost(n); }

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "band.h"
+#include "bank_holes.h"
 #include "blocks.h"
 #include "cases.h"
 #include "hdz.h"
@@ -216,6 +217,8 @@ struct Run {
   hdz::Status st{};
   hdz::Osd link{};         // the data link, as the decoder had it at the end
   uint64_t switches = 0;   // Best: changes of antenna
+  int active = 0;          // Best: the antenna in use at the end (0 = A)
+  double over_db[2] = {};  // Best: each antenna's power over its own floor at the end, dB (select.h)
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
   std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
   std::vector<double> quads;  // each frame's share of cells in the right quadrant (their sign bits: a slip's damage)
@@ -267,6 +270,8 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   r.mean = r.frames ? sum / r.frames : 0;
   if (r.frames == 0) r.worst = 0;
   r.switches = sel.switches();
+  r.active = sel.active();
+  for (int t = 0; t < 2; t++) r.over_db[t] = sel.over_floor_db(t);
   return r;
 }
 
@@ -717,6 +722,88 @@ static void a_lost_bank_costs_no_frame() {
   }
 }
 
+// A bank the stream hands on with holes (radio/bank_holes.h: a quarter or two of it lost on the way) reaches the front
+// end as the watch gives it: what came of it pushed, placeholders for each hole (push_lost). A bank in 37 so, every
+// pattern of one and two holes in turn. And runs of placeholders 16 samples apart: a bank's last quarter and the next
+// bank's first, and every other time a bank lost whole and the next one's first quarter. There a symbol can lie nearly
+// all in the first run and be taken when the second is the last one pushed: it is a lost symbol all the same
+// (LostRuns keeps more than the last run). That is about nine banks hit in a frame of 720p60, far more than a phone's
+// stream has: a frame whose header went with one is not given, and most still are. None comes with cells that are
+// neither a lost symbol's nor as sent: not out of place, and no symbol's worth of them from placeholders. MEASURED
+// (2026-12-20): as sent 0.996 to 0.999 of them, 9 to 16 in a row not (beside a hole, a symbol with a few placeholders
+// in it); with the last run kept alone, 540p60 had 29 and 30 in a row, the cells of a lost symbol not told; with no
+// symbol told, 151 to 271 in a row and 0.52 to 0.91 as sent. In both bands, with one antenna and two combined.
+static void a_holed_bank_costs_no_frame() {
+  const auto on_the_way = [](size_t k, bool &lost) -> kp::BankHoles {
+    const size_t at = k % 37, n = k / 37;
+    lost = k > 400 && at == 30 && n % 2 == 0;
+    if (k <= 400) return {};
+    if (at == 17) return kp::BankHoles::pattern(n);
+    if (at == 25) return {0x8};
+    if (at == 26 || (at == 31 && n % 2 == 0)) return {0x1};
+    return {};
+  };
+  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30, &hdz::k540p60}) {
+    for (const Ants ants : {Ants::A, Ants::Combine}) {
+      const double secs = mode == &hdz::k1080p30 ? 1.0 : 0.5;
+      int frames[2] = {};  // the banks whole, with holes
+      double worst = 1;    // with holes: the frames after the first ten, the share as sent of the cells given that are
+                           // not a lost symbol's
+      size_t longest = 0;  // ... and the most of them in a row that are not as sent
+      for (int arm = 0; arm < 2; arm++) {
+        hdztx::Options o;
+        o.mode = mode;
+        o.offset_hz = 1e6;
+        o.snr_db = 30;
+        hdztx::Transmitter tx(o);
+        const bool two = ants == Ants::Combine;
+        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        fe.set_doubt(true);
+        hdz::AntennaPrep prep;
+        Sent sent{tx};
+        const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
+          if (arm == 1 && frames[arm] >= 10) {
+            const int which = sent.nearest(cells, n, m).frame;
+            size_t seen = 0, right = 0, row = 0;
+            for (size_t i = 0; which >= 0 && i < n; i++) {
+              if ((cells[i] & hdz::kAllDoubts) == hdz::kAllDoubts) continue;
+              const bool as_sent = (cells[i] & hdz::kCellBits) == sent.frames[size_t(which)][i];
+              seen++, right += as_sent;
+              row = as_sent ? 0 : row + 1;
+              longest = std::max(longest, row);
+            }
+            worst = std::min(worst, double(right) / double(std::max<size_t>(seen, 1)));
+          }
+          frames[arm]++;
+        };
+        constexpr size_t kBank = kp::BankHoles::kBank;
+        std::vector<int16_t> a(2 * kBank), b(two ? 2 * kBank : 0);
+        for (size_t k = 0; k * kBank < size_t(secs * hdztx::kFs); k++) {
+          tx.next(a.data(), two ? b.data() : nullptr, kBank);
+          bool lost = false;
+          const kp::BankHoles holes = on_the_way(k, lost);
+          if (arm == 1 && lost) {
+            fe.push_lost(kBank, on_frame);
+            continue;
+          }
+          if (two) prep.process(b.data(), kBank);
+          (arm == 1 ? holes : kp::BankHoles{}).runs(kBank, [&](size_t from, size_t to, bool hole) {
+            if (hole) fe.push_lost(to - from, on_frame);
+            else fe.push(a.data() + 2 * from, to - from, on_frame, two ? b.data() + 2 * from : nullptr);
+          });
+        }
+      }
+      if (g_verbose)
+        std::printf("%s, %s, banks with holes: frames %d whole, %d with the holes (the cells given as sent: worst %.4f, "
+                    "%zu in a row not)\n",
+                    mode->name, ants == Ants::A ? "one antenna" : "two combined", frames[0], frames[1], worst, longest);
+      CHECK(frames[1] >= frames[0] * 3 / 5);
+      CHECK(worst >= 0.98);
+      CHECK(longest <= 22);
+    }
+  }
+}
+
 // After missing samples the front end finds the symbols again without a new lock: the cyclic prefix's answer says
 // where they start now, and nothing else has changed (the carrier, the clock, the channel), so the window is moved
 // onto them (FrontEnd::move_window) instead of a lock's 200 symbols. Through one lost bank (wifi-sdr's 8192 samples),
@@ -1013,6 +1100,62 @@ static void the_better_antenna() {
   CHECK(keep.switches == 0);
   CHECK(keep.frames >= 15);
   CHECK(keep.worst >= 0.999);
+}
+
+// A weak signal (10 dB) 1 MHz off the samples' centre, B's receive chain chain_db against A's: its signal and its
+// noise alike (hdz_tx: b_gain is B's signal alone, b_noise_db its noise alone).
+static hdztx::Options weak_b_chain(double chain_db) {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 10;
+  o.b_gain = std::pow(10, chain_db / 20);
+  o.b_noise_db = chain_db;
+  return o;
+}
+
+// Best by each antenna's power over its own floor, not its power alone (select.h): the paths' floors differ by a few
+// dB on real adapters. Weak (10 dB), with noise from the whole 40 MHz, the power is half noise: B hearing 6 dB more
+// noise than A had more power than A by 1.6 dB, over the 1.5 dB step, though its signal is 6 dB further under its
+// noise; and B's chain 6 dB under A's, its antenna 3 dB the better, had less power than A, though its signal is 3 dB
+// further over its noise. The floors are read where the band is empty and come out as the paths have them.
+static void best_by_each_floor() {
+  hdztx::Options o = weak_b_chain(0);
+  o.b_noise_db = 6;
+  const Run noisy_b = decode(o, 0.4, Ants::Best);
+  show("B's floor 6 dB up, best", noisy_b);
+  if (g_verbose) std::printf("  over floor A %.1f B %.1f dB\n", noisy_b.over_db[0], noisy_b.over_db[1]);
+  CHECK(noisy_b.switches == 0 && noisy_b.active == 0);
+  CHECK(noisy_b.over_db[0] > noisy_b.over_db[1] + 2);
+  CHECK(noisy_b.frames >= 15 && noisy_b.mean >= 0.6);  // (A alone at 10 dB: 0.66 of the cells)
+  hdztx::Options g = weak_b_chain(-6);
+  g.b_gain *= std::pow(10, 3 / 20.0);
+  const Run a = decode(g, 0.4, Ants::A), low_b = decode(g, 0.4, Ants::Best);
+  show("B's chain 6 dB down, its antenna 3 dB up, A alone", a);
+  show("B's chain 6 dB down, its antenna 3 dB up, best", low_b);
+  if (g_verbose) std::printf("  over floor A %.1f B %.1f dB\n", low_b.over_db[0], low_b.over_db[1]);
+  CHECK(low_b.switches == 1 && low_b.active == 1);
+  CHECK(low_b.over_db[1] > low_b.over_db[0] + 1.5);
+  CHECK(low_b.mean > a.mean);
+}
+
+// The floors themselves (select.h): B's chain 4 dB under A's, a weak signal on both. Each floor as its path has it,
+// and each antenna's power over it the same.
+static void each_antennas_floor() {
+  hdztx::Transmitter tx(weak_b_chain(-4));
+  hdz::AntennaSelect sel;
+  constexpr size_t kBank = 16384;
+  std::vector<int16_t> a(2 * kBank), b(2 * kBank);
+  for (int i = 0; i < 240; i++) {  // 0.1 s
+    tx.next(a.data(), b.data(), kBank);
+    sel.process(a.data(), b.data(), kBank, true, 30);
+  }
+  const double gap = 10 * std::log10(sel.noise_floor(1) / sel.noise_floor(0));
+  if (g_verbose)
+    std::printf("floors A %.0f B %.0f (%+.2f dB), over floor A %.2f B %.2f dB\n", sel.noise_floor(0),
+                sel.noise_floor(1), gap, sel.over_floor_db(0), sel.over_floor_db(1));
+  CHECK(std::fabs(gap + 4) < 0.5);
+  CHECK(std::fabs(sel.over_floor_db(1) - sel.over_floor_db(0)) < 0.5);
+  CHECK(sel.over_floor_db(0) > 3);  // (a 10 dB signal on 22 of the 40 MHz, over a floor read where it is not)
 }
 
 // The adapter's own offset (its LO leak: about 10 LSB on path A and 6 on B in the phone's recordings; here twice that
@@ -1823,6 +1966,7 @@ static const TestCase kCases[] = {
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
     KP_CASE(a_lost_bank_costs_no_frame),
+    KP_CASE(a_holed_bank_costs_no_frame),
     KP_CASE(missing_samples_keep_the_lock),
     KP_CASE(a_header_like_run_after_a_break),
     KP_CASE(what_a_frames_word_proves),
@@ -1834,6 +1978,8 @@ static const TestCase kCases[] = {
     KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_adapters_dc_filter_on_data_carriers),
     KP_CASE(the_better_antenna),
+    KP_CASE(best_by_each_floor),
+    KP_CASE(each_antennas_floor),
     KP_CASE(the_adapters_offset),
     KP_CASE(the_resampler_in_half_floats),
     KP_CASE(the_resampler_is_the_same_on_every_machine),

@@ -67,15 +67,16 @@ class MenuScreenshotTest {
 
     /**
      * A sky over a field where the picture is, so that it can be told from the panels: in the preview, or the whole
-     * screen while a slider is held (a peek).
+     * screen while a slider is held (a peek), or with the menu closed where the view settings put it ([full]).
      */
-    private fun standIn(c: Canvas, at: Quiet, whole: Boolean) {
-        val where = if (whole) RectF(0f, 0f, c.width.toFloat(), c.height.toFloat()) else at.preview
+    private fun standIn(c: Canvas, at: Quiet, whole: Boolean, full: Box? = null) {
+        val where = if (full != null) RectF(full.left, full.top, full.right, full.bottom)
+            else if (whole) RectF(0f, 0f, c.width.toFloat(), c.height.toFloat()) else at.preview
         if (where.isEmpty) return
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.shader = LinearGradient(0f, where.top, 0f, where.bottom, Color.rgb(70, 140, 200), Color.rgb(150, 110, 60),
             Shader.TileMode.CLAMP)
-        val r = if (whole) 0f else at.radius
+        val r = if (whole || full != null) 0f else at.radius
         c.drawRoundRect(where, r, r, p)
     }
 
@@ -83,7 +84,19 @@ class MenuScreenshotTest {
         tone = Tone.LIVE, headline = "R4 · 5769 MHz", detail = "NTSC · 60 fps · 27 dB", radioReady = true, locked = true,
         found = listOf(Found(5769.2, "R4", 31f, "NTSC"), Found(5843.0, "R6", 22f, "NTSC"), Found(5760.4, "F2", 12f, "PAL")),
         stats = "USB 3 · 40 MS/s · processing 46% · 0 dropped · 0 restarts",
+        info = WatchInfo("R4", 5769, offsetMhz = 0.3, format = "NTSC", snrA = 27.0, reception = Reception.Lock(98),
+            usb = 100, gainDb = 30, load = 46, phone = PhoneReading(54, 36.4)),
     )
+    /** The same watch with two antennas on Best (B in use), and an HDZero one on Combine with a little lost. */
+    private val liveBest = live.copy(record = RecordState.Ready(VideoStd.NTSC),
+        info = live.info!!.copy(snrA = 19.0, snrB = 24.0, using = 1))
+    private val liveHdzero = live.copy(record = RecordState.Recording(VideoStd.HDZERO_720P60, since = -42_000),
+        info = WatchInfo("F4", 5800, offsetMhz = 0.04, format = "HDZero 720p60", snrA = 21.0, snrB = 17.0,
+            reception = Reception.Corrupt(37.0 / 21600), usb = 99, gainDb = 27, load = 71, phone = PhoneReading(54, 36.4), hdzero = true))
+    /** A weak, struggling watch: what is low in amber, what is bad in red. */
+    private val liveWeak = live.copy(record = RecordState.Ready(VideoStd.NTSC), info = WatchInfo("R4", 5769, offsetMhz = -2.4,
+        format = "NTSC", snrA = 9.0, snrB = 13.0, using = 1, reception = Reception.Lock(71), usb = 93,
+        fallbackMsps = 20, gainDb = 36, load = 96, phone = PhoneReading(15, 39.2)))
 
     /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
     class MenuActivity : Activity() {
@@ -118,7 +131,9 @@ class MenuScreenshotTest {
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.BLACK)
         val canvas = Canvas(bitmap)
-        standIn(canvas, quiet, whole = quiet.peeking || !menu.isOpen)   // closed: the picture fills the screen
+        // closed: the picture full, where the view settings put it on the screen
+        standIn(canvas, quiet, whole = quiet.peeking, full = if (menu.isOpen) null
+            else pictureBox(w.toFloat(), h.toFloat(), settings.view))
         canvas.drawBitmap(window, 0f, 0f, null)
         File(outDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -186,13 +201,66 @@ class MenuScreenshotTest {
     fun closedError() = shoot("closed_error", Tab.CHANNEL, MenuState(tone = Tone.ERROR, headline = "Adapter problem",
         detail = "The radio didn't start. ${str(R.string.link_replug)}", action = "Try again"), 2400, 1080, tuned) { it.close() }
 
-    /** The longer Stop recording label shares the Menu pill's style and has room for the status dot. */
+    /** The menu closed (the info section comes with its layout), as on the phone after its fade. */
+    private fun closed(w: Int, h: Int): (MenuView) -> Unit = {
+        it.close()
+        layout(it, w, h)
+    }
+
+    /** The menu closed, a 4:3 picture on a phone: the info section a column in the black bar on its left. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreen() = shoot("full_screen", Tab.CHANNEL, liveBest, 2400, 1080, tuned, closed(2400, 1080))
+
+    /** A clip being recorded: the button's square. */
     @Test @Config(qualifiers = PHONE)
     fun fullScreenRecording() = shoot("full_screen_recording", Tab.CHANNEL,
-        live.copy(record = RecordState.Recording(VideoStd.NTSC)), 2400, 1080, tuned) {
-        it.close()
-        layout(it, 2400, 1080)
-    }
+        live.copy(record = RecordState.Recording(VideoStd.NTSC, since = 0)), 2400, 1080, tuned, closed(2400, 1080))
+
+    /** A 16:9 picture: half the bar, the column still in it. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenWide() = shoot("full_screen_wide", Tab.CHANNEL, liveBest, 2400, 1080, { tuned(); wide = true }, closed(2400, 1080))
+
+    /** An HDZero watch recorded on a small phone at 16:9: the column at its longest words, in the narrowest bar. */
+    @Test @Config(qualifiers = SMALL)
+    fun smallFullScreenHdzero() = shoot("small_full_screen_hdzero", Tab.CHANNEL, liveHdzero, 1600, 720,
+        { hdzeroF4(); hdzWide = true }, closed(1600, 720))
+
+    /** A picture that fills the screen (Crop): no black to keep to, the section a line over its foot. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenCrop() = shoot("full_screen_crop", Tab.CHANNEL, liveBest, 2400, 1080, { tuned(); fit = Settings.CROP },
+        closed(2400, 1080))
+
+    /** A picture made smaller: black all round, the section a line under it. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenSmaller() = shoot("full_screen_smaller", Tab.CHANNEL, liveBest, 2400, 1080, { tuned(); scale = 0.8f },
+        closed(2400, 1080))
+
+    /** A weak signal on a phone falling behind: the advice along the top, the figures that are low in amber or red. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenWeak() = shoot("full_screen_weak", Tab.CHANNEL, liveWeak.copy(tone = Tone.WARN,
+        detail = str(R.string.overload_advice)), 2400, 1080, tuned, closed(2400, 1080))
+
+    /** The weak watch on a small phone at 16:9, the bars at their narrowest. */
+    @Test @Config(qualifiers = SMALL)
+    fun smallFullScreenWeakWide() = shoot("small_full_screen_weak_wide", Tab.CHANNEL, liveWeak, 1600, 720,
+        { tuned(); wide = true }, closed(1600, 720))
+
+    /** The phone falling behind: the advice along the top as before, the section beside the picture. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenOverloaded() = shoot("full_screen_overloaded", Tab.CHANNEL, liveBest.copy(tone = Tone.WARN,
+        detail = str(R.string.overload_advice)), 2400, 1080, tuned, closed(2400, 1080))
+
+    /** A tablet: beside a 4:3 picture a column, under a 16:9 one a line in a bar only just high enough. */
+    @Test @Config(qualifiers = TABLET)
+    fun tabletFullScreen() = shoot("tablet_full_screen", Tab.CHANNEL, liveBest, 2560, 1600, tuned, closed(2560, 1600))
+
+    @Test @Config(qualifiers = TABLET)
+    fun tabletFullScreenWide() = shoot("tablet_full_screen_wide", Tab.CHANNEL, liveHdzero, 2560, 1600,
+        { hdzeroF4(); hdzWide = true }, closed(2560, 1600))
+
+    /** An unfolded foldable: a line in the bar under the picture. */
+    @Test @Config(qualifiers = FOLD)
+    fun foldFullScreen() = shoot("fold_full_screen", Tab.CHANNEL, liveBest, 2152, 2076, tuned, closed(2152, 2076))
 
     /** The hint shown when the picture is tapped. */
     @Test @Config(qualifiers = PHONE)

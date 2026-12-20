@@ -38,11 +38,9 @@ int64_t ms_now() {
 // up, kDmaBothPaths8822b), the 12-bit value x 16 as .cs16 recordings have it. "Is there a path B" is asked once,
 // and each layout has its loop through plain pointers: asked at every sample, the loop stays scalar on arm64 (18
 // instructions a sample where these are 4, 8 samples a pass).
-void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> *b, size_t lead) {
-  const size_t ns = data.size() / 8;
+void unpack16(const uint8_t *p, size_t ns, std::vector<int16_t> &a, std::vector<int16_t> *b, size_t lead) {
   a.resize(2 * ns);
   if (b) b->resize(lead + 2 * ns);
-  const uint8_t *p = data.data();
   int16_t *pa = a.data();
   if (!b) {
     for (size_t i = 0; i < ns; i++) {
@@ -222,12 +220,30 @@ HdzWatch::~HdzWatch() {
   for (auto &t : _threads) t.join();
 }
 
-// One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
-HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing) {
-  fill_lost(missing, words.size() / 8, t_sampled);
-  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
+// One bank of the watch: what came of it on to the front end, and placeholders for what did not, the banks lost before
+// it and its own holes (BankHoles::runs: a bank without holes is one run, all of it). A hole is lost samples like any
+// others: the front end is told of them the same way, and neither the level nor Best's selector nor the band's probe
+// is shown them.
+HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, BankHoles holes) {
+  const size_t pairs = words.size() / 8;
+  fill_lost(missing, pairs, t_sampled);
+  HdzLevel::Looked level;
+  uint32_t seed = static_cast<uint32_t>(_holed);
+  holes.runs(pairs, [&](size_t from, size_t to, bool hole) {
+    const double t = t_sampled - static_cast<double>(pairs - to) / kFs;  // when the run's last sample was taken
+    if (!hole) level += came(words.data() + 8 * from, to - from, t);
+    else if (_setup.fill_lost) stand_in(to - from, t, seed);
+  });
+  if (holes && _setup.fill_lost && ++_holed % 256 == 1)
+    KP_LOGI("radio: hdz %llu banks with holes stood in for", static_cast<unsigned long long>(_holed));
+  return level;
+}
+
+// `pairs` samples that came, in their 64-bit words: unpacked, their level read, the antenna taken (Best), resampled, on
+// to the front end.
+HdzLevel::Looked HdzWatch::came(const uint8_t *words, size_t pairs, double t_sampled) {
+  unpack16(words, pairs, _iq, uses_b() ? &_iq_b : nullptr, kBLead);
   const HdzLevel::Looked level = read_level();
-  const size_t pairs = _iq.size() / 2;
   int16_t *const iq_b = uses_b() ? _iq_b.data() + kBLead : nullptr;
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
     _sel.process(_iq.data(), iq_b, pairs, _fe_locked, _fe_reading);
@@ -245,17 +261,20 @@ HdzLevel::Looked HdzWatch::bank(const std::vector<uint8_t> &words, double t_samp
 void HdzWatch::fill_lost(uint64_t missing, size_t pairs, double t_sampled) {
   if (!_setup.fill_lost || missing == 0 || pairs == 0 || missing > hdz::kLostMost / pairs) return;
   uint32_t seed = static_cast<uint32_t>(_filled);
-  for (uint64_t k = 0; k < missing; k++) {
-    _iq.resize(2 * pairs);
-    hdz::placeholders(_iq.data(), _iq.size(), seed);
-    if (uses_b()) {
-      _iq_b.resize(kBLead + 2 * pairs);
-      hdz::placeholders(_iq_b.data() + kBLead, 2 * pairs, seed);
-    }
-    send_bank(pairs, t_sampled, true);
-  }
+  for (uint64_t k = 0; k < missing; k++) stand_in(pairs, t_sampled, seed);
   _filled += missing;
   if (_filled % 256 < missing) KP_LOGI("radio: hdz %llu lost banks stood in for", static_cast<unsigned long long>(_filled));
+}
+
+// `pairs` samples that never came: placeholders in their place, on to the front end as such.
+void HdzWatch::stand_in(size_t pairs, double t_sampled, uint32_t &seed) {
+  _iq.resize(2 * pairs);
+  hdz::placeholders(_iq.data(), _iq.size(), seed);
+  if (uses_b()) {
+    _iq_b.resize(kBLead + 2 * pairs);
+    hdz::placeholders(_iq_b.data() + kBLead, 2 * pairs, seed);
+  }
+  send_bank(pairs, t_sampled, true);
 }
 
 void HdzWatch::send_bank(size_t pairs, double t_sampled, bool lost) {
@@ -471,7 +490,8 @@ void HdzWatch::decode_loop() {
       const bool hide = _set.hide;
       if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
       hiding = hide;
-      const hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
+      hdz::Hide h = hide ? hidden.from(m, f.row0, f.row1) : hdz::Hide{};
+      if (hide) h.count = &_judged;
       rows.decode(f.cells, m, into, f.row1 - f.row0, hide ? &h : nullptr);
       const bool finished = f.row1 == m.rows;
       Frame out = picture.frame(m, y0, y1, f.times, finished);
@@ -528,6 +548,7 @@ HdzWatch::Status HdzWatch::status() const {
   s.undecoded = hdz::undecoded_mode(_osd);
   s.aspect = hdz::picture_aspect(*s.fe.mode, _osd);
   s.link_packets = _osd.packets, s.link_bad = _osd.bad;
+  s.blocks = _judged.blocks.load(std::memory_order_relaxed), s.bad_blocks = _judged.bad.load(std::memory_order_relaxed);
   s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
   // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)
   for (int i = 1; i < 5 && _osd.have_status; i++)
@@ -563,7 +584,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
     << ",\"level\":" << num(level) << ",\"level_a\":" << num(level_a) << ",\"level_b\":" << num(level_b)
     << ",\"fe_load\":" << num(load_fe) << ",\"eq_load\":" << num(load_eq) << ",\"decode_load\":" << num(load_decode)
     << ",\"resample_b\":" << num(load_b) << ",\"fe_dropped\":" << dropped_fe << ",\"eq_dropped\":" << dropped_eq
-    << ",\"decode_dropped\":" << dropped_decode << ",\"repins\":" << repins << "}";
+    << ",\"decode_dropped\":" << dropped_decode << ",\"repins\":" << repins << ",\"blocks\":" << blocks
+    << ",\"bad_blocks\":" << bad_blocks << "}";
   o << ",\"link\":{\"packets\":" << link_packets << ",\"bad\":" << link_bad << ",\"fc\":\"" << fc
     << "\",\"cols\":" << osd_cols << ",\"rows\":" << osd_rows << "}";
 }
@@ -574,15 +596,16 @@ std::string HdzWatch::Status::log() const {
   std::snprintf(s, sizeof s,
                 "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
                 "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s%s carrier %.0f Hz clock %.1f "
-                "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, link packets %llu bad %llu",
+                "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, blocks %llu received badly %llu, link packets %llu "
+                "bad %llu",
                 antennas == Diversity::Off ? 1 : 2, active < 0 ? "" : active ? " (best: B)" : " (best: A)", level,
                 level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
                 (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
                 (unsigned long long)repins, fe.locked ? "locked" : "searching", mode_name(),
                 undecoded ? " (not decoded)" : shape.c_str(),
                 fe.carrier_hz, fe.clock_ppm, fe.evm_db,
-                (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
-                (unsigned long long)link_bad);
+                (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)blocks,
+                (unsigned long long)bad_blocks, (unsigned long long)link_packets, (unsigned long long)link_bad);
   return s;
 }
 

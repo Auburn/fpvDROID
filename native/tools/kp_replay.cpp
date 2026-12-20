@@ -7,7 +7,7 @@
 //             [--filter-in] [--no-filter-colour]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
-//             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
+//             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
 //   --comb, --smooth, --hold-torn: the picture switches of video.h (comb filter, smooth lines, hold torn lines).
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
@@ -51,6 +51,12 @@
 //   which went through the chip, where the app would (the carrier within 5 MHz of the stream's centre); not for
 //   anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time constant to start
 //   from (5.6), --undc-fixed: and to stay with (not measured).
+//   --holes N: every Nth of the adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the
+//   way (radio/bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
+//   puts there, as strong as the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the
+//   stream hands on instead. The decoder is told of the output they reach, as the radio's watch tells it
+//   (FrontEnd::reached; --joined: not, it takes what is in them for samples). --lose-banks N: the same banks lost
+//   whole, as the stream dropped them before, told to the decoder as --drop's are (--joined: not). Not with --as20.
 //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
 #include <chrono>
 #include <cmath>
@@ -61,6 +67,7 @@
 #include <string>
 #include <vector>
 
+#include "bank_holes.h"
 #include "dc_restore.h"
 #include "iq_file.h"
 #include "log.h"
@@ -172,6 +179,8 @@ int main(int argc, char **argv) {
   double offset = NAN, start = 0, seconds = 0, cnr = 0, fs_asked = 40e6, mix = 0, flash = 0, fade_every = 0;
   size_t loop = 0;
   std::vector<std::pair<double, double>> fade, drops;  // (seconds, dB), (seconds, samples)
+  size_t holes_every = 0, lose_every = 0;
+  bool hole_zeros = false;
   bool frames = false, as20 = false, undc_fixed = false, joined = false;
   std::string seq_file;
   std::optional<bool> undc_asked;  // --undc, --no-undc (neither: for one of the app's own recordings)
@@ -205,6 +214,9 @@ int main(int argc, char **argv) {
     else if (k == "--drop") drops = pairs_of(v());
     else if (k == "--seq") seq_file = v();
     else if (k == "--joined") joined = true;
+    else if (k == "--holes") holes_every = static_cast<size_t>(std::atof(v()));
+    else if (k == "--hole-zeros") hole_zeros = true;
+    else if (k == "--lose-banks") lose_every = static_cast<size_t>(std::atof(v()));
     else if (k == "--fades") fades.per_s = std::atof(v());
     else if (k == "--fade-ms") fades.longest_ms = std::atof(v());
     else if (k == "--fade-db") fades.depth_db = std::atof(v());
@@ -227,11 +239,15 @@ int main(int argc, char **argv) {
                            "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
                            "       [--fades N] [--fade-ms MS] [--fade-db DB]\n"
-                           "       [--undc | --no-undc] [--undc-us US] [--undc-fixed]\n");
+                           "       [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]\n");
       return 2;
     }
   }
   if (file.empty()) return 2;
+  if ((holes_every || lose_every) && as20) {
+    std::fprintf(stderr, "--holes and --lose-banks are of the stream as it comes: not with --as20\n");
+    return 2;
+  }
   const RecordingMeta meta = read_recording_meta(file, fs_asked);
   if (!meta.found)
     std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", meta.file.c_str(),
@@ -360,6 +376,18 @@ int main(int argc, char **argv) {
       }
     return t < fade.front().first ? fade.front().second : fade.back().second;
   };
+  // --holes, --lose-banks: the adapter's banks hit (from the replay's start)
+  static_assert(BankHoles::kBank == kBank);
+  const size_t every = holes_every ? holes_every : lose_every;
+  const auto hit = [&](size_t bank) { return every && bank >= every && bank % every == every / 2; };
+  // (as --drop: the stream's sample counts, each bank lost moving the ones after it on; of the replay's first million
+  // banks, 205 s at 40 MS/s, where no --seconds says how long it is)
+  if (lose_every)
+    for (size_t b = 0, lost = 0; b < 1000000 && (b + 1) * kBank <= total; b++)
+      if (hit(b)) drops.emplace_back(static_cast<double>((b - lost++) * kBank) / fs, static_cast<double>(kBank));
+  size_t holed = 0;
+  uint32_t hole_seed = 1;
+  std::vector<FrontEnd::Stretch> told;  // the block's output its holes reach, for the decoder
   std::optional<RandomFades> random_fades;
   if (fades.per_s > 0) random_fades.emplace(fades, fs);
   FILE *grid = grid_file.empty() ? nullptr : std::fopen(grid_file.c_str(), "w");
@@ -448,6 +476,22 @@ int main(int argc, char **argv) {
       const float sd = static_cast<float>(noise_0db / std::pow(10, db / 20));
       for (size_t j = i; j < std::min(n, i + 256); j++) x[j] += cf(sd * nd(rng), sd * nd(rng));
     }
+    // --holes: the banks hit as the radio's analog watch has them (Radio::watch_laid_out), or with the stream's zeros,
+    // and the output they reach told to the decoder (--joined: not). (A block is whole banks of the stream as
+    // delivered, but for the recording's last.)
+    told.clear();
+    for (size_t i = 0; holes_every && done % kBank == 0 && i + kBank <= n; i += kBank) {
+      const size_t bank = (done + i) / kBank;
+      if (!hit(bank)) continue;
+      const BankHoles quarters = BankHoles::pattern(bank / every);
+      if (!hole_zeros) noise_in_holes(x.data() + i, quarters, hole_seed);
+      quarters.runs(kBank, [&](size_t from, size_t to, bool hole) {
+        if (!hole) return;
+        if (hole_zeros) std::fill(x.begin() + (i + from), x.begin() + (i + to), cf(0));
+        if (!joined) told.push_back(fe.reached(i + from, i + to));
+      });
+      holed++;
+    }
     const auto tu = std::chrono::steady_clock::now();
     if (undo_dc) dc.run(x.data(), n);
     const auto ta = std::chrono::steady_clock::now();
@@ -456,7 +500,7 @@ int main(int argc, char **argv) {
     if (as20) nn = adapter20.run(x.data(), n);
     fe.demod(x.data(), nn, dbuf);
     const auto tb = std::chrono::steady_clock::now();
-    fe.decode(dbuf);
+    fe.decode(dbuf, 0, told);
     t_demod += std::chrono::duration<double>(tb - ta).count();
     t_decode += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb).count();
     done += n;
@@ -488,6 +532,8 @@ int main(int argc, char **argv) {
                (unsigned long long)s.level_jumps, (unsigned long long)s.fields_coasted,
                (unsigned long long)s.starts_put_right, (unsigned long long)s.holds,
                (unsigned long long)s.filter_changes, s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
+  if (holes_every) std::fprintf(stderr, "banks with holes: %zu (one in %zu)\n", holed, holes_every);
+  if (lose_every) std::fprintf(stderr, "banks lost whole: %zu (one in %zu)\n", drops.size(), lose_every);
   if (random_fades) {
     const auto &r = *random_fades;
     std::fprintf(stderr, "fades: %llu, %.1f a second, %.0f ms in all (%.1f %% of the time), %.0f dB deep\n",

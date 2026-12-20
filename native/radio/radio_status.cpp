@@ -52,7 +52,7 @@ std::string Radio::status_json() {
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
     << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
-    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs)
+    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs) << ",\"holed\":" << rs.holed
     << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
     << ",\"dsp_load\":" << num(_load)
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
@@ -63,11 +63,16 @@ std::string Radio::status_json() {
     << ",\"gain_db\":" << num(_gain.asked_db()) << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
   if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step.load() << ",\"scan_steps\":" << _plan_n.load();
   // what the watch says of itself, in the same keys whichever system it decodes
+  // "carrier_mhz": where the VTX watched is, as measured (MHz; none while it is not): an HDZero VTX's by its
+  // carrier loop, an analog one's by the middle of its power (carrier_centre)
   if (_mode == Mode::Watch && _watch_kind == Kind::Hdz) {
-    (_hdz ? _hdz->status() : HdzWatch::Status()).json(o);
+    const HdzWatch::Status hs = _hdz ? _hdz->status() : HdzWatch::Status();
+    hs.json(o);
+    if (hs.fe.locked && rs.centre_hz > 0) o << ",\"carrier_mhz\":" << num((rs.centre_hz + hs.fe.carrier_hz) / 1e6);
   } else {
     o << ",\"decode_load\":" << num(_dload);
     if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
+    if (_mode == Mode::Watch && _carrier_hz > 0) o << ",\"carrier_mhz\":" << num(_carrier_hz / 1e6);
     // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder
     // holds its grid by the fold of the lines (holding; lock is then the few lines that still find theirs).
     o << ",\"video\":{\"locked\":"
@@ -118,12 +123,13 @@ std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
 
 // What the adapter's stream has counted since the adapter was opened, as the status line of either kind of watch has
 // it. stale: blocks that came with samples the ADC never wrote (wsdr::RxStatus::stale): a steady share of all blocks
-// (~4900 a second at 40 MS/s) is a host that sends too slowly for the rate.
+// (~4900 a second at 40 MS/s) is a host that sends too slowly for the rate. holed: blocks that came with a quarter or
+// two lost on the way, zeros in their place (wsdr::BankMeta::holes), each of which the stream would once have dropped.
 static std::string stream_log(const wsdr::RxStatus &rs) {
-  char s[160];
-  std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, gain retries %u",
+  char s[192];
+  std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, holed %llu, gain retries %u",
                 (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)unwedged(rs),
-                rs.gain_retries);
+                (unsigned long long)rs.holed, rs.gain_retries);
   return s;
 }
 

@@ -132,6 +132,27 @@ class PhoneStateTest {
             "app: phone: battery 38.5 C, thermal status 1, headroom 0.90, battery saver on, clocks allowed cpu0-3 1548 of"))
     }
 
+    /**
+     * What the info section shows of the phone: its battery's charge and temperature and Android's thermal status, read
+     * off the caller's thread every two seconds.
+     */
+    @Test
+    fun theInfoSectionsReadingIsTakenEveryTwoSeconds() {
+        @Suppress("DEPRECATION")
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 362)
+            .putExtra(BatteryManager.EXTRA_LEVEL, 27).putExtra(BatteryManager.EXTRA_SCALE, 50))
+        assertEquals("not read yet", null, phone.reading(0))
+        drainPhoneState()
+        assertEquals(PhoneReading(54, 36.2, PowerManager.THERMAL_STATUS_NONE), phone.reading(250))
+        power.setCurrentThermalStatus(PowerManager.THERMAL_STATUS_MODERATE)
+        drainPhoneState()
+        assertEquals("not again within two seconds", PowerManager.THERMAL_STATUS_NONE, phone.reading(1999)?.thermal)
+        phone.reading(2000)
+        drainPhoneState()
+        assertEquals(PowerManager.THERMAL_STATUS_MODERATE, phone.reading(2001)?.thermal)
+        assertTrue("nothing in the log", lines.isEmpty())
+    }
+
     @Test
     fun aWatchGetsALineEveryFiveSeconds() {
         pixel()

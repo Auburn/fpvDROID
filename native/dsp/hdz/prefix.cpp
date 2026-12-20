@@ -114,12 +114,12 @@ bool FrontEnd::prefix_move(int &move) const {
   const uint64_t from = uint64_t(sym_t_) - 8 * T;
   std::complex<double> cw;
   int at;
-  if (from >= lost_to_ || from + 8 * T + N <= lost_from_) {  // (no placeholders among them: the 8 summed as one)
+  if (!lost_.among(double(from), double(from + 8 * T + N))) {  // (no placeholders among them: the 8 summed as one)
     if (!cp_start(from, 8, at, cw)) return false;
   } else {
     PrefixSums sums{.syms = 0, .at = from};
     for (int k = 0; k < 8; k++)
-      if (const uint64_t a = from + uint64_t(k) * T; a >= lost_to_ || a + T + N <= lost_from_) sums.add(prefix_sums(a, 1));
+      if (const uint64_t a = from + uint64_t(k) * T; !lost_.among(double(a), double(a + T + N))) sums.add(prefix_sums(a, 1));
     if (sums.syms < 4 || !sums.search(PREFIX_LINE, at, cw)) return false;
   }
   move = at <= T / 2 ? at : at - T;

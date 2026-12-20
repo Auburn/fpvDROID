@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <cstring>
+#include <span>
 #include <vector>
 
 #include "picture_layer.h"
@@ -210,6 +211,19 @@ public:
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
   void demod(const cf *x, size_t n, std::vector<float> &out);
   void decode(const std::vector<float> &d, double t_end = 0);
+  // Samples [from, to) of a block of discriminator output, or of the input demod() made it of (reached()).
+  struct Stretch {
+    size_t from = 0, to = 0;
+  };
+  // The discriminator output of a demod() that its input's samples [from, to) reach: from their own place up to as
+  // far after it as the halfband's, the channel filter's and the discriminator's history keep anything of them, which
+  // may be past the end of that output, into the next demod()'s. (Through all of the input, the mean the DC is taken
+  // out by, a little.)
+  Stretch reached(size_t from, size_t to) const;
+  // decode() with stretches of d lost on the way, in turn (the holes of a bank the stream handed on short, as far as
+  // they reach: reached()): the decoder runs on over them as over samples lost before a block (lost()), whatever
+  // they hold, and over the start of the next block where one reaches past d's end. Empty ones are none.
+  void decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in);
   // The decode half: n samples of discriminator output (at fs_demod()) were lost just before the block decode() is
   // given next: banks the adapter dropped, or a block the decode thread had no time for. The line grid runs on over
   // them at its period and the fields at their rhythm, and the lines they cut into are not drawn: their rows keep
@@ -246,6 +260,7 @@ private:
   void tune(double hz);
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
+  size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached
 };
 
 }  // namespace kp

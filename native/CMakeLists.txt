@@ -26,6 +26,7 @@ set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp d
     dsp/hdz/frames.cpp dsp/hdz/skip_count.cpp)
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
 target_include_directories(hdz_dsp PUBLIC dsp/hdz)
+target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)  # (select.cpp: the noise floors' FFT, spectrum.h)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 
 # ---- the picture on screen: an OpenGL ES 3 renderer (the app's Surface; off screen in kp_render) ----
@@ -165,6 +166,7 @@ if(NOT ANDROID)
   kp_case_tests(torn_lines kp_torn_lines_tests)
   # ... and with samples lost on the way, which the decoder is told of (FrontEnd::lost)
   add_executable(kp_lost_samples_tests tests/lost_samples_tests.cpp)
+  target_include_directories(kp_lost_samples_tests PRIVATE radio)  # bank_holes.h
   target_link_libraries(kp_lost_samples_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_lost_samples_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(lost_samples kp_lost_samples_tests)

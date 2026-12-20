@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "bank_holes.h"
 #include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "capture_pack.h"
@@ -1092,6 +1093,80 @@ static void banks_in_their_order() {
   CHECK(o.next(1, 2).restarted);
 }
 
+// ----------------------------------------------------------------------------------------- BankHoles
+// The quarters of a bank lost on the way (bank_holes.h). Its runs, the samples that came and the holes by turns, are
+// the bank from end to end, each sample in a run of its own kind, whichever quarters are holes; a bank without holes
+// is one run, whatever its length. zero() leaves zeros in the holes of the bank's words and nothing else changed.
+static void a_banks_holes_in_runs() {
+  constexpr size_t kBank = BankHoles::kBank, kAt = BankHoles::kAt, kQuarter = BankHoles::kQuarter;
+  for (unsigned bits = 0; bits < 16; bits++) {
+    const BankHoles holes{static_cast<uint8_t>(bits)};
+    const auto in_hole = [&](size_t i) { return i >= kAt && (bits >> ((i - kAt) / kQuarter) & 1); };
+    size_t at = 0, runs = 0;
+    bool right = true, before = false;
+    holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+      right &= from == at && to > from && (runs == 0 || hole != before);
+      for (size_t i = from; i < to; i++) right &= hole == in_hole(i);
+      at = to, before = hole, runs++;
+    });
+    CHECK(right && at == kBank && static_cast<bool>(holes) == (bits != 0));
+    std::vector<uint8_t> words(8 * kBank, 0x5A);
+    holes.zero(words.data());
+    bool zeros = true;
+    for (size_t i = 0; i < 8 * kBank; i++) zeros &= words[i] == (in_hole(i / 8) ? 0 : 0x5A);
+    CHECK(zeros);
+  }
+  int whole = 0;
+  BankHoles{}.runs(1000, [&](size_t from, size_t to, bool hole) { whole += from == 0 && to == 1000 && !hole ? 1 : 100; });
+  CHECK(whole == 1);
+  // the patterns tests and tools make such banks with: the ten of one and two holes, round and round
+  unsigned seen = 0;
+  for (size_t i = 0; i < 10; i++) {
+    const uint8_t bits = BankHoles::pattern(i).bits;
+    CHECK(bits && bits < 16 && __builtin_popcount(bits) <= 2 && bits == BankHoles::pattern(i + 10).bits);
+    seen |= 1u << bits;
+  }
+  CHECK(__builtin_popcount(seen) == 10);
+}
+
+// The noise an analog watch has in a bank's holes (noise_in_holes): as strong as the rest of that path of the bank,
+// both its I and its Q, about nothing; what came is left as it came. Path by path: a path ten times weaker gets
+// noise ten times weaker.
+static void noise_in_a_banks_holes_is_as_strong_as_the_rest() {
+  constexpr size_t kBank = BankHoles::kBank;
+  std::mt19937 rng(5);
+  for (const float level : {300.f, 30.f}) {
+    std::normal_distribution<float> nd(0, level);
+    for (const unsigned bits : {0x1u, 0x8u, 0x6u, 0x9u}) {
+      const BankHoles holes{static_cast<uint8_t>(bits)};
+      std::vector<cf> came(kBank);
+      for (cf &v : came) v = cf(nd(rng), nd(rng));
+      std::vector<cf> bank = came;
+      holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+        if (hole) std::fill(bank.begin() + from, bank.begin() + to, cf(0));  // as the stream hands it on
+      });
+      uint32_t seed = 1;
+      noise_in_holes(bank.data(), holes, seed);
+      double p_i = 0, p_q = 0, sum_i = 0, sum_q = 0, n = 0;
+      bool kept = true;
+      holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+        for (size_t i = from; i < to; i++) {
+          if (!hole) {
+            kept &= bank[i] == came[i];
+            continue;
+          }
+          p_i += bank[i].real() * bank[i].real(), p_q += bank[i].imag() * bank[i].imag();
+          sum_i += bank[i].real(), sum_q += bank[i].imag(), n++;
+        }
+      });
+      CHECK(kept && n == __builtin_popcount(bits) * BankHoles::kQuarter);
+      CHECK(std::fabs(std::sqrt(p_i / n) - level) < 0.05 * level && std::fabs(std::sqrt(p_q / n) - level) < 0.05 * level);
+      CHECK(std::fabs(sum_i / n) < 0.05 * level && std::fabs(sum_q / n) < 0.05 * level);
+      CHECK(seed != 1);  // (the next bank's holes get other noise)
+    }
+  }
+}
+
 // --------------------------------------------------------------------------------------------- Steps
 // A bank of n samples, each valued seq: what a capture holds says which banks went into it.
 static std::vector<cf> bank_of(uint64_t seq, size_t n = 100) {
@@ -1644,6 +1719,8 @@ int main(int argc, char **argv) {
   combiner_fetching_its_paths_makes_the_same_stream();
   combiner_select_unturned_is_the_turned_to_the_bit();
   banks_in_their_order();
+  a_banks_holes_in_runs();
+  noise_in_a_banks_holes_is_as_strong_as_the_rest();
   steps_settle_then_capture();
   steps_start_over_after_a_gap_but_not_for_ever();
   fallback_restarts();

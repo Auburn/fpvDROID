@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "band.h"
+#include "bank_holes.h"
 #include "diversity.h"
 #include "hdz.h"
 #include "hdz_gain.h"
@@ -95,6 +96,9 @@ public:
     uint64_t dropped_fe = 0, dropped_eq = 0, dropped_decode = 0;   // lost to each full queue, since the watch was made
     uint64_t repins = 0;     // times Android moved the front end off its core, or one of the threads off its cores
     uint64_t link_packets = 0, link_bad = 0;  // the data link: packets with both checksums right; headers that failed
+    // With hiding on (Settings::hide), the picture's blocks decoded since the watch was made, and of those the ones
+    // received badly (blocks.h HideCount): none counted with it off, which leaves the doubts out
+    uint64_t blocks = 0, bad_blocks = 0;
     std::string fc;          // the flight controller's name as the VTX sends it ("BTFL"; none without one)
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
@@ -133,7 +137,9 @@ public:
   // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
   // missing: banks the stream lost between the one before and this one (BankOrder; 0: it follows on). Placeholders
   // of their length stand in for them (fill_lost), so that the symbols after them come when they are due.
-  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing);
+  // holes: quarters of this bank lost on the way, zeros in their place (BankHoles): stood in for the same way, what
+  // came of the bank going on around them, and left out of the level.
+  HdzLevel::Looked bank(const std::vector<uint8_t> &words, double t_sampled, uint64_t missing, BankHoles holes);
   Status status() const;  // any thread
   // What its full queues have lost since it was made: blocks of samples, batches of symbols and frames (Status's
   // dropped_fe + dropped_eq + dropped_decode). Any thread.
@@ -160,15 +166,18 @@ private:
     std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only): kBLead
                                               // values of room, then the bank
     double t_sampled = 0;                     // its bank's
-    bool lost = false;                        // placeholders for a lost bank (fill_lost)
+    bool lost = false;                        // placeholders for lost samples (stand_in)
   };
   // A lost bank took its samples with it: the symbols after it came sooner than the front end expected, it moved its
   // window and gave up the frame it was in, one frame a lost bank. Placeholders of the bank's length in its place
   // (hdz::placeholders), told to the front end as such, keep every symbol after it where it was due; the few symbols
   // lost show nothing and the frame goes on. A hole longer than hdz::kLostMost is left as it is.
   void fill_lost(uint64_t missing, size_t pairs, double t_sampled);
+  void stand_in(size_t pairs, double t_sampled, uint32_t &seed);  // the placeholders for `pairs` lost samples
+  HdzLevel::Looked came(const uint8_t *words, size_t pairs, double t_sampled);  // samples that came (bank())
   void send_bank(size_t pairs, double t_sampled, bool lost);  // _iq (and _iq_b) resampled, on to the front end
   uint64_t _filled = 0;  // banks stood in for so far (the log's count)
+  uint64_t _holed = 0;   // ... and banks whose holes were (bank())
 
   // the front end's symbols on their way to the equalizer, one batch per block, with the front end that made them
   struct Batch {
@@ -239,6 +248,7 @@ private:
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};
+  hdz::HideCount _judged;  // Status::blocks, bad_blocks: what the decode thread's Hide judged
   mutable std::mutex _fm;  // _stat (a lock of its own: the decode thread holds _sm for each frame's copy of _osd)
   hdz::Status _stat{};     // the front end's, after its last block (frontend_loop)
   mutable std::mutex _sm;  // the status's values below

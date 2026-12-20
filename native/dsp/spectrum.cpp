@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace kp {
 
@@ -182,10 +183,18 @@ std::vector<Hump> find_humps(const std::vector<float> &db, double fs, double edg
   return find_step_signals(db, fs, edge_hz).whole;
 }
 
-float carrier_snr(const std::vector<float> &db, double fs, double span_hz, double carrier_hz, double pass_hz) {
+std::vector<float> passband_out(std::vector<float> db, double fs) {
+  if (fs != 40e6) return db;
   const int n = static_cast<int>(db.size());
   const double bin = fs / n;
-  const std::vector<float> sm = smooth_db(db, bin);
+  for (int i = 0; i < n; i++) db[i] -= bw40_passband_db((i - n / 2) * bin);
+  return db;
+}
+
+namespace {
+// CarrierReading::snr_db, of the smoothed spectrum sm (bins of bin Hz)
+float carrier_snr(const std::vector<float> &sm, double bin, double carrier_hz, double span_hz, double pass_hz) {
+  const int n = static_cast<int>(sm.size());
   std::vector<float> in;
   float pk = -1e9f;
   for (int i = 0; i < n; i++) {
@@ -199,21 +208,72 @@ float carrier_snr(const std::vector<float> &db, double fs, double span_hz, doubl
   return pk - in[in.size() / 10];
 }
 
+// CarrierReading::centre_hz, of the smoothed spectrum (fs wide), taken as sm
+std::optional<double> carrier_centre(std::vector<float> sm, double fs, double carrier_hz, double span_hz,
+                                     double pass_hz) {
+  constexpr int kCentreSteps = 4;      // the place moved to the middle so many times at most (it settles in two or three)
+  constexpr float kCentreDb = 6.f;     // a carrier stands this far over the floor to be placed (as a scan's hump does)
+  constexpr double kMinReachHz = 2e6;  // a place nearer the band's edge than this is not measured
+  constexpr size_t kMinBins = 16;      // bins enough for a floor
+  const int n = static_cast<int>(sm.size());
+  const double bin = fs / n;
+  sm = passband_out(std::move(sm), fs);
+  // The adapter's DC, which the chip's filter digs out, is drawn straight across from the bins either side of it: left
+  // out instead, it would take that much off one side of a carrier it lies under, and move the middle away from it.
+  const int dc = static_cast<int>(std::ceil(kDcNotchHz / bin));
+  const int d0 = std::max(0, n / 2 - dc), d1 = std::min(n - 1, n / 2 + dc);
+  for (int i = d0 + 1; i < d1; i++) sm[i] = sm[d0] + (sm[d1] - sm[d0]) * static_cast<float>(i - d0) / (d1 - d0);
+  // the floor of the whole usable band
+  const double band = pass_hz > 0 ? pass_hz : fs / 2;
+  std::vector<float> all;
+  for (int i = 0; i < n; i++)
+    if (std::fabs((i - n / 2) * bin) <= band) all.push_back(sm[i]);
+  if (all.size() < kMinBins) return std::nullopt;
+  std::nth_element(all.begin(), all.begin() + all.size() / 10, all.end());
+  const float floor = all[all.size() / 10];
+  double at = carrier_hz;
+  for (int step = 0; step < kCentreSteps; step++) {
+    // as far either side of the place as the band lets it go both ways: cut on one side only, the middle would move
+    // away from that side
+    const double reach = std::min(span_hz, band - std::fabs(at));
+    if (reach < kMinReachHz) return std::nullopt;
+    float peak = -1e9f;
+    double sw = 0, sf = 0;
+    for (int i = 0; i < n; i++) {
+      const double f = (i - n / 2) * bin;
+      if (std::fabs(f - at) > reach) continue;
+      peak = std::max(peak, sm[i]);
+      const double p = std::pow(10.0, (sm[i] - floor) / 10.0) - 1;  // over the floor: the noise's own power left out
+      if (p <= 0) continue;
+      sw += p;
+      sf += p * f;
+    }
+    if (peak - floor < kCentreDb || sw <= 0) return std::nullopt;
+    const double middle = sf / sw;
+    const bool settled = std::fabs(middle - at) < bin;
+    at = middle;
+    if (settled) break;
+  }
+  if (std::fabs(at - carrier_hz) > span_hz) return std::nullopt;
+  return at;
+}
+}  // namespace
+
+CarrierReading read_carrier(const std::vector<float> &db, double fs, double carrier_hz, double span_hz,
+                            double pass_hz) {
+  const int n = static_cast<int>(db.size());
+  if (n < 8 || fs <= 0) return {};
+  const double bin = fs / n;
+  std::vector<float> sm = smooth_db(db, bin);
+  const float snr = carrier_snr(sm, bin, carrier_hz, span_hz, pass_hz);
+  return {snr, carrier_centre(std::move(sm), fs, carrier_hz, span_hz, pass_hz)};
+}
+
 namespace {
 constexpr int64_t kAverageMs = 5000;  // a bin seen this recently is averaged with the new value
 constexpr double kBridgeHz = 3e6;     // the widest gap get() fills in
 constexpr size_t kAnchorBins = 4;     // overlap with fresh bins needed to carry their floor over (2 MHz)
 constexpr float kAnchorDb = 3.f;      // ... and how far under this step's own quartile it has to be
-
-// A retune's spectrum (fftshifted, fs wide, centred on the hardware centre) with the chip's passband taken out: at
-// 40 MS/s, the rate every scan and sweep step is taken at (bw40_passband_db); at another rate, as it is.
-std::vector<float> passband_out(std::vector<float> db, double fs) {
-  if (fs != 40e6) return db;
-  const int n = static_cast<int>(db.size());
-  const double bin = fs / n;
-  for (int i = 0; i < n; i++) db[i] -= bw40_passband_db((i - n / 2) * bin);
-  return db;
-}
 }  // namespace
 
 TimedBins::TimedBins(double lo_hz, double hi_hz, double bin_hz)

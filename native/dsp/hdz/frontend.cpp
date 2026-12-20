@@ -200,10 +200,7 @@ void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, co
 
 void FrontEnd::samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost) {
   assert((y_b != nullptr) == (ants_ == 2));
-  if (lost) {  // placeholders: one run with the last, when they follow on from them (track() marks their symbols)
-    if (ny_ != lost_to_) lost_from_ = ny_;
-    lost_to_ = ny_ + n;
-  }
+  if (lost) lost_.add(ny_, n);  // placeholders (track() marks their symbols)
   while (n) {  // in pieces push's size, so the ring never laps what run() still needs
     const size_t m = std::min<size_t>(n, rs_out_.size());
     // (two straight copies: sample by sample with the index masked this was a fifth of the two-antenna front end)
@@ -473,7 +470,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     EqIn &in = eq_out_ ? eq_out_->emplace_back() : own_[sym_in_ % own_.size()];
     in.kind = EqIn::Symbol, in.sym = sym_in_, in.ants = uint8_t(ants_);
     // placeholders in this symbol's window (more than a sixteenth of it)
-    in.lost = sym_t_ + N - N / 16 > double(lost_from_) && sym_t_ + N / 16 < double(lost_to_);
+    in.lost = lost_.among(sym_t_ + N / 16, sym_t_ + N - N / 16);
     cf *const e = in.band;
     cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
     {

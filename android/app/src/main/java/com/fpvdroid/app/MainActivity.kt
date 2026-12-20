@@ -32,9 +32,10 @@ import kotlin.math.roundToInt
 /**
  * fpvDROID: one screen. The picture fills it; the menu ([MenuView]) lies over a black screen with the picture moved
  * into its preview (tapping that closes the menu), and is open when the app starts. With the menu closed there is
- * nothing on screen but the picture, and the menu's status line along the top while it has something to say: a tap
- * brings up a MENU button for three seconds. Where there is no picture, full size or small, the screen shows colour
- * bars naming the chosen channel (NO SIGNAL before there is one).
+ * nothing on screen but the picture, the menu's status line along the top while it has something to say, and in the
+ * black beside the picture its info section (the watch's figures and the Record button, [InfoLine]): a tap brings up
+ * a MENU button for three seconds. Where there is no picture, full size or small, the screen shows colour bars naming
+ * the chosen channel (NO SIGNAL before there is one).
  *
  * USB stream test (for the first hardware check):  adb shell am start -n com.fpvdroid.app/.MainActivity --es mode usbtest
  */
@@ -78,6 +79,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var found: List<Found> = emptyList()
     private var noVideoFound = false       // the last scan came back empty
     private val keepingUp = KeepingUp(engine::log)
+    private val figures = WatchFigures()   // the info section's, from poll to poll
     private lateinit var phone: PhoneState
     /** Which refresh rate the display is asked for ([matchDisplay]). [word]: its name in the "refresh" debug extra. */
     private enum class RefreshAsk(val word: String) {
@@ -675,12 +677,19 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.WATCH || testRunning) phone.watching(now)
 
         val undecoded = st.undecodedMode?.let { getString(R.string.undecoded_mode_advice, it) }
-        val where = words.channel(channelAt(watchHz / 1e6)?.name, watchHz / 1e6, st.hdzero)
+        val on = channelAt(watchHz / 1e6)
+        val name = on?.name
+        val where = words.channel(name, watchHz / 1e6, st.hdzero)
         val stats = words.figures(st, if (mode == Mode.WATCH && locked) pictureDelay() else null)
+        // (only a watch has figures: what a scan or a sweep counts on its way is no measure of a channel)
+        // its frequency: the channel's own, else the one chosen (the radio may be tuned to where a scan measured it)
+        val mhz = on?.mhz ?: settings.channelMhz.takeIf { it > 0 } ?: (watchHz / 1e6).roundToInt()
+        val info = if (mode == Mode.WATCH) figures.update(st, name, mhz, phone.reading(now), now) else null
+        if (info == null) figures.clear()
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
-            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null)
+            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),
                 detail = getString(R.string.status_scanning_detail))
@@ -860,8 +869,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             visibility = View.GONE
             setOnClickListener { openMenu() }
         }
+        // (above the menu's info section, where that is a line along the foot of the screen)
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-            .apply { bottomMargin = dp(30f).roundToInt() })
+            .apply { bottomMargin = dp(InfoLine.ROW_DP + 8f).roundToInt() })
 
         menu = MenuView(this, settings, this)
         root.addView(menu, FrameLayout.LayoutParams(-1, -1))

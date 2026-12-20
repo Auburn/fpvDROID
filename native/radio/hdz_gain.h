@@ -59,6 +59,10 @@ public:
   struct Looked {
     double power_a = 0, power_b = 0;
     size_t samples = 0;
+    Looked &operator+=(const Looked &l) {
+      power_a += l.power_a, power_b += l.power_b, samples += l.samples;
+      return *this;
+    }
   };
   // A stretch's level: each antenna's rms. The gain follows the stronger, or that one would overload.
   struct Read {
@@ -74,11 +78,7 @@ public:
     l.samples = pairs;
     return l;
   }
-  void add(const Looked &l) {
-    _sum.power_a += l.power_a;
-    _sum.power_b += l.power_b;
-    _sum.samples += l.samples;
-  }
+  void add(const Looked &l) { _sum += l; }
   // The stretch, once kStretchS of samples of a stream of fs are in; the next one begins.
   std::optional<Read> stretch(double fs) {
     if (_sum.samples < HdzGain::kStretchS * fs) return std::nullopt;

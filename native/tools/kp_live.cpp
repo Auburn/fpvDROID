@@ -5,7 +5,8 @@
 //   kp_live --sweep 5635 5955               the spectrum page's sweep (MHz): the band picture every second
 //   options: --offset-tune (hardware centre beside the pilot), --diversity (antennas A + B combined; their numbers
 //   printed every second), --best (the cleaner of A and B alone, the same numbers), --msps 20 (watch at 20 MS/s
-//   instead of 40), --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference)
+//   instead of 40), --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference),
+//   --record SECONDS PREFIX (the watched stream as the app's debug recording has it: PREFIX.cs16, PREFIX_b.cs16)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
 //   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)
@@ -30,6 +31,8 @@ int main(int argc, char **argv) {
   double mhz = 5769, secs = 60, lo = 5635, hi = 5955;
   int rate = 1, watch_rate = 1;
   bool frames = false, offset = false;
+  double record_s = 0;
+  std::string record_to;
   Kind kind = Kind::Analog;
   Diversity diversity = Diversity::Off;
   PictureOpts pic;
@@ -49,10 +52,12 @@ int main(int argc, char **argv) {
     else if (k == "--smooth") pic.smooth_lines = true;
     else if (k == "--hold-torn") pic.hold_torn = true;
     else if (k == "--strips") pic.strips = true;  // low latency (the app's Vsync off): pictures in strips
+    else if (k == "--record" && i + 2 < argc) { record_s = std::atof(argv[++i]); record_to = argv[++i]; }
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan | --watch MHZ [--hdz] | --test RATE_SEL SECONDS | --sweep LO HI] [--frames] [-v]\n"
-                   "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--comb] [--smooth] [--hold-torn] [--strips]\n");
+                   "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--comb] [--smooth] [--hold-torn] [--strips]\n"
+                   "        [--record SECONDS PREFIX]\n");
       return 2;
     }
   }
@@ -90,6 +95,7 @@ int main(int argc, char **argv) {
   else if (mode == "watch") radio.watch(mhz * 1e6, kind);
   else if (mode == "sweep") radio.sweep(lo * 1e6, hi * 1e6);
   else radio.stream_test(rate, secs);
+  if (record_s > 0) radio.record(record_s, record_to);
   const auto t0 = std::chrono::steady_clock::now();
   while (!g_stop) {
     std::this_thread::sleep_for(std::chrono::seconds(1));
