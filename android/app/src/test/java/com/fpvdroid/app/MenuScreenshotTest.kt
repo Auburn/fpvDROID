@@ -216,6 +216,16 @@ class MenuScreenshotTest {
     fun fullScreenRecording() = shoot("full_screen_recording", Tab.CHANNEL,
         live.copy(record = RecordState.Recording(VideoStd.NTSC, since = 0)), 2400, 1080, tuned, closed(2400, 1080))
 
+    /** Info Minimal: the channel, the antennas, the picture's share. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenMinimal() = shoot("full_screen_minimal", Tab.CHANNEL, liveBest, 2400, 1080,
+        { tuned(); infoDetail = InfoDetail.MINIMAL }, closed(2400, 1080))
+
+    /** Info None: the Record button alone. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenNoInfo() = shoot("full_screen_no_info", Tab.CHANNEL, liveBest, 2400, 1080,
+        { tuned(); infoDetail = InfoDetail.NONE }, closed(2400, 1080))
+
     /** A 16:9 picture: half the bar, the column still in it. */
     @Test @Config(qualifiers = PHONE)
     fun fullScreenWide() = shoot("full_screen_wide", Tab.CHANNEL, liveBest, 2400, 1080, { tuned(); wide = true }, closed(2400, 1080))
