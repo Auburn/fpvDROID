@@ -27,11 +27,7 @@ void CarrierSpan::look(const float *r, const float *q, int n, float centre) {
 
 #if defined(__aarch64__)
 void CarrierSpan::look16(const uint16_t *r, const uint16_t *q, int n, float centre) {
-  look_at(r, q, n, centre, [](uint16_t b) {
-    __fp16 h;
-    std::memcpy(&h, &b, sizeof h);
-    return static_cast<float>(h);
-  });
+  look_at(r, q, n, centre, half::to32);
 }
 #endif
 

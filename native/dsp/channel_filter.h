@@ -62,7 +62,7 @@ public:
   // it came (before any halfband); shift_hz: how far the stream's own 0 Hz, where the adapter's DC is, lies under the
   // carrier (FrontEnd's shift). always_in: in whatever the sync's noise, as soon as there are levels to put it by
   // (DecoderOpts::channel_filter_in: for the bench)
-  // half: the filter in 16-bit floats (half.h; only where FrontEnd::has_half says the core can)
+  // half: run() filters in 16-bit floats (half.h; only on a core that has them, DecoderOpts::half_floats)
   ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in = false, bool half = false);
 
   // A filter: how wide (MHz; 0: out), and its middle, MHz above the carrier.
@@ -101,10 +101,12 @@ public:
   // samples each: the chunk through the filter, or with the filter out half its length early: delayed by as much
   // as the filter delays, without a sample being moved.
   Stream run(float *r, float *q, int n);
-  // ... the same of 16-bit floats (half.h; arm64 only, for a filter made with `half`): the room in front is the
-  // stream's last kHistory samples as 16-bit floats, and what comes out is 32-bit, as run()'s. r and q have room
-  // for 64 more values after the chunk's, which it reads (its outputs past n come of them and are not used).
+  // ... the same of 16-bit floats (half.h; arm64 only): the room in front is the stream's last kHistory samples as
+  // 16-bit floats, and what comes out is 32-bit, as run()'s. r and q have room for kRun16Over more values after the
+  // chunk's, which it reads (its outputs past n come of them and are not used).
   Stream run16(uint16_t *r, uint16_t *q, int n);
+  static constexpr int kGroups16 = 3;                  // the 16-bit filter's outputs a pass, in eights
+  static constexpr int kRun16Over = 8 * kGroups16;     // ... and so how far past a chunk it reads
   // A chunk of the mixed samples as run() is about to get them (n of I at r, of Q at q, after the room in front), for
   // the spectrum (CarrierSpan::look).
   void look(const float *r, const float *q, int n) { _carrier.look(r, q, n, _centre); }
@@ -166,7 +168,8 @@ private:
   float _h[kTaps] = {};
   std::vector<float> _hist_r, _hist_q;
   std::vector<float> _fr, _fq;
-  // Half: whether, the taps from the middle out (_h[0 .. kHistory / 2]) as 16-bit floats' bits, and a chunk's samples
+  // 16-bit floats: whether run() counts in them; the taps from the middle out (_h[0 .. kHistory / 2]) as their bits
+  // (arm64: with every retune, for run16 and run()); a chunk's samples for run(), and run16's history
   bool _half;
   uint16_t _h16[kTaps / 2 + 1] = {};
   std::vector<uint16_t> _s16;

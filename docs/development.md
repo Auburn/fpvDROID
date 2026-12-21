@@ -1782,9 +1782,9 @@ not the same at every gain: what was measured at each gain is kept for it), when
 when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
 that close wants the gain set by hand).
 
-**The analog front end in 16-bit floats** (`native/dsp/demod.cpp` `FrontEnd::halve16`, `channel_filter.cpp`
-`ChannelFilter::run16`, `native/dsp/half.h`): on a core with ARMv8.2's FP16 (`FrontEnd::has_half`, as HDZero's
-resampler asks it: the LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53, A57, A72 or A73) the 40 MS/s mixer
+**The analog front end in 16-bit floats** (`native/dsp/half_mixer.h` `FrontEnd::HalfMixer`, `channel_filter.cpp`
+`ChannelFilter::run16`, `native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16
+(`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53, A57, A72 or A73) the 40 MS/s mixer
 and halfband count in IEEE 16-bit floats, eight to a NEON register where 32-bit floats are four, and the halfband's
 16-bit output goes straight into the channel filter, which filters it in 16-bit and gives the discriminator 32-bit
 floats (at 20 MS/s the channel filter alone, from the mixer's 32-bit samples). The discriminator and everything after
@@ -1792,7 +1792,7 @@ it are 32-bit, and so is every other machine (the PC, the browser): there is no 
 desktop tests run the 32-bit one, and the 16-bit one is tested on arm64 (`kp_demod_tests` under
 `qemu-aarch64-static`, or on a phone: each test in both arithmetics, and the two against each other). The log says
 which a watch has (`video: the front end's mixer, halfband and channel filter in 16-bit floats`); `kp_replay
---demod-float` runs the 32-bit one on a core that has both.
+--demod-float` (`half_floats` off) runs the 32-bit one on a core that has both.
 A 16-bit float keeps 1 part in 2048 of each sample, about what the ADC's 12 bits give, at any size; the sums stay
 more than ten times inside its range at the ADC's full scale. MEASURED (2026-12-20/21, LG G7, `kp_replay` pinned
 to a core, by turns with the 32-bit path, ms of a core per second of 40 MS/s signal for demod()): Cortex-A75, filter

@@ -161,7 +161,7 @@ bool ChannelFilter::retune() {
   _changes.fetch_add(1, std::memory_order_relaxed);
   if (w > 0) taps(w, _fs, _h);
 #if defined(__aarch64__)
-  if (w > 0 && _half)
+  if (w > 0)
     for (int t = 0; t <= kHistory / 2; t++) _h16[t] = half::to16(_h[t]);
 #endif
   _used.store({w, c}, std::memory_order_relaxed);
@@ -229,7 +229,7 @@ void ChannelFilter::fir(const float *s_in, int n, std::vector<float> &out_v) con
 #if defined(__aarch64__)
 namespace {
 using namespace half;
-constexpr int kHc = ChannelFilter::kHistory, kD = kHc / 2, kGroups16 = 3;  // (kGroups16: outputs a pass, in eights)
+constexpr int kHc = ChannelFilter::kHistory, kD = kHc / 2, kGroups16 = ChannelFilter::kGroups16;
 
 // fir() in 16-bit floats: out[j] for j < n and on to the next multiple of 8 kGroups16, from the 16-bit samples s
 // (the n + kHc of the chunk, and zeros after them) and taps h (the middle one last). The same steps for each
@@ -266,8 +266,8 @@ ChannelFilter::Stream ChannelFilter::run16(uint16_t *r, uint16_t *q, int n) {
   std::memcpy(q, _hist_q16.data(), kHistory * sizeof(uint16_t));
   std::memcpy(_hist_r16.data(), r + n, kHistory * sizeof(uint16_t));
   std::memcpy(_hist_q16.data(), q + n, kHistory * sizeof(uint16_t));
-  _fr.resize(static_cast<size_t>(n + 8 * kGroups16));
-  _fq.resize(static_cast<size_t>(n + 8 * kGroups16));
+  _fr.resize(static_cast<size_t>(n + kRun16Over));
+  _fq.resize(static_cast<size_t>(n + kRun16Over));
   if (_width <= 0) {
     to_floats(r + kHistory / 2, n, _fr.data());
     to_floats(q + kHistory / 2, n, _fq.data());
@@ -279,10 +279,10 @@ ChannelFilter::Stream ChannelFilter::run16(uint16_t *r, uint16_t *q, int n) {
 }
 
 void ChannelFilter::fir_half(const float *s_in, int n, std::vector<float> &out_v) {
-  const int m = n + kHistory, size = m + 8 * kGroups16 + 8;
+  const int m = n + kHistory, size = m + kRun16Over + 8;
   if (_s16.size() < static_cast<size_t>(size)) _s16.resize(static_cast<size_t>(size));
   to_half(s_in, m, _s16.data(), size);
-  out_v.resize(static_cast<size_t>(n + 8 * kGroups16));
+  out_v.resize(static_cast<size_t>(n + kRun16Over));
   fir16(_s16.data(), n, out_v.data(), _h16);
 }
 #endif

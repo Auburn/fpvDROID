@@ -2,24 +2,25 @@
 // (channel_filter.h), on carriers made here: what the discriminator reads at 20 MS/s and at 40 MS/s (through the
 // halfband), and that a stream comes out the same however it is cut into calls (ctest: "demod"). Plain checks, as
 // in radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers. On an arm64 core with 16-bit float arithmetic
-// (FrontEnd::has_half) each test runs twice, in 32-bit and in 16-bit floats, and the two are held against each other;
+// (half::cpu_has_fp16) each test runs twice, in 32-bit and in 16-bit floats, and the two are held against each other;
 // elsewhere in 32-bit only (a PC: run the arm64 build under qemu-aarch64 for the 16-bit half, docs/development.md).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <functional>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 #include "channel_filter.h"
+#include "half.h"
 #include "video.h"
 
 using namespace kp;
 
 static int g_checks = 0, g_failed = 0;
-static bool g_half = false;  // the tests' round in 16-bit floats (FrontEnd::allow_half; channel filters made with it)
+static bool g_half = false;  // the tests' round in 16-bit floats (DecoderOpts::half_floats; channel filters' `half`)
 #define CHECK(c)                                                                                       \
   do {                                                                                                 \
     g_checks++;                                                                                        \
@@ -80,9 +81,10 @@ static std::vector<float> demod(FrontEnd &fe, const std::vector<cf> &x, const st
 
 // A front end for demod() alone: no pictures wanted, and no channel filter unless asked for (with one the stream
 // comes 11 samples later, filter in or out).
-static FrontEnd front_end(double fs, double centre_mhz, bool with_filter = false) {
+static FrontEnd front_end(double fs, double centre_mhz, bool with_filter = false, bool in16 = g_half) {
   DecoderOpts o;
   o.channel_filter = with_filter;
+  o.half_floats = in16;
   return FrontEnd(fs, centre_mhz * 1e6, [](const Frame &) {}, o);
 }
 
@@ -353,9 +355,8 @@ static void sixteen_bits_read_as_thirty_two() {
   for (const double size : {2047.0, 1000.0, 30.0, 4.0}) {
     auto x = carrier(fs, 32 * 8192, tuned, f, cf(3, -2));
     for (cf &v : x) v *= static_cast<float>(size / kSize);
-    const auto run = [&](bool half) {
-      FrontEnd::allow_half(half);
-      FrontEnd fe = front_end(fs, tuned, true);
+    const auto run = [&](bool in16) {
+      FrontEnd fe = front_end(fs, tuned, true, in16);
       return demod(fe, x, [] { return size_t(8192); });
     };
     const auto a = run(false), b = run(true);
@@ -369,7 +370,6 @@ static void sixteen_bits_read_as_thirty_two() {
       std::printf("16-bit against 32-bit, a carrier of %4.0f steps: %.6f MHz apart at the most, %.6f MHz RMS\n", size,
                   off, rms);
   }
-  FrontEnd::allow_half(true);
 }
 
 #if defined(__aarch64__)
@@ -381,15 +381,10 @@ static void the_channel_filters_16_bit_run() {
   const size_t n = 30000;
   std::vector<uint16_t> r16(n), q16(n);
   for (size_t i = 0; i < n; i++) {
-    const __fp16 a = static_cast<float>(600 * std::cos(2 * M_PI * 1e6 * i / fs) + 300 * std::cos(2 * M_PI * 9e6 * i / fs));
-    const __fp16 b = static_cast<float>(600 * std::sin(2 * M_PI * 1e6 * i / fs) + 150);
-    std::memcpy(&r16[i], &a, 2), std::memcpy(&q16[i], &b, 2);
+    const double a = 600 * std::cos(2 * M_PI * 1e6 * i / fs) + 300 * std::cos(2 * M_PI * 9e6 * i / fs);
+    r16[i] = half::to16(static_cast<float>(a));
+    q16[i] = half::to16(static_cast<float>(600 * std::sin(2 * M_PI * 1e6 * i / fs) + 150));
   }
-  const auto as_float = [](uint16_t u) {
-    __fp16 h;
-    std::memcpy(&h, &u, 2);
-    return static_cast<float>(h);
-  };
   for (const size_t chunk : {size_t(2048), size_t(1000), size_t(7)}) {
     for (const float depth : {1.2f, 1.6f, 2.2f}) {  // 7, 9 and 13 MHz wide
       ChannelFilter f32(fs, fs, 0, true, true), f16(fs, fs, 0, true, true);  // (run() of 32-bit, run16() of 16-bit)
@@ -404,9 +399,9 @@ static void the_channel_filters_16_bit_run() {
       for (size_t at = 0; at < n; at += chunk) {
         const size_t m = std::min(chunk, n - at);
         cr.assign(m + P, 0.f), cq.assign(m + P, 0.f);
-        hr.assign(m + P + 64, 0), hq.assign(m + P + 64, 0);
+        hr.assign(m + P + ChannelFilter::kRun16Over, 0), hq.assign(m + P + ChannelFilter::kRun16Over, 0);
         for (size_t i = 0; i < m; i++) {
-          cr[P + i] = as_float(r16[at + i]), cq[P + i] = as_float(q16[at + i]);
+          cr[P + i] = half::to32(r16[at + i]), cq[P + i] = half::to32(q16[at + i]);
           hr[P + i] = r16[at + i], hq[P + i] = q16[at + i];
         }
         const ChannelFilter::Stream a = f32.run(cr.data(), cq.data(), static_cast<int>(m));
@@ -423,14 +418,13 @@ static void the_channel_filters_16_bit_run() {
 #endif
 
 int main() {
-  for (const bool half : {false, true}) {
-    if (half && !FrontEnd::has_half()) {
+  for (const bool in16 : {false, true}) {
+    if (in16 && !half::cpu_has_fp16()) {
       std::printf("demod: no 16-bit float arithmetic on this machine: 32-bit floats only\n");
       break;
     }
-    g_half = half;
-    FrontEnd::allow_half(half);
-    if (std::getenv("KP_TEST_VERBOSE")) std::printf("---- in %s floats\n", half ? "16-bit" : "32-bit");
+    g_half = in16;
+    if (std::getenv("KP_TEST_VERBOSE")) std::printf("---- in %s floats\n", in16 ? "16-bit" : "32-bit");
     a_carrier_reads_its_distance();
     a_moving_carrier_is_followed();
     the_stream_cut_anywhere();
@@ -438,8 +432,7 @@ int main() {
     the_channel_filter_reaches_a_deep_sync_tip();
   }
   g_half = false;
-  FrontEnd::allow_half(true);
-  if (FrontEnd::has_half()) {
+  if (half::cpu_has_fp16()) {
     sixteen_bits_read_as_thirty_two();
 #if defined(__aarch64__)
     the_channel_filters_16_bit_run();

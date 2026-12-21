@@ -24,7 +24,7 @@
 //   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
 //   --filter-in: that filter in whatever the sync's noise, to see what it does to a clean picture.
 //   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
-//   take them in 16-bit (FrontEnd::has_half), for comparing the two.
+//   take them in 16-bit (DecoderOpts::half_floats), for comparing the two.
 //   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
@@ -209,7 +209,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-filter") dec.channel_filter = false;
     else if (k == "--filter-in") dec.channel_filter_in = true;
     else if (k == "--no-filter-colour") dec.filter_colour = false;
-    else if (k == "--demod-float") FrontEnd::allow_half(false);
+    else if (k == "--demod-float") dec.half_floats = false;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -322,7 +322,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
                  meta.centre / 1e6);
     for (const auto &h : humps) {
-      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz);
+      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, dec.half_floats);
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f dev %.1f MHz\n",
