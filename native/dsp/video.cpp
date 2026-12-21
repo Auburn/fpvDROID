@@ -827,8 +827,12 @@ private:
     // fpvDROID: a pulse that begins inside a hole's lost samples or soon after (lost()) is in samples the filters have
     // not settled on: it moves nothing, and the line ends on the grid once it is overdue.
     if (in_hole(edge, edge + len)) return;
-    // (its own levels: off the comb filter's ring alone, and not across a hole)
-    const bool own = comb && !in_hole(line_start, edge);
+    const LineHold::Pulses say = hold.pulses();
+    const bool held = say == LineHold::Pulses::counted;
+    // (Its own levels: off the comb filter's ring alone, and not across a hole. Nor held: the pulse steers nothing then,
+    // it only counts, and in a faint signal the reading put late ones later still, out of the window: too few counted
+    // for the hold to end.)
+    const bool own = comb && !held && !in_hole(line_start, edge);
     const double at = clock.began(edge, len, pred, own ? &R : nullptr, levels, line_start);
     // How far from where it was due a pulse may begin and still be the line's hsync: the line PLL's own window, or
     // less where the hold says so (LineHold::pulses).
@@ -840,8 +844,6 @@ private:
     //    third of such a run is followed as ever (the grid a few us off after a vertical interval's pulses pulled it:
     //    left to the sixth, a re-phase, the fields' rhythm went with it), and six further off re-phase. A clean signal
     //    that steps is followed in a few lines (LineClock::follow).
-    const LineHold::Pulses say = hold.pulses();
-    const bool held = say == LineHold::Pulses::counted;
     const double window = held ? LineHold::kTightUs * 1e-6 * fs
                                : say == LineHold::Pulses::guarded && !in_a_run(edge) ? LineHold::kNearUs * 1e-6 * fs : 0.08 * T;
     if (std::fabs(at - pred) <= window) {

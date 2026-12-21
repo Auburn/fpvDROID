@@ -87,10 +87,31 @@ static void a_step_is_followed_within_lines() {
   }
 }
 
+// So weak a signal that the fold holds its lines (line_hold.h): a line's hsync moves nothing then, it is only counted,
+// near enough to where it is due, and enough of them end the hold. The same ones count with the comb filter as without:
+// where they began is not read off the noisy signal (Decoder::on_hsync). Read there, late ones came out later still: a
+// tenth of a faint recording's no longer counted, and its hold did not end where it had before. (Within a few: the
+// lines before the hold begins are followed, and not to the same place.)
+static void held_lines_count_alike_with_the_comb_filter() {
+  for (const Tv *tv : kBothTv) {
+    const Signal s = faded(video(1.0, on_the_grid, nullptr, *tv), 0, 1.0, 0.7f, 2.f);
+    const DecoderStats without = decode(s), with = watched(s, PictureOpts{.comb = true}).st;
+    const bool ok = without.holding && with.holding && without.holds == 1 && with.holds == 1 &&
+                    without.lines_locked > 1000 && with.lines_locked + 10 >= without.lines_locked &&
+                    with.lines_locked <= without.lines_locked + 10;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %s, held: %llu lines of %llu found their hsync, with the comb filter %llu\n",
+                   tv->std.name, (unsigned long long)without.lines_locked, (unsigned long long)without.lines,
+                   (unsigned long long)with.lines_locked);
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(an_upright_edge_is_straight),
     KP_CASE(a_step_is_followed_within_lines),
+    KP_CASE(held_lines_count_alike_with_the_comb_filter),
 };
 
 int main(int argc, char **argv) {
