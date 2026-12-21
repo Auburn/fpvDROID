@@ -194,6 +194,8 @@
     <!-- the button at the foot of the Signal tab, and the rows it shows under it -->
     <string name="dev_options">Developer options</string>
     <string name="dev_options_hide">Hide developer options</string>
+    <!-- beside the button: the app's version and the commit it was built from: "fpvDROID 1.1.0 · 0327da54" -->
+    <string name="app_version" translatable="false">fpvDROID %1$s · %2$s</string>
     <string name="dev_capture_length">IQ capture length</string>
     <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
     <string name="dev_capture_length_detail">About %1$s at %2$d MS/s, both antennas, before packing</string>

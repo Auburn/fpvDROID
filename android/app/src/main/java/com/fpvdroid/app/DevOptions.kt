@@ -6,9 +6,10 @@ import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
 /**
- * The foot of the Signal tab, on [page]: a Developer options button, which shows or hides the rows under it: an IQ
- * capture (how long, then Capture), Save logs, and the folder both are saved to (Open). What they do is the
- * listener's ([MenuView.Listener]: the activity's [DevTools]); what has become of it comes back in [render].
+ * The foot of the Signal tab, on [page]: a Developer options button with the build's version beside it. The button
+ * shows or hides the rows under it: an IQ capture (how long, then Capture), Save logs, and the folder both are saved
+ * to (Open). What they do is the listener's ([MenuView.Listener]: the activity's [DevTools]); what has become of it
+ * comes back in [render].
  * [showRows] is the menu's: rows shown or hidden, each after the line above it, the last brought into view.
  */
 internal class DevOptions(
@@ -43,10 +44,14 @@ internal class DevOptions(
     private var shown = DevState()
 
     init {
-        page.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply {
-            topMargin = toggle.dpi(16f)
-            gravity = Gravity.START
-        })
+        // the button, and at the row's other end which build this is, as the logs name it
+        val version = label(ctx, res.getString(R.string.app_version, BuildConfig.VERSION_NAME, BuildConfig.GIT_COMMIT), 12f, Skin.TEXT_3)
+        version.gravity = Gravity.END
+        page.addView(LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(toggle, LinearLayout.LayoutParams(-2, -2))
+            addView(version, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = toggle.dpi(12f) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = toggle.dpi(16f) })
         for (r in rows) page.addView(r)
         showRows(false, rows)
     }

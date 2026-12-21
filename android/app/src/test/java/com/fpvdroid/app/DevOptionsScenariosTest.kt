@@ -3,6 +3,7 @@ package com.fpvdroid.app
 import android.content.Intent
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,11 +45,18 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         running()
         showTab(R.string.tab_signal)
         val button = pill(R.string.dev_options)
-        val page = button.parent as LinearLayout
+        val foot = button.parent as LinearLayout
+        val page = foot.parent as LinearLayout
         assertTrue(button.isShown)
+        // the build's version at the other end of the button's row, there without opening anything
+        layOut()
+        val version = foot.getChildAt(1) as TextView
+        assertTrue(version.isShown && version.left >= button.right)
+        assertEquals("fpvDROID ${BuildConfig.VERSION_NAME} · ${BuildConfig.GIT_COMMIT}", version.text.toString())
+        assertEquals(1, version.lineCount)
         // under everything else the tab has (its settings and its figures), with only its own rows after it, hidden
-        assertTrue(page.indexOfChild(button) > page.indexOfChild(row(R.string.gain)))
-        val after = (page.indexOfChild(button) + 1 until page.childCount).map { page.getChildAt(it) }
+        assertTrue(page.indexOfChild(foot) > page.indexOfChild(row(R.string.gain)))
+        val after = (page.indexOfChild(foot) + 1 until page.childCount).map { page.getChildAt(it) }
         assertTrue(after.isNotEmpty() && after.all { it.visibility == View.GONE })
         assertTrue(after.contains(row(R.string.dev_capture)))
         click(button)
