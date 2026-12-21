@@ -61,24 +61,18 @@ static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from
 // these stripes go from black to white in four pixels, and that is up to 30 levels of a pixel. A line out of place, or
 // one not drawn (black), is off by most of the range.
 constexpr int kPllJitter = 40;
-// The most a row of picture a differs from that row of b (frame lines, RGBX)
-static int row_off(const Picture &a, const Picture &b, size_t y, size_t stride) {
-  int most = 0;
-  for (size_t x = y * stride; x < (y + 1) * stride; x++) most = std::max(most, std::abs(a.px[x] - b.px[x]));
-  return most;
-}
 
 // Told of them, the decoder keeps its grid and its fields through the lost banks, whatever the picture switches:
 // nothing re-phases, every field the clean signal has is there, and a still picture comes out as it does without
-// them (the rows of the lines they cut into keep what the frame before had). Joined over them, the grid moves at
-// nearly every hole.
+// them, but for the rows of the lines they cut into, which keep what the picture before had. Joined over them, the
+// grid moves at nearly every hole.
 static void lost_banks_keep_the_grid() {
   for (const Tv *tv : kBothStillTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}, PictureOpts{.strips = true},
                                 PictureOpts{.comb = true, .smooth_lines = true, .hold_torn = true}}) {
       const Signal s = still_stripes(1.0, *tv);
       const Watched clean_w = watched(s, p), lost = banks_lost(s, p, true), joined = banks_lost(s, p, false);
-      const bool same = same_pictures(clean_w.pics, lost.pics, 0, kPllJitter);
+      const bool same = same_but_for_kept(clean_w.pics, lost.pics, 0, kPllJitter, p.smooth_lines);
       const bool ok = lost.st.rephases == 0 && lost.st.acquisitions == 1 && lost.st.losses == 0 &&
                       lost.st.fields == clean_w.st.fields && lost.st.lines_lost > 0 && same && joined.st.rephases > 20;
       CHECK(ok);
@@ -92,35 +86,27 @@ static void lost_banks_keep_the_grid() {
     }
 }
 
-// A moving picture: each row of a picture is the clean signal's, or where the row's line was lost the one before it
-// in the same field (two pictures back: the fields take turns), or the one before that if that was lost too, and so
-// on (the run of four banks lost every 97 is nearly a PAL frame apart: it cuts the same rows a few frames running).
+// A moving picture: each row of a picture is the clean signal's, or where the row's line was lost the picture before's
+// at that place, to the byte: the last thing shown there, and nothing older.
 static void lost_rows_keep_the_picture_before() {
   for (const Tv *tv : kBothStillTv) {
     const Signal s = moving_stripes(1.0, *tv);
     const std::vector<Picture> clean_p = frames_of(s, PictureOpts{});
     const Watched lost = banks_lost(s, PictureOpts{}, true);
     bool ok = lost.pics.size() == clean_p.size() && lost.st.rephases == 0;
-    size_t held = 0, rows = 0, wrong = 0;
-    const size_t lines = static_cast<size_t>(tv->std.window.frame_lines());
+    int held = 0, rows = 0, wrong = 0;
     for (size_t i = 6; ok && i < lost.pics.size(); i++) {
-      const size_t stride = clean_p[i].px.size() / lines;
-      for (size_t y = 0; y < lines; y++) {
-        rows++;
-        if (row_off(lost.pics[i], clean_p[i], y, stride) <= kPllJitter) continue;
-        held++;
-        bool before = false;
-        for (size_t back = 2; back <= std::min<size_t>(i, 20) && !before; back += 2)
-          before = row_off(lost.pics[i], clean_p[i - back], y, stride) <= kPllJitter;
-        wrong += !before;
-      }
+      const LinesShown l = lines_of(clean_p[i], lost.pics, i, kPllJitter, false);
+      rows += l.clean + l.before + l.neither;
+      held += l.before + l.neither;
+      wrong += l.neither;
     }
     // (lines cut into: about a tenth after the losses begin, PAL a little more, the line after them held as well)
     ok &= wrong == 0 && held > rows / 40 && held < rows / 5;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  %s, moving: %zu pictures (clean %zu), %llu re-phases, %zu of %zu rows held from a frame "
-                   "before, %zu neither\n", tv->std.name, lost.pics.size(), clean_p.size(),
+      std::fprintf(stderr, "  %s, moving: %zu pictures (clean %zu), %llu re-phases, %d of %d rows held from the "
+                   "picture before, %d neither\n", tv->std.name, lost.pics.size(), clean_p.size(),
                    (unsigned long long)lost.st.rephases, held, rows, wrong);
   }
 }
@@ -153,7 +139,7 @@ static void lost_banks_while_acquiring() {
   const Signal s = still_stripes(0.6, kStillNtscTv);
   const Watched lost = banks_lost(s, PictureOpts{}, true, 0);
   const bool ok = lost.st.acquisitions == 1 && lost.st.losses == 0 && lost.st.rephases <= 1 && lost.st.lines_lost > 0 &&
-                  same_pictures(frames_of(s, PictureOpts{}), lost.pics, 4, kPllJitter);
+                  same_but_for_kept(frames_of(s, PictureOpts{}), lost.pics, 4, kPllJitter, false);
   CHECK(ok);
   if (shown(ok))
     std::fprintf(stderr, "  lost from the start: %llu acquisitions, %llu losses, %llu re-phases, %llu lines lost\n",
@@ -193,17 +179,17 @@ static Watched banks_with_holes(const Signal &s, PictureOpts p, bool told, size_
 
 // Told of a bank's holes, the decoder keeps its grid and its fields through them, and a still picture comes out as it
 // does without them, as through banks lost whole (lost_banks_keep_the_grid): the lines they cut into keep what the
-// frame before had. Taking what is in them for samples, it draws them (and the radio's noise had it put its levels
+// picture before had. Taking what is in them for samples, it draws them (and the radio's noise had it put its levels
 // wrong: kp_replay --holes --joined).
 static void a_banks_holes_keep_the_grid() {
   for (const Tv *tv : kBothStillTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}}) {
       const Signal s = still_stripes(1.0, *tv);
       const Watched clean_w = watched(s, p), told = banks_with_holes(s, p, true), taken = banks_with_holes(s, p, false);
-      const bool same = same_pictures(clean_w.pics, told.pics, 0, kPllJitter);
+      const bool same = same_but_for_kept(clean_w.pics, told.pics, 0, kPllJitter, false);
       const bool ok = told.st.rephases == 0 && told.st.acquisitions == 1 && told.st.losses == 0 &&
                       told.st.fields == clean_w.st.fields && told.st.lines_lost > 0 && same &&
-                      !same_pictures(clean_w.pics, taken.pics, 0, kPllJitter);
+                      !same_but_for_kept(clean_w.pics, taken.pics, 0, kPllJitter, false);
       CHECK(ok);
       if (shown(ok))
         std::fprintf(stderr, "  %s, comb %d: told: %llu re-phases, %llu fields (clean %llu), %llu lines lost, pictures "
@@ -222,7 +208,7 @@ static void a_banks_holes_while_acquiring() {
   const Signal s = still_stripes(0.6, kStillNtscTv);
   const Watched w = banks_with_holes(s, PictureOpts{}, true, 0);
   const bool ok = w.st.acquisitions == 1 && w.st.losses == 0 && w.st.rephases <= 1 && w.st.lines_lost > 0 &&
-                  same_pictures(frames_of(s, PictureOpts{}), w.pics, 4, kPllJitter);
+                  same_but_for_kept(frames_of(s, PictureOpts{}), w.pics, 4, kPllJitter, false);
   CHECK(ok);
   if (shown(ok))
     std::fprintf(stderr, "  holes from the start: %llu acquisitions, %llu losses, %llu re-phases, %llu lines lost\n",

@@ -1,5 +1,5 @@
 // fpvDROID decoder: Hold torn lines (PictureOpts::hold_torn). Which lines a burst of interference has torn, and
-// which rows of the picture are held for it: left as the frame before had them.
+// which rows of the picture are held for it: left as the picture before had them.
 //
 // A line torn by a burst of interference has, for a stretch of it, samples beyond anything the video reaches (more
 // than a sync depth under the tip, or over white), and so has its blanking. A line's noise is its longest run of
@@ -10,7 +10,7 @@
 // signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever the count.
 //
 // The decoder draws a held row beside the picture and not into it (Decoder::row_to_draw), so this keeps no pixels:
-// the field's own row is what the frame before had.
+// the rows of the picture before are the frames' own to keep (FieldFrames, deinterlace.h).
 #pragma once
 #include <cstddef>
 #include <cstdint>

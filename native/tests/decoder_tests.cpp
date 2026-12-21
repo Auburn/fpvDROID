@@ -1,9 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
-// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have how
-// evenly the lines lie, torn lines, samples lost on the way and the black and white points by themselves
-// (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp, picture_levels_tests.cpp); what they share is in
-// decoder_tests.h.
+// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have how evenly the
+// lines lie, torn lines, samples lost on the way, the black and white points by themselves and the levels a noisy
+// signal is drawn against (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp,
+// picture_levels_tests.cpp, drawn_levels_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -527,10 +527,11 @@ static void smooth_lines_stay_between_their_neighbours() {
   const size_t rowb = static_cast<size_t>(W) * 4;
   Deinterlacer deint;
   std::vector<uint8_t> field(rowb * A), frame(rowb * 2 * A);
+  const std::vector<uint8_t> all(A, 1);  // (every row drawn)
   const auto line = [&](int y) { return frame.data() + y * rowb; };
   // The frame smooth lines makes of the field; true when the field's own rows are in it as they are
   const auto smooth = [&](bool upper) {
-    deint.smooth(field.data(), upper, W, A, frame.data(), 0, 2 * A);
+    deint.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, 2 * A);
     bool kept = true;
     for (int y = upper ? 0 : 1; y < 2 * A; y += 2)
       kept &= std::equal(line(y), line(y) + rowb, field.data() + (y >> 1) * rowb);
@@ -618,6 +619,7 @@ static void smooth_lines_pixel_by_pixel() {
     for (const int A : {1, 2, 7}) {
       for (int kind = 0; kind < 4; kind++) {
         std::vector<uint8_t> field(static_cast<size_t>(W) * 4 * A);
+        const std::vector<uint8_t> all(A, 1);  // (every row drawn)
         for (int r = 0; r < A; r++) {
           for (int x = 0; x < W; x++) {
             uint8_t *p = field.data() + (static_cast<size_t>(r) * W + x) * 4;
@@ -632,8 +634,8 @@ static void smooth_lines_pixel_by_pixel() {
         for (const bool upper : {true, false}) {
           const std::vector<uint8_t> want = reference(field, upper, W, A);
           std::vector<uint8_t> whole(want.size(), 0x55), parts(want.size(), 0xaa);
-          deint.smooth(field.data(), upper, W, A, whole.data(), 0, 2 * A);
-          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), upper, W, A, parts.data(), y, y + 3);
+          deint.smooth(field.data(), all.data(), upper, W, A, whole.data(), 0, 2 * A);
+          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), all.data(), upper, W, A, parts.data(), y, y + 3);
           frames++;
           off += whole != want;
           strips_off += parts != want;

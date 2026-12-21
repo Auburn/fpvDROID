@@ -1,7 +1,7 @@
 // What the decoder's test programs share (kp_decoder_tests: decoder_tests.cpp, kp_weak_signal_tests:
 // weak_signal_tests.cpp, kp_burst_lock_tests: burst_lock_tests.cpp, kp_torn_lines_tests: torn_lines_tests.cpp,
 // kp_lost_samples_tests: lost_samples_tests.cpp, kp_picture_levels_tests: picture_levels_tests.cpp,
-// kp_line_clock_tests: line_clock_tests.cpp):
+// kp_line_clock_tests: line_clock_tests.cpp, kp_drawn_levels_tests: drawn_levels_tests.cpp):
 // plain checks, as in radio_tests.cpp, a test signal made here, in grey or in colour, and what a decoder makes of it.
 #pragma once
 
@@ -254,6 +254,63 @@ inline bool same_pictures(const std::vector<Picture> &a, const std::vector<Pictu
       if (std::abs(x[k] - y[k]) > within) return false;
   }
   return true;
+}
+
+// Whether frame line y of a picture is one of a row that was not drawn (FieldFrames, deinterlace.h): the picture
+// before's line there, to the byte; or with smooth lines one between such a line and a drawn row's, made from both, so
+// that every byte of it lies between theirs.
+inline bool undrawn_line(const Picture &got, const Picture &before, size_t y, bool smooth) {
+  constexpr size_t kRowB = 720 * 4;
+  const size_t H = got.px.size() / kRowB;
+  if (before.px.size() != got.px.size()) return false;
+  const auto line = [&](const Picture &p, size_t at) { return p.px.data() + at * kRowB; };
+  const auto kept = [&](size_t at) { return std::equal(line(got, at), line(got, at) + kRowB, line(before, at)); };
+  if (kept(y)) return true;
+  const size_t up = y > 0 ? y - 1 : y + 1, down = y + 1 < H ? y + 1 : y - 1;  // (at the frame's edge, one line twice)
+  if (!smooth || !(kept(up) || kept(down))) return false;
+  const uint8_t *g = line(got, y), *u = line(got, up), *d = line(got, down);
+  for (size_t i = 0; i < kRowB; i++)
+    if (g[i] < std::min(u[i], d[i]) || g[i] > std::max(u[i], d[i])) return false;
+  return true;
+}
+
+// The frame lines of picture i of a decode against the clean signal's picture of the same field: how many are its own
+// (nowhere more than `within` off it), how many a row's that was not drawn (undrawn_line), and how many neither; of
+// these, how many are those of the picture before the one before, to the byte: older than what was on the screen.
+struct LinesShown {
+  int clean = 0, before = 0, neither = 0, older = 0;
+};
+inline LinesShown lines_of(const Picture &clean, const std::vector<Picture> &pics, size_t i, int within, bool smooth) {
+  constexpr size_t kRowB = 720 * 4;
+  const Picture &got = pics[i];
+  const size_t H = got.px.size() / kRowB;
+  if (clean.px.size() != got.px.size()) return {.neither = static_cast<int>(H)};
+  const auto near = [&](size_t y) {
+    for (size_t k = y * kRowB; k < (y + 1) * kRowB; k++)
+      if (std::abs(clean.px[k] - got.px[k]) > within) return false;
+    return true;
+  };
+  LinesShown n;
+  for (size_t y = 0; y < H; y++) {
+    if (near(y)) n.clean++;
+    else if (i >= 1 && undrawn_line(got, pics[i - 1], y, smooth)) n.before++;
+    else n.neither++, n.older += i >= 2 && undrawn_line(got, pics[i - 2], y, false);
+  }
+  return n;
+}
+// A decode of a signal with lines missing against that of the clean one, their last `back` pictures (0: all, and as
+// many of them): every line the clean picture's or the picture before's, and these no more than a quarter.
+inline bool same_but_for_kept(const std::vector<Picture> &clean, const std::vector<Picture> &got, size_t back, int within,
+                              bool smooth) {
+  if (back == 0 && clean.size() != got.size()) return false;
+  const size_t n = back ? back : got.size();
+  if (clean.size() < n || got.size() < n) return false;
+  LinesShown all;
+  for (size_t i = 1; i <= n; i++) {
+    const LinesShown l = lines_of(clean[clean.size() - i], got, got.size() - i, within, smooth);
+    all.clean += l.clean, all.before += l.before, all.neither += l.neither;
+  }
+  return all.neither == 0 && all.before * 3 < all.clean;
 }
 
 // The whole signal, sync and picture alike, moved by by(seconds) MHz. A transmitter whose video input is AC-coupled
