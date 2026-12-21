@@ -235,7 +235,10 @@ constexpr int kHc = ChannelFilter::kHistory, kD = kHc / 2, kGroups16 = ChannelFi
 // (the n + kHc of the chunk, and zeros after them) and taps h (the middle one last). The same steps for each
 // output as fir()'s, eight at a time: the middle tap's product, then each pair of taps' (the samples either side
 // added first).
-KP_HALF_CODE void fir16(const uint16_t *__restrict s, int n, float *__restrict out, const uint16_t *h) {
+KP_HALF_INLINE void put(float *p, float16x8_t v) { store8f(p, v); }
+KP_HALF_INLINE void put(uint16_t *p, float16x8_t v) { store8h(p, v); }
+template <typename T>
+KP_HALF_CODE void fir16(const uint16_t *__restrict s, int n, T *__restrict out, const uint16_t *h) {
   float16x8_t hv[kD + 1];
   for (int t = 0; t <= kD; t++) hv[t] = dup8h_bits(h[t]);
   for (int j = 0; j < n; j += 8 * kGroups16) {
@@ -244,7 +247,7 @@ KP_HALF_CODE void fir16(const uint16_t *__restrict s, int n, float *__restrict o
     for (int t = 0; t < kD; t++)
       for (int g = 0; g < kGroups16; g++)
         a[g] = vfmaq_f16(a[g], hv[t], vaddq_f16(load8h(s + j + 8 * g + t), load8h(s + j + 8 * g + kHc - t)));
-    for (int g = 0; g < kGroups16; g++) store8f(out + j + 8 * g, a[g]);
+    for (int g = 0; g < kGroups16; g++) put(out + j + 8 * g, a[g]);
   }
 }
 
@@ -257,27 +260,23 @@ KP_HALF_CODE void to_half(const float *__restrict f, int m, uint16_t *__restrict
 }
 }  // namespace
 
-// One half of the stream (I or Q) through the filter in 16-bit floats (half.h): the samples made 16-bit (they came
-// from the halfband's 16-bit sums, so at 40 MS/s exactly), filtered, and given out as 32-bit floats again.
-// run() of 16-bit samples: their history in 16-bit floats, and the filter straight from them (no conversion on the
-// way in); with the filter out, the delayed samples made 32-bit.
-ChannelFilter::Stream ChannelFilter::run16(uint16_t *r, uint16_t *q, int n) {
+// run() of 16-bit samples, in and out: nothing is converted on the way.
+ChannelFilter::Stream16 ChannelFilter::run16(uint16_t *r, uint16_t *q, int n) {
   std::memcpy(r, _hist_r16.data(), kHistory * sizeof(uint16_t));
   std::memcpy(q, _hist_q16.data(), kHistory * sizeof(uint16_t));
   std::memcpy(_hist_r16.data(), r + n, kHistory * sizeof(uint16_t));
   std::memcpy(_hist_q16.data(), q + n, kHistory * sizeof(uint16_t));
-  _fr.resize(static_cast<size_t>(n + kRun16Over));
-  _fq.resize(static_cast<size_t>(n + kRun16Over));
-  if (_width <= 0) {
-    to_floats(r + kHistory / 2, n, _fr.data());
-    to_floats(q + kHistory / 2, n, _fq.data());
-  } else {
-    fir16(r, n, _fr.data(), _h16);
-    fir16(q, n, _fq.data(), _h16);
-  }
-  return {_fr.data(), _fq.data()};
+  if (_width <= 0) return {r + kHistory / 2, q + kHistory / 2};
+  constexpr int front = 8;
+  _fr16.resize(static_cast<size_t>(front + n + kRun16Over));
+  _fq16.resize(static_cast<size_t>(front + n + kRun16Over));
+  fir16(r, n, _fr16.data() + front, _h16);
+  fir16(q, n, _fq16.data() + front, _h16);
+  return {_fr16.data() + front, _fq16.data() + front};
 }
 
+// One half of the stream (I or Q) through the filter in 16-bit floats (half.h): the samples made 16-bit, filtered, and
+// given out as 32-bit floats again.
 void ChannelFilter::fir_half(const float *s_in, int n, std::vector<float> &out_v) {
   const int m = n + kHistory, size = m + kRun16Over + 8;
   if (_s16.size() < static_cast<size_t>(size)) _s16.resize(static_cast<size_t>(size));

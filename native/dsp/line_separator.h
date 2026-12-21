@@ -55,7 +55,9 @@ public:
 
   // filter: what the front end's channel filter took of the colour at each brightness while it is in
   // (filter_colour.h), which is given back
-  LineSeparator(double fs, int width, const FilterColour &filter);
+  // half: in 16-bit floats throughout, but for the places on the grid and the calm colour's sums (half.h; only on a core
+  // that has them, DecoderOpts::half_floats)
+  LineSeparator(double fs, int width, const FilterColour &filter, bool half = false);
   void set_std(const VideoStd &s);
   // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
   // (roll_off).
@@ -109,6 +111,7 @@ private:
                                 // reference (refer)
     std::vector<float> yl;      // its brightness below the colour band
                                 // (a line that is not in colour: no yl, and of qr, qi the burst alone)
+    std::vector<uint16_t> s16, qr16, qi16, yl16;  // ... or the four of them in 16-bit floats (_half: only these)
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
     float depth = 0;            // the sync depth it was taken against, MHz ...
     float sign = 1, blank = 0;  // ... the polarity, and blanking where the stream has it (sign * the level)
@@ -135,6 +138,7 @@ private:
   static constexpr int kPad = 16;  // room either side of a line for the widest of those, and of the calm mean
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
+  static constexpr int kBurstMost = 256;  // (more pixels than any burst has)
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
   static_assert(FilterColour::kStretch <= kPost);  // (size_by_brightness: the last stretch reaches into the margin)
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
@@ -146,6 +150,15 @@ private:
   const Line &back(int lines) const { return _line[(_last + kKept - lines) % kKept]; }
   // take()'s passes
   void onto_grid(Line &l, const float *in, double base, int64_t first);
+  // ... in 16-bit floats (_half: arm64 only): span samples at in; and take()'s and draw()'s other passes in them
+  void onto_grid16(Line &l, const float *in, size_t span, double base, int64_t first);
+  void colour16(Line &l, int x0, int x1);
+  void turn16(Line &l);
+  void draw16(uint32_t *row, const Line *up, const Line &mid, const Line *dn, bool above_col, bool runs_on,
+              BlackWhite bw);
+  void separate16(const Line *up, const Line &mid, const Line *dn);
+  void mean_with_above16(bool there);
+  void size_by_brightness16(const Line &l);
   void mix(const Line &l, int x0, int x1);
   void bands(Line &l);
   Burst burst_of(const Line &l) const;
@@ -159,7 +172,7 @@ private:
   void paint(uint32_t *row, const float *y, float k_uv, BlackWhite bw);
 
   double _fs;
-  int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 4)
+  int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 8)
   const FilterColour &_filter;
   bool _pal = false;
   int _lag = 1;  // rows between a line and each of the two it is combed with
@@ -168,6 +181,12 @@ private:
   int _b0 = 0, _b1 = 0;                 // the burst, pixels [_b0, _b1) of a line
   float _kept = 1;                      // how much of the subcarrier the resampler keeps (burst_of, refer)
   std::vector<std::array<float, kTaps>> _h;  // the resampler's taps for each of kPhases + 1 points
+  // ... in 16-bit floats (their bits: half.h), whether they are used, and a line's stretch of the ring in 16-bit
+  bool _half = false;
+  std::vector<std::array<uint16_t, kTaps>> _h16;
+  std::vector<uint16_t> _in16;
+  std::vector<uint16_t> _ec16, _es16, _mr16, _mi16, _y16, _yr16, _u16, _v16, _pu16, _pv16;  // (as those without the 16)
+  uint16_t _hc16[kCT / 2 + 1] = {}, _hy16[kYT / 2 + 1] = {}, _hl16[kLT / 2 + 1] = {}, _h316[kLT / 2 + 1] = {};
   std::vector<float> _ec, _es;          // the subcarrier along a line: cos, sin of _wsc * _step * x
   float _hc[kCT] = {}, _hy[kYT] = {}, _hl[kLT] = {}, _h3[kLT] = {};
   bool _roll = false;    // the brightness is rolled off ...

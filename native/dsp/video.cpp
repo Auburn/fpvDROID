@@ -48,7 +48,8 @@ public:
   Decoder(double fs, FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
           const std::atomic<PictureOpts> &picture)
       : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
-        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
+        drawer(o.width, fs, filter_colour),
+        sep(fs, o.width, filter_colour, o.half_floats && half::cpu_has_fp16()), burst(o.hold), filt(fs, o.colour),
         snap(filt), flip(fs), out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
         pic_levels(fs),
         spare_row(static_cast<size_t>(o.width)), hold(fs, o.coast ? o.coast_s : 0) {
@@ -926,8 +927,8 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   KP_LOGI("video: the %s in %s floats",
           !_half       ? "front end"
           : !_half_mix ? "front end's channel filter"
-          : _chan      ? "front end's mixer, halfband and channel filter"
-                       : "front end's mixer and halfband",
+          : _chan      ? "front end's mixer, halfband, channel filter and discriminator"
+                       : "front end's mixer, halfband and discriminator",
           _half ? "16-bit" : "32-bit");
   set_shift(shift_hz);
 }

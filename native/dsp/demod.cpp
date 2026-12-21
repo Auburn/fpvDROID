@@ -71,6 +71,48 @@ KP_HALF_CODE void halfband_half(const uint16_t *__restrict e, const uint16_t *__
     store8h(f + j + 24, a3);
   }
 }
+
+// The discriminator: out[i] = the angle from sample i - 1 to sample i of (r, q), times k, and centre, for i < n (r[-1]
+// and q[-1] are the sample before; r and q may be read, and out is not written, past n). atan2_bf()'s steps, with the
+// divide by the reciprocal's estimate and one step, and the last one (the turn into MHz) in 32-bit. least: what the
+// larger of a product's two parts is taken to be at the least.
+struct Disc16 {
+  float16x8_t p3, p2, p1, half_pi, pi, least;
+  uint16x8_t sign;
+};
+KP_HALF_INLINE float16x8_t disc8(const uint16_t *r, const uint16_t *q, const Disc16 &c) {
+  const float16x8_t a = load8h(r), b = load8h(q), a0 = load8h(r - 1), b0 = load8h(q - 1);
+  const float16x8_t re = vfmaq_f16(vmulq_f16(a, a0), b, b0), im = vfmsq_f16(vmulq_f16(b, a0), a, b0);
+  const float16x8_t ax = vabsq_f16(re), ay = vabsq_f16(im);
+  const float16x8_t mx = vmaxq_f16(vmaxq_f16(ax, ay), c.least), mn = vminq_f16(ax, ay);
+  const float16x8_t e = vrecpeq_f16(mx), t = vmulq_f16(vmulq_f16(mn, e), vrecpsq_f16(mx, e)), s = vmulq_f16(t, t);
+  const float16x8_t p = vmulq_f16(vfmaq_f16(c.p1, vfmaq_f16(c.p2, c.p3, s), s), s);
+  float16x8_t w = vfmaq_f16(t, t, p);
+  w = vbslq_f16(vcgtq_f16(ay, ax), vsubq_f16(c.half_pi, w), w);
+  w = vbslq_f16(vcltzq_f16(re), vsubq_f16(c.pi, w), w);
+  return vbslq_f16(c.sign, im, w);
+}
+KP_HALF_INLINE void in_mhz(float *out, float16x8_t w, float32x4_t k, float32x4_t centre) {
+  vst1q_f32(out, vfmaq_f32(centre, vcvt_f32_f16(vget_low_f16(w)), k));
+  vst1q_f32(out + 4, vfmaq_f32(centre, vcvt_high_f32_f16(w), k));
+}
+KP_HALF_CODE void discriminate16(const uint16_t *__restrict r, const uint16_t *__restrict q, int n,
+                                 float *__restrict out, float k, float centre) {
+  const Disc16 c = {dup8h(-0.0464964749f), dup8h(0.15931422f), dup8h(-0.327622764f), dup8h(1.57079637f),
+                    dup8h(3.14159274f), dup8h(1.f / 16384), vdupq_n_u16(0x8000)};
+  const float32x4_t kv = vdupq_n_f32(k), cv = vdupq_n_f32(centre);
+  int i = 0;
+  for (; i + 16 <= n; i += 16) {
+    const float16x8_t a = disc8(r + i, q + i, c), b = disc8(r + i + 8, q + i + 8, c);
+    in_mhz(out + i, a, kv, cv);
+    in_mhz(out + i + 8, b, kv, cv);
+  }
+  for (; i < n; i += 8) {
+    float last[8];
+    in_mhz(last, disc8(r + i, q + i, c), kv, cv);
+    std::memcpy(out + i, last, static_cast<size_t>(std::min(8, n - i)) * sizeof(float));
+  }
+}
 }  // namespace
 
 FrontEnd::HalfMixer::HalfMixer(const float *h) {
@@ -230,9 +272,8 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
 #if defined(__aarch64__)
     } else if (_half_mix) {  // (16-bit, into the channel filter's 16-bit run below)
       static_assert(HalfMixer::kRoom == P);
-      ny = _half_mix->run(xs, m, _phase, dr, di, pr, pi, tr, ti);
-      fr = _yr.data(), fq = _yi.data();
-      yr = fr + P, yi = fq + P;
+      ny = _half_mix->run(xs, m, _phase, dr, di, pr * HalfMixer::kScale, pi * HalfMixer::kScale, tr, ti);
+      yr = yi = fr = fq = nullptr;  // (the 16-bit discriminator reads the mixer's own arrays, below)
 #endif
     } else {
       // Output j's window starts at the stream's sample j0 + 2 j, counted from kHb - 1 before this chunk. The filter
@@ -322,16 +363,21 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
 #if defined(__aarch64__)
     if (_half_mix) {  // (the halfband's 16-bit output: through the filter's 16-bit run, or made 32-bit here)
       uint16_t *h16r = _half_mix->r(), *h16i = _half_mix->i();
+      ChannelFilter::Stream16 f = {h16r + P, h16i + P};
       if (_chan && ny > 0) {
-        _chan->look16(h16r + P, h16i + P, ny);
-        const ChannelFilter::Stream f = _chan->run16(h16r, h16i, ny);
-        yr = f.r;
-        yi = f.q;
-      } else {
-        half::to_floats(h16r + P, ny, fr + P);
-        half::to_floats(h16i + P, ny, fq + P);
+        _chan->look16(f.r, f.q, ny);
+        f = _chan->run16(h16r, h16i, ny);
       }
-    } else
+      if (ny > 0) {
+        f.r[-1] = _prev16r, f.q[-1] = _prev16i;
+        discriminate16(f.r, f.q, ny, d, k, centre);
+        _prev16r = f.r[ny - 1], _prev16i = f.q[ny - 1];
+      }
+      d += ny;
+      xs += m;
+      n -= m;
+      continue;
+    }
 #endif
     if (_chan && ny > 0) {
       _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)

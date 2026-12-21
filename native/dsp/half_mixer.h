@@ -4,7 +4,8 @@
 // (the radio's, in ADC steps: 2048 at full scale), and a 16-bit float keeps each to 1 part in 2048, about what the
 // ADC itself resolves; the largest of the sums made of them (the channel filter adds two of the halfband's outputs
 // before it multiplies) stays more than ten times under the 65504 a 16-bit float holds. The output stays 16-bit, for
-// the channel filter's 16-bit run (ChannelFilter::run16), which hands the discriminator 32-bit floats.
+// the channel filter's 16-bit run (ChannelFilter::run16) and the 16-bit discriminator (demod.cpp: discriminate16),
+// which writes 32-bit floats.
 // Built on arm64 only: elsewhere a FrontEnd never makes one.
 #pragma once
 
@@ -30,6 +31,11 @@ public:
   // The halfband's output: kRoom places in front (for ChannelFilter::run16), the chunk's outputs, and room after them
   // for what run16 reads past the chunk.
   static constexpr int kRoom = ChannelFilter::kHistory;
+  // The mixer makes the samples this much smaller, so that the discriminator's products of two of them are 16-bit
+  // floats: of a carrier at the ADC's full scale (2048 on I and on Q) 8192, and of one a quarter of an ADC step
+  // large still 2^-14, the smallest a 16-bit float holds with all its bits. (A power of two: no bit of a sample
+  // changes.)
+  static constexpr float kScale = 1.f / 32;
   uint16_t *r() { return _yr.data(); }
   uint16_t *i() { return _yi.data(); }
 

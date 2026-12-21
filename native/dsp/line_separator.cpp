@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstring>
 
+#include "half.h"
 #include "pixels.h"
 #include "vec.h"
 
@@ -67,8 +68,8 @@ void lowpass(float *h, int taps, double fc, double beta = 5.0) {
 }
 
 // p[0 .. n) with its ends held for k entries either side: p has that much room before and after it
-inline void hold_ends(float *p, int n, int k) {
-  const float first = p[0], last = p[n - 1];
+template <typename T> inline void hold_ends(T *p, int n, int k) {
+  const T first = p[0], last = p[n - 1];
   for (int i = 0; i < k; i++) p[-1 - i] = first, p[n + i] = last;
 }
 
@@ -129,8 +130,14 @@ template <typename F> inline void fill_row(uint32_t *row, int w, F px) {
 
 }  // namespace
 
-LineSeparator::LineSeparator(double fs, int width, const FilterColour &filter)
-    : _fs(fs), _w(width), _n((kPre + width + kPost + 3) & ~3), _filter(filter) {}
+LineSeparator::LineSeparator(double fs, int width, const FilterColour &filter, bool half)
+    : _fs(fs), _w(width), _n((kPre + width + kPost + 7) & ~7), _filter(filter) {
+#if defined(__aarch64__)
+  _half = half;
+#else
+  (void)half;
+#endif
+}
 
 void LineSeparator::set_std(const VideoStd &s) {
   const double us = _fs * 1e-6;
@@ -158,6 +165,13 @@ void LineSeparator::set_std(const VideoStd &s) {
     kept += gain_at(h, kTaps, _wsc);
   }
   _kept = static_cast<float>(kept / (kPhases + 1));
+#if defined(__aarch64__)
+  if (_half) {
+    _h16.resize(kPhases + 1);
+    for (int ph = 0; ph <= kPhases; ph++)
+      for (int t = 0; t < kTaps; t++) _h16[ph][t] = half::to16(_h[ph][t]);
+  }
+#endif
   _ec.resize(_n);
   _es.resize(_n);
   for (int x = 0; x < _n; x++) {
@@ -168,6 +182,26 @@ void LineSeparator::set_std(const VideoStd &s) {
   lowpass(_hc, kCT, 1.3e6 / fg);  // colour: the U / V bandwidth
   lowpass(_hy, kYT, 1.0e6 / fg);  // brightness below the colour band, line against line
   lowpass(_h3, kLT, 3.0e6 / fg);  // a line without colour: the notch chain's 3 MHz
+#if defined(__aarch64__)
+  if (_half) {
+    _ec16.resize(_n);
+    _es16.resize(_n);
+    for (int x = 0; x < _n; x++) {
+      const double a = _wsc * _step * x;
+      _ec16[x] = half::to16(std::cos(a));
+      _es16[x] = half::to16(std::sin(a));
+    }
+    for (int t = 0; t <= kCT / 2; t++) _hc16[t] = half::to16(_hc[t]);
+    for (int t = 0; t <= kYT / 2; t++) _hy16[t] = half::to16(_hy[t]);
+    for (int t = 0; t <= kLT / 2; t++) _h316[t] = half::to16(_h3[t]);
+    for (auto *a : {&_mr16, &_mi16, &_y16, &_yr16}) a->assign(static_cast<size_t>(_n + 2 * kPad), 0);
+    for (auto *a : {&_u16, &_v16, &_pu16, &_pv16}) a->assign(_n, 0);
+    for (Line &l : _line) {
+      l.s16.assign(static_cast<size_t>(_n + 2 * kPad), 0);
+      for (auto *a : {&l.qr16, &l.qi16, &l.yl16}) a->assign(_n, 0);
+    }
+  }
+#endif
   const size_t padded = static_cast<size_t>(_n + 2 * kPad), calm_room = 4;  // (calm_colour reads a little past)
   for (auto *a : {&_yr, &_mr, &_mi, &_y}) a->assign(padded, 0.f);
   for (auto *a : {&_su, &_sv}) a->assign(padded + calm_room, 0.f);
@@ -189,6 +223,9 @@ void LineSeparator::set_luma_mhz(float mhz) {
   _roll = mhz > 0;
   _roll_mhz = mhz;
   if (_roll) lowpass(_hl, kLT, mhz * 1e6 / (_fs / _step));
+#if defined(__aarch64__)
+  for (int t = 0; t <= kLT / 2; t++) _hl16[t] = half::to16(_hl[t]);
+#endif
 }
 
 void LineSeparator::forget() {
@@ -231,13 +268,23 @@ std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place 
     R.read(first, _in.data(), span);
     in = _in.data();
   }
-  onto_grid(l, in, base, first);
+#if defined(__aarch64__)
+  if (_half) onto_grid16(l, in, span, base, first);
+  else
+#endif
+    onto_grid(l, in, base, first);
   // Whole, the colour band and the brightness below it are for the comb, which a line that is drawn grey never
   // comes to: of such a line only the burst is read. Whether a line is in colour the burst lock says once it has
   // that burst (refer). So a line after one in colour gets them whole here, and a line after one that was not gets
   // its colour band over the burst and no more (and of the mix what the low-pass reaches from there): refer()
   // makes the rest for the few of those that are in colour after all. (A grey picture then takes a fifth less of
   // the decoder's time, measured on an LG G7.)
+#if defined(__aarch64__)
+  if (_half) {
+    if (_was_col) colour16(l, 0, n);
+    else colour16(l, std::max(_b0, 0) & ~7, std::min((_b1 + 7) & ~7, n));
+  } else
+#endif
   if (_was_col) {
     bands(l);
   } else {
@@ -339,11 +386,88 @@ void LineSeparator::onto_grid(Line &l, const float *in0, double base, int64_t fi
   hold_ends(s, n, kPad);
 }
 
+#if defined(__aarch64__)
+namespace {
+// (onto_grid16's steps as functions of their own: a lambda is not compiled for the FP16 instructions)
+// a pixel's 16 products of taps h and samples x, as eight sums of two
+KP_HALF_INLINE float16x8_t point16(const uint16_t *h, const uint16_t *x) {
+  using namespace half;
+  return vfmaq_f16(vmulq_f16(load8h(h), load8h(x)), load8h(h + 8), load8h(x + 8));
+}
+// eight pixels' eight sums each to one sum each, in a pixel's place
+KP_HALF_INLINE float16x8_t eight16(float16x8_t p0, float16x8_t p1, float16x8_t p2, float16x8_t p3, float16x8_t p4,
+                                   float16x8_t p5, float16x8_t p6, float16x8_t p7) {
+  const float16x8_t r0 = vpaddq_f16(vpaddq_f16(p0, p1), vpaddq_f16(p2, p3));
+  const float16x8_t r1 = vpaddq_f16(vpaddq_f16(p4, p5), vpaddq_f16(p6, p7));
+  return vpaddq_f16(r0, r1);
+}
+}  // namespace
+
+// onto_grid() in 16-bit floats (half.h): the line's stretch of the ring made 16-bit already against the levels
+// ((in - blank) x kn: 0 at blanking, 1 at white, where a 16-bit float keeps 1 part in 2048 of each, a quarter of an
+// 8-bit level at white), then each pixel's 16 products as two vectors of eight, and eight pixels' sums added up
+// side by side (three pairwise adds for eight pixels). The places and the taps' phases as onto_grid's, to the bit.
+KP_HALF_CODE void LineSeparator::onto_grid16(Line &l, const float *in0, size_t span, double base, int64_t first) {
+  using namespace half;
+  const float kn = l.sign / (2.5f * l.depth), off = l.blank;
+  if (_in16.size() < span + 8) _in16.resize(span + 8);
+  uint16_t *in = _in16.data();
+  {
+    const float32x4_t vo = vdupq_n_f32(off), vk = vdupq_n_f32(kn);
+    size_t i = 0;
+    for (; i + 8 <= span; i += 8) {
+      const float32x4_t a = vmulq_f32(vsubq_f32(vld1q_f32(in0 + i), vo), vk);
+      const float32x4_t b = vmulq_f32(vsubq_f32(vld1q_f32(in0 + i + 4), vo), vk);
+      store8h(in + i, vcvt_high_f16_f32(vcvt_f16_f32(a), b));
+    }
+    for (; i < span; i++) in[i] = to16((in0[i] - off) * kn);
+  }
+  uint16_t *s = l.s16.data() + kPad;
+  const std::array<uint16_t, kTaps> *tab = _h16.data();
+  const int n = _n;
+  const v2d basev = {base, base}, stepv = {_step, _step};
+  const v2l off0 = {first + (kTaps / 2 - 1), first + (kTaps / 2 - 1)};
+  struct Places {
+    v2l i, ph;
+  };
+  const auto places = [&](v2d x) __attribute__((always_inline)) {
+    const v2d p = basev + x * stepv;
+    const v2l i0 = __builtin_convertvector(p, v2l);
+    const v2d between = p - __builtin_convertvector(i0, v2d);
+    return Places{i0 - off0, __builtin_convertvector(between * static_cast<double>(kPhases) + 0.5, v2l)};
+  };
+  v2d xa = {0, 1}, xb = {2, 3}, xc = {4, 5}, xd = {6, 7};
+  int x = 0;
+  for (; x + 8 <= n; x += 8, xa += 8.0, xb += 8.0, xc += 8.0, xd += 8.0) {
+    const Places a = places(xa), b = places(xb), c = places(xc), d = places(xd);
+    const auto pt = [&](const v2l &i, const v2l &ph, int k) { return std::pair(tab[ph[k]].data(), in + i[k]); };
+    const auto [h0, x0] = pt(a.i, a.ph, 0);
+    const auto [h1, x1] = pt(a.i, a.ph, 1);
+    const auto [h2, x2] = pt(b.i, b.ph, 0);
+    const auto [h3, x3] = pt(b.i, b.ph, 1);
+    const auto [h4, x4] = pt(c.i, c.ph, 0);
+    const auto [h5, x5] = pt(c.i, c.ph, 1);
+    const auto [h6, x6] = pt(d.i, d.ph, 0);
+    const auto [h7, x7] = pt(d.i, d.ph, 1);
+    store8h(s + x, eight16(point16(h0, x0), point16(h1, x1), point16(h2, x2), point16(h3, x3), point16(h4, x4),
+                           point16(h5, x5), point16(h6, x6), point16(h7, x7)));
+  }
+  hold_ends(s, n, kPad);
+}
+#endif
+
 // The line's burst as the burst lock takes it: against an oscillator whose phase is 0 at sample 0 of the stream
 // (the line's own starts at ph0), in MHz, at its size in the signal (Burst): the resampler kept _kept of it.
 Burst LineSeparator::burst_of(const Line &l) const {
   float br = 0, bi = 0;
   const float *qr = l.qr.data(), *qi = l.qi.data();
+#if defined(__aarch64__)
+  float fr[kBurstMost], fi[kBurstMost];
+  if (_half) {  // (the sums in 32-bit)
+    for (int x = _b0; x < _b1; x++) fr[x - _b0] = half::to32(l.qr16[x]), fi[x - _b0] = half::to32(l.qi16[x]);
+    qr = fr - _b0, qi = fi - _b0;
+  }
+#endif
   for (int x = _b0; x < _b1; x++) br += qr[x], bi += qi[x];
   const float cnt = static_cast<float>(_b1 - _b0);
   br /= cnt, bi /= cnt;
@@ -369,6 +493,13 @@ void LineSeparator::refer(const LineColour &c) {
   const bool whole = _was_col;  // (as take() found it for this line)
   _was_col = l.col;
   if (!l.col) return;
+#if defined(__aarch64__)
+  if (_half) {
+    if (!whole) colour16(l, 0, _n);
+    turn16(l);
+    return;
+  }
+#endif
   if (!whole) bands(l);  // (take() made the burst alone)
   const v4f rr = all4(l.rr), ri = all4(l.ri), vr = all4(l.vr), vi = all4(l.vi);
   float *qr = l.qr.data(), *qi = l.qi.data();
@@ -396,6 +527,10 @@ bool LineSeparator::draw(uint32_t *row, BlackWhite bw) {
   _drawn = {mid.at.field, mid.at.k, mid.col, calm};
   if (!mid.have) {
     std::fill(row, row + _w, 0xff000000u);
+#if defined(__aarch64__)
+  } else if (_half && !mid.col) {
+    draw16(row, nullptr, mid, nullptr, false, false, bw);
+#endif
   } else if (!mid.col) {
     grey(row, mid, bw);
   } else {
@@ -404,7 +539,14 @@ bool LineSeparator::draw(uint32_t *row, BlackWhite bw) {
     const auto beside = [&](const Line &x, int64_t k) {
       return x.col && x.at.field == mid.at.field && x.at.k == k && x.at.epoch == mid.at.epoch ? &x : nullptr;
     };
-    separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
+    const Line *a = beside(up, mid.at.k - _lag), *b = beside(cur, mid.at.k + _lag);
+#if defined(__aarch64__)
+    if (_half) {
+      draw16(row, a, mid, b, above_col, runs_on, bw);
+      return true;
+    }
+#endif
+    separate(a, mid, b);
     if (_pal) mean_with_above(above_col);
     if (calm) calm_colour(mid, runs_on);
     if (_filter.on()) size_by_brightness(mid);
@@ -559,5 +701,225 @@ void LineSeparator::paint(uint32_t *row, const float *y, float k_uv, BlackWhite 
   const float *yp = y + kPre, *up = _u.data() + kPre, *vp = _v.data() + kPre;
   fill_row(row, _w, [&](int x) { return yuv_px((load4(yp + x) - b) * g, load4(up + x) * k, load4(vp + x) * k); });
 }
+
+#if defined(__aarch64__)
+// ---- the passes over a line in 16-bit floats (half.h) ------------------------------------------------------------
+// The same steps as those in 32-bit, eight pixels at a time. A line is 0 at blanking and 1 at white and ends as 8-bit
+// pixels: a 16-bit float keeps an eighth of an 8-bit level at white, and finer the darker.
+namespace {
+using namespace half;
+
+// G eights of outputs of fir16
+template <int TAPS, int G>
+KP_HALF_INLINE void fir16_pass(const uint16_t *__restrict in, uint16_t *__restrict out, const float16x8_t *hv) {
+  constexpr int k = TAPS / 2;
+  float16x8_t a[G];
+  for (int g = 0; g < G; g++) a[g] = vmulq_f16(hv[k], load8h(in + 8 * g));
+  for (int t = 0; t < k; t++)
+    for (int g = 0; g < G; g++)
+      a[g] = vfmaq_f16(a[g], hv[t], vaddq_f16(load8h(in + 8 * g - k + t), load8h(in + 8 * g + k - t)));
+  for (int g = 0; g < G; g++) store8h(out + 8 * g, a[g]);
+}
+
+// fir() (n a multiple of 8; h: the taps from the first to the middle one)
+template <int TAPS>
+KP_HALF_CODE void fir16(const uint16_t *__restrict in, uint16_t *__restrict out, const uint16_t *h, int n) {
+  float16x8_t hv[TAPS / 2 + 1];
+  for (int t = 0; t <= TAPS / 2; t++) hv[t] = dup8h_bits(h[t]);
+  int x = 0;
+  for (; x + 24 <= n; x += 24) fir16_pass<TAPS, 3>(in + x, out + x, hv);
+  for (; x < n; x += 8) fir16_pass<TAPS, 1>(in + x, out + x, hv);
+}
+
+KP_HALF_CODE void mix16(const uint16_t *__restrict s, const uint16_t *__restrict ec, const uint16_t *__restrict es,
+                        uint16_t *__restrict mr, uint16_t *__restrict mi, int x0, int x1) {
+  for (int x = x0; x < x1; x += 8) {
+    const float16x8_t v = load8h(s + x);
+    store8h(mr + x, vmulq_f16(v, load8h(ec + x)));
+    store8h(mi + x, vnegq_f16(vmulq_f16(v, load8h(es + x))));
+  }
+}
+
+// Eight values, 255 at full, to bytes (truncated and clamped, as byte_of())
+KP_HALF_INLINE uint8x8_t bytes16(float16x8_t v) { return vqmovn_u16(vcvtq_u16_f16(v)); }
+
+// A row of w pixels: brightness y from black b by g (g: 255 at white), and colour by its shares of the three
+struct Rgb {
+  float rv, gu, gv, bu;
+};
+KP_HALF_INLINE uint8x8x4_t colour_px16(const uint16_t *y, const uint16_t *u, const uint16_t *v, float16x8_t b,
+                                       float16x8_t g, float16x8_t rv, float16x8_t gu, float16x8_t gv, float16x8_t bu) {
+  const float16x8_t yy = vmulq_f16(vsubq_f16(load8h(y), b), g), uu = load8h(u), vv = load8h(v);
+  return {bytes16(vfmaq_f16(yy, vv, rv)), bytes16(vfmaq_f16(vfmaq_f16(yy, uu, gu), vv, gv)),
+          bytes16(vfmaq_f16(yy, uu, bu)), vdup_n_u8(255)};
+}
+KP_HALF_CODE void paint16(uint32_t *row, int w, const uint16_t *y, const uint16_t *u, const uint16_t *v, float black,
+                          float gain, const Rgb &c) {
+  const float16x8_t b = dup8h(black), g = dup8h(gain);
+  const float16x8_t rv = dup8h(c.rv), gu = dup8h(c.gu), gv = dup8h(c.gv), bu = dup8h(c.bu);
+  int x = 0;
+  for (; x + 8 <= w; x += 8)
+    vst4_u8(reinterpret_cast<uint8_t *>(row + x), colour_px16(y + x, u + x, v + x, b, g, rv, gu, gv, bu));
+  if (x < w) {
+    uint32_t last[8];
+    vst4_u8(reinterpret_cast<uint8_t *>(last), colour_px16(y + x, u + x, v + x, b, g, rv, gu, gv, bu));
+    std::memcpy(row + x, last, static_cast<size_t>(w - x) * sizeof(uint32_t));
+  }
+}
+KP_HALF_INLINE uint8x8x4_t grey_px16(const uint16_t *y, float16x8_t b, float16x8_t g) {
+  const uint8x8_t q = bytes16(vmulq_f16(vsubq_f16(load8h(y), b), g));
+  return {q, q, q, vdup_n_u8(255)};
+}
+KP_HALF_CODE void paint_grey16(uint32_t *row, int w, const uint16_t *y, float black, float gain) {
+  const float16x8_t b = dup8h(black), g = dup8h(gain);
+  int x = 0;
+  for (; x + 8 <= w; x += 8) vst4_u8(reinterpret_cast<uint8_t *>(row + x), grey_px16(y + x, b, g));
+  if (x < w) {
+    uint32_t last[8];
+    vst4_u8(reinterpret_cast<uint8_t *>(last), grey_px16(y + x, b, g));
+    std::memcpy(row + x, last, static_cast<size_t>(w - x) * sizeof(uint32_t));
+  }
+}
+
+// n (a multiple of 8) 32-bit floats as 16-bit
+KP_HALF_CODE void to_halves(const float *__restrict f, int n, uint16_t *__restrict h) {
+  for (int i = 0; i < n; i += 8) store8h(h + i, load8f(f + i));
+}
+}  // namespace
+
+// mix() and the low-passes over pixels [x0, x1) (multiples of 8): the whole line with its brightness below the colour
+// band (bands()), or a stretch of the colour band alone.
+void LineSeparator::colour16(Line &l, int x0, int x1) {
+  const int n = _n;
+  constexpr int reach = (kCT / 2 + 7) & ~7;
+  uint16_t *mr = _mr16.data() + kPad, *mi = _mi16.data() + kPad;
+  mix16(l.s16.data() + kPad, _ec16.data(), _es16.data(), mr, mi, std::max(x0 - reach, 0), std::min(x1 + reach, n));
+  hold_ends(mr, n, kPad);
+  hold_ends(mi, n, kPad);
+  fir16<kCT>(mr + x0, l.qr16.data() + x0, _hc16, x1 - x0);
+  fir16<kCT>(mi + x0, l.qi16.data() + x0, _hc16, x1 - x0);
+  if (x0 == 0 && x1 == n) fir16<kYT>(l.s16.data() + kPad, l.yl16.data(), _hy16, n);
+}
+
+// refer()'s turn of the colour band onto the reference
+KP_HALF_CODE void LineSeparator::turn16(Line &l) {
+  const float16x8_t rr = dup8h(l.rr), ri = dup8h(l.ri), vr = dup8h(l.vr), vi = dup8h(l.vi);
+  uint16_t *qr = l.qr16.data(), *qi = l.qi16.data();
+  for (int x = 0; x < _n; x += 8) {
+    const float16x8_t r = load8h(qr + x), i = load8h(qi + x);
+    store8h(qr + x, vfmsq_f16(vmulq_f16(r, rr), i, ri));
+    store8h(qi + x, vfmaq_f16(vmulq_f16(r, vr), i, vi));
+  }
+}
+
+// separate(). Two things are a 16-bit float's: the least the weights' sum is divided as (2^-15: its reciprocal is one
+// still; under it the neighbours match by less than a thirtieth, and count for nothing much), and the divide itself,
+// by the reciprocal's estimate and one step, which is all of a 16-bit float's precision.
+KP_HALF_CODE void LineSeparator::separate16(const Line *up, const Line &mid, const Line *dn) {
+  const uint16_t *s = mid.s16.data() + kPad, *qr = mid.qr16.data(), *qi = mid.qi16.data(), *yl = mid.yl16.data();
+  const uint16_t *uyl = up ? up->yl16.data() : yl, *uqr = up ? up->qr16.data() : qr, *uqi = up ? up->qi16.data() : qi;
+  const uint16_t *dyl = dn ? dn->yl16.data() : yl, *dqr = dn ? dn->qr16.data() : qr, *dqi = dn ? dn->qi16.data() : qi;
+  // (a neighbour's weight: (kNone - |difference|) / (kNone - kFull), from 0 to 1, or to 0 for one that is not there)
+  constexpr float inv = 1.f / (kNone - kFull);
+  const float16x8_t top = dup8h(kNone * inv), slope = dup8h(inv), zero = dup8h(0.f);
+  const float16x8_t gu = dup8h(up ? 1.f : 0.f), gd = dup8h(dn ? 1.f : 0.f);
+  const float16x8_t half1 = dup8h(0.5f), tiny = dup8h(1.f / 32768), near2 = dup8h(kNear * kNear);
+  // (the turn back, twice as large: the colour is taken off the line twice)
+  const float16x8_t rr = dup8h(2 * mid.rr), ri = dup8h(2 * mid.ri), vr = dup8h(2 * mid.vr), vi = dup8h(2 * mid.vi);
+  const uint16x8_t all = vdupq_n_u16(mid.calm.share > 0 ? 0xffff : 0);
+  const float16x8_t one = dup8h(1.f);
+  const uint16_t *ec = _ec16.data(), *es = _es16.data();
+  uint16_t *__restrict y = _y16.data() + kPad, *__restrict u = _u16.data(), *__restrict v = _v16.data();
+  const int n = _n;
+  for (int x = 0; x < n; x += 8) {
+    const float16x8_t l = load8h(yl + x), cr = load8h(qr + x), ci = load8h(qi + x);
+    const float16x8_t wu = vminq_f16(vmaxq_f16(vfmsq_f16(top, vabdq_f16(l, load8h(uyl + x)), slope), zero), gu);
+    const float16x8_t wd = vminq_f16(vmaxq_f16(vfmsq_f16(top, vabdq_f16(l, load8h(dyl + x)), slope), zero), gd);
+    const float16x8_t m = vmaxq_f16(wu, wd);
+    const float16x8_t ur = load8h(uqr + x), ui = load8h(uqi + x), dr = load8h(dqr + x), di = load8h(dqi + x);
+    const float16x8_t a0 = vsubq_f16(cr, ur), a1 = vsubq_f16(ci, ui), a2 = vaddq_f16(cr, ur), a3 = vaddq_f16(ci, ui);
+    const float16x8_t b0 = vsubq_f16(cr, dr), b1 = vsubq_f16(ci, di), b2 = vaddq_f16(cr, dr), b3 = vaddq_f16(ci, di);
+    // (each with near2 in it already)
+    const float16x8_t eu = vminq_f16(vfmaq_f16(vfmaq_f16(near2, a0, a0), a1, a1),
+                                      vfmaq_f16(vfmaq_f16(near2, a2, a2), a3, a3));
+    const float16x8_t ed = vminq_f16(vfmaq_f16(vfmaq_f16(near2, b0, b0), b1, b1),
+                                      vfmaq_f16(vfmaq_f16(near2, b2, b2), b3, b3));
+    const float16x8_t pu = vmulq_f16(wu, ed), pd = vmulq_f16(wd, eu), ps = vmaxq_f16(vaddq_f16(pu, pd), tiny);
+    const float16x8_t w0 = vrecpeq_f16(ps), ws = vmulq_f16(w0, vrecpsq_f16(ps, w0));
+    const float16x8_t nr = vmulq_f16(vfmaq_f16(vmulq_f16(pu, ur), pd, dr), ws);
+    const float16x8_t ni = vmulq_f16(vfmaq_f16(vmulq_f16(pu, ui), pd, di), ws);
+    const float16x8_t hm = vmulq_f16(half1, m);
+    const float16x8_t hr = vfmsq_f16(cr, hm, vsubq_f16(cr, nr)), hi = vfmsq_f16(ci, hm, vsubq_f16(ci, ni));
+    const float16x8_t ar = vfmaq_f16(vmulq_f16(hi, vr), hr, rr), ai = vfmsq_f16(vmulq_f16(hi, vi), hr, ri);
+    store8h(y + x, vfmaq_f16(vfmsq_f16(load8h(s + x), ar, load8h(ec + x)), ai, load8h(es + x)));
+    const float16x8_t g = vbslq_f16(all, one, m);
+    store8h(u + x, vmulq_f16(hr, g));
+    store8h(v + x, vmulq_f16(hi, g));
+  }
+}
+
+KP_HALF_CODE void LineSeparator::mean_with_above16(bool there) {
+  uint16_t *u = _u16.data(), *v = _v16.data(), *pu = _pu16.data(), *pv = _pv16.data();
+  const float16x8_t share = dup8h(there ? 0.5f : 0.f);
+  for (int x = 0; x < _n; x += 8) {
+    const float16x8_t nu = load8h(u + x), nv = load8h(v + x);
+    store8h(u + x, vfmaq_f16(nu, share, vsubq_f16(load8h(pu + x), nu)));
+    store8h(v + x, vfmaq_f16(nv, share, vsubq_f16(load8h(pv + x), nv)));
+    store8h(pu + x, nu);
+    store8h(pv + x, nv);
+  }
+}
+
+KP_HALF_CODE void LineSeparator::size_by_brightness16(const Line &l) {
+  constexpr int kStretch = FilterColour::kStretch;
+  static_assert(kStretch == 16);
+  const float white = 2.5f * l.depth * l.sign, blank = l.blank;
+  const float k = 1 / _filter.gain(blank);
+  const uint16_t *yl = l.yl16.data() + kPre;
+  uint16_t *u = _u16.data() + kPre, *v = _v16.data() + kPre;
+  for (int x = 0; x < _w; x += kStretch) {
+    const float16x8_t a = load8h(yl + x), b = load8h(yl + x + 8);
+    const float32x4_t s = vaddq_f32(vaddq_f32(vcvt_f32_f16(vget_low_f16(a)), vcvt_high_f32_f16(a)),
+                                    vaddq_f32(vcvt_f32_f16(vget_low_f16(b)), vcvt_high_f32_f16(b)));
+    const float16x8_t size = dup8h(k * _filter.gain(blank + vaddvq_f32(s) * (1.f / kStretch) * white));
+    for (int i = 0; i < kStretch; i += 8) {
+      store8h(u + x + i, vmulq_f16(load8h(u + x + i), size));
+      store8h(v + x + i, vmulq_f16(load8h(v + x + i), size));
+    }
+  }
+}
+
+// draw()'s passes over mid, in colour (up and dn: the lines it is combed with, null: none) or grey
+void LineSeparator::draw16(uint32_t *row, const Line *up, const Line &mid, const Line *dn, bool above_col, bool runs_on,
+                           BlackWhite bw) {
+  const float gain = 255 * bw.gain();
+  uint16_t *y = _y16.data() + kPad;
+  if (!mid.col) {
+    fir16<kLT>(mid.s16.data() + kPad, y, _h316, _n);
+    paint_grey16(row, _w, y + kPre, bw.black, gain);
+    return;
+  }
+  separate16(up, mid, dn);
+  if (_pal) mean_with_above16(above_col);
+  if (mid.calm.share > 0) {  // (sums that run on along the row: in 32-bit, on a noisy signal only)
+    to_floats(_u16.data(), _n, _u.data());
+    to_floats(_v16.data(), _n, _v.data());
+    calm_colour(mid, runs_on);
+    to_halves(_u.data(), _n, _u16.data());
+    to_halves(_v.data(), _n, _v16.data());
+  }
+  if (_filter.on()) size_by_brightness16(mid);
+  if (_roll) {
+    hold_ends(y, _n, kPad);
+    fir16<kLT>(y, _yr16.data(), _hl16, _n);
+    y = _yr16.data();
+  }
+  // (yuv_px()'s shares, of the colour as it is on the reference; no larger than a 16-bit float holds)
+  const float k = std::max(-255 * mid.k_uv, -30000.f);
+  paint16(row, _w, y + kPre, _u16.data() + kPre, _v16.data() + kPre, bw.black, gain,
+          Rgb{1.140f * k, -0.395f * k, -0.581f * k, 2.032f * k});
+}
+#endif
+
 
 }  // namespace kp
