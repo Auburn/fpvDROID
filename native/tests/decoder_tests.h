@@ -1,6 +1,7 @@
 // What the decoder's test programs share (kp_decoder_tests: decoder_tests.cpp, kp_weak_signal_tests:
 // weak_signal_tests.cpp, kp_burst_lock_tests: burst_lock_tests.cpp, kp_torn_lines_tests: torn_lines_tests.cpp,
-// kp_lost_samples_tests: lost_samples_tests.cpp, kp_picture_levels_tests: picture_levels_tests.cpp):
+// kp_lost_samples_tests: lost_samples_tests.cpp, kp_picture_levels_tests: picture_levels_tests.cpp,
+// kp_line_clock_tests: line_clock_tests.cpp):
 // plain checks, as in radio_tests.cpp, a test signal made here, in grey or in colour, and what a decoder makes of it.
 #pragma once
 
@@ -76,13 +77,16 @@ struct Tv {
 inline constexpr Tv kNtscTv{kNtsc, 63.5556, kHalfLinesPerField, 6, 6, 9.4, 62.0, 3.579545e6, 5.3, 7.8, false};
 inline constexpr Tv kPalTv{kPal, 64.0, 625, 5, 5, 10.5, 62.5, 4433618.75, 5.6, 7.85, true};
 inline constexpr const Tv *kBothTv[] = {&kNtscTv, &kPalTv};
+// ... with lines of whole samples (NTSC's 1271, not 1271.11; PAL's are 1280): a still picture is then the same in every
+// frame, where on the other a line of it moves by up to a sample from one to the next, its sync and picture together
+inline constexpr Tv kStillNtscTv = [] { Tv tv = kNtscTv; tv.line_us = 63.55; return tv; }();
+inline constexpr const Tv *kBothStillTv[] = {&kStillNtscTv, &kPalTv};
 // A decoder takes about this long to lock on, in seconds: a signal has a picture for every field after that.
 constexpr double kLockS = 0.1;
 
 // Where an edge of the signal is that falls between two samples: on the nearest one, or (exact) where it is, the
 // sample it falls in taking part of the level either side. An NTSC line is 1271.11 samples long, so on whole ones a
-// line of a still picture moves by up to a sample from one frame to the next, its sync and its picture together, which
-// a transmitter's does not: where pictures of different frames are compared, the signal has to be exact.
+// line lies up to half a sample off its place: exact, where it is measured how evenly the lines lie.
 enum class Edges { whole, exact };
 
 struct Signal {
@@ -90,19 +94,12 @@ struct Signal {
   Edges edges = Edges::whole;
   // [from, to) in samples, as far as it lies inside the signal
   void put(double from, double to, float level) {
-    if (edges == Edges::exact) return put_exact(from, to, [level](double) { return level; });
-    const int64_t a = std::max<int64_t>(0, std::llround(from));
-    const int64_t b = std::min<int64_t>(static_cast<int64_t>(d.size()), std::llround(to));
-    for (int64_t i = a; i < b; i++) d[i] = level;
-  }
-  // ... exactly, a sample that is partly in it by that part, at the level the middle of each has: level(sample)
-  template <class Level>
-  void put_exact(double from, double to, Level level) {
+    if (edges == Edges::whole) from = std::round(from), to = std::round(to);
     const int64_t a = std::max<int64_t>(0, static_cast<int64_t>(std::floor(from)));
     const int64_t b = std::min<int64_t>(static_cast<int64_t>(d.size()), static_cast<int64_t>(std::ceil(to)));
     for (int64_t i = a; i < b; i++) {
       const double part = std::min(to, i + 1.0) - std::max(from, static_cast<double>(i));
-      d[i] += static_cast<float>(part) * (level(i + 0.5) - d[i]);
+      d[i] = part >= 1 ? level : d[i] + static_cast<float>(part) * (level - d[i]);
     }
   }
 };
@@ -169,24 +166,16 @@ inline const DecoderStats &clean() {
 // A picture that differs from line to line and across each line: diagonal stripes. Moving: from one field to the
 // next as well (the stripes go down), so that a line out of place or a frame's line from the wrong field shows.
 // Still: the same in every frame (a line's place in its frame sets them, not its number).
-inline Signal stripes(double seconds, bool moving, const Tv &tv = kNtscTv, Edges edges = Edges::whole) {
+inline Signal stripes(double seconds, bool moving, const Tv &tv = kNtscTv) {
   return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
-    const double ph0 = static_cast<double>(moving ? line : line % tv.per_field) * 0.71;
-    const auto level = [&](double us) {
-      return static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(us * 0.9 + ph0)));
-    };
-    if (edges == Edges::exact)
-      s.put_exact(start + tv.pic0 * kUs, start + tv.pic1 * kUs, [&](double i) { return level((i - start) / kUs); });
-    else
-      for (double us = tv.pic0; us < tv.pic1; us += 0.05) s.put(start + us * kUs, start + (us + 0.05) * kUs, level(us));
-  }, tv, edges);
+    for (double us = tv.pic0; us < tv.pic1; us += 0.05) {
+      const double ph = us * 0.9 + static_cast<double>(moving ? line : line % tv.per_field) * 0.71;
+      s.put(start + us * kUs, start + (us + 0.05) * kUs, static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(ph))));
+    }
+  }, tv);
 }
-inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv, Edges edges = Edges::whole) {
-  return stripes(seconds, true, tv, edges);
-}
-inline Signal still_stripes(double seconds, const Tv &tv = kNtscTv, Edges edges = Edges::whole) {
-  return stripes(seconds, false, tv, edges);
-}
+inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv) { return stripes(seconds, true, tv); }
+inline Signal still_stripes(double seconds, const Tv &tv = kNtscTv) { return stripes(seconds, false, tv); }
 
 // ---------------------------------------------------------------------------------------- its pictures
 
@@ -265,6 +254,23 @@ inline bool same_pictures(const std::vector<Picture> &a, const std::vector<Pictu
       if (std::abs(x[k] - y[k]) > within) return false;
   }
   return true;
+}
+
+// The whole signal, sync and picture alike, moved by by(seconds) MHz. A transmitter whose video input is AC-coupled
+// does that when the picture's brightness changes: seen from a camera pointed at a light flashing at 7 Hz, which
+// moved the sync by 1.3 times its depth with every flash (a Pixel 8 Pro's log, 2026-11-25).
+inline Signal moved(Signal s, const std::function<double(double)> &by) {
+  for (size_t i = 0; i < s.d.size(); i++) s.d[i] += static_cast<float>(by(static_cast<double>(i) / kFs));
+  return s;
+}
+
+// ... for a camera under a bright sky over dark ground: down by mhz through the upper part of every field and up again
+// through the lower
+inline std::function<double(double)> sliding(double mhz) {
+  return [=](double t) {
+    const double ph = t * 59.94 - std::floor(t * 59.94);  // 0..1 through a field
+    return -mhz * (ph < 0.45 ? ph / 0.45 : (1 - ph) / 0.55);
+  };
 }
 
 // The signal as a receiver far from the transmitter gives it, from t0 to t1 (seconds). The discriminator is
