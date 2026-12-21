@@ -1,7 +1,7 @@
 // kp_burst_lock_tests: the colour reference by itself (burst_lock.h), on bursts made here (ctest: "burst_lock.*"):
 // how calm a moderately noisy signal's colour is drawn, which way the bursts are taken, and the reference's drift:
-// bounded through noise, kept through a fade, and found by a noisy signal; and PAL's reference half a turn off,
-// turned. (The decoder's colour in noise: weak_signal_tests.cpp.) Its checks and its noise are decoder_tests.h's.
+// bounded through noise, kept through a fade, and found by a noisy signal; and that PAL's reference is not held half
+// a turn off. (The decoder's colour in noise: weak_signal_tests.cpp.) Its checks and its noise are decoder_tests.h's.
 //
 //   kp_burst_lock_tests              every case; exits 1 if any fails
 //   kp_burst_lock_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -203,16 +203,16 @@ constexpr int64_t kPalSecond = 15625;               // PAL lines
 constexpr Lines kPalClean{60, 0.25f, 0, 0.002f};    // bursts without noise
 constexpr Lines kPalShaky{60, 0.25f, 0.1, 0.002f};  // 0.4 rad of phase noise on each
 
-// PAL's colour reference half a turn off the subcarrier is turned (burst_lock.h; in the whole decoder:
-// weak_signal_tests.cpp). Clean PAL bursts of 0.25 MHz, 45 degrees either side of a subcarrier 0.02 rad a line off
+// PAL's colour reference is not held half a turn off the subcarrier (burst_lock.h: it follows two lines' bursts at a
+// time; in the whole decoder: weak_signal_tests.cpp). Clean PAL bursts of 0.25 MHz, 45 degrees either side of a subcarrier 0.02 rad a line off
 // the nominal, by turns: half a second of them, then 1000 lines without any and the subcarrier's phase jumped by each
 // 64th of a turn in turn (a camera switched off and on), then a second more. After every jump the picture is in
-// colour with each line's V switch read right inside 150 lines, and stays so, the reference then within 0.05 rad of
-// the subcarrier. (Before, the 14 jumps within 45 degrees of half a turn left it without colour for the whole
-// second, the reference 2.97 rad off and every V switch read wrong.) And a reference that is right is not turned by
-// noise: five seconds of bursts with a phase noise of 0.4 rad, in colour all the way, and never as much as a quarter
-// turn off.
-static void a_pal_reference_half_a_turn_off_is_turned() {
+// colour with each line's V switch read right inside 30 lines (10 at the slowest), and stays so, the reference then
+// within 0.05 rad of the subcarrier. (Followed line by line, the 14 jumps within 45 degrees of half a turn left it
+// without colour for the whole second, the reference 2.97 rad off and every V switch read wrong; a watch for half a
+// turn that turned it took 90 lines.) And a reference that is right holds through noise: five seconds of bursts with
+// a phase noise of 0.4 rad, in colour all the way, and never as much as a quarter turn off.
+static void a_pal_reference_is_not_held_half_a_turn_off() {
   constexpr uint64_t kSeed = 0x9e3779b97f4a7c15ull;
   int64_t slowest = 0, stuck = 0;
   double worst = 0;
@@ -224,7 +224,7 @@ static void a_pal_reference_half_a_turn_off_is_turned() {
     s.jump = 2 * M_PI * k / 64;
     s.run(kPalSecond, kPalClean);
     const int64_t took = std::max(s.grey_until, s.v_wrong_until);
-    const bool one = before && took < 150 && s.furthest < 0.05;
+    const bool one = before && took < 30 && s.furthest < 0.05;
     CHECK(one);
     stuck += took == kPalSecond;
     slowest = std::max(slowest, took);
@@ -234,7 +234,7 @@ static void a_pal_reference_half_a_turn_off_is_turned() {
                    "of %lld; the reference up to %.2f rad off\n", k, (long long)s.grey_until,
                    (long long)s.v_wrong_until, (long long)kPalSecond, s.furthest);
   }
-  if (shown(stuck == 0 && slowest < 150))
+  if (shown(stuck == 0 && slowest < 30))
     std::fprintf(stderr, "  PAL, 64 jumps of the subcarrier: %lld left without colour or with the V switch wrong for "
                  "the whole second; right again within %lld lines, the reference then at most %.3f rad off\n",
                  (long long)stuck, (long long)slowest, worst);
@@ -256,7 +256,7 @@ static const TestCase kCases[] = {
     KP_CASE(and_without_the_hold),
     KP_CASE(a_fade_keeps_the_drift),
     KP_CASE(a_noisy_signal_comes_into_colour),
-    KP_CASE(a_pal_reference_half_a_turn_off_is_turned),
+    KP_CASE(a_pal_reference_is_not_held_half_a_turn_off),
 };
 
 int main(int argc, char **argv) {

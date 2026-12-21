@@ -21,26 +21,27 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
   }
   pal_v = false;
   if (mean) return follow_mean(b, mag, burst.noise, pred, li);
-  double e = std::arg(b * std::polar(1.f, static_cast<float>(-pred)));
-  double ref = pred;  // the reference this burst is taken against
+  const cf d = b * std::polar(1.f, static_cast<float>(-pred));  // the burst against the reference
+  double e = std::arg(d);
   if (_pal) {
-    // A reference half a turn off (see the header) is turned, and this burst taken against it as turned.
-    if (_half.add(e)) {
-      ref += M_PI;
-      e = std::remainder(e - M_PI, 2 * M_PI);
-    }
     // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg
     // in U/V) lands at -45, a V-switched line's (225 deg) at +45.
     pal_v = e > 0;
     e += pal_v ? -M_PI / 4 : M_PI / 4;
   }
   if (_last_line < 0) {
-    _phase = ref + e;
+    _phase = pred + e;
+  } else if (_pal && li - _last_line == 1) {
+    // this line's burst and the last line's together: their sum is on the subcarrier (see the header)
+    const double pair = std::arg(d + _last_d);
+    _phase = pred + kPairStep * pair;
+    drift(kPairDrift * pair, li);
   } else {
-    _phase = ref + 0.2 * e;
+    _phase = pred + 0.2 * e;
     drift(0.01 * e, li);
   }
   _phase = std::remainder(_phase, 2 * M_PI);
+  _last_d = d;
   note(li, mag, static_cast<float>(std::fabs(e)));
   _size = _mag;
   // a burst near the expected size (~1/4 of the sync depth) and steady, in a signal whose sync is not too noisy

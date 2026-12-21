@@ -479,13 +479,13 @@ static void a_noisy_signal_keeps_its_colour() {
 
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
 
-// PAL's colour reference half a turn off the subcarrier is turned (burst_lock.h; the reference by itself:
+// PAL's colour reference is not held half a turn off the subcarrier (burst_lock.h; the reference by itself:
 // burst_lock_tests.cpp), here in the whole decoder: PAL's colour bars, 0.2 s of nothing but noise, then the bars of
 // a camera switched on (its lines and its subcarrier begin anew, at full strength; the decoder keeps its colour
 // reference through an acquisition of the same standard), with the new subcarrier at each of eight phases against
 // the old (a sample later each time: 80 degrees), through the notch chain and the comb filter: the picture is in
-// colour again, the bars at the colours sent. (Before, the phases nearest half a turn stayed grey to the signal's
-// end, their bars 56 levels off: a reference half a turn off, the bursts' mean error 1.75 rad.)
+// colour again, the bars at the colours sent. (Followed line by line, the phases nearest half a turn stayed grey to
+// the signal's end, their bars 56 levels off: a reference half a turn off, the bursts' mean error 1.75 rad.)
 static void pal_colour_comes_back_when_a_camera_restarts() {
   const Tv &tv = kPalTv;
   const Signal before = bar_video(tv, 0.4), after = bar_video(tv, 0.6);

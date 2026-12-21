@@ -46,24 +46,27 @@
 // each). That is all that bounds it where bursts are followed line by line through noise (PAL, or without the
 // hold).
 //
-// PAL: a reference half a turn off. Which of its two bursts a line has is read from the side of the reference the
-// burst lies on, which is right within 45 degrees of the subcarrier, and from as far as 135 the loop still pulls in.
-// Within 45 degrees of half a turn off, though, each line is taken for the other kind: its burst is then found 90
-// degrees off, one way and the other by turns, the steps cancel, and the loop is pulled to exactly half a turn off
-// and held there, the errors too large for the colour killer and every V switch read wrong. That is one phase in
-// four, and the reference is anywhere against the subcarrier when a signal comes up at full strength whose bursts
-// were not there to follow: a camera or a transmitter switched on (a battery changed), another one on the channel.
-// (A re-acquisition of the same standard keeps the reference.) 7 of 32 such restarts of the test signal stayed
-// grey. Noise shakes the loop out of it, the sooner the more there is: a signal that fades back in comes back in
-// colour, and one that is suddenly there with its carrier 20 dB over the noise was grey for a third of a second on
-// average, at 12 dB for 30 ms; at 30 dB and over, for as long as it lasted.
-// But both kinds of burst lie 45 degrees from the reference that is right, and as far from straight across for the
-// one half a turn off: the cosine of a burst's angle against the reference is 0.7 on every line of the one, -0.7 of
-// the other, and 0 on average for noise. Its mean over the last twenty lines or so (HalfTurn) under kTurn says the
-// reference is half a turn off, and it is turned: colour is back some 90 lines after such a signal begins.
+// PAL: the reference follows two lines' bursts at a time. Which of its two bursts a line has is read from the side
+// of the reference the burst lies on, which is right within 45 degrees of the subcarrier. Followed line by line by
+// that reading, the burst's error taken 45 degrees back from where it lies, a reference within 45 degrees of half a
+// turn off is held there: each line is taken for the other kind, its burst found 90 degrees off, one way and the
+// other by turns, and the steps cancel. The errors are too large for the colour killer and every V switch is read
+// wrong. That is one phase in four, and the reference is anywhere against the subcarrier when a signal comes up at
+// full strength whose bursts were not there to follow: a camera or a transmitter switched on (a battery changed),
+// another one on the channel. (A re-acquisition of the same standard keeps the reference.) 7 of 32 such restarts of
+// the test signal stayed grey; noise shakes the loop out of it, so a signal 20 dB over the noise was grey for a third
+// of a second on average, one at 30 dB and over for as long as it lasted.
+// But a line's burst and the one before it lie either side of the subcarrier, whatever the reference: their sum is
+// on the subcarrier, so following it leaves a reference half a turn off at once, and only a reference that is right
+// is held. The V switch is still read line by line. Each burst is in two such sums, so the reference follows them by
+// kPairStep, half of a line's own fifth: by a fifth the reference's noise rose a quarter over line by line's (0.23
+// rad rms against 0.19 with 0.4 rad of noise on each burst); by a tenth it is a little less (0.17), and the colour
+// lasts further into the noise (with 0.6 rad, grey for 48 % of the lines where line by line was for 59 %). Colour is
+// back within 10 lines of a jump of the subcarrier (a watch for half a turn that turned the reference, tried first,
+// took 90).
+// A line whose last burst was not the line before's (none measured, or the start) is followed by itself as before.
 #pragma once
 #include <algorithm>
-#include <cmath>
 #include <complex>
 #include <cstdint>
 
@@ -199,25 +202,9 @@ private:
     bool leads() const { return lost == 0 || lost == kFade; }
   };
 
-  // PAL: whether the reference is half a turn off (see the top). `side`: the cosine of the bursts' angle against
-  // the reference, its mean over the last twenty lines or so (kSideStep a line); under kTurn the reference is half a
-  // turn off. (Noise alone, whose mean swings 0.11 either way, gets there once in a million lines, and a turn changes
-  // nothing for it; a reference that is right, never: not in 20 million lines with 1.5 rad of phase noise on the
-  // bursts.)
-  struct HalfTurn {
-    static constexpr float kSideStep = 0.05f, kTurn = -0.5f;
-    float side = 0;
-    // e: a burst's angle against the reference, rad. Is the reference to be turned half a turn? If so, the mean is
-    // then against it as turned: the other way round, cos(e - pi) being -cos(e).
-    bool add(double e) {
-      side += kSideStep * (static_cast<float>(std::cos(e)) - side);
-      if (side < kTurn) {
-        side = -side;
-        return true;
-      }
-      return false;
-    }
-  };
+  // PAL: the reference follows each two lines' bursts together, by kPairStep of their error, and its drift by
+  // kPairDrift of it (see the top).
+  static constexpr double kPairStep = 0.1, kPairDrift = 0.005;
 
   // The reference's drift follows a phase error of e rad, found on line `line` (before note() has it): by e over
   // the lines since the last burst, and kept within kDriftMost (see the top).
@@ -242,7 +229,7 @@ private:
   BurstsOverNoise _bursts;
   bool _mean = false;            // the last burst was taken by Way::mean, into ...
   BurstsMean _avg;               // ... the mean of the bursts since that began
-  HalfTurn _half;                // PAL: is the reference half a turn off?
+  std::complex<float> _last_d{};  // PAL: the last burst, against the reference predicted for it
 };
 
 }  // namespace kp
