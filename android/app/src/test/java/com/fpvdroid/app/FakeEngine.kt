@@ -380,6 +380,7 @@ class FakeEngine : Engine, Recorder {
     private var recAsked: Pair<Double, String>? = null   // seconds, prefix
     private var recBusy = ""
     private var recDoneS = 0.0
+    private var recWritingOut = false
     private var recWritten = 0.0
     private var recTotalS = 0.0
     private var recLast = ""
@@ -400,10 +401,14 @@ class FakeEngine : Engine, Recorder {
         for (end in listOf(".pk48", ".seq")) java.io.File(prefix + end).writeBytes(ByteArray(bytes) { it.toByte() })
     }
 
-    /** The recording under way has taken all of its seconds, and [share] of them is written out (the rest held). */
-    @Synchronized fun recordingWritesOut(share: Double) {
+    /**
+     * The recording under way has taken all of its seconds ([cutShort]: as many as it had when the radio cut it
+     * short), and [share] of them is written out (the rest held).
+     */
+    @Synchronized fun recordingWritesOut(share: Double, cutShort: Boolean = false) {
         check(recBusy.isNotEmpty()) { "recordingWritesOut: none under way" }
-        recDoneS = recTotalS
+        if (!cutShort) recDoneS = recTotalS
+        recWritingOut = true
         recWritten = share
     }
 
@@ -423,6 +428,7 @@ class FakeEngine : Engine, Recorder {
         recBusy = ""
         recDoneS = 0.0
         recTotalS = 0.0
+        recWritingOut = false
         recWritten = 0.0
     }
 
@@ -435,7 +441,7 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun recording(): String = JSONObject().apply {
         put("waiting", recAsked?.second ?: ""); put("busy", recBusy); put("done_s", recDoneS); put("total_s", recTotalS)
-        put("written", recWritten)
+        put("writing_out", recWritingOut); put("written", recWritten)
         put("last", recLast); put("last_end", recLastEnd)
     }.toString()
     @Synchronized override fun setSurface(surface: Surface?) = rec("setSurface", surface != null)

@@ -1,16 +1,11 @@
 // fpvDROID radio: the watch's debug recording, the samples as they came in (Radio::record(), the Signal tab's IQ
 // capture, for kp_replay).
 #pragma once
-#include <atomic>
-#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
-#include <vector>
 
 namespace kp {
 
@@ -29,16 +24,17 @@ namespace kp {
 // Three threads share the work, so that the DSP thread never waits for the storage. 320 MB a second of words at
 // 40 MS/s is more than some phones' storage takes: written as they came (two .cs16 files, from the DSP thread, up to
 // 1.1.0) an LG G7 took the first 3 s of a 10 s capture into Android's cache, then held the DSP thread up, which lost
-// half of every 100 ms of the live stream and of the recording (19 % and 38 % of the banks). Now:
-//  - the DSP thread copies a bank's words onto a queue (kRawQueueBytes at most);
+// half of every 100 ms of the live stream and of the recording (19 % and 38 % of the banks). Now each recording has
+// its own two threads and two queues (thread_queue.h, recording.cpp's Take):
+//  - the DSP thread copies a bank's words onto the first queue (kRawQueueBytes of them at most);
 //  - the packer takes them from there and packs them (pk48 leaves 1.3 to 3.3 times fewer bytes, more for a weak
-//    signal), into chunks of kChunkBytes held in memory, as many as the packed budget allows: half of the memory the
-//    phone has free when the recording begins (/proc/meminfo's MemAvailable), kPackedMost at most;
+//    signal) into chunks of kChunkBytes, onto the second queue: as many as the packed budget allows, half of the
+//    memory the phone has free when the recording begins (/proc/meminfo's MemAvailable), kPackedMost at most;
 //  - the writer writes the chunks out as fast as the storage takes them, and gives their memory back.
 // So a capture the storage cannot keep up with is held in memory, and written out after the stream part of it has
-// ended. Only when the packed budget is full too does the packer wait, the queue fill, and the DSP thread leave a bank
-// out of the recording, and of it alone: the picture goes on. Such a bank is counted (left_out) and shows in the .seq
-// as a bank lost on the way.
+// ended. Only when the packed budget is full too does the packer wait, the first queue fill, and the DSP thread leave
+// a bank out of the recording, and of it alone: the picture goes on. Such a bank is counted (left_out) and shows in
+// the .seq as a bank lost on the way.
 //  - A request is taken up by the next bank (only a watch gives banks), and its seconds are counted at that bank's
 //    rate: whole banks from there, the last one cut to fit, a bank left out counting as one written. The .json's
 //    rate, centre and shift are that first bank's (a retune or a fallback to 20 MS/s during a recording goes on into
@@ -54,9 +50,9 @@ namespace kp {
 //    waits for them.
 //
 // progress() says how the recordings stand, for the app (Radio::recording_json, the Signal tab's IQ capture): the
-// request waiting, the recording under way and how far it has got (its seconds of the stream taken, and then the
-// share of it written out), and how the last one ended. A recording is under way until its files are written and
-// closed.
+// request waiting, the recording under way and how far it has got (its seconds of the stream taken; then, once all
+// are, the share of them written out), and how the last one ended. A recording is under way until its files are
+// written and closed.
 //
 // request() and progress() are for any thread; bank() and close() are the DSP thread's (close() once it has stopped).
 class Recording {
@@ -85,17 +81,16 @@ public:
     std::string waiting;             // the request waiting for a bank to take it up ("": none)
     std::string busy;                // the recording under way ("": none)
     double done_s = 0, total_s = 0;  // ... the seconds of it taken, of those it will have
+    bool writing_out = false;        // ... all of them taken (or cut short), the rest being written out
     double written = 0;              // ... the share of what was taken that is written out (0..1)
     std::string last;                // the last recording to end ("": none yet)
     End last_end = End::None;        // ... and how
-    uint64_t left_out = 0;           // banks left out of the one under way, or else the last (see above)
   };
 
   // The tests' own limits: raw_bytes, the most of the words queued; packed_bytes, the packed budget (0: half of the
   // phone's free memory, as above).
-  explicit Recording(size_t raw_bytes = kRawQueueBytes, size_t packed_bytes = 0)
-      : _raw_bytes(raw_bytes), _packed_asked(packed_bytes) {}
-  ~Recording() { close(), join(); }
+  explicit Recording(size_t raw_bytes = kRawQueueBytes, size_t packed_bytes = 0);
+  ~Recording();
   Recording(const Recording &) = delete;
   Recording &operator=(const Recording &) = delete;
 
@@ -109,74 +104,15 @@ public:
   Progress progress();
 
 private:
-  // A bank's words on the way to the packer.
-  struct Queued {
-    std::vector<uint64_t> words;  // a bank's worth: n of the stream's, room for the rest
-    size_t n = 0;
-    uint32_t seq = 0;
-  };
-  // Packed banks on the way to the writer.
-  struct Chunk {
-    std::unique_ptr<uint8_t[]> bytes;  // kChunkBytes
-    size_t used = 0;
-    std::vector<uint32_t> seqs;  // its banks' numbers
-    uint64_t samples = 0;        // the stream's in them
-  };
+  class Take;  // one recording: its files, its queues, its packer and writer (recording.cpp)
   bool begin(const Stream &s, size_t bank);
-  void join();  // the packer and the writer, once they are done
-  void end(End how);  // the DSP thread's part of the recording is over: the packer and the writer finish it
-  void pack_loop();   // the packer thread
-  void new_chunk(Chunk &c);  // c a fresh chunk, once the budget has room for it
-  void hand_on(Chunk &c);    // c to the writer
-  void write_loop();  // the writer thread
-  void write_back(bool last);  // what was written sent to the storage and let go from the cache (see the .cpp)
-  void finish();      // the writer's last: the files closed, the .json written
-  void ended(End how);  // under _m
 
-  std::mutex _m;  // the request, and what progress() reads but the atomics
+  const size_t _raw_bytes, _packed_bytes;
+  std::mutex _m;  // the request, the last recording, and _take's place (the DSP thread's to change)
   double _req_s = 0;
   std::string _req_prefix;
-
-  // the recording under way, the DSP thread's
-  bool _taking = false;  // its banks are being taken
-  size_t _bank = 0;      // samples in its banks (the first one's)
-  uint64_t _left = 0;
-  // ... and the packer's and the writer's (set up before they start)
-  FILE *_pk = nullptr, *_seq = nullptr;  // PREFIX.pk48, PREFIX.seq
-  std::string _prefix;
-  Stream _first{};  // the stream of its first bank
-  uint64_t _samples = 0;  // the samples written
-  double _end_gain_db = 0;  // the gain as of the last bank taken (the DSP thread's until end())
-  bool _write_failed = false;
-  int64_t _sent_to = 0, _freed_to = 0;  // the writer's: the .pk48 sent to the storage, and let go of, to here
-  double _ended_t = 0;  // when the DSP thread ended it (steady clock, s), for the log
-  std::thread _packer, _writer;
-
-  // between the DSP thread and the packer: the banks queued, buffers to take, and how the recording ends
-  const size_t _raw_bytes;
-  std::mutex _qm;
-  std::condition_variable _qcv;
-  std::deque<Queued> _q;
-  std::vector<std::vector<uint64_t>> _free;  // buffers packed, for the next banks
-  size_t _held = 0;                          // buffers there are (queued, being packed, free)
-  size_t _most_queued = 0;                   // the most queued at once, for the log
-  End _end = End::None;                      // set: no more banks come
-
-  // between the packer and the writer: the chunks packed, and how many may be held
-  const size_t _packed_asked;
-  std::mutex _cm;
-  std::condition_variable _ccv;
-  std::deque<Chunk> _chunks;
-  size_t _chunks_held = 0, _chunks_most = 0, _most_held = 0;  // held (queued or being written), allowed, the most held
-  bool _packed_all = false;  // the packer is done: no more chunks come
-
-  // for progress()
-  std::atomic<uint64_t> _done{0};      // samples taken, as of the last bank
-  std::atomic<uint64_t> _written{0};   // samples written out (or given up, a write having failed)
-  std::atomic<uint64_t> _left_out{0};  // banks left out (counted by the writer too, after a failed write)
-  uint64_t _total = 0;                 // the samples it will have
-  bool _busy = false;
-  std::string _last;
+  std::unique_ptr<Take> _take;  // the recording under way, or the last one, kept until the next begins
+  std::string _last;            // the one before _take
   End _last_end = End::None;
 };
 

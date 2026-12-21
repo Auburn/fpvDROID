@@ -156,8 +156,8 @@ public:
   // PREFIX.json + PREFIX.seq (kp_replay reads them; recording.h).
   void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
   // How record()'s recordings stand (Recording::Progress), for the app's IQ capture: any thread, the radio open or
-  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"written":0.8,"last":PREFIX or "",
-  // "last_end":"none", "whole", "cut" or "failed"}.
+  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"writing_out":true,"written":0.8,
+  // "last":PREFIX or "","last_end":"none", "whole", "cut" or "failed"}.
   std::string recording_json();
 
   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",

@@ -21,14 +21,13 @@ sealed interface CaptureState {
     data object Idle : CaptureState
     /** Asked for: it begins with the next samples of a watched channel (none come while scanning or sweeping). */
     data class Waiting(val name: String) : CaptureState
+    /** [doneS] of [totalS] seconds of the stream taken. */
+    data class Capturing(val name: String, val doneS: Double, val totalS: Double) : CaptureState
     /**
-     * [doneS] of [totalS] seconds of the stream taken; then, held in memory where the phone stores it more slowly
-     * than it comes, [written] of it (0..1) written out (native/radio/recording.h).
+     * All of it taken (or cut short), the rest, held in memory where the phone stores it more slowly than it came,
+     * being written out: [share] of it so far (0..1; native/radio/recording.h).
      */
-    data class Capturing(val name: String, val doneS: Double, val totalS: Double, val written: Double = 0.0) : CaptureState {
-        /** All of the stream taken, and the rest of it being written out. */
-        val writingOut get() = doneS >= totalS && written < 1.0
-    }
+    data class WritingOut(val name: String, val share: Double) : CaptureState
     /** Being put into its .zip in [DevFolder.PATH]: [share] of its samples so far. */
     data class Saving(val name: String, val share: Float) : CaptureState
     /**
@@ -55,8 +54,8 @@ data class DevState(val capture: CaptureState = CaptureState.Idle, val logs: Log
 /**
  * The radio's IQ recordings as [Engine.recording] says them (native/radio/recording.h, Recording::Progress), each by
  * its prefix (a path without endings; "": none): the request [waiting] for a watch's samples, the one under way
- * ([busy]) [doneS] of [totalS] seconds in and [written] of what it took (0..1) written out, and the last one to end
- * ([last]) and how ([lastEnd]).
+ * ([busy]) [doneS] of [totalS] seconds in, or [writingOut] the rest of it with [written] of it (0..1) written, and the
+ * last one to end ([last]) and how ([lastEnd]).
  */
 class RecordingProgress(o: JSONObject) {
     enum class End { NONE, WHOLE, CUT, FAILED }
@@ -65,6 +64,7 @@ class RecordingProgress(o: JSONObject) {
     val busy: String = o.optString("busy")
     val doneS = o.optDouble("done_s", 0.0)
     val totalS = o.optDouble("total_s", 0.0)
+    val writingOut = o.optBoolean("writing_out")
     val written = o.optDouble("written", 0.0)
     val last: String = o.optString("last")
     val lastEnd = End.entries.firstOrNull { it.name.equals(o.optString("last_end"), ignoreCase = true) } ?: End.NONE
@@ -159,7 +159,9 @@ internal class DevTools(
         }
         when (prefix) {
             rec.last -> ended(prefix, rec.lastEnd)
-            rec.busy -> captureState = CaptureState.Capturing(File(prefix).name, rec.doneS, rec.totalS, rec.written)
+            rec.busy -> captureState =
+                if (rec.writingOut) CaptureState.WritingOut(File(prefix).name, rec.written)
+                else CaptureState.Capturing(File(prefix).name, rec.doneS, rec.totalS)
             rec.waiting -> {}
             else -> {   // taken back, or another asked for in its place
                 asked = null

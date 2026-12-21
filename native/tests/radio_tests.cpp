@@ -558,6 +558,22 @@ static void queue_pop_gives_up_when_told_to_stop() {
   CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
 }
 
+// try_push() into a full queue loses the newest: it is left with the caller, buffer and all. With no room at all,
+// nothing goes in.
+static void queue_try_push_leaves_the_newest_out() {
+  ThreadQueue<std::vector<int>> q(1);
+  std::vector<int> a{1}, b{2, 3};
+  CHECK(q.try_push(a) && a.empty());
+  CHECK(!q.try_push(b) && b.size() == 2 && q.size() == 1);
+  const std::atomic<bool> stop{false};
+  std::vector<int> got;
+  CHECK(q.pop(got, 1, stop) && got == std::vector<int>{1});
+  CHECK(q.try_push(b) && q.size() == 1);
+  ThreadQueue<int> none(0);
+  int v = 5;
+  CHECK(!none.try_push(v) && none.size() == 0);
+}
+
 // --------------------------------------------------------------------------------------------- HdzGain
 // HDZero's gain follows the level: still inside kLow..kHigh; outside, towards kTarget in whole dB, at most kUp up and
 // kDown down; within the receiver's range, and no higher than kTop. (Which stretches it is given is GainControl's:
@@ -753,13 +769,16 @@ static void recording_packs_both_paths_then_its_json() {
   g = r.progress();  // under way: how far, in the seconds of its first bank's rate
   CHECK(g.waiting.empty() && g.busy == pre && g.last.empty() && g.last_end == Recording::End::None);
   CHECK(std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12 && std::fabs(g.total_s - 39062 / 40e6) < 1e-12);
+  CHECK(!g.writing_out);
   Recording::Stream last = s;
   last.centre_hz = 5775e6, last.gain_db = 9;
   seq += 2;  // (two banks lost before this one)
   r.bank(last, seq++, w.data(), kRecBank);
+  g = r.progress();  // all of it taken: being written out, or written
+  CHECK(g.busy.empty() ? g.last == pre : g.busy == pre && g.writing_out && g.done_s == g.total_s);
   CHECK(rec_ended(r, pre));
   g = r.progress();  // ended whole: its .json is written by now
-  CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && g.last_end == Recording::End::Whole && g.left_out == 0);
+  CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && !g.writing_out && g.last_end == Recording::End::Whole);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
         "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"pk48\":\"watch.pk48\",\"path\":\"ab\","
@@ -833,22 +852,21 @@ static void recording_leaves_out_what_the_queue_has_no_room_for() {
   r.request(1.0 / 1024, pre);  // 10 banks
   for (int i = 0; i < 9; i++) r.bank(s, seq++, w.data(), kRecBank);
   Recording::Progress g = r.progress();
-  CHECK(g.busy == pre && g.left_out == 9 && std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12);
+  CHECK(g.busy == pre && std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12);
   r.bank(s, seq++, w.data(), kRecBank);
   CHECK(rec_ended(r, pre));
-  g = r.progress();
-  CHECK(g.last_end == Recording::End::Whole && g.left_out == 10);
+  CHECK(r.progress().last_end == Recording::End::Whole);
   CHECK(file_size(pre + ".pk48") == static_cast<long long>(wsdr::pk48::kFileHeader) && file_size(pre + ".seq") == 0);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
         "\"samples\":0,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"full.pk48\",\"path\":\"ab\","
         "\"dma\":4,\"seq\":\"full.seq\",\"bank_samples\":4096,\"left_out\":10}\n");
-  // the next one starts afresh
+  // the next one starts afresh: its own bank left out, cut short
   r.request(1.0 / 1024, d / "next");
-  CHECK(r.progress().left_out == 10);
   r.bank(s, seq++, w.data(), kRecBank);
-  CHECK(r.progress().left_out == 1);
   r.close();
+  CHECK(rec_ended(r, d / "next"));
+  CHECK(file_text(d / "next.json").find(",\"left_out\":1,\"cut_short\":true}") != std::string::npos);
 }
 
 // A request waits for the recording under way (until its file is written), the last one asked counts and seconds 0
@@ -881,6 +899,8 @@ static void recording_requests_wait_and_close_cuts_short() {
   r.bank(s, seq++, w.data(), kRecBank);
   r.request(1.0 / 1024, d / "fourth");  // waits
   r.close();
+  g = r.progress();  // cut short two banks in: being written out, not still being taken (or written already)
+  CHECK(g.busy.empty() ? g.last == d / "third" : g.busy == d / "third" && g.writing_out && g.done_s < g.total_s);
   CHECK(rec_ended(r, d / "third"));
   CHECK(file_size(d / "second.pk48") < 0);
   CHECK(file_text(d / "third.json") ==  // its gain the last bank's; cut_short
@@ -1802,6 +1822,7 @@ int main(int argc, char **argv) {
   queue_full_carries_the_lost_samples_on();
   queue_buffers_go_round();
   queue_pop_gives_up_when_told_to_stop();
+  queue_try_push_leaves_the_newest_out();
   recording_packs_both_paths_then_its_json();
   recording_without_its_seq();
   recording_leaves_out_what_the_queue_has_no_room_for();

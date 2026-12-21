@@ -148,6 +148,10 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         val name = File(asked()).name
         fake.recordingRuns(doneS = 0.5)
         advance(300)
+        // cut short with some of it still in memory: written out, not still being captured
+        fake.recordingWritesOut(0.3, cutShort = true)
+        advance(300)
+        assertEquals("Writing to the phone, 30%", words(R.string.dev_capture))
         unplug(adapter)   // the radio closes: what was written stays, its .json saying it was cut short
         settle()
         assertEquals(UsbLink.State.NO_ADAPTER, link.state)

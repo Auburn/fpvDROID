@@ -1,8 +1,12 @@
 #include "recording.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <thread>
+#include <vector>
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <fcntl.h>
 #define KP_WRITE_BACK 1
@@ -10,6 +14,7 @@
 
 #include "capture_pack.h"
 #include "log.h"
+#include "thread_queue.h"
 
 namespace kp {
 
@@ -29,56 +34,275 @@ size_t packed_budget() {
   if (!kb) return Recording::kPackedUnknown;
   return static_cast<size_t>(std::min<unsigned long long>(kb * 1024 / 2, Recording::kPackedMost));
 }
+
+// A bank's words on the way to the packer: a bank's worth, n of them the stream's.
+struct Raw {
+  std::vector<uint64_t> words;
+  size_t n = 0;
+  uint32_t seq = 0;
+};
+
+// Packed banks on the way to the writer.
+struct Chunk {
+  std::unique_ptr<uint8_t[]> bytes;  // Recording::kChunkBytes
+  size_t used = 0;
+  std::vector<uint32_t> seqs;  // its banks' numbers
+  uint64_t samples = 0;        // the stream's in them
+};
+
+// PREFIX.pk48 and PREFIX.seq, the writer's: chunks appended as they come, and what is written sent on to the storage
+// and let go from Android's cache every kWriteBackBytes (write_back). Left to itself, the cache takes in all of a
+// capture (2 GB for 10 s of a strong signal on an LG G7), and the phone has to reclaim it while the stream goes on.
+class PackedFile {
+public:
+  ~PackedFile() { close(); }
+  // The .pk48 with its file header (its banks `bank` words long), and the .seq if it can be. False: no .pk48.
+  bool open(const std::string &prefix, size_t bank) {
+    _pk = std::fopen((prefix + ".pk48").c_str(), "wb");
+    if (!_pk) return false;
+    std::setvbuf(_pk, nullptr, _IOFBF, 1 << 20);
+    uint8_t header[wsdr::pk48::kFileHeader];
+    capture_header(header, bank);
+    _failed = std::fwrite(header, 1, sizeof header, _pk) != sizeof header;
+    _seq = std::fopen((prefix + ".seq").c_str(), "wb");
+    _with_seq = _seq != nullptr;
+    return true;
+  }
+  bool with_seq() const { return _with_seq; }  // (a .seq opened: it says so after close() too)
+  uint64_t samples() const { return _samples; }  // the stream's written
+  // False: not written, the write having failed now or before (logged once).
+  bool append(const Chunk &c, const std::string &prefix) {
+    if (!_failed && std::fwrite(c.bytes.get(), 1, c.used, _pk) != c.used) {
+      KP_LOGE("record: cannot write %s.pk48: the rest of it left out", prefix.c_str());
+      _failed = true;
+    }
+    if (_failed) return false;
+    _samples += c.samples;
+    if (_seq && !c.seqs.empty()) std::fwrite(c.seqs.data(), 4, c.seqs.size(), _seq);
+    if ((_since += c.used) >= Recording::kWriteBackBytes) write_back(), _since = 0;
+    return true;
+  }
+  void close() {
+    if (!_pk) return;
+    if (!_failed) write_back(), settle(_freed_to, _sent_to);
+    std::fclose(_pk), _pk = nullptr;
+    if (_seq) std::fclose(_seq), _seq = nullptr;
+  }
+
+private:
+  // The stretch written since the last call sent to the storage, and the one before it, waited for, let go.
+  void write_back() {
+#ifdef KP_WRITE_BACK
+    if (std::fflush(_pk) != 0) return;
+    const off_t at = ftello(_pk);
+    if (at < 0) return;
+    if (at > _sent_to) sync_file_range(fileno(_pk), _sent_to, at - _sent_to, SYNC_FILE_RANGE_WRITE);
+    settle(_freed_to, _sent_to);
+    _freed_to = _sent_to, _sent_to = at;
+#endif
+  }
+  // [from, to) of the .pk48 waited for on its way to the storage, and let go from the cache.
+  void settle(int64_t from, int64_t to) {
+#ifdef KP_WRITE_BACK
+    if (to <= from) return;
+    const int fd = fileno(_pk);
+    sync_file_range(fd, from, to - from,
+                    SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
+    posix_fadvise(fd, from, to - from, POSIX_FADV_DONTNEED);
+#else
+    (void)from, (void)to;
+#endif
+  }
+
+  FILE *_pk = nullptr, *_seq = nullptr;
+  bool _with_seq = false, _failed = false;
+  uint64_t _samples = 0;
+  size_t _since = 0;                    // bytes appended since the last write_back()
+  int64_t _sent_to = 0, _freed_to = 0;  // the .pk48 sent to the storage, and let go of, to here
+};
+
+// The .json beside the .pk48 (recording.h).
+void write_json(const std::string &prefix, const Recording::Stream &first, uint64_t samples, double gain_db,
+                bool with_seq, size_t bank, uint64_t left_out, bool cut) {
+  FILE *j = std::fopen((prefix + ".json").c_str(), "w");
+  if (!j) return;
+  const std::string base = prefix.substr(prefix.find_last_of("/\\") + 1);
+  std::fprintf(j, "{\"format\":\"pk48\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"
+               "\"source\":\"fpvDROID watch\",\"gain_db\":%.0f,\"pk48\":\"%s.pk48\",\"path\":\"ab\",\"dma\":4",
+               first.fs, first.centre_hz, first.shift_hz, (unsigned long long)samples, gain_db, base.c_str());
+  if (with_seq) std::fprintf(j, ",\"seq\":\"%s.seq\"", base.c_str());
+  std::fprintf(j, ",\"bank_samples\":%zu,\"left_out\":%llu", bank, (unsigned long long)left_out);
+  if (cut) std::fprintf(j, ",\"cut_short\":true");
+  std::fprintf(j, "}\n");
+  std::fclose(j);
+}
 }  // namespace
 
-void Recording::request(double seconds, const std::string &prefix) {
-  std::lock_guard<std::mutex> l(_m);
-  _req_s = seconds;
-  _req_prefix = prefix;
-}
-
-// The words copied onto the queue, or the bank left out when the queue is full: the DSP thread never waits for the
-// packer.
-void Recording::bank(const Stream &s, uint32_t seq, const uint8_t *words, size_t n) {
-  if (!_taking && !begin(s, n)) return;
-  const size_t ns = static_cast<size_t>(std::min<uint64_t>(std::min(n, _bank), _left));
-  std::vector<uint64_t> buf;
-  bool room = false;
-  {
-    std::lock_guard<std::mutex> l(_qm);
-    if (!_free.empty()) {
-      buf = std::move(_free.back());
-      _free.pop_back();
-      room = true;
-    } else if ((_held + 1) * 8 * _bank <= _raw_bytes) {
-      _held++;  // (a new one: taken outside the lock)
-      room = true;
+// One recording, from the bank that takes its request up until its files are written: the DSP thread's banks queued
+// (bank, end), packed on a thread of its own, written out on another. Its own file that cannot be opened: it ends at
+// once, Failed, with no threads.
+class Recording::Take {
+public:
+  Take(std::string prefix, const Stream &first, double seconds, size_t bank, size_t raw_bytes, size_t packed_bytes)
+      : prefix(std::move(prefix)), _first(first), _bank(bank), _total(static_cast<uint64_t>(seconds * first.fs)),
+        _left(_total), _raw(raw_bytes / (8 * bank)), _raw_free(raw_bytes / (8 * bank) + 2),
+        _packed(std::max<size_t>(3, packed_bytes / kChunkBytes) - 2) {
+    if (!_out.open(this->prefix, bank)) {
+      KP_LOGE("record: cannot open %s.pk48", this->prefix.c_str());
+      _how = End::Failed;
+      _finished = true;
+      return;
     }
+    _taking = true;
+    _packer = std::thread([this] { pack_loop(); });
+    _writer = std::thread([this] { write_loop(); });
+    KP_LOGI("record: %.1f s at %.0f MS/s -> %s.pk48, up to %zu MB packed held in memory", seconds, first.fs / 1e6,
+            this->prefix.c_str(), packed_bytes >> 20);
   }
-  if (room) {
-    buf.resize(_bank);
-    std::memcpy(buf.data(), words, 8 * ns);
-    std::lock_guard<std::mutex> l(_qm);
-    _q.push_back(Queued{std::move(buf), ns, seq});
-    _most_queued = std::max(_most_queued, _q.size());
-    _qcv.notify_one();
-  } else {
-    _left_out.fetch_add(1, std::memory_order_relaxed);
+  ~Take() {
+    if (_packer.joinable()) _packer.join();
+    if (_writer.joinable()) _writer.join();
   }
-  _left -= ns;
-  _done.fetch_add(ns, std::memory_order_relaxed);
-  _end_gain_db = s.gain_db;  // (the writer reads it once end() has said the recording is over)
-  if (_left == 0) end(End::Whole);
-}
 
-void Recording::close() {
-  if (_taking) end(End::Cut);
-}
+  const std::string prefix;
+  bool taking() const { return _taking; }  // the DSP thread's: its banks are being taken
+  bool finished() const { return _finished; }  // its files written and closed (or never opened)
 
-void Recording::join() {
-  if (_packer.joinable()) _packer.join();
-  if (_writer.joinable()) _writer.join();
-}
+  // The DSP thread's: a bank's words onto the queue, or left out when it is full (the DSP thread never waits).
+  void bank(const Stream &s, uint32_t seq, const uint8_t *words, size_t n) {
+    const size_t ns = static_cast<size_t>(std::min<uint64_t>(std::min(n, _bank), _left));
+    Raw r{_raw_free.take(), ns, seq};
+    r.words.resize(_bank);
+    std::memcpy(r.words.data(), words, 8 * ns);
+    if (_raw.try_push(r)) {
+      _queued.fetch_add(ns, std::memory_order_relaxed);
+      _most_queued = std::max(_most_queued, _raw.size());
+    } else {
+      _left_out.fetch_add(1, std::memory_order_relaxed);
+      _raw_free.give(std::move(r.words));
+    }
+    _left -= ns;
+    _done.fetch_add(ns, std::memory_order_relaxed);
+    _end_gain_db = s.gain_db;
+    if (_left == 0) end(End::Whole);
+  }
+  // The DSP thread's: no more banks come. What it set before is the packer's and the writer's to read from here.
+  void end(End how) {
+    _taking = false;
+    _ended_t = now_s();
+    _how = how;
+    _taken_all = true;
+    _raw.wake();
+  }
+
+  // Under way: how far (recording.h); finished: the last one.
+  void progress(Progress &p) const {
+    if (_finished) {
+      p.last = prefix, p.last_end = _how;
+      return;
+    }
+    p.busy = prefix;
+    p.done_s = static_cast<double>(_done.load(std::memory_order_relaxed)) / _first.fs;
+    p.total_s = static_cast<double>(_total) / _first.fs;
+    p.writing_out = _taken_all;
+    const uint64_t queued = _queued.load(std::memory_order_relaxed);
+    p.written = queued ? std::min(1.0, static_cast<double>(_written.load(std::memory_order_relaxed)) / queued) : 0;
+  }
+
+private:
+  // The packer: the queued banks packed in turn into chunks for the writer, the buffers given back for the next
+  // banks, until the DSP thread has ended the recording and the queue is empty. A chunk waits for room in the packed
+  // budget (and meanwhile the queue fills, and the DSP thread leaves banks out).
+  void pack_loop() {
+    Chunk c = new_chunk();
+    for (;;) {
+      const bool last = _taken_all;  // (read first: every bank queued before it was set is popped below)
+      Raw r;
+      if (!_raw.pop(r, 100, _taken_all)) {
+        if (last) break;
+        continue;
+      }
+      if (c.used + wsdr::pk48::max_bytes(_bank) > kChunkBytes) {
+        hand_on(std::move(c));
+        c = new_chunk();
+      }
+      c.used += pack_bank(r.words.data(), r.n, _bank, c.bytes.get() + c.used);
+      c.seqs.push_back(r.seq);
+      c.samples += r.n;
+      _raw_free.give(std::move(r.words));
+    }
+    hand_on(std::move(c));
+    _packed_all = true;
+    _packed.wake();
+  }
+  Chunk new_chunk() {
+    Chunk c;
+    c.bytes = _chunk_free.take();
+    if (!c.bytes) c.bytes.reset(new uint8_t[kChunkBytes]);
+    return c;
+  }
+  void hand_on(Chunk &&c) {
+    _packed.push_waiting(std::move(c));
+    _most_held = std::max(_most_held, _packed.size());
+  }
+
+  // The writer: the chunks written out in turn, as fast as the storage takes them, and their memory given back, until
+  // the packer is done and none is left. A write that fails: the rest are left out. Then the .json, and it is done.
+  void write_loop() {
+    for (;;) {
+      const bool last = _packed_all;  // (as in pack_loop)
+      Chunk c;
+      if (!_packed.pop(c, 100, _packed_all)) {
+        if (last) break;
+        continue;
+      }
+      if (!_out.append(c, prefix)) _left_out.fetch_add(c.seqs.size(), std::memory_order_relaxed);
+      _written.fetch_add(c.samples, std::memory_order_relaxed);
+      _chunk_free.give(std::move(c.bytes));
+    }
+    _out.close();
+    const End how = _how;
+    const uint64_t left_out = _left_out.load(std::memory_order_relaxed);
+    write_json(prefix, _first, _out.samples(), _end_gain_db, _out.with_seq(), _bank, left_out, how == End::Cut);
+    KP_LOGI("record: %s, %llu samples -> %s.pk48, %llu banks left out; written out %.1f s after the stream part ended "
+            "(queued at most %zu banks and %zu MB packed)", how == End::Cut ? "cut short" : "done",
+            (unsigned long long)_out.samples(), prefix.c_str(), (unsigned long long)left_out, now_s() - _ended_t,
+            _most_queued, (_most_held * kChunkBytes) >> 20);
+    _finished = true;
+  }
+
+  const Stream _first;  // the stream of its first bank
+  const size_t _bank;   // samples in its banks (the first one's)
+  const uint64_t _total;  // the samples it will have
+  // the DSP thread's (the packer's and the writer's to read once end() has set _taken_all)
+  bool _taking = false;
+  uint64_t _left;
+  double _end_gain_db = 0;  // the gain as of the last bank taken
+  double _ended_t = 0;      // when the DSP thread ended it (steady clock, s), for the log
+  size_t _most_queued = 0;  // the most banks queued at once, for the log
+  std::atomic<End> _how{End::None};
+  std::atomic<bool> _taken_all{false};
+  // the DSP thread to the packer, and the packer to the writer (the packer's _most_held: the writer's to read once
+  // _packed_all is set)
+  ThreadQueue<Raw> _raw;
+  Pool<std::vector<uint64_t>> _raw_free;
+  ThreadQueue<Chunk> _packed;  // with the chunk being written and the one being packed: the packed budget
+  Pool<std::unique_ptr<uint8_t[]>> _chunk_free{2};
+  size_t _most_held = 0;
+  std::atomic<bool> _packed_all{false};
+  PackedFile _out;  // the writer's
+  // for progress()
+  std::atomic<uint64_t> _done{0};      // samples taken
+  std::atomic<uint64_t> _queued{0};    // ... of them queued for the packer
+  std::atomic<uint64_t> _written{0};   // ... of those written out (or given up, a write having failed)
+  std::atomic<uint64_t> _left_out{0};  // banks left out (by the writer too, after a failed write)
+  std::atomic<bool> _finished{false};
+  std::thread _packer, _writer;
+};
+
+Recording::Recording(size_t raw_bytes, size_t packed_bytes) : _raw_bytes(raw_bytes), _packed_bytes(packed_bytes) {}
+
+Recording::~Recording() { close(); }  // (and _take waits for its threads)
 
 const char *Recording::name(End how) {
   switch (how) {
@@ -90,241 +314,46 @@ const char *Recording::name(End how) {
   return "none";
 }
 
+void Recording::request(double seconds, const std::string &prefix) {
+  std::lock_guard<std::mutex> l(_m);
+  _req_s = seconds;
+  _req_prefix = prefix;
+}
+
+void Recording::bank(const Stream &s, uint32_t seq, const uint8_t *words, size_t n) {
+  if ((_take && _take->taking()) || begin(s, n)) _take->bank(s, seq, words, n);
+}
+
+void Recording::close() {
+  if (_take && _take->taking()) _take->end(End::Cut);
+}
+
+// Takes up a request made with request(), once the last recording is finished, its banks `bank` words long (the first
+// bank's). False: there is none, the last is still being written, or its file cannot be opened. Under the lock, so
+// that progress() never finds the request gone and its recording not yet under way.
+bool Recording::begin(const Stream &s, size_t bank) {
+  std::unique_ptr<Take> before;  // (let go after the lock: its threads are done, or never were)
+  std::lock_guard<std::mutex> l(_m);
+  if (_req_s <= 0 || (_take && !_take->finished())) return false;
+  if (_take) {
+    Progress p;
+    _take->progress(p);
+    _last = p.last, _last_end = p.last_end;
+    before = std::move(_take);
+  }
+  _take = std::make_unique<Take>(_req_prefix, s, _req_s, bank, _raw_bytes,
+                                 _packed_bytes ? _packed_bytes : packed_budget());
+  _req_s = 0;
+  return _take->taking();
+}
+
 Recording::Progress Recording::progress() {
   std::lock_guard<std::mutex> l(_m);
   Progress p;
   if (_req_s > 0) p.waiting = _req_prefix;
-  if (_busy) {
-    p.busy = _prefix;
-    const uint64_t done = _done.load(std::memory_order_relaxed);
-    p.done_s = static_cast<double>(done) / _first.fs;
-    p.total_s = static_cast<double>(_total) / _first.fs;
-    const uint64_t taken = done - std::min(done, _left_out.load(std::memory_order_relaxed) * _bank);
-    p.written = taken ? std::min(1.0, static_cast<double>(_written.load(std::memory_order_relaxed)) / taken) : 0;
-  }
-  p.last = _last;
-  p.last_end = _last_end;
-  p.left_out = _left_out.load(std::memory_order_relaxed);
+  p.last = _last, p.last_end = _last_end;
+  if (_take) _take->progress(p);
   return p;
-}
-
-void Recording::ended(End how) {
-  _busy = false;
-  _last = _prefix;
-  _last_end = how;
-}
-
-// Takes up a request made with request(), once the last recording's file is written, with the .pk48's file header:
-// its banks are `bank` words long, the first bank's. False: there is none, the last is still being written, or its
-// file cannot be opened. Under the lock throughout, so that progress() never finds the request gone and its recording
-// not yet under way.
-bool Recording::begin(const Stream &s, size_t bank) {
-  std::lock_guard<std::mutex> l(_m);
-  const double secs = _req_s;
-  if (secs <= 0 || _busy) return false;
-  join();  // (done: the writer has said so, and it waits for the packer)
-  _req_s = 0;
-  _prefix = _req_prefix;
-  _pk = std::fopen((_prefix + ".pk48").c_str(), "wb");
-  if (!_pk) {
-    KP_LOGE("record: cannot open %s.pk48", _prefix.c_str());
-    ended(End::Failed);
-    return false;
-  }
-  std::setvbuf(_pk, nullptr, _IOFBF, 1 << 20);
-  uint8_t header[wsdr::pk48::kFileHeader];
-  capture_header(header, bank);
-  _write_failed = std::fwrite(header, 1, sizeof header, _pk) != sizeof header;
-  _seq = std::fopen((_prefix + ".seq").c_str(), "wb");
-  _left = _total = static_cast<uint64_t>(secs * s.fs);
-  _bank = bank, _samples = 0;
-  _done.store(0, std::memory_order_relaxed);
-  _written.store(0, std::memory_order_relaxed);
-  _left_out.store(0, std::memory_order_relaxed);
-  _first = s;
-  const size_t budget = _packed_asked ? _packed_asked : packed_budget();
-  {
-    std::lock_guard<std::mutex> q(_qm);
-    _end = End::None;
-    _most_queued = 0;
-  }
-  {
-    std::lock_guard<std::mutex> c(_cm);
-    _chunks_most = std::max<size_t>(2, budget / kChunkBytes);
-    _chunks_held = _most_held = 0;
-    _packed_all = false;
-  }
-  _busy = _taking = true;
-  _packer = std::thread([this] { pack_loop(); });
-  _writer = std::thread([this] { write_loop(); });
-  KP_LOGI("record: %.1f s at %.0f MS/s -> %s.pk48, up to %zu MB packed held in memory", secs, s.fs / 1e6,
-          _prefix.c_str(), (_chunks_most * kChunkBytes) >> 20);
-  return true;
-}
-
-void Recording::end(End how) {
-  _taking = false;
-  _ended_t = now_s();
-  std::lock_guard<std::mutex> l(_qm);
-  _end = how;
-  _qcv.notify_one();
-}
-
-// A fresh chunk into c, once there is room in the packed budget: until then the packer waits (and the DSP thread,
-// its queue full, leaves banks out).
-void Recording::new_chunk(Chunk &c) {
-  {
-    std::unique_lock<std::mutex> l(_cm);
-    _ccv.wait(l, [&] { return _chunks_held < _chunks_most; });
-    _chunks_held++;
-    _most_held = std::max(_most_held, _chunks_held);
-  }
-  c.bytes.reset(new uint8_t[kChunkBytes]);
-  c.used = 0, c.samples = 0;
-  c.seqs.clear();
-}
-
-void Recording::hand_on(Chunk &c) {
-  std::lock_guard<std::mutex> l(_cm);
-  _chunks.push_back(std::move(c));
-  _ccv.notify_all();
-}
-
-// The packer thread: the queued banks packed in turn into chunks for the writer, the buffers given back for the next
-// banks, until the DSP thread has ended the recording and the queue is empty.
-void Recording::pack_loop() {
-  Chunk c;
-  new_chunk(c);
-  for (;;) {
-    Queued b;
-    {
-      std::unique_lock<std::mutex> l(_qm);
-      _qcv.wait(l, [&] { return !_q.empty() || _end != End::None; });
-      if (_q.empty()) break;
-      b = std::move(_q.front());
-      _q.pop_front();
-    }
-    const size_t bank = b.words.size();
-    if (c.used + wsdr::pk48::max_bytes(bank) > kChunkBytes) {
-      hand_on(c);
-      new_chunk(c);
-    }
-    c.used += pack_bank(b.words.data(), b.n, bank, c.bytes.get() + c.used);
-    c.seqs.push_back(b.seq);
-    c.samples += b.n;
-    std::lock_guard<std::mutex> l(_qm);
-    _free.push_back(std::move(b.words));
-  }
-  hand_on(c);
-  {
-    std::lock_guard<std::mutex> l(_qm);
-    _free.clear();
-    _free.shrink_to_fit();
-    _held = 0;
-  }
-  std::lock_guard<std::mutex> l(_cm);
-  _packed_all = true;
-  _ccv.notify_all();
-}
-
-// What the writer has written, on its way to the storage and out of Android's cache: every kWriteBackBytes, the stretch
-// just written is sent to the storage, and the one before it, waited for, let go from the cache. Left to itself, the
-// cache takes in all of a capture (2 GB for 10 s of a strong signal on an LG G7), and the phone has to reclaim it
-// while the stream goes on.
-void Recording::write_back(bool last) {
-#ifdef KP_WRITE_BACK
-  if (std::fflush(_pk) != 0) return;
-  const int fd = fileno(_pk);
-  const off_t at = ftello(_pk);
-  if (at < 0) return;
-  if (at > _sent_to) sync_file_range(fd, _sent_to, at - _sent_to, SYNC_FILE_RANGE_WRITE);
-  if (_sent_to > _freed_to) {
-    sync_file_range(fd, _freed_to, _sent_to - _freed_to,
-                    SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
-    posix_fadvise(fd, _freed_to, _sent_to - _freed_to, POSIX_FADV_DONTNEED);
-    _freed_to = _sent_to;
-  }
-  _sent_to = at;
-  if (last && at > _freed_to) {
-    sync_file_range(fd, _freed_to, at - _freed_to,
-                    SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
-    posix_fadvise(fd, _freed_to, at - _freed_to, POSIX_FADV_DONTNEED);
-  }
-#else
-  (void)last;
-#endif
-}
-
-// The writer thread: the chunks written out in turn, as fast as the storage takes them, and their memory given back,
-// until the packer is done and none is left. A write that fails: the rest are left out.
-void Recording::write_loop() {
-  int64_t since = 0;  // bytes written since the last write_back()
-  _sent_to = _freed_to = 0;
-  for (;;) {
-    Chunk c;
-    {
-      std::unique_lock<std::mutex> l(_cm);
-      _ccv.wait(l, [&] { return !_chunks.empty() || _packed_all; });
-      if (_chunks.empty()) break;
-      c = std::move(_chunks.front());
-      _chunks.pop_front();
-    }
-    if (!_write_failed && std::fwrite(c.bytes.get(), 1, c.used, _pk) == c.used) {
-      _samples += c.samples;
-      if (_seq) std::fwrite(c.seqs.data(), 4, c.seqs.size(), _seq);
-      since += static_cast<int64_t>(c.used);
-      if (since >= static_cast<int64_t>(kWriteBackBytes)) write_back(false), since = 0;
-    } else {
-      if (!_write_failed) KP_LOGE("record: cannot write %s.pk48: the rest of it left out", _prefix.c_str());
-      _write_failed = true;
-      _left_out.fetch_add(c.seqs.size(), std::memory_order_relaxed);
-    }
-    _written.fetch_add(c.samples, std::memory_order_relaxed);
-    c.bytes.reset();
-    std::lock_guard<std::mutex> l(_cm);
-    _chunks_held--;
-    _ccv.notify_all();
-  }
-  finish();
-}
-
-// Closes the files and writes PREFIX.json beside them.
-void Recording::finish() {
-  End how;
-  double gain_db;
-  size_t most_queued, most_held;
-  {
-    std::lock_guard<std::mutex> l(_qm);
-    how = _end, gain_db = _end_gain_db, most_queued = _most_queued;
-  }
-  {
-    std::lock_guard<std::mutex> l(_cm);
-    most_held = _most_held;
-  }
-  if (!_write_failed) write_back(true);
-  std::fclose(_pk);
-  _pk = nullptr;
-  const double after_s = now_s() - _ended_t;
-  const bool with_seq = _seq != nullptr;
-  if (_seq) std::fclose(_seq), _seq = nullptr;
-  const uint64_t left_out = _left_out.load(std::memory_order_relaxed);
-  const std::string base = _prefix.substr(_prefix.find_last_of("/\\") + 1);
-  if (FILE *j = std::fopen((_prefix + ".json").c_str(), "w")) {
-    std::fprintf(j, "{\"format\":\"pk48\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"
-                 "\"source\":\"fpvDROID watch\",\"gain_db\":%.0f,\"pk48\":\"%s.pk48\",\"path\":\"ab\",\"dma\":4",
-                 _first.fs, _first.centre_hz, _first.shift_hz, (unsigned long long)_samples, gain_db, base.c_str());
-    if (with_seq) std::fprintf(j, ",\"seq\":\"%s.seq\"", base.c_str());
-    std::fprintf(j, ",\"bank_samples\":%zu,\"left_out\":%llu", _bank, (unsigned long long)left_out);
-    if (how == End::Cut) std::fprintf(j, ",\"cut_short\":true");
-    std::fprintf(j, "}\n");
-    std::fclose(j);
-  }
-  KP_LOGI("record: %s, %llu samples -> %s.pk48, %llu banks left out; written out %.1f s after the stream part ended "
-          "(queued at most %zu banks, held at most %zu MB packed)", how == End::Cut ? "cut short" : "done",
-          (unsigned long long)_samples, _prefix.c_str(), (unsigned long long)left_out, after_s, most_queued,
-          (most_held * kChunkBytes) >> 20);
-  std::lock_guard<std::mutex> l(_m);
-  ended(how);
 }
 
 }  // namespace kp
