@@ -76,18 +76,20 @@ internal class DevOptions(
             CaptureState.Idle -> res.getString(R.string.dev_capture_detail)
             is CaptureState.Waiting -> res.getString(R.string.dev_capture_waiting)
             is CaptureState.Capturing -> res.getString(R.string.dev_capture_progress, c.doneS, c.totalS)
+            is CaptureState.WritingOut -> res.getString(R.string.dev_capture_writing, (c.share * 100).roundToInt())
             is CaptureState.Saving -> res.getString(R.string.dev_capture_saving, DevFolder.PATH, (c.share * 100).roundToInt())
             is CaptureState.Saved -> res.getString(if (c.whole) R.string.dev_capture_saved else R.string.dev_capture_saved_cut,
-                c.name, sizeWords(res, c.bytes))
+                c.name, sizeWords(res, c.bytes)) +
+                if (c.leftOutPercent > 0) ". " + res.getString(R.string.dev_capture_left_out, c.leftOutPercent) else ""
             is CaptureState.Failed -> c.why
         }
         captureButton.text = res.getString(when (c) {
             is CaptureState.Waiting -> R.string.cancel
-            is CaptureState.Capturing -> R.string.dev_capture_running
+            is CaptureState.Capturing, is CaptureState.WritingOut -> R.string.dev_capture_running
             is CaptureState.Saving -> R.string.dev_saving
             else -> R.string.dev_capture_button
         })
-        captureButton.isEnabled = c !is CaptureState.Capturing && c !is CaptureState.Saving
+        captureButton.isEnabled = c !is CaptureState.Capturing && c !is CaptureState.WritingOut && c !is CaptureState.Saving
         val l = st.logs
         logsRow.detailView.text = when (l) {
             LogsState.Idle -> res.getString(R.string.dev_logs_detail)

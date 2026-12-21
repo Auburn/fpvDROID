@@ -188,14 +188,15 @@ struct Carrier {
 };
 std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz, double bin_hz);
 
-// Sync check: is there analog video at this offset? Runs a FrontEnd over the samples.
+// Sync check: is there analog video at this offset? Runs a FrontEnd over the samples (half_floats: its
+// DecoderOpts::half_floats, which kp_replay --demod-float turns off).
 struct VideoCheck {
   bool video = false;
   const char *std_name = "?";
   float lock = 0;  // locked fraction of lines at the end
   float dev_mhz = 0;  // sync tip to white estimate
 };
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz);
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats = true);
 
 // Standard analog 5.8 GHz FPV channel names.
 struct FpvChannel {

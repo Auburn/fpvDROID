@@ -1,9 +1,10 @@
 // fpvDROID tools: one antenna's samples of a recording, as int16 I, Q pairs (the 12-bit value << 4), for kp_replay,
-// hdz_replay and kp_sim: from a .cs16 file (wsdr_probe's, kp_gen's, the radio's), or from one of the app's IQ captures
-// packed as wifi-sdr's pk48 (radio/capture_pack.h): NAME.pk48 holds both antennas, and is read as path A by that name
-// and as path B by NAME_b.pk48, the name path B's .cs16 has. Its banks are as long as its file header says (a capture
-// of fpvDROID 1.0.1 has none: there NAME.json's bank_samples, 8192 where it says none, and the 8812BU's words) and its
-// samples end where NAME.json's samples says (the last bank is filled out with zeros).
+// hdz_replay and kp_sim: from a .cs16 file (wsdr_probe's, kp_gen's, the radio's up to 1.1.0), or from one of the app's
+// recordings packed as wifi-sdr's pk48 (radio/recording.h, capture_pack.h; its IQ captures): NAME.pk48 holds both
+// antennas, and is read as path A by that name and as path B by NAME_b.pk48, the name path B's .cs16 had. Its banks
+// are as long as its file header says (a capture of fpvDROID 1.0.1 has none: there NAME.json's bank_samples, 8192
+// where it says none, and the 8812BU's words) and its samples end where NAME.json's samples says (the last bank is
+// filled out with zeros).
 // And a recording's bank numbers (BankNumbers: PREFIX.seq), which say where the stream lost banks.
 #pragma once
 #include <algorithm>

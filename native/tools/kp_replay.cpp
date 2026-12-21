@@ -4,7 +4,7 @@
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
 //             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
-//             [--filter-in] [--no-filter-colour]
+//             [--filter-in] [--no-filter-colour] [--demod-float]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
@@ -12,8 +12,9 @@
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
-//   Path B of one of the app's recordings (NAME_b.cs16, recording.h) without a .json of its own: path A's, NAME.json.
-//   An IQ capture from the app's Signal tab (NAME.zip, unzipped): NAME.pk48 is path A, NAME_b.pk48 path B (iq_file.h).
+//   One of the app's recordings (recording.h; an IQ capture from its Signal tab, NAME.zip unzipped): NAME.pk48 is
+//   path A, NAME_b.pk48 path B (iq_file.h). Path B of one made by 1.1.0 or before (NAME_b.cs16) has no .json of
+//   its own: path A's, NAME.json.
 //   The carrier: where the scanner finds video, or for one of the app's recordings too weak for it, where the app
 //   watched it (the .json's shift_hz); --offset HZ to say.
 //   --flash MHZ: the transmitter's frequency down by MHZ for half of every 1/7 s, as when its sync levels jump with
@@ -23,6 +24,8 @@
 //   signal, without its coasting through a dropout, without the front end's channel filter for a noisy one
 //   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
 //   --filter-in: that filter in whatever the sync's noise, to see what it does to a clean picture.
+//   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
+//   take them in 16-bit (DecoderOpts::half_floats), for comparing the two.
 //   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
@@ -207,6 +210,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-filter") dec.channel_filter = false;
     else if (k == "--filter-in") dec.channel_filter_in = true;
     else if (k == "--no-filter-colour") dec.filter_colour = false;
+    else if (k == "--demod-float") dec.half_floats = false;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -319,7 +323,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
                  meta.centre / 1e6);
     for (const auto &h : humps) {
-      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz);
+      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, dec.half_floats);
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f dev %.1f MHz\n",
@@ -540,8 +544,8 @@ int main(int argc, char **argv) {
                  (unsigned long long)r.begun, r.begun / (done / fs), r.faded / fs * 1e3,
                  100.0 * r.faded / std::max<size_t>(done, 1), fades.depth_db);
   }
-  std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
-               t_decode / (done / fs) * 1e3);
+  std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
+               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.half() ? "16-bit" : "32-bit");
   if (pic.hold_torn)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);

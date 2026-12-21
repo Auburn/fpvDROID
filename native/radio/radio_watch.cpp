@@ -2,8 +2,8 @@
 // or fetched by the combiner from the bank's words), read for the gain (analog_gain.h, gain_control.h), repaired
 // (blind_spot_repair.h), combined (combine.h) and through the discriminator on to the decode thread. What the two
 // systems' watches share (the bank's test, a restarted stream, the gain's write, the debug recording, the lost
-// blocks, the live SNR) is radio.cpp's, but for a bank's path unpacked whole (unpack, path_b: here with the unpacking
-// they share), which the debug recording asks for in either; HDZero's half is radio_hdz.cpp.
+// blocks, the live SNR) is radio.cpp's, but for a bank's path unpacked whole (unpack: here with the unpacking they
+// share); HDZero's half is radio_hdz.cpp.
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -97,15 +97,6 @@ void Radio::unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading:
   if (looked) LevelReading::look(out.data(), ns, *looked);
 }
 
-// Path B of the bank in hand, unpacked the first time something asks for it (combining, a recording).
-std::vector<cf> &Radio::path_b(const Bank &b) {
-  if (!_iqb_fresh) {
-    unpack(b, kPathB, _iqb);
-    _iqb_fresh = true;
-  }
-  return _iqb;
-}
-
 // The watched stream read for its level (GainControl): what was looked through of the bank's path A, and of its
 // path B when both antennas are in use (they share the gain; null: A alone).
 void Radio::watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms) {
@@ -145,15 +136,14 @@ void Radio::handle_watch(Bank &b) {
   // After a restart, or banks lost on the way here, this bank does not follow on from the last one. Banks lost the
   // decoder runs on over; anything else is a gap, whose frames are torn.
   const bool cut = !step.follows(), gap = cut && !lost;
-  _iqb_fresh = false;
+  record_bank(b);
   take_diversity(b.fs);
   if (cut) _combiner.cut();  // (it must not delay a path with samples from before the hole)
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
-  // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, a recording,
-  // the repair, the noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's
-  // words itself.
+  // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair, the
+  // noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's words itself.
   const bool repair = _repair.wanted(b.shift_hz);
-  if (both_paths() && !repair && !snr_due(t) && !_rec.wanted() && !b.holes)
+  if (both_paths() && !repair && !snr_due(t) && !b.holes)
     watch_from_words(b, t);
   else
     watch_laid_out(b, repair, t);
@@ -196,15 +186,11 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
   LevelReading::Looked looked[2];
   unpack(b, kPathA, _iq, &looked[kPathA]);
   const bool both = both_paths();
-  if (both) {
-    unpack(b, kPathB, _iqb, &looked[kPathB]);
-    _iqb_fresh = true;
-  }
+  if (both) unpack(b, kPathB, _iqb, &looked[kPathB]);
   if (!b.holes) {
     watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
     measure_snr(_iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
   }
-  record_bank(b);
   if (b.holes) {
     noise_in_holes(_iq.data(), b.holes, _hole_seed);
     if (both) noise_in_holes(_iqb.data(), b.holes, _hole_seed);

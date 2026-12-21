@@ -6,14 +6,8 @@
 #include <complex>
 #include <cstring>
 
+#include "../half.h"
 #include "vec.h"
-
-#if defined(__aarch64__)
-#include <arm_neon.h>
-#if defined(__linux__)
-#include <sys/auxv.h>
-#endif
-#endif
 
 namespace hdz {
 
@@ -58,14 +52,10 @@ inline f4 pair_sums(f4 a, f4 b) {
 // (Resampler::has_half). Elsewhere (the PC: for the tests and the tools) each step worked out as a double, which holds
 // it whole, and rounded by to_half: the same bits. to_half and from_half go by the bits themselves: with -ffast-math
 // the compiler may make of "a double's sum, as a 16-bit float" a 16-bit sum of its own, rounded twice.
+// (KP_HALF_CODE, load8h and store8h: ../half.h, shared with the analog front end)
 #if defined(__aarch64__)
-#define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
-#define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)
-KP_HALF_INLINE float16x8_t load8h(const uint16_t *p) { return vreinterpretq_f16_u16(vld1q_u16(p)); }
-KP_HALF_INLINE void store8h(uint16_t *p, float16x8_t v) { vst1q_u16(p, vreinterpretq_u16_f16(v)); }
-#else
-#define KP_HALF_CODE
-#define KP_HALF_INLINE inline
+using kp::half::load8h;
+using kp::half::store8h;
 #endif
 
 // v as a 16-bit float, its bits: sign, 5 bits of exponent, 10 of the 11 it keeps (v = 1.f x 2^e: 2^-14 and over; under
@@ -190,13 +180,8 @@ KP_HALF_CODE size_t outputs_half(const uint16_t *hs, const uint16_t *mix_r, cons
 std::atomic<int> Resampler::default_{-1};
 
 bool Resampler::has_half() {
-#if defined(__aarch64__) && defined(__linux__)
-  constexpr unsigned long fphp = 1ul << 9, asimdhp = 1ul << 10;  // <asm/hwcap.h>: FP16, scalar and vector
-  return (getauxval(AT_HWCAP) & (fphp | asimdhp)) == (fphp | asimdhp);
-#elif defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-  return true;  // (arm64 off Linux: built for cores that have it, as for an Apple one)
-#elif defined(__aarch64__)
-  return false;
+#if defined(__aarch64__)
+  return kp::half::cpu_has_fp16();
 #else
   return true;  // (in plain C++)
 #endif

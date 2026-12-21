@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -123,7 +124,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this)
         dvr = DvrControl(engine, Recorder.get(this), settings, ui, finished = { result ->
             if (foreground) {
@@ -131,7 +131,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 refresh()
             }
         }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
-            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) })
+            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { clips, free -> menu.setDvrClips(clips, free) },
+            oldestDeleted = { gone, keepGb ->
+                val said = resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
+                    sizeWords(resources, gone.bytes), getString(R.string.dvr_keep_gb, keepGb))
+                engine.log("DVR: $said")
+                if (foreground) toast(said)
+            })
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
@@ -166,7 +172,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * USB debugging: [--es env WSDR_URB_DEPTH=64,OTHER=1] (wifi-sdr / devourer switches, in place from the next
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
-     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.cs16, NAME.json and the rest, made into
+     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.pk48, NAME.json and the rest, made into
      * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once
      * it is).
      */
@@ -224,12 +230,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onStart() {
         super.onStart()
         foreground = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // cleared in onStop: why there
         ui.removeCallbacks(closeInBackground)
         ui.removeCallbacks(poll)
         ui.post(poll)
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
-        dvr.countClips()
+        dvr.keepAndCountClips()
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -256,6 +263,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onStop() {
         foreground = false
+        // the screen is held on only while the app is on it: on a phone with no lock screen the window counts as
+        // shown while the display sleeps, and the window manager kept its wake lock in the app's name all that time
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui.removeCallbacks(poll)
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
@@ -264,13 +274,20 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             engine.idle()
             mode = Mode.IDLE
         }
-        // ... nor, after a while, to keep the adapter streaming and warm: it is opened again on return
-        if (!testRunning) ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
+        // ... nor to keep the adapter streaming and warm: it is opened again on return. With the screen off at once,
+        // since nobody comes back to it in a moment; from another app after a while, so that a quick look elsewhere
+        // comes back to the picture without the adapter's few seconds of bring-up.
+        if (!testRunning) {
+            if (getSystemService(PowerManager::class.java)?.isInteractive == false) closeAdapter("the screen is off")
+            else ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
+        }
         super.onStop()
     }
 
-    private val closeInBackground = Runnable {
-        engine.log("in the background for ${BACKGROUND_CLOSE_MS / 1000} s: closing the adapter")
+    private val closeInBackground = Runnable { closeAdapter("in the background for ${BACKGROUND_CLOSE_MS / 1000} s") }
+
+    private fun closeAdapter(why: String) {
+        engine.log("$why: closing the adapter")
         link.stop()
         mode = null
         wasUp = false
@@ -450,7 +467,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.SWEEP) startSweep()   // the sweep moves to the new span
     }
 
-    override fun onDvrTab() = dvr.countClips()
+    override fun onDvrCount() = dvr.keepAndCountClips()
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double) {

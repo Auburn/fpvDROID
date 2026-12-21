@@ -399,8 +399,9 @@ std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz
   return out;
 }
 
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz) {
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats) {
   DecoderOpts o;
+  o.half_floats = half_floats;
   FrontEnd fe(fs, offset_hz, nullptr, o);
   fe.feed(x, n);
   const DecoderStats s = fe.stats();

@@ -206,11 +206,15 @@
     <string name="dev_capture_waiting">Waiting for a watched channel. It starts with the next samples</string>
     <!-- "Capturing 1.2 of 5 s" -->
     <string name="dev_capture_progress">Capturing %1$.1f of %2$.0f s</string>
-    <!-- "Packing into Download/fpvDROID, 40%" -->
-    <string name="dev_capture_saving">Packing into %1$s, %2$d%%</string>
+    <!-- the capture taken, the part held in memory being written to the phone's storage: "Writing to the phone, 60%" -->
+    <string name="dev_capture_writing">Writing to the phone, %1$d%%</string>
+    <!-- "Saving to Download/fpvDROID, 40%" -->
+    <string name="dev_capture_saving">Saving to %1$s, %2$d%%</string>
     <!-- "Saved rec-20261217-134602.zip · 590 MB" -->
     <string name="dev_capture_saved">Saved %1$s · %2$s</string>
     <string name="dev_capture_saved_cut">Cut short when the adapter closed. Saved what came: %1$s · %2$s</string>
+    <!-- after the saved line, where the phone could not store all of the capture: "12% of it left out: the phone stored it too slowly" -->
+    <string name="dev_capture_left_out">%1$d%% of it left out: the phone stored it too slowly</string>
     <string name="dev_capture_no_room">Not enough room on the phone: %1$s needed, %2$s free</string>
     <string name="dev_capture_not_written">Not captured: the app could not write its file</string>
     <string name="dev_capture_not_saved">Not saved: %1$s</string>
@@ -267,11 +271,34 @@
     <string name="dvr_quality_custom_choice">Custom bitrate...</string>
     <!-- on the Quality button: "Balanced · NTSC 7, PAL 8 Mb/s" -->
     <string name="dvr_quality_rates">%1$s · %2$s Mb/s</string>
+    <string name="dvr_keep">Keep recordings</string>
+    <string name="dvr_keep_detail">Up to this much: the oldest clips are deleted to make room for new ones</string>
+    <!-- on the Keep recordings button, and in its list -->
+    <string name="dvr_keep_all">All</string>
+    <string name="dvr_keep_gb">%1$d GB</string>
+    <string name="dvr_keep_custom_choice">Custom...</string>
+    <!-- the Keep recordings dialogs -->
+    <string name="dvr_keep_title">Keep recordings</string>
+    <string name="dvr_keep_custom_title">Keep recordings (GB)</string>
+    <string name="dvr_keep_field">Space for recordings in GB</string>
+    <string name="dvr_keep_not_a_number">Enter a whole number of GB, 1 to %1$d</string>
+    <string name="dvr_keep_confirm_title">Delete the oldest clips?</string>
+    <!-- "The clips come to 31.4 GB. The oldest are deleted now, until the rest fit in 20 GB." -->
+    <string name="dvr_keep_confirm">The clips come to %1$s. The oldest are deleted now, until the rest fit in %2$s.</string>
+    <string name="dvr_keep_confirm_unknown">The oldest clips are deleted now, until the rest fit in %1$s.</string>
+    <string name="dvr_keep_delete">Delete</string>
+    <!-- said when the oldest clips were deleted to keep within the limit: count, their size, the limit -->
+    <plurals name="dvr_deleted_oldest">
+        <item quantity="one">Deleted %1$d oldest clip (%2$s) to keep within %3$s</item>
+        <item quantity="other">Deleted %1$d oldest clips (%2$s) to keep within %3$s</item>
+    </plurals>
     <string name="dvr_recordings">Recordings</string>
     <string name="dvr_open">Open</string>
     <!-- under Recordings: "3 clips · 412 MB · 9 min 12 s in Movies/fpvDROID" -->
     <string name="dvr_clips_in">%1$s in %2$s</string>
     <string name="dvr_no_clips">No clips</string>
+    <!-- under Recordings, on a line of its own: "41.2 GB free on this phone" -->
+    <string name="dvr_free">%1$s free on this phone</string>
     <plurals name="dvr_clips">
         <item quantity="one">%1$d clip</item>
         <item quantity="other">%1$d clips</item>

@@ -30,9 +30,9 @@ struct RecordingMeta {
 };
 
 // The metadata of the recording in `recording`; fs where it gives no rate. Path B of one of the app's recordings,
-// NAME_b.cs16, has no .json of its own (recording.h): NAME.json, path A's, is the stream's, rate and centre the same
-// for both paths. Its path_b is not held against the file's name: that is the name the phone gave it, which a
-// recording renamed since no longer has.
+// NAME_b.pk48 (NAME_b.cs16 up to 1.1.0), has no .json of its own: NAME.json, path A's, is the stream's, rate and
+// centre the same for both paths. Its path_b is not held against the file's name: that is the name the phone gave
+// it, which a recording renamed since no longer has.
 inline RecordingMeta read_recording_meta(const std::string &recording, double fs) {
   const auto dot = recording.rfind('.');
   const std::string base = recording.substr(0, dot), ext = dot == std::string::npos ? "" : recording.substr(dot);

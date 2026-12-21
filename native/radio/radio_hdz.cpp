@@ -73,11 +73,7 @@ void Radio::handle_watch_hdz(Bank &b) {
   } else if (step.restarted) {
     stream_restarted(b, now_ms());
   }
-  if (_rec.wanted()) {  // the debug recording has the samples in its own form: unpacked for it alone
-    unpack(b, kPathA, _iq);
-    _iqb_fresh = false;
-    record_bank(b);
-  }
+  record_bank(b);
   hdz_gain(b, _hdz->bank(b.data, b.t_sampled, missing, b.holes));
   if (const hdz::Band band = _hdz->band(); band != _hdz->setup().band) {  // the VTX is in the other band: made again
     KP_LOGI("radio: HDZero in the %s band", hdz::band_name(band));

@@ -728,8 +728,10 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
 - **The first run of an open stops within 50 banks.** On the Fold8 after every plug-in; on the Pixel after each
   of three plug-ins through the USB 3 switch (its first connection, already at USB 3, ran 4203 banks to its first
   wedge). At bank 48 part 3 in every watch that says where: 3 of 3 on the Pixel (main at 6f9343c) and 4 of 4 on
-  the Fold8 (PR 136's build). The pulse armed or not makes no difference to it: on 1.0.2 the Fold8's first
-  plug-in began with it off and its second with it on, and each gave 50 banks.
+  the Fold8 (PR 136's build); at bank 47 or 48 after 4 of 4 plug-ins on the Pixel with the rework (below), each
+  begun with the pulse armed, where that run of the app's first open, with the pulse still off (a scan), went 4414
+  banks to its first wedge. Whether the pulse armed is what stops it there is not settled: on 1.0.2 the Fold8's
+  first plug-in began with it off and its second with it on, and each gave 50 banks.
 - **The pulse from the host does not bring the stream back there.** The one new start after it got no bank (the
   request pending again), and neither did any open after it: 23 in a row on the Fold8 and some 35 on the Pixel,
   each a whole bring-up with the bulk-IN endpoint's halt cleared.
@@ -737,9 +739,13 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
   for the claimed interface, alternate setting 0, once the reader's transfers are in: the host sets up its end of
   the interface's pipes anew, and the adapter stays open. On the Fold8: 9 wedges, the request taken 9 times, and
   the next start delivered 9 times of 9, ~0.4 s from the watch beginning to the stream back; runs then went to
-  92877 and 185749 banks. The PR's author reports the same build stable on the Pixel; there is no log of it.
-  In place of the pulse, SET_INTERFACE freed none of 13 on the Pixel 8 Pro ("The pulse that frees a wedge"): it is
-  the second of two, and `unwedge()` now does both, on every host.
+  92877 and 185749 banks. On the Pixel, this branch as reworked (6c36d07, 2026-12-21, the PR's author's log),
+  HDZero at 40 MS/s, four plug-ins through the USB 3 switch in one run of the app: 15 wedges (7 in the first
+  connection's scan, then 1, 2, 1 and 4 after the plug-ins), the request taken 15 times, the next start delivered
+  15 times of 15, no open of the adapter again; 0.45 to 1.8 s from the watch beginning to a stream that lasted, and
+  720p60 locked at 60 fps after those plug-ins it was left in long enough to say. On main the day before it had
+  come back after none of three. In place of the pulse, SET_INTERFACE freed none of 13 on the Pixel 8 Pro ("The
+  pulse that frees a wedge"): it is the second of two, and `unwedge()` now does both, on every host.
 - **On the Pixel 8 Pro, which the pulse alone frees, the second request changes nothing** (2026-12-20: this
   branch and main at 81a07e2 by turns as one test copy, no transmitter). With the onboard pulse off
   (`WSDR_WEDGE_US=0`), so that every wedge is the host's to free, in two 75 s watches each at 20 MS/s: 231 wedges

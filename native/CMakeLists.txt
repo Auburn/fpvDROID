@@ -159,6 +159,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(weak_signal kp_weak_signal_tests)
+  # ... and its colour reference by itself, on bursts the test makes
+  add_executable(kp_burst_lock_tests tests/burst_lock_tests.cpp)
+  target_link_libraries(kp_burst_lock_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_burst_lock_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(burst_lock kp_burst_lock_tests)
   # ... and with lines torn by interference (Hold torn lines), and that switch's rule by itself
   add_executable(kp_torn_lines_tests tests/torn_lines_tests.cpp)
   target_link_libraries(kp_torn_lines_tests PRIVATE fpvdroid_dsp)

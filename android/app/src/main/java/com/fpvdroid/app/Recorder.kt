@@ -5,13 +5,17 @@ import android.content.Context
 /**
  * What the DVR asks of the phone: its hardware encoders, the clips saved, and a clip made. In the app
  * [PhoneRecorder] (MediaCodec, MediaStore and the native DVR input); a test, which has none of those, sets
- * [standIn]. [formats] and [clips] may be slow (vendor services, a MediaStore query): not on the UI thread.
+ * [standIn]. [formats], [clips], [delete] and [free] may be slow (vendor services, MediaStore): not on the UI thread.
  */
 interface Recorder {
     /** The hardware encoders by picture format ([DvrEncoders.byFormat]). */
     fun formats(): Map<DvrFormat, List<DvrEncoder>>
     /** The clips in the DVR's folder that this app can see ([DvrFolder.clips]). */
-    fun clips(): DvrClips
+    fun clips(): List<SavedClip>
+    /** One of those clips deleted ([DvrFolder.delete]); false: it was not. */
+    fun delete(clip: SavedClip): Boolean
+    /** The bytes free where the clips are saved ([DvrFolder.free]; null: not known). */
+    fun free(): Long?
     /**
      * Start a clip of the picture, in [std], shown at 16:9 if [wide], with HDZero's OSD in it if [osd] (an analog
      * OSD is part of the picture); [done] says on the UI thread what became of it (saved, or what failed). Throws when
@@ -36,6 +40,8 @@ interface Clip {
 private class PhoneRecorder(private val context: Context) : Recorder {
     override fun formats() = DvrEncoders.byFormat
     override fun clips() = DvrFolder.clips(context)
+    override fun delete(clip: SavedClip) = DvrFolder.delete(context, clip)
+    override fun free() = DvrFolder.free(context)
     override fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip =
         DvrClip(context, std, wide, osd, bitrate).also { it.start(done) }
 }

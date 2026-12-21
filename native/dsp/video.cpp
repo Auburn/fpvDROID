@@ -16,6 +16,8 @@
 #include "deinterlace.h"
 #include "field_rhythm.h"
 #include "filter_colour.h"
+#include "half.h"
+#include "half_mixer.h"
 #include "line_draw.h"
 #include "line_hold.h"
 #include "line_separator.h"
@@ -893,19 +895,31 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
     const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
     _h[i] = k == 0 ? 0.5f : static_cast<float>(std::sin(M_PI * k / 2) / (M_PI * k) * w);
   }
+  const bool in16 = o.half_floats && half::cpu_has_fp16();  // (DecoderOpts::half_floats)
   if (_decimate) {  // (a chunk's outputs, the halfband's reach or the channel filter's room, a pass's overrun)
     for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 4 * kHbGroups, 0.f);
+#if defined(__aarch64__)
+    if (in16) _half_mix = new HalfMixer(_h);
+#endif
   } else {
     _wr.assign(kHb + kTab, 0.f);
     _wi.assign(kHb + kTab, 0.f);
   }
   _dec = new Decoder(_fs_out, std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in);
+  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in, in16);
+  _half = _half_mix || (_chan && in16);
+  KP_LOGI("video: the %s in %s floats",
+          !_half       ? "front end"
+          : !_half_mix ? "front end's channel filter"
+          : _chan      ? "front end's mixer, halfband and channel filter"
+                       : "front end's mixer and halfband",
+          _half ? "16-bit" : "32-bit");
   set_shift(shift_hz);
 }
 
 FrontEnd::~FrontEnd() {
+  delete _half_mix;
   delete _chan;
   delete _dec;
 }

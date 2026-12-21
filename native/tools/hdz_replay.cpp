@@ -1,6 +1,6 @@
-// hdz_replay: the HDZero decoder (dsp/hdz) over a recording on a PC: one of the app's (recording.h: REC.cs16 and, with
-// both antennas, REC_b.cs16; an IQ capture from its Signal tab, REC.zip unzipped: REC.pk48 and REC_b.pk48, the two
-// antennas of one file, iq_file.h), or kp_gen --hdz's. kepyur's tool (github.com/gilankpam/kepyur, GPL-2.0:
+// hdz_replay: the HDZero decoder (dsp/hdz) over a recording on a PC: one of the app's (recording.h, an IQ capture from
+// its Signal tab, REC.zip unzipped: REC.pk48 and REC_b.pk48, the two antennas of one file, iq_file.h; up to 1.1.0
+// REC.cs16 and REC_b.cs16), or kp_gen --hdz's. kepyur's tool (github.com/gilankpam/kepyur, GPL-2.0:
 // native/tools/hdz_replay.cpp at 8eeb161), here with the VTX's modes (dsp/hdz/mode.h), the OSD drawn as the app draws
 // it (--osd-font), and without its picture-stream dumps for the Python comparison (--bits, --from-bits,
 // --coef-from-bits).

@@ -36,8 +36,17 @@ class FakeEngine : Engine, Recorder {
     var clipBitrate = 0
     override fun formats() = DvrFormat.all
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
-    var clips = DvrClips(0, 0, 0)
+    /** The clips in the DVR's folder; [delete] takes them out, and [deleted] lists the ids it took, in order. */
+    @Volatile var clips = emptyList<SavedClip>()
+    val deleted = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    @Volatile var free: Long? = null
     override fun clips() = clips
+    @Synchronized override fun delete(clip: SavedClip): Boolean {
+        clips = clips - clip
+        deleted += clip.id
+        return true
+    }
+    override fun free() = free
     override fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
         clipStd = std
         clipWide = wide
@@ -380,6 +389,8 @@ class FakeEngine : Engine, Recorder {
     private var recAsked: Pair<Double, String>? = null   // seconds, prefix
     private var recBusy = ""
     private var recDoneS = 0.0
+    private var recWritingOut = false
+    private var recWritten = 0.0
     private var recTotalS = 0.0
     private var recLast = ""
     private var recLastEnd = "none"
@@ -389,47 +400,45 @@ class FakeEngine : Engine, Recorder {
         recAsked = if (seconds > 0) seconds to prefix else null
     }
 
-    /** The request waiting is taken up by a watch's banks, and [doneS] of it written: its three sample files, [bytes] each. */
+    /** The request waiting is taken up by a watch's banks, and [doneS] of it written: its .pk48 and .seq, [bytes] each. */
     @Synchronized fun recordingRuns(doneS: Double, bytes: Int = 1000) {
         val (secs, prefix) = checkNotNull(recAsked) { "recordingRuns: nothing asked for" }
         recAsked = null
         recBusy = prefix
         recTotalS = secs
         recDoneS = doneS
-        for (end in listOf(".cs16", "_b.cs16", ".seq")) java.io.File(prefix + end).writeBytes(ByteArray(bytes) { it.toByte() })
+        for (end in listOf(".pk48", ".seq")) java.io.File(prefix + end).writeBytes(ByteArray(bytes) { it.toByte() })
+    }
+
+    /**
+     * The recording under way has taken all of its seconds ([cutShort]: as many as it had when the radio cut it
+     * short), and [share] of them is written out (the rest held).
+     */
+    @Synchronized fun recordingWritesOut(share: Double, cutShort: Boolean = false) {
+        check(recBusy.isNotEmpty()) { "recordingWritesOut: none under way" }
+        if (!cutShort) recDoneS = recTotalS
+        recWritingOut = true
+        recWritten = share
     }
 
     /**
      * The recording under way ends: [end] "whole" or "cut" (the radio closed: [close]), its .json written as
-     * recording.h writes it.
+     * recording.h writes it: [samples] in it, in banks of 4096, and [leftOut] banks left out.
      */
-    @Synchronized fun recordingEnds(end: String = "whole") {
+    @Synchronized fun recordingEnds(end: String = "whole", samples: Long = 250, leftOut: Long = 0) {
         check(recBusy.isNotEmpty()) { "recordingEnds: none under way" }
         val name = java.io.File(recBusy).name
-        val samples = java.io.File("$recBusy.cs16").length() / 4
-        java.io.File("$recBusy.json").writeText("{\"format\":\"cs16\",\"sample_rate\":40000000," +
+        java.io.File("$recBusy.json").writeText("{\"format\":\"pk48\",\"sample_rate\":40000000," +
             "\"centre_hz\":5770000000,\"shift_hz\":-1000000,\"samples\":$samples,\"source\":\"fpvDROID watch\"," +
-            "\"gain_db\":30,\"path_b\":\"${name}_b.cs16\",\"seq\":\"$name.seq\",\"bank_samples\":4096" +
-            (if (end == "cut") ",\"cut_short\":true" else "") + "}\n")
+            "\"gain_db\":30,\"pk48\":\"$name.pk48\",\"path\":\"ab\",\"dma\":4,\"seq\":\"$name.seq\"," +
+            "\"bank_samples\":4096,\"left_out\":$leftOut" + (if (end == "cut") ",\"cut_short\":true" else "") + "}\n")
         recLast = recBusy
         recLastEnd = end
         recBusy = ""
         recDoneS = 0.0
         recTotalS = 0.0
-    }
-
-    /** [packCapture] fails (as the native side does for a recording it cannot read). */
-    @Volatile var packFails = false
-
-    /** [Engine.packCapture], faked: "PK48" and path A's bytes, then path B's, as two pieces to [sink]. */
-    override fun packCapture(a: String, b: String, samples: Long, bankSamples: Int, sink: PackSink): Long {
-        rec("packCapture", java.io.File(a).name, if (b.isEmpty()) "" else java.io.File(b).name, samples, bankSamples)
-        if (packFails) return -1
-        val pa = "PK48".toByteArray() + java.io.File(a).readBytes()
-        val pb = if (b.isEmpty()) ByteArray(0) else java.io.File(b).readBytes()
-        sink.packed(pa, pa.size, pa.size - 4L)
-        sink.packed(pb, pb.size, pa.size - 4L + pb.size)
-        return (pa.size + pb.size).toLong()
+        recWritingOut = false
+        recWritten = 0.0
     }
 
     /** The request waiting cannot be taken up: its file cannot be opened. */
@@ -441,6 +450,7 @@ class FakeEngine : Engine, Recorder {
 
     @Synchronized override fun recording(): String = JSONObject().apply {
         put("waiting", recAsked?.second ?: ""); put("busy", recBusy); put("done_s", recDoneS); put("total_s", recTotalS)
+        put("writing_out", recWritingOut); put("written", recWritten)
         put("last", recLast); put("last_end", recLastEnd)
     }.toString()
     @Synchronized override fun setSurface(surface: Surface?) = rec("setSurface", surface != null)

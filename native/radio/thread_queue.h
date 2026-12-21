@@ -13,8 +13,8 @@
 namespace kp {
 
 // A queue of at most `cap` entries from one thread to another. push() never waits: a reader that falls behind loses
-// the oldest entry. push_waiting() is for a writer that must lose none. pop() waits a while for an entry, or for
-// wake() with the caller's stop flag set.
+// the oldest entry; try_push() loses the newest instead. push_waiting() is for a writer that must lose none. pop()
+// waits a while for an entry, or for wake() with the caller's stop flag set.
 template <class T>
 class ThreadQueue {
 public:
@@ -46,6 +46,17 @@ public:
       if (!_q.empty() && merge(_q.back(), v)) return;
     }
     push(std::move(v), std::forward<Lost>(lost));
+  }
+  // Full, v is not taken (it stays the caller's, to keep its buffer) and false: the newest is lost, and the writer
+  // never waits. A queue of no entries at all is always full.
+  bool try_push(T &v) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      if (_q.size() >= _cap) return false;
+      _q.push_back(std::move(v));
+    }
+    _cv.notify_one();
+    return true;
   }
   // Full, the writer waits for the reader to make room.
   void push_waiting(T &&v) {

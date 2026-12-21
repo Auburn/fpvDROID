@@ -1,28 +1,33 @@
 // kp_demod_tests: the front end's demod() half by itself (video.h, demod.cpp) and its channel filter
 // (channel_filter.h), on carriers made here: what the discriminator reads at 20 MS/s and at 40 MS/s (through the
 // halfband), and that a stream comes out the same however it is cut into calls (ctest: "demod"). Plain checks, as
-// in radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers.
+// in radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers. On an arm64 core with 16-bit float arithmetic
+// (half::cpu_has_fp16) each test runs twice, in 32-bit and in 16-bit floats, and the two are held against each other;
+// elsewhere in 32-bit only (a PC: run the arm64 build under qemu-aarch64 for the 16-bit half, docs/development.md).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <vector>
 
 #include "channel_filter.h"
+#include "half.h"
 #include "video.h"
 
 using namespace kp;
 
 static int g_checks = 0, g_failed = 0;
-#define CHECK(c)                                                                  \
-  do {                                                                            \
-    g_checks++;                                                                   \
-    if (!(c)) {                                                                   \
-      g_failed++;                                                                 \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
-    }                                                                             \
+static bool g_half = false;  // the tests' round in 16-bit floats (DecoderOpts::half_floats; channel filters' `half`)
+#define CHECK(c)                                                                                       \
+  do {                                                                                                 \
+    g_checks++;                                                                                        \
+    if (!(c)) {                                                                                        \
+      g_failed++;                                                                                      \
+      std::fprintf(stderr, "%s:%d: CHECK failed%s: %s\n", __FILE__, __LINE__, g_half ? " (16-bit)" : "", #c); \
+    }                                                                                                  \
   } while (0)
 
 // A case's numbers are printed when it failed, or for all cases with KP_TEST_VERBOSE set.
@@ -76,9 +81,10 @@ static std::vector<float> demod(FrontEnd &fe, const std::vector<cf> &x, const st
 
 // A front end for demod() alone: no pictures wanted, and no channel filter unless asked for (with one the stream
 // comes 11 samples later, filter in or out).
-static FrontEnd front_end(double fs, double centre_mhz, bool with_filter = false) {
+static FrontEnd front_end(double fs, double centre_mhz, bool with_filter = false, bool in16 = g_half) {
   DecoderOpts o;
   o.channel_filter = with_filter;
+  o.half_floats = in16;
   return FrontEnd(fs, centre_mhz * 1e6, [](const Frame &) {}, o);
 }
 
@@ -215,7 +221,7 @@ static void the_channel_filter_cut_anywhere() {
     }
     float width = 0;
     const auto run = [&](const std::function<size_t()> &next) {
-      ChannelFilter f(fs, fs, 0, true);
+      ChannelFilter f(fs, fs, 0, true, g_half);
       const ChannelFilter::Sync s{false, 10.f, -4.f, -4.f + depth, depth, 1.f};
       for (int k = 0; k < 20; k++) f.steer(s, 0.1);
       f.retune();
@@ -334,12 +340,104 @@ static void the_channel_filter_reaches_a_deep_sync_tip() {
                 down.width, levels_alone.width, none.width, hidden.span.lo, hidden.width);
 }
 
+// 16-bit floats against 32-bit (an arm64 core with the arithmetic only): at 40 MS/s the mixer and the halfband in
+// 16-bit floats read a carrier as the 32-bit ones do, within 0.003 MHz RMS and 0.015 at any one output (measured:
+// 0.0012 to 0.0013 RMS, 0.007 to 0.009 at the most, of a carrier swinging 2.3 MHz either way; a picture's black to
+// white is 3 to 5 MHz, so a tenth of an 8-bit level RMS). A 16-bit float keeps 1 part in 2048 of each sample, about
+// what the 12-bit ADC gives, and so the same at every size: from a carrier at the ADC's full scale (2048; the
+// largest of the 16-bit sums then stay more than ten times under the 65504 a 16-bit float holds) down to one of 4
+// steps. (The channel filter in 16-bit: the tests above in their 16-bit round, and the one below.)
+static void sixteen_bits_read_as_thirty_two() {
+  constexpr double fs = 40e6, tuned = 10;
+  const auto f = [](size_t i) {
+    return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / fs) + 0.3 * std::sin(2 * M_PI * 1.1e6 * i / fs);
+  };
+  for (const double size : {2047.0, 1000.0, 30.0, 4.0}) {
+    auto x = carrier(fs, 32 * 8192, tuned, f, cf(3, -2));
+    for (cf &v : x) v *= static_cast<float>(size / kSize);
+    const auto run = [&](bool in16) {
+      FrontEnd fe = front_end(fs, tuned, true, in16);
+      return demod(fe, x, [] { return size_t(8192); });
+    };
+    const auto a = run(false), b = run(true);
+    const double off = apart(a, b, 100);
+    double ss = 0;
+    for (size_t i = 100; i < std::min(a.size(), b.size()); i++) ss += (double(a[i]) - b[i]) * (double(a[i]) - b[i]);
+    const double rms = std::sqrt(ss / static_cast<double>(std::max<size_t>(a.size(), 101) - 100));
+    const bool ok = a.size() == b.size() && off < 0.015 && rms < 0.003;
+    CHECK(ok);
+    if (shown(ok))
+      std::printf("16-bit against 32-bit, a carrier of %4.0f steps: %.6f MHz apart at the most, %.6f MHz RMS\n", size,
+                  off, rms);
+  }
+}
+
+#if defined(__aarch64__)
+// The channel filter's 16-bit run (run16: the halfband's 16-bit samples straight in) gives what its run() in 16-bit
+// gives of the same samples made 32-bit, to the bit, however the stream is cut.
+static void the_channel_filters_16_bit_run() {
+  constexpr int P = ChannelFilter::kHistory;
+  constexpr double fs = 20e6;
+  const size_t n = 30000;
+  std::vector<uint16_t> r16(n), q16(n);
+  for (size_t i = 0; i < n; i++) {
+    const double a = 600 * std::cos(2 * M_PI * 1e6 * i / fs) + 300 * std::cos(2 * M_PI * 9e6 * i / fs);
+    r16[i] = half::to16(static_cast<float>(a));
+    q16[i] = half::to16(static_cast<float>(600 * std::sin(2 * M_PI * 1e6 * i / fs) + 150));
+  }
+  for (const size_t chunk : {size_t(2048), size_t(1000), size_t(7)}) {
+    for (const float depth : {1.2f, 1.6f, 2.2f}) {  // 7, 9 and 13 MHz wide
+      ChannelFilter f32(fs, fs, 0, true, true), f16(fs, fs, 0, true, true);  // (run() of 32-bit, run16() of 16-bit)
+      const ChannelFilter::Sync s{false, 10.f, -4.f, -4.f + depth, depth, 1.f};
+      for (ChannelFilter *f : {&f32, &f16}) {
+        for (int k = 0; k < 20; k++) f->steer(s, 0.1);
+        f->retune();
+      }
+      bool same = true;
+      std::vector<float> cr, cq;
+      std::vector<uint16_t> hr, hq;
+      for (size_t at = 0; at < n; at += chunk) {
+        const size_t m = std::min(chunk, n - at);
+        cr.assign(m + P, 0.f), cq.assign(m + P, 0.f);
+        hr.assign(m + P + ChannelFilter::kRun16Over, 0), hq.assign(m + P + ChannelFilter::kRun16Over, 0);
+        for (size_t i = 0; i < m; i++) {
+          cr[P + i] = half::to32(r16[at + i]), cq[P + i] = half::to32(q16[at + i]);
+          hr[P + i] = r16[at + i], hq[P + i] = q16[at + i];
+        }
+        const ChannelFilter::Stream a = f32.run(cr.data(), cq.data(), static_cast<int>(m));
+        const ChannelFilter::Stream b = f16.run16(hr.data(), hq.data(), static_cast<int>(m));
+        same = same && std::memcmp(a.r, b.r, m * sizeof(float)) == 0 && std::memcmp(a.q, b.q, m * sizeof(float)) == 0;
+      }
+      CHECK(same);
+      if (shown(same))
+        std::printf("channel filter %2.0f MHz wide, 16-bit run in chunks of %zu: %s\n", f16.in_use().width, chunk,
+                    same ? "the same" : "DIFFERENT");
+    }
+  }
+}
+#endif
+
 int main() {
-  a_carrier_reads_its_distance();
-  a_moving_carrier_is_followed();
-  the_stream_cut_anywhere();
-  the_channel_filter_cut_anywhere();
-  the_channel_filter_reaches_a_deep_sync_tip();
+  for (const bool in16 : {false, true}) {
+    if (in16 && !half::cpu_has_fp16()) {
+      std::printf("demod: no 16-bit float arithmetic on this machine: 32-bit floats only\n");
+      break;
+    }
+    g_half = in16;
+    if (std::getenv("KP_TEST_VERBOSE")) std::printf("---- in %s floats\n", in16 ? "16-bit" : "32-bit");
+    a_carrier_reads_its_distance();
+    a_moving_carrier_is_followed();
+    the_stream_cut_anywhere();
+    the_channel_filter_cut_anywhere();
+    the_channel_filter_reaches_a_deep_sync_tip();
+  }
+  g_half = false;
+  if (half::cpu_has_fp16()) {
+    sixteen_bits_read_as_thirty_two();
+#if defined(__aarch64__)
+    the_channel_filters_16_bit_run();
+#endif
+  }
   std::printf("demod: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

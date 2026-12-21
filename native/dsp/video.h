@@ -151,6 +151,11 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
+  // The front end in 16-bit floats where the core has the arithmetic (half.h): at 40 MS/s the mixer and the halfband,
+  // and the channel filter at either rate. The discriminator and all after it stay 32-bit, and so does every core
+  // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
+  // compare. docs/development.md, "The analog front end in 16-bit floats".
+  bool half_floats = true;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
@@ -235,8 +240,12 @@ public:
   static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
+  // Whether any of it counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them): the mixer and the
+  // halfband at 40 MS/s, the channel filter where there is one.
+  bool half() const { return _half; }
 
 private:
+  class HalfMixer;  // the 40 MS/s mixer and halfband in 16-bit floats (half_mixer.h)
   double _fs_in, _fs_out, _shift = 0;
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
@@ -253,6 +262,10 @@ private:
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
+  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): the mixer and the halfband in them, their
+  // output into the channel filter's 16-bit run. Null: in 32-bit floats, above.
+  HalfMixer *_half_mix = nullptr;
+  bool _half = false;  // half()
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
   // channel filter knows by it where the adapter's DC lies).
