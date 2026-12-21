@@ -235,8 +235,9 @@ private:
   int64_t field_line0 = 0;
   uint64_t fields_seen = 0;
   // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h),
-  // and the row a held one is drawn into in place of its own (row_to_draw)
+  // and the row a held one is drawn into in place of its own (row_to_draw), as the row in hand is or is not
   TornLines torn;
+  bool row_held = false;
   // The picture's black and white points, from its own brightness (picture_levels.h), both drawers draw by
   PictureLevels pic_levels;
   std::vector<uint32_t> spare_row;
@@ -482,7 +483,7 @@ private:
     if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
     // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding
-    // back (it draws each a line or two late) are not drawn: their rows keep what the frame before had.
+    // back (it draws each a line or two late) are not drawn: their rows keep what the picture before had.
     filters_change([&] { comb = pic.comb; });
     stream_epoch++;
     sep.forget();
@@ -688,16 +689,19 @@ private:
   LevelPair drawn_against(const LineInfo &l) const { return l.own.value_or(LevelPair{levels.tip, levels.blank}); }
 
   // Row k of the field being drawn, as pixels; or, where the row is held (Hold torn lines, torn_lines.h), a spare
-  // row in its place: the field's own row keeps what the frame before had. The line is drawn all the same, for what
-  // the drawers carry on from one row into the next (PAL's mean with the line before, a noisy signal's calm colour).
+  // row in its place: the picture shows what the one before had there (deinterlace.h). The line is drawn all the
+  // same, for what the drawers carry on from one row into the next (PAL's mean with the line before, a noisy signal's
+  // calm colour).
   uint32_t *row_to_draw(int64_t k) {
-    const bool held = pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0);
-    return held ? spare_row.data() : out.row(k);
+    row_held = pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0);
+    return row_held ? spare_row.data() : out.row(k);
   }
 
-  // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the
-  // end of the block in hand.
-  void row_drawn(int64_t k) { out.drawn(k, blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0, pic); }
+  // Row k of the field has been drawn where row_to_draw said: the newest sample it was drawn from is the newest
+  // taken, that far before the end of the block in hand.
+  void row_drawn(int64_t k) {
+    out.drawn(k, blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0, pic, row_held);
+  }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the
   // kept ones (end_line).

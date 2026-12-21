@@ -129,7 +129,7 @@ interface Engine {
 /**
  * The decoder's picture switches (PictureOpts in native/dsp/video.h). [comb]: the picture's colour told from its
  * brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU). [holdTorn]: a line torn by
- * interference, or lost in a dropout, shown as it was a frame ago (two frames at most; a little more decode CPU).
+ * interference, or lost in a dropout, shown as the picture before had it (two frames at most; a little more decode CPU).
  * [strips]: low latency, each part of the picture on screen as soon as its lines are decoded instead of a whole
  * picture at a time (from the next field), and drawn straight into the buffer the display shows where the phone
  * can (native/render/front_buffer.h). [autoLevels]: black and white at the camera's own range, learned from the

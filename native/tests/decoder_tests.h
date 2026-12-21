@@ -239,6 +239,47 @@ inline bool same_pictures(const std::vector<Picture> &a, const std::vector<Pictu
   return true;
 }
 
+// The frame lines of a picture against the clean signal's picture of the same field: how many are its own (nowhere
+// more than `within` off it), how many the picture before's at that place to the byte (`before`; null: none), as a row
+// that was not drawn is to be (FieldFrames, deinterlace.h), and how many neither. With smooth lines a line next to
+// one of the picture before's may be made from both, and counts as that.
+struct LinesShown {
+  int clean = 0, before = 0, neither = 0;
+};
+inline LinesShown lines_of(const Picture &clean, const Picture &got, const Picture *before, int within, bool smooth) {
+  constexpr size_t kRowB = 720 * 4;
+  const size_t H = got.px.size() / kRowB;
+  if (clean.px.size() != got.px.size()) return {.neither = static_cast<int>(H)};
+  const auto most_off = [&](const Picture &as, size_t y) {
+    int most = 0;
+    for (size_t i = y * kRowB; i < (y + 1) * kRowB; i++) most = std::max(most, std::abs(as.px[i] - got.px[i]));
+    return most;
+  };
+  const auto kept = [&](size_t y) { return y < H && before && before->px.size() == got.px.size() && most_off(*before, y) == 0; };
+  LinesShown n;
+  for (size_t y = 0; y < H; y++) {
+    if (most_off(clean, y) <= within) n.clean++;
+    else if (kept(y) || (smooth && (kept(y - 1) || kept(y + 1)))) n.before++;  // (y - 1 of line 0: past H)
+    else n.neither++;
+  }
+  return n;
+}
+// A decode of a signal with lines missing against that of the clean one, their last `back` pictures (0: all, and as
+// many of them): every line the clean picture's or the picture before's, and these no more than a quarter.
+inline bool same_but_for_kept(const std::vector<Picture> &clean, const std::vector<Picture> &got, size_t back, int within,
+                              bool smooth) {
+  if (back == 0 && clean.size() != got.size()) return false;
+  const size_t n = back ? back : got.size();
+  if (clean.size() < n || got.size() < n) return false;
+  LinesShown all;
+  for (size_t i = 1; i <= n; i++) {
+    const LinesShown l = lines_of(clean[clean.size() - i], got[got.size() - i], i < got.size() ? &got[got.size() - i - 1] : nullptr,
+                             within, smooth);
+    all.clean += l.clean, all.before += l.before, all.neither += l.neither;
+  }
+  return all.neither == 0 && all.before * 3 < all.clean;
+}
+
 // The signal as a receiver far from the transmitter gives it, from t0 to t1 (seconds). The discriminator is
 // captured by the noise part of the time, which pulls every level towards the middle of the band (left: how much
 // of the signal's swing is left), and the noise is on top (sd MHz a sample, white: about a third of it gets through
