@@ -22,10 +22,62 @@ namespace kp {
 namespace {
 using namespace half;
 
-// The mixer for `pairs` (a multiple of 8) pairs of samples from x (I, Q, I, Q, ...: an even place, then the odd one
+// What the mixer takes its samples from: the radio's 32-bit floats (I, Q, I, Q, ...) ...
+struct Pairs8 {
+  float16x8_t xr, xi, zr, zi;  // eight pairs of samples: the first of each, the second of each
+};
+struct FromFloats {
+  const cf *x;
+  float r(int i) const { return x[i].real(); }
+  float q(int i) const { return x[i].imag(); }
+  KP_HALF_INLINE Pairs8 pairs(int i) const {
+    const float *p = reinterpret_cast<const float *>(x + i);
+    const float32x4x4_t u = vld4q_f32(p), v = vld4q_f32(p + 16);  // (lanes: I even, Q even, I odd, Q odd)
+    return {vcvt_high_f16_f32(vcvt_f16_f32(u.val[0]), v.val[0]), vcvt_high_f16_f32(vcvt_f16_f32(u.val[1]), v.val[1]),
+            vcvt_high_f16_f32(vcvt_f16_f32(u.val[2]), v.val[2]), vcvt_high_f16_f32(vcvt_f16_f32(u.val[3]), v.val[3])};
+  }
+  cf mean(int m) const {
+    float sr = 0, si = 0;
+    for (int i = 0; i < m; i++) sr += x[i].real(), si += x[i].imag();
+    return {sr / m, si / m};
+  }
+  void skip(int m) { x += m; }
+};
+// ... or the combiner's 16-bit ones, the real and the imaginary parts apart
+struct FromHalves {
+  const uint16_t *re, *im;
+  float r(int i) const { return to32(re[i]); }
+  float q(int i) const { return to32(im[i]); }
+  KP_HALF_INLINE Pairs8 pairs(int i) const {
+    const uint16x8x2_t a = vld2q_u16(re + i), b = vld2q_u16(im + i);
+    return {vreinterpretq_f16_u16(a.val[0]), vreinterpretq_f16_u16(b.val[0]), vreinterpretq_f16_u16(a.val[1]),
+            vreinterpretq_f16_u16(b.val[1])};
+  }
+  // (64 samples at a time in 16-bit floats, those added up in 32-bit ones)
+  KP_HALF_CODE cf mean(int m) const {
+    float32x4_t sr = vdupq_n_f32(0), si = sr;
+    int i = 0;
+    while (i + 8 <= m) {
+      float16x8_t a = dup8h(0), b = a;
+      for (const int end = std::min(m & ~7, i + 64); i < end; i += 8) {
+        a = vaddq_f16(a, load8h(re + i));
+        b = vaddq_f16(b, load8h(im + i));
+      }
+      sr = vaddq_f32(sr, vaddq_f32(vcvt_f32_f16(vget_low_f16(a)), vcvt_high_f32_f16(a)));
+      si = vaddq_f32(si, vaddq_f32(vcvt_f32_f16(vget_low_f16(b)), vcvt_high_f32_f16(b)));
+    }
+    float r1 = vaddvq_f32(sr), q1 = vaddvq_f32(si);
+    for (; i < m; i++) r1 += r(i), q1 += q(i);
+    return {r1 / m, q1 / m};
+  }
+  void skip(int m) { re += m, im += m; }
+};
+
+// The mixer for `pairs` (a multiple of 8) pairs of samples of `in` from `at` on (an even place, then the odd one
 // after it), less (dr, di): the even ones by (pr, pi) step^i into (ar, ai), the odd ones by half that into (br, bi).
 // The rotation table's entries for the pairs' even and odd samples: (ter, tei), (tor, toi).
-KP_HALF_CODE void mix_half(const float *__restrict x, int pairs, const uint16_t *__restrict ter,
+template <class In>
+KP_HALF_CODE void mix_half(In in, int at, int pairs, const uint16_t *__restrict ter,
                            const uint16_t *__restrict tei, const uint16_t *__restrict tor,
                            const uint16_t *__restrict toi, float dr, float di, float pr, float pi,
                            uint16_t *__restrict ar, uint16_t *__restrict ai, uint16_t *__restrict br,
@@ -33,12 +85,9 @@ KP_HALF_CODE void mix_half(const float *__restrict x, int pairs, const uint16_t 
   const float16x8_t vdr = dup8h(dr), vdi = dup8h(di), vpr = dup8h(pr), vpi = dup8h(pi);
   const float16x8_t vhr = dup8h(0.5f * pr), vhi = dup8h(0.5f * pi);
   for (int p = 0; p < pairs; p += 8) {
-    // (lanes: I even, Q even, I odd, Q odd)
-    const float32x4x4_t u = vld4q_f32(x + 4 * p), v = vld4q_f32(x + 4 * p + 16);
-    const float16x8_t xr = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[0]), v.val[0]), vdr);
-    const float16x8_t xi = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[1]), v.val[1]), vdi);
-    const float16x8_t zr = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[2]), v.val[2]), vdr);
-    const float16x8_t zi = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[3]), v.val[3]), vdi);
+    const Pairs8 v = in.pairs(at + 2 * p);
+    const float16x8_t xr = vsubq_f16(v.xr, vdr), xi = vsubq_f16(v.xi, vdi);
+    const float16x8_t zr = vsubq_f16(v.zr, vdr), zi = vsubq_f16(v.zi, vdi);
     const float16x8_t ur = load8h(ter + p), ui = load8h(tei + p), wr = load8h(tor + p), wi = load8h(toi + p);
     const float16x8_t c = vfmsq_f16(vmulq_f16(vpr, ur), vpi, ui), s = vfmaq_f16(vmulq_f16(vpr, ui), vpi, ur);
     store8h(ar + p, vfmsq_f16(vmulq_f16(xr, c), xi, s));
@@ -133,7 +182,8 @@ void FrontEnd::HalfMixer::tune(double hz, double fs_in) {
     }
 }
 
-int FrontEnd::HalfMixer::run(const cf *xs, int m, int &phase, float dr, float di, float pr, float pi,
+template <class In>
+int FrontEnd::HalfMixer::run(In in, int m, int &phase, float dr, float di, float pr, float pi,
                              const float *tr, const float *ti) {
   constexpr int E = kHb / 2;
   const int j0 = phase;
@@ -141,7 +191,7 @@ int FrontEnd::HalfMixer::run(const cf *xs, int m, int &phase, float dr, float di
   const float hr = 0.5f * pr, hi = 0.5f * pi;
   // (one sample in 32-bit floats, rounded at the end: where a chunk starts or ends between pairs, and the last few)
   const auto mix1 = [=](int i, float rr, float ri, uint16_t &r, uint16_t &q) {
-    const float xr = xs[i].real() - dr, xi = xs[i].imag() - di;
+    const float xr = in.r(i) - dr, xi = in.q(i) - di;
     const float c = rr * tr[i] - ri * ti[i], s = rr * ti[i] + ri * tr[i];
     r = to16(xr * c - xi * s);
     q = to16(xr * s + xi * c);
@@ -152,7 +202,7 @@ int FrontEnd::HalfMixer::run(const cf *xs, int m, int &phase, float dr, float di
   // places, the odd ones its even places from the next on)
   const uint16_t *ter = j0 ? _to_r.data() : _te_r.data(), *tei = j0 ? _to_i.data() : _te_i.data();
   const uint16_t *tor = j0 ? _te_r.data() + 1 : _to_r.data(), *toi = j0 ? _te_i.data() + 1 : _to_i.data();
-  mix_half(reinterpret_cast<const float *>(xs + j0), whole, ter, tei, tor, toi, dr, di, pr, pi, er + E, ei + E, cr + E,
+  mix_half(in, j0, whole, ter, tei, tor, toi, dr, di, pr, pi, er + E, ei + E, cr + E,
            ci + E);
   for (int p = whole; p < pairs; p++) {
     mix1(j0 + 2 * p, pr, pi, er[E + p], ei[E + p]);
@@ -222,6 +272,45 @@ inline float atan2_bf(float y, float x, float k, const Atan &c) {
 }
 }  // namespace
 
+#if defined(__aarch64__)
+// demod() at 40 MS/s in 16-bit floats: the chunks as below, each through the mixer and the halfband (HalfMixer), the
+// channel filter where there is one (its 16-bit run) and the 16-bit discriminator.
+template <class In>
+void FrontEnd::demod_half(In in, size_t n, float *d) {
+  if (_chan && _chan->retune()) tune(_shift + _chan->centre() * 1e6);
+  const float centre = _chan ? _chan->centre() : 0.f;
+  const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
+  constexpr int P = HalfMixer::kRoom;
+  while (n > 0) {
+    const int m = static_cast<int>(std::min<size_t>(n, kTab));
+    _dc += (in.mean(m) - _dc) * 0.3f;
+    const cf rot = _rot, by = rot * HalfMixer::kScale;
+    const int ny = _half_mix->run(in, m, _phase, _dc.real(), _dc.imag(), by.real(), by.imag(), _tr.data(), _ti.data());
+    _rot = m < kTab ? rot * cf(_tr[m], _ti[m]) : rot * _stepN;  // (a short chunk: the next starts at step^m)
+    _rot /= std::abs(_rot);
+    if (ny > 0) {
+      uint16_t *r = _half_mix->r(), *i = _half_mix->i();
+      ChannelFilter::Stream16 f = {r + P, i + P};
+      if (_chan) {
+        _chan->look16(f.r, f.q, ny);
+        f = _chan->run16(r, i, ny);
+      }
+      f.r[-1] = _prev16r, f.q[-1] = _prev16i;
+      discriminate16(f.r, f.q, ny, d, k, centre);
+      _prev16r = f.r[ny - 1], _prev16i = f.q[ny - 1];
+    }
+    d += ny;
+    in.skip(m);
+    n -= m;
+  }
+}
+
+void FrontEnd::demod(const uint16_t *r, const uint16_t *i, size_t n, std::vector<float> &out) {
+  out.resize((n + 1 - static_cast<size_t>(_phase)) / 2);
+  demod_half(FromHalves{r, i}, n, out.data());
+}
+#endif
+
 void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   // One output a sample, or at 40 MS/s one for each even place of the halfband's windows among the n (the first of
   // those is sample _phase). Sized once, and not emptied first: a vector that comes in this long, as the radio's
@@ -229,6 +318,9 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   // own writes. (Grown chunk by chunk from nothing, it would be 16 KiB of zeros a bank.)
   out.resize(_decimate ? (n + 1 - static_cast<size_t>(_phase)) / 2 : n);
   float *d = out.data();
+#if defined(__aarch64__)
+  if (_half_mix) return demod_half(FromFloats{xs}, n, d);
+#endif
   // the channel filter as decode() last wanted it: its middle goes to 0 (the mixer), and comes back onto the
   // discriminator's output below
   if (_chan && _chan->retune()) tune(_shift + _chan->centre() * 1e6);
@@ -269,12 +361,6 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       }
       yr = wr, yi = wi;
       ny = m;
-#if defined(__aarch64__)
-    } else if (_half_mix) {  // (16-bit, into the channel filter's 16-bit run below)
-      static_assert(HalfMixer::kRoom == P);
-      ny = _half_mix->run(xs, m, _phase, dr, di, pr * HalfMixer::kScale, pi * HalfMixer::kScale, tr, ti);
-      yr = yi = fr = fq = nullptr;  // (the 16-bit discriminator reads the mixer's own arrays, below)
-#endif
     } else {
       // Output j's window starts at the stream's sample j0 + 2 j, counted from kHb - 1 before this chunk. The filter
       // is zero at its odd places but the centre (0.5): the even and the odd places are straight arrays of their
@@ -360,25 +446,6 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     }
     _rot /= std::abs(_rot);
     // ... or with the channel filter what that makes of them
-#if defined(__aarch64__)
-    if (_half_mix) {  // (the halfband's 16-bit output: through the filter's 16-bit run, or made 32-bit here)
-      uint16_t *h16r = _half_mix->r(), *h16i = _half_mix->i();
-      ChannelFilter::Stream16 f = {h16r + P, h16i + P};
-      if (_chan && ny > 0) {
-        _chan->look16(f.r, f.q, ny);
-        f = _chan->run16(h16r, h16i, ny);
-      }
-      if (ny > 0) {
-        f.r[-1] = _prev16r, f.q[-1] = _prev16i;
-        discriminate16(f.r, f.q, ny, d, k, centre);
-        _prev16r = f.r[ny - 1], _prev16i = f.q[ny - 1];
-      }
-      d += ny;
-      xs += m;
-      n -= m;
-      continue;
-    }
-#endif
     if (_chan && ny > 0) {
       _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
       const ChannelFilter::Stream f = _chan->run(fr, fq, ny);

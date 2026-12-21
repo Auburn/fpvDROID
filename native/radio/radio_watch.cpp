@@ -8,85 +8,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <utility>
 #include <vector>
 
+#include "bank_paths.h"
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
-#include "stream88xx.h"
 
 namespace kp {
-
-namespace {
-// n of a bank's 64-bit words at p as samples of one path: its I in the 12 bits from kShift up, its Q in the next 12
-// (la_i / la_q). (The shift a constant: with it a variable the loop shifts every word once more.)
-template <int kShift>
-void unpack_words(const uint8_t *p, size_t n, cf *out) {
-  for (size_t i = 0; i < n; i++) {
-    uint64_t w;
-    std::memcpy(&w, p + 8 * i, 8);
-    w >>= kShift;
-    out[i] = cf(static_cast<float>(wsdr::la_i(w)), static_cast<float>(wsdr::la_q(w)));
-  }
-}
-
-// The same of path A (0: I [11:0], Q [23:12]) or path B (1: the same 24 bits up, kDmaBothPaths8822b).
-void unpack_path(int path, const uint8_t *p, size_t n, cf *out) {
-  if (path)
-    unpack_words<24>(p, n, out);
-  else
-    unpack_words<0>(p, n, out);
-}
-
-// A watched bank's words as the combiner's two paths (Combiner::Paths): a stretch of a path is unpacked when the
-// combiner asks for it. On the way the gain's watch has its samples of each path looked through
-// (LevelReading::look): every one of them once and in the bank's order, whatever the combiner asks for twice or not
-// at all (in select mode it leaves most of the path it does not use alone).
-class BankPaths final : public Combiner::Paths {
-public:
-  BankPaths(const uint8_t *words, size_t ns) : _words(words), _ns(ns) {}
-  void fetch(int path, size_t from, size_t n, cf *out) override {
-    unpack_path(path, _words + 8 * from, n, out);
-    if (from + n <= _seen[path]) return;  // (looked through before)
-    look_up_to(path, from);
-    const size_t next = to_look_at(_seen[path]);
-    if (next < from + n) LevelReading::look(out + (next - from), from + n - next, _looked[path]);
-    _seen[path] = from + n;
-  }
-  // What the gain's watch reads of a path, once the combiner has had the bank.
-  const LevelReading::Looked &looked(int path) {
-    look_up_to(path, _ns);
-    return _looked[path];
-  }
-
-private:
-  static constexpr size_t kStride = LevelReading::kStride;
-  // The first sample from `at` on that the gain's watch looks at.
-  static size_t to_look_at(size_t at) { return (at + kStride - 1) / kStride * kStride; }
-  // The path looked through up to sample `to`, where the combiner did not ask for what lies before it: the
-  // samples to look at picked out of the words (kSome: those of one of select mode's blocks at a time).
-  void look_up_to(int path, size_t to) {
-    constexpr size_t kSome = Combiner::kBlock / kStride;
-    uint8_t words[8 * kSome];
-    float picked[2 * kSome];  // (floats: nothing fills them first, as it would samples)
-    cf *const some = reinterpret_cast<cf *>(picked);
-    size_t i = to_look_at(_seen[path]);
-    while (i < to) {
-      size_t k = 0;
-      for (; k < kSome && i < to; k++, i += kStride) std::memcpy(words + 8 * k, _words + 8 * i, 8);
-      unpack_path(path, words, k, some);
-      LevelReading::look(some, k, _looked[path], 1);
-    }
-    _seen[path] = std::max(_seen[path], to);
-  }
-
-  const uint8_t *_words;
-  size_t _ns;  // samples in the bank
-  LevelReading::Looked _looked[2];
-  size_t _seen[2] = {0, 0};  // how far into the bank each path is looked through
-};
-
-}  // namespace
 
 // One path's samples out of a bank's 64-bit words, laid out whole (unpack_words). looked: with what the gain's
 // watch reads of them (LevelReading::look).
@@ -201,15 +131,27 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
 }
 
 // A watched bank of both antennas where nothing wants its paths laid out: the combiner has each block of them from
-// the bank's words as it gets to it (BankPaths), and makes the same stream of them in _iq, to the bit. Laid out
+// the bank's words as it gets to it (BankPaths), and makes the same stream of them in _iq, to the bit (combining in
+// 16-bit floats, where the core and the front end have them: in _half_r and _half_i, but for the rounding). Laid out
 // first, a 40 MS/s bank's two paths are 128 KiB of floats that go out to the next cache and come back for the
 // combiner, and Best has seven eighths of the path it does not use unpacked for nothing. MEASURED on an LG G7 at
 // 40 MS/s, the DSP thread's share of its time at work: Combine 0.745 -> 0.731, Best 0.604 -> 0.587.
 void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
   const size_t ns = b.data.size() / 8;
-  _iq.resize(ns);
   BankPaths paths(b.data.data(), ns);
-  _combiner.process(paths, _iq.data(), ns);
+#if defined(__aarch64__)
+  // (combining, the front end's mixer in 16-bit floats: the stream in them all the way from the words)
+  _halves = _fe->takes_halves() && !_combiner.select() && ns % 8 == 0;
+  if (_halves) {
+    _half_r.resize(ns);
+    _half_i.resize(ns);
+    _combiner.process(paths, _half_r.data(), _half_i.data(), ns);
+  }
+#endif
+  if (!_halves) {
+    _iq.resize(ns);
+    _combiner.process(paths, _iq.data(), ns);
+  }
   const LevelReading::Looked &a = paths.looked(kPathA);
   watch_gain(b, a, &paths.looked(kPathB), t_ms);
   // (the repair is not at work: its stages are only told the gain)
@@ -258,9 +200,14 @@ void Radio::demod_for_decoder(const Bank &b, uint64_t lost, bool gap) {
   blk.gap = gap;
   blk.t_sampled = b.t_sampled;
   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
-  _fe->demod(_iq.data(), _iq.size(), blk.d);
+  const size_t ns = b.data.size() / 8;
+#if defined(__aarch64__)
+  if (std::exchange(_halves, false)) _fe->demod(_half_r.data(), _half_i.data(), ns, blk.d);
+  else
+#endif
+    _fe->demod(_iq.data(), ns, blk.d);
   size_t k = 0;
-  b.holes.runs(_iq.size(), [&](size_t from, size_t to, bool hole) {
+  b.holes.runs(ns, [&](size_t from, size_t to, bool hole) {
     if (hole) blk.holes[k++] = _fe->reached(from, to);
   });
   _decq.push(std::move(blk));

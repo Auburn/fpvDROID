@@ -373,6 +373,43 @@ static void sixteen_bits_read_as_thirty_two() {
 }
 
 #if defined(__aarch64__)
+// Samples that are 16-bit floats already (the combiner's) give what the same samples as 32-bit floats give, but for the
+// DC's mean, which is added up another way: a hundredth of an 8-bit level at the most. By the halfband alone and with
+// the channel filter in, however the stream is cut, and the two kinds by turns.
+static void samples_in_16_bit_floats() {
+  constexpr double fs = 40e6;
+  const auto x = carrier(fs, 60000, 7, [](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / 40e6); }, cf(9, -6));
+  std::vector<uint16_t> r(x.size()), q(x.size());
+  std::vector<cf> y(x.size());  // the same samples, as 32-bit floats
+  for (size_t i = 0; i < x.size(); i++) {
+    r[i] = half::to16(x[i].real()), q[i] = half::to16(x[i].imag());
+    y[i] = cf(half::to32(r[i]), half::to32(q[i]));
+  }
+  for (const size_t chunk : {size_t(8192), size_t(4096), size_t(1001), size_t(40)})
+    for (const bool filter : {false, true}) {
+      FrontEnd floats = front_end(fs, 7, filter, true), halves = front_end(fs, 7, filter, true);
+      FrontEnd turns = front_end(fs, 7, filter, true);
+      CHECK(halves.takes_halves() && !front_end(fs, 7, filter, false).takes_halves());
+      double most = 0;
+      bool sizes = true;
+      size_t call = 0;
+      std::vector<float> a, b, c;
+      for (size_t at = 0; at < x.size(); at += chunk, call++) {
+        const size_t n = std::min(chunk, x.size() - at);
+        floats.demod(&y[at], n, a);
+        halves.demod(&r[at], &q[at], n, b);
+        if (call % 3) turns.demod(&r[at], &q[at], n, c);
+        else turns.demod(&y[at], n, c);
+        sizes = sizes && a.size() == b.size() && a.size() == c.size();
+        most = std::max({most, apart(a, b, at ? 0 : 50), apart(a, c, at ? 0 : 50)});
+      }
+      const bool ok = sizes && most < 0.012;
+      CHECK(ok);
+      if (shown(ok))
+        std::printf("16-bit samples in, %zu at a time%s: %.6f MHz apart at the most\n", chunk, filter ? ", filter" : "", most);
+    }
+}
+
 // The channel filter's 16-bit run (run16: the halfband's 16-bit samples straight in) gives what its run() in 16-bit
 // gives of the same samples made 32-bit, to the bit, however the stream is cut.
 static void the_channel_filters_16_bit_run() {
@@ -435,6 +472,7 @@ int main() {
   if (half::cpu_has_fp16()) {
     sixteen_bits_read_as_thirty_two();
 #if defined(__aarch64__)
+    samples_in_16_bit_floats();
     the_channel_filters_16_bit_run();
 #endif
   }

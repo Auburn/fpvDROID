@@ -1856,6 +1856,21 @@ clean NTSC colour 194 -> 163 and 467 -> 346 (both together -23 %), a live PAL re
 254 (-14 %), the weak flight recording 258 -> 224 and 376 -> 329 (-13 %); Cortex-A55 684 -> 474 and 1582 -> 1130
 (-29 %), 678 -> 468 and 954 -> 830 (-20 %), 903 -> 694 and 1312 -> 1130 (-18 %). These two are not timed on the
 Pixel 8 Pro.
+**Combine in 16-bit floats** (`Combiner::process(BothPaths &, ...)`, `native/radio/combine_half.h`,
+`native/radio/bank_paths.h`): with both antennas combined at 40 MS/s on such a core, and nothing that wants the
+paths laid out (Blind spot repair at work, a bank with holes, the live SNR's reading now and then), the samples go
+from the bank's words as integers into a 16-bit combiner and on into the mixer (`FrontEnd::demod` of 16-bit
+samples), with no 32-bit stream between. Best, 20 MS/s and every other machine combine in 32-bit. A path's powers
+and fourth powers do not fit one 16-bit scale from a weak signal to a strong one, so each path's block of 1024 is
+counted in a unit of its own, a power of two; the sums are 16-bit over 64 samples, then 32-bit; the estimates and
+weights are the 32-bit combiner's code. MEASURED (2026-12-21, LG G7, three two-antenna recordings, by turns with
+the 32-bit combiner, ms per second of 40 MS/s signal): Cortex-A75, combining 280 -> 190 (-32 %), with demod()
+-23 to -26 %, with decode() too -13 to -17 %; Cortex-A55, combining 870-886 -> 494-518 (-42 %), -26 to -31 % and
+-14 to -20 %. The samples' rounding is 66 dB or more under the stream; the weights' is up to 50 dB under it on a
+clean signal (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_radio_tests`, on arm64 only). On six
+recordings the frames, losses and holds are the same and the locked lines within 0.06 points; pictures of the
+strong ones are 55 to 61 dB PSNR from the 32-bit combiner's (the middle frame), of the weak ones 16 to 47 dB, where
+the 32-bit combiner's own with noise of 0.02 of an ADC step added are 17 to 34 dB. Not timed on the Pixel 8 Pro.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 

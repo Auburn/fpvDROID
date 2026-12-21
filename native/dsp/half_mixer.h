@@ -1,7 +1,7 @@
 // fpvDROID front end: the 40 MS/s mixer and halfband in 16-bit floats (half.h), for a core that has the arithmetic
 // (DecoderOpts::half_floats). As demod()'s 32-bit ones (demod.cpp): the same layout of the even and the odd places,
 // the same _phase; eight samples to a NEON register where 32-bit floats are four. The samples come in as 32-bit floats
-// (the radio's, in ADC steps: 2048 at full scale), and a 16-bit float keeps each to 1 part in 2048, about what the
+// (the radio's, in ADC steps: 2048 at full scale) or 16-bit ones (the combiner's, in the same), and a 16-bit float keeps each to 1 part in 2048, about what the
 // ADC itself resolves; the largest of the sums made of them (the channel filter adds two of the halfband's outputs
 // before it multiplies) stays more than ten times under the 65504 a 16-bit float holds. The output stays 16-bit, for
 // the channel filter's 16-bit run (ChannelFilter::run16) and the 16-bit discriminator (demod.cpp: discriminate16),
@@ -27,7 +27,9 @@ public:
   // One chunk of m samples (m <= kTab), less (dr, di) and turned by (pr, pi) step^i, through the mixer and the
   // halfband, from `phase` (FrontEnd::_phase, moved on for the next chunk); tr, ti: the 32-bit table, for the samples
   // the vectors leave over. Returns the outputs, at r() and i() after the channel filter's room.
-  int run(const cf *xs, int m, int &phase, float dr, float di, float pr, float pi, const float *tr, const float *ti);
+  // in: FromFloats or FromHalves (demod.cpp).
+  template <class In>
+  int run(In in, int m, int &phase, float dr, float di, float pr, float pi, const float *tr, const float *ti);
   // The halfband's output: kRoom places in front (for ChannelFilter::run16), the chunk's outputs, and room after them
   // for what run16 reads past the chunk.
   static constexpr int kRoom = ChannelFilter::kHistory;

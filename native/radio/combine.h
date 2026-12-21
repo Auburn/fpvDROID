@@ -104,6 +104,21 @@ public:
   // are fetched, combined and done with while they are in the nearest cache, and select mode leaves seven eighths
   // of the path it does not use unfetched (what that is worth on a phone: Radio::watch_from_words).
   void process(Paths &paths, cf *out, size_t n);
+  // Paths that can also give a stretch of both at once as integers (the ADC's), n a multiple of 8.
+  class BothPaths : public Paths {
+  public:
+    using Paths::fetch;
+#if defined(__aarch64__)
+    virtual void fetch(size_t from, size_t n, int16_t *ar, int16_t *ai, int16_t *br, int16_t *bi) = 0;
+#endif
+
+  protected:
+    ~BothPaths() = default;
+  };
+  // Combining (not select mode) in 16-bit floats (half.h; combine_half.h), on an arm64 core that has them: the
+  // stream's real and imaginary parts as 16-bit floats' bits into r and i, for FrontEnd::demod to take as they are.
+  // n: a multiple of 8. A call may follow one of process() and the other way about.
+  void process(BothPaths &paths, uint16_t *r, uint16_t *i, size_t n);
 
   struct Stats {
     float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and combined (sum), wideband, dB
@@ -144,6 +159,13 @@ private:
   static Moments moments(const float *x, const float *y, size_t n, const float *dc, Keep keep);
   Power estimate(const Moments &m, double kn);
   std::complex<double> phase() const;
+  // what the block at hand is combined with at its end (the weights move there from _wa, _wbr, _wbi)
+  struct Weights {
+    float a, br, bi;
+  };
+  Weights weigh(const Moments &m, size_t n);
+  void combine_half(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i);
+  void begin(Paths &paths, size_t n);
   void tally(double snra, double snrb, double snrc, double share);
   void follow_on(cf a0, cf b0);
   bool slice_due(size_t n);

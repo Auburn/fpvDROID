@@ -231,6 +231,11 @@ public:
   // decode() -> frames. Each half is single-threaded.
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
   void demod(const cf *x, size_t n, std::vector<float> &out);
+#if defined(__aarch64__)
+  // The same of samples that are 16-bit floats already (half.h; the combiner's), where the front end takes them so.
+  bool takes_halves() const { return _half_mix != nullptr; }
+  void demod(const uint16_t *r, const uint16_t *i, size_t n, std::vector<float> &out);
+#endif
   void decode(const std::vector<float> &d, double t_end = 0);
   // Samples [from, to) of a block of discriminator output, or of the input demod() made it of (reached()).
   struct Stretch {
@@ -289,6 +294,8 @@ private:
   // channel filter knows by it where the adapter's DC lies).
   void set_shift(double shift_hz);
   void tune(double hz);
+  template <class In>
+  void demod_half(In in, size_t n, float *d);
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
   size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached
