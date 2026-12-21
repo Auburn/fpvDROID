@@ -14,6 +14,7 @@
 #include "burst_lock.h"
 #include "channel_filter.h"
 #include "deinterlace.h"
+#include "drawn_levels.h"
 #include "field_rhythm.h"
 #include "filter_colour.h"
 #include "half.h"
@@ -35,8 +36,9 @@ namespace kp {
 // ---- the decoder: discriminator output (MHz) in, frames out ---------------------------------------------
 // It finds the sync pulses (a line PLL that freewheels and re-phases, the field starts by the broad pulses' run),
 // which is its own; for the rest it runs the modules: acquisition (acquire.h); the levels the pulses are found by
-// (sync_levels.h); for a weak signal the fold of the lines that holds the grid (line_hold.h), its vertical sync
-// (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
+// (sync_levels.h), and while the signal is noisy the ones the lines are drawn against (drawn_levels.h); for a weak
+// signal the fold of the lines that holds the grid (line_hold.h), its vertical sync (vert_sync.h) and how noisy its
+// sync is (sync_noise.h); where a field begins when its vertical sync is not found
 // (field_rhythm.h); the sync path, and the luma and colour paths a piece ahead of the pulse tracking into the sample
 // rings (picture_filters.h, rings.h), and as each line ends, its burst (burst_lock.h), the line into a row
 // (line_draw.h; with the comb filter: the whole-line separator in place of those paths, line_separator.h), unless
@@ -50,7 +52,7 @@ public:
       : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
         snap(filt), flip(fs), out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
-        pic_levels(fs),
+        drawn(fs), pic_levels(fs),
         spare_row(static_cast<size_t>(o.width)), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -237,6 +239,8 @@ private:
   // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h),
   // and the row a held one is drawn into in place of its own (row_to_draw)
   TornLines torn;
+  // The levels a noisy signal's lines are drawn against, in place of the sync levels (DecoderOpts::hold)
+  DrawnLevels drawn;
   // The picture's black and white points, from its own brightness (picture_levels.h), both drawers draw by
   PictureLevels pic_levels;
   std::vector<uint32_t> spare_row;
@@ -464,6 +468,7 @@ private:
     hold.set_std(T);
     out.set_std(s);
     torn.set_std(s);
+    drawn.set_std(s);
     pic_levels.set_std(s);
     filters_change([&] { filt.set_std(s); });
     sep.set_std(s);
@@ -545,6 +550,7 @@ private:
     recent_n = recent_locked = recent_pos = 0;
     line_start = -1;
     levels.restart();
+    drawn.restart();
     pending_start.reset();
     rhythm.reset();
     miss_run = stray_run = 0;
@@ -635,6 +641,11 @@ private:
     l.own = own;
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
+    if (picture && o.hold) {
+      const bool noisy = hold.holding() || (snr_now > 0 && snr_now < DrawnLevels::kNoisySnr);
+      drawn.line(sync_now(), ls, levels.sign, own.value_or(LevelPair{levels.tip, levels.blank}), noisy);
+      if (drawn.in_use()) l.own = drawn.levels();
+    }
     if (picture && pic.hold_torn) torn.line(l.k, ls, T, levels.sign, {levels.tip, levels.blank});
     if (picture) {
       // (without the hold the sync's snr is not measured: such a signal counts as clean while it is not held)
@@ -684,7 +695,8 @@ private:
     return c;
   }
 
-  // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones.
+  // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones or the signal
+  // is noisy (drawn_levels.h).
   LevelPair drawn_against(const LineInfo &l) const { return l.own.value_or(LevelPair{levels.tip, levels.blank}); }
 
   // Row k of the field being drawn, as pixels; or, where the row is held (Hold torn lines, torn_lines.h), a spare
@@ -817,6 +829,7 @@ private:
     field_line0 = s.line;
     fields_seen++;
     torn.begin_field();
+    drawn.begin_field();
   }
 
   // Is a pulse that begins at edge the third or later of a run of strays a line apart?
