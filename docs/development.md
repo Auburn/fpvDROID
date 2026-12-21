@@ -1565,8 +1565,10 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 ## Layout
 
 - `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, the
-  hold and channel filter for a weak signal (and the colour evened out behind that filter), the colour reference,
-  the luma and colour filters,
+  hold and channel filter for a weak signal (and the colour evened out behind that filter), the levels a noisy
+  signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
+  lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
+  in bands of wrong brightness), the colour reference, the luma and colour filters,
   line drawing, the whole-line comb (`line_separator.cpp`) and deinterlacing in files of their own), the adapter's DC
   filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
