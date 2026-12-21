@@ -85,6 +85,13 @@ struct PictureInHand {
   }
 };
 
+// A picture's black and white points (PictureOpts::auto_levels; picture_levels.h), in black-to-white units of the
+// sync: 0 at blanking, 1 at 2.5 sync depths above it, as the standard has them. Brightness y is drawn as
+// (y - black) * gain(); the colour as it is.
+struct BlackWhite {
+  float black = 0, white = 1;
+  float gain() const { return 1.f / (white - black); }
+};
 
 struct DecoderStats {
   bool acquiring = true;
@@ -119,9 +126,9 @@ struct DecoderStats {
   uint64_t rows_torn = 0, rows_held = 0;
   // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
   uint64_t lines_lost = 0;
-  // The picture's black and white points as it is drawn (PictureOpts::auto_levels; picture_levels.h): 0 at
-  // blanking, 1 at 2.5 sync depths above it. And the camera's range as learned, which they are on a strong signal.
-  float pic_black = 0, pic_white = 1, camera_black = 0, camera_white = 1;
+  // The picture's black and white points as it is drawn, and the camera's range as learned (the same, once it is
+  // eased in and while Auto levels is on).
+  BlackWhite levels_drawn, camera_range;
 };
 
 struct DecoderOpts {

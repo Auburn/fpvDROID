@@ -169,6 +169,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_torn_lines_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_torn_lines_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(torn_lines kp_torn_lines_tests)
+  # ... and the picture's black and white points by themselves (Auto levels), on a line the test makes
+  add_executable(kp_picture_levels_tests tests/picture_levels_tests.cpp)
+  target_link_libraries(kp_picture_levels_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_picture_levels_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(picture_levels kp_picture_levels_tests)
   # ... and with samples lost on the way, which the decoder is told of (FrontEnd::lost)
   add_executable(kp_lost_samples_tests tests/lost_samples_tests.cpp)
   target_include_directories(kp_lost_samples_tests PRIVATE radio)  # bank_holes.h

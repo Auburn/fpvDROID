@@ -524,8 +524,8 @@ int main(int argc, char **argv) {
                    done / fs, s.acquiring ? "ACQ " : "LOCK", s.std_name, s.lock_recent, (unsigned long long)s.lines_locked,
                    (unsigned long long)s.lines, (unsigned long long)s.fields, (unsigned long long)(s.frames - last_frames),
                    (unsigned long long)s.acquisitions, (unsigned long long)s.losses, s.tip, s.blank, s.sync_snr,
-                   s.filter_mhz, s.colour ? "on" : "off", s.burst_err, s.pic_black, s.pic_white,
-                   s.camera_black, s.camera_white);
+                   s.filter_mhz, s.colour ? "on" : "off", s.burst_err, s.levels_drawn.black,
+                   s.levels_drawn.white, s.camera_range.black, s.camera_range.white);
       last_frames = s.frames;
     }
   }

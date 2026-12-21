@@ -37,6 +37,7 @@
 #include "filter_colour.h"
 #include "rings.h"
 #include "sync_levels.h"
+#include "video.h"
 #include "video_std.h"
 
 namespace kp {
@@ -76,10 +77,9 @@ public:
   void pass(Place at);
   // The line lag() lines before the one that ended last, into a row of `width` RGBX pixels: combed with the line
   // that far before it and with the one that ended last, each if it is in colour as that line is and that many rows
-  // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last. black, gain: the
-  // picture's black and white points (picture_levels.h): brightness y (0 at blanking, 1 at white) is drawn as
-  // (y - black) * gain; the colour as it is.
-  bool draw(uint32_t *row, float black = 0, float gain = 1);
+  // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last. The brightness
+  // between the picture's black and white points bw (picture_levels.h); the colour as it is.
+  bool draw(uint32_t *row, BlackWhite bw);
   // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
   // the row above, as LineDrawer::lost_row says. Not PAL's mean, which wants the line right above (and PAL's colour
   // is never drawn calm).
@@ -150,13 +150,13 @@ private:
   void bands(Line &l);
   Burst burst_of(const Line &l) const;
   // draw()'s passes
-  void grey(uint32_t *row, const Line &l, float black, float gain);
+  void grey(uint32_t *row, const Line &l, BlackWhite bw);
   void separate(const Line *up, const Line &mid, const Line *dn);
   void mean_with_above(bool there);
   void calm_colour(const Line &l, bool runs_on);
   void size_by_brightness(const Line &l);
   const float *rolled_off();
-  void paint(uint32_t *row, const float *y, float k_uv, float black, float gain);
+  void paint(uint32_t *row, const float *y, float k_uv, BlackWhite bw);
 
   double _fs;
   int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 4)

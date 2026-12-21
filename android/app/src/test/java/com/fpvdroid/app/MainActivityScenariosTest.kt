@@ -347,8 +347,7 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         click(control(R.string.comb_filter))    // on again
-        assertChanges(call("setPicture", PictureOpts(comb = true, smoothLines = false, holdTorn = false, strips = true,
-            autoLevels = false)))
+        assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false)))
     }
 
     @Test

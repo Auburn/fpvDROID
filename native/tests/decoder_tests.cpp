@@ -1,8 +1,8 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
-// black and white points. A weak
-// signal has a program of its own (weak_signal_tests.cpp), and so have torn lines and samples lost on the way
-// (torn_lines_tests.cpp, lost_samples_tests.cpp); what they share is in decoder_tests.h.
+// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have torn lines,
+// samples lost on the way and the black and white points by themselves (torn_lines_tests.cpp,
+// lost_samples_tests.cpp, picture_levels_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -21,7 +21,6 @@
 #include "field_rhythm.h"
 #include "log.h"
 #include "picture_filters.h"
-#include "picture_levels.h"
 #include "rings.h"
 #include "sync_levels.h"
 #include "video.h"
@@ -900,169 +899,6 @@ static void the_sync_path_four_samples_a_step() {
 
 // ---------------------------------------------------------------------------------------- black and white
 
-// PictureLevels by itself: the same line over and over in a ring, its picture two levels side by side (a and b, in
-// black-to-white units: 0 at blanking, 1 at 2.5 sync depths), with a subcarrier of size sub on top as the comb
-// filter's ring has it, and the polarity sign.
-struct LevelsBench {
-  SampleRings R;
-  PictureLevels pl;
-  double ls;
-  float sign = 1;
-  explicit LevelsBench(bool on = true) : pl(kFs) {
-    pl.set_on(on);
-    pl.set_std(kNtsc);
-    R.n = SampleRings::kSize;
-    ls = static_cast<double>(R.n - SampleRings::kLook + 16);
-  }
-  void paint(float a, float b, float sub = 0, float sgn = 1) {
-    sign = sgn;
-    const double T = kNtscTv.line_us * kUs, w0 = kNtsc.window.start_us * kUs, w = kNtsc.window.width_us * kUs;
-    const float depth = kBlank - kTip, white = 2.5f * depth;
-    for (size_t i = 0; i < R.luma.size(); i++) {
-      const double x = std::fmod(static_cast<double>(i) - ls + 16 * T, T);
-      const float y = x < w0 || x >= w0 + w ? 0.f : x < w0 + w / 2 ? a : b;
-      const double sc = std::sin(2 * M_PI * kNtsc.fsc * static_cast<double>(i) / kFs);
-      R.luma[i] = sgn * (kBlank + white * (y + sub * static_cast<float>(sc)));
-    }
-  }
-  // n updates' worth of lines (an update is every other line of kUpdateLines * 2), with the sync's snr, held or not
-  // by the hold, and locked or not
-  void run(int n, float snr = 100, bool held = false, bool locked = true) {
-    for (int k = 0; k < 2 * PictureLevels::kUpdateLines * n; k++)
-      pl.line(R, ls, sign, {kTip, kBlank}, locked, held, snr);
-  }
-  // as many updates' worth of lines as s seconds of NTSC
-  static int updates_in(double s) {
-    return static_cast<int>(std::ceil(s * 1e6 / kNtsc.T_us / (2 * PictureLevels::kUpdateLines)));
-  }
-  // drawn with black and white (or with the camera's range: camera)
-  bool near(float black, float white, float within = 0.012f, bool camera = false) const {
-    const float b = camera ? pl.camera_black() : pl.black(), w = camera ? pl.camera_white() : pl.white();
-    return std::fabs(b - black) <= within && std::fabs(w - white) <= within;
-  }
-};
-
-// The picture's darkest and brightest go to black and white; a picture of a narrow range is stretched no more than
-// 1 / kMinSpan, and black is no higher than kBlackHi. Either polarity.
-static void the_picture_gets_its_own_black_and_white() {
-  struct Case {
-    float a, b, sign, black, white;
-  };
-  constexpr float kHi = PictureLevels::kBlackHi, kSpan = PictureLevels::kMinSpan;
-  for (const Case &c : {Case{0.1f, 0.85f, 1, 0.1f, 0.85f}, Case{0.1f, 0.85f, -1, 0.1f, 0.85f},
-                        Case{-0.05f, 1.3f, 1, -0.05f, 1.3f}, Case{0.25f, 0.5f, 1, 0.25f, 0.25f + kSpan},
-                        Case{0.45f, 0.55f, 1, kHi, kHi + kSpan}}) {
-    LevelsBench b;
-    b.paint(c.a, c.b, 0, c.sign);
-    b.run(100);
-    const bool ok = b.near(c.black, c.white) && b.pl.gain() <= 1 / kSpan + 1e-3f;
-    CHECK(ok);
-    if (shown(ok))
-      std::fprintf(stderr, "  picture %.2f / %.2f (sign %+.0f): black %.3f white %.3f (want %.2f, %.2f)\n", c.a, c.b,
-                   c.sign, b.pl.black(), b.pl.white(), c.black, c.white);
-  }
-}
-
-// The camera's range only widens: a brighter sky and a darker shadow within a tenth of a second, and a dull scene
-// after them leaves it where it was. A single field brighter and darker does not widen it, nor does a picture
-// seen while the sync is strong but not clean (under kLearnSnr), though the range is in use then.
-static void the_camera_range_only_widens() {
-  LevelsBench b;
-  b.paint(0.1f, 0.85f);
-  b.run(100);
-  b.paint(-0.05f, 1.3f);
-  b.run(1);
-  b.paint(0.1f, 0.85f);
-  b.run(10);
-  const bool flash = b.near(0.1f, 0.85f);
-  b.paint(-0.05f, 1.3f);
-  b.run(LevelsBench::updates_in(0.1));
-  const float out_black = b.pl.black(), out_white = b.pl.white();
-  const bool out = out_white >= 1.25f && out_black <= -0.03f;
-  b.paint(0.1f, 0.85f);
-  b.run(2000);
-  const bool kept = b.near(out_black, out_white, 0.001f);
-  b.paint(-0.09f, 1.45f);
-  b.run(100, PictureLevels::kLearnSnr - 1);
-  const bool unclean = b.near(out_black, out_white, 0.001f);
-  CHECK(flash && out && kept && unclean);
-  if (shown(flash && out && kept && unclean))
-    std::fprintf(stderr, "  a field's flash left alone %d, out in 0.1 s %d (black %.3f white %.3f), kept through a "
-                 "dull scene %d (%.3f, %.3f), not by a picture under kLearnSnr %d\n",
-                 flash, out, out_black, out_white, kept, b.pl.black(), b.pl.white(), unclean);
-
-  LevelsBench unlocked;
-  unlocked.paint(0.1f, 0.85f);
-  unlocked.run(500, 100, false, false);
-  LevelsBench off(false);
-  off.paint(0.1f, 0.85f);
-  off.run(500);
-  CHECK(unlocked.near(0, 1, 0) && off.near(0, 1, 0) && off.pl.gain() == 1);
-}
-
-// On a weak signal (a noisy sync, or the hold carrying the lines) the learned range stays in use, and nothing is
-// learned. Lines clean for less than an update at a time, between weak ones, teach nothing either.
-static void a_weak_signal_keeps_the_range_but_teaches_nothing() {
-  for (const bool by_hold : {false, true}) {
-    LevelsBench b;
-    b.paint(0.1f, 0.85f);
-    b.run(100);
-    const bool learned = b.near(0.1f, 0.85f);
-    b.paint(-0.09f, 1.45f);  // (not learned: the signal is weak)
-    b.run(200, by_hold ? 100 : 1, by_hold);
-    const bool kept = b.near(0.1f, 0.85f);
-    // clean for half an update at a time, between weak lines: never an update
-    for (int n = 0; n < 200; n++) {
-      for (int k = 0; k < PictureLevels::kUpdateLines; k++)
-        b.pl.line(b.R, b.ls, b.sign, {kTip, kBlank}, true, false, 100);
-      b.pl.line(b.R, b.ls, b.sign, {kTip, kBlank}, true, by_hold, by_hold ? 100 : 1);
-    }
-    const bool unmixed = b.near(0.1f, 0.85f);
-    CHECK(learned && kept && unmixed);
-    if (shown(learned && kept && unmixed))
-      std::fprintf(stderr, "  weak by %s: learned %d, kept in use %d, half an update not mixed in %d (%.3f, %.3f)\n",
-                   by_hold ? "the hold" : "the snr", learned, kept, unmixed, b.pl.black(), b.pl.white());
-  }
-}
-
-// Auto levels switched off: the standard's levels at once, and nothing learned meanwhile; on again, the
-// range as it was learned, back within kInS.
-static void switched_off_and_on_again() {
-  LevelsBench b;
-  b.paint(0.1f, 0.85f);
-  b.run(100);
-  const bool learned = b.near(0.1f, 0.85f);
-  b.pl.set_on(false);
-  b.pl.line(b.R, b.ls, b.sign, {kTip, kBlank}, true, false, 100);
-  const bool off_at_once = b.near(0, 1, 0) && b.pl.gain() == 1;
-  b.paint(-0.09f, 1.45f);  // (not learned: off)
-  b.run(100);
-  const bool off = b.near(0, 1, 0) && b.near(0.1f, 0.85f, 0.012f, true);
-  b.pl.set_on(true);
-  b.paint(0.1f, 0.85f);
-  b.run(1);
-  const bool easing = b.pl.black() > 0 && b.pl.black() < 0.09f;
-  b.run(LevelsBench::updates_in(PictureLevels::kInS));
-  const bool back = b.near(0.1f, 0.85f);
-  CHECK(learned && off_at_once && off && easing && back);
-  if (shown(learned && off_at_once && off && easing && back))
-    std::fprintf(stderr, "  learned %d, off at once %d, nothing learned while off %d, eased in %d, back %d "
-                 "(%.3f, %.3f)\n",
-                 learned, off_at_once, off, easing, back, b.pl.black(), b.pl.white());
-}
-
-// The comb filter's ring has the colour in with the brightness: each point is the mean over a subcarrier period,
-// and a subcarrier a seventh of the range big moves the points by little.
-static void the_colour_does_not_move_the_points() {
-  LevelsBench b;
-  b.paint(0.1f, 0.85f, 0.15f);
-  b.run(100);
-  const bool ok = b.near(0.1f, 0.85f, 0.03f);
-  CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  with a subcarrier of 0.15: black %.3f white %.3f\n", b.pl.black(), b.pl.white());
-}
-
 // Through the decoder: a picture brighter than the standard's white (as a camera that overshoots it sends) keeps
 // its highlights apart, both ways of drawing, within a second; with the standard's levels they are one white.
 static void highlights_over_the_standard_white_are_kept() {
@@ -1118,11 +954,6 @@ int main() {
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
   the_sync_path_four_samples_a_step();
-  the_picture_gets_its_own_black_and_white();
-  the_camera_range_only_widens();
-  a_weak_signal_keeps_the_range_but_teaches_nothing();
-  switched_off_and_on_again();
-  the_colour_does_not_move_the_points();
   highlights_over_the_standard_white_are_kept();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

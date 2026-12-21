@@ -160,8 +160,8 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
           (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.lines_lost,
           (unsigned long long)_vstats.level_jumps,
           (unsigned long long)_vstats.fields_coasted, (unsigned long long)_vstats.starts_put_right,
-          (unsigned long long)_vstats.holds, _vstats.sync_snr, _vstats.pic_black, _vstats.pic_white,
-          _vstats.camera_black, _vstats.camera_white, _vstats.filter_mhz,
+          (unsigned long long)_vstats.holds, _vstats.sync_snr, _vstats.levels_drawn.black,
+          _vstats.levels_drawn.white, _vstats.camera_range.black, _vstats.camera_range.white, _vstats.filter_mhz,
           (unsigned long long)_gate.hidden());
 }
 

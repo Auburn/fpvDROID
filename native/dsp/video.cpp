@@ -86,10 +86,8 @@ public:
     s.rows_torn = torn.rows_torn();
     s.rows_held = torn.rows_held();
     s.lines_lost = lines_lost;
-    s.pic_black = pic_levels.black();
-    s.pic_white = pic_levels.white();
-    s.camera_black = pic_levels.camera_black();
-    s.camera_white = pic_levels.camera_white();
+    s.levels_drawn = pic_levels.drawn();
+    s.camera_range = pic_levels.camera();
     if (!acquiring && line_start >= 0) {
       s.grid = line_start;
       s.field = cur_field;
@@ -638,9 +636,11 @@ private:
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
     if (picture && pic.hold_torn) torn.line(l.k, ls, T, levels.sign, {levels.tip, levels.blank});
-    if (picture)
-      pic_levels.line(R, ls, levels.sign, drawn_against(l), locked, hold.holding(),
-                      o.hold ? snr_now : PictureLevels::kNoSnr);
+    if (picture) {
+      // (without the hold the sync's snr is not measured: such a signal counts as clean while it is not held)
+      const bool clean = !hold.holding() && (!o.hold || snr_now >= PictureLevels::kLearnSnr);
+      pic_levels.line(R, ls, levels.sign, drawn_against(l), locked, clean);
+    }
     if (comb) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
@@ -652,8 +652,8 @@ private:
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
     const bool beside = std_ == &kPal && was_lost(1);
-    const DrawParams p{levels.sign, lv.tip, lv.blank, filt.cdel(), pic_levels.black(), pic_levels.gain()};
-    drawer.draw(beside ? spare_row.data() : row_to_draw(l.k), R, l, p);
+    const DrawParams p{levels.sign, lv.tip, lv.blank, filt.cdel()};
+    drawer.draw(beside ? spare_row.data() : row_to_draw(l.k), R, l, p, pic_levels.drawn());
     if (!beside) row_drawn(l.k);
   }
 
@@ -668,7 +668,7 @@ private:
     const int64_t above = l.k - sep.lag();
     if (!in_picture(above)) return;
     if (was_lost(sep.lag())) sep.lost_row(l.field, above);
-    else if (sep.draw(row_to_draw(above), pic_levels.black(), pic_levels.gain())) row_drawn(above);
+    else if (sep.draw(row_to_draw(above), pic_levels.drawn())) row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
