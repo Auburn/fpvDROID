@@ -1790,6 +1790,9 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
   brightnesses than at others (NTSC: bright colours a third paler than dark ones with the filter 10 MHz wide; PAL
   the other way round at 8 MHz), so each colour drawn is sized for the brightness it lies on
   (`native/dsp/filter_colour.h`).
+- `KP_AUTO_LEVELS`: drawing black and white at the camera's range as learned from the picture (the darkest and the
+  brightest it has sent on a clean signal), in place of black at blanking and white 2.5 sync depths above it
+  (`native/dsp/picture_levels.h`).
 
 `KP_HDZ_PIN=1` keeps HDZero's front-end thread on the fastest core always, `0` never (by default: when one core is
 faster than all the others and may run at its full clock; at once).

@@ -67,7 +67,7 @@ static void a_burst_shows_the_rows_before() {
     at.push_back(t);
   }
   const int bursts = static_cast<int>(at.size());
-  const DecoderOpts grey{.colour = false};
+  const DecoderOpts grey{.colour = false, .auto_levels = false};
   for (const auto &[base, holding] : {std::pair{PictureOpts{}, kHoldAlone}, std::pair{kAppPicture, kAppHolding}}) {
     const std::vector<Picture> ref = frames_of(clean, base, nullptr, grey);
     const Watched torn = watched(hit, base, nullptr, grey), held = watched(hit, holding, nullptr, grey);

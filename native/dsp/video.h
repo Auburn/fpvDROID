@@ -119,6 +119,9 @@ struct DecoderStats {
   uint64_t rows_torn = 0, rows_held = 0;
   // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
   uint64_t lines_lost = 0;
+  // The picture's black and white points as it is drawn (DecoderOpts::auto_levels; picture_levels.h): 0 at
+  // blanking, 1 at 2.5 sync depths above it. And the camera's range as learned, which they are on a strong signal.
+  float pic_black = 0, pic_white = 1, camera_black = 0, camera_white = 1;
 };
 
 struct DecoderOpts {
@@ -156,6 +159,10 @@ struct DecoderOpts {
   // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
   // compare. docs/development.md, "The analog front end in 16-bit floats".
   bool half_floats = true;
+  // The picture's black and white points from the camera's range, learned from the picture (picture_levels.h). Off:
+  // black at blanking and white at 2.5 sync depths above, as the standard has them (kp_replay --no-auto-levels,
+  // KP_AUTO_LEVELS=0).
+  bool auto_levels = true;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set

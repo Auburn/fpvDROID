@@ -220,11 +220,16 @@ const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, i
   return _sized.data();
 }
 
-void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p) {
-  const float white = p.blank + 2.5f * (p.blank - p.tip);
-  const float yscale = 1.f / (white - p.blank);
+void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &ps) {
+  // The picture's black and white points: the loops take brightness from the black point (q.blank, MHz) and scale
+  // it by yscale. Everything else goes by the signal's own levels (ps).
+  const float span = 2.5f * (ps.blank - ps.tip);
+  DrawParams p = ps;
+  p.blank = ps.blank + ps.black * span;
+  const float yscale = ps.gain / span;
   // chroma -> U/V in luma units: the burst is 0.15/0.7 (PAL; NTSC 20/92.5) of black-to-white, and demodulated
-  // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite())
+  // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite()). Not by the gain: the
+  // colour stays as the signal has it (picture_levels.h)
   const LineColour &c = l.colour;
   const float k_uv = 0.215f / std::max(c.size, 1e-6f);
   const std::complex<float> rot = std::polar(1.f, static_cast<float>(-c.phase));
@@ -235,7 +240,7 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
   int x0 = 0, x1 = _w;
   while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
   while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
-  const float *sized = c.on && _filter.on() && x1 > x0 ? size_by_brightness(R, base, x0, x1, p) : nullptr;
+  const float *sized = c.on && _filter.on() && x1 > x0 ? size_by_brightness(R, base, x0, x1, ps) : nullptr;
   if (c.on && c.calm.share > 0) {
     // (the first such line of a field, or after others, has no lines above it to go by)
     const bool next = l.field == _calm_field && l.k == _calm_k + 1;

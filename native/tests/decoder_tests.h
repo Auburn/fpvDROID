@@ -134,7 +134,12 @@ inline void feed(FrontEnd &fe, const Signal &s, const std::function<void(size_t)
   }
 }
 
-inline DecoderStats decode(const Signal &s, const DecoderOpts &o = DecoderOpts{}) {
+// The decoder as the tests have it, unless they say otherwise: as the app has it, but with black at blanking and white
+// 2.5 sync depths above it whatever the picture (DecoderOpts::auto_levels), for a test signal's pixels to come out at
+// the levels it was made with. (picture_levels_tests in decoder_tests.cpp have the picture's own black and white.)
+constexpr DecoderOpts kFixed{.auto_levels = false};
+
+inline DecoderStats decode(const Signal &s, const DecoderOpts &o = kFixed) {
   FrontEnd fe(kFs, 0, [](const Frame &) {}, o);
   feed(fe, s);
   return fe.stats();
@@ -181,7 +186,7 @@ struct Watched {
 // does not show, the field is waited on for two lines more, and a start that is found waits a line itself.)
 constexpr double kLateCoasted = 13;
 inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = nullptr,
-                       const DecoderOpts &o = DecoderOpts{}, double late = 10) {
+                       const DecoderOpts &o = kFixed, double late = 10) {
   Watched w;
   int next_y = 0, strips = 0, most = 0;
   double t_block = 0;  // when the first sample of the block being decoded was taken
@@ -211,16 +216,17 @@ inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = n
 
 // ... its pictures alone
 inline std::vector<Picture> frames_of(const Signal &s, PictureOpts p, int *strips_per_frame = nullptr,
-                                      const DecoderOpts &o = DecoderOpts{}, double late = 10) {
+                                      const DecoderOpts &o = kFixed, double late = 10) {
   return watched(s, p, strips_per_frame, o, late).pics;
 }
 
 // The decoder without its vertical flywheel, without its following of level jumps, with neither. Each without the
 // hold as well, which keeps the lock through a jump of the levels too (a few lines later than following them does);
 // kNoHold: without the hold alone.
-constexpr DecoderOpts kNoFlywheel{.flywheel = false, .hold = false}, kNoLevels{.follow_levels = false, .hold = false},
-    kNeither{.follow_levels = false, .flywheel = false, .hold = false}, kNoHold{.hold = false},
-    kNoCoast{.coast = false};
+constexpr DecoderOpts kNoFlywheel{.flywheel = false, .hold = false, .auto_levels = false},
+    kNoLevels{.follow_levels = false, .hold = false, .auto_levels = false},
+    kNeither{.follow_levels = false, .flywheel = false, .hold = false, .auto_levels = false},
+    kNoHold{.hold = false, .auto_levels = false}, kNoCoast{.coast = false, .auto_levels = false};
 
 // back: only that many of the last pictures of each are compared (0: all of them, and as many of them). within: how
 // far a pixel's red, green or blue may differ (the same signal at other sample numbers is drawn the same to a

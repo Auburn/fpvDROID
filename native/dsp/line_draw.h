@@ -30,6 +30,9 @@ struct LineInfo {
 struct DrawParams {
   float sign, tip, blank;  // polarity; sync tip and blanking levels, MHz
   double cdel;             // chroma filter delay minus luma filter delay, samples
+  // The picture's black and white points (picture_levels.h): brightness y (0 at blanking, 1 at 2.5 sync depths)
+  // is drawn as (y - black) * gain; the colour as it is
+  float black = 0, gain = 1;
 };
 
 class LineDrawer {

@@ -385,7 +385,7 @@ void LineSeparator::refer(const LineColour &c) {
       });
 }
 
-bool LineSeparator::draw(uint32_t *row) {
+bool LineSeparator::draw(uint32_t *row, float black, float gain) {
   const Line &cur = back(0), &mid = back(_lag), &up = back(2 * _lag);
   if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
   // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
@@ -397,7 +397,7 @@ bool LineSeparator::draw(uint32_t *row) {
   if (!mid.have) {
     std::fill(row, row + _w, 0xff000000u);
   } else if (!mid.col) {
-    grey(row, mid);
+    grey(row, mid, black, gain);
   } else {
     // A line to comb with: in colour as this one is, in row k of its field, on the same side of any jump in the
     // stream. (One whose own burst was off still counts: the reference is the lock's, smoothed over lines.)
@@ -408,16 +408,17 @@ bool LineSeparator::draw(uint32_t *row) {
     if (_pal) mean_with_above(above_col);
     if (calm) calm_colour(mid, runs_on);
     if (_filter.on()) size_by_brightness(mid);
-    paint(row, rolled_off(), mid.k_uv);
+    paint(row, rolled_off(), mid.k_uv, black, gain);
   }
   return true;
 }
 
 // A line without colour: through 3 MHz, grey.
-void LineSeparator::grey(uint32_t *row, const Line &l) {
+void LineSeparator::grey(uint32_t *row, const Line &l, float black, float gain) {
   float *y = _y.data() + kPad;
   fir<kLT>(l.s.data() + kPad, y, _h3, _n);
-  fill_row(row, _w, [&](int x) { return grey_px(load4(y + kPre + x)); });
+  const v4f b = all4(black), g = all4(gain);
+  fill_row(row, _w, [&](int x) { return grey_px((load4(y + kPre + x) - b) * g); });
 }
 
 // The 3-line comb: mid with up and dn where they are given (the lines lag() rows above and below it). Its brightness
@@ -552,11 +553,11 @@ const float *LineSeparator::rolled_off() {
   return _yr.data();
 }
 
-// The picture's pixels: brightness y, and the colour in _u and _v by k_uv.
-void LineSeparator::paint(uint32_t *row, const float *y, float k_uv) {
-  const v4f k = all4(-k_uv);
+// The picture's pixels: brightness y by the picture's black and white points, and the colour in _u and _v by k_uv.
+void LineSeparator::paint(uint32_t *row, const float *y, float k_uv, float black, float gain) {
+  const v4f k = all4(-k_uv), b = all4(black), g = all4(gain);
   const float *yp = y + kPre, *up = _u.data() + kPre, *vp = _v.data() + kPre;
-  fill_row(row, _w, [&](int x) { return yuv_px(load4(yp + x), load4(up + x) * k, load4(vp + x) * k); });
+  fill_row(row, _w, [&](int x) { return yuv_px((load4(yp + x) - b) * g, load4(up + x) * k, load4(vp + x) * k); });
 }
 
 }  // namespace kp

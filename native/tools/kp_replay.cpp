@@ -4,7 +4,7 @@
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
 //             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
-//             [--filter-in] [--no-filter-colour] [--demod-float]
+//             [--filter-in] [--no-filter-colour] [--demod-float] [--no-auto-levels]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
@@ -27,6 +27,7 @@
 //   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
 //   take them in 16-bit (DecoderOpts::half_floats), for comparing the two.
 //   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
+//   --no-auto-levels: black at blanking and white 2.5 sync depths above, not from the picture (picture_levels.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
 //   lock, frames, held, sync snr, channel filter (MHz), --fade's ratio now (dB; 0 without), the sync depth of better
@@ -211,6 +212,7 @@ int main(int argc, char **argv) {
     else if (k == "--filter-in") dec.channel_filter_in = true;
     else if (k == "--no-filter-colour") dec.filter_colour = false;
     else if (k == "--demod-float") dec.half_floats = false;
+    else if (k == "--no-auto-levels") dec.auto_levels = false;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -240,7 +242,7 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
                            "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
-                           "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
+                           "       [--filter-in] [--no-filter-colour] [--no-auto-levels] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
                            "       [--fades N] [--fade-ms MS] [--fade-db DB]\n"
                            "       [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]\n");
@@ -518,11 +520,12 @@ int main(int argc, char **argv) {
     if (done >= next_report) {
       next_report += static_cast<size_t>(fs);
       const auto s = fe.stats();
-      std::fprintf(stderr, "t=%5.1fs %s %s lock(recent) %.2f lines %llu/%llu fields %llu frames +%llu acq %llu lost %llu tip %.2f blank %.2f sync snr %.1f filter %.0f MHz colour %s (burst err %.2f)\n",
+      std::fprintf(stderr, "t=%5.1fs %s %s lock(recent) %.2f lines %llu/%llu fields %llu frames +%llu acq %llu lost %llu tip %.2f blank %.2f sync snr %.1f filter %.0f MHz colour %s (burst err %.2f) levels %.2f..%.2f (camera %.2f..%.2f)\n",
                    done / fs, s.acquiring ? "ACQ " : "LOCK", s.std_name, s.lock_recent, (unsigned long long)s.lines_locked,
                    (unsigned long long)s.lines, (unsigned long long)s.fields, (unsigned long long)(s.frames - last_frames),
                    (unsigned long long)s.acquisitions, (unsigned long long)s.losses, s.tip, s.blank, s.sync_snr,
-                   s.filter_mhz, s.colour ? "on" : "off", s.burst_err);
+                   s.filter_mhz, s.colour ? "on" : "off", s.burst_err, s.pic_black, s.pic_white,
+                   s.camera_black, s.camera_white);
       last_frames = s.frames;
     }
   }

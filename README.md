@@ -146,7 +146,10 @@ None of the first three adds delay.
 
 The decoder shows NTSC and PAL in colour, and drops to black and white when the colour signal is too weak. It
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
-jump when a light flashes in the picture.
+jump when a light flashes in the picture. It learns the camera's black and white from the picture itself, since
+few cameras keep to the standard's levels: the darkest and the brightest the camera has sent are drawn black and
+white. The range only widens (a brighter sky is let in within a tenth of a second, and a dull scene after it is
+not stretched). Only a clean signal teaches it, so noise cannot widen it; on a weak signal the range stays in use.
 
 Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
 straight into the buffer the screen is showing.

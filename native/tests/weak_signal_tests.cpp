@@ -230,7 +230,7 @@ struct Kept {
   size_t placed = 0;
   bool same = false, ok = false;
 };
-static Kept kept_through(const std::vector<Picture> &whole, const Signal &f, const DecoderOpts &o = DecoderOpts{}) {
+static Kept kept_through(const std::vector<Picture> &whole, const Signal &f, const DecoderOpts &o = kFixed) {
   Kept k{watched(f, PictureOpts{}, nullptr, o, 18)};
   const DecoderStats &st = k.w.st;
   k.placed = in_place(whole, k.w.pics);
@@ -353,9 +353,9 @@ static void a_block_missing_from_a_weak_signal() {
     c.s.d.erase(c.s.d.begin() + at, c.s.d.begin() + at + static_cast<size_t>(30 * kT + c.us * kUs));
     // (as a strong signal, its lines found again at once, no field is begun between the jump and the next
     // vertical sync found: the picture in hand at the jump comes out a field late)
-    const std::vector<Picture> whole = frames_of(c.s, PictureOpts{}, nullptr, DecoderOpts{}, 300);
+    const std::vector<Picture> whole = frames_of(c.s, PictureOpts{}, nullptr, kFixed, 300);
     const Signal f = faded(c.s, 0, 1.6, 0.5f, 6.f);
-    const Watched w = watched(f, PictureOpts{}, nullptr, DecoderOpts{}, 18);
+    const Watched w = watched(f, PictureOpts{}, nullptr, kFixed, 18);
     const std::vector<Picture> &got = w.pics;
     const DecoderStats &st = w.st;
     const std::vector<Picture> after = begun(got, 0.8, 1.6);
@@ -456,7 +456,7 @@ static void a_noisy_signal_keeps_its_colour() {
     int i = 0;
     for (const float sd : {1.5f, 3.f}) {
       const Signal f = faded(s, 0, 1.0, 0.5f, sd);
-      const Watched w = watched(f, PictureOpts{}, nullptr, DecoderOpts{}, 18);
+      const Watched w = watched(f, PictureOpts{}, nullptr, kFixed, 18);
       const std::vector<Picture> &got = w.pics;
       const DecoderStats &st = w.st;
       const auto [r1, b1] = tint(got, 16);
@@ -534,7 +534,7 @@ static std::vector<cf> on_a_carrier(const Signal &s, double cnr_db, double above
 }
 
 // The stream through a whole front end (the discriminator too), the carrier `above` MHz over its middle
-static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &o = DecoderOpts{}, PictureOpts p = {}) {
+static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &o = kFixed, PictureOpts p = {}) {
   Watched w;
   FrontEnd fe(kFs, above * 1e6, [&](const Frame &f) {
     if (!f.finished()) return;
@@ -558,7 +558,7 @@ static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &
 // the lines find their hsync than without it. From the first sample too, when the signal has never been better:
 // the filter is put by a weak signal's own shrunken levels, and does not run off with them.
 static void a_noisy_signal_gets_a_channel_filter() {
-  DecoderOpts none;
+  DecoderOpts none = kFixed;
   none.channel_filter = false;
   const Signal s = moving_stripes(0.8);
   const double above = 1.5;
@@ -651,7 +651,7 @@ static void a_weak_signal_under_its_tuning_is_acquired() {
       x[i] = cf(static_cast<float>(r), static_cast<float>(q)) +
              cf(br, bi) * cf(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
     }
-    FrontEnd fe(kFs, 0, [](const Frame &) {}, DecoderOpts{}, PictureOpts{});
+    FrontEnd fe(kFs, 0, [](const Frame &) {}, kFixed, PictureOpts{});
     std::vector<float> d;
     size_t blocks = 0, in = 0;
     float furthest = 0;
@@ -764,8 +764,8 @@ static void the_colour_is_evened_out_behind_the_filter() {
     const auto [rg, bg] = tint(w.pics, 8);
     return Seen{std::hypot(rg, bg), std::atan2(bg, rg), w.st};
   };
-  constexpr DecoderOpts kOut{}, kLeft{.filter_colour = false, .channel_filter_in = true},
-      kEvened{.channel_filter_in = true};
+  constexpr DecoderOpts kOut = kFixed, kLeft{.filter_colour = false, .channel_filter_in = true, .auto_levels = false},
+      kEvened{.channel_filter_in = true, .auto_levels = false};
   constexpr float kDark = 0.75f, kBright = 4.0f;  // (blanking at 0, white at 5)
   for (const bool comb : {false, true}) {
     const Seen out_d = seen(kDark, kOut, comb), out_b = seen(kBright, kOut, comb);

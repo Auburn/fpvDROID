@@ -25,6 +25,7 @@ inline constexpr DecoderHelp kDecoderHelps[] = {
     {"KP_COAST", &DecoderOpts::coast},
     {"KP_FILTER", &DecoderOpts::channel_filter},
     {"KP_FILTER_COLOUR", &DecoderOpts::filter_colour},
+    {"KP_AUTO_LEVELS", &DecoderOpts::auto_levels},
 };
 
 // The switches as last set: set() from any thread, fill() when a decoder is made.
