@@ -6,7 +6,14 @@
 
 namespace kp {
 
-PictureLevels::PictureLevels(double fs, bool on) : _fs(fs), _on(on), _hist(kBins, 0) {}
+PictureLevels::PictureLevels(double fs) : _fs(fs), _hist(kBins, 0) {}
+
+void PictureLevels::set_on(bool on) {
+  if (on == _on) return;
+  _on = on;
+  _use = 0;
+  restart_count();
+}
 
 void PictureLevels::set_std(const VideoStd &s) {
   const double period = _fs / s.fsc;  // samples

@@ -6,7 +6,7 @@
 //   options: --offset-tune (hardware centre beside the pilot), --diversity (antennas A + B combined; their numbers
 //   printed every second), --best (the cleaner of A and B alone, the same numbers), --msps 20 (watch at 20 MS/s
 //   instead of 40), --no-fallback (a 40 MS/s watch stays at 40 however it holds: the app's 40, not its Auto),
-//   --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference),
+//   --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference), --auto-levels (auto levels),
 //   --record SECONDS PREFIX (the watched stream as the app's IQ capture has it: PREFIX.pk48, .json and .seq)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
@@ -53,13 +53,14 @@ int main(int argc, char **argv) {
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
     else if (k == "--hold-torn") pic.hold_torn = true;
+    else if (k == "--auto-levels") pic.auto_levels = true;
     else if (k == "--strips") pic.strips = true;  // low latency (the app's Vsync off): pictures in strips
     else if (k == "--record" && i + 2 < argc) { record_s = std::atof(argv[++i]); record_to = argv[++i]; }
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan | --watch MHZ [--hdz] | --test RATE_SEL SECONDS | --sweep LO HI] [--frames] [-v]\n"
                    "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--no-fallback] [--comb] [--smooth]\n"
-                   "        [--hold-torn] [--strips] [--record SECONDS PREFIX]\n");
+                   "        [--hold-torn] [--auto-levels] [--strips] [--record SECONDS PREFIX]\n");
       return 2;
     }
   }

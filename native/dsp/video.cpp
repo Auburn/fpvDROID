@@ -50,7 +50,7 @@ public:
       : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
         snap(filt), flip(fs), out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
-        pic_levels(fs, o.auto_levels),
+        pic_levels(fs),
         spare_row(static_cast<size_t>(o.width)), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -480,6 +480,7 @@ private:
     const bool held_before = pic.hold_torn;
     pic = picture.load(std::memory_order_relaxed);
     if (pic.hold_torn != held_before) torn.forget();  // (what it kept until now is not the picture's that comes)
+    pic_levels.set_on(pic.auto_levels);
     if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
     // (filters_change), which no line across the change may be drawn from; and the lines the separator was holding

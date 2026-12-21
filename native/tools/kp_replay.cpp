@@ -2,13 +2,14 @@
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
-//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]
+//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
-//             [--filter-in] [--no-filter-colour] [--demod-float] [--no-auto-levels]
+//             [--filter-in] [--no-filter-colour] [--demod-float]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
-//   --comb, --smooth, --hold-torn: the picture switches of video.h (comb filter, smooth lines, hold torn lines).
+//   --comb, --smooth, --hold-torn, --auto-levels: the picture switches of video.h (comb filter, smooth lines, hold
+//   torn lines, auto levels).
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
@@ -27,7 +28,6 @@
 //   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
 //   take them in 16-bit (DecoderOpts::half_floats), for comparing the two.
 //   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
-//   --no-auto-levels: black at blanking and white 2.5 sync depths above, not from the picture (picture_levels.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
 //   lock, frames, held, sync snr, channel filter (MHz), --fade's ratio now (dB; 0 without), the sync depth of better
@@ -212,7 +212,7 @@ int main(int argc, char **argv) {
     else if (k == "--filter-in") dec.channel_filter_in = true;
     else if (k == "--no-filter-colour") dec.filter_colour = false;
     else if (k == "--demod-float") dec.half_floats = false;
-    else if (k == "--no-auto-levels") dec.auto_levels = false;
+    else if (k == "--auto-levels") pic.auto_levels = true;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -240,9 +240,9 @@ int main(int argc, char **argv) {
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
-                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]\n"
+                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
-                           "       [--filter-in] [--no-filter-colour] [--no-auto-levels] [--grid FILE] [-v]\n"
+                           "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
                            "       [--fades N] [--fade-ms MS] [--fade-db DB]\n"
                            "       [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]\n");

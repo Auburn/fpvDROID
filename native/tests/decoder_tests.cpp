@@ -140,7 +140,7 @@ static void kept_pictures_leave_the_strips_whole() {
       correct &= count < expected.size() && preview == expected[count].px;
       ++count;
       finished = f.data;
-    }, kFixed, p, [&](const Frame &f, PictureBuffer &picture) {
+    }, {}, p, [&](const Frame &f, PictureBuffer &picture) {
       correct &= f.finished() && f.data == finished && picture->data() == finished;
       if (!spare) spare = std::make_shared<std::vector<uint8_t>>(picture->size(), 0xa5);
       picture.swap(spare);
@@ -443,7 +443,7 @@ static void fields_coast_through_a_missing_vertical_sync() {
     const auto two_of_three = [](int64_t f0) { return [f0](int64_t f) { return f >= f0 && f % 3 != 0 ? 6 : 0; }; };
     const Signal hit = without_vertical_sync(s, two_of_three(from), per_field);
     const std::vector<Picture> whole = frames_of(s, PictureOpts{});
-    const Watched coasted = watched(hit, PictureOpts{}, nullptr, kFixed, kLateCoasted);
+    const Watched coasted = watched(hit, PictureOpts{}, nullptr, DecoderOpts{}, kLateCoasted);
     // ... and gone from the very start: the rhythm is had from the fields that are found, a few fields apart
     const DecoderStats sparse = decode(without_vertical_sync(s, two_of_three(0), per_field));
     const bool sparse_ok = sparse.frames + 30 >= whole.size() && sparse.losses == 0;
@@ -475,7 +475,7 @@ static void a_field_start_found_off_is_put_right() {
   const std::vector<Picture> whole = frames_of(s, PictureOpts{});
   for (const int gone : {1, 2, 3}) {
     const Signal hit = without_vertical_sync(s, [gone](int64_t f) { return f >= 8 && f % 3 != 0 ? gone : 0; });
-    const Watched w = watched(hit, PictureOpts{}, nullptr, kFixed, kLateCoasted);
+    const Watched w = watched(hit, PictureOpts{}, nullptr, DecoderOpts{}, kLateCoasted);
     const DecoderStats &st = w.st;
     const bool same = same_pictures(whole, w.pics);
     const bool bare = same_pictures(whole, frames_of(hit, PictureOpts{}, nullptr, kNoFlywheel, kLateCoasted));
@@ -498,7 +498,7 @@ static void a_new_rhythm_is_believed() {
   moved_on.d.assign(s.d.begin(), s.d.begin() + at);
   moved_on.d.insert(moved_on.d.end(), s.d.begin() + at + cut, s.d.end());
   const std::vector<Picture> whole = frames_of(s, PictureOpts{});
-  const Watched w = watched(moved_on, PictureOpts{}, nullptr, kFixed, kLateCoasted);
+  const Watched w = watched(moved_on, PictureOpts{}, nullptr, DecoderOpts{}, kLateCoasted);
   const std::vector<Picture> &after = w.pics;
   const DecoderStats &st = w.st;
   const bool same = same_pictures(whole, after, 30, 3), ok = same && after.size() + 6 >= whole.size() && st.losses == 0;
@@ -760,7 +760,7 @@ static void the_comb_comes_and_goes_while_decoding() {
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
     const size_t bytes = static_cast<size_t>(f.width) * f.height * 4;
     if (f.finished()) got.push_back(Picture{std::vector<uint8_t>(f.data, f.data + bytes), f.times});
-  }, kFixed, PictureOpts{});
+  }, DecoderOpts{}, PictureOpts{});
   feed(fe, s, [&](size_t at) {
     const double t = static_cast<double>(at) / kFs;
     fe.set_picture(t >= kOn && t < kOff ? kComb : PictureOpts{});
@@ -801,7 +801,7 @@ static void the_comb_comes_and_goes_while_decoding() {
 // change where a run of it ends, as they did when the filters followed the tracking: by a level at most.
 static void the_pieces_do_not_show_in_the_picture() {
   constexpr size_t kSwitch = 307200;  // samples between switches: a block start in both
-  DecoderOpts o = kFixed;
+  DecoderOpts o;
   o.channel_filter = false;  // (it is steered block by block)
   for (const Tv *tv : kBothTv) {
     const Signal &s = bars(*tv).s;
@@ -908,7 +908,8 @@ struct LevelsBench {
   PictureLevels pl;
   double ls;
   float sign = 1;
-  explicit LevelsBench(bool on = true) : pl(kFs, on) {
+  explicit LevelsBench(bool on = true) : pl(kFs) {
+    pl.set_on(on);
     pl.set_std(kNtsc);
     R.n = SampleRings::kSize;
     ls = static_cast<double>(R.n - SampleRings::kLook + 16);
@@ -1024,6 +1025,32 @@ static void a_weak_signal_keeps_the_range_but_teaches_nothing() {
   }
 }
 
+// Auto levels switched off: the standard's levels at once, and nothing learned meanwhile; on again, the
+// range as it was learned, back within kInS.
+static void switched_off_and_on_again() {
+  LevelsBench b;
+  b.paint(0.1f, 0.85f);
+  b.run(100);
+  const bool learned = b.near(0.1f, 0.85f);
+  b.pl.set_on(false);
+  b.pl.line(b.R, b.ls, b.sign, {kTip, kBlank}, true, false, 100);
+  const bool off_at_once = b.near(0, 1, 0) && b.pl.gain() == 1;
+  b.paint(-0.09f, 1.45f);  // (not learned: off)
+  b.run(100);
+  const bool off = b.near(0, 1, 0) && b.near(0.1f, 0.85f, 0.012f, true);
+  b.pl.set_on(true);
+  b.paint(0.1f, 0.85f);
+  b.run(1);
+  const bool easing = b.pl.black() > 0 && b.pl.black() < 0.09f;
+  b.run(LevelsBench::updates_in(PictureLevels::kInS));
+  const bool back = b.near(0.1f, 0.85f);
+  CHECK(learned && off_at_once && off && easing && back);
+  if (shown(learned && off_at_once && off && easing && back))
+    std::fprintf(stderr, "  learned %d, off at once %d, nothing learned while off %d, eased in %d, back %d "
+                 "(%.3f, %.3f)\n",
+                 learned, off_at_once, off, easing, back, b.pl.black(), b.pl.white());
+}
+
 // The comb filter's ring has the colour in with the brightness: each point is the mean over a subcarrier period,
 // and a subcarrier a seventh of the range big moves the points by little.
 static void the_colour_does_not_move_the_points() {
@@ -1049,8 +1076,10 @@ static void highlights_over_the_standard_white_are_kept() {
   // the green of the pixel in the middle of quarter k of row 240 (grey: all three the same)
   const auto at = [](const Picture &p, int k) { return p.px[(240 * 720 + 90 + 180 * k) * 4 + 1]; };
   for (const bool comb : {false, true}) {
-    const PictureOpts p = comb ? kComb : PictureOpts{};
-    const std::vector<Picture> fixed = frames_of(s, p), own = frames_of(s, p, nullptr, DecoderOpts{});
+    PictureOpts p = comb ? kComb : PictureOpts{};
+    const std::vector<Picture> fixed = frames_of(s, p);
+    p.auto_levels = true;
+    const std::vector<Picture> own = frames_of(s, p);
     CHECK(!fixed.empty() && !own.empty());
     if (fixed.empty() || own.empty()) continue;
     const Picture &f = fixed.back(), &o = own.back();
@@ -1092,6 +1121,7 @@ int main() {
   the_picture_gets_its_own_black_and_white();
   the_camera_range_only_widens();
   a_weak_signal_keeps_the_range_but_teaches_nothing();
+  switched_off_and_on_again();
   the_colour_does_not_move_the_points();
   highlights_over_the_standard_white_are_kept();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

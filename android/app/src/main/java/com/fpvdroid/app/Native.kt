@@ -132,9 +132,12 @@ interface Engine {
  * interference, or lost in a dropout, shown as it was a frame ago (two frames at most; a little more decode CPU).
  * [strips]: low latency, each part of the picture on screen as soon as its lines are decoded instead of a whole
  * picture at a time (from the next field), and drawn straight into the buffer the display shows where the phone
- * can (native/render/front_buffer.h).
+ * can (native/render/front_buffer.h). [autoLevels]: black and white at the camera's own range, learned from the
+ * picture (native/dsp/picture_levels.h); off, the standard's levels.
  */
-data class PictureOpts(val comb: Boolean, val smoothLines: Boolean, val holdTorn: Boolean, val strips: Boolean)
+data class PictureOpts(
+    val comb: Boolean, val smoothLines: Boolean, val holdTorn: Boolean, val strips: Boolean, val autoLevels: Boolean,
+)
 
 /**
  * How the picture is laid out on the Surface (ViewOpts in native/render/video_renderer.h): [aspect] the shape it is
@@ -174,9 +177,11 @@ object Native : Engine {
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)
     override fun setPicture(picture: PictureOpts) =
-        setPicture(picture.comb, picture.smoothLines, picture.holdTorn, picture.strips)
+        setPicture(picture.comb, picture.smoothLines, picture.holdTorn, picture.strips, picture.autoLevels)
     /** [setPicture] as JNI takes it. */
-    private external fun setPicture(comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean)
+    private external fun setPicture(
+        comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean, autoLevels: Boolean,
+    )
     external override fun latency(): String
     external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)

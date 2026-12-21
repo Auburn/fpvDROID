@@ -133,6 +133,8 @@
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
     <string name="hold_torn">Analog: Hide static rows</string>
     <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
+    <string name="auto_levels">Analog: Auto levels</string>
+    <string name="auto_levels_detail">Adjust the white/black point based on the video feed, increases contrast without clipping</string>
     <string name="max_screen_hz">Max screen Hz</string>
     <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
     <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->

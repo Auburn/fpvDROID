@@ -39,7 +39,7 @@ static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from
     order_ok &= f.y0 == next_y && f.y1 > f.y0 && f.y1 <= f.height && (p.strips || f.finished());
     next_y = f.finished() ? 0 : f.y1;
     if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
-  }, kFixed, p);
+  }, DecoderOpts{}, p);
   std::vector<float> block;
   uint64_t lost = 0;
   for (size_t bank = 0; bank * kBank < s.d.size(); bank++) {
@@ -170,7 +170,7 @@ static Watched banks_with_holes(const Signal &s, PictureOpts p, bool told, size_
   Watched w;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
     if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
-  }, kFixed, p);
+  }, DecoderOpts{}, p);
   std::vector<float> block;
   uint32_t seed = 1;
   for (size_t bank = 0, holed = 0; (bank + 1) * kBank <= s.d.size(); bank++) {
@@ -240,8 +240,7 @@ static void a_banks_holes_while_acquiring() {
 static void holes_reach_no_further_than_told() {
   constexpr size_t kBanks = 4, kHit = 2;  // the bank with the holes
   for (const double fs : {40e6, 20e6})
-    for (const DecoderOpts o : {DecoderOpts{.channel_filter = false, .auto_levels = false}, kFixed,
-                                DecoderOpts{.channel_filter_in = true, .auto_levels = false}})
+    for (const DecoderOpts o : {DecoderOpts{.channel_filter = false}, DecoderOpts{}, DecoderOpts{.channel_filter_in = true}})
       for (const uint8_t bits : {0x1, 0x8, 0x5}) {
         // a carrier 1 MHz off the centre, swinging +-3 MHz at 15.7 kHz, in noise, beside a DC
         std::vector<cf> x(kBanks * kBank);

@@ -130,7 +130,12 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as it was a frame ago, two frames in a row
   at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise from
   end to end (a dropout) is held the same way however many there are. Off saves its share of the decoding (on a PC
-  about a tenth). Two more are about the delay itself. **Max screen Hz**
+  about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
+  `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
+  signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
+  widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
+  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. Two more are about the delay
+  itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
@@ -1790,9 +1795,6 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
   brightnesses than at others (NTSC: bright colours a third paler than dark ones with the filter 10 MHz wide; PAL
   the other way round at 8 MHz), so each colour drawn is sized for the brightness it lies on
   (`native/dsp/filter_colour.h`).
-- `KP_AUTO_LEVELS`: drawing black and white at the camera's range as learned from the picture (the darkest and the
-  brightest it has sent on a clean signal), in place of black at blanking and white 2.5 sync depths above it
-  (`native/dsp/picture_levels.h`).
 
 `KP_HDZ_PIN=1` keeps HDZero's front-end thread on the fastest core always, `0` never (by default: when one core is
 faster than all the others and may run at its full clock; at once).

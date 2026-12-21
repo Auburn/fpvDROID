@@ -113,6 +113,7 @@ class Settings(private val prefs: SharedPreferences) {
     var comb by pref("luma_comb", true)                      // the comb filter ("luma_comb" is where installs have it)
     var smoothLines by pref("smooth_lines", true)
     var holdTorn by pref("hold_torn", true)                  // analog lines torn by interference: the frame before's
+    var autoLevels by pref("auto_levels", true)              // analog black and white at the camera's learned range
     var maxScreenHz by pref("max_screen_hz", true)           // the display asked for its fastest refresh rate
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
     var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
@@ -148,7 +149,7 @@ class Settings(private val prefs: SharedPreferences) {
     /** The picture's shape. */
     val aspect get() = if (widePicture) 16f / 9f else 4f / 3f
     /** The decoder's picture switches ([Engine.setPicture]): without Vsync the picture goes up in strips. */
-    val picture get() = PictureOpts(comb, smoothLines, holdTorn, strips = !vsync)
+    val picture get() = PictureOpts(comb, smoothLines, holdTorn, strips = !vsync, autoLevels = autoLevels)
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */
     val view: ViewOpts get() {
         if (!goggles) return ViewOpts(aspect, fit, scale)

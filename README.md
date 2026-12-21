@@ -137,6 +137,7 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 | Analog: Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
 | Analog: Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
 | Analog: Hold torn lines | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
+| Analog: Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
 | HDZero: Show OSD | The flight controller's OSD over an HDZero picture | On |
@@ -150,6 +151,7 @@ jump when a light flashes in the picture. It learns the camera's black and white
 few cameras keep to the standard's levels: the darkest and the brightest the camera has sent are drawn black and
 white. The range only widens (a brighter sky is let in within a tenth of a second, and a dull scene after it is
 not stretched). Only a clean signal teaches it, so noise cannot widen it; on a weak signal the range stays in use.
+The Picture tab's Auto levels turns it off.
 
 Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
 straight into the buffer the screen is showing.

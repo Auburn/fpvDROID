@@ -1,4 +1,5 @@
-// fpvDROID decoder: the picture's black and white points, from the picture itself (DecoderOpts::auto_levels).
+// fpvDROID decoder: the picture's black and white points, from the picture itself (PictureOpts::auto_levels, the
+// app's Auto levels).
 //
 // The sync gives the decoder blanking and the sync depth, and a standard signal has black at blanking and white
 // 2.5 sync depths above it. An FPV camera seldom keeps to that: some put their black above blanking (a washed-out,
@@ -28,7 +29,8 @@
 // it was, for the camera's range has not changed. Within limits: black no lower than kBlackLo or higher than
 // kBlackHi, white no lower than kWhiteLo or higher than kWhiteHi, and black to white never less than kMinSpan (a
 // first look at the night, or at a grey wall, is stretched 1/kMinSpan at the most). It starts over with the
-// decoder: on a new channel, and on a change of the sample rate. It is eased in over kInS as it is first learned.
+// decoder: on a new channel, and on a change of the sample rate. It is eased in over kInS as it is first learned,
+// and as it is switched on again (switched off, the standard's levels at once, and nothing is learned meanwhile).
 //
 // On a weak signal the range stays in use (the picture keeps its look through a fade; on the recordings its noise
 // was no worse to see than with the standard's levels), but nothing is learned: the noise reached past both ends of
@@ -55,8 +57,11 @@ public:
   static constexpr double kInS = 0.5;
   static constexpr float kNoSnr = 1e9f;  // line()'s snr where the sync's is not measured (DecoderOpts::hold off)
 
-  // on: false keeps black at blanking and white at 2.5 sync depths (black() 0, gain() 1) whatever the picture.
-  PictureLevels(double fs, bool on);
+  // Off until set_on(true): black at blanking and white at 2.5 sync depths (black() 0, gain() 1).
+  explicit PictureLevels(double fs);
+  // On: the learned range drawn, eased in, and learned on. Off: the standard's levels from now on; what was learned is
+  // kept for when it is on again. Cheap to call for every line.
+  void set_on(bool on);
   // The standard: where in a line to measure, over how many samples a point is, and how many lines a second.
   void set_std(const VideoStd &s);
   // A picture line that began at ls, drawn against lv with the polarity sign. locked: its hsync was found; held:
@@ -81,7 +86,7 @@ private:
   void restart_count();
 
   double _fs;
-  bool _on;
+  bool _on = false;
   double _from = 0, _step = 0;  // the first point's offset from the line's start, and from one point to the next
   int _box = 1;                 // samples to a point: a subcarrier period's whole samples ...
   float _part = 0;              // ... and the share of the one after
