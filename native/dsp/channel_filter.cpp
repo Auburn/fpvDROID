@@ -5,14 +5,22 @@
 #include <cmath>
 #include <cstring>
 
+#include "half.h"
 #include "log.h"
 #include "sums.h"
 #include "vec.h"
 
 namespace kp {
 
-ChannelFilter::ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in)
-    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f), _carrier(fs, fs_in, shift_hz) {}
+ChannelFilter::ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in, bool half)
+    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f), _carrier(fs, fs_in, shift_hz) {
+#if defined(__aarch64__)
+  _half = half;
+#else
+  _half = false;
+  (void)half;
+#endif
+}
 
 void ChannelFilter::steer(const Sync &s, double seconds) {
   Shape want = _want.load(std::memory_order_relaxed);
@@ -152,6 +160,10 @@ bool ChannelFilter::retune() {
   _centre = c;
   _changes.fetch_add(1, std::memory_order_relaxed);
   if (w > 0) taps(w, _fs, _h);
+#if defined(__aarch64__)
+  if (w > 0 && _half)
+    for (int t = 0; t <= kHistory / 2; t++) _h16[t] = half::to16(_h[t]);
+#endif
   _used.store({w, c}, std::memory_order_relaxed);
   _carrier.restart();  // (the mixer moves with the middle, and the spectrum summed so far with it)
   return true;
@@ -163,6 +175,13 @@ ChannelFilter::Stream ChannelFilter::run(float *r, float *q, int n) {
   std::memcpy(_hist_r.data(), r + n, kHistory * sizeof(float));
   std::memcpy(_hist_q.data(), q + n, kHistory * sizeof(float));
   if (_width <= 0) return {r + kHistory / 2, q + kHistory / 2};
+#if defined(__aarch64__)
+  if (_half) {
+    fir_half(r, n, _fr);
+    fir_half(q, n, _fq);
+    return {_fr.data(), _fq.data()};
+  }
+#endif
   fir(r, n, _fr);
   fir(q, n, _fq);
   return {_fr.data(), _fq.data()};
@@ -206,5 +225,66 @@ void ChannelFilter::fir(const float *s_in, int n, std::vector<float> &out_v) con
     out[j] = acc;
   }
 }
+
+#if defined(__aarch64__)
+namespace {
+using namespace half;
+constexpr int kHc = ChannelFilter::kHistory, kD = kHc / 2, kGroups16 = 3;  // (kGroups16: outputs a pass, in eights)
+
+// fir() in 16-bit floats: out[j] for j < n and on to the next multiple of 8 kGroups16, from the 16-bit samples s
+// (the n + kHc of the chunk, and zeros after them) and taps h (the middle one last). The same steps for each
+// output as fir()'s, eight at a time: the middle tap's product, then each pair of taps' (the samples either side
+// added first).
+KP_HALF_CODE void fir16(const uint16_t *__restrict s, int n, float *__restrict out, const uint16_t *h) {
+  float16x8_t hv[kD + 1];
+  for (int t = 0; t <= kD; t++) hv[t] = dup8h_bits(h[t]);
+  for (int j = 0; j < n; j += 8 * kGroups16) {
+    float16x8_t a[kGroups16];
+    for (int g = 0; g < kGroups16; g++) a[g] = vmulq_f16(hv[kD], load8h(s + j + 8 * g + kD));
+    for (int t = 0; t < kD; t++)
+      for (int g = 0; g < kGroups16; g++)
+        a[g] = vfmaq_f16(a[g], hv[t], vaddq_f16(load8h(s + j + 8 * g + t), load8h(s + j + 8 * g + kHc - t)));
+    for (int g = 0; g < kGroups16; g++) store8f(out + j + 8 * g, a[g]);
+  }
+}
+
+// the m samples at f as 16-bit floats into s, and zeros after them up to s's size
+KP_HALF_CODE void to_half(const float *__restrict f, int m, uint16_t *__restrict s, int size) {
+  int i = 0;
+  for (; i + 8 <= m; i += 8) store8h(s + i, load8f(f + i));
+  for (; i < m; i++) s[i] = to16(f[i]);
+  for (; i < size; i++) s[i] = 0;
+}
+}  // namespace
+
+// One half of the stream (I or Q) through the filter in 16-bit floats (half.h): the samples made 16-bit (they came
+// from the halfband's 16-bit sums, so at 40 MS/s exactly), filtered, and given out as 32-bit floats again.
+// run() of 16-bit samples: their history in 16-bit floats, and the filter straight from them (no conversion on the
+// way in); with the filter out, the delayed samples made 32-bit.
+ChannelFilter::Stream ChannelFilter::run16(uint16_t *r, uint16_t *q, int n) {
+  std::memcpy(r, _hist_r16.data(), kHistory * sizeof(uint16_t));
+  std::memcpy(q, _hist_q16.data(), kHistory * sizeof(uint16_t));
+  std::memcpy(_hist_r16.data(), r + n, kHistory * sizeof(uint16_t));
+  std::memcpy(_hist_q16.data(), q + n, kHistory * sizeof(uint16_t));
+  _fr.resize(static_cast<size_t>(n + 8 * kGroups16));
+  _fq.resize(static_cast<size_t>(n + 8 * kGroups16));
+  if (_width <= 0) {
+    to_floats(r + kHistory / 2, n, _fr.data());
+    to_floats(q + kHistory / 2, n, _fq.data());
+  } else {
+    fir16(r, n, _fr.data(), _h16);
+    fir16(q, n, _fq.data(), _h16);
+  }
+  return {_fr.data(), _fq.data()};
+}
+
+void ChannelFilter::fir_half(const float *s_in, int n, std::vector<float> &out_v) {
+  const int m = n + kHistory, size = m + 8 * kGroups16 + 8;
+  if (_s16.size() < static_cast<size_t>(size)) _s16.resize(static_cast<size_t>(size));
+  to_half(s_in, m, _s16.data(), size);
+  out_v.resize(static_cast<size_t>(n + 8 * kGroups16));
+  fir16(_s16.data(), n, out_v.data(), _h16);
+}
+#endif
 
 }  // namespace kp

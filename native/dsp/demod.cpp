@@ -9,11 +9,126 @@
 #include <cstring>
 
 #include "channel_filter.h"
+#include "half.h"
 #include "sums.h"
 #include "vec.h"
 #include "video.h"
 
+#if defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
+#endif
+
 namespace kp {
+
+// ---- Half: the 40 MS/s mixer and halfband in 16-bit floats (video.h, FrontEnd::has_half) -------------------------
+// As HDZero's resampler (hdz/resample.cpp): NEON's FP16 instructions, in functions of their own that only a core
+// with them runs (half.h). The samples come in as 32-bit floats (the radio's, in ADC steps: a 16-bit float holds
+// them to 1 part in 2048, about what the ADC itself resolves); the halfband's output stays 16-bit into the channel
+// filter (ChannelFilter::run16), which gives the discriminator 32-bit floats, or without the filter is made 32-bit
+// here.
+bool FrontEnd::has_half() {
+#if defined(__aarch64__) && defined(__linux__)
+  constexpr unsigned long fphp = 1ul << 9, asimdhp = 1ul << 10;  // <asm/hwcap.h>: FP16, scalar and vector
+  return (getauxval(AT_HWCAP) & (fphp | asimdhp)) == (fphp | asimdhp);
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+  return true;
+#else
+  return false;
+#endif
+}
+
+#if defined(__aarch64__)
+namespace {
+using namespace half;
+
+// The mixer for `pairs` (a multiple of 8) pairs of samples from x (I, Q, I, Q, ...: an even place, then the odd one
+// after it), less (dr, di): the even ones by (pr, pi) step^i into (ar, ai), the odd ones by half that into (br, bi).
+// The rotation table's entries for the pairs' even and odd samples: (ter, tei), (tor, toi).
+KP_HALF_CODE void mix_half(const float *__restrict x, int pairs, const uint16_t *__restrict ter,
+                           const uint16_t *__restrict tei, const uint16_t *__restrict tor,
+                           const uint16_t *__restrict toi, float dr, float di, float pr, float pi,
+                           uint16_t *__restrict ar, uint16_t *__restrict ai, uint16_t *__restrict br,
+                           uint16_t *__restrict bi) {
+  const float16x8_t vdr = dup8h(dr), vdi = dup8h(di), vpr = dup8h(pr), vpi = dup8h(pi);
+  const float16x8_t vhr = dup8h(0.5f * pr), vhi = dup8h(0.5f * pi);
+  for (int p = 0; p < pairs; p += 8) {
+    // (lanes: I even, Q even, I odd, Q odd)
+    const float32x4x4_t u = vld4q_f32(x + 4 * p), v = vld4q_f32(x + 4 * p + 16);
+    const float16x8_t xr = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[0]), v.val[0]), vdr);
+    const float16x8_t xi = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[1]), v.val[1]), vdi);
+    const float16x8_t zr = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[2]), v.val[2]), vdr);
+    const float16x8_t zi = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[3]), v.val[3]), vdi);
+    const float16x8_t ur = load8h(ter + p), ui = load8h(tei + p), wr = load8h(tor + p), wi = load8h(toi + p);
+    const float16x8_t c = vfmsq_f16(vmulq_f16(vpr, ur), vpi, ui), s = vfmaq_f16(vmulq_f16(vpr, ui), vpi, ur);
+    store8h(ar + p, vfmsq_f16(vmulq_f16(xr, c), xi, s));
+    store8h(ai + p, vfmaq_f16(vmulq_f16(xr, s), xi, c));
+    const float16x8_t c1 = vfmsq_f16(vmulq_f16(vhr, wr), vhi, wi), s1 = vfmaq_f16(vmulq_f16(vhr, wi), vhi, wr);
+    store8h(br + p, vfmsq_f16(vmulq_f16(zr, c1), zi, s1));
+    store8h(bi + p, vfmaq_f16(vmulq_f16(zr, s1), zi, c1));
+  }
+}
+
+// The halfband: f[j] (16-bit) for j < ny (and on to the next multiple of 32: the arrays have room), from the even
+// places e (output j's window: e[j .. j + 11]) and the halved odd ones c (its centre: c[j]), with the even taps h.
+// 32 outputs a pass, four vectors of eight side by side: 36 loads of e for 32 outputs.
+constexpr int kHalfEven = 12;  // the halfband's even taps (FrontEnd::kHb / 2 + 1)
+KP_HALF_CODE void halfband_half(const uint16_t *__restrict e, const uint16_t *__restrict c, uint16_t *__restrict f,
+                                int ny, const uint16_t *h) {
+  float16x8_t hv[kHalfEven];
+  for (int t = 0; t < kHalfEven; t++) hv[t] = vreinterpretq_f16_u16(vdupq_n_u16(h[t]));
+  for (int j = 0; j < ny; j += 32) {
+    float16x8_t a0 = load8h(c + j), a1 = load8h(c + j + 8), a2 = load8h(c + j + 16), a3 = load8h(c + j + 24);
+    for (int t = 0; t < kHalfEven; t++) {
+      a0 = vfmaq_f16(a0, hv[t], load8h(e + j + t));
+      a1 = vfmaq_f16(a1, hv[t], load8h(e + j + 8 + t));
+      a2 = vfmaq_f16(a2, hv[t], load8h(e + j + 16 + t));
+      a3 = vfmaq_f16(a3, hv[t], load8h(e + j + 24 + t));
+    }
+    store8h(f + j, a0);
+    store8h(f + j + 8, a1);
+    store8h(f + j + 16, a2);
+    store8h(f + j + 24, a3);
+  }
+}
+}  // namespace
+
+// One chunk of m samples through Half's mixer and halfband, as demod()'s 32-bit path does it (the same arrays' layout,
+// _phase the same): its outputs, 16-bit, into _y16r, _y16i after the channel filter's room. Returns how many.
+int FrontEnd::halve16(const cf *xs, int m, float dr, float di, float pr, float pi) {
+  static_assert(kHb / 2 + 1 == kHalfEven);
+  constexpr int E = kHb / 2, P = ChannelFilter::kHistory;
+  const int j0 = _phase;
+  uint16_t *er = _er16.data(), *ei = _ei16.data(), *cr = _cr16.data(), *ci = _ci16.data();
+  const float *tr = _tr.data(), *ti = _ti.data();
+  const float hr = 0.5f * pr, hi = 0.5f * pi;
+  // (one sample in 32-bit floats, rounded at the end: where a chunk starts or ends between pairs, and the last few)
+  const auto mix1 = [=](int i, float rr, float ri, uint16_t &r, uint16_t &q) {
+    const float xr = xs[i].real() - dr, xi = xs[i].imag() - di;
+    const float c = rr * tr[i] - ri * ti[i], s = rr * ti[i] + ri * tr[i];
+    r = to16(xr * c - xi * s);
+    q = to16(xr * s + xi * c);
+  };
+  if (j0) mix1(0, hr, hi, cr[E - 1], ci[E - 1]);
+  const int pairs = (m - j0) / 2, whole = pairs & ~7;
+  // the table's entries for the pairs' even samples and their odd ones (j0 = 1: the even samples are the table's odd
+  // places, the odd ones its even places from the next on)
+  const uint16_t *ter = j0 ? _to_r16.data() : _te_r16.data(), *tei = j0 ? _to_i16.data() : _te_i16.data();
+  const uint16_t *tor = j0 ? _te_r16.data() + 1 : _to_r16.data(), *toi = j0 ? _te_i16.data() + 1 : _to_i16.data();
+  mix_half(reinterpret_cast<const float *>(xs + j0), whole, ter, tei, tor, toi, dr, di, pr, pi, er + E, ei + E, cr + E,
+           ci + E);
+  for (int p = whole; p < pairs; p++) {
+    mix1(j0 + 2 * p, pr, pi, er[E + p], ei[E + p]);
+    mix1(j0 + 2 * p + 1, hr, hi, cr[E + p], ci[E + p]);
+  }
+  if ((m - j0) & 1) mix1(m - 1, pr, pi, er[E + pairs], ei[E + pairs]);
+  const int ny = (m - j0 + 1) / 2;
+  halfband_half(er, cr + kHb / 4, _y16r.data() + P, ny, _h16);
+  halfband_half(ei, ci + kHb / 4, _y16i.data() + P, ny, _h16);
+  _phase = j0 + 2 * ny - m;
+  for (uint16_t *v : {er, ei, cr, ci}) std::memmove(v, v + ny, E * sizeof(uint16_t));
+  return ny;
+}
+#endif
 
 void FrontEnd::set_shift(double s) {
   _shift = s;
@@ -32,6 +147,18 @@ void FrontEnd::tune(double hz) {
   const double a = -2 * M_PI * hz / _fs_in * kTab;
   _stepN = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
   _rot = cf(1, 0);
+#if defined(__aarch64__)
+  if (_half) {  // the table's even and odd places apart, as 16-bit floats (and 8 more of each: mix_half reads ahead)
+    const int n2 = kTab / 2 + 8;
+    for (auto *v : {&_te_r16, &_te_i16, &_to_r16, &_to_i16}) v->resize(n2);
+    for (int p = 0; p < n2; p++)
+      for (int o = 0; o < 2; o++) {
+        const double b = -2 * M_PI * hz / _fs_in * (2 * p + o);
+        (o ? _to_r16 : _te_r16)[p] = half::to16(static_cast<float>(std::cos(b)));
+        (o ? _to_i16 : _te_i16)[p] = half::to16(static_cast<float>(std::sin(b)));
+      }
+  }
+#endif
 }
 
 namespace {
@@ -100,6 +227,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     const float *tr = _tr.data(), *ti = _ti.data();
     // mix (and at 40 MS/s halfband /2), then the discriminator
     const float *yr, *yi;  // what the discriminator reads: the mixed samples, or every other one filtered
+    bool filtered = false;  // (Half: the channel filter has had them already)
     float *fr, *fq;        // ... with the channel filter's room in front
     int ny;
     if (!_decimate) {
@@ -113,6 +241,23 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       }
       yr = wr, yi = wi;
       ny = m;
+#if defined(__aarch64__)
+    } else if (_half) {
+      // the halfband's 16-bit output straight into the channel filter's 16-bit run, which gives out 32-bit; or
+      // without the filter, made 32-bit here
+      ny = halve16(xs, m, dr, di, pr, pi);
+      fr = _yr.data(), fq = _yi.data();
+      yr = fr + P, yi = fq + P;
+      if (_chan && ny > 0) {
+        _chan->look16(_y16r.data() + P, _y16i.data() + P, ny);
+        const ChannelFilter::Stream f = _chan->run16(_y16r.data(), _y16i.data(), ny);
+        yr = f.r, yi = f.q;
+        filtered = true;
+      } else {
+        half::to_floats(_y16r.data() + P, ny, fr + P);
+        half::to_floats(_y16i.data() + P, ny, fq + P);
+      }
+#endif
     } else {
       // Output j's window starts at the stream's sample j0 + 2 j, counted from kHb - 1 before this chunk. The filter
       // is zero at its odd places but the centre (0.5): the even and the odd places are straight arrays of their
@@ -198,7 +343,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     }
     _rot /= std::abs(_rot);
     // ... or with the channel filter what that makes of them
-    if (_chan && ny > 0) {
+    if (_chan && ny > 0 && !filtered) {
       _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
       const ChannelFilter::Stream f = _chan->run(fr, fq, ny);
       yr = f.r;

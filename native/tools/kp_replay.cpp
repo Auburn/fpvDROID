@@ -4,7 +4,7 @@
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
 //             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
-//             [--filter-in] [--no-filter-colour]
+//             [--filter-in] [--no-filter-colour] [--demod-float]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
@@ -23,6 +23,8 @@
 //   signal, without its coasting through a dropout, without the front end's channel filter for a noisy one
 //   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
 //   --filter-in: that filter in whatever the sync's noise, to see what it does to a clean picture.
+//   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
+//   take them in 16-bit (FrontEnd::has_half), for comparing the two.
 //   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
@@ -207,6 +209,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-filter") dec.channel_filter = false;
     else if (k == "--filter-in") dec.channel_filter_in = true;
     else if (k == "--no-filter-colour") dec.filter_colour = false;
+    else if (k == "--demod-float") FrontEnd::allow_half(false);
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -540,8 +543,8 @@ int main(int argc, char **argv) {
                  (unsigned long long)r.begun, r.begun / (done / fs), r.faded / fs * 1e3,
                  100.0 * r.faded / std::max<size_t>(done, 1), fades.depth_db);
   }
-  std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
-               t_decode / (done / fs) * 1e3);
+  std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
+               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.half() ? "16-bit" : "32-bit");
   if (pic.hold_torn)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);

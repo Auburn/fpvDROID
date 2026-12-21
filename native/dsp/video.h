@@ -235,8 +235,27 @@ public:
   static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
+  // 16-bit floats (IEEE half precision, eight to a NEON register: half.h) on an arm64 core that has the arithmetic
+  // (ARMv8.2's FP16: the Cortex-A55, A75 and later; asked of the kernel), as HDZero's resampler has them
+  // (hdz/resample.h): at 40 MS/s the mixer and the halfband, whose 16-bit output goes straight into the channel
+  // filter's 16-bit run; at 20 MS/s the channel filter alone. The discriminator and all after it stay 32-bit, and
+  // so does everything on other machines (the PC, the browser). docs/development.md, "The analog front end in 16-bit
+  // floats".
+  static bool has_half();
+  // For the tools and the tests: whether FrontEnds made from now on take the 16-bit path where they can (default:
+  // yes).
+  static void allow_half(bool yes) { _allow_half.store(yes, std::memory_order_relaxed); }
+  bool half() const { return _half; }  // the 40 MS/s mixer and halfband in 16-bit floats
 
 private:
+  static inline std::atomic<bool> _allow_half{true};
+  bool _half = false;
+  // Half's own: the mixed samples at the even and odd places as 16-bit floats (their bits), laid out as _er .. _ci;
+  // the rotation table's even and odd entries (_tr, _ti at 2 p and 2 p + 1); the halfband's even taps.
+  std::vector<uint16_t> _er16, _ei16, _cr16, _ci16;
+  std::vector<uint16_t> _te_r16, _te_i16, _to_r16, _to_i16;
+  // ... and the halfband's output as 16-bit floats, with the channel filter's room in front (as _yr, _yi)
+  std::vector<uint16_t> _y16r, _y16i;
   double _fs_in, _fs_out, _shift = 0;
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
@@ -253,6 +272,8 @@ private:
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
+  uint16_t _h16[kHb / 2 + 1];  // Half: the halfband's taps at its even places
+  int halve16(const cf *xs, int m, float dr, float di, float pr, float pi);
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
   // channel filter knows by it where the adapter's DC lies).
