@@ -210,9 +210,19 @@ private:
   uint64_t snap_at = 0;
   bool low = false, longrun = false;
   uint64_t low_start = 0;
+  static constexpr double kFollow = 1.0 / 16;        // how far the grid goes towards each hsync (steer) ...
+  static constexpr int kQuickLines = 64;             // ... after so many lines, and as many again three times over
+  static constexpr double kMovedUs = 0.25;           // hsyncs this far off, so many running on one side: the signal has
+  static constexpr int kMovedLines = 3, kMovedQuick = 8;  // moved, and so many lines are followed as at the start
+  // How far behind the discriminator's output the sync path crosses the threshold (its low-pass and median: 5.7
+  // samples measured, 6.0 on a camera's edges), less the half sample the first one past a crossing is late by on
+  // average: what own_edge() puts back, for the picture to stay in its window (video_std.h).
+  static constexpr double kCrossingLateUs = 0.2875;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
   double hs_len = 0;  // how long hsyncs have been lately, in samples (on_hsync)
   double T = 0, line_start = -1;
+  int steered = 0;  // hsyncs that have steered the grid since it was last set (steer)
+  int moved_run = 0;  // hsyncs well off the grid running, below 0: early ones (steer)
   uint64_t lines = 0, lines_locked = 0, acquisitions = 0, losses = 0;
   int64_t line_idx = 0;  // the line in hand, counted from construction
   uint64_t line_low = 0;
@@ -616,6 +626,7 @@ private:
     // sample j of the buffer is sample n - 1 - acq_n + j of the signal; an hsync is found a little before where
     // the fold has its edge (LineHold::ref)
     line_start = static_cast<double>(n - 1 - acq_n) + got.edge - hold.ref();
+    steered = 0;
     hold.acquired();
     KP_LOGI("video: acquired by the fold of the lines (%d of %d parts), tip %.2f blank %.2f MHz, line %.4f us -> %s",
             got.parts, kAcqParts, levels.tip, levels.blank, T / fs * 1e6, std_->name);
@@ -824,10 +835,71 @@ private:
     return stray_run >= 2 && last_stray >= 0 && std::fabs(edge - last_stray - T) < 0.03 * T;
   }
 
+  // Where the hsync that crossed the threshold at sample `at` (the first one past it) began, off its own line and to a
+  // fraction of a sample: the area under the step from blanking down to the tip, by the line's own tip after it and its
+  // own back porch (of the line before it). The crossing itself is a whole sample, and it moves with the threshold:
+  // the kept levels follow a signal that slides within every field (sync_levels.h) some lines late, and the lines
+  // swayed with it. `at` where the line gives no step of a sync's height, or one far off (a click), and next to a hole.
+  // It is read off the discriminator's output as it is, which there is with the comb filter only (SampleRings::
+  // put_raw). On the sync path's 1 MHz low-pass the end of the picture runs into the front porch: one camera's lines
+  // came out 30 ns late under white OSD text at the right and 20 ns early under dark trees, in every field the same.
+  // So without the comb filter it is the crossing.
+  // (tinkerglass's analog mod for the DJI Goggles 3 times its lines by their own levels, tinkerglass-org/
+  // tinkerglass-mod-analog, AGPL-3.0: the idea, and that of steer()'s small steps, written anew.)
+  double own_edge(double at) const {
+    if (!comb) return at;
+    const double us = 1e-6 * fs, late = kCrossingLateUs * us;
+    const int64_t c = std::llround(at - late), near = std::llround(0.35 * us), tip_end = std::llround(2.0 * us);
+    // the back porch, over whole cycles of the burst (8 of NTSC's, 10 of PAL's)
+    const double porch = line_start - late + 5.6 * us;
+    const int64_t b0 = static_cast<int64_t>(porch), b1 = static_cast<int64_t>(porch + 2.25 * us);
+    // (in a hole the ring has other samples: lost())
+    if (!R.has(b0, c + tip_end) || in_hole(static_cast<double>(b0), static_cast<double>(c + tip_end))) return at;
+    const auto mean = [&](int64_t from, int64_t to) {
+      double sum = 0;
+      for (int64_t i = from; i < to; i++) sum += R.luma[static_cast<size_t>(i) & SampleRings::mask];
+      return levels.sign * sum / static_cast<double>(to - from);
+    };
+    const double tip = mean(c + near, c + tip_end), height = mean(b0, b1) - tip, kept = levels.blank - levels.tip;
+    if (!(height > 0.5 * kept && height < 1.5 * kept)) return at;
+    // the share of the 2 near samples about c that is still at blanking, from their beginning on
+    const double before = (mean(c - near, c + near) - tip) / height * static_cast<double>(2 * near);
+    const double edge = static_cast<double>(c - near) + before + late;
+    return std::fabs(edge - at) > 0.3 * us ? at : edge;
+  }
+
+  // The line's hsync began at `at`, and was due at pred: where the line is said to have begun. The grid goes a small
+  // part of the way (kFollow), and the line period with it, so neither the noise on an hsync nor its whole samples
+  // move the lines about: a camera's lines come as evenly as its crystal has them. (It was six tenths of the way: the
+  // lines of weak recordings were off by 30 to 40 ns, 2 to 7 in a hundred of them by more than a pixel.) Larger steps
+  // to begin with, while the period is only as good as acquisition had it. The period's share is that of a loop that
+  // comes to rest soonest (critically damped); with a smaller one it took some hundred lines.
+  // A signal that has really moved brings one hsync after another well off to the same side, which noise does not:
+  // from the kMovedLines-th on the grid takes the larger steps again, for a few lines, and is there. (In small ones
+  // alone it took thirty lines, and went past.) A step says nothing of the period: one hsync moves that by no more
+  // than one kMovedUs off does.
+  double steer(double at, double pred) {
+    const double err = at - pred, moved = kMovedUs * 1e-6 * fs;
+    if (std::fabs(err) < moved) moved_run = 0;
+    else moved_run = moved_run * err > 0 ? moved_run + (err > 0 ? 1 : -1) : err > 0 ? 1 : -1;
+    if (std::abs(moved_run) == kMovedLines) steered = std::min(steered, kQuickLines - kMovedQuick);
+    double a = kFollow, b;
+    if (steered < kQuickLines) {
+      a = 0.6, b = 0.003;
+    } else {
+      if (steered < 4 * kQuickLines) a = 2 * kFollow;
+      b = a * a / 4;
+    }
+    if (steered < 4 * kQuickLines) steered++;
+    T += b * std::clamp(err, -moved, moved);
+    return pred + a * err;
+  }
+
   // An hsync-width pulse has ended: it began at edge and was len samples long.
   void on_hsync(double edge, double len) {
     if (line_start < 0) {
       line_start = edge;
+      steered = 0;
       return;
     }
     const double pred = line_start + T;
@@ -844,17 +916,17 @@ private:
     // for the lines after it to pull back.)
     const double by_end = edge + len - hs_len;
     const bool odd = hs_len > 0 && std::fabs(len - hs_len) > 0.1e-6 * fs;
-    const double at = odd && std::fabs(by_end - pred) < std::fabs(edge - pred) ? by_end : edge;
+    const double at = odd && std::fabs(by_end - pred) < std::fabs(edge - pred) ? by_end : own_edge(edge);
     // How far from where it was due a pulse may begin and still be the line's hsync: the line PLL's own window, or
     // less where the hold says so (LineHold::pulses).
     //  - Held by the fold, a pulse where the grid has the hsync counts as that line's, and steers nothing. One
     //    further off is a stray like any other.
     //  - Guarded: in a signal with noise in it, one where more than a few lines in 64 miss their hsync, a pulse far
-    //    from the grid is no hsync while the fold shows the hsync where the grid is: at six tenths of the way
-    //    towards each such pulse the grid was thrown about, and the line period with it. A signal that has really
-    //    moved brings them in a row, a line apart: the third of such a run is followed as ever (the grid a few us
-    //    off after a vertical interval's pulses pulled it: left to the sixth, a re-phase, the fields' rhythm went
-    //    with it), and six further off re-phase. A clean signal that steps is followed at once, as ever.
+    //    from the grid is no hsync while the fold shows the hsync where the grid is: at six tenths of the way (as
+    //    steer() went then) towards each such pulse the grid was thrown about, and the line period with it. A signal
+    //    that has really moved brings them in a row, a line apart: the third of such a run is followed as ever (the
+    //    grid a few us off after a vertical interval's pulses pulled it: left to the sixth, a re-phase, the fields' rhythm went
+    //    with it), and six further off re-phase. A clean signal that steps is followed in a few lines (steer).
     const LineHold::Pulses say = hold.pulses();
     const bool held = say == LineHold::Pulses::counted;
     const double window = held ? LineHold::kTightUs * 1e-6 * fs
@@ -865,8 +937,7 @@ private:
         // hs_len follows the pulses a sixteenth of a sample at a time, whatever their length: one that something
         // ran into does not move it
         hs_len = hs_len > 0 ? hs_len + std::clamp(len - hs_len, -1.0, 1.0) * (1.0 / 16) : len;
-        ns = 0.6 * at + 0.4 * pred;
-        T = 0.995 * T + 0.005 * (ns - line_start);
+        ns = steer(at, pred);
       }
       miss_run = 0;
       stray_run = 0;
@@ -890,6 +961,7 @@ private:
       KP_LOGI("video: re-phased the line grid by %+.2f us at line %lld of the field, after %d lines without an hsync",
               std::remainder(edge - line_start, T) / fs * 1e6, line_in_field(), miss_run);
       line_start = edge;
+      steered = 0;
       line_low = 0;
       line_has_longrun = false;
       stray_run = 0;

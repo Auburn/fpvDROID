@@ -928,6 +928,79 @@ static void highlights_over_the_standard_white_are_kept() {
   }
 }
 
+// ---- how evenly the lines lie ----
+// A picture with one upright edge, 30 us into every line, between two greys.
+static Signal upright_edge(double seconds, const std::function<double(int64_t)> &late = on_the_grid) {
+  return video(seconds, late, [](Signal &s, int64_t, double start) {
+    s.put(start + 30 * kUs, start + kNtscTv.pic1 * kUs, 4.f);
+  }, kNtscTv, Edges::exact);
+}
+// Where a row of it has its edge: the pixel (a fraction of one) half way between the greys that row has.
+static double edge_of(const Picture &p, int row) {
+  const uint8_t *px = p.px.data() + static_cast<size_t>(row) * 720 * 4;
+  const auto grey = [&](int from, int to) {
+    double sum = 0;
+    for (int x = from; x < to; x++) sum += px[x * 4 + 1];
+    return sum / (to - from);
+  };
+  const double half = (grey(100, 200) + grey(400, 600)) / 2;
+  int x = 200;
+  while (x < 399 && px[(x + 1) * 4 + 1] < half) x++;
+  const double a = px[x * 4 + 1], b = px[(x + 1) * 4 + 1];
+  return b > a ? x + (half - a) / (b - a) : x;
+}
+// (in black and white: a signal this clean has nothing in its burst's place but the edges' own ripple)
+static std::vector<Picture> grey_frames_of(const Signal &s, bool comb) {
+  DecoderOpts o;
+  o.colour = false;
+  PictureOpts p;
+  p.comb = comb;
+  return frames_of(s, p, nullptr, o);
+}
+
+// An upright edge comes out upright, on a steady signal and on one whose levels slide down and up again in every
+// field: with the comb filter, whose lines are timed by their own levels (Decoder::own_edge), to a tenth of a pixel.
+// Taken where the hsyncs crossed the kept threshold, on whole samples, and six tenths of the way to each, the lines lay
+// up to half a pixel apart, and 1.2 with the levels sliding.
+static void an_upright_edge_is_straight() {
+  struct Case { bool comb; double depths, most; };
+  const Signal plain = upright_edge(0.7);
+  for (const Case &c : {Case{true, 0, 0.05}, {true, 0.85, 0.15}, {false, 0, 0.2}, {false, 0.85, 0.8}}) {
+    const std::vector<Picture> f = grey_frames_of(moved(plain, sliding(c.depths * (kBlank - kTip))), c.comb);
+    double lo = 1e9, hi = -1e9;
+    for (size_t i = 10; i < f.size(); i++)
+      for (int row = 8; row < 476; row++) {
+        const double x = edge_of(f[i], row);
+        lo = std::min(lo, x), hi = std::max(hi, x);
+      }
+    const bool ok = f.size() > 30 && hi - lo < c.most;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  comb %d, levels %.2f depths down and up a field: %zu pictures, the edge from %.2f to "
+                   "%.2f px\n",
+                   c.comb, c.depths, f.size(), lo, hi);
+  }
+}
+
+// A transmitter whose line timing steps has its picture back in its place within some lines, for all that the grid
+// goes only a little of the way to each hsync (Decoder::steer): it is told from noise by one hsync after another
+// being off the same way. In small steps alone, up to 160 lines were more than a pixel off.
+static void a_step_is_followed_within_lines() {
+  for (const double us : {0.5, 1.5, 4.0, -0.5, -4.0}) {
+    const std::vector<Picture> f =
+        grey_frames_of(upright_edge(0.7, [us](int64_t line) { return line >= 5350 ? us * kUs : 0.0; }), true);
+    CHECK(f.size() > 30);
+    if (f.size() <= 30) return;
+    const double place = edge_of(f[10], 240);
+    int off = 0;
+    for (size_t i = 10; i < f.size(); i++)
+      for (int row = 8; row < 476; row += 2) off += std::fabs(edge_of(f[i], row) - place) > 1;  // (a line is two rows)
+    const bool ok = off <= 12;
+    CHECK(ok);
+    if (shown(ok)) std::fprintf(stderr, "  a step of %+.1f us: %d lines more than a pixel off\n", us, off);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -941,6 +1014,8 @@ int main() {
   the_levels_jump_with_a_flashing_light();
   the_picture_keeps_its_grey_through_a_jump();
   the_levels_slide_down_every_field();
+  an_upright_edge_is_straight();
+  a_step_is_followed_within_lines();
   the_rhythm_on_line_numbers();
   fields_coast_through_a_missing_vertical_sync();
   a_field_start_found_off_is_put_right();

@@ -76,7 +76,7 @@ static void lost_banks_keep_the_grid() {
   for (const Tv *tv : kBothTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}, PictureOpts{.strips = true},
                                 PictureOpts{.comb = true, .smooth_lines = true, .hold_torn = true}}) {
-      const Signal s = still_stripes(1.0, *tv);
+      const Signal s = still_stripes(1.0, *tv, Edges::exact);
       const Watched clean_w = watched(s, p), lost = banks_lost(s, p, true), joined = banks_lost(s, p, false);
       const bool same = same_pictures(clean_w.pics, lost.pics, 0, kPllJitter);
       const bool ok = lost.st.rephases == 0 && lost.st.acquisitions == 1 && lost.st.losses == 0 &&
@@ -97,7 +97,7 @@ static void lost_banks_keep_the_grid() {
 // on (the run of four banks lost every 97 is nearly a PAL frame apart: it cuts the same rows a few frames running).
 static void lost_rows_keep_the_picture_before() {
   for (const Tv *tv : kBothTv) {
-    const Signal s = moving_stripes(1.0, *tv);
+    const Signal s = moving_stripes(1.0, *tv, Edges::exact);
     const std::vector<Picture> clean_p = frames_of(s, PictureOpts{});
     const Watched lost = banks_lost(s, PictureOpts{}, true);
     bool ok = lost.pics.size() == clean_p.size() && lost.st.rephases == 0;
@@ -150,7 +150,7 @@ static void lost_banks_keep_the_colours() {
 // Banks lost while the decoder is acquiring are joined over (there is no grid yet to keep): it acquires all the same,
 // and keeps its grid through the holes after.
 static void lost_banks_while_acquiring() {
-  const Signal s = still_stripes(0.6);
+  const Signal s = still_stripes(0.6, kNtscTv, Edges::exact);
   const Watched lost = banks_lost(s, PictureOpts{}, true, 0);
   const bool ok = lost.st.acquisitions == 1 && lost.st.losses == 0 && lost.st.rephases <= 1 && lost.st.lines_lost > 0 &&
                   same_pictures(frames_of(s, PictureOpts{}), lost.pics, 4, kPllJitter);
@@ -198,7 +198,7 @@ static Watched banks_with_holes(const Signal &s, PictureOpts p, bool told, size_
 static void a_banks_holes_keep_the_grid() {
   for (const Tv *tv : kBothTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}}) {
-      const Signal s = still_stripes(1.0, *tv);
+      const Signal s = still_stripes(1.0, *tv, Edges::exact);
       const Watched clean_w = watched(s, p), told = banks_with_holes(s, p, true), taken = banks_with_holes(s, p, false);
       const bool same = same_pictures(clean_w.pics, told.pics, 0, kPllJitter);
       const bool ok = told.st.rephases == 0 && told.st.acquisitions == 1 && told.st.losses == 0 &&
@@ -219,7 +219,7 @@ static void a_banks_holes_keep_the_grid() {
 // over, the acquisition's stretch would not keep the line period), and acquires all the same; after that it is told
 // of them, and keeps its grid through them.
 static void a_banks_holes_while_acquiring() {
-  const Signal s = still_stripes(0.6);
+  const Signal s = still_stripes(0.6, kNtscTv, Edges::exact);
   const Watched w = banks_with_holes(s, PictureOpts{}, true, 0);
   const bool ok = w.st.acquisitions == 1 && w.st.losses == 0 && w.st.rephases <= 1 && w.st.lines_lost > 0 &&
                   same_pictures(frames_of(s, PictureOpts{}), w.pics, 4, kPllJitter);

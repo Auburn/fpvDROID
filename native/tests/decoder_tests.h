@@ -79,13 +79,31 @@ inline constexpr const Tv *kBothTv[] = {&kNtscTv, &kPalTv};
 // A decoder takes about this long to lock on, in seconds: a signal has a picture for every field after that.
 constexpr double kLockS = 0.1;
 
+// Where an edge of the signal is that falls between two samples: on the nearest one, or (exact) where it is, the
+// sample it falls in taking part of the level either side. An NTSC line is 1271.11 samples long, so on whole ones a
+// line of a still picture moves by up to a sample from one frame to the next, its sync and its picture together, which
+// a transmitter's does not: where pictures of different frames are compared, the signal has to be exact.
+enum class Edges { whole, exact };
+
 struct Signal {
   std::vector<float> d;
+  Edges edges = Edges::whole;
   // [from, to) in samples, as far as it lies inside the signal
   void put(double from, double to, float level) {
+    if (edges == Edges::exact) return put_exact(from, to, [level](double) { return level; });
     const int64_t a = std::max<int64_t>(0, std::llround(from));
     const int64_t b = std::min<int64_t>(static_cast<int64_t>(d.size()), std::llround(to));
     for (int64_t i = a; i < b; i++) d[i] = level;
+  }
+  // ... exactly, a sample that is partly in it by that part, at the level the middle of each has: level(sample)
+  template <class Level>
+  void put_exact(double from, double to, Level level) {
+    const int64_t a = std::max<int64_t>(0, static_cast<int64_t>(std::floor(from)));
+    const int64_t b = std::min<int64_t>(static_cast<int64_t>(d.size()), static_cast<int64_t>(std::ceil(to)));
+    for (int64_t i = a; i < b; i++) {
+      const double part = std::min(to, i + 1.0) - std::max(from, static_cast<double>(i));
+      d[i] += static_cast<float>(part) * (level(i + 0.5) - d[i]);
+    }
   }
 };
 
@@ -93,9 +111,11 @@ struct Signal {
 // begins, for a transmitter whose line timing steps. damage(signal, line, start): called for every picture line
 // once the signal is complete, with the sample its hsync begins at.
 inline Signal video(double seconds, const std::function<double(int64_t)> &late,
-                    const std::function<void(Signal &, int64_t, double)> &damage, const Tv &tv = kNtscTv) {
+                    const std::function<void(Signal &, int64_t, double)> &damage, const Tv &tv = kNtscTv,
+                    Edges edges = Edges::whole) {
   const double T = tv.line_us * kUs;  // samples
   Signal s;
+  s.edges = edges;
   s.d.assign(static_cast<size_t>(seconds * kFs), kBlank);
   const int64_t half_lines = static_cast<int64_t>(s.d.size() / (T / 2)) + 2;
   const auto at = [&](int64_t g) { return g * (T / 2) + late(g / 2); };
@@ -149,16 +169,24 @@ inline const DecoderStats &clean() {
 // A picture that differs from line to line and across each line: diagonal stripes. Moving: from one field to the
 // next as well (the stripes go down), so that a line out of place or a frame's line from the wrong field shows.
 // Still: the same in every frame (a line's place in its frame sets them, not its number).
-inline Signal stripes(double seconds, bool moving, const Tv &tv = kNtscTv) {
+inline Signal stripes(double seconds, bool moving, const Tv &tv = kNtscTv, Edges edges = Edges::whole) {
   return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
-    for (double us = tv.pic0; us < tv.pic1; us += 0.05) {
-      const double ph = us * 0.9 + static_cast<double>(moving ? line : line % tv.per_field) * 0.71;
-      s.put(start + us * kUs, start + (us + 0.05) * kUs, static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(ph))));
-    }
-  }, tv);
+    const double ph0 = static_cast<double>(moving ? line : line % tv.per_field) * 0.71;
+    const auto level = [&](double us) {
+      return static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(us * 0.9 + ph0)));
+    };
+    if (edges == Edges::exact)
+      s.put_exact(start + tv.pic0 * kUs, start + tv.pic1 * kUs, [&](double i) { return level((i - start) / kUs); });
+    else
+      for (double us = tv.pic0; us < tv.pic1; us += 0.05) s.put(start + us * kUs, start + (us + 0.05) * kUs, level(us));
+  }, tv, edges);
 }
-inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv) { return stripes(seconds, true, tv); }
-inline Signal still_stripes(double seconds, const Tv &tv = kNtscTv) { return stripes(seconds, false, tv); }
+inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv, Edges edges = Edges::whole) {
+  return stripes(seconds, true, tv, edges);
+}
+inline Signal still_stripes(double seconds, const Tv &tv = kNtscTv, Edges edges = Edges::whole) {
+  return stripes(seconds, false, tv, edges);
+}
 
 // ---------------------------------------------------------------------------------------- its pictures
 
