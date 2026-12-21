@@ -66,6 +66,7 @@
 // A line whose last burst was not the line before's (none measured, or the start) is followed by itself as before.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstdint>
 
@@ -91,6 +92,17 @@ struct Calm {
   int cells = 0;    // along the line: the mean over so many cells either side (a cell: a few pixels)
 };
 
+// How quiet a line is drawn (PictureOpts::quiet): the noise smoothed away where the picture is level, out of its
+// colour (LineSeparator::quiet_colour) and its brightness (quiet_brightness).
+struct Quiet {
+  float along = 0;  // how far (0: not at all, 1: whole). Of the colour, along the line: how much of each pixel's is the
+                    // mean of its level neighbours'
+  float share = 1;  // of the colour, down the field: the line's own share of what is drawn where the row above is as
+                    // bright, the rest being what that row had
+  float noise = 0;  // the colour path's noise, a sample (rms, MHz: as Burst has it): what differs by more than noise
+                    // makes it is the picture's
+};
+
 // What the burst lock makes of a line: whether it is in colour, and the reference its colour is drawn against. Both
 // ways of drawing a line take it (LineDrawer::draw, LineSeparator::refer).
 struct LineColour {
@@ -99,6 +111,7 @@ struct LineColour {
   double phase = 0;         // the reference phase after its burst, rad ...
   float size = 0;           // ... and the burst amplitude its colour is drawn against, MHz
   Calm calm;                // how calm that is drawn (share 0: as it comes)
+  Quiet quiet;              // how quiet (along 0: as it comes)
 };
 
 class BurstLock {
@@ -132,6 +145,12 @@ public:
   double phase() const { return _phase; }            // the reference phase after the last burst (rad) ...
   float size() const { return _size; }               // ... and the burst amplitude the colour is drawn against
   Calm calm() const;                                 // ... and how calm it is drawn
+  Quiet quiet() const;                               // ... and how quiet (PictureOpts::quiet)
+  // The colour path's noise, a sample, as a share of the bursts' size (rms, over the last kLines lines; 0 until
+  // kMin of them are in).
+  float colour_noise() const {
+    return _bursts.lines >= kMin && _bursts.power > 0 ? std::sqrt(_bursts.noise / _bursts.power) : 0;
+  }
   float err() const { return _err; }                 // the bursts' mean |phase error| against the reference (rad)
 
 private:
@@ -182,6 +201,13 @@ private:
   // blur at colour edges doubles (2.9 to 5.7) at any snr. A clean signal (snr 57 there) keeps its sharp colour.
   static constexpr Calm kEachCalm{0.3f, 2};
   static constexpr float kEachHi = 50, kEachLo = 30;
+  // Quiet goes by the colour's own noise, which the sync does not show: an FM signal's noise grows with the
+  // frequency, and the colour sits at the top of the band. A signal whose sync reads 110 to 140 (the quad 90 m off on
+  // 10 mW; kEachHi is 50) has a sky mottled purple and green by it, 2.5 to 4 levels of 255 from picture to picture,
+  // where the same sky has 1 with the quad close by. Not at all with the noise under kQuietLo of the bursts' size (the
+  // close signal reads 0.053, 0.047 to 0.067 as it goes), whole from kQuietHi (0.075 at a sync snr of 140).
+  static constexpr float kQuietLo = 0.055f, kQuietHi = 0.067f;
+  static constexpr float kQuietShare = 0.3f;  // the line's own share down the field, quiet whole
 
   // Way::mean: the last kLines bursts (of `lines` so far), each turned back by the reference predicted for its
   // line: their mean, and the means of their sizes and of the colour path's noise over them (a sample: mean square).

@@ -120,6 +120,22 @@ template <typename G, typename P> inline void by_fours(int n, G get, P put) {
   for (; x < n; x += 4) put(x, get(x));
 }
 
+// Quiet's cells of 4 pixels, four cells a pass (n pixels, a multiple of 16): each one's sum, d(x) being pixels
+// x .. x + 3. (Whole vectors shuffled, not numbers taken out one by one: that is what a phone's core is slow at.)
+inline v4f pairs(v4f a, v4f b) {  // a0 + a1, a2 + a3, b0 + b1, b2 + b3
+  return __builtin_shufflevector(a, b, 0, 2, 4, 6) + __builtin_shufflevector(a, b, 1, 3, 5, 7);
+}
+template <typename D> inline void cell_sums(int n, float *out, D d) {
+  for (int x = 0; x < n; x += 16) store4(out + x / 4, pairs(pairs(d(x), d(x + 4)), pairs(d(x + 8), d(x + 12))));
+}
+// A number a cell (in: one before the first and one after the last too) drawn out over the cell's pixels: they lie
+// 1.5 and 0.5 pixels either side of its middle, so between it and the cell on that side.
+inline v4f drawn_out(const float *in, int cell) {
+  const v4f own = {0.625f, 0.875f, 0.875f, 0.625f}, beside = {0.375f, 0.125f, 0.125f, 0.375f};
+  const v4f v = load4(in + cell - 1);  // (the last cell reads one further: there is room)
+  return own * __builtin_shufflevector(v, v, 1, 1, 1, 1) + beside * __builtin_shufflevector(v, v, 0, 0, 2, 2);
+}
+
 // A row of w pixels: px(x) gives pixels x .. x + 3 (for the last ones it may read up to three past the row's end,
 // which are not stored).
 template <typename F> inline void fill_row(uint32_t *row, int w, F px) {
@@ -130,7 +146,7 @@ template <typename F> inline void fill_row(uint32_t *row, int w, F px) {
 }  // namespace
 
 LineSeparator::LineSeparator(double fs, int width, const FilterColour &filter)
-    : _fs(fs), _w(width), _n((kPre + width + kPost + 3) & ~3), _filter(filter) {}
+    : _fs(fs), _w(width), _n((kPre + width + kPost + 15) & ~15), _filter(filter) {}
 
 void LineSeparator::set_std(const VideoStd &s) {
   const double us = _fs * 1e-6;
@@ -170,8 +186,9 @@ void LineSeparator::set_std(const VideoStd &s) {
   lowpass(_h3, kLT, 3.0e6 / fg);  // a line without colour: the notch chain's 3 MHz
   const size_t padded = static_cast<size_t>(_n + 2 * kPad), calm_room = 4;  // (calm_colour reads a little past)
   for (auto *a : {&_yr, &_mr, &_mi, &_y}) a->assign(padded, 0.f);
-  for (auto *a : {&_su, &_sv}) a->assign(padded + calm_room, 0.f);
-  for (auto *a : {&_u, &_v, &_cu, &_cv, &_pu, &_pv}) a->assign(_n, 0.f);
+  for (auto *a : {&_su, &_sv, &_sl}) a->assign(padded + calm_room, 0.f);
+  for (auto *a : {&_u, &_v, &_cu, &_cv, &_pu, &_pv, &_qu, &_qv, &_ql, &_du, &_dv, &_yq, &_ya}) a->assign(_n, 0.f);
+  for (auto *a : {&_cp, &_cg, &_qw[0], &_qw[1], &_qw[2]}) a->assign(static_cast<size_t>(_n / kQuietCell + 2 * kPad), 0.f);
   _in.assign(static_cast<size_t>(_n * _step) + 4 * kTaps, 0.f);
   for (Line &l : _line) {
     l.s.assign(padded, 0.f);
@@ -358,6 +375,7 @@ void LineSeparator::refer(const LineColour &c) {
   Line &l = _line[_last];
   l.col = c.on && l.have;
   l.calm = c.calm;
+  l.quiet = c.quiet;
   const double a = -(l.ph0 + c.phase);
   l.rr = static_cast<float>(std::cos(a));
   l.ri = static_cast<float>(std::sin(a));
@@ -389,11 +407,12 @@ bool LineSeparator::draw(uint32_t *row, BlackWhite bw) {
   const Line &cur = back(0), &mid = back(_lag), &up = back(2 * _lag);
   if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
   // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
-  // colour if its colour was calm too)
-  const bool calm = mid.col && mid.calm.share > 0;
+  // colour if its colour was calm too, quiet colour if quiet too)
+  const bool calm = mid.col && mid.calm.share > 0, quiet = mid.col && mid.quiet.along > 0;
   const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
   const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
-  _drawn = {mid.at.field, mid.at.k, mid.col, calm};
+  const bool quiet_on = below && quiet && _drawn.quiet;
+  _drawn = {mid.at.field, mid.at.k, mid.col, calm, quiet};
   if (!mid.have) {
     std::fill(row, row + _w, 0xff000000u);
   } else if (!mid.col) {
@@ -406,9 +425,11 @@ bool LineSeparator::draw(uint32_t *row, BlackWhite bw) {
     };
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
+    if (quiet) quiet_colour(mid, quiet_on);
     if (calm) calm_colour(mid, runs_on);
     if (_filter.on()) size_by_brightness(mid);
-    paint(row, rolled_off(), mid.k_uv, bw);
+    const float *y = rolled_off();
+    paint(row, quiet ? quiet_brightness(mid, y, quiet_on) : y, mid.k_uv, bw);
   }
   return true;
 }
@@ -521,6 +542,80 @@ void LineSeparator::calm_colour(const Line &l, bool runs_on) {
   }
 }
 
+// A signal's colour noise smoothed away where the picture is level (Quiet). The row in cells (kQuietCell pixels:
+// their mean colour, and their mean brightness below the colour band): of each cell's colour, `along` becomes the
+// mean of its level neighbours' and its own (kQuietCells, kQuietLevel, kQuietOther: a cell on the other side of
+// an edge of the brightness has no part in it, nor one of another colour than noise makes it); and of that only
+// `share` is this row's where the row above was as bright there and of that colour, the rest what the row above
+// had. runs_on: there is such a row (else this row starts over). What that changed of each cell, drawn out
+// between the cells' middles, is added to the pixels' colour in _u and _v: where nothing was alike the pixels are
+// as they were, so a colour that ends at an edge ends as sharply as it did, and the colour's fine detail stays.
+// The sky, a wall, a field: their colour's noise comes down to under a half; a branch against the sky keeps its
+// own colour. (In cells it takes a fraction of the time that the same over every pixel took, and smooths as much to a
+// tenth.)
+void LineSeparator::quiet_colour(const Line &l, bool runs_on) {
+  constexpr int C = kQuietCell, R = kQuietCells;
+  static_assert(C == 4);
+  const int m = _n / C;
+  float *u = _u.data(), *v = _v.data();
+  const float *yl = l.yl.data();
+  float *cu = _su.data() + kPad, *cv = _sv.data() + kPad, *cl = _sl.data() + kPad;
+  const v4f quarter = all4(0.25f);
+  cell_sums(_n, cu, [&](int x) { return quarter * load4(u + x); });
+  cell_sums(_n, cv, [&](int x) { return quarter * load4(v + x); });
+  cell_sums(_n, cl, [&](int x) { return quarter * load4(yl + x); });
+  for (float *a : {cu, cv, cl}) hold_ends(a, m, R + 4);
+  float *qu = _qu.data(), *qv = _qv.data(), *ql = _ql.data();
+  float *du = _du.data() + 1, *dv = _dv.data() + 1;  // (a cell before the first, for the drawing out)
+  const v4f one = all4(1.f), zero = all4(0.f), per = all4(1.f / kQuietLevel), along = all4(l.quiet.along);
+  const v4f above = all4(runs_on ? 1.f - l.quiet.share : 0.f);
+  // (the noise is the signal's, in MHz: here as the line's colour band has it, burst_of)
+  const float mhz = std::max(2.5f * l.depth / _kept, 1e-6f), power = l.quiet.noise * l.quiet.noise / (mhz * mhz);
+  const v4f other = all4(1.f / std::max(kQuietOther * power, 1e-12f));
+  const auto alike = [&](v4f y, v4f cu_, v4f cv_, v4f y0, v4f u0, v4f v0) __attribute__((always_inline)) {
+    const v4f a = cu_ - u0, b = cv_ - v0;
+    return vmax(one - vabs(y - y0) * per, zero) * vmax(one - (a * a + b * b) * other, zero);
+  };
+  // how alike each cell and the one d after it are: once for the two of them (w[c]: cells c and c + d)
+  for (int d = 1; d <= R; d++) {
+    float *w = _qw[static_cast<size_t>(d - 1)].data() + kPad;
+    for (int c = -4; c < m; c += 4)  // (from the last cells before the first: their ends are held)
+      store4(w + c, alike(load4(cl + c + d), load4(cu + c + d), load4(cv + c + d), load4(cl + c), load4(cu + c), load4(cv + c)));
+  }
+  for (int c = 0; c < m; c += 4) {
+    const v4f y0 = load4(cl + c), u0 = load4(cu + c), v0 = load4(cv + c);
+    v4f sw = one, su = u0, sv = v0;
+    for (int d = 1; d <= R; d++) {
+      const float *w = _qw[static_cast<size_t>(d - 1)].data() + kPad;
+      const v4f wa = load4(w + c - d), wb = load4(w + c);
+      sw += wa + wb;
+      su += wa * load4(cu + c - d) + wb * load4(cu + c + d);
+      sv += wa * load4(cv + c - d) + wb * load4(cv + c + d);
+    }
+    const v4f inv = one / sw;
+    const v4f hu = u0 + along * (su * inv - u0), hv = v0 + along * (sv * inv - v0);
+    const v4f au = load4(qu + c), av = load4(qv + c);
+    const v4f k = above * alike(load4(ql + c), au, av, y0, hu, hv);
+    const v4f nu = hu + k * (au - hu), nv = hv + k * (av - hv);
+    store4(qu + c, nu);
+    store4(qv + c, nv);
+    store4(ql + c, y0);
+    store4(du + c, nu - u0);
+    store4(dv + c, nv - v0);
+  }
+  du[-1] = du[0], dv[-1] = dv[0];
+  du[m] = du[m - 1], dv[m] = dv[m - 1];
+  by_fours(
+      _n,
+      [&](int x) {
+        return std::array<v4f, 2>{load4(u + x) + drawn_out(du, x / C), load4(v + x) + drawn_out(dv, x / C)};
+      },
+      [&](int x, const std::array<v4f, 2> &q) {
+        store4(u + x, q[0]);
+        store4(v + x, q[1]);
+      });
+}
+
 // Behind the channel filter: the picture's colour in _u and _v sized for the brightness it lies on, a stretch at a
 // time, as filter_colour.h has it. Of the burst, which k_uv goes by, the filter let through what it lets through of
 // a colour at blanking; of a stretch's colour, what it lets through at the stretch's brightness: the line's below
@@ -551,6 +646,61 @@ const float *LineSeparator::rolled_off() {
   hold_ends(y, _n, kPad);
   fir<kLT>(y, _yr.data(), _hl, _n);
   return _yr.data();
+}
+
+// A signal's grain taken out of the brightness y where the picture is level (Quiet). First down the field: the row is
+// blended with the one above (as that was blended) where the two differ by no more than noise. Then its detail, what
+// it has over its brightness below the colour band, is turned down by as much of it as is noise, to kDetailLeast at
+// most. Both go by a mean square over three cells of kQuietCell pixels against the noise's, drawn out between the
+// cells' middles. An edge, grass, a letter of the OSD is many times the noise, and stays; so does what grain lies
+// right beside it. runs_on: there is a row above to blend with.
+const float *LineSeparator::quiet_brightness(const Line &l, const float *y, bool runs_on) {
+  constexpr int C = kQuietCell;
+  static_assert(C == 4);
+  const int n = _n, m = n / C;
+  const float mhz = std::max(2.5f * l.depth / _kept, 1e-6f), kept = _roll ? std::min(_roll_mhz / kEdgeMhz, 1.f) : 1.f;
+  const float up = static_cast<float>(kNtsc.fsc / (_wsc * _fs / (2 * M_PI)));
+  const float noise = std::max(kDetailNoise * kept * kept * up * up * l.quiet.noise * l.quiet.noise / (mhz * mhz), 1e-12f);
+  float *o = _yq.data(), *above = _ya.data(), *p = _cp.data() + kPad, *g = _cg.data() + kPad;
+  const float *yl = l.yl.data();
+  const v4f zero = all4(0.f), one = all4(1.f);
+  // each cell's sum of squares, d(x) being pixels x .. x + 3 of what is squared
+  const auto powers = [&](auto d) {
+    cell_sums(n, p, [&](int x) {
+      const v4f a = d(x);
+      return a * a;
+    });
+    hold_ends(p, m, kPad);
+  };
+  // each cell's share by its mean square with its neighbours', of(mean square); then the pixels: with their shares
+  // they are get(x, shares), and go into `to`
+  const auto shares = [&](auto of, float *to, auto get) {
+    const v4f mean = all4(1.f / (3 * C));
+    by_fours(
+        m, [&](int c) { return of((load4(p + c - 1) + load4(p + c) + load4(p + c + 1)) * mean); },
+        [&](int c, v4f k) { store4(g + c, k); });
+    hold_ends(g, m, 1);
+    by_fours(n, [&](int x) { return get(x, drawn_out(g, x / C)); }, [&](int x, v4f v) { store4(to + x, v); });
+  };
+  if (runs_on) {
+    powers([&](int x) { return load4(y + x) - load4(above + x); });
+    const v4f most = all4(l.quiet.along * kAboveShare), per = all4(1.f / (kAboveNoise * noise)), two = all4(2.f);
+    shares([&](v4f d) { return most * vmin(vmax(two - d * per, zero), one); },
+           above, [&](int x, v4f k) {
+             const v4f a = load4(y + x);
+             return a + k * (load4(above + x) - a);
+           });
+  } else {
+    std::memcpy(above, y, static_cast<size_t>(n) * sizeof(float));
+  }
+  powers([&](int x) { return load4(above + x) - load4(yl + x); });
+  const v4f most = all4(l.quiet.along * (1.f - kDetailLeast)), along = all4(l.quiet.along), nv = all4(noise), tiny = all4(1e-12f);
+  shares([&](v4f d) { return vmin(along * nv / vmax(d, tiny), most); },
+         o, [&](int x, v4f k) {
+           const v4f a = load4(above + x);
+           return a - k * (a - load4(yl + x));
+         });
+  return o;
 }
 
 // The picture's pixels: brightness y by the picture's black and white points, and the colour in _u and _v by k_uv.

@@ -134,7 +134,16 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
   widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
-  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. Two more are about the delay
+  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
+  default, no delay, with the comb filter only; `PictureOpts::quiet`) takes the signal's noise out of the level parts
+  of the picture. An FM signal's noise grows with the frequency, so a sky is mottled purple and green and has a fine
+  grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr 110 to 140). How far it goes is set by
+  the colour path's noise over the bursts (`BurstLock::quiet`): next to nothing on a clean signal. The colour
+  (`LineSeparator::quiet_colour`) is smoothed along the line and down the field over neighbours of the same
+  brightness and colour. Of the brightness (`LineSeparator::quiet_brightness`) the fine detail is turned down to a
+  half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
+  differ by no more than noise. So edges, grass and OSD text stay. While the signal is noisy it adds 16 % to the
+  decoding on an LG G7 (a second of video 528 -> 611 ms), 6 % on a clean one. Two more are about the delay
   itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate

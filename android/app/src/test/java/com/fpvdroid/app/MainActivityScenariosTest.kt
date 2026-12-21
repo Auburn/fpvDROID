@@ -30,7 +30,8 @@ class MainActivityScenariosTest : AppHarness() {
 
     /** The picture switches of a fresh install: all of them on, and the picture in strips (Vsync off). */
     private val asInstalled =
-        PictureOpts(comb = true, smoothLines = true, holdTorn = true, strips = true, autoLevels = true)
+        PictureOpts(comb = true, smoothLines = true, holdTorn = true, strips = true, autoLevels = true,
+            noiseFilter = true)
 
     private fun running() {
         saveChannel(5760, 'F')
@@ -324,6 +325,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("on unless it was set", savedSettings().comb)
         assertTrue("on unless it was set", savedSettings().holdTorn)
         assertTrue("on unless it was set", savedSettings().autoLevels)
+        assertTrue("on unless it was set", savedSettings().noiseFilter)
         fake.clearCalls()
         click(control(R.string.comb_filter))    // off
         assertChanges(call("setPicture", asInstalled.copy(comb = false)))
@@ -346,8 +348,15 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().autoLevels)
 
         fake.clearCalls()
+        click(control(R.string.noise_filter))   // off
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+            autoLevels = false, noiseFilter = false)))
+        assertFalse(savedSettings().noiseFilter)
+
+        fake.clearCalls()
         click(control(R.string.comb_filter))    // on again
-        assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false)))
+        assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false,
+            noiseFilter = false)))
     }
 
     @Test

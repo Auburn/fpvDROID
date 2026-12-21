@@ -73,6 +73,13 @@ Calm BurstLock::calm() const {
   return {1.f - t * (1.f - kEachCalm.share), static_cast<int>(std::lround(t * kEachCalm.cells))};
 }
 
+// How quiet the colour is drawn: by the colour path's noise over the bursts, t of the way from as it comes (at
+// kQuietLo of the bursts' size and under) to whole (kQuietHi and over).
+Quiet BurstLock::quiet() const {
+  const float t = std::clamp((colour_noise() - kQuietLo) / (kQuietHi - kQuietLo), 0.f, 1.f);
+  return {t, 1.f - t * (1.f - kQuietShare), std::sqrt(_bursts.noise)};
+}
+
 // A burst has been followed: d, the burst against the reference as it was predicted, and e, its |phase error|.
 void BurstLock::note(int64_t li, cf d, float mag, float e) {
   _last_line = li;
