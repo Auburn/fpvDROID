@@ -72,6 +72,10 @@ struct PictureInHand {
   PictureBuffer before;  // the one before, while the keeper has it and `now` is not finished
   // Frame::rest for a frame of `now`
   const uint8_t *rest() const { return before ? before->data() : nullptr; }
+  // Lines [y0, y1) (stride bytes each) are not drawn: the picture before's, which `now` has unless the keeper took it.
+  void keep(int y0, int y1, size_t stride) {
+    if (before) std::memcpy(now->data() + y0 * stride, before->data() + y0 * stride, (y1 - y0) * stride);
+  }
   // `now` has its last lines: all of them are its own.
   void finished() { before.reset(); }
   // The finished picture to the keeper, after the sink has had its frame f. True: the keeper took it, and `now` is
@@ -197,12 +201,11 @@ struct PictureOpts {
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
   // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
-  // blanking and across a stretch of its picture, is shown as the picture before had it (the field before, not this
-  // field's own line of a frame ago: that would be an older picture after a newer one), two frames in a row at most,
-  // while such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a
-  // dropout) is held the same way, however many there are, so a dropout of a frame or two shows the picture before
-  // instead of snow. After an idea of tinkerglass's analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog,
-  // AGPL-3.0: the idea only, written anew).
+  // blanking and across a stretch of its picture, is shown as the picture before had it (FieldFrames, deinterlace.h),
+  // two frames in a row at most, while such lines are rare: a weak signal's noise is shown as it is. A line that is
+  // noise from end to end (a dropout) is held the same way, however many there are, so a dropout of a frame or two
+  // shows the picture before instead of snow. After an idea of tinkerglass's analog mod for DJI Goggles 3
+  // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
   bool hold_torn : 1 = false;
   // Auto levels: the picture's black and white points at the camera's range, learned from the picture
   // (picture_levels.h); off, black at blanking and white at 2.5 sync depths above, as the standard has them. Takes

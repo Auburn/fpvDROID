@@ -38,37 +38,46 @@ void weave(const uint8_t *a, const uint8_t *b, int W, int A, uint8_t *frame) {
   }
 }
 
-void double_lines(const uint8_t *f, int W, int A, uint8_t *frame, int y0, int y1) {
+void double_lines(const uint8_t *f, const uint8_t *drawn, int W, int A, uint8_t *frame, int y0, int y1) {
   const size_t rowb = static_cast<size_t>(W) * 4;
   y0 = std::max(y0, 0);
   y1 = std::min(y1, 2 * A);
-  for (int y = y0; y < y1; y++) std::memcpy(frame + y * rowb, f + (y >> 1) * rowb, rowb);
+  for (int y = y0; y < y1; y++)
+    if (drawn[y >> 1]) std::memcpy(frame + y * rowb, f + (y >> 1) * rowb, rowb);
 }
 
-void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *out, int y0, int y1) {
+void Deinterlacer::smooth(const uint8_t *f, const uint8_t *drawn, bool upper, int W, int A, uint8_t *out, int y0, int y1) {
   const size_t rowb = static_cast<size_t>(W) * 4;
   y0 = std::max(y0, 0);
   y1 = std::min(y1, 2 * A);
   if (y0 >= y1 || A <= 0) return;
   const int own = upper ? 0 : 1;  // the parity of the frame lines that are the field's own rows
-  for (int y = y0 + ((y0 & 1) != own); y < y1; y += 2) std::memcpy(out + y * rowb, f + (y >> 1) * rowb, rowb);
+  for (int y = y0 + ((y0 & 1) != own); y < y1; y += 2)
+    if (drawn[y >> 1]) std::memcpy(out + y * rowb, f + (y >> 1) * rowb, rowb);
+  // row r: the field's, or where it was not drawn the frame's own line there
+  const auto row = [&](int r) { return drawn[r] ? f + r * rowb : out + (2 * r + own) * rowb; };
   // the brightness of each row the lines read, once: the search below compares 5 pairs of them per pixel
   const int r_lo = std::max(0, (y0 >> 1) - 1), r_hi = std::min(A - 1, ((y1 - 1) >> 1) + 1);
   _lum.resize(static_cast<size_t>(W) * A);
   uint16_t *lum = _lum.data();
-  for (size_t i = static_cast<size_t>(r_lo) * W, e = static_cast<size_t>(r_hi + 1) * W; i < e; i++) {
-    // (the pixel as one word, its bytes R, G, B, X from the low end: taken byte by byte, three of every four, the
-    // loop is left a pixel a pass on arm64, 9 instructions a pixel where this is 2.4)
-    uint32_t v;
-    std::memcpy(&v, f + i * 4, 4);
-    lum[i] = static_cast<uint16_t>((v & 0xff) + 2 * ((v >> 8) & 0xff) + ((v >> 16) & 0xff));
+  for (int r = r_lo; r <= r_hi; r++) {
+    const uint8_t *px = row(r);
+    uint16_t *l = lum + static_cast<size_t>(r) * W;
+    for (int x = 0; x < W; x++) {
+      // (the pixel as one word, its bytes R, G, B, X from the low end: taken byte by byte, three of every four, the
+      // loop is left a pixel a pass on arm64, 9 instructions a pixel where this is 2.4)
+      uint32_t v;
+      std::memcpy(&v, px + x * 4, 4);
+      l[x] = static_cast<uint16_t>((v & 0xff) + 2 * ((v >> 8) & 0xff) + ((v >> 16) & 0xff));
+    }
   }
   _dir.resize(W);
   for (int line = y0 + ((y0 & 1) == own); line < y1; line += 2) {
     // the frame line between field rows rp (above it) and rq (below it); at the frame's edge, one row twice
     const int r = line >> 1;
     const int rp = upper ? r : std::max(r - 1, 0), rq = upper ? std::min(r + 1, A - 1) : r;
-    const uint8_t *p = f + rp * rowb, *q = f + rq * rowb;
+    if (!drawn[rp] && !drawn[rq]) continue;
+    const uint8_t *p = row(rp), *q = row(rq);
     const uint16_t *lp = _lum.data() + static_cast<size_t>(rp) * W, *lq = _lum.data() + static_cast<size_t>(rq) * W;
     uint8_t *dst = out + line * rowb;
     int8_t *best = _dir.data();
@@ -149,7 +158,7 @@ void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *o
 }
 
 FieldFrames::FieldFrames(int width, bool fields, FrameSink sink, PictureKeeper keep)
-    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)) {}
+    : _w(width), _fields(fields), _sink(std::move(sink)), _keep(std::move(keep)), _spare(width) {}
 
 void FieldFrames::set_std(const VideoStd &s) {
   _std = &s;
@@ -158,8 +167,8 @@ void FieldFrames::set_std(const VideoStd &s) {
   _frame.before.reset();
   _frame.now = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(_w) * s.window.frame_lines() * 4, 0);
   _row_t.assign(s.window.lines, 0);
-  _fresh.assign(s.window.lines, 0);
-  _part_y = _part_r = 0;
+  _drawn.assign(s.window.lines, 0);
+  _part_y = 0;
 }
 
 void FieldFrames::restart() {
@@ -181,47 +190,27 @@ void FieldFrames::begin(int field, PictureOpts pic) {
   _field = field;
   if (field == 0) _have_b = false;  // a frame is A then B
   _strips = _fields && pic.strips;
-  _part_y = _part_r = 0;
+  _part_y = 0;
   std::fill(_row_t.begin(), _row_t.end(), 0);
-  std::fill(_fresh.begin(), _fresh.end(), 0);
+  std::fill(_drawn.begin(), _drawn.end(), 0);
 }
 
-uint32_t *FieldFrames::row(int64_t k) {
+uint32_t *FieldFrames::row(int64_t k, bool held) {
+  _held = held;
+  if (held) return _spare.data();
   return reinterpret_cast<uint32_t *>((_field == 0 ? _a : _b).data()) + static_cast<size_t>(k) * _w;
 }
 
-void FieldFrames::drawn(int64_t k, double t, PictureOpts pic, bool held) {
+void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
   _row_t[k] = t;
-  _fresh[k] = !held;
+  _drawn[k] = !_held;
   if (!_strips) return;
   const int y1 = static_cast<int>(pic.smooth_lines && _field == 1 ? 2 * k + 1 : 2 * k + 2);
   if (y1 - _part_y >= 2 * kStripRows) put_part(y1, pic);
 }
 
-// The field's rows [_part_r, r1): each that was not drawn gets the line at its place of the picture before, for the
-// lines made from it and a drawn row next to it. (That line is not overwritten yet where both are in one storage: the
-// frame's lines are made in order, and this row's come with this part.)
-void FieldFrames::keep_rows(int r1) {
-  const size_t rowb = static_cast<size_t>(_w) * 4;
-  const bool upper = _field == 1;
-  uint8_t *f = (upper ? _b : _a).data();
-  const uint8_t *last = _frame.before ? _frame.before->data() : _frame.now->data();
-  for (int r = _part_r; r < r1; r++)
-    if (!_fresh[r]) std::memcpy(f + r * rowb, last + (2 * r + (upper ? 0 : 1)) * rowb, rowb);
-  _part_r = std::max(_part_r, r1);
-}
-
-// Whether frame line y is made from rows that were not drawn alone (the rows: double_lines, Deinterlacer::smooth).
-bool FieldFrames::kept_line(int y, bool smooth) const {
-  const int r = y >> 1, own = _field == 1 ? 0 : 1;
-  if (_fresh[r]) return false;
-  if (!smooth || (y & 1) == own) return true;
-  return !_fresh[own == 0 ? std::min(r + 1, _std->window.lines - 1) : std::max(r - 1, 0)];
-}
-
 // Frame lines [_part_y, y1) of the field in hand into the frame, interpolated (smooth lines) or each of the field's
-// lines twice, those of rows that were not drawn as the picture before had them, and the frame to the sink with
-// those lines new.
+// lines twice, over the picture before, and the frame to the sink with those lines new.
 void FieldFrames::put_part(int y1, PictureOpts pic) {
   const int A = _std->window.lines;
   y1 = std::min(y1, _std->window.frame_lines());
@@ -229,19 +218,10 @@ void FieldFrames::put_part(int y1, PictureOpts pic) {
   const bool upper = _field == 1;
   const uint8_t *f = (upper ? _b : _a).data();
   uint8_t *frame = _frame.now->data();
-  keep_rows((y1 + 1) >> 1);
-  for (int y = _part_y, to; y < y1; y = to) {  // a run of lines at a time, all kept or none
-    const bool kept = kept_line(y, pic.smooth_lines);
-    for (to = y + 1; to < y1 && kept_line(to, pic.smooth_lines) == kept;) to++;
-    if (kept) {  // (in one storage with the picture before, they are there already)
-      const size_t rowb = static_cast<size_t>(_w) * 4;
-      if (_frame.before) std::memcpy(frame + y * rowb, _frame.before->data() + y * rowb, (to - y) * rowb);
-    } else if (pic.smooth_lines) {
-      _deint.smooth(f, upper, _w, A, frame, y, to);
-    } else {
-      double_lines(f, _w, A, frame, y, to);
-    }
-  }
+  for (int y = _part_y; y < y1; y++)
+    if (!_drawn[y >> 1]) _frame.keep(y, y + 1, static_cast<size_t>(_w) * 4);
+  if (pic.smooth_lines) _deint.smooth(f, _drawn.data(), upper, _w, A, frame, _part_y, y1);
+  else double_lines(f, _drawn.data(), _w, A, frame, _part_y, y1);
   const int y0 = _part_y;
   _part_y = y1;
   emit(y0, y1, times_of(y0, y1));

@@ -38,22 +38,17 @@ static void interference(Signal &s, double t0, double t1, uint64_t seed) {
 }
 
 // How many rows of got differ from the same rows of the clean decode's picture that began where it did (in over 2 %
-// of their pixels, by more than 40 in a colour), and are not the picture before's (before, null: none), as held ones
-// are: with smooth lines a row next to one of those is made from both. A picture that began where none of the clean
-// ones did: all of them.
-static int rows_apart(const std::vector<Picture> &clean, const Picture &got, const Picture *before = nullptr,
-                      bool smooth = false) {
+// of their pixels, by more than 40 in a colour), and are not held ones, which are the picture before's (undrawn_line).
+// A picture that began where none of the clean ones did: all of them.
+static int rows_apart(const std::vector<Picture> &clean, const Picture &got, const Picture &before, bool smooth) {
   const Picture *c = nullptr;
   for (const Picture &p : clean)
     if (std::fabs(p.times.t_first - got.times.t_first) < 0.3 * kT / kFs) c = &p;
   const size_t rowb = 720 * 4, rows = got.px.size() / rowb;
   if (!c || c->px.size() != got.px.size()) return static_cast<int>(rows);
-  const auto kept = [&](size_t r) {
-    return before && r < rows && std::equal(got.px.begin() + r * rowb, got.px.begin() + (r + 1) * rowb, before->px.begin() + r * rowb);
-  };
   int n = 0;
   for (size_t r = 0; r < rows; r++) {
-    if (kept(r) || (smooth && (kept(r - 1) || kept(r + 1)))) continue;  // (r - 1 of row 0: past the last)
+    if (undrawn_line(got, before, r, smooth)) continue;
     int off = 0;
     for (size_t i = r * rowb; i < (r + 1) * rowb; i++) off += std::abs(c->px[i] - got.px[i]) > 40;
     n += off > static_cast<int>(rowb / 50);
@@ -86,7 +81,7 @@ static void a_burst_shows_the_rows_before() {
       for (size_t i = 1; i < got.size(); i++)
         for (const double t : at)
           if (got[i].times.t_first <= kT0 + t && kT0 + t < got[i].times.t_last)
-            n += rows_apart(ref, got[i], &got[i - 1], base.smooth_lines);
+            n += rows_apart(ref, got[i], got[i - 1], base.smooth_lines);
       return n;
     };
     const int apart_torn = apart(torn.pics), apart_held = apart(held.pics);
@@ -102,8 +97,8 @@ static void a_burst_shows_the_rows_before() {
 }
 
 // A moving picture with the same bursts, and a dropout of a frame: every row of a picture is the clean one's or the
-// picture before's to the byte, the last thing shown there. (It was the field's own row of a frame ago: two pictures
-// back, an older picture after a newer one.) A few rows are neither, torn at a burst's edges.
+// picture before's to the byte, the last thing shown there, and none is of the one before that. A few rows are
+// neither, torn at a burst's edges.
 static void a_held_row_is_the_last_picture_shown() {
   const Signal clean = moving_stripes(0.9);
   Signal hit = clean;
@@ -115,24 +110,23 @@ static void a_held_row_is_the_last_picture_shown() {
     p.strips = strips;
     const std::vector<Picture> ref = frames_of(clean, p, nullptr, grey), got = frames_of(hit, p, nullptr, grey);
     LinesShown all;
-    int older = 0;  // lines that are neither, but the picture's before the one before
     for (size_t i = 4; i < std::min(ref.size(), got.size()); i++) {
-      const LinesShown l = lines_of(ref[i], got[i], &got[i - 1], 40, false);
-      all.before += l.before, all.neither += l.neither;
-      older += l.neither - lines_of(ref[i], got[i], &got[i - 2], 40, false).neither;
+      const LinesShown l = lines_of(ref[i], got, i, 40, false);
+      all.before += l.before, all.neither += l.neither, all.older += l.older;
     }
-    const bool ok = ref.size() == got.size() && all.before > 400 && older <= 0 && all.neither < all.before / 3;
+    const bool ok = ref.size() == got.size() && all.before > 400 && all.older == 0 && all.neither < all.before / 3;
     CHECK(ok);
     if (shown(ok))
       std::fprintf(stderr, "  moving, strips %d: %zu pictures (clean %zu); lines not the clean picture's: %d the picture "
-                   "before's, %d neither (%+d if the one before that counted)\n", strips, got.size(), ref.size(),
-                   all.before, all.neither, older);
+                   "before's, %d neither, %d of these the one's before that\n", strips, got.size(), ref.size(),
+                   all.before, all.neither, all.older);
   }
 }
 
 // The frames by themselves (FieldFrames), their fields of noise with rows held, never reached or both, in runs and
-// alone: a frame line of such rows alone is the picture before's to the byte, one of drawn rows alone is what the
-// field makes by itself; and the pictures are the same whole or in strips, kept by a keeper or not.
+// alone: a frame line of such rows alone is the picture before's to the byte, and any other is what the field makes
+// by itself with the picture before's lines in the places of such rows; and the pictures are the same whole or in
+// strips, kept by a keeper or not.
 static void rows_not_drawn_stay_as_shown() {
   constexpr int W = 64, A = kNtsc.window.lines, H = 2 * A;
   constexpr size_t kRowB = W * 4;
@@ -159,8 +153,9 @@ static void rows_not_drawn_stay_as_shown() {
         for (int r = 0; r < A; r++) {
           uint32_t px[W];
           for (uint32_t &x : px) x = static_cast<uint32_t>(nz.uniform() * 4294967295.0);
-          if (drawn(n, r)) std::copy(px, px + W, out.row(r));
-          if (drawn(n, r) || r % 3) out.drawn(r, 0, p, !drawn(n, r));  // (held; or else its line never came)
+          if (!drawn(n, r) && r % 3 == 0) continue;  // (its line never came; or else held)
+          std::copy(px, px + W, out.row(r, !drawn(n, r)));
+          out.drawn(r, 0, p);
         }
       }
       out.begin(0, p);
@@ -169,10 +164,10 @@ static void rows_not_drawn_stay_as_shown() {
     const std::vector<Px> whole = run(false, false);
     CHECK(whole.size() == 24);
     CHECK(run(true, false) == whole && run(false, true) == whole && run(true, true) == whole);
-    // ... against each field made into a frame by itself
+    // ... against each field made into a frame by itself, the picture before's line in each row not drawn
     Noise nz{0xf1e1d};
     Deinterlacer lines;
-    int kept = 0, made = 0, wrong = 0;
+    int kept = 0, made = 0, mixed = 0, wrong = 0;
     for (int n = 0; n < 24 && n < static_cast<int>(whole.size()); n++) {
       Px field(static_cast<size_t>(W) * A * 4), frame(static_cast<size_t>(W) * H * 4);
       for (size_t i = 0; i < field.size(); i += 4) {
@@ -180,8 +175,11 @@ static void rows_not_drawn_stay_as_shown() {
         std::copy_n(reinterpret_cast<const uint8_t *>(&x), 4, field.data() + i);
       }
       const bool upper = n % 2 == 1;
-      if (smooth) lines.smooth(field.data(), upper, W, A, frame.data(), 0, H);
-      else double_lines(field.data(), W, A, frame.data(), 0, H);
+      for (int r = 0; r < A && n > 0; r++)
+        if (!drawn(n, r)) std::copy_n(whole[n - 1].data() + (2 * r + !upper) * kRowB, kRowB, field.data() + r * kRowB);
+      const std::vector<uint8_t> all(A, 1);
+      if (smooth) lines.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, H);
+      else double_lines(field.data(), all.data(), W, A, frame.data(), 0, H);
       for (int y = 0; y < H; y++) {
         const int r = y / 2;
         const bool own = (y % 2 == 0) == upper;
@@ -189,15 +187,15 @@ static void rows_not_drawn_stay_as_shown() {
         const auto same = [&](const Px &as) {
           return std::equal(as.data() + y * kRowB, as.data() + (y + 1) * kRowB, whole[n].data() + y * kRowB);
         };
-        if (drawn(n, r) && drawn(n, other)) made++, wrong += !same(frame);
-        else if (!drawn(n, r) && !drawn(n, other)) kept++, wrong += !same(whole[n - 1]);
+        if (!drawn(n, r) && !drawn(n, other)) kept++, wrong += !same(whole[n - 1]);
+        else made++, mixed += drawn(n, r) != drawn(n, other), wrong += !same(frame);
       }
     }
-    const bool ok = wrong == 0 && kept > 1000 && made > 1000;
+    const bool ok = wrong == 0 && kept > 1000 && made > 1000 && (mixed > 500) == smooth;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  smooth %d: %d lines of rows not drawn, %d of drawn ones, %d of them wrong\n", smooth, kept,
-                   made, wrong);
+      std::fprintf(stderr, "  smooth %d: %d lines of rows not drawn, %d of drawn ones (%d of one of each), %d wrong\n",
+                   smooth, kept, made, mixed, wrong);
   }
 }
 
@@ -225,7 +223,7 @@ static void a_dropout_is_held_two_frames_at_most() {
       int n = 0;
       for (size_t i = 1; i < got.size(); i++)
         if (const Picture &p = got[i]; p.times.t_first > kT0 + from && p.times.t_last < kT0 + to)  // under 5 % of its rows
-          n += rows_apart(ref, p, &got[i - 1], base.smooth_lines) * 20 < static_cast<int>(p.px.size() / (720 * 4));
+          n += rows_apart(ref, p, got[i - 1], base.smooth_lines) * 20 < static_cast<int>(p.px.size() / (720 * 4));
       return n;
     };
     const std::vector<Picture> torn = frames_of(hit, base), held = frames_of(hit, holding);

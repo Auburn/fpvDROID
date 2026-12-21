@@ -51,7 +51,7 @@ public:
         drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
         snap(filt), flip(fs), out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
         pic_levels(fs),
-        spare_row(static_cast<size_t>(o.width)), hold(fs, o.coast ? o.coast_s : 0) {
+        hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
@@ -234,13 +234,10 @@ private:
   int cur_field = -1;
   int64_t field_line0 = 0;
   uint64_t fields_seen = 0;
-  // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h),
-  // and the row a held one is drawn into in place of its own (row_to_draw), as the row in hand is or is not
+  // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h)
   TornLines torn;
-  bool row_held = false;
   // The picture's black and white points, from its own brightness (picture_levels.h), both drawers draw by
   PictureLevels pic_levels;
-  std::vector<uint32_t> spare_row;
   // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank)
   // the hsyncs keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid
   // while the PLL freewheels moves the line grid onto them within a few lines.
@@ -652,10 +649,9 @@ private:
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
-    const bool beside = std_ == &kPal && was_lost(1);
     const DrawParams p{levels.sign, lv.tip, lv.blank, filt.cdel()};
-    drawer.draw(beside ? spare_row.data() : row_to_draw(l.k), R, l, p, pic_levels.drawn());
-    if (!beside) row_drawn(l.k);
+    drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, p, pic_levels.drawn());
+    row_drawn(l.k);
   }
 
   // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
@@ -688,20 +684,16 @@ private:
   // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones.
   LevelPair drawn_against(const LineInfo &l) const { return l.own.value_or(LevelPair{levels.tip, levels.blank}); }
 
-  // Row k of the field being drawn, as pixels; or, where the row is held (Hold torn lines, torn_lines.h), a spare
-  // row in its place: the picture shows what the one before had there (deinterlace.h). The line is drawn all the
-  // same, for what the drawers carry on from one row into the next (PAL's mean with the line before, a noisy signal's
-  // calm colour).
-  uint32_t *row_to_draw(int64_t k) {
-    row_held = pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0);
-    return row_held ? spare_row.data() : out.row(k);
+  // Row k of the field being drawn, as pixels. Held (beside, or Hold torn lines has it so: torn_lines.h), the line is
+  // drawn beside the picture all the same, for what the drawers carry on from one row into the next (PAL's mean with
+  // the line before, a noisy signal's calm colour).
+  uint32_t *row_to_draw(int64_t k, bool beside = false) {
+    return out.row(k, beside || (pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0)));
   }
 
-  // Row k of the field has been drawn where row_to_draw said: the newest sample it was drawn from is the newest
-  // taken, that far before the end of the block in hand.
-  void row_drawn(int64_t k) {
-    out.drawn(k, blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0, pic, row_held);
-  }
+  // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the
+  // end of the block in hand.
+  void row_drawn(int64_t k) { out.drawn(k, blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0, pic); }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the
   // kept ones (end_line).

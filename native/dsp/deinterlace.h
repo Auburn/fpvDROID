@@ -13,8 +13,9 @@ namespace kp {
 void weave(const uint8_t *a, const uint8_t *b, int W, int A, uint8_t *frame);
 
 // Lines [y0, y1) of the frame made from one field with each of its lines twice: frame line y is field row y / 2.
-// frame is the whole frame (line 0 first).
-void double_lines(const uint8_t *f, int W, int A, uint8_t *frame, int y0, int y1);
+// frame is the whole frame (line 0 first). Rows not drawn (drawn: one flag a row) leave their lines as the frame has
+// them.
+void double_lines(const uint8_t *f, const uint8_t *drawn, int W, int A, uint8_t *frame, int y0, int y1);
 
 // Smooth lines (PictureOpts::smooth_lines): one field into the frame at its own lines (the even ones when upper), the
 // lines between interpolated from the field lines above and below, along whichever of 5 directions matches best,
@@ -25,7 +26,9 @@ public:
   // Lines [y0, y1) of the frame; frame is the whole frame (line 0 first). A line between field rows reads the rows
   // either side of it: line y reads rows up to y / 2 + 1 (upper) or (y + 1) / 2 (lower), so a field still being
   // drawn can go out in parts (PictureOpts::strips), each the same as in the whole frame.
-  void smooth(const uint8_t *field, bool upper, int W, int A, uint8_t *frame, int y0, int y1);
+  // A row not drawn (drawn: one flag a row) is the frame's own line there, which stays as it is; so does a line
+  // between two of those.
+  void smooth(const uint8_t *field, const uint8_t *drawn, bool upper, int W, int A, uint8_t *frame, int y0, int y1);
 
 private:
   std::vector<uint16_t> _lum;  // each field row's brightness (those the lines asked for read) ...
@@ -51,19 +54,16 @@ public:
   // what is not out yet of its frame goes out. All of it, or with strips the last one. pic: the switches as they
   // stand (strips or not is the field's from its beginning to its end).
   void begin(int field, PictureOpts pic);
-  // Row k of the field in hand, as pixels.
-  uint32_t *row(int64_t k);
-  // Row k of the field has been drawn, from samples the newest of which was taken at t (LineTimes; 0: not known); or
-  // it is held: its line has come, and it is not drawn. With strips, the frame lines that are now final go out once
-  // there are a strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made
-  // with the row after it too.
-  void drawn(int64_t k, double t, PictureOpts pic, bool held = false);
+  // Row k of the field in hand, as pixels, to draw its line into; held: a row beside the picture in its place.
+  uint32_t *row(int64_t k, bool held);
+  // Row k of the field has been drawn where row() said, from samples the newest of which was taken at t (LineTimes;
+  // 0: not known). With strips, the frame lines that are now final go out once there are a strip's worth of them.
+  // Final: with smooth lines the frame line below an upper field's row is made with the row after it too.
+  void drawn(int64_t k, double t, PictureOpts pic);
   uint64_t frames() const { return _frames; }  // finished pictures, since construction
 
 private:
   void put_part(int y1, PictureOpts pic);
-  void keep_rows(int r1);
-  bool kept_line(int y, bool smooth) const;
   LineTimes times_of(int y0, int y1) const;
   void emit(int y0, int y1, const LineTimes &t);
 
@@ -77,8 +77,9 @@ private:
   int _field = -1;                        // the one in hand (-1: none)
   bool _strips = false;                   // it goes out in strips (strips as it began)
   int _part_y = 0;                        // the frame's lines [0, _part_y) are in and out already
-  int _part_r = 0;                        // ... and the field's rows [0, _part_r) were in them
-  std::vector<uint8_t> _fresh;            // which of the field's rows have been drawn
+  std::vector<uint8_t> _drawn;            // which of the field's rows are in it
+  std::vector<uint32_t> _spare;           // where a held row is drawn ...
+  bool _held = false;                     // ... as the one in hand is (row)
   std::vector<double> _row_t;  // when the samples each of the field's rows was drawn from were taken (LineTimes)
   PictureInHand _frame;        // the picture being drawn, and the one before while the keeper has it (emit)
   Deinterlacer _deint;

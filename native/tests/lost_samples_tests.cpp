@@ -87,8 +87,7 @@ static void lost_banks_keep_the_grid() {
 }
 
 // A moving picture: each row of a picture is the clean signal's, or where the row's line was lost the picture before's
-// at that place, to the byte: the last thing shown there, and nothing older (the field's own row, two pictures back,
-// was an older picture after a newer one).
+// at that place, to the byte: the last thing shown there, and nothing older.
 static void lost_rows_keep_the_picture_before() {
   for (const Tv *tv : kBothTv) {
     const Signal s = moving_stripes(1.0, *tv);
@@ -97,7 +96,7 @@ static void lost_rows_keep_the_picture_before() {
     bool ok = lost.pics.size() == clean_p.size() && lost.st.rephases == 0;
     int held = 0, rows = 0, wrong = 0;
     for (size_t i = 6; ok && i < lost.pics.size(); i++) {
-      const LinesShown l = lines_of(clean_p[i], lost.pics[i], &lost.pics[i - 1], kPllJitter, false);
+      const LinesShown l = lines_of(clean_p[i], lost.pics, i, kPllJitter, false);
       rows += l.clean + l.before + l.neither;
       held += l.before + l.neither;
       wrong += l.neither;
