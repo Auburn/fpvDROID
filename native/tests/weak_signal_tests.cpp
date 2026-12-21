@@ -499,8 +499,7 @@ static void pal_colour_comes_back_when_a_camera_restarts() {
         s.d.push_back(0.5f + static_cast<float>(noise.normal2(3.0).first));
       s.d.insert(s.d.end(), after.d.begin(), after.d.end());
       const Watched w = watched(s, comb ? kComb : PictureOpts{}, nullptr, DecoderOpts{}, 1e9);
-      double off = w.pics.empty() ? 255 : 0;  // the worst bar's (no picture: as far off as can be)
-      for (int bar = 0; bar < 5 && !w.pics.empty(); bar++) off = std::max(off, bar_drawn(w.pics.back(), tv, bar).off);
+      const double off = w.pics.empty() ? 255 : bars_off(w.pics.back(), tv);  // (no picture: as far off as can be)
       const bool one = w.st.colour && off < 4;
       CHECK(one);
       grey += !w.st.colour;

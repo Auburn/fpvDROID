@@ -357,3 +357,9 @@ inline BarDrawn bar_drawn(const Picture &p, const Tv &tv, int bar, int row0 = 10
   const double r = 255 * (y + 1.140 * v), g = 255 * (y - 0.395 * u - 0.581 * v), b = 255 * (y + 2.032 * u);
   return {m, r, g, b, std::max({std::fabs(m.r - r), std::fabs(m.g - g), std::fabs(m.b - b)})};
 }
+// ... and the furthest of the five bars' off
+inline double bars_off(const Picture &p, const Tv &tv) {
+  double off = 0;
+  for (int bar = 0; bar < 5; bar++) off = std::max(off, bar_drawn(p, tv, bar).off);
+  return off;
+}

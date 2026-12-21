@@ -37,12 +37,11 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
     _phase = pred + kPairStep * pair;
     drift(kPairDrift * pair, li);
   } else {
-    _phase = pred + 0.2 * e;
-    drift(0.01 * e, li);
+    _phase = pred + kEachStep * e;
+    drift(kEachDrift * e, li);
   }
   _phase = std::remainder(_phase, 2 * M_PI);
-  _last_d = d;
-  note(li, mag, static_cast<float>(std::fabs(e)));
+  note(li, d, mag, static_cast<float>(std::fabs(e)));
   _size = _mag;
   // a burst near the expected size (~1/4 of the sync depth) and steady, in a signal whose sync is not too noisy
   return killer(now == Way::each && _mag > 0.08f * depth && _err < 0.5f);
@@ -56,7 +55,7 @@ bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) 
   if (_avg.leads()) drift(kDrift * ez, li);  // (not through a fade: see the header)
   _phase = std::remainder(pred + step, 2 * M_PI);
   _avg.z *= std::polar(1.f, static_cast<float>(-step));  // (the mean is against the reference, and turns with it)
-  note(li, mag, std::fabs(std::arg(d)));
+  note(li, d, mag, std::fabs(std::arg(d)));
   if (!_avg.known()) return _on;  // (as it was, until there is a mean to go by)
   const bool on = killer(coh > (_on ? kOff : kOn));
   // the burst's size as the mean has it, and the saturation down by the signal's share (LineColour::size divides)
@@ -74,9 +73,10 @@ Calm BurstLock::calm() const {
   return {1.f - t * (1.f - kEachCalm.share), static_cast<int>(std::lround(t * kEachCalm.cells))};
 }
 
-// A burst has been followed: e, its |phase error| against the reference as it was predicted.
-void BurstLock::note(int64_t li, float mag, float e) {
+// A burst has been followed: d, the burst against the reference as it was predicted, and e, its |phase error|.
+void BurstLock::note(int64_t li, cf d, float mag, float e) {
   _last_line = li;
+  _last_d = d;
   _mag += 0.05f * (mag - _mag);
   _err += 0.05f * (e - _err);
 }

@@ -738,8 +738,7 @@ static void a_third_of_the_burst_keeps_the_colour() {
       const Watched w = watched(s, on ? kComb : PictureOpts{});
       CHECK(w.st.acquisitions == 1 && w.st.losses == 0 && !w.pics.empty());
       if (w.pics.empty()) continue;
-      double off = 0;
-      for (int bar = 0; bar < 5; bar++) off = std::max(off, bar_drawn(w.pics.back(), *tv, bar).off);
+      const double off = bars_off(w.pics.back(), *tv);
       const bool ok = w.st.colour && off < 2;
       CHECK(ok);
       if (shown(ok))
