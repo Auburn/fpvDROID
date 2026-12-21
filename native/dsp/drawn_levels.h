@@ -19,46 +19,46 @@
 // not come into it, only where the line grid has the line. In a fade the grid may be some microseconds off for a while,
 // though, and what lies where the porch should be is then the picture, as quiet as a porch: so in a noisy signal,
 // once a clean one has shown the levels, a porch far from the last ones only counts with a sync tip under it as deep
-// as the transmitter's.
+// as the transmitter's. (A signal known to be clean: right after a lock its noise is not known yet, and in a lock found
+// in the middle of a fade the first lines show the fade's shallow sync, which was then kept for the transmitter's for
+// as long as the signal was noisy.)
+//
+// The decoder has the depth of better times as well (depth_ref, for the channel filter), but that one goes by the sync
+// levels while nearly every line finds its hsync, and so some of the way into a fade with them, and a signal weak from
+// the start has none: drawn by it the weak recordings' bands were stronger, on one of them 1.7 times.
 //
 // A clean signal's lines are drawn against the sync levels, as before. These take over with the first line that is
-// noisy (the decoder's word: the hold carries the lines, or the sync's snr is under kNoisySnr), and give over again
-// once the signal is clean and the sync levels agree with them: after a fade those are still on their way back.
+// noisy (the hold carries the lines, or the sync's snr is under kNoisySnr), and give over again once the signal is not
+// and the sync levels agree with them: after a fade those are still on their way back.
 #pragma once
 #include <cstdint>
 
-#include "rings.h"
 #include "sync_levels.h"
-#include "video_std.h"
+#include "sync_noise.h"
 
 namespace kp {
 
 class DrawnLevels {
 public:
-  static constexpr float kNoisySnr = 24;  // the sync's snr (sync_noise.h) under which a signal counts as noisy
-  // The sync levels agree with these: blanking and the sync depth each within so much of the depth.
-  static constexpr float kAgree = 0.03f;
-
-  explicit DrawnLevels(double fs) : _fs(fs) {}
-  // The standard: where a line's burst is taken out of its porch.
-  void set_std(const VideoStd &s);
-  // The lock is lost: blanking is had afresh from the next lines. (The depth is the transmitter's, and most likely
-  // the same one's: it is kept until quiet lines say otherwise.)
+  // Another standard, so another transmitter: nothing is known.
+  void forget() { *this = {}; }
+  // The lock is lost: blanking is had afresh, whatever the next line's is. (The depth is the transmitter's, and most
+  // likely the same one's: it is kept until a clean signal says otherwise.)
   void restart();
   // A field begins: over the vertical interval a camera's blanking may have moved a good way.
   void begin_field();
-  // A picture line that began at ls has ended: it is measured. s: the sync path's samples; sign: the polarity; kept:
-  // the sync levels it would be drawn against; noisy: the signal is (above).
-  void line(const SyncSamples &s, double ls, float sign, LevelPair kept, bool noisy);
+  // A picture line has ended: what its sync showed. sign: the polarity; kept: the sync levels it would be drawn
+  // against; held: the hold carries the lines (LineHold::holding); snr: the sync's (SyncNoise::snr; 0: not known).
+  void line(const SyncReading &s, float sign, LevelPair kept, bool held, float snr);
 
   // These are the levels to draw against (and not the sync levels), and here they are.
   bool in_use() const { return _in_use; }
   LevelPair levels() const { return {_blank.x - _depth.x, _blank.x}; }
 
 private:
-  // Where a line's levels are flat, in us from its hsync's leading edge on the sync path. (The porch no further than
-  // 8.0: one camera's picture begins 8.7 us after the edge, and the sync path's low-pass runs it out earlier.)
-  static constexpr double kTipUs[2] = {1.5, 4.0}, kPorchUs[2] = {5.7, 8.0};
+  static constexpr float kNoisySnr = 24;  // the sync's snr under which a signal counts as noisy
+  // The sync levels agree with these: blanking and the sync depth each within so much of the depth.
+  static constexpr float kAgree = 0.03f;
   // How far a level wanders from one line to the next (MHz, mean square): blanking as fast as a camera's AC coupling
   // slides it (0.3 MHz down a field) ...
   static constexpr float kBlankStep = 1.6e-5f;
@@ -73,13 +73,11 @@ private:
   // vertical interval, 0.15 to 0.2 of it, it would have to have one as well.)
   static constexpr float kNearBlank = 0.25f, kSameDepth = 0.2f;
 
-  // The mean of a stretch, and the noise in it (mean square).
-  struct Reading {
-    float mean, var;
-  };
+  using Reading = SyncReading::Flat;  // ... its var the noise in the mean
   // A level followed by readings of unequal worth: where it is, and how far off that may be (mean square).
   struct Followed {
     float x = 0, p = kUnknown;
+    bool known() const { return p < kUnknown; }
     void take(Reading r, float step) {
       p += step;
       const float k = p / (p + r.var);
@@ -87,14 +85,8 @@ private:
       p *= 1 - k;
     }
   };
-  // Samples [from, to) (us from the line's start); gap > 0: of the means of two samples that far apart (half a
-  // subcarrier's cycle, which takes the burst out). False: not in the ring.
-  bool read(const SyncSamples &s, double ls, const double (&us)[2], int gap, float sign, Reading &r) const;
-
-  double _fs;
-  int _half = 0;  // half a subcarrier's cycle, samples
   Followed _blank, _depth;
-  bool _sure = false;  // ... had from a clean signal
+  bool _sure = false;  // a clean signal has shown them
   bool _in_use = false;
 };
 
