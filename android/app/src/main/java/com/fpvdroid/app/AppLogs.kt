@@ -23,7 +23,7 @@ internal object AppLogs {
     fun write(context: Context, settings: Settings, log: File, out: OutputStream) {
         val w = out.bufferedWriter()
         val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
-        w.line("fpvDROID ${pkg.versionName} (${context.packageName}), ${Build.MANUFACTURER} ${Build.MODEL}, " +
+        w.line("fpvDROID ${pkg.versionName} ${BuildConfig.GIT_COMMIT} (${context.packageName}), ${Build.MANUFACTURER} ${Build.MODEL}, " +
             "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         w.line("saved ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
         w.line("settings: " + settings.all().entries.joinToString(", ") { "${it.key}=${it.value}" })

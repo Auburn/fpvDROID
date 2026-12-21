@@ -7,6 +7,15 @@ plugins {
 val ndkVer: String = System.getenv("FPVDROID_NDK_VERSION") ?: "28.2.13676358"
 val mipsPrefix: String = System.getenv("FPVDROID_MIPS_PREFIX") ?: "mipsel-linux-gnu-"
 
+// the commit the APK is built from, for the logs to say which build it is: its short hash, with "-dirty" when the
+// checkout has changes not committed; "unknown" without git or its history (a source tarball)
+val gitCommit: String = runCatching {
+    providers.exec {
+        commandLine("git", "describe", "--always", "--dirty", "--abbrev=8", "--exclude=*")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+}.getOrNull()?.ifEmpty { null } ?: "unknown"
+
 // the Android framework jar MenuScreenshotTest runs on (see testOptions)
 val robolectricSdk: Configuration by configurations.creating
 
@@ -28,6 +37,7 @@ android {
         versionCode = Regex("""(\d+)\.(\d\d?)\.(\d\d?)""").matchEntire(versionName!!)?.destructured
             ?.let { (major, minor, patch) -> major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt() }
             ?: error("versionName $versionName: must be X.Y.Z, with Y and Z under 100")
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
         // phones are arm64; -Pabi=x86_64 builds for an emulator on a PC
         ndk { abiFilters += listOf((findProperty("abi") as String?) ?: "arm64-v8a") }
         externalNativeBuild {
@@ -44,6 +54,7 @@ android {
             }
         }
     }
+    buildFeatures { buildConfig = true }
     externalNativeBuild {
         cmake {
             path = file("../../native/CMakeLists.txt")

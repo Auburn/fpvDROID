@@ -140,7 +140,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             })
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
-        engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
+        engine.log("start, fpvDROID ${BuildConfig.VERSION_NAME} ${BuildConfig.GIT_COMMIT}, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
         dev = DevTools(this, engine, settings, ui, logFile)
         phone = PhoneState(this, engine::log)
         phone.say(android.os.SystemClock.elapsedRealtime())

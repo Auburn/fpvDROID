@@ -121,7 +121,8 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         assertFalse(json.has("cut_short"))
         // the logs, as Save logs writes them
         val log = entries.getValue("$name-log.txt").decodeToString()
-        assertTrue(log, log.startsWith("fpvDROID ") && log.contains("==== fpvdroid.log ====\n12:00:00.000 I status: watch"))
+        // which build: its version and commit
+        assertTrue(log, log.startsWith("fpvDROID ${BuildConfig.VERSION_NAME} ${BuildConfig.GIT_COMMIT} ") && log.contains("==== fpvdroid.log ====\n12:00:00.000 I status: watch"))
         // the recording's own files gone once it is saved
         assertTrue(activity.dataDir().listFiles()!!.none { it.name.startsWith(name) })
         assertTrue(control(R.string.dev_capture).isEnabled)
