@@ -341,7 +341,7 @@ static void a_vtx_off_its_channel() {
     CHECK(r.st.locked && r.frames >= 9 && r.worst >= 0.99);
     CHECK(std::fabs(r.st.carrier_hz - (1e6 + by)) < 2e3);
   }
-  for (const double by : {-450e3, -163e3, 163e3, 450e3}) {
+  for (const double by : {-680e3, -163e3, 163e3, 680e3}) {
     const Run r = off(hdz::k540p60, by, 30, 0.2);
     CHECK(r.st.locked && r.frames >= 9 && r.worst >= 0.99);
     CHECK(std::fabs(r.st.carrier_hz - (1e6 + by)) < 2e3);
@@ -354,7 +354,7 @@ static void a_vtx_off_its_channel() {
     const Run r = off(hdz::k720p60, by, 30, 0.15);
     CHECK(!r.st.locked && r.frames == 0);
   }
-  for (const double by : {-0.7e6, 0.7e6}) {
+  for (const double by : {-1.0e6, 1.0e6}) {
     const Run r = off(hdz::k540p60, by, 30, 0.15);
     CHECK(!r.st.locked && r.frames == 0);
   }

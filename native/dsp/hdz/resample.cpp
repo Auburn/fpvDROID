@@ -212,8 +212,9 @@ void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b)
 // offset). The passband is flat to 10 MHz and droops to -0.8 dB at 11.5 MHz and -1.3 dB at the outermost carrier:
 // the equalizer takes that out with the channel (signal and noise droop alike), and it buys 24 taps for 40.
 // (32 taps at 13.15 MHz, beta 5.1 gave 55 dB and -0.5 dB: a third more work in the two fullest threads of a Quest
-// with two antennas, for 9 dB on what is noise unless another transmitter sits 15 to 20 MHz away.) The narrow band's
-// in proportion: UP 17, cutoff 8.12 MHz (kepyur's, bd401c4).
+// with two antennas, for 9 dB on what is noise unless another transmitter sits 15 to 20 MHz away.) A VTX at the end of
+// FrontEnd's search, 845 kHz off its channel, has its outermost carrier at -4 dB, and what aliases onto it 24 dB down.
+// The narrow band's in proportion: UP 17, cutoff 8.12 MHz (kepyur's, bd401c4).
 Resampler::Resampler(double offset_hz, Band band, Arithmetic arithmetic)
     : up_(msps(band)), cycles_per_sample_(-offset_hz / 40e6) {
   // Half's oscillator turns `turns` times in GRID inputs: a whole number, or the arithmetic is Float
