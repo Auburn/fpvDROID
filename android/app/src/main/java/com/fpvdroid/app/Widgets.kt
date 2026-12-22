@@ -3,6 +3,7 @@ package com.fpvdroid.app
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -16,6 +17,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -52,6 +54,22 @@ object Skin {
         fun ch(shift: Int) = ((a ushr shift and 255) + ((b ushr shift and 255) - (a ushr shift and 255)) * u).roundToInt()
         return Color.argb(ch(24), ch(16), ch(8), ch(0))
     }
+}
+
+/**
+ * How much larger than on a phone everything is drawn on [screen]: 1 on a phone, up to 1.25 on a tablet. A tablet
+ * keeps at least [MenuView.TABLET_MIN_WIDTH_DP] of scaled smallest width, so it never drops to the phone layout.
+ */
+fun uiScale(screen: Configuration): Float =
+    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.25f)
+
+/** Raises this activity's density by [uiScale]; call it from attachBaseContext. */
+fun ContextThemeWrapper.drawLargerOnATablet() {
+    val screen = baseContext.resources.configuration
+    val scale = uiScale(screen)
+    if (scale > 1f) applyOverrideConfiguration(Configuration().apply {
+        densityDpi = (screen.densityDpi * scale).roundToInt()
+    })
 }
 
 fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
