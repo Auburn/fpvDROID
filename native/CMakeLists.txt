@@ -196,6 +196,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_lost_samples_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_lost_samples_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(lost_samples kp_lost_samples_tests)
+  # ... and the comb filter against the frames before, on edges that lean as an OSD's do
+  add_executable(kp_leaning_edges_tests tests/leaning_edges_tests.cpp)
+  target_link_libraries(kp_leaning_edges_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_leaning_edges_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(leaning_edges kp_leaning_edges_tests)
   # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
   add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)

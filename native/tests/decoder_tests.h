@@ -1,7 +1,8 @@
 // What the decoder's test programs share (kp_decoder_tests: decoder_tests.cpp, kp_weak_signal_tests:
 // weak_signal_tests.cpp, kp_burst_lock_tests: burst_lock_tests.cpp, kp_torn_lines_tests: torn_lines_tests.cpp,
 // kp_lost_samples_tests: lost_samples_tests.cpp, kp_picture_levels_tests: picture_levels_tests.cpp,
-// kp_line_clock_tests: line_clock_tests.cpp, kp_drawn_levels_tests: drawn_levels_tests.cpp):
+// kp_line_clock_tests: line_clock_tests.cpp, kp_drawn_levels_tests: drawn_levels_tests.cpp,
+// kp_leaning_edges_tests: leaning_edges_tests.cpp):
 // plain checks, as in radio_tests.cpp, a test signal made here, in grey or in colour, and what a decoder makes of it.
 #pragma once
 

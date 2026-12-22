@@ -740,9 +740,11 @@ static void a_third_of_the_burst_keeps_the_colour() {
 
 // The comb filter switched on and off again while the decoder runs: the lock is kept, no picture is lost, the
 // pictures up to the first change are the notch chain's to the byte, and from the second picture after a change
-// they are what a decoder makes that had the switch that way all along.
+// they are what a decoder makes that had the switch that way all along. (Switched on, from the second after the two
+// frames that the comb filter looks back on: LineSeparator::against_frames_before.)
 static void the_comb_comes_and_goes_while_decoding() {
-  constexpr double kOn = 0.15, kOff = 0.28, kSettled = 2 / 59.94;  // seconds
+  constexpr double kField = 1 / 59.94, kSettled = 2 * kField, kLooksBack = 4 * kField;  // seconds
+  constexpr double kOn = 0.14, kOff = 0.31;
   const Signal &s = bars(kNtscTv).s;
   std::vector<Picture> got;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
@@ -770,7 +772,7 @@ static void the_comb_comes_and_goes_while_decoding() {
     const int dc = furthest(got[i], comb[i]), dn = furthest(got[i], notch[i]);
     bool good = true;
     if (t < kOn) before++, good = dn == 0;
-    else if (t >= kOn + kSettled && t < kOff) on++, good = dc <= 3;
+    else if (t >= kOn + kSettled + kLooksBack && t < kOff) on++, good = dc <= 3;
     else if (t >= kOff + kSettled) off++, good = dn <= 3;
     ok &= good;
     if (shown(good))
@@ -778,7 +780,7 @@ static void the_comb_comes_and_goes_while_decoding() {
                    "%d\n", i, t, dc, dn);
   }
   CHECK(ok);
-  CHECK(before >= 3 && on >= 4 && off >= 4);
+  CHECK(before >= 3 && on >= 4 && off >= 3);
 }
 
 // The filters run a piece of samples ahead of the pulse tracking, and a change to them falls on a sample inside a
