@@ -176,6 +176,7 @@ if(NOT ANDROID)
   target_link_libraries(kp_burst_lock_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_burst_lock_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(burst_lock kp_burst_lock_tests)
+  # ... the cells a noisy signal's colour is drawn in, by themselves
   add_executable(kp_colour_cells_tests tests/colour_cells_tests.cpp)
   target_link_libraries(kp_colour_cells_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_colour_cells_tests PRIVATE -O2 -Wall -Wextra)

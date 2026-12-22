@@ -86,8 +86,8 @@ public:
     _noise = noise;
     _pal = pal;
   }
-  // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). The burst of a signal whose sync is
-  // noisier than kSnrOff is not one to take colour from line by line: its phase is mostly the noise's. Judged over
+  // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). A signal whose sync is noisier than kSnrOff
+  // has no colour in PAL (its bursts' phase is mostly the noise's), and in NTSC its colour is a noisy one's (calm). Judged over
   // a tenth of a second or so, as the front end's channel filter is.
   void sync_snr(float snr) {
     _noise.update(snr, 0.02f);
@@ -107,7 +107,7 @@ public:
   float size() const { return _size; }               // ... and the burst amplitude the colour is drawn against
   Calm calm() const;                                 // ... and how calm it is drawn
   LineNoise noise() const;                           // ... and how noisy it is
-  float err() const { return _err; }                 // the bursts' mean |phase error| against the reference (rad)
+  float err() const { return _err; }                 // the bursts' mean |phase| against it (rad)
 
 private:
   static constexpr float kSnrOff = 12, kSnrOn = 16;
@@ -166,14 +166,18 @@ private:
   bool _pal = false;
   NoisyLatch _noise{kSnrOff, kSnrOn};  // the sync is too noisy for a line's burst
   ColourReference _ref;                // NTSC
-  double _phase = 0, _dphi = 0;  // the reference phase (rad) and (PAL) its drift per line
-  int64_t _last_line = -1;       // the line of the last burst (-1: none yet) ...
-  std::complex<float> _last_d{};  // ... and that burst, against the reference predicted for its line
-  float _mag = 0, _err = 1;      // the bursts' amplitude (MHz) and mean |phase error| (rad), smoothed
-  float _size = 0;
-  float _snr = 0;                // the sync's snr lately (0: not known)
+  double _phase = 0;             // the reference phase after the last burst (rad)
+  float _size = 0, _err = 1;     // size(), err()
   bool _on = false;
-  int _good = 0;                 // the colour killer's count: up with a good burst, down two with a bad one
+  float _snr = 0;                // the sync's snr lately (0: not known)
+  // PAL's PLL: its drift, rad a line; the line of the last burst (-1: none yet) and that burst, against the reference
+  // predicted for its line; the bursts' amplitude, MHz, smoothed; and the colour killer's count, up with a good burst and
+  // down two with a bad one
+  double _dphi = 0;
+  int64_t _last_line = -1;
+  std::complex<float> _last_d{};
+  float _mag = 0;
+  int _good = 0;
   BurstsOverNoise _bursts;
 };
 

@@ -419,15 +419,17 @@ static void a_clean_signal_reads_clean() {
                  b.sync_snr, c.sync_snr, d.sync_snr);
 }
 
-// A noisy signal keeps its colour. One line's burst is mostly noise then, and the decoder used to show no colour
-// (with the hold), or bands of wrong colour (without): now the bursts are averaged over many lines, and the
-// picture's colour is the clean signal's: the same hue, and the paler the larger the noise (a tenth of the clean
-// signal's saturation where the noise through the colour path is some three times the burst). A noisy signal
-// without a burst gets no colour from its noise.
+// A noisy signal keeps its colour, though one line's burst is mostly noise then (colour_reference.h): the same hue as the
+// clean signal's, and the paler the larger the noise: three quarters of its strength (0.76 and more) and half of it (0.52)
+// where the noise through the colour path is some three times the burst. With the comb filter it is paler, 0.58 and 0.35 and
+// more, and the coloured snow is out of it as well (colour_cells.h): red less green of a pixel is within some 14 levels of
+// the picture's (rms), where the line's own colour, as it comes, is 77 and 119 off. A noisy signal without a burst gets no colour from its noise.
 static void a_noisy_signal_keeps_its_colour() {
   for (const double hue : {0.6, 2.4, 4.4}) {
+   for (const bool comb : {false, true}) {
+    const PictureOpts pic{.comb = comb};
     const Signal s = coloured(1.0, hue);
-    const std::vector<Picture> whole = frames_of(s, PictureOpts{});
+    const std::vector<Picture> whole = frames_of(s, pic);
     const auto [r0, b0] = tint(whole, 8);
     const double size0 = std::hypot(r0, b0);
     double left[2] = {};
@@ -435,25 +437,59 @@ static void a_noisy_signal_keeps_its_colour() {
     int i = 0;
     for (const float sd : {1.5f, 3.f}) {
       const Signal f = faded(s, 0, 1.0, 0.5f, sd);
-      const Watched w = watched(f, PictureOpts{}, nullptr, DecoderOpts{}, 18);
+      const Watched w = watched(f, pic, nullptr, DecoderOpts{}, 18);
       const std::vector<Picture> &got = w.pics;
       const DecoderStats &st = w.st;
       const auto [r1, b1] = tint(got, 16);
       const double turn = std::fabs(std::remainder(std::atan2(b1, r1) - std::atan2(b0, r0), 2 * M_PI));
       left[i] = std::hypot(r1, b1) / std::max(size0, 1e-9);
-      const bool one = st.colour && got.size() + 2 >= whole.size() && turn < 0.3;
+      double sum = 0, count = 0;  // (how far a pixel's red less green is from the pictures' mean, in the pictures' middle)
+      for (size_t p = got.size() - std::min<size_t>(got.size(), 16); p < got.size(); p++)
+        for (size_t y = 100; y < 380; y++)
+          for (size_t x = 100; x < 620; x++) {
+            const uint8_t *c = &got[p].px[4 * (y * 720 + x)];
+            sum += std::pow(c[0] - c[1] - r1, 2), count++;
+          }
+      const double scatter = std::sqrt(sum / std::max(count, 1.0));
+      const bool one = st.colour && got.size() + 2 >= whole.size() && turn < 0.3 && (!comb || scatter < 20);
       ok = ok && one;
       if (shown(one))
         std::fprintf(stderr, "  colour in noise %.1f MHz, hue %.1f: clean red-green %+.0f blue-green %+.0f; noisy %+.0f %+.0f "
-                     "(%.0f %% of the size, %.2f rad off), colour %s, %zu pictures of %zu\n", sd, hue, r0, b0, r1, b1,
-                     100 * left[i], turn, st.colour ? "on" : "off", got.size(), whole.size());
+                     "(%.0f %% of the size, %.2f rad off), comb filter %s: a pixel's %.1f off the mean; colour %s, %zu pictures "
+                     "of %zu\n", sd, hue, r0, b0, r1, b1, 100 * left[i], turn, comb ? "on" : "off", scatter,
+                     st.colour ? "on" : "off", got.size(), whole.size());
       i++;
     }
     CHECK(ok);
-    CHECK(left[0] < 1.1 && left[0] > left[1] && left[1] > 0.05);
+    CHECK(left[0] < 1.1 && left[0] > (comb ? 0.5 : 0.65) && left[0] > left[1] && left[1] > (comb ? 0.3 : 0.4));
+   }
   }
   const DecoderStats grey = decode(faded(video(1.0, on_the_grid, nullptr), 0, 1.0, 0.5f, 3.f));
   CHECK(!grey.colour && grey.holding);
+}
+
+// The colours are right again two pictures after a jump that nobody told the decoder of: a noisy signal with a block of
+// samples missing on the way, as long as leaves the subcarrier half a turn round, green for red. The colour's reference is
+// told of it as the grid is re-phased (BurstLock::moved), and finds it by itself if not.
+static void a_noisy_signals_colours_after_a_jump() {
+  constexpr size_t kGone = 4093;  // (732.55 cycles of the subcarrier)
+  constexpr double kAt = 0.6;
+  const Signal s = coloured(1.2, 0.6);
+  const auto [r0, b0] = tint(frames_of(s, kComb), 8);
+  Signal f = faded(s, 0, 1.2, 0.5f, 1.2f);
+  f.d.erase(f.d.begin() + static_cast<ptrdiff_t>(kAt * kFs), f.d.begin() + static_cast<ptrdiff_t>(kAt * kFs + kGone));
+  const Watched w = watched(f, kComb, nullptr, DecoderOpts{}, 60);
+  std::vector<Picture> after;
+  for (const Picture &p : w.pics)
+    if (p.times.t_first >= kT0 + kAt + 2.5 / 59.94 && after.size() < 4) after.push_back(p);
+  const auto [r1, b1] = tint(after, after.size());
+  const double turn = std::fabs(std::remainder(std::atan2(b1, r1) - std::atan2(b0, r0), 2 * M_PI));
+  const double left = std::hypot(r1, b1) / std::hypot(r0, b0);
+  const bool ok = w.st.rephases == 1 && after.size() == 4 && turn < 0.3 && left > 0.5;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  the colours of the 3rd to 6th picture after a jump: %.2f rad off, %.0f %% of their strength; %llu re-phases\n",
+                 turn, 100 * left, (unsigned long long)w.st.rephases);
 }
 
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
@@ -846,6 +882,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_block_missing_from_a_weak_signal),
     KP_CASE(a_clean_signal_reads_clean),
     KP_CASE(a_noisy_signal_keeps_its_colour),
+    KP_CASE(a_noisy_signals_colours_after_a_jump),
     KP_CASE(pal_colour_comes_back_when_a_camera_restarts),
     KP_CASE(a_noisy_signal_gets_a_channel_filter),
     KP_CASE(a_weak_signal_under_its_tuning_is_acquired),

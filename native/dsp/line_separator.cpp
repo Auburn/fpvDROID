@@ -66,12 +66,6 @@ template <typename N> void lowpass(typename N::T *h, int taps, double fc, double
   for (int i = 0; i < taps; i++) h[i] = N::from(f[i]);
 }
 
-// A copy of in[0 .. n) with its ends held (hold_ends), into pad (n + 2 k): pad + k is in[0]
-template <typename T> inline void held(const T *in, T *pad, int n, int k) {
-  std::memcpy(pad + k, in, static_cast<size_t>(n) * sizeof(T));
-  hold_ends(pad + k, n, k);
-}
-
 // A row of w pixels: px(x) gives pixels x .. x + kN - 1 (for the last ones it may read past the row's end, by less than
 // a vector, which are not stored).
 template <typename N, typename F> inline void fill_row(uint32_t *row, int w, F px) {
@@ -123,7 +117,7 @@ private:
     // the turn, so that every line's colour is kept the same way round.
     float rr = 1, ri = 0, vr = 0, vi = 1;
     float k_uv = 0;             // colour to U/V in black-to-white units
-    Calm calm;                  // how calm its colour is drawn (share 0: as it comes)
+    bool calm = false;          // its colour is a noisy signal's, and drawn in cells (BurstLock::calm)
     LineNoise noise;            // how noisy, its power in black to white squared, and how far that is filtered away
     bool col = false;           // in colour
     bool have = false;          // its samples were in the ring
@@ -463,7 +457,7 @@ template <typename N> Burst Separator<N>::burst_of(const Line &l) const {
 template <typename N> void Separator<N>::refer(const LineColour &c) {
   Line &l = _line[_last];
   l.col = c.on && l.have;
-  l.calm = c.calm;
+  l.calm = c.calm.share > 0;
   l.noise = {c.noise.filter, c.noise.power / (l.mhz * l.mhz)};
   const double a = -(l.ph0 + c.phase);
   l.rr = static_cast<float>(std::cos(a));
@@ -496,7 +490,7 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
   if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
   // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
   // colour if its colour was calm too, the noise filter if it was filtered too)
-  const bool calm = mid.col && mid.calm.share > 0, filter = mid.col && mid.noise.filter > 0;
+  const bool calm = mid.col && mid.calm, filter = mid.col && mid.noise.filter > 0;
   const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
   const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
   const bool filter_on = below && _drawn.filtered;
@@ -550,7 +544,7 @@ template <typename N> void Separator<N>::separate(const Line *up, const Line &mi
   const V rr = N::all(2 * mid.rr), ri = N::all(2 * mid.ri), vr = N::all(2 * mid.vr), vi = N::all(2 * mid.vi);
   const T *ec = _ec.data(), *es = _es.data();
   T *y = _y.data() + kPad, *u = _u.data(), *v = _v.data();
-  const bool calm = mid.calm.share > 0;
+  const bool calm = mid.calm;
   // a vector of pixels from x on: their brightness, and their colour on the reference
   const auto comb = [=](int x) KP_LANE_FN {
     const V l = N::load(yl + x), cr = N::load(qr + x), ci = N::load(qi + x);

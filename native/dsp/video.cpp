@@ -247,8 +247,13 @@ private:
   // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank)
   // the hsyncs keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid
   // while the PLL freewheels moves the line grid onto them within a few lines.
-  static constexpr double kEvenUs = 0.3;
-  static constexpr int kHeldRun = 12;
+  // While the hold carries the lines and the line period is known (LineHold::period), a run of strays that moves the grid is
+  // of kHeldRun of them, each a line after the one before to kEvenUs; else of 6, to 3 % of a line. Noise has six of the
+  // latter now and then: MEASURED on two weak flights, 8 re-phases of a held grid so and 2 this way, and a signal that has
+  // really moved, untold, is found in half the lines or less that 12 to 0.3 us took.
+  static constexpr double kEvenUs = 0.6;
+  static constexpr int kHeldRun = 8;
+  bool held_known() const { return hold.holding() && hold.period(); }
   int miss_run = 0, stray_run = 0;
   double last_stray = -1;
   uint64_t rephases = 0;
@@ -866,14 +871,10 @@ private:
       return;
     }
     // an hsync-width pulse off the grid: noise, an equalising pulse, or the picture has jumped
-    // The line period known (LineHold::period), a jump's hsyncs come a line apart to kEvenUs; and noise has one pulse
-    // after another nearly so now and then, so while the hold carries the lines there it takes kHeldRun of them.
-    // (MEASURED on one weak flight, 6 of them to 3 % of a line: six re-phases, none of them right.)
-    const bool known = hold.period().has_value();
-    if (last_stray >= 0 && std::fabs(edge - last_stray - T) < (known ? kEvenUs * 1e-6 * fs : 0.03 * T)) stray_run++;
+    if (last_stray >= 0 && std::fabs(edge - last_stray - T) < (held_known() ? kEvenUs * 1e-6 * fs : 0.03 * T)) stray_run++;
     else stray_run = 1;
     last_stray = edge;
-    if (stray_run >= (known && hold.holding() ? kHeldRun : 6) && miss_run >= 4) {
+    if (stray_run >= (held_known() ? kHeldRun : 6) && miss_run >= 4) {
       burst.moved();
       rephases++;
       stream_epoch++;

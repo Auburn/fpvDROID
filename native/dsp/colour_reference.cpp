@@ -24,29 +24,24 @@ void ColourReference::take(cf burst, float noise, int64_t line, float depth) {
   _last = line;
   _lines = std::min(_lines + 1, kMany);
   _noise += std::max(kLate, 1.f / static_cast<float>(_lines)) * (noise - _noise);
-  const float var = kUsualNoise * _noise + kOwnNoise * noise + kLeastNoise;  // the noise in the burst, each way
-  const float usual = (kUsualNoise + kOwnNoise) * _noise + kLeastNoise;
   cf at = turned(burst, -_phase);  // the burst against where the subcarrier should be
-  if (jumped(at, usual)) {
+  if (jumped(at)) {
     const double by = std::arg(_off);
     _phase = wrapped(_phase + by);
-    open(0.02, _p[1][1], 0);
+    open(0.02, std::max(_p[1][1], kDriftAtFirst));
     at = turned(at, -by);
-    _off = {}, _off_n = 0;
   }
-  keep(at, var);
-  correct(at, var, usual);
-  if (++_in == kBlock) {
+  keep(burst);
+  correct(at);
+  if (_in == kBlock) {
     _in = 0;
-    if (_head % kSearchEvery == 0) search(depth);
+    if (_head % kSearchEvery == 0) search();
   }
   judge(depth);
 }
 
 void ColourReference::moved() {
-  if (_last < 0) return;
-  open(kPhaseAtFirst, _p[1][1], 0);
-  _off = {}, _off_n = 0;
+  if (_last >= 0) open(kPhaseAtFirst, std::max(_p[1][1], kDriftAtFirst));
 }
 
 // The reference starts over from where it is: this unsure of its phase and its drift, and of the two together, with no
@@ -72,35 +67,40 @@ void ColourReference::predict(double lines) {
   p[2][2] = kept * kept * p[2][2] + kSway * kSway * (1 - kept * kept);
 }
 
-// Have a clean signal's bursts lain off the reference, all at one angle to it, for kOffLines lines? (Then _off has it.)
-bool ColourReference::jumped(cf at, float usual) {
-  const bool clean = _lines > 64 && _size * _size > kOffClean * usual && std::norm(at) > 0.25f * _size * _size;
-  if (!clean || std::fabs(std::arg(at)) <= kOffBy || _off_n >= kOffLines) _off = {}, _off_n = 0;
-  if (!clean || std::fabs(std::arg(at)) <= kOffBy) return false;
+// Have a clean signal's bursts lain off the reference for kOffLines lines? (Then _off has the way they lie.)
+bool ColourReference::jumped(cf at) {
+  const bool clean = _lines > 64 && _size * _size > kOffClean * in_a_burst() && std::norm(at) > 0.25f * _size * _size;
+  if (!clean || std::fabs(std::arg(at)) <= kOffBy) {
+    _off = {}, _off_n = 0;
+    return false;
+  }
+  if (_off_n >= kOffLines) _off = {}, _off_n = 0;
   _off += at / std::abs(at), _off_n++;
-  return _off_n >= kOffLines && std::abs(_off) > kOffAlike * static_cast<float>(_off_n);
+  return _off_n >= kOffLines;
 }
 
 // The burst into the search's blocks.
-void ColourReference::keep(cf at, float var) {
+void ColourReference::keep(cf burst) {
   if (_in == 0) {
     _head = (_head + 1) % kBlocks;
     _filled = std::min(_filled + 1, kBlocks);
-    _z[_head] = {}, _w[_head] = 0;
+    _blocks[_head] = {.phase = _phase, .drift = _drift, .line = _last};
   }
-  _z[_head] += at / var;
-  _w[_head] += 1 / var;
+  Block &b = _blocks[_head];
+  const float worth = 1 / in_a_burst();
+  b.sum += worth * turned(burst, -(b.phase + b.drift * static_cast<double>(_last - b.line)));
+  b.worth += worth;
+  _in++;
 }
 
 // The burst's word on phase, drift and sway, by its worth against how sure each is. (Only what lies across the reference
 // says something of the phase: for a burst far off, no more than one a quarter turn off does.)
-void ColourReference::correct(cf at, float var, float usual) {
+void ColourReference::correct(cf at) {
   const cf d = turned(at, -_sway);
-  const float share = std::max(kLate * std::min(usual / var, 4.f), 1.f / static_cast<float>(_lines));
-  _size += share * (d.real() - _size);
+  _size += std::max(kLate, 1.f / static_cast<float>(_lines)) * (d.real() - _size);
   if (_size > 0) {
     auto &p = _p;
-    const double across = std::clamp(d.imag() / _size, -1.f, 1.f), noise = var / (_size * _size);
+    const double across = std::clamp(d.imag() / _size, -1.f, 1.f), noise = in_a_burst() / (_size * _size);
     const double h[3] = {p[0][0] + p[0][2], p[0][1] + p[1][2], p[0][2] + p[2][2]}, all = h[0] + h[2] + noise;
     const double k[3] = {h[0] / all, h[1] / all, h[2] / all};
     _phase += k[0] * across;
@@ -108,61 +108,47 @@ void ColourReference::correct(cf at, float var, float usual) {
     _sway += k[2] * across;
     for (int i = 0; i < 3; i++)
       for (int j = i; j < 3; j++) p[i][j] -= k[i] * h[j];
-    // (the blocks are against the reference as it runs now, back to the first of them: they turn with it)
-    const cf step = std::polar(1.f, static_cast<float>(k[1] * across * kBlock));
-    cf turn = std::polar(1.f, static_cast<float>(-k[0] * across));
-    for (int i = 0; i < _filled; i++, turn *= step) _z[(_head - i + kBlocks) % kBlocks] *= turn;
   }
   _phase = wrapped(_phase);
 }
 
 // Is the subcarrier somewhere else than the reference has it, and has been for a while? The phase and drift that explain
 // the blocks best, against how well the reference explains them.
-void ColourReference::search(float depth) {
-  const int m = _filled, half = m / 2;
-  // Each block counts for no more than the sway leaves of it: some tens of lines of strong bursts that lie to one side are
-  // one deviation, not so many witnesses.
-  const float cap = _size * _size * static_cast<float>(kSway * kSway * 2 * kSwayLines / kBlock);
-  cf z[kBlocks], own[2] = {};
-  float worth[2] = {}, most = 0;  // (of either half: the newer blocks, the older ones)
+void ColourReference::search() {
+  const int m = _filled;
+  // each block against the reference as it runs now, and how many lines ago its middle was
+  cf z[kBlocks];
+  double ago[kBlocks];
+  float worth = 0, most = 0, mine = 0;
   for (int i = 0; i < m; i++) {
-    const int k = (_head - i + kBlocks) % kBlocks;
-    const float c = 1 / (1 + _w[k] * cap);
-    z[i] = _z[k] * c;
-    worth[i >= half] += _w[k] * c;
-    own[i >= half] += z[i];
-    most += std::norm(z[i]) / (2 * _w[k] * c);
+    const Block &b = _blocks[(_head - i + kBlocks) % kBlocks];
+    ago[i] = static_cast<double>(_last - b.line) - (kBlock - 1) / 2.;
+    z[i] = turned(b.sum, b.phase + b.drift * (kBlock - 1) / 2. - (_phase - _drift * ago[i]));
+    worth += b.worth;
+    most += std::norm(z[i]) / (2 * b.worth);
+    mine += z[i].real();
   }
-  const float all = worth[0] + worth[1];
-  // (how well a phase explains bursts that add up to `along` on it: none, where they lie against it)
-  const auto explains = [](float along, float of) { return along > 0 ? along * along / (2 * of) : 0.f; };
-  const float mine = explains(own[0].real() + own[1].real(), all);
-  if (most - mine < kBetter) return;  // (nothing could do so much better)
-  const double step = M_PI / (2.0 * m * kBlock);
+  mine = mine > 0 ? mine * mine / (2 * worth) : 0;  // (none, where they lie against it)
+  if (most - mine < kBetter) return;                // (nothing could do so much better)
+  const double lines = ago[m - 1] + kBlock / 2., step = M_PI / (2 * lines);
   const int from = static_cast<int>((-kReach - _drift) / step), to = static_cast<int>((kReach - _drift) / step);
+  cf turn[kBlocks], by[kBlocks];  // each block's turn at the drift in hand, and from one drift to the next
+  for (int i = 0; i < m; i++)
+    turn[i] = std::polar(1.f, static_cast<float>(from * step * ago[i])), by[i] = std::polar(1.f, static_cast<float>(step * ago[i]));
   float best = 0;
   double drift = 0;
-  cf at[2] = {};
+  cf sum{};
   for (int g = from; g <= to; g++) {
-    const cf turn = std::polar(1.f, static_cast<float>(g * step * kBlock));
-    cf sum[2] = {}, r{1.f, 0.f};
-    for (int i = 0; i < m; i++, r *= turn) sum[i >= half] += z[i] * r;
-    const float l = std::norm(sum[0] + sum[1]) / (2 * all);
-    if (l > best) best = l, drift = g * step, at[0] = sum[0], at[1] = sum[1];
+    cf s{};
+    for (int i = 0; i < m; i++) s += z[i] * turn[i], turn[i] *= by[i];
+    if (const float l = std::norm(s) / (2 * worth); l > best) best = l, drift = g * step, sum = s;
   }
-  const cf sum = at[0] + at[1];
-  const double lines = m * kBlock;
-  if (std::abs(sum) < kLeastBurst * depth * all) return;  // (something always fits noise best, and is of no size)
   if (best - mine < kBetter || (std::fabs(std::arg(sum)) < kOffLeast && std::fabs(drift) * lines < 1.5)) return;
-  for (int i = 0; i < 2; i++) {
-    const float there = (at[i] * std::conj(sum)).real() / std::abs(sum);
-    if (explains(there, worth[i]) - explains(own[i].real(), worth[i]) < kBetter / 4) return;
-  }
   // (a straight line fitted through so many lines' phases: this unsure of its end and its slope)
   const double r = 0.02 + 1 / best;
-  _phase = wrapped(_phase + std::arg(sum) + drift * (kBlock / 2));
+  _phase = wrapped(_phase + std::arg(sum));
   _drift = std::clamp(_drift + drift, -kReach, kReach);
-  _size = std::abs(sum) / all;
+  _size = std::abs(sum) / worth;
   open(4 * r, 12 * r / (lines * lines), 6 * r / lines);
 }
 
@@ -172,7 +158,7 @@ void ColourReference::judge(float depth) {
   const float size = std::max(_size, 1e-3f), least = kSmall * depth;
   float sure = std::clamp((size / std::max(least, 1e-6f) - kFaint) / (kPlain - kFaint), 0.f, 1.f);
   // (what noise makes of the size, the mean of so many lines)
-  const float by_noise = std::sqrt((kUsualNoise + kOwnNoise) * _noise * kLate / 2 + 1e-12f);
+  const float by_noise = std::sqrt(in_a_burst() * kLate / 2);
   if (_size > kStandsOut * by_noise && _size > kFaint * least) {
     if (++_seen >= kCameraLines) {
       _whole += (_camera ? 1.f / 256 : 1.f) * (_size - _whole);

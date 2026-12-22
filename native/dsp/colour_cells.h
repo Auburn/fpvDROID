@@ -8,8 +8,8 @@
 // each for as much as it is still worth, and the row's own for as much as its noise leaves of it. The colour is drawn as
 // a straight line from each cell to the next, paler where even all of that together is unsure.
 //  - Detail finer than a cell is put back on top as far as the pixels under it are spread wider than noise spreads them.
-//  - The picture moves, and its light changes. Where the colour over a few cells and the rows above has gone from what the
-//    last field had there, by more than the noise of so many rows, the last field counts for less.
+//  - The picture moves, and its light changes. Where a row's colour over a few cells is off what the last field had there by
+//    more than their noise, the last field counts for less.
 // MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (colour_reference.h): the colour's
 // error against the scene 11.1 to 9.4 and 12.1 to 10.7 levels. A coloured box moving 9 and 14 pixels a field leaves 13 %
 // of its colour behind after four fields 10 dB over the noise and 19 % at 5 dB; the smoothing along the row and down the
@@ -41,19 +41,23 @@ private:
   // line's own is by the cell's spread.
   static constexpr float kOwnNoise = 0.16f, kUsualNoise = 0.035f;
   // How far colours go from one row to the next, and from one field to the next (U and V, black to white, squared), and
-  // how far from grey they are to begin with (kAnyColour).
+  // how far from grey they are to begin with (kAnyColour). MEASURED, as all of these here, on two weak links with the
+  // scene known: with kRowWalk ten times that, or kFieldWalk twice, the colours' error is 3 to 4 % larger.
   static constexpr float kRowWalk = 1e-4f, kFieldWalk = 5e-3f, kAnyColour = 0.04f;
   static constexpr uint32_t kStale = 60;  // fields after which what a row had is forgotten
   // The row above and the last field are not two witnesses (the row above has the last field in it): together this much
-  // less sure than two would be.
+  // less sure than two would be. (As two, 19 and 34 % of the pictures had patches of a wrong hue, for 0 and 11 %.)
   static constexpr float kNotTwo = 1.5f;
-  static constexpr float kEdge = 10;  // off by more than this many times what is likely (mean square): another colour
-  static constexpr float kPaler = 0.01f;  // as unsure as this: half as strong
-  // Fine detail is what a cell's spread has over kDetailOver times the noise's own; and less of it on a noisy row
-  static constexpr float kDetailOver = 1.5f, kDetailLess = 100;
-  // The last field's colour is another: by what the rows above were off it (each row kRowsKept of the one before it), over
-  // kChangedCells cells, more than kChanged times the noise's. Then it is that much less sure (kDoubt times).
-  static constexpr float kRowsKept = 0.85f, kChanged = 16, kDoubt = 2;
+  // As unsure as this: half as strong. (All of it as strong, the colours have 0.86 of their strength, for 0.79, and 12 %
+  // more of the noise.)
+  static constexpr float kPaler = 0.01f;
+  // Fine detail is what a cell's spread has over the noise's own, and less of it the noisier the row (4 % less noise so
+  // where the signal is weakest).
+  static constexpr float kDetailLess = 100;
+  // The last field's colour is another: by what the row is off it over kChangedCells cells, more than kChanged times the
+  // noise's. Then it is that much less sure (kDoubt times): a change of the light 8 dB over the noise is 0.86 of the way
+  // there in the first field, for 0.68.
+  static constexpr float kChanged = 16, kDoubt = 2;
   static constexpr int kChangedCells = 5;
 
   // What is known of a row's cells: the colour (U and V), and how unsure it is (mean square, U and V together).
@@ -62,7 +66,7 @@ private:
   };
   Row row(size_t k) { return {&_rows[3 * k * _m], &_rows[(3 * k + 1) * _m], &_rows[(3 * k + 2) * _m]}; }
   void measure(const T *u, const T *v, float scale, float noise);
-  void compare(const Row &last, bool known, float walk, bool runs_on);
+  void compare(const Row &last, bool known, float walk);
 
   int _cells = 0;      // a row's cells: one at every kCell-th pixel, and one past the last
   size_t _m = 0;       // ... to a multiple of four
@@ -73,9 +77,8 @@ private:
   int64_t _k = 0;
   // the row in hand, by cells: its mean, the noise in that, how much of its spread is detail; what it is drawn as
   std::vector<float> _mu, _mv, _noise, _detail, _du, _dv;
-  std::vector<float> _ou, _ov, _ow;  // how far off the last field's the rows above were, by their worth, and that worth
-  std::vector<float> _doubt;         // ... and so how much less sure the last field's is
-  std::vector<float> _sum;           // (scratch)
+  std::vector<float> _doubt;  // ... how much less sure the last field's is, for being off this row's (compare)
+  std::vector<float> _sum;    // (scratch)
 };
 
 }  // namespace kp

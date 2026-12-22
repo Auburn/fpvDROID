@@ -114,6 +114,7 @@ static void held_lines_count_alike_with_the_comb_filter() {
 // where it begins, and with the same ones. (With the period held still, 10 put it 18 pixels to the side.)
 static void a_held_grid_follows_another_crystal() {
   constexpr double kWeak = 0.6, kEnd = 2.1;
+  double place = 0;  // (with the same crystal, the first)
   for (const double ppm : {0.0, 10.0, -40.0, 40.0}) {
     const int64_t from = static_cast<int64_t>(kWeak * 1e6 / kNtscTv.line_us);
     const Signal s = upright_edge(kEnd, [&](int64_t line) {
@@ -134,7 +135,6 @@ static void a_held_grid_follows_another_crystal() {
       for (int row = 40; row < 440; row++) column += sum[static_cast<size_t>(row) * 720 + x];
       mean.px[static_cast<size_t>(x) * 4 + 1] = static_cast<uint8_t>(std::lround(column / (400.0 * static_cast<double>(back))));
     }
-    static double place = 0;
     const double at = edge_of(mean, 0);
     if (ppm == 0) place = at;
     const bool ok = w.st.holding && w.st.rephases == 0 && back == 28 && std::fabs(at - place) < 2;
@@ -143,6 +143,51 @@ static void a_held_grid_follows_another_crystal() {
       std::fprintf(stderr, "  held, lines %+.0f ppm longer: the edge at %.2f px (%.2f with the same ones), %llu re-phases\n",
                    ppm, at, place, (unsigned long long)w.st.rephases);
   }
+}
+
+// Where the decoder has the held grid itself (DecoderStats::grid), against the lines as they were sent: a signal shrunk to
+// `left` of its size with noise of sd MHz from 0.6 s on, its lines ppm longer from there. From a second after that:
+struct Held {
+  double rms = 0, most = 0;  // us off
+  uint64_t rephases = 0;
+};
+static Held held_grid(double ppm, float left, float sd) {
+  constexpr double kWeak = 0.6, kEnd = 2.6;
+  const double T = kNtscTv.line_us * kUs, longer = 1 + ppm * 1e-6;
+  const double from = std::floor(kWeak * kFs / T);
+  const Signal s = faded(video(kEnd, [&](int64_t line) {
+    return static_cast<double>(line) > from ? (static_cast<double>(line) - from) * T * (longer - 1) : 0.0;
+  }, nullptr), kWeak, kEnd, left, sd);
+  DecoderOpts o;
+  o.colour = false;
+  FrontEnd fe(kFs, 0, [](const Frame &) {}, o);
+  Held h;
+  double steady = 0;  // (the grid lies a fixed little behind the lines: where it had them before)
+  int n = 0, m = 0;
+  feed(fe, s, [&](size_t at) {
+    const double g = fe.stats().grid, t = static_cast<double>(at) / kFs;
+    if (!(g > 0)) return;
+    const double lines = g < from * T ? g / T : from + (g - from * T) / (T * longer), us = std::remainder(lines, 1.0) * kNtscTv.line_us;
+    if (t > 0.3 && t < kWeak - 0.05) steady += (us - steady) / ++m;
+    if (t < kWeak + 1) return;
+    h.rms += (us - steady) * (us - steady), h.most = std::max(h.most, std::fabs(us - steady)), n++;
+  });
+  h.rms = std::sqrt(h.rms / n), h.rephases = fe.stats().rephases;
+  return h;
+}
+
+// A held grid lies still: the steps it goes in to where each look has the hsync get as small as the mean of them all
+// (LineHold::steer), and are larger again only where that is not where the lines are. On a steady signal it is within 0.015
+// us of the lines, rms (0.008; 0.038 in steps of a sixteenth throughout). And on one so faint that a look hardly shows the
+// hsync, from another camera at that, its lines 25 ppm longer, within 0.2 (0.12). (With such looks left out of the count of
+// what the grid is off by, it settled 3 us to the side for good.)
+static void a_held_grid_lies_still_where_the_lines_are() {
+  const Held steady = held_grid(0, 0.5f, 1.6f), faint = held_grid(25, 0.3f, 4);
+  const bool ok = steady.rms < 0.015 && steady.rephases == 0 && faint.rms < 0.2 && faint.most < 0.6 && faint.rephases == 0;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  a held grid: %.4f us off the lines (rms), %.3f at the most; on a faint signal with lines 25 ppm longer %.3f, "
+                 "%.2f\n", steady.rms, steady.most, faint.rms, faint.most);
 }
 
 // Nor is a held grid moved by pulses that are no hsyncs (Decoder::on_hsync). Six of an hsync's length nearly a line apart
@@ -182,6 +227,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_step_is_followed_within_lines),
     KP_CASE(held_lines_count_alike_with_the_comb_filter),
     KP_CASE(a_held_grid_follows_another_crystal),
+    KP_CASE(a_held_grid_lies_still_where_the_lines_are),
     KP_CASE(stray_pulses_move_no_held_grid),
 };
 

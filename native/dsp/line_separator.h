@@ -15,11 +15,9 @@
 //    is in the band is as likely an edge of the brightness: OSD text, a horizon);
 //  - brightness = the line less that colour put back on the subcarrier: where the comb holds the whole band is
 //    kept, where it does not it comes down to a notch as wide as the colour filter;
-//  - to RGB. A noisy signal's colour is calmed first (BurstLock::calm). Its coloured snow is as fine as the colour
-//    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
-//    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
-//    line's, the rest what the lines above it in the field had there. And behind the front end's channel filter
-//    the colour is sized for the brightness it lies on (filter_colour.h). With the noise filter on, a line's noise is
+//  - to RGB. A noisy signal's colour (BurstLock::calm) is first followed in cells of the picture, down the field and from
+//    field to field (colour_cells.h). And behind the front end's channel filter the colour is sized for the brightness it
+//    lies on (filter_colour.h). With the noise filter on, a line's noise is
 //    first taken out of its level parts, by how noisy its colour path is (noise_filter.h).
 // PAL's subcarrier makes 283.75 cycles a line and its V is switched on every second line, so there the brightness
 // detail in the colour band has opposite signs two lines apart, not one. The comb is the same one with the lines two
@@ -29,8 +27,8 @@
 // One comb for brightness and colour. It keeps the lines it works with: a line is drawn once the line it is combed
 // with below it is in, one line late (NTSC) or two (PAL).
 // The passes are written once, for either arithmetic (lanes.h): in 32-bit floats, or in 16-bit ones on a core that has
-// them, but for the places on the grid and the sums that run along a line, which are wider in both. Which it is, is
-// settled when the separator is made.
+// them, but for the places on the grid and a noisy signal's colour cells, which are wider in both. Which it is, is settled
+// when the separator is made.
 #pragma once
 #include <cstdint>
 #include <memory>

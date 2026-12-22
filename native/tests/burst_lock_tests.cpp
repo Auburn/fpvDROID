@@ -1,7 +1,8 @@
 // kp_burst_lock_tests: the colour reference by itself (burst_lock.h), on bursts made here (ctest: "burst_lock.*"):
 // how calm a moderately noisy signal's colour is drawn, how far its noise is filtered, and what passes for a noisy one;
 // that the reference comes through noise and fades, is found on a noisy signal, and follows a subcarrier that jumps, told
-// of it or not; that a camera without colour stays grey; and that PAL's reference is not held half a turn off. (The decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.)
+// of it or not; that a camera without colour stays grey; and that PAL's reference is not held half a turn off. (The
+// decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.)
 // Its checks and its noise are decoder_tests.h's.
 //
 //   kp_burst_lock_tests              every case; exits 1 if any fails
@@ -16,7 +17,7 @@
 #include "cases.h"
 #include "decoder_tests.h"
 
-// A moderately noisy signal's colour is still taken line by line, and drawn calm, the more the noisier its sync
+// A moderately noisy signal's colour is drawn calm, the more the noisier its sync
 // (BurstLock::calm): as it comes while the sync's snr is not known and at 50 and over, three tenths of each line's
 // own down the field and 2 cells either side along it at 30 and under, half way there at 40. By the snr of the
 // last ten judgements or so: one noisy one does not blur a clean signal's colour. NTSC only.
@@ -108,7 +109,7 @@ struct Bursts {
   Noise noise;
   bool pal;
   double jump = 0;  // the subcarrier's phase from here on, against where it was (rad: a camera switched off and on)
-  int64_t line = 0;
+  int64_t line = 0, last = 0;  // the next line; the last one that brought a burst
   Bursts(double dphi_, uint64_t seed, bool pal_ = false) : dphi(dphi_), noise{seed}, pal(pal_) {
     lock.set_std(pal);
   }
@@ -119,6 +120,8 @@ struct Bursts {
     bool pal_v = false;
     for (int64_t k = 0; k < count; k++, line++) {
       if (line % 16 == 0) lock.sync_snr(l.sync_snr);  // (about as often as the decoder judges the sync)
+      if (!pal && line % 262 >= 240) continue;        // (the lines between two fields' pictures bring none)
+      last = line;
       const auto [nr, ni] = noise.normal2(l.sd);
       const cf b = std::polar(l.burst, static_cast<float>(std::remainder(at(line) + swing(line), 2 * M_PI)));
       lock.line(Burst{b + cf(static_cast<float>(nr), static_cast<float>(ni)), l.noise}, line, kDepth, pal_v);
@@ -132,8 +135,8 @@ struct Bursts {
   double at(int64_t li) const { return jump + dphi * static_cast<double>(li); }  // the subcarrier's phase on line li
   static bool v_switched(int64_t li) { return li % 2 == 1; }                     // PAL: line li's V switch
   double swing(int64_t li) const { return !pal ? 0 : v_switched(li) ? M_PI / 4 : -M_PI / 4; }  // its burst's
-  // The reference against the subcarrier on the last line, rad.
-  double off() const { return std::fabs(std::remainder(lock.phase() - at(line - 1), 2 * M_PI)); }
+  // The reference against the subcarrier on that line, rad.
+  double off() const { return std::fabs(std::remainder(lock.phase() - at(last), 2 * M_PI)); }
 };
 
 constexpr uint64_t kSeeds = 0x9e3779b97f4a7c15ull;
@@ -249,6 +252,33 @@ static void a_subcarrier_that_jumps_is_followed() {
   }
 }
 
+// Another camera comes on, whose subcarrier is elsewhere and runs on otherwise as well, 25 to 125 Hz from the last one's, and
+// the decoder says so: the reference is on it at once, for a clean signal and a fair one, not a second later. (It is as
+// unsure of the drift then as at the start: 29 lines at the most. As sure of it as before, 96 and more.)
+static void another_cameras_subcarrier_is_followed() {
+  constexpr Lines kFair{40, 0.25f, 0.05, 0.0125f};
+  int64_t slowest = 0;
+  for (const Lines &l : {kClean, kFair})
+    for (const double by : {0.01, -0.02, 0.03, -0.05})
+      for (uint64_t seed = 1; seed <= 4; seed++) {
+        Bursts s(0.03, kSeeds * seed);
+        s.run(2 * kSecond, l);
+        s.jump = 1.0 + 0.7 * static_cast<double>(seed) - by * static_cast<double>(s.line);  // (from here on another line)
+        s.dphi += by;
+        s.lock.moved();
+        int64_t last = 0;
+        for (int64_t li = 0; li < kSecond; li++) {
+          s.run(1, l);
+          if (s.off() > 0.5) last = li + 1;
+        }
+        slowest = std::max(slowest, last);
+      }
+  CHECK(slowest < 60);
+  if (shown(slowest < 60))
+    std::fprintf(stderr, "  another camera's subcarrier, 25 to 125 Hz from the last one's: followed within %lld lines "
+                 "(the slowest of 32)\n", (long long)slowest);
+}
+
 // Reflections turn a clean signal's bursts for some tens of lines and let them go again, by as much as a radian and a
 // half: that is no jump. The reference is back within 0.3 rad 100 lines after each of twenty such spells, and never takes
 // the picture's colour half a turn round.
@@ -260,7 +290,7 @@ static void bursts_turned_for_a_while_are_no_jump() {
     for (int li = 0; li < 40; li++) {
       s.jump = (spell % 2 ? 1.5 : -1.5) * std::sin(M_PI * li / 40);
       s.run(1, kClean);
-      most = std::max(most, std::fabs(std::remainder(s.lock.phase() - 0.02 * static_cast<double>(s.line - 1), 2 * M_PI)));
+      most = std::max(most, std::fabs(std::remainder(s.lock.phase() - 0.02 * static_cast<double>(s.last), 2 * M_PI)));
     }
     s.jump = 0;
     s.run(100, kClean);
@@ -372,6 +402,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_fade_is_come_through),
     KP_CASE(a_noisy_signal_comes_into_colour),
     KP_CASE(a_subcarrier_that_jumps_is_followed),
+    KP_CASE(another_cameras_subcarrier_is_followed),
     KP_CASE(bursts_turned_for_a_while_are_no_jump),
     KP_CASE(a_camera_without_colour_stays_grey),
     KP_CASE(a_pal_reference_is_not_held_half_a_turn_off),

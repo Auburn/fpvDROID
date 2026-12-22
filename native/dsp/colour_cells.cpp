@@ -13,7 +13,7 @@ template <typename N> void ColourCells<N>::set_width(int width) {
   _at.assign(kRows, 0);
   _field = -1;
   // (room for the vector and the neighbours past the last cell)
-  for (auto *a : {&_mu, &_mv, &_noise, &_detail, &_du, &_dv, &_ou, &_ov, &_ow, &_doubt}) a->assign(_m + kChangedCells, 0.f);
+  for (auto *a : {&_mu, &_mv, &_noise, &_detail, &_du, &_dv, &_doubt}) a->assign(_m + kChangedCells, 0.f);
   _sum.assign(3 * (_m + 8), 0.f);
 }
 
@@ -33,13 +33,13 @@ template <typename N> void ColourCells<N>::measure(const T *u, const T *v, float
     sq[c] = (q[0] + q[1]) + (q[2] + q[3]);
   }
   constexpr float kOne = 1.f / kWindow;
-  const float scale2 = scale * scale, of_noise = kDetailOver * noise, less = 1 + kDetailLess * noise;
+  const float scale2 = scale * scale, less = 1 + kDetailLess * noise;
   float *mu = _mu.data(), *mv = _mv.data(), *n = _noise.data(), *det = _detail.data();
   const auto three = [](const float *s) { return (load4(s) + load4(s + 1) + load4(s + 2)) * kOne; };
   for (size_t c = 0; c < m; c += 4) {
     const v4f a = three(su + c), b = three(sv + c);
     const v4f spread = scale2 * vmax(all4(0.f), three(sq + c) - a * a - b * b);
-    const v4f d = vmax(all4(0.f), spread - of_noise) / ((spread + 1e-9f) * less);
+    const v4f d = vmax(all4(0.f), spread - noise) / ((spread + 1e-9f) * less);
     store4(mu + c, a);
     store4(mv + c, b);
     store4(det + c, d);
@@ -48,23 +48,22 @@ template <typename N> void ColourCells<N>::measure(const T *u, const T *v, float
 }
 
 // Is the colour another than the last field's? (_doubt)
-template <typename N> void ColourCells<N>::compare(const Row &last, bool known, float walk, bool runs_on) {
+template <typename N> void ColourCells<N>::compare(const Row &last, bool known, float walk) {
   const size_t m = _m;
-  float *ou = _ou.data(), *ov = _ov.data(), *ow = _ow.data(), *doubt = _doubt.data();
+  const size_t span = m + 8;
+  float *su = _sum.data(), *sv = su + span, *sw = sv + span, *doubt = _doubt.data();
   const float *mu = _du.data(), *mv = _dv.data(), *n = _noise.data();  // (the row's means, in U and V's units)
-  const float kept = runs_on ? kRowsKept : 0.f, there = known ? 1.f : 0.f;
+  const float there = known ? 1.f : 0.f;
   for (size_t c = 0; c < m; c += 4) {
     const v4f w = there / (load4(last.p + c) + walk + load4(n + c));
-    store4(ou + c, kept * load4(ou + c) + w * (load4(mu + c) - load4(last.u + c)));
-    store4(ov + c, kept * load4(ov + c) + w * (load4(mv + c) - load4(last.v + c)));
-    store4(ow + c, kept * load4(ow + c) + w);
+    store4(su + 2 + c, w * (load4(mu + c) - load4(last.u + c)));
+    store4(sv + 2 + c, w * (load4(mv + c) - load4(last.v + c)));
+    store4(sw + 2 + c, w);
   }
-  // (over the cells about each; fewer at the row's ends)
+  // (over the cells about each; fewer at the row's ends. What lies past the last cell is no cell's, and measure() has it in
+  // its sums there)
   static_assert(kChangedCells == 5);
-  const size_t span = m + 8;
-  float *su = _sum.data(), *sv = su + span, *sw = sv + span;
-  std::fill(_sum.begin(), _sum.end(), 0.f);
-  std::copy_n(ou, _cells, su + 2), std::copy_n(ov, _cells, sv + 2), std::copy_n(ow, _cells, sw + 2);
+  for (float *s : {su, sv, sw}) std::fill_n(s, 2, 0.f), std::fill(s + 2 + _cells, s + span, 0.f);
   const auto five = [](const float *s) { return load4(s) + load4(s + 1) + load4(s + 2) + load4(s + 3) + load4(s + 4); };
   for (size_t c = 0; c < m; c += 4) {
     const v4f a = five(su + c), b = five(sv + c), i = 1.f / (five(sw + c) + 1e-9f);
@@ -87,7 +86,7 @@ void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, int field, int
   float *du = _du.data(), *dv = _dv.data();
   const float *mu = _mu.data(), *mv = _mv.data(), *n = _noise.data(), *doubt = _doubt.data(), *det = _detail.data();
   for (size_t c = 0; c < m; c += 4) store4(du + c, scale * load4(mu + c)), store4(dv + c, scale * load4(mv + c));
-  compare(last, known, walk, runs_on);
+  compare(last, known, walk);
   // The filter: what the row above and the last field say, by how sure either still is, and then the row's own word.
   // (With neither: any colour, about grey.)
   const float by_above = runs_on ? 1.f : 0.f, by_last = known ? 1.f : 0.f, by_none = runs_on || known ? 0.f : 1 / kAnyColour;
@@ -100,7 +99,6 @@ void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, int field, int
     const v4f v0 = (wa * load4(above.v + c) + wl * load4(last.v + c)) * i;
     const v4f eu = load4(du + c) - u0, ev = load4(dv + c) - v0;
     v4f p = vmin(both * i, all4(kAnyColour));
-    p += vmax(all4(0.f), eu * eu + ev * ev - kEdge * (p + own));
     const v4f g = p / (p + own), u1 = u0 + g * eu, v1 = v0 + g * ev;
     p *= 1.f - g;
     store4(last.u + c, u1), store4(last.v + c, v1), store4(last.p + c, p);

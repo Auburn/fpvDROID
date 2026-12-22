@@ -14,8 +14,7 @@ bool BurstLock::line(const Burst &b, int64_t li, float depth, bool &pal_v) {
   pal_v = false;
   _ref.take(b.mean, b.noise, li, depth);
   _phase = _ref.phase();
-  const cf d = b.mean * std::polar(1.f, static_cast<float>(-_phase));
-  note(li, d, std::abs(d), std::fabs(std::arg(d)));
+  _err += 0.05f * (std::fabs(std::arg(b.mean * std::polar(1.f, static_cast<float>(-_phase)))) - _err);
   _size = _ref.size();
   return _on = _ref.on();
 }
@@ -65,7 +64,7 @@ LineNoise BurstLock::noise() const {
   return {std::clamp((over - kNoiseLo) / (kNoiseHi - kNoiseLo), 0.f, 1.f), _bursts.noise};
 }
 
-// A burst has been followed: d, the burst against the reference as it was predicted, and e, its |phase error|.
+// PAL's PLL has followed a burst: d, the burst against the reference as it was predicted, and e, its |phase error|.
 void BurstLock::note(int64_t li, cf d, float mag, float e) {
   _last_line = li;
   _last_d = d;

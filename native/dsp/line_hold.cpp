@@ -139,7 +139,7 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
   else if (_T_held == 0 || _unseen >= kCoastLines) _T_held = _T_long;
   _unseen = _unsure = 0;
   const double err = seen->pos - _ref;
-  const double c = err * (known ? steer(err, seen->blank - seen->tip >= kClear * fold_noise()) : kSteer);
+  const double c = err * (known ? steer(err) : kSteer);
   if (std::fabs(err) < 0.5e-6 * _fs) sure(l.next + c, static_cast<uint64_t>(l.idx) + 1);
   v.T = known ? _T_held : l.T + err * (1.0 / 8192);
   fold_moved(c);
@@ -150,22 +150,18 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
 }
 
 // How much of the way the grid goes to where a look has the pulse, err samples off it, the line period being known; and
-// that period goes with it (kLeastSteer). clear: the pulse stands well out of the fold's noise.
-double LineHold::steer(double err, bool clear) {
+// that period goes with it (kLeastSteer).
+double LineHold::steer(double err) {
   _looks = std::min(_looks + 1, kManyLooks);
-  if (clear) {
-    const double d = err - _err;
-    _err += d / 16;
-    _err_var += (d * d - _err_var) / 32;
-    if (_looks > 32 && std::fabs(_err) > kOffBy * std::sqrt(_err_var) + kOffUs * 1e-6 * _fs)
-      _looks = std::max(kSettle + 16, std::min(_looks, 512) / 2);
-  }
+  const double d = err - _err;
+  _err += d / 16;
+  _err_var += (d * d - _err_var) / 32;
+  if (_looks > 32 && std::fabs(_err) > kOffBy * std::sqrt(_err_var) + kOffUs * 1e-6 * _fs)
+    _looks = std::max(kSettle + 16, std::min(_looks, 512) / 2);
   const double a = std::clamp(1.0 / std::max(1, _looks - kSettle), kLeastSteer, kSteer);
   _err -= a * err;  // (the grid is that much nearer)
-  if (clear) {
-    const double b = a * a / 4 * (_looks < kSettle + kPeriodLooks ? 1 : kSteady);
-    _T_held += std::clamp(b * err / 4, -1e-3, 1e-3);  // (four lines a look)
-  }
+  const double b = a * a / 4 * (_looks < kSettle + kPeriodLooks ? 1 : kSteady);
+  _T_held += std::clamp(b * err / 4, -1e-3, 1e-3);  // (four lines a look)
   _T_held = std::clamp(_T_held, _T_long * (1 - kPeriodMost), _T_long * (1 + kPeriodMost));
   return a;
 }

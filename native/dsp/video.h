@@ -110,7 +110,7 @@ struct DecoderStats {
   double line_us = 0;                     // tracked line period
   float lock_recent = 0;                  // locked fraction over the last ~2 fields
   bool colour = false;                    // colour is being decoded (burst present and steady)
-  float burst_err = 0;                    // mean burst phase error (rad)
+  float burst_err = 0;                    // the bursts' mean |phase| against the colour's reference (rad)
   const char *std_name = "?";
   double std_field_hz = 0;                // that standard's fields a second (VideoStd::field_hz(); 0: none)
   // Where the line grid is, for the bench (kp_replay --grid): the start of the line in hand and of the field in

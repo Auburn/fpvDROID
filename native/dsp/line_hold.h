@@ -148,7 +148,6 @@ private:
   static constexpr double kLeastSteer = 1.0 / 512, kSteady = 0.1, kPeriodMost = 200e-6;
   static constexpr int kSettle = 96, kPeriodLooks = 256, kManyLooks = 1 << 20;
   static constexpr double kOffBy = 3, kOffUs = 0.1;
-  static constexpr float kClear = 6;  // a look says something of that with the pulse this many times the fold's noise deep
   // Of the last 64 lines, how many find their own hsync: fewer than kWeak, and the fold takes over; kStrong, and
   // it lets go; kSure, and the grid is one to come back to; kClean, and the signal is a clean one.
   static constexpr int kWeak = 32, kSure = 52, kClean = 58, kStrong = 60;
@@ -181,7 +180,7 @@ private:
   void fold_moved(double c);
   void wide_fold(const SyncSamples &s, double ls, float sign);
   std::optional<double> wide_look(double T);
-  double steer(double err, bool clear);
+  double steer(double err);
   void sure(double start, uint64_t idx);
   void go_weak(const Line &l, Verdict &v);
   void enter();
