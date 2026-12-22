@@ -14,12 +14,15 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -268,13 +271,6 @@ class MenuScreenshotTest {
     fun tabletFullScreenWide() = shoot("tablet_full_screen_wide", Tab.CHANNEL, liveHdzero, 2560, 1600,
         { hdzeroF4(); hdzWide = true }, closed(2560, 1600))
 
-    /** Channel-page screenshots at the threshold and compact tablet dimensions. */
-    @Test @Config(qualifiers = TABLET_600)
-    fun tablet600Channel() = shoot("tablet_600_channel", Tab.CHANNEL, live, 1600, 1200, tuned)
-
-    @Test @Config(qualifiers = SMALL_TABLET)
-    fun tablet960x600Channel() = shoot("tablet_960x600_channel", Tab.CHANNEL, live, 1920, 1200, tuned)
-
     /** An unfolded foldable: a line in the bar under the picture. */
     @Test @Config(qualifiers = FOLD)
     fun foldFullScreen() = shoot("fold_full_screen", Tab.CHANNEL, liveBest, 2152, 2076, tuned, closed(2152, 2076))
@@ -508,21 +504,39 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = FOLD)
     fun foldSignal() = shoot("fold_signal", Tab.SIGNAL, live, 2152, 2076, tuned)
 
-    /** The 600 dp smallest-width breakpoint is exercised, as is a compact 960 x 600 dp tablet. */
+    /** The smallest tablets there are: 4:3, and wider. */
     @Test @Config(qualifiers = TABLET_600)
-    fun tabletAt600Dp() = shoot("tablet_600dp", Tab.VIEW, live, 1600, 1200, tuned)
+    fun smallTabletChannel() = shoot("small_tablet_channel", Tab.CHANNEL, live, 1600, 1200, tuned)
+
+    @Test @Config(qualifiers = TABLET_600)
+    fun smallTabletView() = shoot("small_tablet_view", Tab.VIEW, live, 1600, 1200, tuned)
 
     @Test @Config(qualifiers = SMALL_TABLET)
-    fun tablet960x600() = shoot("tablet_960x600", Tab.PICTURE, live, 1920, 1200, tuned)
+    fun smallTabletWideChannel() = shoot("small_tablet_wide_channel", Tab.CHANNEL, live, 1920, 1200, tuned)
 
-    /** The 600 dp breakpoint and 1.2x cap govern density, not screen orientation. */
+    @Test @Config(qualifiers = SMALL_TABLET)
+    fun smallTabletWidePicture() = shoot("small_tablet_wide_picture", Tab.PICTURE, live, 1920, 1200, tuned)
+
+    /** A phone draws at the sizes given; a tablet a little larger, and the rail's tabs as much as they have room for. */
     @Test
     fun scaleOfEachScreen() {
-        fun scale(w: Int, h: Int) = uiScale(Configuration().apply { smallestScreenWidthDp = minOf(w, h) })
-        assertEquals("a phone", 1f, scale(997, 448), 0f)
-        assertEquals("the smallest tablet", 1f, scale(960, 600), 0f)
-        assertEquals("in between", 1.125f, scale(1080, 675), 1e-4f)
-        assertEquals("a large tablet: the cap", 1.2f, scale(1318, 825), 0f)
+        fun check(what: String, w: Int, h: Int, ui: Float, tabs: Float) {
+            val screen = Configuration().apply {
+                screenWidthDp = w
+                screenHeightDp = h
+                smallestScreenWidthDp = minOf(w, h)
+            }
+            assertEquals(what, ui, uiScale(screen), 1e-4f)
+            assertEquals("$what: its tabs", tabs, tabScale(screen), 1e-4f)
+        }
+        check("a small phone", 800, 360, 1f, 1f)
+        check("a large one", 997, 448, 1f, 1f)
+        check("the smallest tablet", 960, 600, 1f, 568f / 470f)
+        check("one in between", 1080, 675, 1.125f, 643f / 470f)
+        check("a tablet: the tabs by its height", 1280, 800, 1.2f, 768f / 470f)
+        check("a 4:3 tablet: by its width", 1024, 768, 1.2f, 1024f / 760f)
+        check("a foldable, nearly square: by its width", 883, 851, 1.2f, 883f / 760f)
+        check("a television: no more than twice", 1920, 1080, 1.2f, 2f)
     }
 
     /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
@@ -588,6 +602,52 @@ class MenuScreenshotTest {
         assertEquals(open, up.last())
         assertEquals(up.sortedDescending(), up)
         assertTrue("$up", up.size >= 5)
+    }
+
+    /** With a headline over the preview, as without one, a menu nothing happens to is not laid out again. */
+    @Test @Config(qualifiers = PHONE)
+    fun aMenuLeftAloneIsNotLaidOut() {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(FRAME)
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val menu = MenuView(activity, Settings(activity), Quiet())
+        activity.setContentView(menu)
+        var layouts = 0
+        menu.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layouts++ }
+        fun settled(what: String) {
+            menu.requestLayout()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+            layouts = 0
+            repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(FRAME) }
+            assertEquals(what, 0, layouts)
+        }
+        menu.render(MenuState(tone = Tone.BUSY, headline = "No signal", detail = "Looking", radioReady = true))
+        settled("open, a headline")
+        menu.close()
+        settled("closed over it")
+        menu.render(live)
+        settled("closed, then the picture came")
+    }
+
+    /** A foldable opened and shut with the menu up: the menu takes each screen's shape, whichever it began with. */
+    @Test @Config(qualifiers = PHONE)
+    fun aFoldablesMenuTakesTheShapeOfEachScreen() {
+        val on = Robolectric.buildActivity(MenuActivity::class.java).setup()
+        val menu = MenuView(on.get(), Settings(on.get()), Quiet())
+        on.get().setContentView(menu)
+        fun rows(v: View): List<View> = if (v is SettingRow) listOf(v)
+            else if (v is ViewGroup) (0 until v.childCount).flatMap { rows(v.getChildAt(it)) } else emptyList()
+        fun on(screen: String, w: Int, h: Int, shape: MenuShape) {
+            RuntimeEnvironment.setQualifiers(screen)
+            on.configurationChange()
+            layout(menu, w, h)
+            val weights = rows(menu).map { (it.layoutParams as LinearLayout.LayoutParams).weight }.distinct()
+            assertEquals(screen, listOf(shape.rowWeight), weights)
+            assertEquals(screen, shape == MenuShape.TABLET, menu.body.getChildAt(0).width > menu.dpi(MenuView.RAIL_DP))
+        }
+        on(PHONE, 2400, 1080, MenuShape.PHONE)
+        on(FOLD, 2152, 2076, MenuShape.TABLET)
+        on(PHONE, 2400, 1080, MenuShape.PHONE)
     }
 
     companion object {

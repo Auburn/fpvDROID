@@ -25,7 +25,6 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -57,13 +56,10 @@ object Skin {
 }
 
 /**
- * How much larger than on a phone everything is drawn: 1 on a phone, up to 1.2 on a tablet.
- * A tablet keeps at least TABLET_MIN_WIDTH_DP of scaled smallest width, so it never drops to the phone layout.
+ * Draws what this activity shows [uiScale] times larger, by raising its density: every dp and sp in it is then so
+ * much larger, the words' and the dialogs' too. On a phone nothing is changed. It has to be called from the activity's
+ * attachBaseContext (later, its sizes have been read), and the scale is then that for as long as the activity lives.
  */
-fun uiScale(screen: Configuration): Float =
-    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.2f)
-
-/** Raises this activity's density by [uiScale]; call it from attachBaseContext. */
 fun ContextThemeWrapper.drawLargerOnATablet() {
     val screen = baseContext.resources.configuration
     val scale = uiScale(screen)
@@ -188,6 +184,8 @@ class PreviewTile(ctx: Context) : View(ctx) {
     private val box = RectF()
     /** Its corners' radius: the rail's less the rail's padding, so that the two curves run side by side. */
     val radius: Float get() = dp(RADIUS_DP)
+    /** How much larger than on a phone the button's sign is (the menu sets it with the preview's size). */
+    var signScale = 1f
 
     init {
         isClickable = true
@@ -205,20 +203,20 @@ class PreviewTile(ctx: Context) : View(ctx) {
         paint.color = Color.argb(46, 255, 255, 255)
         box.set(half, half, w - half, h - half)
         c.drawRoundRect(box, radius - half, radius - half, paint)
-        // bottom right, on a dark disc: four corners of a square pointing out. Its size follows the preview width.
-        val controlScale = (w / dp(CONTROL_BASE_WIDTH_DP)).coerceAtLeast(1f)
-        val r = dp(13f * controlScale)
-        val cx = w - dp(8f * controlScale) - r
-        val cy = h - dp(8f * controlScale) - r
+        // bottom right, on a dark disc: four corners of a square pointing out; larger with the preview, from its corner
+        c.scale(signScale, signScale, w, h)
+        val r = dp(13f)
+        val cx = w - dp(8f) - r
+        val cy = h - dp(8f) - r
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(150, 10, 12, 15)
         c.drawCircle(cx, cy, r, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1.6f * controlScale)
+        paint.strokeWidth = dp(1.6f)
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = Color.WHITE
-        val a = dp(4.5f * controlScale)
-        val arm = dp(2.8f * controlScale)
+        val a = dp(4.5f)
+        val arm = dp(2.8f)
         for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
             val x = cx + sx * a
             val y = cy + sy * a
@@ -229,8 +227,6 @@ class PreviewTile(ctx: Context) : View(ctx) {
 
     companion object {
         const val RADIUS_DP = 14f
-        /** Width of the original phone preview; overlay controls grow relative to this width. */
-        const val CONTROL_BASE_WIDTH_DP = 188f
     }
 }
 
