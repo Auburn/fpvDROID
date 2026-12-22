@@ -59,19 +59,21 @@ public:
   // on the tests' signal, both paths' SNR then read 16 dB where they are 27 and 21, and the choice wandered.
   static constexpr size_t kDcSamples = 64 * kStat;
 
-  // fs: the stream's sample rate (the paths are combined without a time offset until one has been measured);
-  // carrier_hz: where in it the carrier is, from its middle.
-  explicit Combiner(double fs = 40e6, double carrier_hz = 0);
+  // The stream the paths make: its sample rate, and where in it the carrier is, from its middle.
+  struct Stream {
+    double fs, carrier_hz;
+  };
+  // (The paths are combined without a time offset until one has been measured.)
+  explicit Combiner(Stream s = {40e6, 0});
   // Start afresh: a new carrier, another sample rate, or combining switched on. The time offset last measured at
-  // each sample rate is kept, and the stream at fs starts from the one measured at fs (none yet: 0). An adapter's
+  // each sample rate is kept, and the stream starts from the one measured at its rate (none yet: 0). An adapter's
   // offset does not change with the carrier, and a picture with little in it may not let it be measured again.
   // The Radio keeps one Combiner for the process, so this lasts through a reopen of the adapter; another adapter
   // with another offset has it replaced at its first clear measurement (new_adapter).
   // select: the cleaner path alone (as above) from here on, or combining (false, as a Combiner starts); without
   // it, the one in use.
-  void reset(double fs, double carrier_hz, bool select);
-  void reset(double fs, double carrier_hz) { reset(fs, carrier_hz, _kept.select); }
-  void reset(double fs, bool select) = delete;  // (it would be taken for a carrier 1 Hz off)
+  void reset(Stream s, bool select);
+  void reset(Stream s) { reset(s, _kept.select); }
   bool select() const { return _kept.select; }
   // An adapter has been opened, maybe another one: the offsets kept are where its streams start from, but the noise the
   // last one's paths shared does not speak for them any more (pick_lag). Before the reset() for its first stream.
@@ -107,6 +109,12 @@ public:
   // of 8 samples is then done in those as well (combine_half.h), and the stream is the same but for their rounding.
   // out says which kind it holds; the kinds may take turns from one call to the next.
   void process(Paths &paths, size_t n, bool halves, IqBlock &out);
+
+  // How a block's samples are combined: sample i (from 0) of both paths by the weights a + (i + 1) da and b + (i + 1) db,
+  // and k + (i + 1) dk added, which is what takes the paths' DCs out.
+  struct Ramp {
+    cf a, b, k, da, db, dk;
+  };
 
   struct Stats {
     float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and of the stream out, wideband, dB
@@ -147,11 +155,6 @@ private:
   std::complex<double> phase() const;
   // combining
   void follow_dc(const std::array<float, 4> &mean);
-  // How the block's samples are combined: sample i (from 0) of both paths by the weights a + (i + 1) da and b + (i + 1) db,
-  // and k + (i + 1) dk added, which is what takes the paths' DCs out.
-  struct Ramp {
-    cf a, b, k, da, db, dk;
-  };
   template <class At>
   Ramp weigh(size_t n, At at);
   void from_paths(Paths &paths, cf *out, size_t n);

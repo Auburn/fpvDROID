@@ -1,7 +1,8 @@
 // kp_combiner_tests: the two-antenna combiner (radio/combine.h) and what it takes a bank's words by (bank_paths.h), on
-// two antennas' worth of one transmitter that the tests make (ctest: "combiner", an entry a case). Plain checks, as in
-// radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers. Combining in 16-bit floats is tested on an arm64 core that has
-// them, and nowhere else.
+// two antennas' worth of one transmitter that the tests make (ctest: "combiner", an entry a case). Its weights where the
+// antennas share noise are antenna_weights_tests.cpp's; what the two programs share is in combiner_tests.h.
+// KP_TEST_VERBOSE: every case's numbers. Combining in 16-bit floats is tested on an arm64 core that has them, and nowhere
+// else.
 //   kp_combiner_tests NAME...   those cases alone (cases.h)
 //   kp_combiner_tests --time    what the combiner costs a sample, combining and in select mode (Best)
 #include <algorithm>
@@ -20,20 +21,10 @@
 #include "bank_paths.h"
 #include "capture_pack.h"
 #include "cases.h"
-#include "combine.h"
+#include "combiner_tests.h"
 #include "half.h"
 
 using namespace kp;
-
-static int g_checks = 0, g_failed = 0;
-#define CHECK(c)                                                                  \
-  do {                                                                            \
-    g_checks++;                                                                   \
-    if (!(c)) {                                                                   \
-      g_failed++;                                                                 \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
-    }                                                                             \
-  } while (0)
 
 // Two antennas' worth of one transmitter, n samples at 40 MS/s. A carrier of constant envelope whose frequency
 // wanders like FM video (rms 0.4 rad a sample, ~2.5 MHz, with a correlation time of ~10 samples), made on a grid
@@ -42,11 +33,6 @@ static int g_checks = 0, g_failed = 0;
 // flat: a bare carrier instead, which correlates the same at every lag (no lag can be told, as on a flat picture).
 // amp_a, amp_b: each path's carrier size at sample i instead of 1000 and 500 (a fade); phase_a: A's phase at each
 // sample, as sent.
-struct TwoPaths {
-  std::vector<cf> a, b;
-};
-using Amp = std::function<float(size_t)>;
-
 static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed, const Amp &amp_a = nullptr,
                           const Amp &amp_b = nullptr, std::vector<double> *phase_a = nullptr) {
   constexpr int kFine = 10, kPad = 16;  // fine steps a sample; samples generated either side for the lead
@@ -84,24 +70,8 @@ static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed, const
   return t;
 }
 
-// The banks of t through the combiner, as the radio hands them over (8192 samples, ~205 us at 40 MS/s), and what
-// came out. Each process() gives the measurement one slice, and 64 slices make a verdict: 64 banks are one
-// measurement.
-static constexpr size_t kBank = 8192, kVerdict = 64 * kBank;
-
-static std::vector<cf> feed(Combiner &c, const TwoPaths &t, size_t from = 0, size_t to = SIZE_MAX) {
-  std::vector<cf> out;
-  std::vector<cf> a(kBank);
-  for (size_t at = from; at + kBank <= std::min(to, t.a.size()); at += kBank) {
-    std::copy(t.a.begin() + at, t.a.begin() + at + kBank, a.begin());
-    c.process(a.data(), t.b.data() + at, kBank);
-    out.insert(out.end(), a.begin(), a.end());
-  }
-  return out;
-}
-
 static void combiner_starts_with_no_offset() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   const Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 0 && !s.lag_measured);
 }
@@ -109,7 +79,7 @@ static void combiner_starts_with_no_offset() {
 static void combiner_measures_the_offset() {
   for (const int lead : {6, 3, 0, -1}) {
     const TwoPaths t = two_paths(2 * kVerdict, lead, false, 11 + lead);
-    Combiner c(40e6);
+    Combiner c({40e6, 0});
     feed(c, t, 0, kVerdict);
     Combiner::Stats s = c.take_stats();
     CHECK(s.lag == lead && s.lag_measured);
@@ -123,14 +93,14 @@ static void combiner_measures_the_offset() {
 // A flat picture lets no lag stand out: the combiner keeps what it has, a measured lag or the 0 it started from.
 // (A verdict is followed by half a second without measuring; reset() starts a measurement at once.)
 static void combiner_flat_picture_keeps_what_it_has() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   feed(c, two_paths(kVerdict, 6, true, 3));
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 0 && !s.lag_measured);
-  c.reset(40e6, 0.0);  // a new carrier with something in its picture
+  c.reset({40e6, 0});  // a new carrier with something in its picture
   feed(c, two_paths(kVerdict, 6, false, 4));
   CHECK(c.take_stats().lag == 6);
-  c.reset(40e6, 0.0);  // and another, on which nothing can be measured
+  c.reset({40e6, 0});  // and another, on which nothing can be measured
   feed(c, two_paths(kVerdict, 6, true, 5));
   s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured);
@@ -138,20 +108,20 @@ static void combiner_flat_picture_keeps_what_it_has() {
 
 // The offset belongs to the adapter: a new carrier or a fallback starts from the one measured at its rate.
 static void combiner_keeps_a_measured_offset_per_rate() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   feed(c, two_paths(kVerdict, 6, false, 6));
   CHECK(c.take_stats().lag == 6);
-  c.reset(40e6, 0.0);
+  c.reset({40e6, 0});
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured);
-  c.reset(20e6, 0.0);  // nothing measured at 20 MS/s yet
+  c.reset({20e6, 0});  // nothing measured at 20 MS/s yet
   s = c.take_stats();
   CHECK(s.lag == 0 && !s.lag_measured);
   feed(c, two_paths(kVerdict, 3, false, 7));
   CHECK(c.take_stats().lag == 3);
-  c.reset(40e6, 0.0);
+  c.reset({40e6, 0});
   CHECK(c.take_stats().lag == 6);
-  c.reset(20e6, 0.0);
+  c.reset({20e6, 0});
   CHECK(c.take_stats().lag == 3);
 }
 
@@ -160,12 +130,12 @@ static void combiner_keeps_a_measured_offset_per_rate() {
 // an offset of -0.6 samples (lag -1 a little better than lag 0) is -1.
 static void combiner_first_verdict_is_not_held_to_the_start() {
   const TwoPaths t = two_paths(kVerdict, -0.6, false, 8);
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   feed(c, t);
   const Combiner::Stats s = c.take_stats();
   CHECK(s.lag == -1 && s.lag_measured);
   // measured, it is held: the same offset on a new carrier, now with lag 0 a little better, stays at -1
-  c.reset(40e6, 0.0);
+  c.reset({40e6, 0});
   feed(c, two_paths(kVerdict, -0.4, false, 9));
   CHECK(c.take_stats().lag == -1);
 }
@@ -198,7 +168,7 @@ static void combiner_on_a_weak_signal_uses_the_path_with_the_carrier() {
     t.a[i] = noise() + (i >= kA * kBank ? carrier : cf{});
     t.b[i] = noise() + (i >= kB * kBank && i < kA * kBank ? carrier : cf{});
   }
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   const auto part = [&](const std::vector<cf> &out, const std::vector<cf> &path, size_t from) {
     double sum = 0;
     size_t blocks = 0;
@@ -231,307 +201,6 @@ static void combiner_on_a_weak_signal_uses_the_path_with_the_carrier() {
   CHECK(part(out, t.a, 400 * kBank) > 0.6 && part(out, t.b, 400 * kBank) < 0.2);
 }
 
-// Two antennas on noise that is partly the same noise (antenna_weights.h), on a stream at `fs` with the carrier (FM-like,
-// as two_paths) at carrier_hz. The powers are over the whole of the stream; amp[p](i): path p's carrier at sample i, turn:
-// B's phase against A's; noise[p](i): the size of its noise; shared: the noises' coherence, at the phase shared_turn. lead:
-// path B is so many samples ahead, signal and shared noise alike. echo[p]: a reflection on path p, kEchoLate samples after
-// the direct ray and this large against it. grey: not that wandering carrier but a picture's lines, sync, porch and a flat
-// picture this bright (0 black, 1 white) with a little detail.
-struct Air {
-  double fs = 40e6, carrier_hz = 0;
-  Amp amp[2], noise[2];
-  double turn = 0, shared = 0, shared_turn = 0;
-  int lead = 0;
-  cf echo[2] = {};
-  double grey = -1;
-};
-constexpr size_t kEchoLate = 8;
-struct OnAir {
-  TwoPaths t;
-  std::vector<cf> carrier;  // as sent, unit size
-};
-static OnAir on_air(const Air &k, size_t n, unsigned seed) {
-  std::mt19937 rng(seed);
-  std::normal_distribution<float> nd(0.f, std::sqrt(0.5f));  // (a complex sample of power 1)
-  const size_t pad = static_cast<size_t>(std::abs(k.lead)) + kEchoLate;
-  std::vector<cf> s(n + 2 * pad), z(n + 2 * pad);
-  const double wander = 1.74 * 40e6 / k.fs;  // (the same MHz at any rate)
-  double u = 0, p = 0.3;
-  for (size_t i = 0; i < s.size(); i++) {
-    u += (wander * std::sqrt(2.) * nd(rng) - u) * 0.1;
-    if (k.grey >= 0) {
-      const double us = std::fmod(static_cast<double>(i) / k.fs * 1e6, 63.5556);
-      const double mhz = us < 4.7 ? -2.7 : us < 10.5 || us > 62 ? -1.1 : -1.1 + 3.8 * k.grey + 0.1 * u / wander;
-      p += 2 * M_PI * mhz * 1e6 / k.fs;
-    } else {
-      p += u;
-    }
-    p += 2 * M_PI * k.carrier_hz / k.fs;
-    s[i] = cf(static_cast<float>(std::cos(p)), static_cast<float>(std::sin(p)));
-    z[i] = cf(nd(rng), nd(rng));
-  }
-  OnAir o;
-  o.carrier.assign(s.begin() + pad, s.begin() + pad + n);
-  const cf turn(std::polar(1., k.turn)), shared_turn(std::polar(1., k.shared_turn));
-  const float c = static_cast<float>(std::sqrt(k.shared)), own = static_cast<float>(std::sqrt(1 - k.shared));
-  for (size_t i = 0; i < n; i++) {
-    const size_t at = pad + i, ahead = at + static_cast<size_t>(static_cast<int64_t>(k.lead));
-    const cf na = c * z[at] + own * cf(nd(rng), nd(rng)), nb = c * shared_turn * z[ahead] + own * cf(nd(rng), nd(rng));
-    o.t.a.push_back(k.amp[0](i) * (s[at] + k.echo[0] * s[at - kEchoLate]) + k.noise[0](i) * na);
-    o.t.b.push_back(k.amp[1](i) * turn * (s[ahead] + k.echo[1] * s[ahead - kEchoLate]) + k.noise[1](i) * nb);
-  }
-  return o;
-}
-static Amp steady(double db) {  // a power, in dB over 100 (counts, squared)
-  const float v = static_cast<float>(10 * std::pow(10, db / 20));
-  return [v](size_t) { return v; };
-}
-
-// How far the carrier as sent is over all else in a stream of it, in dB: block by block (the weights move from one to the
-// next), over the samples [from, to), of which x has those from x_from on.
-static double carrier_over_rest(const std::vector<cf> &x, size_t x_from, const std::vector<cf> &sent, size_t from, size_t to) {
-  double signal = 0, rest = 0;
-  for (size_t at = from; at + Combiner::kBlock <= to; at += Combiner::kBlock) {
-    std::complex<double> dot{};
-    double all = 0;
-    for (size_t i = at; i < at + Combiner::kBlock; i++) {
-      dot += std::complex<double>(x[i - x_from]) * std::conj(std::complex<double>(sent[i]));
-      all += std::norm(x[i - x_from]);
-    }
-    const double s = std::norm(dot) / Combiner::kBlock;
-    signal += s, rest += all - s;
-  }
-  return 10 * std::log10(signal / rest);
-}
-
-// The best two weights can do there: h* R^-1 h, for steady signals and noises (`at`: the sample whose sizes count).
-static double best_there_is(const Air &k, size_t at = 0) {
-  using cd = std::complex<double>;
-  const cd ha = k.amp[0](at), hb = std::polar(static_cast<double>(k.amp[1](at)), k.turn);
-  const double na = std::pow(k.noise[0](at), 2), nb = std::pow(k.noise[1](at), 2);
-  const cd nab = std::polar(k.shared * std::sqrt(na * nb), -k.shared_turn);  // (the mean of A's times B's conjugate)
-  const double det = na * nb - std::norm(nab);
-  return 10 * std::log10((std::norm(ha) * nb + std::norm(hb) * na - 2 * (std::conj(ha) * nab * hb).real()) / det);
-}
-
-struct Combined {
-  double db, a, b, best;  // the stream's carrier over the rest, each path's by itself, and the best there is
-};
-static Combined combined(const Air &k, unsigned seed, size_t settle = 60, size_t banks = 40) {
-  const OnAir o = on_air(k, (settle + banks) * kBank, seed);
-  Combiner c(k.fs, k.carrier_hz);
-  feed(c, o.t, 0, settle * kBank);
-  const size_t from = settle * kBank, to = o.carrier.size();
-  const Combined r = {carrier_over_rest(feed(c, o.t, from), from, o.carrier, from, to), carrier_over_rest(o.t.a, 0, o.carrier, from, to),
-                      carrier_over_rest(o.t.b, 0, o.carrier, from, to), best_there_is(k)};
-  if (std::getenv("KP_TEST_VERBOSE"))
-    std::printf("combined %.2f dB; A %.2f, B %.2f, the best there is %.2f\n", r.db, r.a, r.b, r.best);
-  return r;
-}
-
-// Noise the paths share is taken off: whatever the phase of the signal between the antennas against the noise's, and the
-// one path as much noisier as in flight, the stream is within half a dB of the best there is.
-static void combining_takes_off_the_noise_both_paths_share() {
-  double over_better = 0;
-  for (const double shared : {0.45, 0.72, 0.9})
-    for (int q = 0; q < 4; q++) {
-      const Air k{.amp = {steady(0), steady(-1)}, .noise = {steady(4), steady(0)}, .turn = 0.4 + q * M_PI / 2,
-                  .shared = shared, .shared_turn = -1.6};
-      const Combined r = combined(k, 100 + q);
-      CHECK(r.db > r.best - 0.5 && r.db > std::max(r.a, r.b));
-      over_better += (r.db - std::max(r.a, r.b)) / 12;
-    }
-  CHECK(over_better > 4);
-}
-
-// The same with the stream tuned beside the channel, as the app has it: the carrier is 7 MHz off the stream's middle, and so
-// is where it is looked for. Each path reads as it was sent (3 and 0 dB).
-static void combining_a_carrier_beside_the_middle() {
-  const Air k{.carrier_hz = 7e6, .amp = {steady(3), steady(0)}, .noise = {steady(0), steady(0)}, .turn = 1, .shared = 0.72,
-              .shared_turn = -1.6};
-  const OnAir o = on_air(k, 100 * kBank, 115);
-  Combiner c(k.fs, k.carrier_hz);
-  feed(c, o.t, 0, 60 * kBank);
-  c.take_stats();
-  const double db = carrier_over_rest(feed(c, o.t, 60 * kBank), 60 * kBank, o.carrier, 60 * kBank, 100 * kBank);
-  const Combiner::Stats s = c.take_stats();
-  const bool ok = db > best_there_is(k) - 0.5 && std::abs(s.snr_a_db - 3) < 1.5 && std::abs(s.snr_b_db) < 1.5;
-  CHECK(ok);
-  if (!ok || std::getenv("KP_TEST_VERBOSE"))
-    std::printf("the carrier at 7 MHz: %.2f dB, the best there is %.2f; A reads %.2f, B %.2f\n", db, best_there_is(k), s.snr_a_db, s.snr_b_db);
-}
-
-// With nothing shared there is nothing to take off, and it costs nothing: the paths add up as they do by weights that
-// take their noises for unrelated. (On a strong signal a little less, where noise does not show: its skirts reach the
-// bins the noise is seen in.)
-static void combining_adds_up_two_paths_of_unrelated_noise() {
-  for (const double db : {-4., 6., 20.}) {
-    const Combined r = combined({.amp = {steady(db), steady(db - 3)}, .noise = {steady(0), steady(0)}, .turn = 2}, 110);
-    CHECK(r.db > r.best - (db > 10 ? 0.9 : 0.3));
-  }
-}
-
-// An antenna that hears nothing of the transmitter still has the shared noise, which is taken off the other's.
-static void combining_uses_an_antenna_without_a_signal() {
-  // (or not even noise: a path that is silent is left out, and the other is read for what it is)
-  OnAir o = on_air({.amp = {steady(6), steady(6)}, .noise = {steady(0), steady(0)}}, 80 * kBank, 125);
-  std::fill(o.t.b.begin(), o.t.b.end(), cf{});
-  Combiner c(40e6);
-  const std::vector<cf> out = feed(c, o.t);
-  const Combiner::Stats s = c.take_stats();
-  CHECK(std::abs(s.snr_a_db - 5) < 1.5 && s.snr_b_db < -50 && s.b_share < 0.01 && std::abs(s.snr_c_db - s.snr_a_db) < 0.1);
-  CHECK(carrier_over_rest(out, 0, o.carrier, 40 * kBank, 80 * kBank) > 5.7);
-  for (const int without : {0, 1}) {
-    Air k{.amp = {steady(0), steady(0)}, .noise = {steady(0), steady(0)}, .turn = 1, .shared = 0.72, .shared_turn = 2.5};
-    k.amp[without] = [](size_t) { return 0.f; };
-    const Combined r = combined(k, 120 + without);
-    CHECK(r.db > r.best - 0.5 && r.db > (without ? r.a : r.b) + 2);
-  }
-}
-
-// The noise changes from one bank to the next: another state of all of it, and 15 dB more on the path that has no signal
-// (which reads as a strong signal there, against the noise that was). Within 2 ms the stream is at its best again.
-static void combining_follows_a_sudden_change_of_the_noise() {
-  constexpr size_t kChange = 100 * kBank, kAfter = kChange + 10 * kBank, kEnd = kChange + 50 * kBank;
-  const auto from_then = [](double before, double after) {
-    const Amp was = steady(before), is = steady(after);
-    return [=](size_t i) { return i < kChange ? was(i) : is(i); };
-  };
-  const Air one_sided{.amp = {steady(0), [](size_t) { return 0.f; }}, .noise = {steady(0), from_then(0, 15)}, .shared = 0.3, .shared_turn = 1};
-  const Air both{.amp = {steady(2), steady(0)}, .noise = {from_then(3, -2), from_then(0, 4)}, .turn = 1, .shared = 0.72, .shared_turn = -1.6};
-  for (const Air &k : {one_sided, both}) {
-    const OnAir o = on_air(k, kEnd, 130);
-    Combiner c(k.fs);
-    const std::vector<cf> out = feed(c, o.t);
-    const double best = best_there_is(k, kChange), after = carrier_over_rest(out, 0, o.carrier, kAfter, kEnd);
-    CHECK(after > best - 0.7);
-    if (std::getenv("KP_TEST_VERBOSE")) std::printf("2 ms after the noise changed: %.2f dB, the best there is %.2f\n", after, best);
-  }
-}
-
-// At 20 MS/s there is little room beside the carrier for the noise to be seen in, less with the stream tuned 2 MHz beside
-// the channel, and a transmitter off its channel stands nearer to one side of it, into which it reaches: the stream may
-// then be short of the best there is, but stays well over the better antenna.
-static void combining_a_transmitter_off_its_channel_at_20() {
-  for (const double off : {-3e6, 0., 3e6}) {
-    const Air k{.fs = 20e6, .carrier_hz = -2e6 + off, .amp = {steady(3), steady(0)}, .noise = {steady(0), steady(0)},
-                .turn = 1, .shared = 0.72, .shared_turn = -1.6};
-    const OnAir o = on_air(k, 100 * kBank, 140);
-    Combiner c(k.fs, -2e6);
-    feed(c, o.t, 0, 60 * kBank);
-    const double db = carrier_over_rest(feed(c, o.t, 60 * kBank), 60 * kBank, o.carrier, 60 * kBank, 100 * kBank);
-    CHECK(db > best_there_is(k) - (off == 0 ? 0.3 : 3) && db > carrier_over_rest(o.t.a, 0, o.carrier, 60 * kBank, 100 * kBank) + 3);
-    if (std::getenv("KP_TEST_VERBOSE")) std::printf("%.0f MHz off at 20 MS/s: %.2f dB, the best there is %.2f\n", off / 1e6, db, best_there_is(k));
-  }
-}
-
-// On a strong signal the paths add up, however much of their noise is shared. The noise no longer shows there, but the pair
-// of weights with the least of it may take most of the direct ray off as well and leave a reflection: here one of 0.3 on
-// either antenna, late by 8 samples (60 m), is 12 dB under the carrier, where that pair has it at 2.
-static void combining_a_strong_signal_adds_it_up() {
-  const Air k{.amp = {steady(30), steady(24)}, .noise = {steady(-10), steady(-10)}, .turn = 1, .shared = 0.9, .shared_turn = 1,
-              .echo = {std::polar(0.3f, 0.5f), std::polar(0.3f, 2.9f)}};
-  const Combined r = combined(k, 150);
-  CHECK(r.db > 9);
-}
-
-// An offset the noise has shown stays while a reflection has the signal come two samples late to one antenna, and gives way
-// to another adapter's.
-static void combining_keeps_an_offset_the_noise_has_shown() {
-  const auto air = [](int lead, double shared) {
-    return Air{.amp = {steady(0), steady(-1)}, .noise = {steady(0), steady(0)}, .turn = 1, .shared = shared, .shared_turn = 2, .lead = lead};
-  };
-  Combiner c(40e6);
-  feed(c, on_air(air(0, 0.6), kVerdict, 170).t);
-  CHECK(c.take_stats().lag == 0 && c.take_stats().lag_measured);
-  c.reset(40e6, 0.0);
-  feed(c, on_air(air(2, 0), kVerdict, 171).t);  // (nothing shared here: the signal alone speaks, and says 2)
-  CHECK(c.take_stats().lag == 0);
-  c.reset(40e6, 0.0);
-  feed(c, on_air(air(6, 0), kVerdict, 172).t);
-  CHECK(c.take_stats().lag == 6);
-}
-
-// Noise the paths share is in their correlation at the one lag that is right. Where the signal stands against it the two
-// cancel there, and the correlation is highest a sample or two beside: the offset is taken where it is centred. (Taken
-// where it is highest, one phase of the six was wrong here at either rate, and the stream 8 to 19 dB short.) And it stays
-// there: measured again with the path that leads delayed, the noise has nothing left to undo.
-static void combining_measures_the_offset_under_shared_noise() {
-  for (const double fs : {20e6, 40e6})
-    for (const int lead : {0, 1, 2, -1})
-      for (int q = 0; q < 6; q++) {
-        const Air k{.fs = fs, .amp = {steady(3), steady(0)}, .noise = {steady(0), steady(0)}, .turn = 0.3 + q * M_PI / 3,
-                    .shared = 0.72, .shared_turn = -1.6, .lead = lead};
-        const TwoPaths t = on_air(k, kVerdict, 160 + q).t;
-        Combiner c(fs);
-        feed(c, t);
-        const Combiner::Stats first = c.take_stats();
-        c.reset(fs, 0.0);
-        feed(c, t);
-        const Combiner::Stats again = c.take_stats();
-        const bool ok = first.lag_measured && first.lag == lead && again.lag == lead;
-        CHECK(ok);
-        if (!ok) std::printf("%.0f MS/s, B %d ahead, phase %d: measured %d, then %d\n", fs / 1e6, lead, q, first.lag, again.lag);
-      }
-}
-
-// The same of a picture (its correlation is broad: flat stretches, sync tips, porches) at 20 MS/s, where the noise is only
-// seen close by either side of the carrier and an offset of a sample looks much like a small one with the noise the other
-// way round. Taken so, the lag stayed a sample wrong, and the weights added the shared noise up: 39 of these 72, and
-// one recording had 41 of 100 lines locked for 95 by the weights before.
-static void combining_measures_the_offset_of_a_picture() {
-  int wrong = 0;
-  for (const int lead : {0, 1, -1})
-    for (const double grey : {0.1, 0.4, 0.8})
-      for (const double shared : {0.55, 0.85})
-        for (int q = 0; q < 4; q++) {
-          const Air k{.fs = 20e6, .carrier_hz = 2e6, .amp = {steady(3), steady(1)}, .noise = {steady(0), steady(0)},
-                      .turn = 0.3 + q * M_PI / 2, .shared = shared, .shared_turn = -1.6, .lead = lead, .grey = grey};
-          Combiner c(k.fs, k.carrier_hz);
-          feed(c, on_air(k, kVerdict + 8 * kBank, 180 + q).t);
-          wrong += c.take_stats().lag != lead;
-        }
-  CHECK(wrong == 0);
-  if (wrong) std::printf("a picture at 20 MS/s: %d of 72 offsets measured wrong\n", wrong);
-}
-
-// The bank after the offset has changed is combined as well as any: what is known of the noise turns with the path that is
-// delayed (AntennaWeights::delayed_by), with the carrier beside the stream's middle as well.
-static void combining_goes_on_through_a_change_of_the_offset() {
-  for (const int lead : {2, -2}) {
-    const Air k{.carrier_hz = 7e6, .amp = {steady(3), steady(0)}, .noise = {steady(0), steady(0)}, .turn = 1, .shared = 0.85,
-                .shared_turn = -1.6, .lead = lead};
-    const OnAir o = on_air(k, kVerdict + 2 * kBank, 190);
-    Combiner c(k.fs, k.carrier_hz);
-    size_t at = 0;
-    while (at < kVerdict && c.take_stats().lag != lead) feed(c, o.t, at, at + kBank), at += kBank;
-    // (path B is late by the lead then, and A if it is the other way round)
-    std::vector<cf> sent(o.carrier.size());
-    for (size_t i = 0; i < sent.size(); i++) sent[i] = o.carrier[i >= 2 && lead < 0 ? i - 2 : i];
-    const double db = carrier_over_rest(feed(c, o.t, at, at + kBank), at, sent, at + kBank / 8, at + kBank);
-    const bool ok = at < kVerdict + kBank && c.take_stats().lag == lead && db > best_there_is(k) - 1;
-    CHECK(ok);
-    if (!ok || std::getenv("KP_TEST_VERBOSE"))
-      std::printf("B %d ahead, the bank after that is known: %.2f dB, the best there is %.2f\n", lead, db, best_there_is(k));
-  }
-}
-
-// Another adapter with another offset, whose paths share no noise to speak for it: its signal does, once the radio has said
-// that an adapter was opened. (A sample or two apart, it would pass for a reflection on the last one's.)
-static void combining_takes_another_adapters_offset() {
-  Combiner c(40e6);
-  const auto air = [](int lead, double shared) {
-    return on_air({.amp = {steady(8), steady(6)}, .noise = {steady(0), steady(0)}, .turn = 1, .shared = shared, .shared_turn = 2,
-                   .lead = lead}, kVerdict, 175).t;
-  };
-  feed(c, air(0, 0.7));
-  CHECK(c.take_stats().lag == 0);
-  c.new_adapter();
-  c.reset(40e6, 0.0);
-  feed(c, air(2, 0));
-  CHECK(c.take_stats().lag == 2);
-}
-
 // Best (select): the cleaner path alone.
 // How far each phase step of the output (the discriminator's reading) is from the transmitter's own: e[i] for the
 // step into sample i, wrapped to +-pi (e[0] = 0).
@@ -560,8 +229,8 @@ static void combiner_select_takes_the_cleaner_path() {
   const Amp b = ramp(500, 3, 72, 80);
   std::vector<double> ph;
   const TwoPaths t = two_paths(kBanks * kBank, 0, false, 21, a, b, &ph);
-  Combiner c(40e6);
-  c.reset(40e6, 0, true);
+  Combiner c({40e6, 0});
+  c.reset({40e6, 0}, true);
   CHECK(c.select());
   std::vector<cf> out;
   const auto banks = [&](size_t b0, size_t b1) {  // banks [b0, b1) through, their output kept; the numbers
@@ -598,8 +267,8 @@ static void combiner_select_takes_the_cleaner_path() {
 static void combiner_select_lines_the_paths_up() {
   std::vector<double> ph;
   const TwoPaths t = two_paths(kVerdict + 24 * kBank, 6, false, 22, ramp(1000, 3, 64, 72), nullptr, &ph);
-  Combiner c(40e6);
-  c.reset(40e6, 0, true);
+  Combiner c({40e6, 0});
+  c.reset({40e6, 0}, true);
   feed(c, t, 0, kVerdict);
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured && s.active == 0);
@@ -615,18 +284,18 @@ static void combiner_select_lines_the_paths_up() {
 // Select is the combiner's own setting: a reset() that does not say keeps it, and one that does keeps the offsets
 // measured as any reset() does.
 static void combiner_select_is_kept_over_a_reset() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   CHECK(!c.select());
   feed(c, two_paths(kVerdict, 6, false, 6));
   CHECK(c.take_stats().lag == 6);
-  c.reset(40e6, 0, true);
+  c.reset({40e6, 0}, true);
   Combiner::Stats s = c.take_stats();
   CHECK(c.select() && s.lag == 6 && s.lag_measured && s.active == 0);
-  c.reset(20e6, 0.0);
+  c.reset({20e6, 0});
   CHECK(c.select() && c.take_stats().lag == 0);
-  c.reset(40e6, 0.0);
+  c.reset({40e6, 0});
   CHECK(c.select() && c.take_stats().lag == 6);
-  c.reset(40e6, 0, false);
+  c.reset({40e6, 0}, false);
   CHECK(!c.select() && c.take_stats().lag == 6);
 }
 
@@ -656,9 +325,9 @@ static void combiner_fetching_its_paths_makes_the_same_stream() {
     for (const bool select : {false, true}) {
       TwoPaths t = two_paths(kVerdict + 40 * kBank, lead, false, 40 + lead);
       const std::vector<uint64_t> w = words_of(t);
-      Combiner laid(40e6), fetching(40e6);
-      laid.reset(40e6, 0, select);
-      fetching.reset(40e6, 0, select);
+      Combiner laid({40e6, 0}), fetching({40e6, 0});
+      laid.reset({40e6, 0}, select);
+      fetching.reset({40e6, 0}, select);
       std::vector<cf> a(kBank);
       IqBlock out;
       bool same = true;
@@ -751,8 +420,8 @@ static cf sample_of(const IqBlock &x, size_t i) {
 // Combining in 16-bit floats (an arm64 core that has them) makes the stream combining in 32-bit floats makes, but for
 // each sample's rounding: 60 dB under the stream and more in the middle block and 58 in any (66 and 62 as measured). The
 // weights are the same, worked out in 32-bit floats either way. Of strong paths, weak ones, paths that jump up and down
-// 40 dB, a carrier past the ADC's range, and with one path or both silent; the paths in step and apart either way; calls of a bank and of less; across a cut();
-// and with every fifth call made the 32-bit way, as the radio's are when something wants the paths laid out.
+// 40 dB, a carrier past the ADC's range, and with one path or both silent; the paths in step and apart either way; calls of
+// a bank and of less; across a cut(); and with every fifth call made the 32-bit way, as the radio's are when something wants the paths laid out.
 static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
   if (!counts_in_halves()) return;
   const auto jumps = [](size_t i) { return i / 3000 % 3 ? 10.f : 1000.f; };
@@ -777,7 +446,7 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
     if (k.silent_a) std::fill(t.a.begin(), t.a.end(), cf{});
     if (k.silent_b) std::fill(t.b.begin(), t.b.end(), cf{});
     const std::vector<uint64_t> w = words_of(t);
-    Combiner c32(40e6), c16(40e6), turns(40e6);
+    Combiner c32({40e6, 0}), c16({40e6, 0}), turns({40e6, 0});
     IqBlock x, y;
     std::vector<double> under, under_turns;
     bool finite = true, kinds = true;
@@ -854,7 +523,7 @@ static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
         t.b.push_back(size_b * c * cf(0.6f, 0.8f) + cf(10 + nd(rng), 9 + nd(rng)));
       }
       const std::vector<uint64_t> w = words_of(t);
-      Combiner c32(40e6), c16(40e6);
+      Combiner c32({40e6, 0}), c16({40e6, 0});
       IqBlock x, y;
       bool finite = true;
       for (size_t at = 0; at < kEnd; at += kBank) {
@@ -878,8 +547,8 @@ static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
 // the turning by 1 to the bit, but for a sample of -0, which only a path with a DC of 0 can have: a silent path of
 // such samples still comes out as the turning leaves it, +0 and -0.
 static void combiner_select_unturned_is_the_turned_to_the_bit() {
-  Combiner c(40e6);
-  c.reset(40e6, 0, true);
+  Combiner c({40e6, 0});
+  c.reset({40e6, 0}, true);
   std::vector<cf> a(kBank, cf(-0.f, -0.f));
   const std::vector<cf> b(kBank, cf(0.f, 0.f));
   c.process(a.data(), b.data(), kBank);
@@ -887,8 +556,8 @@ static void combiner_select_unturned_is_the_turned_to_the_bit() {
   CHECK(a[kBank - 1] == cf(0, 0) && !std::signbit(a[kBank - 1].real()) && std::signbit(a[kBank - 1].imag()));
   // ... and a path with a DC line comes out less one DC over each block, nothing else done to it
   const TwoPaths t = two_paths(8 * kBank, 0, false, 77);
-  Combiner d(40e6);
-  d.reset(40e6, 0, true);
+  Combiner d({40e6, 0});
+  d.reset({40e6, 0}, true);
   std::vector<cf> x(kBank);
   bool flat = true;
   for (size_t at = 0; at + kBank <= t.a.size(); at += kBank) {
@@ -907,8 +576,8 @@ static void combiner_select_unturned_is_the_turned_to_the_bit() {
 static void time_combiner() {
   TwoPaths t = two_paths(128 * kBank, 0, false, 23);
   for (const bool select : {false, true}) {
-    Combiner c(40e6);
-    c.reset(40e6, 0, select);
+    Combiner c({40e6, 0});
+    c.reset({40e6, 0}, select);
     std::vector<cf> a(kBank);
     double best = 1e9;
     for (int round = 0; round < 5; round++) {
@@ -926,7 +595,7 @@ static void time_combiner() {
   const std::vector<uint64_t> w = words_of(t);
   for (const bool halves : {false, true}) {
     if (halves && !half::cpu_has_fp16()) break;
-    Combiner c(40e6);
+    Combiner c({40e6, 0});
     IqBlock out;
     double best = 1e9;
     for (int round = 0; round < 5; round++) {
@@ -954,18 +623,6 @@ int main(int argc, char **argv) {
       KP_CASE(combiner_keeps_a_measured_offset_per_rate),
       KP_CASE(combiner_first_verdict_is_not_held_to_the_start),
       KP_CASE(combiner_on_a_weak_signal_uses_the_path_with_the_carrier),
-      KP_CASE(combining_takes_off_the_noise_both_paths_share),
-      KP_CASE(combining_a_carrier_beside_the_middle),
-      KP_CASE(combining_adds_up_two_paths_of_unrelated_noise),
-      KP_CASE(combining_uses_an_antenna_without_a_signal),
-      KP_CASE(combining_follows_a_sudden_change_of_the_noise),
-      KP_CASE(combining_a_transmitter_off_its_channel_at_20),
-      KP_CASE(combining_a_strong_signal_adds_it_up),
-      KP_CASE(combining_keeps_an_offset_the_noise_has_shown),
-      KP_CASE(combining_measures_the_offset_under_shared_noise),
-      KP_CASE(combining_measures_the_offset_of_a_picture),
-      KP_CASE(combining_goes_on_through_a_change_of_the_offset),
-      KP_CASE(combining_takes_another_adapters_offset),
       KP_CASE(combiner_select_takes_the_cleaner_path),
       KP_CASE(combiner_select_lines_the_paths_up),
       KP_CASE(combiner_select_is_kept_over_a_reset),

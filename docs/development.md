@@ -1884,7 +1884,8 @@ a look at an eighth of the samples; the 16-bit part is each sample's own arithme
 the stream (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_combiner_tests`, on arm64 only).
 MEASURED (2026-12-22, LG G7, `kp_combiner_tests --time`, five rounds by turns against main ff8e6643, whose weights
 took the two noises for unrelated; ns a sample, from the bank's words): Cortex-A75 5.96 -> 7.05, Cortex-A55 17.5 ->
-23.2; Best the same. Not timed on the Pixel 8 Pro.
+23.2; Best the same. (Timed with the noise's delay looked for over 61 steps; read off neighbouring groups, as it is now,
+combining takes 2 % more arm64 instructions, by qemu.) Not timed on the Pixel 8 Pro.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 

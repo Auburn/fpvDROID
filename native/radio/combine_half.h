@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "combine.h"
 #include "half.h"
 
 namespace kp::combine_half {
@@ -19,8 +20,7 @@ inline float mean(const int16_t *x, size_t n) {
 
 // The block's n samples combined, as w has it (Combiner::Ramp): x, A's I and Q and then B's, into r + j q. (The integers
 // are exact as 16-bit floats, and so are the counts of samples.)
-template <class Ramp>
-KP_HALF_CODE inline void weighted(const int16_t *const x[4], size_t n, const Ramp &w, uint16_t *__restrict r,
+KP_HALF_CODE inline void weighted(const int16_t *const x[4], size_t n, const Combiner::Ramp &w, uint16_t *__restrict r,
                                   uint16_t *__restrict q) {
   constexpr __fp16 kCount[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   float16x8_t t = vld1q_f16(kCount);

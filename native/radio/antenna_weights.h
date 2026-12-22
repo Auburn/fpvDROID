@@ -31,13 +31,13 @@
 #include <optional>
 #include <vector>
 
+#include "spectrum.h"
 #include "vec.h"
 
 namespace kp {
 
 class AntennaWeights {
 public:
-  using cf = std::complex<float>;
   using cd = std::complex<double>;
   struct Pair {
     cf a{0.5f, 0}, b{0.5f, 0};
@@ -58,13 +58,12 @@ public:
   // Those of the last one.
   const Pair &now() const { return _w; }
 
-  // The delay the combiner puts between the paths (Combiner::Stats::lag): tell it before the first block it applies to.
-  // It turns the phase between them, and what is known of the noise turns with it. (The signal's is found again within
-  // some blocks.)
-  void delayed_by(int lag);
-  // That delay as the shared noise has it, which reaches both paths at once: nothing where too little of it is shared, or
-  // is to be seen beside the signal.
-  std::optional<int> lag_by_noise() const;
+  // The combiner now delays path B by so many samples more against A than before (Combiner::Stats::lag), from the next block
+  // on: what is known of the paths turns with it.
+  void delayed_by(int samples);
+  // The delay that is left between the paths, B behind A, as the noise they share has it, which reaches both at once, in
+  // samples: nothing where too little of it is shared, or is to be seen beside the signal.
+  std::optional<double> delay_left() const;
 
   // As of the last block: each path's signal to noise and the stream's, as powers over the whole of the stream's band;
   // B's part of the stream's signal; how coherent the paths are in the carrier's band.
@@ -75,10 +74,9 @@ public:
 
 private:
   static constexpr size_t kMostGroups = 16;
-  // The noise's own delay between the paths is looked for up to so many steps either way (300 ns: Combiner::kMaxLag)
-  static constexpr int kDelays = 30;
-  static constexpr double kDelayStepUs = 0.01;
 
+  // a * b. (std::complex's looks for a NaN in every product, by a call.)
+  static cd mul(cd a, cd b) { return {a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real()}; }
   // How two paths lie together: the power of each, and A times the conjugate of B.
   struct Cov {
     double aa = 0, bb = 0;
@@ -86,7 +84,18 @@ private:
     void add(const Cov &o, double k) { aa += k * o.aa, bb += k * o.bb, ab += k * o.ab; }
     void toward(const Cov &o, double k) { aa += k * (o.aa - aa), bb += k * (o.bb - bb), ab += k * (o.ab - ab); }
     double det() const { return aa * bb - std::norm(ab); }
+    // Its power through weights a and b.
+    double through(cd wa, cd wb) const {
+      return std::norm(wa) * aa + std::norm(wb) * bb + 2 * mul(mul(wa, ab), std::conj(wb)).real();
+    }
   };
+  // The pair of weights (of no size in particular; none, 0 and 0, where t is n's like) through which t has the most power
+  // for n's, and how many times as much that is as through the pair with the least.
+  struct Best {
+    cd a, b;
+    double over;
+  };
+  static Best best(const Cov &t, const Cov &n);
   // ... summed up over bins, each as Look has a sample.
   struct Sum {
     v4f p{}, c{}, d{};
@@ -101,35 +110,24 @@ private:
     Cov noise;       // the average, as its share of all groups' power
   };
 
-  void spectrum(const std::array<v4f, kPoints> &x);
   void learn_noise();
-  bool noise_changed(const std::array<Cov, kMostGroups> &now, double total) const;
   void noise_at_carrier();
-  double delay_of_noise(const std::array<cd, kMostGroups> &c, const std::array<double, kMostGroups> &w, bool quiet,
-                        double *add_up) const;
-  cd shared_that_counts() const;
-  void solve(cd shared);
+  Cov noise_that_counts() const;
+  void solve();
 
   double _fs, _carrier;  // MHz
-  // the transform: its window, the bins' order, and the turns of each stage (one of span 2h has its h from [h - 1] on)
-  std::array<float, kPoints> _window;
-  std::array<uint8_t, kPoints> _order;
-  std::array<v4f, kPoints> _turn_r{}, _turn_i{};
-  std::array<v4f, kPoints> _x;    // the last spectrum
+  Fft _fft{static_cast<int>(kPoints)};
+  std::vector<float> _window = hann(static_cast<int>(kPoints));
   std::vector<uint8_t> _band;     // the carrier's bins
   std::vector<Group> _groups;
-  // the groups' phases undone by each delay looked for
-  std::array<std::array<float, kMostGroups>, 2 * kDelays + 1> _undo_r{}, _undo_i{};
 
   size_t _blocks = 0;
-  int _lag = 0;
+  size_t _looks = 0;      // blocks since the noise was last learned
   Cov _signal;            // the carrier's band, signal and noise
   double _learned = 0;    // how much has gone into the groups' averages
   double _level = 0;      // the noise in the carrier's band: the geometric mean of the paths' powers, a block's
-  double _ratio = 1;      // ... A's over B's
-  cd _shared{};           // ... and its coherence
-  double _delay = 0;      // the shared noise's delay between the paths (radians a MHz) ...
-  bool _delay_known = false;  // ... and whether that is the paths' own (kDelayKnown)
+  Cov _noise{1, 1, {}};   // ... all of it (1 and 1: none learned yet)
+  std::optional<double> _delay;  // the shared noise's delay between the paths (radians a MHz), where it can be read
   double _over = 1;       // the band's power over the noise through the best weights, over that through the worst
   Pair _w;
 };

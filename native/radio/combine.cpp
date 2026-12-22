@@ -68,15 +68,15 @@ __attribute__((always_inline)) inline std::array<float, 4> sums(const float *x, 
 }
 }  // namespace
 
-Combiner::Combiner(double fs, double carrier_hz) : _weights(fs, carrier_hz), _fs(fs), _lag(0) {}
+Combiner::Combiner(Stream s) : _weights(s.fs, s.carrier_hz), _fs(s.fs), _lag(0) {}
 
-void Combiner::reset(double fs, double carrier_hz, bool select) {
+void Combiner::reset(Stream s, bool select) {
   const Kept kept = _kept;
-  *this = Combiner(fs, carrier_hz);
+  *this = Combiner(s);
   _kept = kept;
   _kept.select = select;
   for (const KnownLag &k : _kept.lags)
-    if (k.fs > 0 && std::abs(k.fs - fs) < 1) {
+    if (k.fs > 0 && std::abs(k.fs - _fs) < 1) {
       _lag = k.lag;
       _lag_measured = true;
       _lag_by_noise = k.by_noise;
@@ -287,21 +287,23 @@ void Combiner::pick_lag() {
   // The noise the paths share, where that can be read, has the adapter's offset and nothing else. The signal reaches the
   // two antennas by reflections too, each in its own way. MEASURED on two weak flights with an offset of 2 ns all through
   // (by the noise): by the signal -1 to 2 samples by turns, and the stream 1.4 to 3.6 dB worse for it. So the noise is
-  // believed where the signal is not far from it, or once it has been. (Best does not look at it, but keeps what
-  // combining found.)
-  const std::optional<int> noise = _kept.select ? std::nullopt : _weights.lag_by_noise();
-  if (noise && std::abs(*noise) < kMaxLag &&
-      (!signal || std::abs(*noise - *signal) < kLagBeside || (_lag_by_noise && *noise == _lag)))
-    return take_lag(*noise, true);
-  if (!signal) return;  // nothing to go by this time: the offset stays what it was
+  // believed where the signal is not far from it, or once it has been. (In select mode the weights have learned nothing of
+  // it: what combining found is kept.)
+  std::optional<double> noise = _weights.delay_left();
+  if (noise) *noise = _lag - *noise;
   // A true offset half way between two samples would have the two take turns: stay with the one in use while that is
-  // about as near; or, known by the noise, unless the signal says another altogether. Only with one measured: the 0 a
+  // about as near (or, known by the noise, unless the signal says another altogether). Only with one measured: the 0 a
   // stream starts from is nobody's verdict.
-  if (_lag_measured && std::abs(*signal - _lag) < (_lag_by_noise ? kLagApart : kLagStay)) return;
+  const auto stays = [&](double at, double within) { return _lag_measured && std::abs(at - _lag) < within; };
+  if (noise && std::abs(*noise) < kMaxLag &&
+      (!signal || std::abs(*noise - *signal) < kLagBeside || (_lag_by_noise && stays(*noise, kLagStay))))
+    return take_lag(stays(*noise, kLagStay) ? _lag : static_cast<int>(std::lround(*noise)), true);
+  if (!signal || stays(*signal, _lag_by_noise ? kLagApart : kLagStay)) return;  // (nothing to go by: it stays what it was)
   take_lag(static_cast<int>(std::lround(*signal)), false);
 }
 
 void Combiner::take_lag(int lag, bool by_noise) {
+  if (lag != _lag) _weights.delayed_by(lag - _lag);
   _lag = lag;
   _lag_measured = true;
   _lag_by_noise = by_noise;
@@ -418,7 +420,6 @@ inline Combiner::Ramp Combiner::weigh(size_t n, At at) {
       const size_t from = AntennaWeights::stretch_at(s, n);
       for (size_t i = 0; i < AntennaWeights::kPoints; i++) look[s][i] = at(from + i);
     }
-    _weights.delayed_by(_lag);
     _weights.next(look);
     const AntennaWeights::Reading r = _weights.reading();
     tally(r.snr_a, r.snr_b, r.snr, r.b_share, r.coherence);

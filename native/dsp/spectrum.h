@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "vec.h"
 #include "video.h"
 
 namespace kp {
@@ -22,6 +23,9 @@ public:
   void run(cf *x) const;  // in place
   // out = the FFT of in[i] * win[i] (n of each), the window put on as the samples are put in bit-reversed order
   void run(const cf *in, const float *win, cf *out) const;
+  // The same of two signals at once (n: 4 or more), in about a third of the time of the two by turns. A sample is one
+  // vector: the first signal's real and imaginary part, then the second's.
+  void run(const v4f *in, const float *win, v4f *out) const;
 
 private:
   void butterflies(cf *x) const;
