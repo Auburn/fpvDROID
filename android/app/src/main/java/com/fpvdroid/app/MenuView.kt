@@ -289,8 +289,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      */
     override fun onMeasure(w: Int, h: Int) {
         val lp = group.layoutParams
-        lp.width = min(MeasureSpec.getSize(w), dpi(1010f))
-        lp.height = min(MeasureSpec.getSize(h), dpi(HEIGHT_DP))
+        val tablet = resources.configuration.smallestScreenWidthDp >= TABLET_MIN_WIDTH_DP
+        val availableWidth = MeasureSpec.getSize(w)
+        val availableHeight = MeasureSpec.getSize(h)
+        lp.width = if (tablet) (availableWidth - dpi(TABLET_OUTER_MARGIN_DP * 2)).coerceAtLeast(0)
+            else min(availableWidth, dpi(1010f))
+        lp.height = if (tablet) availableHeight else min(availableHeight, dpi(HEIGHT_DP))
+        val railWidth = if (tablet) {
+            val inside = lp.width - group.paddingLeft - group.paddingRight
+            (inside * TABLET_RAIL_FRACTION).roundToInt()
+        } else dpi(RAIL_DP)
+        (body.getChildAt(0).layoutParams as LinearLayout.LayoutParams).width = railWidth
         // the margin round the menu (the status's line inside it at the top): less of it on a short screen, where
         // every line counts, and above and below a third less again than at the sides
         val base = dpi(if (lp.height < dpi(SHORT_DP)) 12f else 18f)
@@ -301,10 +310,31 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fitRail(cardHeight - rail.paddingTop - rail.paddingBottom)
         // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
         val rows = tileRows.count { it.visibility == View.VISIBLE }
-        val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows)
-            .coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(84f))
+        val tablet = resources.configuration.smallestScreenWidthDp >= TABLET_MIN_WIDTH_DP
+        val availableTileHeight = (cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows
+        val tileHeight = if (tablet) availableTileHeight.coerceAtLeast(dpi(TILE_MIN_DP))
+            else availableTileHeight.coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(84f))
         for (r in tileRows) r.layoutParams.height = tileHeight
+        if (tablet) stretchSettingRows()
         super.onMeasure(w, h)
+    }
+
+    /**
+     * On tablets the page has the full display height. Share its spare vertical space between setting rows so the
+     * controls use that height instead of leaving a short stack at the top; dividers and section notes stay compact.
+     */
+    private fun stretchSettingRows() {
+        for (page in pageBodies) for (i in 0 until page.childCount) {
+            val child = page.getChildAt(i)
+            if (child is SettingRow) {
+                val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
+                if (lp.height != 0 || lp.weight != 1f) {
+                    lp.height = 0
+                    lp.weight = 1f
+                    child.layoutParams = lp
+                }
+            }
+        }
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -426,7 +456,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      */
     private fun fitRail(height: Int) {
         val least = dpi(PREVIEW_MIN_DP)
-        val shape = max(least, ((dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight) / s.aspect).roundToInt())
+        val railWidth = (rail.layoutParams as? LinearLayout.LayoutParams)?.width
+            ?.takeIf { it > 0 } ?: dpi(RAIL_DP)
+        val shape = max(least, ((railWidth - rail.paddingLeft - rail.paddingRight) / s.aspect).roundToInt())
         val room = height - dpi(PREVIEW_GAP_DP) - (tabViews.size - 1) * dpi(TAB_GAP_DP)   // the tabs' and the preview's
         val tab = ((room - shape) / tabViews.size).coerceIn(dpi(TAB_MIN_DP), dpi(TAB_DP))
         val tile = (room - tabViews.size * tab).coerceIn(least, shape)
@@ -864,6 +896,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     companion object {
         const val RAIL_DP = 204f
+        /** Tablets use the screen's real dp dimensions: keep typography native and spend width on the preview. */
+        const val TABLET_MIN_WIDTH_DP = 600
+        const val TABLET_OUTER_MARGIN_DP = 18f
+        const val TABLET_RAIL_FRACTION = 0.40f
         /** The menu is no higher than this (dp), and has room for all its words down to this wide ([uiScale] uses both). */
         const val HEIGHT_DP = 470f
         const val LEAST_WIDTH_DP = 760f
