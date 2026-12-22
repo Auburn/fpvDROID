@@ -296,7 +296,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     /**
-     * Phones retain the compact, capped menu. Tablets use the available screen width and height at native density:
+     * Phones retain the compact, capped menu. Tablets use the available screen width and height at the capped tablet density:
      * the rail grows with the preview, the settings card gets the remaining width, and rows share spare height.
      */
     override fun onMeasure(w: Int, h: Int) {
