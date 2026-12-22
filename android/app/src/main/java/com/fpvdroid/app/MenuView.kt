@@ -876,19 +876,21 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The rail (the dot and the headline over the preview) and the card's pages. */
     private fun renderBody(st: MenuState) {
-        (dot.background as GradientDrawable).setColor(when (st.tone) {
+        val tone = when (st.tone) {
             Tone.LIVE -> Skin.ACCENT
             Tone.BUSY -> Color.WHITE
             Tone.WARN -> Skin.WARN
             Tone.ERROR -> Skin.ERROR
             Tone.IDLE -> Skin.TEXT_3
-        })
+        }
+        val disc = dot.background as GradientDrawable
+        if (disc.color?.defaultColor != tone) disc.setColor(tone)   // (the same one set again is drawn again)
         // a locked picture speaks for itself: over it only the dot
-        if (statusTitle.text.toString() != st.headline) statusTitle.text = st.headline
+        statusTitle.say(st.headline)
         statusTitle.visibility = if (st.locked || st.headline.isEmpty()) View.GONE else View.VISIBLE
 
         scanButton.isEnabled = st.radioReady && !st.scanning
-        scanButton.text = str(if (st.scanning) R.string.scan_running else R.string.scan)
+        scanButton.say(str(if (st.scanning) R.string.scan_running else R.string.scan))
         val words = when {
             st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
@@ -896,7 +898,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             st.found.isEmpty() -> str(R.string.scan_hint)
             else -> ""
         }
-        if (scanText.text.toString() != words) scanText.text = words
+        scanText.say(words)
         scanText.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
         if (st.found != foundShown) {
             foundShown = st.found
@@ -917,7 +919,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }
             for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
         }
-        if (stats.text.toString() != st.stats) stats.text = st.stats
+        stats.say(st.stats)
         devOptions.render(st.dev)
         spectrumPage.render(st)
     }

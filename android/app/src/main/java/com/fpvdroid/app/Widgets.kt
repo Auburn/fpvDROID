@@ -91,6 +91,14 @@ fun <T : TextView> T.asLabel(text: String, size: Float, color: Int, medium: Bool
     includeFontPadding = false
 }
 
+/**
+ * [this] says [words]. Words it says already are left alone: set again, they ask for a layout all the same, and what the
+ * menu shows is gone through four times a second.
+ */
+fun TextView.say(words: String) {
+    if (text.toString() != words) text = words
+}
+
 /** A shadow under the words, so that they read over the picture, whatever it shows (over black it is not seen). */
 fun TextView.overPicture() = apply { setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(200, 0, 0, 0)) }
 
@@ -111,6 +119,7 @@ class PillButton(ctx: Context, text: String, private val primary: Boolean = fals
     }
 
     override fun setEnabled(enabled: Boolean) {
+        if (enabled == isEnabled) return   // a new background would fade in again
         super.setEnabled(enabled)
         restyle()
     }

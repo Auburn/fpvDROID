@@ -67,7 +67,7 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
 
     private fun showLength() {
         val words = lengthWords()
-        if (lengthRow.detailView.text.toString() != words) lengthRow.detailView.text = words
+        lengthRow.detailView.say(words)
     }
 
     /** What the capture button says, and what a [press] of it does (null: nothing, it is greyed). */
