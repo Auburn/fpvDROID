@@ -7,7 +7,8 @@
 // - OFDM at 27 MS/s (the narrow band's 540p60: 17): 1024 carriers 26.4 kHz apart (16.6), a cyclic prefix of 32,
 //   carriers -444..444 in use, the centre ones (-8..3) empty.
 // - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
-//   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
+//   a quarter of them in each symbol, stepping one quarter down the comb each symbol; all of them at 4/3 of the cells'
+//   size and each always of its own sign (dsp/hdz/channel.h), as a real VTX sends them.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
 //   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
 //   (720p60, to symbol 18), 19 (1080p30, to 34; in stretches of frames the header of every fourth, the long one,
@@ -47,6 +48,7 @@
 #include <random>
 #include <vector>
 
+#include "channel.h"
 #include "fft.h"
 #include "hdz.h"
 #include "tables.h"
@@ -204,11 +206,11 @@ inline cf qam(unsigned bits) {
   const float im = (bits & 8 ? 0.894f : 0.447f) * (bits & 2 ? 1.f : -1.f);
   return {re, im};
 }
-// A point of a symbol of the header's kind, two bits: one of four on the axes, 1.3 the 16QAM's mean power (as a real
-// VTX's are: measured on the phone's recordings in 720p60, 540p90 crop and 1080p30, 1.26 to 1.35, their cells at 0
+// A point of a symbol of the header's kind, two bits: one of four on the axes, 4/3 the 16QAM's mean power (as a real
+// VTX's are: MEASURED on the recordings of two in five modes, 1.35 to 1.41 with their noise in it, their cells at 0
 // and 90 degrees where the 16QAM's lie around 45: dsp/hdz/symbol_kind.h picture_cells)
 inline cf axis_point(unsigned bits) {
-  constexpr float A = 1.14f;  // sqrt(1.3)
+  constexpr float A = 1.1547f;  // sqrt(4 / 3)
   return bits & 1 ? cf(bits & 2 ? A : -A, 0) : cf(0, bits & 2 ? A : -A);
 }
 
@@ -357,6 +359,10 @@ struct Options {
   double b_noise_db = 0;
   // B's input dead: its samples all zeros, signal and noise (its noise is drawn all the same, so A's is as with B live)
   bool b_dead = false;
+  // An echo of the signal kEchoDelay samples after it, `echo` times its size, its phase turning echo_hz times a second,
+  // as one does whose path gets longer or shorter in flight (at 5.8 GHz 19 Hz for each m/s); on B a third of a turn on.
+  double echo = 0, echo_hz = 0;
+  static constexpr int kEchoDelay = 11;  // 0.28 us at 40 MS/s, 9 of the 32 samples of the prefix (narrow band: 5)
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
   // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
@@ -385,6 +391,7 @@ public:
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
     if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
     if (!_o.header_kind) _o.header_kind = [](int, int) { return false; };
+    _clean.assign(Options::kEchoDelay, 0);
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio), _o.osd_char);
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
@@ -423,6 +430,7 @@ public:
     // B is the signal b_lead samples on: at the mixer's phase that far on too
     const cf turn_b = std::polar(float(_o.b_gain), float(_o.b_phase + w * _o.b_lead));
     float ga = 1, gb = 1;
+    cf echo_a = 0, echo_b = 0;
     const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
     const double noise_b = std::pow(10, _o.b_noise_db / 20);
     // An antenna's sample s with its noise (`noise` times A's), through the DC canceller (dc_notch_hz: what it has
@@ -434,17 +442,20 @@ public:
       iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
     };
     for (size_t i = 0; i < pairs; i++) {
-      while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
+      constexpr size_t kNow = Options::kEchoDelay;  // antenna A's sample: before it, those its echo is of
+      while (_clean.size() < kNow + size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
       if (_k % 4096 == 0) _osc = std::polar(1.0, w * double(_k));  // the oscillator re-seeded from its exact phase
       if (_k % 256 == 0) {  // fades are slow: their amplitude every 6.4 us
         const double t = double(_k) / kFs;
         ga = _o.fade_a ? float(_o.fade_a(t)) : 1.f;
         gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
+        echo_a = cf(std::polar(_o.echo, 2 * M_PI * std::fmod(_o.echo_hz * t, 1.0))), echo_b = echo_a * std::polar(1.f, 2.1f);
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      put(_clean[0] * osc * ga, 1, _dc_a, _o.leak_a, a + 2 * i);
+      put((_clean[kNow] + echo_a * _clean[0]) * osc * ga, 1, _dc_a, _o.leak_a, a + 2 * i);
       if (b) {
-        put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, noise_b, _dc_b, _o.leak_b, b + 2 * i);
+        const size_t lead = size_t(_o.b_lead);
+        put((_clean[kNow + lead] + echo_b * _clean[lead]) * osc * turn_b * gb, noise_b, _dc_b, _o.leak_b, b + 2 * i);
         if (_o.b_dead) b[2 * i] = b[2 * i + 1] = 0;
       }
       _clean.erase(_clean.begin());
@@ -491,16 +502,15 @@ private:
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
     const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame)) && !_o.header_kind(_frame, _fsym);
     std::uniform_int_distribution<unsigned> bits16(0, 15);
-    std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};
     const int ph = pilot_phase(_sym);
     bool scattered[N] = {};
     for (int n = ph; n < 112; n += 4) {
       if (L.hole[L.comb[n]]) continue;  // carrier -4: in the empty centre, which the decoder reads its noise from
-      v[L.comb[n]] = coin(_rng) ? 4.f / 3 : -4.f / 3;  // stronger than the data: the decoder finds the quarter by power
+      v[L.comb[n]] = hdz::kPilotSize * hdz::kPilotSign[size_t(n)];  // (the decoder finds the quarter by their power)
       scattered[L.comb[n]] = true;
     }
-    for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
+    for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = hdz::kPilotSize * float(hdz::PILOT_SIGNS[i]);
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
       // a symbol of the header's kind: its points on the axes, which the decoder tells from the picture's 16QAM by
@@ -521,9 +531,9 @@ private:
     int used = 0;
     for (int j = 0; j < N; j++) x[(j - 513 + N) % N] = std::conj(v[j]), used += std::norm(v[j]) > 0;
     hdz::fft1024(x);
-    // one scale for every symbol, as a transmitter has: the mean power of a symbol's points (1, the scattered pilots
-    // 16/9) on the carriers in use
-    const float g = float(_o.level / std::sqrt(used + 28 * (16.0 / 9 - 1)));
+    // one scale for every symbol, as a transmitter has: the mean power of a symbol's points (1, the pilots 16/9) on
+    // the carriers in use
+    const float g = float(_o.level / std::sqrt(used + (28 + 24) * (16.0 / 9 - 1)));
     const size_t at = _in.size();
     _in.resize(at + T);
     for (int i = 0; i < T; i++) _in[at + i] = std::conj(x[(i + N - CP) % N]) * g;

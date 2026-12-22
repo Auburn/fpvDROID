@@ -1,13 +1,34 @@
-// The channel of one antenna as the equalizer's gains (FrontEnd::equalize_symbol), from its scattered pilots:
-// kepyur's estimate, with the comb carrier next to the adapter's DC taken from its neighbours and, in the narrow band,
-// the rotations unwrapped along the channel's mean turn, and the adapter's DC filter taken out of the carriers near it
-// (fpvDROID's: docs/development.md, HDZero, "The adapter's DC").
+// The channel of one antenna as the equalizer's gains (FrontEnd::equalize_symbol), from its scattered pilots.
+//
+// Every eighth carrier of the band (-444, -436 ... 444: the comb, 112 carriers) carries a scattered pilot in one symbol
+// of four. A pilot is the same in every symbol that carries it: +-kPilotSize, by pilot_sign. So the pilots, their signs
+// taken off, are the channel itself plus noise, and their mean over the symbols around the one equalized is the
+// channel there: its size, its phase and which way up it is. (kepyur's estimate, and this one's until 2026-12-22, took
+// the signs for unknown: it averaged the pilots squared and unwrapped the roots along the band. Where the channel had a
+// notch, or turned fast, the wrong root turned every carrier from there on by 180 degrees; and a vote of the continual
+// pilots had to say for each half of the band which way up it was.)
+//
+// MEASURED (docs/development.md, HDZero, "The scattered pilots"): the signs and the size are the same on the recordings
+// of two VTXs and in 720p60, 1080p30, 540p90, 540p90 crop and the narrow band's 540p60.
 #pragma once
 #include <algorithm>
-
-#include "band.h"
+#include <array>
 
 namespace hdz {
+
+// The scattered pilots' size against the picture cells' mean (root mean square). (MEASURED: 1.324 to 1.336.)
+inline constexpr float kPilotSize = 4.0f / 3;
+
+// Their signs, by comb carrier: the pseudo-random sequence s[c] = s[c - 2] ^ s[c - 11] over the band's carriers from
+// -444 on (1: negative), of which the comb carriers have every eighth. It is DVB-T's pilots' sequence, and the
+// continual pilots' measured signs (tables.h PILOT_SIGNS) are its bits as well, all 24; they are of the same size.
+inline constexpr std::array<float, 112> kPilotSign = [] {
+  bool s[889] = {0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1};
+  for (int c = 11; c < 889; c++) s[c] = s[c - 2] != s[c - 11];
+  std::array<float, 112> sign{};
+  for (int n = 0; n < 112; n++) sign[n] = s[8 * n] ? -1.0f : 1.0f;
+  return sign;
+}();
 
 // The adapter's DC among the band's carriers: where the samples' 0 Hz is, and the DC filter there (the 8812BU's DC
 // canceller): a high pass of one pole, which a carrier u carriers from it gets as H = j u / (q + j u), q being the
@@ -24,14 +45,24 @@ struct AdapterDc {
   float undo(float c) const { return q > 0 ? -std::clamp(q / (c - at), -kMost, kMost) : 0.0f; }
 };
 
-// From the scattered pilots' sums over the channel window (per comb carrier: h2, the pilots squared, summed, and cnt,
-// how many), in `band`, with the adapter's DC at dc. Per comb carrier: amp (113, the last repeated) and the rotation
-// (ur, ui), of the channel without the DC filter; per carrier of the band (8 per comb gap, 896): g = exp(-i rot) /
-// amplitude, with the DC filter taken out, and with a2 (or null) the amplitude squared, without the filter too (it is
-// the same on both antennas' carriers, at the one DC their shared synthesizer gives them, so it would not move the
-// weights between them). The filter is taken out of the carriers within 64 of the DC (channel.cpp kReach).
-// (Separate arrays, not one struct of them: clang vectorises the a2 loop only where it can check them apart.)
-void channel_gain(const float *h2r, const float *h2i, const float *cnt, AdapterDc dc, Band band, float *amp, float *ur,
-                  float *ui, float *g_re, float *g_im, float *a2);
+// The scattered pilots of the symbols around one, their signs taken off, summed by comb carrier; and how many each sum
+// has
+struct PilotSums {
+  float re[112], im[112], count[112];
+};
+
+// Of the band's carriers from -444 on (8 per comb gap; the last 7 are past the band):
+struct Channel {
+  static constexpr int N = 896;
+  float g_re[N], g_im[N];  // what a carrier is multiplied by to be the cell sent, the cells' mean power being 1
+  float a2[N];             // the channel's power there, as the pilots have it (kPilotSize^2 of the cells')
+  float power;             // its mean over the comb carriers
+};
+
+// The channel from the pilots' sums over the channel window, with the adapter's DC at dc. The DC filter is taken out of
+// the gains; a2 is the channel without it (it is the same on both antennas' carriers, at the one DC their shared
+// synthesizer gives them, so it would not move the weights between them). False, and `out` left as it is, when the
+// sums have no two comb carriers next to each other: too few of the window's symbols were received.
+bool channel_gain(const PilotSums &sums, AdapterDc dc, Channel &out);
 
 }  // namespace hdz

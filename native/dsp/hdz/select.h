@@ -1,6 +1,6 @@
 // Diversity "Best": of the adapter's two antennas, one at a time through the one-antenna decoder.
 //
-// A change of antenna is not free here: the equalizer's channel is the old antenna's for 32 symbols around it
+// A change of antenna is not free here: the equalizer's channel is the old antenna's for 16 symbols around it
 // and the frame it falls in is damaged (README.md "Best antenna"). So the antenna in use is kept while the
 // front end reads it clean, however strong the other is; while it is weak, or nothing is locked, the stronger
 // one is taken, with no minimum time on either (a fade is as short as a frame).

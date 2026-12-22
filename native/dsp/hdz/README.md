@@ -39,12 +39,18 @@
 > and a header late against the rhythm by no more than its mode's run of the header's kind is that frame's own, seen
 > late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break").
 >
+> The channel comes from the scattered pilots as they were sent (`channel.h`). A VTX sends each of them always with the
+> same sign, by one rule, and at 4/3 of the cells' size; kepyur's took the signs for unknown, averaged the pilots
+> squared over 32 symbols, unwrapped the roots along the band, told each half's 180 degrees by the continual pilots, and
+> took the scale from a running mean of the cells' power. Here they are averaged as they are, over the 16 symbols around
+> the four that share their gains, and a smooth channel is fitted through them; its phase and size are the cells'. Only
+> symbols that were received count: one with less signal than noise is a lost one, like a placeholder's. Measured in
+> the same file, "The scattered pilots". (What is said of the estimate, its window and its scale below is kepyur's.)
+>
 > The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
 > counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
-> neighbours. Unwrapping the channel's rotations through it took the wrong root now and then, and every carrier from
-> there to the band's centre was equalized upside down: on a 540p60 recording a grid of wrong blocks in every frame.
-> `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and in the narrow band unwraps along the
-> channel's mean turn from one comb carrier to the next. Measured in the same file, "The adapter's DC".
+> neighbours. `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours. Measured in the same file, "The
+> adapter's DC".
 >
 > The adapter's own offset (its LO leak, at the samples' 0 Hz) comes off in every `Resampler`, of whatever it is
 > given. kepyur's took it off only when asked (`remove_dc()`, "Two antennas" below), which it was with two antennas

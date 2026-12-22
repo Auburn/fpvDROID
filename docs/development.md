@@ -898,7 +898,55 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   took 0.85 to 2.1 ms, and the equalizer's 12 to 33 us, where it took 0.32 to 0.98 ms (a PC, one antenna and Combine).
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
-- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`): the 8812BU's DC canceller leaves a
+- **The scattered pilots** (`native/dsp/hdz/channel.h`, `channel.cpp`, `mrc.h`, `FrontEnd::track`): the equalizer's
+  channel comes from the pilots on every eighth carrier, a quarter of them in each symbol. Their signs are fixed: every
+  eighth bit of s[c] = s[c - 2] ^ s[c - 11], c the carrier from -444 on, the sequence of DVB-T's pilots; and so are the
+  24 continual pilots' signs. All pilots are at 4/3 of the cells' size. The rule is from fpvdangy's OpenOFDM (a mod for
+  the DJI Goggles 3 whose decoder began as a port of this one), which found it on one VTX's recording. MEASURED here on
+  the recordings of two VTXs (the phone's of 2026-12-06 in 720p60, 1080p30 and 540p90 crop, a Nano 90's in 540p90 and
+  540p60): every sign right in every recording that does not fade, 99.7 to 99.9 % in three that do; the cells' size 0.748
+  to 0.756 of the pilots'; the sign of the picture's cells against the pilots' never turned in 237 000 symbols.
+  Before, the signs were taken for unknown: the pilots were averaged squared, over 32 symbols, and the roots unwrapped
+  from one comb carrier to the next. Where the channel had a notch, or turned within the window, a wrong root put the
+  rest of the half band upside down, and the average was two symbols late for the four it served.
+  Now: the pilots with their signs taken off, averaged over 16 symbols whose middle is the middle of the four; the mean
+  delay taken out; and each carrier from the 8 comb carriers around it, by the least-squares weights for echoes within 16
+  samples of the mean delay (`Fit`). The comb carriers that say nothing (the empty centre's, the one at the adapter's
+  DC, those not received) are on the line between their neighbours. The size and the 180 degrees come with it, so the
+  running mean of the cells' power, the continual pilots' vote per half band and Combine's agreement of the antennas'
+  signs are gone, and a fall or rise of the signal is followed within 8 symbols.
+  Only pilots that were received count (`FrontEnd::kHeard`: the symbol's carriers have twice the empty ones' power): a
+  placeholder's or a deep fade's shrank the average for the symbols beside them (a bank lost: 0.77 of a 540p90 crop
+  frame right). And such a symbol is a lost one to its frame (`frame_symbol`): judged like the others, one of noise that
+  passed for the other kind moved every cell after it by a symbol.
+  Measured (cells wrong, main ff8e6643 / with this; antenna A; the mean of four recordings, 720p60, 1080p30, 540p90 and
+  540p60, 0.6 s each, against main's decode of them as recorded; an echo 0.28 us late added, then white noise):
+
+  | echo: size, turns a second | as recorded | 20 dB | 16 dB | 13 dB |
+  |---|---|---|---|---|
+  | none | 0.00 / 0.03 % | 1.36 / 1.27 % | 7.95 / 7.61 % | 19.27 / 18.70 % |
+  | 0.5, 100 | 0.12 / 0.05 % | 4.14 / 3.35 % | 11.73 / 10.76 % | 22.02 / 20.92 % |
+  | 0.5, 300 | 11.59 / 0.33 % | 16.50 / 4.77 % | 22.33 / 12.15 % | 29.97 / 22.03 % |
+  | 0.8, 100 | 16.22 / 0.42 % | 20.67 / 7.68 % | 26.31 / 14.83 % | 43.76 / 33.17 % |
+  | 0.8, 300 | 51.44 / 6.82 % | 53.29 / 12.05 % | 56.36 / 19.55 % | 60.65 / 45.75 % |
+
+  (main's 0.00 is by construction; a frame not given, or given as another mode's, counts as all wrong: 142 / 49 of
+  2510). At 5.8 GHz an echo turns 19
+  times a second for each m/s its path changes by. Combine on the 720p60 recording at 20 and 13 dB: 0.42 / 0.40 and 8.99 / 8.78 %
+  without an echo, 1.46 / 0.41 and 9.85 / 7.47 % with 0.5 at 300 Hz. In flight as recorded (R8, 540p90 crop, three clips
+  of 2.6 s, fading 10 to 15 dB): the error of the symbols whose cells are known beforehand (the header's kind) -9.8 /
+  -10.6, -8.7 / -10.2 and -6.5 / -7.8 dB with antenna A, frames 476 / 492, OSD packets 760 / 797; the weak 1080p30
+  rec-214144 the same within 0.2 dB. The window: 32 symbols are a little better standing still (7.32 % at 16 dB) and
+  much worse with the 300 Hz echoes (7.84 and 23.96 % as recorded), 12 the other way round. The middle of the window alone (the
+  same 16 symbols two symbols late, as before) gives 2.72 % where this has 0.33.
+  Cost, a PC, clang, a second of 720p60 (`push_sync` / `equalize`): antenna A 61 / 72 ms before, 64 / 67 ms now;
+  Combine 104 / 98 before, 110 / 86 now. Pictures come 6 symbols (0.23 ms) sooner. No setting: nothing is left that the
+  old way does better. Not on a phone yet. Tests: `echoes_that_move`, `the_channel_from_the_pilots`; the synthetic
+  transmitter sends the pilots as a VTX does (it drew the scattered ones' signs at random, which is why no test
+  could show any of this). Scripts: `logs/tghdz` in the worktree video-feed-issues-0a1855.
+- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`; since "The scattered pilots", above,
+  nothing is unwrapped, and the comb carrier at the DC is on the line between its neighbours; what follows is how it
+  was found, and its numbers are the estimate's before that): the 8812BU's DC canceller leaves a
   notch at the samples' 0 Hz (a high pass of one pole, 3 dB down at 28 kHz at 0 dB of gain: "The adapter's DC
   filter, taken out", below), and the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The
   equalizer has the channel's rotation per comb carrier from the scattered pilots squared (their signs are unknown), so
@@ -948,9 +996,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   the narrow): one carrier away about 3 dB and 45 degrees, the two sides turned opposite ways. The scattered pilots are
   8 carriers apart, so the channel estimate ran straight over it, and the carriers there were equalized as if it were
   not there (the diagonal stripes of carriers weak in every symbol, and the colour blocks at the adapter's centre that
-  keep going wrong, below). Now the pilots' squares are divided by H^2 before they are interpolated, and the gains of
+  keep going wrong, below). Now the pilots are divided by H before they are interpolated, and the gains of
   the carriers within 64 of the DC by H (1 / H held to 10 dB: the carriers nearer than q / 3 are all but erased; the
-  per-carrier doubts take those), and the data link's three cells likewise. The watch and the scan's try take it out at
+  per-carrier doubts take those) (the data link's three cells among them). The watch and the scan's try take it out at
   `hdz::kDcCornerHz` (28 kHz), and the watch tests' banks carry it, as the adapter's do; `hdz_replay` takes it out by
   default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
   adapter; `kp_gen --hdz` puts it on its recordings, as the adapter would. Measured. Synthetic (`kp_hdz_tests`

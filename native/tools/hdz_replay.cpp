@@ -79,7 +79,7 @@ struct Args {
   double offset = -1.98e6, start = 0, seconds = 1e30;
   std::optional<double> snr;  // --snr
   double b_noise_db = 0;      // --b-noise-db
-  int avg = 8;
+  int avg = hdz::kAvgCycles;
   std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
   int strips = 0;   // --strips
