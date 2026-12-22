@@ -6,11 +6,11 @@
 // signal's strength. Its colour gets paler the less sure that is, and there is none where there is no burst.
 //
 // PAL: by a PLL that follows the bursts line by line, and its small frequency error with it; and a colour killer that
-// says whether there is colour. The burst's +-45 degree swing gives each line's V switch. A signal whose sync is noisy
-// has no colour: its bursts are mostly noise. (The other way wants the lines' V switch from more than one line.) The
-// drift is kept within kDriftMost: 0.3 rad a line, 750 Hz, well inside what the PLL pulls back from (about 1.5; from 2 or
-// so it slips cycles for ever) and far over what two crystals give (some tens of ppm each). That is all that bounds it
-// where bursts are followed through noise.
+// says whether there is colour. The burst's +-45 degree swing gives each line's V switch. A signal whose sync is
+// noisy has no colour: its bursts are mostly noise. (The other way wants the lines' V switch from more than one
+// line.) The drift is kept within kDriftMost: 0.3 rad a line, 750 Hz, well inside what the PLL pulls back from (about
+// 1.5; from 2 or so it slips cycles for ever) and far over what two crystals give (some tens of ppm each). That is
+// all that bounds it where bursts are followed through noise.
 //
 // The PLL follows two lines' bursts at a time. Which of its two bursts a line has is read from the side
 // of the reference the burst lies on, which is right within 45 degrees of the subcarrier. Followed line by line by
@@ -86,9 +86,9 @@ public:
     _noise = noise;
     _pal = pal;
   }
-  // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). A signal whose sync is noisier than kSnrOff
-  // has no colour in PAL (its bursts' phase is mostly the noise's), and in NTSC its colour is a noisy one's (calm). Judged over
-  // a tenth of a second or so, as the front end's channel filter is.
+  // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). A signal whose sync is noisier than
+  // kSnrOff has no colour in PAL (its bursts' phase is mostly the noise's), and in NTSC its colour is a noisy one's
+  // (calm). Judged over a tenth of a second or so, as the front end's channel filter is.
   void sync_snr(float snr) {
     _noise.update(snr, 0.02f);
     _snr = _snr > 0 ? _snr + 0.1f * (snr - _snr) : snr;
@@ -112,8 +112,8 @@ public:
 private:
   static constexpr float kSnrOff = 12, kSnrOn = 16;
   static constexpr int kLines = 128, kMin = 32;
-  // PAL: the reference follows each burst by kEachStep of its error, and its drift by kEachDrift of it; two lines' bursts
-  // together (see the top) by half of each.
+  // PAL: the reference follows each burst by kEachStep of its error, and its drift by kEachDrift of it; two lines'
+  // bursts together (see the top) by half of each.
   static constexpr double kEachStep = 0.2, kEachDrift = 0.01;
   static constexpr double kPairStep = kEachStep / 2, kPairDrift = kEachDrift / 2;
   static constexpr double kDriftMost = 0.3;  // rad a line: 750 Hz off the nominal subcarrier (see the top)
@@ -138,12 +138,12 @@ private:
     }
   };
   static constexpr Calm kNoisyCalm{0.1f, 3};  // a noisy signal's colour is drawn this calm
-  // A moderately noisy signal's is drawn calm too, the more the noisier the sync: not at all at a sync snr of kEachHi and
-  // over, at the most (kEachCalm) at kEachLo and under. Measured on a still scene against the mean of 200 of its
-  // pictures (its true colours): one recording at sync snr 27 had its colour error go from 13.1 to 5.2 at that strength
-  // (stronger smoothing gained little more and blurred more), a clean one with noise added from 13.7 to 5.3 at snr 29 and
-  // from 8.2 to 3.8 at 44, while the blur at colour edges doubles (2.9 to 5.7) at any snr. A clean signal (snr 57 there)
-  // keeps its sharp colour.
+  // A moderately noisy signal's is drawn calm too, the more the noisier the sync: not at all at a sync snr of kEachHi
+  // and over, at the most (kEachCalm) at kEachLo and under. Measured on a still scene against the mean of 200 of its
+  // pictures (its true colours): one recording at sync snr 27 had its colour error go from 13.1 to 5.2 at that
+  // strength (stronger smoothing gained little more and blurred more), a clean one with noise added from 13.7 to 5.3
+  // at snr 29 and from 8.2 to 3.8 at 44, while the blur at colour edges doubles (2.9 to 5.7) at any snr. A clean
+  // signal (snr 57 there) keeps its sharp colour.
   static constexpr Calm kEachCalm{0.3f, 2};
   static constexpr float kEachHi = 50, kEachLo = 30;
   // The noise filter goes by the colour's own noise, which the sync does not show: an FM signal's noise grows with the
@@ -171,8 +171,8 @@ private:
   bool _on = false;
   float _snr = 0;                // the sync's snr lately (0: not known)
   // PAL's PLL: its drift, rad a line; the line of the last burst (-1: none yet) and that burst, against the reference
-  // predicted for its line; the bursts' amplitude, MHz, smoothed; and the colour killer's count, up with a good burst and
-  // down two with a bad one
+  // predicted for its line; the bursts' amplitude, MHz, smoothed; and the colour killer's count, up with a good burst
+  // and down two with a bad one
   double _dphi = 0;
   int64_t _last_line = -1;
   std::complex<float> _last_d{};

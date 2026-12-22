@@ -1,9 +1,9 @@
 // kp_burst_lock_tests: the colour reference by itself (burst_lock.h), on bursts made here (ctest: "burst_lock.*"):
-// how calm a moderately noisy signal's colour is drawn, how far its noise is filtered, and what passes for a noisy one;
-// that the reference comes through noise and fades, is found on a noisy signal, and follows a subcarrier that jumps, told
-// of it or not; that a camera without colour stays grey; and that PAL's reference is not held half a turn off. (The
-// decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.)
-// Its checks and its noise are decoder_tests.h's.
+// how calm a moderately noisy signal's colour is drawn, how far its noise is filtered, and what passes for a noisy
+// one; that the reference comes through noise and fades, is found on a noisy signal, and follows a subcarrier that
+// jumps, told of it or not; that a camera without colour stays grey; and that PAL's reference is not held half a turn
+// off. (The decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.) Its checks and its noise are
+// decoder_tests.h's.
 //
 //   kp_burst_lock_tests              every case; exits 1 if any fails
 //   kp_burst_lock_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -54,10 +54,11 @@ static void the_noise_filter_goes_by_the_colours_own_noise() {
   CHECK(at(0.08f).filter == 1 && std::fabs(at(0.08f).power - 0.0004f) < 1e-6f);
 }
 
-// A signal's colour is as noisy as its bursts too, not only as its sync (BurstLock: behind the channel filter the sync's
-// snr rises much more than the colour's). A sync at an snr of 40, moderately noisy, and bursts of 0.25 MHz: with a
-// thirtieth of their power as the colour path's noise over them, drawn as such a signal's; as much noise as burst, as a
-// noisy one's; 2.5 times the noise, not yet, having begun clean (it goes under 2). PAL is never drawn calm.
+// A signal's colour is as noisy as its bursts too, not only as its sync (BurstLock: behind the channel filter the
+// sync's snr rises much more than the colour's). A sync at an snr of 40, moderately noisy, and bursts of 0.25 MHz:
+// with a thirtieth of their power as the colour path's noise over them, drawn as such a signal's; as much noise as
+// burst, as a noisy one's; 2.5 times the noise, not yet, having begun clean (it goes under 2). PAL is never drawn
+// calm.
 static void the_colour_goes_by_its_bursts_as_well() {
   const auto noisy = [](float noise, bool pal) {
     BurstLock b;
@@ -73,7 +74,8 @@ static void the_colour_goes_by_its_bursts_as_well() {
   CHECK(ok);
   if (shown(ok))
     std::fprintf(stderr, "  bursts 31 times the noise: %s; as much as the noise: %s; 2.5 times: %s; PAL as much: %s\n",
-                 clean ? "noisy" : "clean", snowy ? "noisy" : "clean", between ? "noisy" : "clean", pal ? "noisy" : "clean");
+                 clean ? "noisy" : "clean", snowy ? "noisy" : "clean", between ? "noisy" : "clean",
+                 pal ? "noisy" : "clean");
 }
 
 // ---------------------------------------------------------------------------------------- the reference in noise
@@ -141,11 +143,11 @@ struct Bursts {
 
 constexpr uint64_t kSeeds = 0x9e3779b97f4a7c15ull;
 
-// Colour comes back at once after a long stretch of a signal at the noise (an LG G7 stayed grey for 70 s at full strength
-// after one, until a retune: the drift of a reference that followed the noise had walked off). A subcarrier 0.02 rad a
-// line off the nominal (that G7's VTX): clean for half a second, 30 s of bursts a tenth the size of their noise with the
-// sync noisy, then clean again. For each of sixteen runs of noise: colour before, none at the stretch's end, and back
-// within a quarter of a second with the reference on the bursts.
+// Colour comes back at once after a long stretch of a signal at the noise (an LG G7 stayed grey for 70 s at full
+// strength after one, until a retune: the drift of a reference that followed the noise had walked off). A subcarrier
+// 0.02 rad a line off the nominal (that G7's VTX): clean for half a second, 30 s of bursts a tenth the size of their
+// noise with the sync noisy, then clean again. For each of sixteen runs of noise: colour before, none at the
+// stretch's end, and back within a quarter of a second with the reference on the bursts.
 static void back_after_noise(bool pal) {
   int64_t slowest = 0;
   double worst = 0;
@@ -171,8 +173,10 @@ static void back_after_noise(bool pal) {
   }
   CHECK(ok);
   if (shown(ok))
-    std::fprintf(stderr, "  30 s through noise%s: colour back within %lld lines (the slowest of 16 runs), the reference "
-                 "at most %.3f rad off\n", pal ? ", PAL" : "", (long long)slowest, worst);
+    std::fprintf(stderr,
+                 "  30 s through noise%s: colour back within %lld lines (the slowest of 16 runs), the reference "
+                 "at most %.3f rad off\n",
+                 pal ? ", PAL" : "", (long long)slowest, worst);
 }
 static void colour_comes_back_after_long_noise() { back_after_noise(false); }
 // PAL's bursts are followed line by line whatever the noise, which makes a random walk of the drift: kDriftMost alone
@@ -193,7 +197,9 @@ static void a_fade_is_come_through() {
     worst = std::max({worst, before, r.furthest});
   }
   CHECK(ok);
-  if (shown(ok)) std::fprintf(stderr, "  a fade of 6000 lines: the reference at most %.2f rad off either side of it (32 runs)\n", worst);
+  if (shown(ok))
+    std::fprintf(stderr, "  a fade of 6000 lines: the reference at most %.2f rad off either side of it (32 runs)\n",
+                 worst);
 }
 
 // A noisy signal comes into colour, wherever its subcarrier is: bursts as large as their noise from the start, on the
@@ -212,8 +218,10 @@ static void a_noisy_signal_comes_into_colour() {
     const bool ok = worst < 0.6 && grey < kSecond;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  a noisy signal %.2f rad a line off: without colour until line %lld at most, the reference "
-                   "from a second on at most %.2f rad off (32 runs)\n", dphi, (long long)grey, worst);
+      std::fprintf(stderr,
+                   "  a noisy signal %.2f rad a line off: without colour until line %lld at most, the reference "
+                   "from a second on at most %.2f rad off (32 runs)\n",
+                   dphi, (long long)grey, worst);
   }
 }
 
@@ -252,9 +260,10 @@ static void a_subcarrier_that_jumps_is_followed() {
   }
 }
 
-// Another camera comes on, whose subcarrier is elsewhere and runs on otherwise as well, 25 to 125 Hz from the last one's, and
-// the decoder says so: the reference is on it at once, for a clean signal and a fair one, not a second later. (It is as
-// unsure of the drift then as at the start: 29 lines at the most. As sure of it as before, 96 and more.)
+// Another camera comes on, whose subcarrier is elsewhere and runs on otherwise as well, 25 to 125 Hz from the last
+// one's, and the decoder says so: the reference is on it at once, for a clean signal and a fair one, not a second
+// later. (It is as unsure of the drift then as at the start: 29 lines at the most. As sure of it as before, 96 and
+// more.)
 static void another_cameras_subcarrier_is_followed() {
   constexpr Lines kFair{40, 0.25f, 0.05, 0.0125f};
   int64_t slowest = 0;
@@ -263,7 +272,8 @@ static void another_cameras_subcarrier_is_followed() {
       for (uint64_t seed = 1; seed <= 4; seed++) {
         Bursts s(0.03, kSeeds * seed);
         s.run(2 * kSecond, l);
-        s.jump = 1.0 + 0.7 * static_cast<double>(seed) - by * static_cast<double>(s.line);  // (from here on another line)
+        s.jump =
+            1.0 + 0.7 * static_cast<double>(seed) - by * static_cast<double>(s.line);  // (from here on another line)
         s.dphi += by;
         s.lock.moved();
         int64_t last = 0;
@@ -280,8 +290,8 @@ static void another_cameras_subcarrier_is_followed() {
 }
 
 // Reflections turn a clean signal's bursts for some tens of lines and let them go again, by as much as a radian and a
-// half: that is no jump. The reference is back within 0.3 rad 100 lines after each of twenty such spells, and never takes
-// the picture's colour half a turn round.
+// half: that is no jump. The reference is back within 0.3 rad 100 lines after each of twenty such spells, and never
+// takes the picture's colour half a turn round.
 static void bursts_turned_for_a_while_are_no_jump() {
   Bursts s(0.02, kSeeds);
   s.run(kSecond, kClean);
@@ -299,8 +309,10 @@ static void bursts_turned_for_a_while_are_no_jump() {
   }
   CHECK(after < 0.3 && most < 1.5);
   if (shown(after < 0.3 && most < 1.5))
-    std::fprintf(stderr, "  bursts turned by 1.5 rad for 40 lines at a time: the reference up to %.2f rad with them, %.2f "
-                 "100 lines later\n", most, after);
+    std::fprintf(stderr,
+                 "  bursts turned by 1.5 rad for 40 lines at a time: the reference up to %.2f rad with them, %.2f "
+                 "100 lines later\n",
+                 most, after);
 }
 
 // ---------------------------------------------------------------------------------------- a camera without colour
@@ -308,8 +320,8 @@ static void bursts_turned_for_a_while_are_no_jump() {
 // How strong the picture's colour is drawn, of what it is with a clean signal's bursts of 0.25 MHz.
 static double strength(const BurstLock &b) { return b.on() ? 0.25 / b.size() : 0; }
 
-// A camera that sends no burst: grey, however noisy it gets (the noise in its place is no colour), from the start and after
-// one with colour. And a noisy signal that has a burst, as large as its noise, keeps most of its colour.
+// A camera that sends no burst: grey, however noisy it gets (the noise in its place is no colour), from the start and
+// after one with colour. And a noisy signal that has a burst, as large as its noise, keeps most of its colour.
 static void a_camera_without_colour_stays_grey() {
   const auto most = [](Bursts &s, const Lines &l, int64_t lines) {
     double m = 0;

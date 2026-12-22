@@ -508,7 +508,8 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
     if (filter) _noise_filter.colour(_u.data(), _v.data(), mid.yl.data(), mid.noise, filter_on);
-    if (calm) _cells.smooth(_u.data() + kPre, _v.data() + kPre, mid.k_uv, mid.noise.power, mid.at.field, mid.at.k, runs_on);
+    if (calm)
+      _cells.smooth(_u.data() + kPre, _v.data() + kPre, mid.k_uv, mid.noise.power, mid.at.field, mid.at.k, runs_on);
     if (_filter.on()) size_by_brightness(mid);
     const T *y = rolled_off();
     const float edge = _roll ? _roll_mhz : kEdgeMhz;

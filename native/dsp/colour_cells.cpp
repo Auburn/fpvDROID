@@ -60,8 +60,8 @@ template <typename N> void ColourCells<N>::compare(const Row &last, bool known, 
     store4(sv + 2 + c, w * (load4(mv + c) - load4(last.v + c)));
     store4(sw + 2 + c, w);
   }
-  // (over the cells about each; fewer at the row's ends. What lies past the last cell is no cell's, and measure() has it in
-  // its sums there)
+  // (over the cells about each; fewer at the row's ends. What lies past the last cell is no cell's, and measure() has
+  // it in its sums there)
   static_assert(kChangedCells == 5);
   for (float *s : {su, sv, sw}) std::fill_n(s, 2, 0.f), std::fill(s + 2 + _cells, s + span, 0.f);
   const auto five = [](const float *s) { return load4(s) + load4(s + 1) + load4(s + 2) + load4(s + 3) + load4(s + 4); };
@@ -89,7 +89,8 @@ void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, int field, int
   compare(last, known, walk);
   // The filter: what the row above and the last field say, by how sure either still is, and then the row's own word.
   // (With neither: any colour, about grey.)
-  const float by_above = runs_on ? 1.f : 0.f, by_last = known ? 1.f : 0.f, by_none = runs_on || known ? 0.f : 1 / kAnyColour;
+  const float by_above = runs_on ? 1.f : 0.f, by_last = known ? 1.f : 0.f,
+              by_none = runs_on || known ? 0.f : 1 / kAnyColour;
   const float both = runs_on && known ? kNotTwo : 1.f, back = 1 / scale;
   for (size_t c = 0; c < m; c += 4) {
     const v4f wa = by_above / (load4(above.p + c) + kRowWalk);
@@ -107,7 +108,8 @@ void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, int field, int
     store4(du + c, u1 * sure), store4(dv + c, v1 * sure);
   }
   // Drawn: from each cell to the next, with the row's own detail (its colour less its cells' means) on top
-  const v4f along[2] = {{0, 1.f / kCell, 2.f / kCell, 3.f / kCell}, {4.f / kCell, 5.f / kCell, 6.f / kCell, 7.f / kCell}};
+  const v4f along[2] = {{0, 1.f / kCell, 2.f / kCell, 3.f / kCell},
+                        {4.f / kCell, 5.f / kCell, 6.f / kCell, 7.f / kCell}};
   const auto between = [&](const float *a, int c, v4f t) { return a[c] + (a[c + 1] - a[c]) * t; };
   for (int c = 0; c + 1 < _cells; c++) {
     for (int j = 0; j < 2; j++) {

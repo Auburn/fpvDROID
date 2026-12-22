@@ -135,16 +135,16 @@ private:
   // The grid goes this much of the way to where the fold has the pulse, at every look (every fourth line), while it is
   // not known to be right; and the line period with it, until a long stretch of lines has shown it (_long_ok).
   static constexpr double kSteer = 1.0 / 16;
-  // From there on: a camera's line clock is as steady as its crystal, so what a look finds is nearly all noise. kSettle
-  // looks after the grid was put where it is the steps get smaller, to the k-th look since 1 / k of the way, as the mean
-  // of them all would, down to kLeastSteer; and with it right to begin with (the signal has only got weak) they are that
-  // small from the first. The period follows too, critically damped at first and a tenth of that (kSteady) once it has
-  // been followed for kPeriodLooks looks, within kPeriodMost of what the long stretch has: another camera's crystal is
-  // some tens of ppm off this one's, and one that warms up drifts. Where the looks' mean error is more than they scatter
-  // by (kOffBy times, and kOffUs), the grid is off after all, and the steps are larger again.
-  // MEASURED on two recorded flights, the line starts against the camera's own clock: off by more than 0.1 us 31 and 9
-  // lines in a hundred before, 16 and 4 since. With the period held still, as it was, a camera whose crystal was 10 ppm
-  // off this one's was drawn 1.3 us to the side for as long as it was weak; now 0.11.
+  // From there on: a camera's line clock is as steady as its crystal, so what a look finds is nearly all noise.
+  // kSettle looks after the grid was put where it is the steps get smaller, to the k-th look since 1 / k of the way,
+  // as the mean of them all would, down to kLeastSteer; and with it right to begin with (the signal has only got
+  // weak) they are that small from the first. The period follows too, critically damped at first and a tenth of that
+  // (kSteady) once it has been followed for kPeriodLooks looks, within kPeriodMost of what the long stretch has:
+  // another camera's crystal is some tens of ppm off this one's, and one that warms up drifts. Where the looks' mean
+  // error is more than they scatter by (kOffBy times, and kOffUs), the grid is off after all, and the steps are
+  // larger again. MEASURED on two recorded flights, the line starts against the camera's own clock: off by more than
+  // 0.1 us 31 and 9 lines in a hundred before, 16 and 4 since. With the period held still, as it was, a camera whose
+  // crystal was 10 ppm off this one's was drawn 1.3 us to the side for as long as it was weak; now 0.11.
   static constexpr double kLeastSteer = 1.0 / 512, kSteady = 0.1, kPeriodMost = 200e-6;
   static constexpr int kSettle = 96, kPeriodLooks = 256, kManyLooks = 1 << 20;
   static constexpr double kOffBy = 3, kOffUs = 0.1;

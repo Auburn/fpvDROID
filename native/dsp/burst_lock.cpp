@@ -46,8 +46,8 @@ bool BurstLock::follow_pal(const Burst &burst, int64_t li, float depth, bool &pa
   return killer(!_noise.noisy && _mag > 0.08f * depth && _err < 0.5f);
 }
 
-// How calm the colour is drawn (NTSC). A noisy signal's, by its sync or by its bursts: kNoisyCalm. Else, with the sync's
-// snr known and under kEachHi: t of the way from sharp to kEachCalm, which it is at kEachLo and under.
+// How calm the colour is drawn (NTSC). A noisy signal's, by its sync or by its bursts: kNoisyCalm. Else, with the
+// sync's snr known and under kEachHi: t of the way from sharp to kEachCalm, which it is at kEachLo and under.
 Calm BurstLock::calm() const {
   if (_pal) return {};
   if (_noise.noisy || !_bursts.clean) return kNoisyCalm;

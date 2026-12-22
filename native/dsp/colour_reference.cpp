@@ -93,8 +93,8 @@ void ColourReference::keep(cf burst) {
   _in++;
 }
 
-// The burst's word on phase, drift and sway, by its worth against how sure each is. (Only what lies across the reference
-// says something of the phase: for a burst far off, no more than one a quarter turn off does.)
+// The burst's word on phase, drift and sway, by its worth against how sure each is. (Only what lies across the
+// reference says something of the phase: for a burst far off, no more than one a quarter turn off does.)
 void ColourReference::correct(cf at) {
   const cf d = turned(at, -_sway);
   _size += std::max(kLate, 1.f / static_cast<float>(_lines)) * (d.real() - _size);
@@ -112,8 +112,8 @@ void ColourReference::correct(cf at) {
   _phase = wrapped(_phase);
 }
 
-// Is the subcarrier somewhere else than the reference has it, and has been for a while? The phase and drift that explain
-// the blocks best, against how well the reference explains them.
+// Is the subcarrier somewhere else than the reference has it, and has been for a while? The phase and drift that
+// explain the blocks best, against how well the reference explains them.
 void ColourReference::search() {
   const int m = _filled;
   // each block against the reference as it runs now, and how many lines ago its middle was
@@ -133,8 +133,10 @@ void ColourReference::search() {
   const double lines = ago[m - 1] + kBlock / 2., step = M_PI / (2 * lines);
   const int from = static_cast<int>((-kReach - _drift) / step), to = static_cast<int>((kReach - _drift) / step);
   cf turn[kBlocks], by[kBlocks];  // each block's turn at the drift in hand, and from one drift to the next
-  for (int i = 0; i < m; i++)
-    turn[i] = std::polar(1.f, static_cast<float>(from * step * ago[i])), by[i] = std::polar(1.f, static_cast<float>(step * ago[i]));
+  for (int i = 0; i < m; i++) {
+    turn[i] = std::polar(1.f, static_cast<float>(from * step * ago[i]));
+    by[i] = std::polar(1.f, static_cast<float>(step * ago[i]));
+  }
   float best = 0;
   double drift = 0;
   cf sum{};
@@ -152,8 +154,8 @@ void ColourReference::search() {
   open(4 * r, 12 * r / (lines * lines), 6 * r / lines);
 }
 
-// How far the colour is to be believed: whole with a burst to speak of that is well out of the noise and a reference that
-// is sure of itself, paler with less, and none without.
+// How far the colour is to be believed: whole with a burst to speak of that is well out of the noise and a reference
+// that is sure of itself, paler with less, and none without.
 void ColourReference::judge(float depth) {
   const float size = std::max(_size, 1e-3f), least = kSmall * depth;
   float sure = std::clamp((size / std::max(least, 1e-6f) - kFaint) / (kPlain - kFaint), 0.f, 1.f);

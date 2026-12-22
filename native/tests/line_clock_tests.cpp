@@ -108,10 +108,11 @@ static void held_lines_count_alike_with_the_comb_filter() {
   }
 }
 
-// Held through a weak stretch, the grid goes only a little of the way to what each look at the fold has, and still follows
-// a camera whose crystal is not the one the line period was measured on (LineHold::steer): the picture is where it
-// belongs a second into the stretch, to 2 pixels (0.15 us), with lines 10 and 40 parts in a million longer or shorter from
-// where it begins, and with the same ones. (With the period held still, 10 put it 18 pixels to the side.)
+// Held through a weak stretch, the grid goes only a little of the way to what each look at the fold has, and still
+// follows a camera whose crystal is not the one the line period was measured on (LineHold::steer): the picture is
+// where it belongs a second into the stretch, to 2 pixels (0.15 us), with lines 10 and 40 parts in a million longer
+// or shorter from where it begins, and with the same ones. (With the period held still, 10 put it 18 pixels to the
+// side.)
 static void a_held_grid_follows_another_crystal() {
   constexpr double kWeak = 0.6, kEnd = 2.1;
   double place = 0;  // (with the same crystal, the first)
@@ -133,20 +134,23 @@ static void a_held_grid_follows_another_crystal() {
     for (int x = 0; x < 720; x++) {
       double column = 0;
       for (int row = 40; row < 440; row++) column += sum[static_cast<size_t>(row) * 720 + x];
-      mean.px[static_cast<size_t>(x) * 4 + 1] = static_cast<uint8_t>(std::lround(column / (400.0 * static_cast<double>(back))));
+      mean.px[static_cast<size_t>(x) * 4 + 1] =
+          static_cast<uint8_t>(std::lround(column / (400.0 * static_cast<double>(back))));
     }
     const double at = edge_of(mean, 0);
     if (ppm == 0) place = at;
     const bool ok = w.st.holding && w.st.rephases == 0 && back == 28 && std::fabs(at - place) < 2;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  held, lines %+.0f ppm longer: the edge at %.2f px (%.2f with the same ones), %llu re-phases\n",
+      std::fprintf(stderr,
+                   "  held, lines %+.0f ppm longer: the edge at %.2f px (%.2f with the same ones), %llu re-phases\n",
                    ppm, at, place, (unsigned long long)w.st.rephases);
   }
 }
 
-// Where the decoder has the held grid itself (DecoderStats::grid), against the lines as they were sent: a signal shrunk to
-// `left` of its size with noise of sd MHz from 0.6 s on, its lines ppm longer from there. From a second after that:
+// Where the decoder has the held grid itself (DecoderStats::grid), against the lines as they were sent: a signal
+// shrunk to `left` of its size with noise of sd MHz from 0.6 s on, its lines ppm longer from there. From a second
+// after that:
 struct Held {
   double rms = 0, most = 0;  // us off
   uint64_t rephases = 0;
@@ -167,7 +171,8 @@ static Held held_grid(double ppm, float left, float sd) {
   feed(fe, s, [&](size_t at) {
     const double g = fe.stats().grid, t = static_cast<double>(at) / kFs;
     if (!(g > 0)) return;
-    const double lines = g < from * T ? g / T : from + (g - from * T) / (T * longer), us = std::remainder(lines, 1.0) * kNtscTv.line_us;
+    const double lines = g < from * T ? g / T : from + (g - from * T) / (T * longer),
+                 us = std::remainder(lines, 1.0) * kNtscTv.line_us;
     if (t > 0.3 && t < kWeak - 0.05) steady += (us - steady) / ++m;
     if (t < kWeak + 1) return;
     h.rms += (us - steady) * (us - steady), h.most = std::max(h.most, std::fabs(us - steady)), n++;
@@ -177,24 +182,27 @@ static Held held_grid(double ppm, float left, float sd) {
 }
 
 // A held grid lies still: the steps it goes in to where each look has the hsync get as small as the mean of them all
-// (LineHold::steer), and are larger again only where that is not where the lines are. On a steady signal it is within 0.015
-// us of the lines, rms (0.008; 0.038 in steps of a sixteenth throughout). And on one so faint that a look hardly shows the
-// hsync, from another camera at that, its lines 25 ppm longer, within 0.2 (0.12). (With such looks left out of the count of
-// what the grid is off by, it settled 3 us to the side for good.)
+// (LineHold::steer), and are larger again only where that is not where the lines are. On a steady signal it is within
+// 0.015 us of the lines, rms (0.008; 0.038 in steps of a sixteenth throughout). And on one so faint that a look
+// hardly shows the hsync, from another camera at that, its lines 25 ppm longer, within 0.2 (0.12). (With such looks
+// left out of the count of what the grid is off by, it settled 3 us to the side for good.)
 static void a_held_grid_lies_still_where_the_lines_are() {
   const Held steady = held_grid(0, 0.5f, 1.6f), faint = held_grid(25, 0.3f, 4);
-  const bool ok = steady.rms < 0.015 && steady.rephases == 0 && faint.rms < 0.2 && faint.most < 0.6 && faint.rephases == 0;
+  const bool ok =
+      steady.rms < 0.015 && steady.rephases == 0 && faint.rms < 0.2 && faint.most < 0.6 && faint.rephases == 0;
   CHECK(ok);
   if (shown(ok))
-    std::fprintf(stderr, "  a held grid: %.4f us off the lines (rms), %.3f at the most; on a faint signal with lines 25 ppm longer %.3f, "
-                 "%.2f\n", steady.rms, steady.most, faint.rms, faint.most);
+    std::fprintf(stderr,
+                 "  a held grid: %.4f us off the lines (rms), %.3f at the most; on a faint signal with lines 25 ppm "
+                 "longer %.3f, %.2f\n",
+                 steady.rms, steady.most, faint.rms, faint.most);
 }
 
-// Nor is a held grid moved by pulses that are no hsyncs (Decoder::on_hsync). Six of an hsync's length nearly a line apart
-// come up now and then, in noise or by something in the picture: a faint signal with nine such in a row, every one a
-// microsecond further along its line, in place of the lines' own hsyncs, ten times over: the grid stays. (By six of them to
-// 3 % of a line, as it is for a period that is not known, it went with them every time.) And none by noise alone, in 5 s
-// each of two faintnesses. A signal that has really moved is still found (weak_signal_tests:
+// Nor is a held grid moved by pulses that are no hsyncs (Decoder::on_hsync). Six of an hsync's length nearly a line
+// apart come up now and then, in noise or by something in the picture: a faint signal with nine such in a row, every
+// one a microsecond further along its line, in place of the lines' own hsyncs, ten times over: the grid stays. (By
+// six of them to 3 % of a line, as it is for a period that is not known, it went with them every time.) And none by
+// noise alone, in 5 s each of two faintnesses. A signal that has really moved is still found (weak_signal_tests:
 // a_block_missing_from_a_weak_signal).
 static void stray_pulses_move_no_held_grid() {
   const Signal clean = video(5.0, on_the_grid, nullptr);
@@ -203,9 +211,9 @@ static void stray_pulses_move_no_held_grid() {
     const bool ok = st.rephases == 0 && st.acquisitions == 1 && st.holds >= 1;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  held, %s: %llu re-phases, %llu acquisitions, %llu of %llu lines found their hsync\n", what,
-                   (unsigned long long)st.rephases, (unsigned long long)st.acquisitions, (unsigned long long)st.lines_locked,
-                   (unsigned long long)st.lines);
+      std::fprintf(stderr, "  held, %s: %llu re-phases, %llu acquisitions, %llu of %llu lines found their hsync\n",
+                   what, (unsigned long long)st.rephases, (unsigned long long)st.acquisitions,
+                   (unsigned long long)st.lines_locked, (unsigned long long)st.lines);
   };
   Signal s = faded(clean, 0.4, 5.0, 0.5f, 1.2f);
   const auto faint = [](float level) { return 0.5f + 0.5f * (level - 0.5f); };

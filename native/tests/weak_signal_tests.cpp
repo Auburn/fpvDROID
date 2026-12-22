@@ -419,11 +419,12 @@ static void a_clean_signal_reads_clean() {
                  b.sync_snr, c.sync_snr, d.sync_snr);
 }
 
-// A noisy signal keeps its colour, though one line's burst is mostly noise then (colour_reference.h): the same hue as the
-// clean signal's, and the paler the larger the noise: three quarters of its strength (0.76 and more) and half of it (0.52)
-// where the noise through the colour path is some three times the burst. With the comb filter it is paler, 0.58 and 0.35 and
-// more, and the coloured snow is out of it as well (colour_cells.h): red less green of a pixel is within some 14 levels of
-// the picture's (rms), where the line's own colour, as it comes, is 77 and 119 off. A noisy signal without a burst gets no colour from its noise.
+// A noisy signal keeps its colour, though one line's burst is mostly noise then (colour_reference.h): the same hue as
+// the clean signal's, and the paler the larger the noise: three quarters of its strength (0.76 and more) and half of
+// it (0.52) where the noise through the colour path is some three times the burst. With the comb filter it is paler,
+// 0.58 and 0.35 and more, and the coloured snow is out of it as well (colour_cells.h): red less green of a pixel is
+// within some 14 levels of the picture's (rms), where the line's own colour, as it comes, is 77 and 119 off. A noisy
+// signal without a burst gets no colour from its noise.
 static void a_noisy_signal_keeps_its_colour() {
   for (const double hue : {0.6, 2.4, 4.4}) {
    for (const bool comb : {false, true}) {
@@ -443,7 +444,8 @@ static void a_noisy_signal_keeps_its_colour() {
       const auto [r1, b1] = tint(got, 16);
       const double turn = std::fabs(std::remainder(std::atan2(b1, r1) - std::atan2(b0, r0), 2 * M_PI));
       left[i] = std::hypot(r1, b1) / std::max(size0, 1e-9);
-      double sum = 0, count = 0;  // (how far a pixel's red less green is from the pictures' mean, in the pictures' middle)
+      // (how far a pixel's red less green is from the pictures' mean, in the pictures' middle)
+      double sum = 0, count = 0;
       for (size_t p = got.size() - std::min<size_t>(got.size(), 16); p < got.size(); p++)
         for (size_t y = 100; y < 380; y++)
           for (size_t x = 100; x < 620; x++) {
@@ -454,10 +456,13 @@ static void a_noisy_signal_keeps_its_colour() {
       const bool one = st.colour && got.size() + 2 >= whole.size() && turn < 0.3 && (!comb || scatter < 20);
       ok = ok && one;
       if (shown(one))
-        std::fprintf(stderr, "  colour in noise %.1f MHz, hue %.1f: clean red-green %+.0f blue-green %+.0f; noisy %+.0f %+.0f "
-                     "(%.0f %% of the size, %.2f rad off), comb filter %s: a pixel's %.1f off the mean; colour %s, %zu pictures "
-                     "of %zu\n", sd, hue, r0, b0, r1, b1, 100 * left[i], turn, comb ? "on" : "off", scatter,
-                     st.colour ? "on" : "off", got.size(), whole.size());
+        std::fprintf(
+            stderr,
+            "  colour in noise %.1f MHz, hue %.1f: clean red-green %+.0f blue-green %+.0f; noisy %+.0f %+.0f "
+            "(%.0f %% of the size, %.2f rad off), comb filter %s: a pixel's %.1f off the mean; colour %s, %zu pictures "
+            "of %zu\n",
+            sd, hue, r0, b0, r1, b1, 100 * left[i], turn, comb ? "on" : "off", scatter, st.colour ? "on" : "off",
+            got.size(), whole.size());
       i++;
     }
     CHECK(ok);
@@ -468,9 +473,9 @@ static void a_noisy_signal_keeps_its_colour() {
   CHECK(!grey.colour && grey.holding);
 }
 
-// The colours are right again two pictures after a jump that nobody told the decoder of: a noisy signal with a block of
-// samples missing on the way, as long as leaves the subcarrier half a turn round, green for red. The colour's reference is
-// told of it as the grid is re-phased (BurstLock::moved), and finds it by itself if not.
+// The colours are right again two pictures after a jump that nobody told the decoder of: a noisy signal with a block
+// of samples missing on the way, as long as leaves the subcarrier half a turn round, green for red. The colour's
+// reference is told of it as the grid is re-phased (BurstLock::moved), and finds it by itself if not.
 static void a_noisy_signals_colours_after_a_jump() {
   constexpr size_t kGone = 4093;  // (732.55 cycles of the subcarrier)
   constexpr double kAt = 0.6;
@@ -488,7 +493,9 @@ static void a_noisy_signals_colours_after_a_jump() {
   const bool ok = w.st.rephases == 1 && after.size() == 4 && turn < 0.3 && left > 0.5;
   CHECK(ok);
   if (shown(ok))
-    std::fprintf(stderr, "  the colours of the 3rd to 6th picture after a jump: %.2f rad off, %.0f %% of their strength; %llu re-phases\n",
+    std::fprintf(stderr,
+                 "  the colours of the 3rd to 6th picture after a jump: %.2f rad off, %.0f %% of their strength; %llu "
+                 "re-phases\n",
                  turn, 100 * left, (unsigned long long)w.st.rephases);
 }
 

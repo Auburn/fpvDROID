@@ -1,19 +1,20 @@
-// fpvDROID decoder: a noisy signal's colour, in cells of the picture (NTSC, with the comb filter: LineSeparator::draw has
-// it done to each row BurstLock::calm says is noisy).
+// fpvDROID decoder: a noisy signal's colour, in cells of the picture (NTSC, with the comb filter: LineSeparator::draw
+// has it done to each row BurstLock::calm says is noisy).
 //
-// Coloured snow is as fine as the colour filter lets it be, a megahertz and more across, and another on every line and in
-// every field. The picture's colours change slowly along a row, from row to row and from field to field. So the colour is
-// taken in cells of kCell pixels, the mean over kWindow pixels about each cell's start, and each cell is followed by a
-// Kalman filter, down the field and from the last field to this one: what the row above and the last field have there,
-// each for as much as it is still worth, and the row's own for as much as its noise leaves of it. The colour is drawn as
-// a straight line from each cell to the next, paler where even all of that together is unsure.
-//  - Detail finer than a cell is put back on top as far as the pixels under it are spread wider than noise spreads them.
-//  - The picture moves, and its light changes. Where a row's colour over a few cells is off what the last field had there by
-//    more than their noise, the last field counts for less.
-// MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (colour_reference.h): the colour's
-// error against the scene 11.1 to 9.4 and 12.1 to 10.7 levels. A coloured box moving 9 and 14 pixels a field leaves 13 %
-// of its colour behind after four fields 10 dB over the noise and 19 % at 5 dB; the smoothing along the row and down the
-// field alone that this took the place of, 16 and 25 %.
+// Coloured snow is as fine as the colour filter lets it be, a megahertz and more across, and another on every line
+// and in every field. The picture's colours change slowly along a row, from row to row and from field to field. So
+// the colour is taken in cells of kCell pixels, the mean over kWindow pixels about each cell's start, and each cell
+// is followed by a Kalman filter, down the field and from the last field to this one: what the row above and the last
+// field have there, each for as much as it is still worth, and the row's own for as much as its noise leaves of it.
+// The colour is drawn as a straight line from each cell to the next, paler where even all of that together is unsure.
+//  - Detail finer than a cell is put back on top as far as the pixels under it are spread wider than noise spreads
+//    them.
+//  - The picture moves, and its light changes. Where a row's colour over a few cells is off what the last field had
+//    there by more than their noise, the last field counts for less.
+// MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (colour_reference.h): the
+// colour's error against the scene 11.1 to 9.4 and 12.1 to 10.7 levels. A coloured box moving 9 and 14 pixels a field
+// leaves 13 % of its colour behind after four fields 10 dB over the noise and 19 % at 5 dB; the smoothing along the
+// row and down the field alone that this took the place of, 16 and 25 %.
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -28,17 +29,17 @@ template <typename N> class ColourCells {
 public:
   // width: the picture's pixels. Everything is forgotten.
   void set_width(int width);
-  // Row k of a field of this kind, in its turn: its colour u, v, from the picture's first pixel on, in place. There are to
-  // be kWindow / 2 pixels of the line before that one, and kWindow after the last. scale: from the row's units to U and
-  // V's, black to white; noise: the colour path's noise, a pixel (the row's units, mean square). runs_on: the row above in
-  // the field came here last; else this one starts over.
+  // Row k of a field of this kind, in its turn: its colour u, v, from the picture's first pixel on, in place. There
+  // are to be kWindow / 2 pixels of the line before that one, and kWindow after the last. scale: from the row's units
+  // to U and V's, black to white; noise: the colour path's noise, a pixel (the row's units, mean square). runs_on:
+  // the row above in the field came here last; else this one starts over.
   void smooth(T *u, T *v, float scale, float noise, int field, int64_t k, bool runs_on);
 
 private:
   static constexpr int kCell = 8, kWindow = 24;
   static constexpr int kRows = 300;
-  // The noise in a cell's mean, U and V together, of the noise in the row: as in a burst's (ColourReference), but that the
-  // line's own is by the cell's spread.
+  // The noise in a cell's mean, U and V together, of the noise in the row: as in a burst's (ColourReference), but
+  // that the line's own is by the cell's spread.
   static constexpr float kOwnNoise = 0.16f, kUsualNoise = 0.035f;
   // How far colours go from one row to the next, and from one field to the next (U and V, black to white, squared), and
   // how far from grey they are to begin with (kAnyColour). MEASURED, as all of these here, on two weak links with the
@@ -48,15 +49,15 @@ private:
   // The row above and the last field are not two witnesses (the row above has the last field in it): together this much
   // less sure than two would be. (As two, 19 and 34 % of the pictures had patches of a wrong hue, for 0 and 11 %.)
   static constexpr float kNotTwo = 1.5f;
-  // As unsure as this: half as strong. (All of it as strong, the colours have 0.86 of their strength, for 0.79, and 12 %
-  // more of the noise.)
+  // As unsure as this: half as strong. (All of it as strong, the colours have 0.86 of their strength, for 0.79, and
+  // 12 % more of the noise.)
   static constexpr float kPaler = 0.01f;
   // Fine detail is what a cell's spread has over the noise's own, and less of it the noisier the row (4 % less noise so
   // where the signal is weakest).
   static constexpr float kDetailLess = 100;
-  // The last field's colour is another: by what the row is off it over kChangedCells cells, more than kChanged times the
-  // noise's. Then it is that much less sure (kDoubt times): a change of the light 8 dB over the noise is 0.86 of the way
-  // there in the first field, for 0.68.
+  // The last field's colour is another: by what the row is off it over kChangedCells cells, more than kChanged times
+  // the noise's. Then it is that much less sure (kDoubt times): a change of the light 8 dB over the noise is 0.86 of
+  // the way there in the first field, for 0.68.
   static constexpr float kChanged = 16, kDoubt = 2;
   static constexpr int kChangedCells = 5;
 
