@@ -57,11 +57,11 @@ object Skin {
 }
 
 /**
- * How much larger than on a phone everything is drawn on [screen]: 1 on a phone, up to 1.15 on a tablet. A tablet
+ * How much larger than on a phone everything is drawn on [screen]: 1 on a phone, up to 1.2 on a tablet. A tablet
  * keeps at least [MenuView.TABLET_MIN_WIDTH_DP] of scaled smallest width, so it never drops to the phone layout.
  */
 fun uiScale(screen: Configuration): Float =
-    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.15f)
+    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.2f)
 
 /** Raises this activity's density by [uiScale]; call it from attachBaseContext. */
 fun ContextThemeWrapper.drawLargerOnATablet() {
@@ -207,19 +207,20 @@ class PreviewTile(ctx: Context) : View(ctx) {
         paint.color = Color.argb(46, 255, 255, 255)
         box.set(half, half, w - half, h - half)
         c.drawRoundRect(box, radius - half, radius - half, paint)
-        // bottom right, on a dark disc: four corners of a square pointing out
-        val r = dp(13f)
-        val cx = w - dp(8f) - r
-        val cy = h - dp(8f) - r
+        // bottom right, on a dark disc: four corners of a square pointing out. Its size follows the preview width.
+        val controlScale = (w / dp(CONTROL_BASE_WIDTH_DP)).coerceAtLeast(1f)
+        val r = dp(13f * controlScale)
+        val cx = w - dp(8f * controlScale) - r
+        val cy = h - dp(8f * controlScale) - r
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(150, 10, 12, 15)
         c.drawCircle(cx, cy, r, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1.6f)
+        paint.strokeWidth = dp(1.6f * controlScale)
         paint.strokeCap = Paint.Cap.ROUND
         paint.color = Color.WHITE
-        val a = dp(4.5f)
-        val arm = dp(2.8f)
+        val a = dp(4.5f * controlScale)
+        val arm = dp(2.8f * controlScale)
         for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
             val x = cx + sx * a
             val y = cy + sy * a
@@ -230,6 +231,8 @@ class PreviewTile(ctx: Context) : View(ctx) {
 
     companion object {
         const val RADIUS_DP = 14f
+        /** Width of the original phone preview; overlay controls grow relative to this width. */
+        const val CONTROL_BASE_WIDTH_DP = 188f
     }
 }
 

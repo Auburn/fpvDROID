@@ -515,7 +515,7 @@ class MenuScreenshotTest {
         assertEquals("a phone", 1f, scale(997, 448), 0f)
         assertEquals("the smallest tablet", 1f, scale(960, 600), 0f)
         assertEquals("in between", 1.125f, scale(1080, 675), 1e-4f)
-        assertEquals("a large tablet: the cap", 1.15f, scale(1318, 825), 0f)
+        assertEquals("a large tablet: the cap", 1.2f, scale(1318, 825), 0f)
     }
 
     /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
