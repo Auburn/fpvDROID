@@ -740,10 +740,10 @@ static void a_third_of_the_burst_keeps_the_colour() {
 
 // The comb filter switched on and off again while the decoder runs: the lock is kept, no picture is lost, the
 // pictures up to the first change are the notch chain's to the byte, and from the second picture after a change
-// they are what a decoder makes that had the switch that way all along. (Switched on, from the second after the two
-// frames that the comb filter looks back on: LineSeparator::against_frames_before.)
+// they are what a decoder makes that had the switch that way all along. (Switched on, from the second after the frame
+// that the comb over frames looks back on: frame_comb.h.)
 static void the_comb_comes_and_goes_while_decoding() {
-  constexpr double kField = 1 / 59.94, kSettled = 2 * kField, kLooksBack = 4 * kField;  // seconds
+  constexpr double kField = 1 / 59.94, kSettled = 2 * kField, kLooksBack = 2 * kField;  // seconds
   constexpr double kOn = 0.14, kOff = 0.31;
   const Signal &s = bars(kNtscTv).s;
   std::vector<Picture> got;

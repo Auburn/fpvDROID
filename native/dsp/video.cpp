@@ -659,7 +659,7 @@ private:
   // that this one is in. (picture: the line is one of the picture's. The separator is told of the others too: the
   // lines after the picture's last bring its last rows.)
   void comb_line(const LineInfo &l, bool picture, bool locked) {
-    const LineSeparator::Place at{l.field, l.k, stream_epoch, line_idx};
+    const LineSeparator::Place at{l.field, l.k, stream_epoch};
     if (picture) sep->refer(colour(sep->take(R, l.ls, at, levels.sign, l.levels), locked));
     else sep->pass(at);
     const int64_t above = l.k - sep->lag();
@@ -677,8 +677,8 @@ private:
     c.on = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, c.v_switched);
     c.phase = burst.phase();
     c.size = burst.size();
-    if (c.on) c.calm = burst.calm();
-    if (c.on && pic.noise_filter) c.noise = burst.noise();
+    if (c.on) c.calm = burst.calm(), c.noise = burst.noise();
+    if (!pic.noise_filter) c.noise.filter = 0;
     return c;
   }
 

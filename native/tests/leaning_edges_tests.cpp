@@ -1,6 +1,6 @@
-// The comb filter against the frames before (LineSeparator::against_frames_before), NTSC: an edge that leans by half a
-// subcarrier cycle a line is drawn as brightness, not as a colour that turns over from frame to frame, over a picture
-// that stands still, over one that moves and over a colour; and a colour that moves leaves nothing behind.
+// The comb over frames (dsp/frame_comb.h), NTSC: an edge that leans by half a subcarrier cycle a line is drawn as
+// brightness, not as a colour that turns over from frame to frame, over a picture that stands still, over one that moves
+// and on a colour; a colour that moves leaves nothing behind; and a noisy signal is no grainier for it.
 #include <array>
 
 #include "cases.h"
@@ -9,7 +9,6 @@
 namespace {
 
 constexpr double kLean = 0.5 / 3.579545;  // half a cycle of the subcarrier, us: how far a leaning edge goes a line
-constexpr PictureOpts kComb{.comb = true};
 
 // A signal in colour whose picture is paint(us, y, field): the place us microseconds after the hsync's edge on line y
 // of the frame (both fields' lines counted, from the first of the vertical interval), in the field'th field sent.
@@ -64,10 +63,11 @@ double turning(const std::vector<Picture> &pics, size_t from, double us0, double
   return n ? sum / static_cast<double>(n) : 1e9;
 }
 
-// 17 levels of colour turning over and 12 from grey; without the frames before 58 and 42. (Not none: a line's start is
-// read to a part of a sample, so its detail does not turn over by quite half a turn.)
+// 17 levels of colour turning over and 12 from grey, on green 22; without the frame before 58 and 42, on green 58. (Not
+// none: a line's start is read to a part of a sample, so its detail does not turn over by quite half a turn.)
 void leaning_strokes_stay_white() {
-  // the picture behind: grey, darker and lighter in waves of 6 us, which move so many us a field; and its colour
+  // the picture behind: grey, darker and lighter in waves of 6 us, which move so many us a field; and the colour that
+  // is on it, strokes and all
   struct Behind {
     const char *what;
     double us_a_field;
@@ -78,8 +78,8 @@ void leaning_strokes_stay_white() {
   for (const Behind &b : kBehind) {
     const Signal s = frame_video(0.4, [&](double us, int y, int64_t field) {
       const Osd o = stroke(us, y);
-      if (o != Osd::none) return Yuv{o == Osd::white ? 4.6 : 0.3, 0, 0};
-      return Yuv{2.2 + 0.5 * std::sin(2 * M_PI * (us - b.us_a_field * static_cast<double>(field)) / 6), b.colour.u, b.colour.v};
+      const double grey = 2.2 + 0.5 * std::sin(2 * M_PI * (us - b.us_a_field * static_cast<double>(field)) / 6);
+      return Yuv{o == Osd::white ? 4.6 : o == Osd::black ? 0.3 : grey, b.colour.u, b.colour.v};
     });
     const std::vector<Picture> pics = frames_of(s, kComb);
     CHECK(pics.size() > 14);
@@ -93,33 +93,72 @@ void leaning_strokes_stay_white() {
   }
 }
 
-// A green block 8 us wide on a grey as bright, going right by 1 us a field: 2 us a frame, so behind it is a stretch
-// where the frame before was green. That is grey at once, and the block is as green as it was throughout.
+// A green block on a grey as bright, going right by 1 us a field, 2 us a frame, so behind it is a stretch where the frame
+// before was green. That is grey at once, and the block is as green as it was throughout: a wide one, which a place has
+// for four frames, and a narrow one, which it has for one (so what was there two frames ago is there again).
 void a_colour_that_moves_leaves_nothing_behind() {
   const auto left = [](int64_t field) { return 14 + static_cast<double>(field % 24); };
-  const Signal s = frame_video(0.4, [&](double us, int, int64_t field) {
-    const bool in = us >= left(field) && us < left(field) + 8;
-    return Yuv{2.2, in ? -0.5 : 0, in ? -0.7 : 0};
-  });
-  const std::vector<Picture> pics = frames_of(s, kComb);
-  CHECK(pics.size() > 14);
-  double worst_behind = 0, least_in = 1e9;
-  int seen = 0;
-  for (size_t i = 8; i < pics.size(); i++) {
-    // (which field a picture is: by when its first line was taken)
-    const double field_s = 1 / kNtsc.field_hz();
-    const int64_t field = static_cast<int64_t>((pics[i].times.t_first - kT0) / field_s);
-    if (field % 24 < 3) continue;  // (it has just begun again on the left)
-    const double l = left(field);
-    worst_behind = std::max(worst_behind, stretch(pics[i], l - 1.9, l - 0.6, kNtsc).tint);
-    least_in = std::min(least_in, stretch(pics[i], l + 1, l + 7, kNtsc).tint);
-    seen++;
+  for (const double wide : {8.0, 1.5}) {
+    const Signal s = frame_video(0.4, [&](double us, int, int64_t field) {
+      const bool in = us >= left(field) && us < left(field) + wide;
+      return Yuv{2.2, in ? -0.5 : 0, in ? -0.7 : 0};
+    });
+    const std::vector<Picture> pics = frames_of(s, kComb);
+    CHECK(pics.size() > 14);
+    double worst_behind = 0, least_in = 1e9;
+    int seen = 0;
+    for (size_t i = 8; i < pics.size(); i++) {
+      // (which field a picture is: by when its first line was taken)
+      const int64_t field = static_cast<int64_t>((pics[i].times.t_first - kT0) * kNtsc.field_hz());
+      if (field % 24 < 3) continue;  // (it has just begun again on the left)
+      const double l = left(field);
+      worst_behind = std::max(worst_behind, stretch(pics[i], l - 1.8, l - 2 + std::min(wide, 2.0) - 0.4, kNtsc).tint);
+      least_in = std::min(least_in, stretch(pics[i], l + 0.4, l + wide - 0.4, kNtsc).tint);
+      seen++;
+    }
+    const bool ok = seen >= 8 && worst_behind < 4 && least_in > 60;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  a green block %.1f us wide moving, %d pictures: where it was the frame before %.1f levels from "
+                   "grey at most, in it %.1f at least\n", wide, seen, worst_behind, least_in);
   }
-  const bool ok = seen >= 8 && worst_behind < 4 && least_in > 60;
-  CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  a green block moving, %d pictures: behind it %.1f levels from grey at most, in it %.1f at least\n",
-                 seen, worst_behind, least_in);
+}
+
+// How grainy a stretch of a picture's brightness is, in levels: how far a pixel is from the mean of the two beside it (rms).
+double grain(const Picture &p, double us0, double us1) {
+  const PictureWindow &w = kNtsc.window;
+  const auto px = [&](double us) { return static_cast<int>(std::lround((us - w.start_us) / w.width_us * 720)); };
+  double sum = 0;
+  size_t n = 0;
+  for (int y = 100; y < 380; y++)
+    for (int x = px(us0); x < px(us1); x++, n++) {
+      const uint8_t *q = p.px.data() + (static_cast<size_t>(y) * 720 + x) * 4;
+      const auto bright = [&](int at) { return 0.299 * q[4 * at] + 0.587 * q[4 * at + 1] + 0.114 * q[4 * at + 2]; };
+      const double d = bright(0) - (bright(-1) + bright(1)) / 2;
+      sum += d * d;
+    }
+  return std::sqrt(sum / static_cast<double>(n));
+}
+
+// A level grey with noise on its carrier: what the noise turns over in the colour band stays in the colour, and the
+// brightness is as grainy as the comb over three lines alone leaves it (1.63 and 2.96 levels). Without a floor under what
+// is taken for turned over it is 1.88 and 3.27, and with one that does not follow the noise the second is 3.21.
+void a_noisy_signal_is_no_grainier() {
+  const Signal grey = colour_video(kNtscTv, 0.4, [](double) { return Yuv{2.2, 0, 0}; });
+  struct Case {
+    float noise;
+    double most;
+  };
+  for (const Case &c : {Case{0.1f, 1.75}, Case{0.4f, 3.1}}) {
+    const std::vector<Picture> pics = frames_of(faded(grey, 0, 0.4, 1.f, c.noise), kComb);
+    CHECK(pics.size() > 14);
+    double sum = 0;
+    for (size_t i = 8; i < pics.size(); i++) sum += grain(pics[i], 15, 55);
+    const double mean = sum / static_cast<double>(pics.size() - 8);
+    const bool ok = mean < c.most;
+    CHECK(ok);
+    if (shown(ok)) std::fprintf(stderr, "  a level grey, noise %.1f: %.2f levels of grain\n", static_cast<double>(c.noise), mean);
+  }
 }
 
 }  // namespace
@@ -128,6 +167,7 @@ int main(int argc, char **argv) {
   static constexpr TestCase kCases[] = {
       KP_CASE(leaning_strokes_stay_white),
       KP_CASE(a_colour_that_moves_leaves_nothing_behind),
+      KP_CASE(a_noisy_signal_is_no_grainier),
   };
   run_cases(kCases, argc, argv);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

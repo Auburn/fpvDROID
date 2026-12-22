@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstring>
 
+#include "frame_comb.h"
 #include "lanes.h"
 #include "noise_filter.h"
 #include "pixels.h"
@@ -91,7 +92,7 @@ template <typename N> class Separator final : public LineSeparator {
 
 public:
   Separator(double fs, int width, const FilterColour &filter)
-      : _fs(fs), _w(width), _n((kPre + width + kPost + 7) & ~7), _filter(filter), _points((width + 15) / 16 * 8) {}
+      : _fs(fs), _w(width), _n((kPre + width + kPost + 7) & ~7), _filter(filter) {}
   void set_std(const VideoStd &s) override;
   void sync_snr(float snr) override { set_luma_mhz(roll_off(snr)); }
   void forget() override;
@@ -140,16 +141,6 @@ private:
   static constexpr int kPad = 16;  // room either side of a line for the widest of those, and of the calm mean
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
-  // against_frames_before(). Two colour bands are the same where their difference, squared, is this part of what
-  // turned over since the frame before, and are not where it is as much: a colour that comes or goes at a place is
-  // that much from both the band before it and that band turned over, and is left alone.
-  static constexpr float kSame = 0.25f;
-  // And a band whose difference from the frame before's is no larger (its size, squared, of black to white; full from
-  // twice that) than so many times the noise over the bursts lately, or than kTurned, is left as it is. It is noise
-  // mostly, and what is taken out of the colour goes to the brightness: without that floor a signal 20 dB over the
-  // noise was a seventh grainier, and with one that does not follow the noise the sky of a weak one a quarter.
-  static constexpr float kOverNoise = 10, kTurned = 0.001f;
-  static constexpr int kNoiseLines = 16;  // (lately: a mean that goes back about so many lines)
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
   static_assert(FilterColour::kStretch <= kPost);  // (size_by_brightness: the last stretch reaches into the margin)
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
@@ -165,8 +156,6 @@ private:
   void colour_band(Line &l, int x0, int x1);
   void bands(Line &l);
   Burst burst_of(const Line &l) const;
-  // refer()'s last: what of the line's colour band turned over since the frame before is taken out of it (NTSC)
-  void against_frames_before(Line &l);
   // draw()'s passes
   void grey(uint32_t *row, const Line &l, BlackWhite bw);
   void separate(const Line *up, const Line &mid, const Line *dn);
@@ -196,25 +185,6 @@ private:
   // refer() had last was: take() takes the next to be so too, and refer() makes them whole after all where it was
   // not and the line is.
   bool _was_col = false;
-  // NTSC: the two frames before, for against_frames_before(): of each field's rows the two lines drawn there last
-  // (which they were, -1 for none, and their turns onto the reference: Line::rr, ri) ...
-  struct Before {
-    int64_t at = -1;
-    float rr = 1, ri = 0;
-  };
-  struct RowBefore {
-    Before line[2];
-    int last = 0;  // the later of the two
-  };
-  // ... and, one row after another, _points each of the two's colour bands on the reference as they were before
-  // anything was taken out (r, i; r, i) and of the later one's brightness below that (yl). 3.5 MB, half that in 16-bit
-  // floats. (A point: every second pixel. Both are low-passed to well under half of what that holds.)
-  static constexpr int kFramePx = 5;
-  float _noise = 0;  // the noise over the bursts lately, a sample of the colour band (mean square, of black to white)
-  int _rows = 0;     // a field's (PAL: 0, none is kept)
-  int _points;       // a line's, a multiple of 8
-  std::vector<RowBefore> _before;
-  std::vector<T> _before_px;
   std::vector<float> _in;                 // take(): the ring's stretch where it wraps ...
   std::vector<T> _in16, _mr, _mi;         // ... in 16-bit floats (onto_grid: Lanes16 only), and the mix
   std::vector<T> _y, _u, _v, _su, _sv;    // draw(): the row, and a copy of its colour with its ends held (calm)
@@ -229,6 +199,7 @@ private:
     bool col = false, calm = false, filtered = false;
   };
   Drawn _drawn;
+  FrameComb<N> _frame_comb;  // NTSC: refer()
   NoiseFilter<N> _noise_filter;
 };
 
@@ -287,10 +258,8 @@ template <typename N> void Separator<N>::set_std(const VideoStd &s) {
   for (auto *a : {&_u, &_v, &_pu, &_pv}) a->assign(_n, 0);
   for (auto *a : {&_cu, &_cv}) a->assign(_n, 0.f);
   _in.assign(static_cast<size_t>(_n * _step) + 4 * kTaps, 0.f);
-  _rows = _pal ? 0 : s.window.lines;
-  _before.assign(2 * static_cast<size_t>(_rows), {});
-  _before_px.assign(_before.size() * kFramePx * static_cast<size_t>(_points), 0);
   _noise_filter.set_std(_n, static_cast<float>(s.fsc * 1e-6));
+  _frame_comb.set(_pal ? 0 : s.window.lines, _w);
   for (Line &l : _line) {
     l.s.assign(padded, 0);
     for (auto *a : {&l.qr, &l.qi, &l.yl}) a->assign(_n, 0);
@@ -314,8 +283,7 @@ template <typename N> void Separator<N>::forget() {
     l.at = Place{};
     l.have = l.col = false;
   }
-  for (RowBefore &b : _before) b = {};
-  _noise = 0;
+  _frame_comb.forget();
   _drawn = {};
 }
 
@@ -362,10 +330,7 @@ std::optional<Burst> Separator<N>::take(const SampleRings &R, double ls, Place a
   else colour_band(l, std::max(_b0, 0) & ~(kN - 1), std::min((_b1 + kN - 1) & ~(kN - 1), n));
   l.ph0 = std::remainder(_wsc * base, 2 * M_PI);
   l.have = true;
-  const Burst b = burst_of(l);
-  const float mhz = 2.5f * l.depth / _kept;  // (as burst_of has it: the noise back on the line's own scale)
-  _noise += (b.noise / (mhz * mhz) - _noise) / kNoiseLines;
-  return b;
+  return burst_of(l);
 }
 
 // out[x] = sum of h[t] in[x + t - TAPS / 2], x in [0, n), n a multiple of kN: in has TAPS / 2 entries before in[0]
@@ -530,103 +495,7 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
         N::store(qr + x, q[0]);
         N::store(qi + x, q[1]);
       });
-  against_frames_before(l);
-}
-
-// The line's colour band against the same row's one and two frames ago (l: on the reference). Brightness detail in it
-// that has stayed where it is has turned over since the frame before, a colour has not: so half of what is between
-// those two is that detail, and is taken out. As far, that is, as it looks to be so, by either of two signs:
-//  - the band is what it was two frames ago. In a picture that stands still, whatever the colour the detail lies on;
-//  - the band has done nothing but turn over (there is no colour under the detail), and the brightness below it
-//    matches the frame before's, by the comb's own measure. An OSD over a picture that moves.
-// Without them, in a picture that moves, each coloured edge left a ghost of itself. The comb and draw() then have the
-// line as if that detail had never been in its colour band, and so the brightness has it.
-// The lines before are of use where they are a frame and two old at most (a row whose line was lost, or grey, keeps
-// older ones) and the subcarrier lay as it should to them. (A camera whose fields are all alike, 262 lines each, has
-// it the same way round on every one: nothing turns over, and nothing is done.) A jump of the stream since is no
-// matter: a picture that has moved with it does not match.
-template <typename N> void Separator<N>::against_frames_before(Line &l) {
-  if (l.at.k < 0 || l.at.k >= _rows) return;
-  const size_t row = static_cast<size_t>(l.at.field * _rows + l.at.k), n = static_cast<size_t>(_points);
-  RowBefore &b = _before[row];
-  const Before one_back = b.line[b.last], two_back = b.line[1 - b.last];
-  constexpr int kFrame = 2 * kNtsc.field_lines + 1;  // lines, and one for a frame that ran long
-  // The subcarrier is the other way round a frame ago, and as it is now two ago. (No closer than which half of a turn:
-  // where a line begins is read a few hundredths of a microsecond off, and that is a tenth of a cycle.)
-  const bool one = one_back.at >= 0 && l.at.line - one_back.at <= kFrame && one_back.rr * l.rr + one_back.ri * l.ri < 0;
-  const bool two = two_back.at >= 0 && l.at.line - two_back.at <= 2 * kFrame && two_back.rr * l.rr + two_back.ri * l.ri > 0;
-  T *px = _before_px.data() + row * kFramePx * n, *by = px + 4 * n;
-  const T *r1 = px + 2 * b.last * n, *i1 = r1 + n;
-  b.last = 1 - b.last;  // (this line, in place of the older of the two)
-  b.line[b.last] = {l.at.line, l.rr, l.ri};
-  T *r2 = px + 2 * b.last * n, *i2 = r2 + n;
-  T *qr = l.qr.data() + kPre, *qi = l.qi.data() + kPre;
-  const T *yl = l.yl.data() + kPre;
-  const float over = std::max(kOverNoise * _noise, kTurned);
-  const V zero = N::all(0.f), whole = N::all(1.f), half = N::all(0.5f);
-  const V least = N::all(over), most = N::all(2 * over), rise = N::all(1.f / over), there = N::all(two ? 1.f : 0.f);
-  constexpr float kSlope = 1.f / (kNone - kFull), kSameSlope = 1.f / (1.f - kSame);
-  const V top = N::all(kNone * kSlope), slope = N::all(kSlope), same = N::all(kSameSlope);
-  struct Points {
-    V r, i, y;     // a vector of the line's points ...
-    V dr, di, d2;  // ... and what is between them and the frame before's
-  };
-  const auto points = [=](int x) KP_LANE_FN {
-    const V r = N::every_second(qr + 2 * x), i = N::every_second(qi + 2 * x), y = N::every_second(yl + 2 * x);
-    const V dr = r - N::load(r1 + x), di = i - N::load(i1 + x);
-    return Points{r, i, y, dr, di, dr * dr + di * di};
-  };
-  // How much of that is taken out of them: up to half.
-  const auto share = [=](int x, const Points &p) KP_LANE_FN {
-    const V sr = p.r + N::load(r1 + x), si = p.i + N::load(i1 + x);
-    const V er = p.r - N::load(r2 + x), ei = p.i - N::load(i2 + x);
-    const V d2 = vmax(p.d2, least), per = N::over(d2);  // (what is not over that is left as it is)
-    // nothing but what turned over, on brightness that is the frame before's; or as it was two frames ago
-    const V turned = vmin(vmax((whole - (sr * sr + si * si) * per) * same, zero), whole);
-    const V matches = vmin(vmax(top - vabs(p.y - N::load(by + x)) * slope, zero), whole);
-    const V again = vmin(vmax((whole - (er * er + ei * ei) * per) * same, zero), there);
-    return half * (vmin(d2, most) - least) * rise * vmax(turned * matches, again);
-  };
-  // t off a vector of points, the pixels from q on, and off the pixel before each the mean of its and the point's
-  // before (t0: those of the vector before)
-  const auto off = [=](T *q, V t0, V t) KP_LANE_FN {
-    const V m = half * (N::before(t0, t) + t);
-    N::store(q - 1, N::load(q - 1) - N::turns(m, t));
-    N::store(q - 1 + kN, N::load(q - 1 + kN) - N::turns_on(m, t));
-  };
-  const int count = _points;
-  N::run([=]() KP_LANE_FN {
-    constexpr int kVectors = 8 / kN;
-    V tr = zero, ti = zero;  // what was taken out of the vector of points before
-    bool some = false;       // ... which is anything
-    for (int x = 0; x < count; x += 8) {
-      // Most of a picture has nothing in it that turned over: a sky, a wall. Eight points at a time that is seen from
-      // d2 alone, a third of the work.
-      Points p[kVectors];
-      bool any = false;
-      for (int g = 0; g < kVectors; g++) p[g] = points(x + kN * g), any |= any_over(p[g].d2, least);
-      any &= one;
-      if (any || some) {
-        V sh[kVectors];
-        for (int g = 0; g < kVectors; g++) sh[g] = any ? share(x + kN * g, p[g]) : zero;
-        for (int g = 0; g < kVectors; g++) {
-          const V ar = sh[g] * p[g].dr, ai = sh[g] * p[g].di;
-          off(qr + 2 * (x + kN * g), tr, ar);
-          off(qi + 2 * (x + kN * g), ti, ai);
-          tr = ar, ti = ai;
-        }
-      }
-      some = any;
-      for (int g = 0; g < kVectors; g++) {
-        N::store(r2 + x + kN * g, p[g].r);
-        N::store(i2 + x + kN * g, p[g].i);
-        N::store(by + x + kN * g, p[g].y);
-      }
-    }
-    // (the last pixel, which no point comes after)
-    const auto last = [=](T &q, V t) KP_LANE_FN { q = N::from(N::value(q) - static_cast<float>(t[kN - 1])); };
-    if (some) last(qr[2 * count - 1], tr), last(qi[2 * count - 1], ti);
-  });
+  if (!_pal) _frame_comb.line(l.at.field, static_cast<int>(l.at.k), qr + kPre, qi + kPre, l.noise.power);
 }
 
 template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {

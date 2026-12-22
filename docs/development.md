@@ -123,11 +123,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   vertical offset that move both together.
 - **Picture** — comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
-  lines next to each line, PAL with the lines two away, and NTSC first against the same line one and two frames ago,
-  so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by turns; off, a 3 MHz low-pass
-  and a notch, for an eighth to a fifth less of the decoder's time on a phone, measured before the frames were
-  compared) and smooth lines (no stair steps, no shimmer). Both are on by default, work on every camera, and neither
-  adds delay. **Hold torn lines** (on by default, no delay either;
+  lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
+  (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
+  turns; off, a 3 MHz low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone, measured
+  before the comb over frames) and smooth lines (no stair steps, no shimmer). Both are on by default, work on every
+  camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
   a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
@@ -1582,8 +1582,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
   lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
   in bands of wrong brightness), the colour reference, the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) with the noise filter (`noise_filter.cpp`), and
-  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
+  line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames (`frame_comb.cpp`) and the
+  noise filter (`noise_filter.cpp`), and deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
   pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
   once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
@@ -1832,9 +1832,9 @@ when a signal is too strong for the adapter (its samples are clipped then: they 
 that close wants the gain set by hand).
 
 **The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
-`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and the
-noise filter's in `noise_filter.cpp`, which are written once for both arithmetics, `native/dsp/half.h`, which
-HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
+`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and
+`frame_comb.cpp` and the noise filter's in `noise_filter.cpp`, which are written once for both arithmetics,
+`native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
 LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
 A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
 32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the

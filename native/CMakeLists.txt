@@ -11,11 +11,10 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
             dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
-            dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp
-            dsp/line_hold.cpp dsp/line_separator.cpp dsp/noise_filter.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp
-            dsp/spectrum.cpp
-            dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp
-            dsp/vert_sync.cpp dsp/log.cpp)
+            dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/frame_comb.cpp dsp/half_demod.cpp dsp/line_clock.cpp
+            dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp dsp/noise_filter.cpp dsp/picture_filters.cpp
+            dsp/picture_levels.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp
+            dsp/torn_lines.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)
@@ -202,7 +201,7 @@ if(NOT ANDROID)
   target_link_libraries(kp_lost_samples_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_lost_samples_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(lost_samples kp_lost_samples_tests)
-  # ... and the comb filter against the frames before, on edges that lean as an OSD's do
+  # ... and the comb over frames (dsp/frame_comb.h), on edges that lean as an OSD's do
   add_executable(kp_leaning_edges_tests tests/leaning_edges_tests.cpp)
   target_link_libraries(kp_leaning_edges_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_leaning_edges_tests PRIVATE -O2 -Wall -Wextra)
