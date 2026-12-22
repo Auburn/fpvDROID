@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import java.io.FileOutputStream
 import java.io.OutputStream
 
 /**
@@ -15,7 +16,8 @@ import java.io.OutputStream
 interface DevFolder {
     /**
      * A new file there named [name], of type [mime], written by [write]: visible to other apps once [write] has
-     * returned, and gone if it throws (which this does again). Its bytes.
+     * returned, and gone if it throws (which this does again). Its bytes, all of them on the phone's storage by then,
+     * none still to be written from Android's cache.
      */
     fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long
     /** The files of this install's there. */
@@ -33,12 +35,12 @@ interface DevFolder {
 private class PhoneDevFolder(private val context: Context) : DevFolder {
     override fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long =
         DevFolder.SHARED.put(context, name, mime) { uri ->
-            val out = checkNotNull(context.contentResolver.openOutputStream(uri)) {
+            checkNotNull(context.contentResolver.openFileDescriptor(uri, "w")) {
                 context.getString(R.string.dev_cannot_create)
-            }
-            Counted(out).use {
-                write(it)
-                it.bytes
+            }.use { file ->
+                write(FileOutputStream(file.fileDescriptor))
+                file.fileDescriptor.sync()   // (throws where the storage has not taken all of it)
+                file.statSize
             }
         }
 
@@ -47,23 +49,4 @@ private class PhoneDevFolder(private val context: Context) : DevFolder {
         DevFolder.SHARED.query(context, arrayOf(MediaColumns._ID)) { n++ }
         return n
     }
-}
-
-/** [out], counting the bytes written to it. */
-private class Counted(private val out: OutputStream) : OutputStream() {
-    var bytes = 0L
-        private set
-
-    override fun write(b: Int) {
-        out.write(b)
-        bytes++
-    }
-
-    override fun write(b: ByteArray, off: Int, len: Int) {
-        out.write(b, off, len)
-        bytes += len
-    }
-
-    override fun flush() = out.flush()
-    override fun close() = out.close()
 }

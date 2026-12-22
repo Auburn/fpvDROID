@@ -45,8 +45,7 @@ static void the_noise_filter_goes_by_the_colours_own_noise() {
   const auto at = [](float noise, int lines = 64) {  // (the colour path's noise, rms, of the bursts' size)
     BurstLock b;
     b.set_std(false);
-    bool pal_v = false;
-    for (int64_t li = 0; li < lines; li++) b.line(Burst{std::polar(0.25f, 0.f), noise * noise * 0.0625f}, li, 2.f, pal_v);
+    for (int64_t li = 0; li < lines; li++) b.line(Burst{std::polar(0.25f, 0.f), noise * noise * 0.0625f}, li, 2.f);
     return b.noise();
   };
   CHECK(at(0.04f).filter == 0 && at(0.054f).filter == 0 && at(0.08f, 20).filter == 0);
@@ -64,8 +63,7 @@ static void the_colour_goes_by_its_bursts_as_well() {
     BurstLock b;
     b.set_std(pal);
     for (int k = 0; k < 20; k++) b.sync_snr(40);
-    bool pal_v = false;
-    for (int64_t li = 0; li < 200; li++) b.line(Burst{std::polar(0.25f, 0.f), noise}, li, 1.5f, pal_v);
+    for (int64_t li = 0; li < 200; li++) b.line(Burst{std::polar(0.25f, 0.f), noise}, li, 1.5f);
     return b.calm().share > 0 && b.calm().share < 0.2f;
   };
   const bool clean = noisy(0.002f, false), snowy = noisy(0.0625f, false), between = noisy(0.025f, false),
@@ -107,6 +105,7 @@ struct Run {
 // to run. pal: PAL's bursts, 45 degrees either side of the subcarrier by turns (every odd line's V switched).
 struct Bursts {
   BurstLock lock;
+  LineColour colour;  // what it made of the last burst
   double dphi;
   Noise noise;
   bool pal;
@@ -119,26 +118,34 @@ struct Bursts {
   Run run(int64_t count, const Lines &l, int64_t settled = 0) {
     Run r;
     r.took = count;
-    bool pal_v = false;
     for (int64_t k = 0; k < count; k++, line++) {
       if (line % 16 == 0) lock.sync_snr(l.sync_snr);  // (about as often as the decoder judges the sync)
       if (!pal && line % 262 >= 240) continue;        // (the lines between two fields' pictures bring none)
       last = line;
       const auto [nr, ni] = noise.normal2(l.sd);
       const cf b = std::polar(l.burst, static_cast<float>(std::remainder(at(line) + swing(line), 2 * M_PI)));
-      lock.line(Burst{b + cf(static_cast<float>(nr), static_cast<float>(ni)), l.noise}, line, kDepth, pal_v);
-      if (lock.on()) r.took = std::min(r.took, k);
+      colour = lock.line(Burst{b + cf(static_cast<float>(nr), static_cast<float>(ni)), l.noise}, line, kDepth);
+      if (colour.on) r.took = std::min(r.took, k);
       else r.grey_until = k + 1;
-      if (pal && pal_v != v_switched(line)) r.v_wrong_until = k + 1;
-      if (k >= settled) r.furthest = std::max(r.furthest, std::fabs(std::remainder(lock.phase() - at(line), 2 * M_PI)));
+      if (pal && colour.v_switched != v_switched(line)) r.v_wrong_until = k + 1;
+      if (k >= settled) r.furthest = std::max(r.furthest, off());
     }
     return r;
+  }
+  // A second more of lines like `l`: how many of them until the reference is within 0.5 rad of the subcarrier for good.
+  int64_t followed_after(const Lines &l) {
+    int64_t after = 0;
+    for (int64_t k = 0; k < kSecond; k++) {
+      run(1, l);
+      if (off() > 0.5) after = k + 1;
+    }
+    return after;
   }
   double at(int64_t li) const { return jump + dphi * static_cast<double>(li); }  // the subcarrier's phase on line li
   static bool v_switched(int64_t li) { return li % 2 == 1; }                     // PAL: line li's V switch
   double swing(int64_t li) const { return !pal ? 0 : v_switched(li) ? M_PI / 4 : -M_PI / 4; }  // its burst's
   // The reference against the subcarrier on that line, rad.
-  double off() const { return std::fabs(std::remainder(lock.phase() - at(last), 2 * M_PI)); }
+  double off() const { return std::fabs(std::remainder(colour.phase - at(last), 2 * M_PI)); }
 };
 
 constexpr uint64_t kSeeds = 0x9e3779b97f4a7c15ull;
@@ -155,11 +162,11 @@ static void back_after_noise(bool pal) {
   for (uint64_t seed = 1; seed <= 16; seed++) {
     Bursts s(0.02, kSeeds * seed, pal);
     s.run(kSecond / 2, kClean);
-    const bool before = s.lock.on();
+    const bool before = s.colour.on;
     // (none: PAL's goes off, NTSC's is so pale that nothing is to be seen of it)
-    const float full = s.lock.size();
+    const float full = s.colour.size;
     s.run(30 * kSecond, kAtNoise);
-    const bool grey = !s.lock.on() || s.lock.size() > 10 * full;
+    const bool grey = !s.colour.on || s.colour.size > 10 * full;
     const int64_t took = s.run(kSecond / 2, kClean).took;
     const double e = s.off();
     const bool one = before && grey && took < kSecond / 4 && e < 0.2;
@@ -246,12 +253,7 @@ static void a_subcarrier_that_jumps_is_followed() {
       s.run(kSecond, c.like);
       s.jump = 2 * M_PI * k / 16;
       if (c.told) s.lock.moved();
-      int64_t last = 0;
-      for (int64_t li = 0; li < kSecond; li++) {
-        s.run(1, c.like);
-        if (s.off() > 0.5) last = li + 1;
-      }
-      slowest = std::max(slowest, last);
+      slowest = std::max(slowest, s.followed_after(c.like));
     }
     CHECK(slowest < c.within);
     if (shown(slowest < c.within))
@@ -261,32 +263,38 @@ static void a_subcarrier_that_jumps_is_followed() {
 }
 
 // Another camera comes on, whose subcarrier is elsewhere and runs on otherwise as well, 25 to 125 Hz from the last
-// one's, and the decoder says so: the reference is on it at once, for a clean signal and a fair one, not a second
-// later. (It is as unsure of the drift then as at the start: 29 lines at the most. As sure of it as before, 96 and
-// more.)
+// one's.
+//  - The decoder says so: the reference is on it at once, for a clean signal and a fair one, not a second later. (It is
+//    as unsure of the drift then as at the start: 29 lines at the most. As sure of it as before, 96 and more.)
+//  - Or does not know: the bursts say so (NtscReference::jumped), of the drift as well, 236 lines at the most for a clean
+//    signal, or the search does, 498 for a fair one. (By the search alone, 658 and 660. With the drift as sure as before,
+//    624 and 1738.)
 static void another_cameras_subcarrier_is_followed() {
   constexpr Lines kFair{40, 0.25f, 0.05, 0.0125f};
-  int64_t slowest = 0;
-  for (const Lines &l : {kClean, kFair})
+  struct Case {
+    const char *what;
+    const Lines &like;
+    bool told;
+    int64_t within;
+  };
+  for (const Case &c : {Case{"clean, told", kClean, true, 60}, Case{"fair, told", kFair, true, 60},
+                        Case{"clean, not told", kClean, false, 300}, Case{"fair, not told", kFair, false, 800}}) {
+    int64_t slowest = 0;
     for (const double by : {0.01, -0.02, 0.03, -0.05})
-      for (uint64_t seed = 1; seed <= 4; seed++) {
+      for (uint64_t seed = 1; seed <= 16; seed++) {
         Bursts s(0.03, kSeeds * seed);
-        s.run(2 * kSecond, l);
-        s.jump =
-            1.0 + 0.7 * static_cast<double>(seed) - by * static_cast<double>(s.line);  // (from here on another line)
+        s.run(2 * kSecond, c.like);
+        s.jump = 2 * M_PI * static_cast<double>(seed) / 16 - by * static_cast<double>(s.line);  // (from here on another
+                                                                                                // line)
         s.dphi += by;
-        s.lock.moved();
-        int64_t last = 0;
-        for (int64_t li = 0; li < kSecond; li++) {
-          s.run(1, l);
-          if (s.off() > 0.5) last = li + 1;
-        }
-        slowest = std::max(slowest, last);
+        if (c.told) s.lock.moved();
+        slowest = std::max(slowest, s.followed_after(c.like));
       }
-  CHECK(slowest < 60);
-  if (shown(slowest < 60))
-    std::fprintf(stderr, "  another camera's subcarrier, 25 to 125 Hz from the last one's: followed within %lld lines "
-                 "(the slowest of 32)\n", (long long)slowest);
+    CHECK(slowest < c.within);
+    if (shown(slowest < c.within))
+      std::fprintf(stderr, "  another camera's subcarrier, 25 to 125 Hz from the last one's (%s): followed within %lld "
+                   "lines (the slowest of 64)\n", c.what, (long long)slowest);
+  }
 }
 
 // Reflections turn a clean signal's bursts for some tens of lines and let them go again, by as much as a radian and a
@@ -300,7 +308,7 @@ static void bursts_turned_for_a_while_are_no_jump() {
     for (int li = 0; li < 40; li++) {
       s.jump = (spell % 2 ? 1.5 : -1.5) * std::sin(M_PI * li / 40);
       s.run(1, kClean);
-      most = std::max(most, std::fabs(std::remainder(s.lock.phase() - 0.02 * static_cast<double>(s.last), 2 * M_PI)));
+      most = std::max(most, std::fabs(std::remainder(s.colour.phase - 0.02 * static_cast<double>(s.last), 2 * M_PI)));
     }
     s.jump = 0;
     s.run(100, kClean);
@@ -318,7 +326,7 @@ static void bursts_turned_for_a_while_are_no_jump() {
 // ---------------------------------------------------------------------------------------- a camera without colour
 
 // How strong the picture's colour is drawn, of what it is with a clean signal's bursts of 0.25 MHz.
-static double strength(const BurstLock &b) { return b.on() ? 0.25 / b.size() : 0; }
+static double strength(const LineColour &c) { return c.on ? 0.25 / c.size : 0; }
 
 // A camera that sends no burst: grey, however noisy it gets (the noise in its place is no colour), from the start and
 // after one with colour. And a noisy signal that has a burst, as large as its noise, keeps most of its colour.
@@ -327,7 +335,7 @@ static void a_camera_without_colour_stays_grey() {
     double m = 0;
     for (int64_t k = 0; k < lines; k++) {
       s.run(1, l);
-      m = std::max(m, strength(s.lock));
+      m = std::max(m, strength(s.colour));
     }
     return m;
   };
@@ -343,7 +351,7 @@ static void a_camera_without_colour_stays_grey() {
     }
     Bursts s(0.02, kSeeds * seed);
     s.run(kSecond, kNoisy);
-    for (int64_t k = 0; k < kSecond; k++) s.run(1, kNoisy), coloured = std::min(coloured, strength(s.lock));
+    for (int64_t k = 0; k < kSecond; k++) s.run(1, kNoisy), coloured = std::min(coloured, strength(s.colour));
   }
   const bool ok = from_start < 0.25 && after < 0.25 && coloured > 0.6;
   CHECK(ok);
@@ -375,7 +383,7 @@ static void a_pal_reference_is_not_held_half_a_turn_off() {
   for (int k = 0; k < 64; k++) {
     Bursts s(0.02, kSeed, true);
     const Run first = s.run(kPalSecond / 2, kPalClean);
-    const bool before = s.lock.on() && first.v_wrong_until < 100;
+    const bool before = s.colour.on && first.v_wrong_until < 100;
     s.line += 1000;
     s.jump = 2 * M_PI * k / 64;
     const Run r = s.run(kPalSecond, kPalClean, kPalSettled);

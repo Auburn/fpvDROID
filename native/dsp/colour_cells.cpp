@@ -11,7 +11,6 @@ template <typename N> void ColourCells<N>::set_width(int width) {
   _m = static_cast<size_t>(_cells + 3) / 4 * 4;
   _rows.clear();
   _at.assign(kRows, 0);
-  _field = -1;
   // (room for the vector and the neighbours past the last cell)
   for (auto *a : {&_mu, &_mv, &_noise, &_detail, &_du, &_dv, &_doubt}) a->assign(_m + kChangedCells, 0.f);
   _sum.assign(3 * (_m + 8), 0.f);
@@ -72,16 +71,14 @@ template <typename N> void ColourCells<N>::compare(const Row &last, bool known, 
 }
 
 template <typename N>
-void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, int field, int64_t k, bool runs_on) {
+void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, uint64_t field, int64_t k, bool runs_on) {
   if (_rows.empty()) _rows.assign(3 * (kRows + 1) * _m, 0.f);
-  if (field != _field || k <= _k) _fields++;  // (a camera that is not interlaced sends one kind of field alone)
-  _field = field, _k = k;
   const size_t m = _m, r = static_cast<size_t>(std::clamp<int64_t>(k, 0, kRows - 1));
   const Row last = row(r), above = row(kRows);
-  const uint32_t ago = _fields - _at[r];
+  const uint64_t ago = field - _at[r];
   const bool known = _at[r] != 0 && ago < kStale;
   const float walk = kFieldWalk * static_cast<float>(ago);
-  _at[r] = _fields;
+  _at[r] = field;
   measure(u, v, scale, noise * scale * scale);
   float *du = _du.data(), *dv = _dv.data();
   const float *mu = _mu.data(), *mv = _mv.data(), *n = _noise.data(), *doubt = _doubt.data(), *det = _detail.data();

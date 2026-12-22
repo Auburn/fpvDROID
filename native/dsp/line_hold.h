@@ -14,8 +14,9 @@
 //    line's own hsync then only counts as found, and only within kTightUs of the grid (pulses). kStrong of 64
 //    lines finding theirs again ends it.
 //  - While the fold does not show the pulse either, the grid runs on at the line period. That is known from a
-//    long stretch of lines (period) far better than the lines' own tracking has it: to a few parts in ten
-//    million, a fraction of a microsecond over a second. The lock is lost only when that has lasted kHoldS (lost).
+//    long stretch of lines (period), and from there on by the looks at the fold (held_clock.h), far better than the
+//    lines' own tracking has it: to less than a part in ten million, a tenth of a microsecond over a second. The lock is
+//    lost only when that has lasted kHoldS (lost).
 //  - ... or, coasting (the constructor's coast_s), as long as the lock had lasted before, and meanwhile nothing
 //    found in the noise moves the grid: the fold's say does not end on pulses of noise (coasting,
 //    single_lines_can), and the decoder takes no vertical sync from it either.
@@ -41,6 +42,7 @@
 #include <optional>
 
 #include "fold.h"
+#include "held_clock.h"
 #include "rings.h"
 #include "sync_levels.h"
 
@@ -132,22 +134,6 @@ private:
   static constexpr double kFoldBeforeUs = 7, kFoldUs = 21;  // the fold: from so long before each line's start, so long
   static constexpr double kLookUs = 4.5;   // ... and an hsync is looked for this far either side of the grid
   static constexpr double kHoldS = 0.5;
-  // The grid goes this much of the way to where the fold has the pulse, at every look (every fourth line), while it is
-  // not known to be right; and the line period with it, until a long stretch of lines has shown it (_long_ok).
-  static constexpr double kSteer = 1.0 / 16;
-  // From there on: a camera's line clock is as steady as its crystal, so what a look finds is nearly all noise.
-  // kSettle looks after the grid was put where it is the steps get smaller, to the k-th look since 1 / k of the way,
-  // as the mean of them all would, down to kLeastSteer; and with it right to begin with (the signal has only got
-  // weak) they are that small from the first. The period follows too, critically damped at first and a tenth of that
-  // (kSteady) once it has been followed for kPeriodLooks looks, within kPeriodMost of what the long stretch has:
-  // another camera's crystal is some tens of ppm off this one's, and one that warms up drifts. Where the looks' mean
-  // error is more than they scatter by (kOffBy times, and kOffUs), the grid is off after all, and the steps are
-  // larger again. MEASURED on two recorded flights, the line starts against the camera's own clock: off by more than
-  // 0.1 us 31 and 9 lines in a hundred before, 16 and 4 since. With the period held still, as it was, a camera whose
-  // crystal was 10 ppm off this one's was drawn 1.3 us to the side for as long as it was weak; now 0.11.
-  static constexpr double kLeastSteer = 1.0 / 512, kSteady = 0.1, kPeriodMost = 200e-6;
-  static constexpr int kSettle = 96, kPeriodLooks = 256, kManyLooks = 1 << 20;
-  static constexpr double kOffBy = 3, kOffUs = 0.1;
   // Of the last 64 lines, how many find their own hsync: fewer than kWeak, and the fold takes over; kStrong, and
   // it lets go; kSure, and the grid is one to come back to; kClean, and the signal is a clean one.
   static constexpr int kWeak = 32, kSure = 52, kClean = 58, kStrong = 60;
@@ -180,7 +166,6 @@ private:
   void fold_moved(double c);
   void wide_fold(const SyncSamples &s, double ls, float sign);
   std::optional<double> wide_look(double T);
-  double steer(double err);
   void sure(double start, uint64_t idx);
   void go_weak(const Line &l, Verdict &v);
   void enter();
@@ -209,9 +194,7 @@ private:
   int _before = 0;          // it begins so many samples before the line does
   int _fold_n = 0;          // lines in it (up to kFoldLines)
   int _fold_due = 0;        // lines since it was last looked at
-  int _looks = 0;           // looks since the grid was put where it is (kManyLooks: it was right to begin with) ...
-  double _err = 0, _err_var = 0;  // ... their mean error lately, samples, and how they scatter about it (mean square)
-  double _T_held = 0;       // the line period as the looks steer it (0: not yet, _T_long is)
+  HeldClock _clock;         // holding: how far the grid goes by a look, and the line period
   float _fold_var = 0;      // a line's samples about the fold, mean square: the noise
   double _ref = 0;
   int _ref_n = 0;

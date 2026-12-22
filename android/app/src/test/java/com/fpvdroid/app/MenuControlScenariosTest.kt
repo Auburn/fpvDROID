@@ -763,7 +763,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         val s = sizeSlider()
         val r = s.createAccessibilityNodeInfo().rangeInfo
         assertNotNull("the slider has a range", r)
-        assertEquals(0.5f, r.min, 0.0001f)
+        assertEquals(0.2f, r.min, 0.0001f)
         assertEquals(1.5f, r.max, 0.0001f)
         assertEquals(1f, r.current, 0.0001f)
         fake.clearCalls()

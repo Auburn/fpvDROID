@@ -41,26 +41,33 @@ uint64_t FallbackPolicy::late_busy(int64_t now_ms) const {
   return 0;
 }
 
-void FallbackPolicy::watch_started(int64_t now_ms, bool may_fall_back) {
-  std::lock_guard<std::mutex> l(_m);
-  _watching = true;
-  _may_fall_back = may_fall_back;
-  _t0_ms = now_ms;
-  _next_poll_ms = now_ms;  // the first block of the watch gives the count to measure from
+void FallbackPolicy::forget() {
   _first_ms = -1;
   _restarts.clear();
   _marks.clear();
   _spells.reset();
 }
 
+void FallbackPolicy::watch_started(int64_t now_ms, bool may_fall_back) {
+  std::lock_guard<std::mutex> l(_m);
+  _watching = true;
+  _may_fall_back = may_fall_back;
+  _t0_ms = now_ms;
+  _next_poll_ms = now_ms;  // the first block of the watch gives the count to measure from
+  forget();
+}
+
+void FallbackPolicy::port_reset(int64_t now_ms) {
+  std::lock_guard<std::mutex> l(_m);
+  _t0_ms = now_ms;
+  forget();
+}
+
 void FallbackPolicy::watch_ended() {
   std::lock_guard<std::mutex> l(_m);
   _watching = false;
   _may_fall_back = true;
-  _first_ms = -1;
-  _restarts.clear();
-  _marks.clear();
-  _spells.reset();
+  forget();
 }
 
 // Evidence towards a fallback is only taken at 40 MS/s, after the grace, in a watch that may fall back, and while
@@ -71,10 +78,7 @@ bool FallbackPolicy::counts(int64_t now_ms, double fs) const {
 
 void FallbackPolicy::fall_back(Fallback to) {
   if (_fb != Fallback::Held) _fb = to;  // a held fallback stays held, whatever else is seen
-  _restarts.clear();
-  _marks.clear();  // the 20 MS/s stream is measured from its own first block
-  _spells.reset();
-  _first_ms = -1;
+  forget();
 }
 
 bool FallbackPolicy::stream_restarted(int64_t now_ms, double fs) {

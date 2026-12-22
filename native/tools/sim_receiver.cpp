@@ -14,7 +14,8 @@
 // KP_SIM_HOLES_EVERY=N hands every Nth bank on with a quarter or two of it lost on the way, zeros there, as the
 // stream does (wifi-sdr BankMeta::holes; counted in RxStatus::holed), the patterns of one and two holes in turn.
 // KP_SIM_RESTART_EVERY_MS=N ends each run of the stream after N ms the way a fault does: counted in
-// RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0.
+// RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0. With KP_SIM_PORT_RESETS set, each is
+// one for a reset of the adapter's USB port (RxStatus::port_resets).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -67,6 +68,7 @@ struct Sim {
   unsigned drop_every = 0;        // KP_SIM_DROP_EVERY
   unsigned holes_every = 0;       // KP_SIM_HOLES_EVERY
   unsigned restart_every_ms = 0;  // KP_SIM_RESTART_EVERY_MS
+  bool port_resets = false;       // KP_SIM_PORT_RESETS
   double lead_b = 0;              // KP_SIM_LEAD_NS: path B ahead of path A, seconds
 };
 Sim *g_sim = nullptr;
@@ -97,6 +99,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   if (const char *d = std::getenv("KP_SIM_HOLES_EVERY")) g_sim->holes_every = static_cast<unsigned>(std::atoi(d));
   if (const char *d = std::getenv("KP_SIM_RESTART_EVERY_MS"))
     g_sim->restart_every_ms = static_cast<unsigned>(std::atoi(d));
+  g_sim->port_resets = std::getenv("KP_SIM_PORT_RESETS") != nullptr;
   if (const char *d = std::getenv("KP_SIM_LEAD_NS")) g_sim->lead_b = std::max(0.0, std::atof(d)) * 1e-9;
   _set = initial;
   _caps = {};
@@ -178,6 +181,7 @@ void Receiver::worker() {
           std::chrono::steady_clock::now() - t_run >= std::chrono::milliseconds(g_sim->restart_every_ms)) {
         restart = true;
         _st.restarts++;
+        _st.port_resets += g_sim->port_resets;
         _st.last_fault = "simulated fault (KP_SIM_RESTART_EVERY_MS)";
       }
     }

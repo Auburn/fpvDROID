@@ -461,11 +461,6 @@ class Toggle(ctx: Context, on: Boolean, private val onChange: (Boolean) -> Unit)
 
     init { isClickable = true; isFocusable = true }
 
-    override fun setEnabled(enabled: Boolean) {
-        super.setEnabled(enabled)
-        alpha = if (enabled) 1f else 0.35f
-    }
-
     // a switch, on or off, to anything that asks (a screen reader says so, with the name its row gives it)
     override fun getAccessibilityClassName(): CharSequence = android.widget.Switch::class.java.name
 
@@ -789,6 +784,7 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
     fun setAvailable(on: Boolean) {
         isEnabled = on   // the row too: it works a switch, and a screen reader must not offer a dead row as an action
         control.isEnabled = on
+        control.alpha = if (on) 1f else 0.35f
         titleView.alpha = if (on) 1f else 0.4f
         detailView.alpha = if (on) 1f else 0.4f
     }

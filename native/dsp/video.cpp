@@ -26,6 +26,7 @@
 #include "picture_filters.h"
 #include "picture_levels.h"
 #include "rings.h"
+#include "stray_run.h"
 #include "sync_levels.h"
 #include "sync_noise.h"
 #include "torn_lines.h"
@@ -53,7 +54,7 @@ public:
         sep(LineSeparator::make(fs, o.width, filter_colour, o.half_floats && half::cpu_has_fp16())),
         filt(fs, o.colour), snap(filt), clock(fs), flip(fs),
         out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
-        pic_levels(fs), hold(fs, o.coast ? o.coast_s : 0) {
+        pic_levels(fs), strays(fs), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
     refresh_switches();
@@ -162,8 +163,7 @@ public:
     lost_to = static_cast<double>(end) + settle;
     R.n = n;  // (the samples before the hole are all there for a line that ends before it, its hsync cut by the hole)
     low = longrun = false;  // (a pulse under way is cut)
-    stray_run = 0;
-    last_stray = -1;
+    strays.cut();
     pending_start.reset();  // (the line after it, which was to say whether the field begins there, is lost)
     vert.reset();
     while (!acquiring && line_start >= 0 && line_start + T <= static_cast<double>(end)) end_line(line_start + T, false);
@@ -242,20 +242,8 @@ private:
   DrawnLevels drawn;
   // The picture's black and white points, from its own brightness (picture_levels.h), both drawers draw by
   PictureLevels pic_levels;
-  // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank) the hsyncs
-  // keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid while the PLL
-  // freewheels moves the line grid onto them within a few lines.
-  // While the hold carries the lines and the line period is known (LineHold::period), such a run is of kHeldRun of
-  // them, each a line after the one before to kEvenUs; else of 6, to 3 % of a line. Noise has six of the latter now and
-  // then. MEASURED on a weak flight: 8 re-phases of a held grid so, none of them right (4 us to the side, and back 50
-  // lines later), 1 this way. And a signal that has really moved, untold, is found all the same, by these or by the
-  // hold's own fold: 29 blocks missing from each of three weak recordings, every one found, with up to 1 % fewer lines
-  // locked than by 8 strays to 0.6 us (which made 2 to 4 of the wrong ones).
-  static constexpr double kEvenUs = 0.3;
-  static constexpr int kHeldRun = 12;
-  bool held_known() const { return hold.holding() && hold.period(); }
-  int miss_run = 0, stray_run = 0;
-  double last_stray = -1;
+  // fpvDROID: the hsyncs outside the PLL's window, a run of which moves the line grid onto them (stray_run.h)
+  StrayRun strays;
   uint64_t rephases = 0;
   // fpvDROID: samples lost on the way, the decoder told (lost()). A line with any of [lost_from, lost_to) in it is a
   // lost line (lost_line): the hole and kSettleUs either side of it, after it for the filters to forget what came
@@ -338,7 +326,7 @@ private:
     // hsync after it, until the run of strays re-phased the grid six lines on.
     if (now > overdue_at() && !(low && (now - low_start) / fs * 1e6 < kHsMaxUs)) {
       R.n = n;
-      miss_run++;
+      strays.missed();
       end_line(line_start + T, false);
     }
   }
@@ -547,11 +535,19 @@ private:
     restart_acquisition();
   }
 
+  // The signal may be anywhere now, in time and in its subcarrier's phase: no line is combed with one from before, the
+  // colour's reference looks for it, and a vertical sync under way was cut.
+  void signal_moved() {
+    stream_epoch++;
+    burst.moved();
+    vert.reset();
+  }
+
   // The lock is lost: the signal is acquired again.
   void restart_acquisition() {
     losses++;
     acquiring = true;
-    burst.moved();
+    signal_moved();
     acq_n = 0;
     flip.restart();
     lines = lines_locked = 0;
@@ -564,11 +560,8 @@ private:
     clock = LineClock(fs);
     pending_start.reset();
     rhythm.reset();
-    miss_run = stray_run = 0;
-    last_stray = -1;
-    stream_epoch++;
+    strays.clear();
     hold.restart();
-    vert.reset();
     noise.restart();
     snr_now = 0;
   }
@@ -667,7 +660,7 @@ private:
   // that this one is in. (picture: the line is one of the picture's. The separator is told of the others too: the
   // lines after the picture's last bring its last rows.)
   void comb_line(const LineInfo &l, bool picture, bool locked) {
-    const LineSeparator::Place at{l.field, l.k, stream_epoch};
+    const LineSeparator::Place at{l.field, l.k, stream_epoch, fields_seen};
     if (picture) sep->refer(colour(sep->take(R, l.ls, at, levels.sign, l.levels), locked));
     else sep->pass(at);
     const int64_t above = l.k - sep->lag();
@@ -680,12 +673,8 @@ private:
   // colour, and the reference its colour is drawn against.
   LineColour colour(const std::optional<Burst> &b, bool locked) {
     // (in colour: a line whose hsync was found, or one the hold has the start of all the same)
-    const bool wanted = o.colour && (locked || (o.hold && burst.every_line()));
-    LineColour c;
-    c.on = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, c.v_switched);
-    c.phase = burst.phase();
-    c.size = burst.size();
-    if (c.on) c.calm = burst.calm(), c.noise = burst.noise();
+    if (!b || !o.colour || !(locked || (o.hold && burst.every_line()))) return {};
+    LineColour c = burst.line(*b, line_idx, levels.blank - levels.tip);
     if (!pic.noise_filter) c.noise.filter = 0;
     return c;
   }
@@ -806,10 +795,8 @@ private:
     if (v.levels) levels.set(v.levels->tip, v.levels->blank);
     if (v.rephased) {  // the signal had moved, and the grid is on it again
       rephases++;
-      burst.moved();
-      stream_epoch++;
+      signal_moved();
       rhythm.doubt();
-      vert.reset();
     }
     return v.next;
   }
@@ -822,11 +809,6 @@ private:
     fields_seen++;
     torn.begin_field();
     drawn.begin_field();
-  }
-
-  // Is a pulse that begins at edge the third or later of a run of strays a line apart?
-  bool in_a_run(double edge) const {
-    return stray_run >= 2 && last_stray >= 0 && std::fabs(edge - last_stray - T) < 0.03 * T;
   }
 
   // An hsync-width pulse has ended: it began at edge and was len samples long.
@@ -857,7 +839,7 @@ private:
     //    left to the sixth, a re-phase, the fields' rhythm went with it), and six further off re-phase. A clean signal
     //    that steps is followed in a few lines (LineClock::follow).
     const double window = held ? LineHold::kTightUs * 1e-6 * fs
-                               : say == LineHold::Pulses::guarded && !in_a_run(edge) ? LineHold::kNearUs * 1e-6 * fs : 0.08 * T;
+                               : say == LineHold::Pulses::guarded && !strays.third(edge, T) ? LineHold::kNearUs * 1e-6 * fs : 0.08 * T;
     if (std::fabs(at - pred) <= window) {
       double ns = pred;
       if (!held) {
@@ -865,38 +847,33 @@ private:
         ns = step.start;
         T = step.T;
       }
-      miss_run = 0;
-      stray_run = 0;
+      strays.clear();
       end_line(ns, true);
       return;
     }
     // an hsync-width pulse off the grid: noise, an equalising pulse, or the picture has jumped
-    if (last_stray >= 0 && std::fabs(edge - last_stray - T) < (held_known() ? kEvenUs * 1e-6 * fs : 0.03 * T))
-      stray_run++;
-    else stray_run = 1;
-    last_stray = edge;
-    if (stray_run >= (held_known() ? kHeldRun : 6) && miss_run >= 4) {
-      burst.moved();
-      rephases++;
-      stream_epoch++;
-      if (faint()) rhythm.doubt();
-      else rhythm.forget();
-      // In the log every time, with how far the grid moved (the shorter way round), because that says why. A
-      // block of samples lost on the way here (the decode queue drops 4096 at a time, the stream a bank, which
-      // is as many) moves it by that many samples less whole lines: -14.1 us for each at 20 MS/s NTSC, -12.8 us
-      // PAL. A stream restart moves it by anything. A small move the late way (+) with nothing lost is hsyncs
-      // that came later than their line.
-      KP_LOGI("video: re-phased the line grid by %+.2f us at line %lld of the field, after %d lines without an hsync",
-              std::remainder(edge - line_start, T) / fs * 1e6, line_in_field(), miss_run);
-      line_start = edge;
-      clock.restart();
-      line_low = 0;
-      line_has_longrun = false;
-      stray_run = 0;
-      miss_run = 0;
-      hold.jumped();
-      vert.reset();
-    }
+    if (strays.stray(edge, T, hold.holding() && hold.period())) rephase(edge);
+  }
+
+  // The signal has jumped, and its lines begin at `edge` now: the line grid goes there.
+  void rephase(double edge) {
+    rephases++;
+    signal_moved();
+    if (faint()) rhythm.doubt();
+    else rhythm.forget();
+    // In the log every time, with how far the grid moved (the shorter way round), because that says why. A
+    // block of samples lost on the way here (the decode queue drops 4096 at a time, the stream a bank, which
+    // is as many) moves it by that many samples less whole lines: -14.1 us for each at 20 MS/s NTSC, -12.8 us
+    // PAL. A stream restart moves it by anything. A small move the late way (+) with nothing lost is hsyncs
+    // that came later than their line.
+    KP_LOGI("video: re-phased the line grid by %+.2f us at line %lld of the field, after %d lines without an hsync",
+            std::remainder(edge - line_start, T) / fs * 1e6, line_in_field(), strays.lines_missed());
+    line_start = edge;
+    clock.restart();
+    line_low = 0;
+    line_has_longrun = false;
+    strays.clear();
+    hold.jumped();
   }
 };
 

@@ -247,6 +247,143 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         assertTrue(folder.files.containsKey("$second.zip"))
     }
 
+    /** The recordings asked for so far. */
+    private fun askedFor() = fake.calls.count { it.name == "record" && it.args[0] as Double > 0 }
+
+    /** Repeat captures on, and the first of them asked for. */
+    private fun repeatCaptures() {
+        openDevOptions()
+        click(control(R.string.dev_capture_again))
+        click(pill(R.string.dev_capture_button))
+        assertEquals(1, askedFor())
+    }
+
+    /** The recording asked for is taken whole: the name of it, once it is saved. */
+    private fun captured(): String {
+        val name = File(asked()).name
+        fake.recordingRuns(doneS = 5.0)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the capture saved") { it.contains("Saved $name.zip") }
+        return name
+    }
+
+    private fun captureButton() = control(R.string.dev_capture) as PillButton
+
+    @Test
+    fun repeatedCapturesEachBeginTwoSecondsAfterTheLastIsSavedUntilStopped() {
+        running()
+        openDevOptions()
+        assertEquals("One after another until stopped. Each starts 2 s after the last one is saved", words(R.string.dev_capture_again))
+        pick(control(R.string.dev_capture_length) as Segmented, 0, 3)   // 2 s
+        click(control(R.string.dev_capture_again))
+        click(pill(R.string.dev_capture_button))
+        val first = File(asked()).name
+        advance(300)
+        assertEquals("Capture 1 · " + str(R.string.dev_capture_waiting), words(R.string.dev_capture))
+        assertEquals(str(R.string.cancel), captureButton().text.toString())
+        // what the series goes by is settled
+        assertFalse(control(R.string.dev_capture_length).isEnabled || control(R.string.dev_capture_again).isEnabled)
+
+        // recorded, but its zip slow to store: nothing more is asked for however long that takes
+        val stored = java.util.concurrent.CountDownLatch(1)
+        folder.slow = stored
+        fake.recordingRuns(doneS = 2.0)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the capture being saved") { it.startsWith("Capture 1 · Saving to ") }
+        advance(6000)
+        assertEquals(1, askedFor())
+        assertTrue(words(R.string.dev_capture), words(R.string.dev_capture).startsWith("Capture 1 · Saving to "))
+        assertEquals(str(R.string.dev_capture_stop), captureButton().text.toString())
+        assertTrue(captureButton().isEnabled)
+        folder.slow = null
+        stored.countDown()
+        waitForWords(R.string.dev_capture, "the capture saved") { it.startsWith("Capture 1 · Saved") }
+        val size = sizeWords(app.resources, folder.files.getValue("$first.zip").bytes.size.toLong())
+        assertEquals("Capture 1 · Saved $first.zip · $size. The next one starts in 2 s", words(R.string.dev_capture))
+        assertEquals(str(R.string.dev_capture_stop), captureButton().text.toString())
+
+        // saved: 2 s more (and a refresh), and the next, as long as the first
+        advance(1500)
+        assertEquals(1, askedFor())
+        advance(800)
+        assertEquals(2, askedFor())
+        assertEquals(2.0, fake.last("record")!!.args[0])
+        val second = File(asked()).name
+        assertTrue(second != first)
+        fake.recordingRuns(doneS = 0.5)
+        advance(300)
+        assertEquals("Capture 2 · Capturing 0.5 of 2 s", words(R.string.dev_capture))
+
+        // stopped: the one under way runs to its end and is saved, and none follows it
+        click(captureButton())
+        assertEquals(str(R.string.dev_capture_running), captureButton().text.toString())
+        assertFalse(captureButton().isEnabled)
+        assertTrue(control(R.string.dev_capture_length).isEnabled && control(R.string.dev_capture_again).isEnabled)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the second capture saved") { it.startsWith("Capture 2 · Saved") }
+        assertEquals("Capture 2 · Saved $second.zip · " +
+            sizeWords(app.resources, folder.files.getValue("$second.zip").bytes.size.toLong()), words(R.string.dev_capture))
+        assertEquals(str(R.string.dev_capture_button), captureButton().text.toString())
+        advance(6000)
+        assertEquals(2, askedFor())
+        assertEquals(setOf("$first.zip", "$second.zip"), folder.files.keys.toSet())
+    }
+
+    @Test
+    fun repeatedCapturesCanBeStoppedBetweenTwoAndWhileOneWaits() {
+        running()
+        repeatCaptures()
+        captured()
+        click(captureButton())
+        assertEquals(str(R.string.dev_capture_button), captureButton().text.toString())
+        assertFalse(words(R.string.dev_capture), words(R.string.dev_capture).contains("next one"))
+        advance(6000)
+        assertEquals(1, askedFor())
+
+        // begun again, from 1; the second waits for samples and is taken back
+        click(captureButton())
+        captured()
+        advance(2500)
+        assertEquals(3, askedFor())
+        assertEquals("Capture 2 · " + str(R.string.dev_capture_waiting), words(R.string.dev_capture))
+        click(captureButton())
+        assertEquals(call("record", 0.0, ""), fake.last("record"))
+        advance(6000)
+        assertEquals(3, askedFor())
+        assertEquals(str(R.string.dev_capture_detail), words(R.string.dev_capture))
+
+        // off: one capture, on its own
+        click(control(R.string.dev_capture_again))
+        click(captureButton())
+        captured()
+        assertTrue(words(R.string.dev_capture), words(R.string.dev_capture).startsWith("Saved"))
+        advance(6000)
+        assertEquals(4, askedFor())
+    }
+
+    @Test
+    fun repeatedCapturesGoOnAfterTheAdapterComesBackAndEndWhenOneIsNotSaved() {
+        val adapter = running()
+        repeatCaptures()
+        fake.recordingRuns(doneS = 0.5)
+        unplug(adapter)
+        settle()
+        waitForWords(R.string.dev_capture, "the capture saved") { it.startsWith("Capture 1 · Cut short") }
+        advance(2500)
+        assertEquals(2, askedFor())   // it waits for the adapter
+        assertEquals("Capture 2 · " + str(R.string.dev_capture_waiting), words(R.string.dev_capture))
+
+        val name = File(asked()).name
+        folder.failOn = "$name.zip"
+        fake.recordingRuns(doneS = 5.0)
+        fake.recordingEnds()
+        waitForWords(R.string.dev_capture, "the save failed") { it.contains("Not saved") }
+        assertEquals("Capture 2 · Not saved: no room for $name.zip", words(R.string.dev_capture))
+        assertEquals(str(R.string.dev_capture_button), captureButton().text.toString())
+        advance(6000)
+        assertEquals(2, askedFor())
+    }
+
     @Test
     fun aCaptureWithBanksLeftOutSaysHowMuchOfItWas() {
         running()
@@ -285,6 +422,45 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         advance(300)
         assertFalse(folder.files.containsKey("rec-2.zip"))
         assertTrue(File(dir, "rec-2.pk48").exists())
+    }
+
+    /** A recording already in the app's folder, as the "pack" debug extra takes one; [json] false: it cannot be packed. */
+    private fun oldRecording(json: Boolean = true) {
+        val old = File(activity.dataDir(), "rec-old").absolutePath
+        File("$old.pk48").writeBytes(ByteArray(100))
+        if (json) File("$old.json").writeText("{\"samples\":1,\"bank_samples\":4096}")
+    }
+
+    @Test
+    fun thePackExtraDuringACaptureDoesNotCostTheCapture() {
+        running()
+        repeatCaptures()
+        val name = File(asked()).name
+        fake.recordingRuns(doneS = 1.0)
+        advance(300)
+        oldRecording()
+        val stored = java.util.concurrent.CountDownLatch(1)
+        folder.slow = stored
+        controller.newIntent(Intent().putExtra("pack", "rec-old"))
+        advance(300)
+        assertEquals("Capture 1 · Capturing 1.0 of 5 s", words(R.string.dev_capture))
+        fake.recordingEnds()
+        advance(600)
+        stored.countDown()
+        waitForWords(R.string.dev_capture, "the capture saved") { it.contains("Saved $name.zip") }
+        assertEquals(setOf("$name.zip"), folder.files.keys.toSet())
+        assertTrue(File(activity.dataDir(), "rec-old.pk48").exists())   // it was not packed, and is still there to be
+    }
+
+    @Test
+    fun thePackExtraDuringASeriesDoesNotEndIt() {
+        running()
+        repeatCaptures()
+        captured()
+        oldRecording(json = false)
+        controller.newIntent(Intent().putExtra("pack", "rec-old"))
+        advance(2500)
+        assertEquals(2, askedFor())
     }
 
     @Test

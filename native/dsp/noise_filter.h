@@ -5,7 +5,7 @@
 // detail below it, so a sky is mottled purple and green and has a fine grain while the sync still reads clean. How
 // noisy a line is the burst lock measures over the bursts, and how far the filter goes by it (BurstLock::noise).
 //  - The colour is smoothed along the row and down the field, over neighbours of the same brightness and the same
-//    colour (colour()).
+//    colour (colour()). Not a noisy signal's, which is followed in cells instead (colour_cells.h).
 //  - The brightness is blended with the row above where the two differ by no more than noise, and then its detail is
 //    turned down where that is no stronger than noise (brightness()).
 // What differs by more than noise makes it is the picture's, and stays: an edge, grass, a letter of the OSD. Only rows
@@ -16,7 +16,7 @@
 #include <array>
 #include <vector>
 
-#include "burst_lock.h"
+#include "line_colour.h"
 
 namespace kp {
 

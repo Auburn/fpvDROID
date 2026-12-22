@@ -432,6 +432,7 @@ void Radio::begin_watch() {
   if (kind == Kind::Hdz) return begin_watch_hdz(hz);
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
   _fb.watch_started(now_ms(), may_fall_back);
+  _port_resets_seen = _rx->status().port_resets;
   _gain.watch_started(hz);
   _snr_psd.reset();
   _snr_t_ms = 0;
@@ -514,11 +515,16 @@ void Radio::end_watch() {
 
 // The stream restarted with the same settings: the decoder is kept, and re-phases onto the new stream within a
 // few lines (HDZero's locks again within a frame). True: one restart too many for 40 MS/s (FallbackPolicy; never in
-// an HDZero watch).
+// an HDZero watch). One for a reset of the USB port is not held against the rate.
 bool Radio::stream_restarted(const Bank &b, int64_t t_ms) {
-  std::string why;
-  if (_rx) why = _rx->status().last_fault;
-  KP_LOGW("radio: stream restarted (gen %u, %s), decoder keeps going", b.gen, why.c_str());
+  const wsdr::RxStatus st = _rx ? _rx->status() : wsdr::RxStatus{};
+  const bool port_reset = st.port_resets != _port_resets_seen;
+  KP_LOGW("radio: stream restarted (gen %u, %s%s), decoder keeps going", b.gen, st.last_fault.c_str(),
+          port_reset ? "; the USB port was reset" : "");
+  if (port_reset) {
+    _port_resets_seen = st.port_resets;
+    _fb.port_reset(t_ms);
+  }
   return _fb.stream_restarted(t_ms, b.fs);
 }
 

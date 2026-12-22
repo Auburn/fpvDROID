@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-#include "burst_lock.h"
+#include "line_colour.h"
 #include "filter_colour.h"
 #include "rings.h"
 #include "sync_levels.h"

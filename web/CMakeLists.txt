@@ -24,7 +24,7 @@ add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/
             ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/carrier_lines.cpp ${ROOT}/native/dsp/carrier_span.cpp
             ${ROOT}/native/dsp/carrier_strength.cpp ${ROOT}/native/dsp/carrier_track.cpp
             ${ROOT}/native/dsp/channel_filter.cpp ${ROOT}/native/dsp/colour_cells.cpp
-            ${ROOT}/native/dsp/colour_reference.cpp
+            ${ROOT}/native/dsp/ntsc_reference.cpp ${ROOT}/native/dsp/pal_reference.cpp
             ${ROOT}/native/dsp/dc_restore.cpp
             ${ROOT}/native/dsp/deinterlace.cpp ${ROOT}/native/dsp/filter_colour.cpp
             ${ROOT}/native/dsp/demod.cpp ${ROOT}/native/dsp/discriminator.cpp ${ROOT}/native/dsp/drawn_levels.cpp

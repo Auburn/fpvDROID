@@ -321,6 +321,12 @@ class MenuScreenshotTest {
             LogsState.Saved("fpvdroid-log-20261217-134540.txt"))))
     }
 
+    @Test @Config(qualifiers = PHONE)
+    fun signalDeveloperOptionsRepeating() = shoot("signal_dev_repeat", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
+        devOptions(menu, 2400, 1080, live.copy(dev = DevState(CaptureState.Saved("rec-20261217-134602.zip", 590_000_000, true),
+            series = Series(5.0, nth = 3))))
+    }
+
     /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its foot. */
     private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState) {
         fun all(v: View): List<View> = listOf(v) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
