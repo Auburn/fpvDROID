@@ -105,6 +105,15 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   through four plug-ins, with no open of the adapter again. Stalled again before a bank came, the Receiver gives
   up with `RxGaveUp::Wedged`, so that its owner opens the adapter again at once instead of waiting out five more
   failed starts (the app's FallbackPolicy).
+- **A USB link that fails under the stream costs a new start, not an open of the adapter.** A run that ends on a
+  failed USB transfer waits up to 500 ms for the chip to answer (`answers_again` and `kLinkBack` in `stream88xx.h`,
+  tested in `stream_tests.cpp`), and does so before it puts the chip's registers back, which would not reach it
+  sooner. If it answers, the link is set up again with the adapter open (`Session::relink`: the link's sleep refused
+  once more, which a port reset undoes, and the interface selected again), and the Receiver starts the stream again.
+  It used to ask once, straight away, and call the adapter lost: on a Galaxy Z Fold8 (fpvDROID issue 115) 7 times in
+  167 s, each an open of 2 to 12 s, with the chip answering again within 0.16 s wherever the log shows it. With
+  the port reset under the stream on an LG G7+, a loss cost 0.4 s in place of 3 to 13 s ([c2h-wedge.md](c2h-wedge.md)).
+  An adapter that was pulled out is reported lost half a second later than before. The 8822C's stream does not wait.
 - **That this host stalls is kept for the process** (`g_stall_seen` in `receiver.cpp`). An app makes a new
   Receiver at every open of the adapter, and each used to find out for itself: one stalled run, ~0.3 s of stream,
   a second or so into every open. Now only the first open of a process pays it, and a Receiver made after it has

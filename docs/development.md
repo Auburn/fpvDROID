@@ -271,7 +271,9 @@ channel it was on. On some phones' USB 3 ports (a Pixel 8 Pro's, for one) the ch
 every few seconds to minutes (wifi-sdr's "C2H wedge", FINDINGS §4), and only opening the adapter again brings
 it back: that is done at once, a gap of about three seconds without the menu coming up (the last picture
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
-adapter may hold up better. An adapter that stops answering while it is still plugged in (the radio's "adapter
+adapter may hold up better. A USB link that fails for a moment under the stream (a Galaxy Z Fold8's did every few
+seconds to minutes) is waited for, up to half a second, and costs a stream restart (below) if the adapter answers by
+then. An adapter that has not, and is still plugged in (the radio's "adapter
 lost" with Android still listing the device: seen on a Pixel 8 Pro, where the same device opened without
 trouble a moment later) is opened again the same way, up to three times in two minutes; after that, or when the
 adapter is no longer listed, it is a failure like any other: the menu, a wait, and for one that keeps dropping

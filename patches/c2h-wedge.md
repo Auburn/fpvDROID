@@ -765,4 +765,55 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
 - **Left on the Fold8:** `adapter lost: bulk-IN status 1` (a transfer error) four times in ~100 s of stream, 5
   to 39 s into a run, each answered by a whole open (~2 s; 12 s once, two opens failing on a control read). Two
   came 0.1 s and 3.6 s after a burst of onboard pulses with strays and doubled packets. The cause is not known,
-  nor whether 1.0.2 would do the same there, which never streamed that long on it.
+  nor whether 1.0.2 would do the same there, which never streamed that long on it. The next section goes on from here.
+
+## A USB link that fails under the stream
+
+From the Fold8's app log of 2026-12-22 (fpvDROID issue 115; main at a485d769, analog R1 at 5658 MHz, 167 s from the
+first open to the save). Again a log alone: nothing was run here, and it has no kernel lines.
+
+- **What came.** Nine wedges, each brought back at the next start. Beside them bulk IN failed 11 times: 4 times with
+  libusb status 5 (no device), where the Receiver's one question to the chip was answered and a new start brought
+  the stream back in ~0.3 s (one failed again 0.6 s later); 7 times the question was not answered, status 1 (a bus
+  error) in each, and the adapter was given up as lost and opened again.
+- **What it is, by the signs.** Closing the adapter after such a loss, the app no longer held its interface
+  (`libusb_release_interface` -99, the ioctl refused with something other than ENODEV), though Android told of no
+  detach or attach; after a real unplugging it is -4 with a detach, and after a plain wedge there is no error. That is
+  what the kernel resetting the port under an open device leaves, as wifi-sdr saw for a failed wake-up from U2
+  (FINDINGS "USB 3 link sleep"). The link's sleep is not the reason here: the phone has U1 and U2 off. That the
+  device kept its address says nothing: on this phone it has the same one after a real replug.
+- **Not the sample rate, by this log.** 4 losses and 2 restarts in 81 s of 40 MS/s, 3 and 2 in 37 s of 20 MS/s (after
+  the app had fallen back, so after bad spells). Nor the stream alone: two opens failed half way through the
+  bring-up, 0.8 s in, with nothing streaming. The plug, the OTG adapter and the port are left; not told apart.
+- **What a loss cost.** 48 s of the 167 without a stream: 1.8 s where the open worked at once, 5.6 s where it failed
+  first, and 10 to 12 s from the fourth loss within two minutes on, which the app takes for a failing radio
+  (`LOSS_REOPENS`) and waits 10 s for.
+- **How soon the chip is back.** In 5 of the 7 the app closed the adapter 0.04 to 0.16 s after it had seen the loss,
+  and the chip took its power-off sequence on the same handle; in the other 2 it closed within 3 ms, and the chip did
+  not answer yet.
+- **So a run that ends on a failed transfer now waits for the chip,** up to 500 ms, and starts again on the open
+  adapter ([README.md](README.md), "A USB link that fails under the stream"). It does nothing about the link's failing.
+  Not run on the Fold8 yet. What to look for in its log: `the USB link failed (bulk-IN status 1): the chip answers
+  after N ms`, and whether banks come after it; `no answer from the chip in` is a loss as before.
+
+MEASURED on the LG G7+ (2026-12-22, `0bda:b812`, analog R1, no transmitter, runs of ~50 s) with a test copy that reset
+its own USB port every 5 to 8 s of stream (USBDEVFS_RESET on its fd, from another thread) and could go back to the old
+way by a switch:
+
+- **A port reset is what the Fold8's faults look like.** With nothing else forced, broken packets and then bulk-IN
+  status 5, no detach, the chip answering 2 to 3 ms after the fault was seen (the reset itself took 0.16 s): 4 of 4.
+- **The reset does let the link sleep again:** 0xFF08 read 1b after it where `open()` had left 03, and 03 again after
+  `Session::relink`. That cost the old way stale banks for the rest of the open on this phone, which has U1 on: 636 and
+  615 in two runs of five resets, against 1 and 0.
+- **The loss,** bulk-IN status 1 forced and the chip kept silent for 0.3 s from the reset, at 40 MS/s, two runs each by
+  turns:
+
+  | | Lost | From the reset to the next bank |
+  |---|---|---|
+  | Asked once, as before | 8 of 10 | 3.0 to 3.2 s (6), 13.1 s (2, the fourth in a run); not lost: 0.45, 0.67 s |
+  | Waited for | 0 of 12 | 0.39 to 0.42 s (10); 0.70, 0.77 s with a wedge in the first start after it |
+
+  At 20 MS/s 5 of 5 came back in place, and 9 of 9 on Auto, through its fallback to 20 MS/s: a retune after a
+  recovery works.
+- **A chip that stays silent** (2.5 s) is still a loss: `no answer from the chip in 504..510 ms`, then the open; 3.6 to
+  3.7 s to the next bank, the half second more than before.

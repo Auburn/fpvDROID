@@ -4,6 +4,7 @@
 // phones' logs. Plain checks, as in radio_tests.cpp; a failed one prints its line on stdout, and the framing's own
 // log lines (stderr) are shown only with KP_STREAM_TESTS_LOG set.
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1605,6 +1606,36 @@ static void spells(uint32_t seed, int rounds, int kinds, bool from_start, Layout
               lost, sent, holed);
 }
 
+// ------------------------------------------------------------------------- a chip that stops answering
+
+// The USB link fails under a stream and the chip is silent for a moment (issue 115's Galaxy Z Fold8: back within
+// 0.16 s): it is asked until it answers, and given up only once kLinkBack is over. Times are held to their lower
+// bounds alone, for a busy machine sleeps longer than it is told to.
+static void link_back() {
+  using clk = std::chrono::steady_clock;
+  int asked = 0;
+  // it answers at once: one question, as before
+  CHECK(wsdr::answers_again([&] { return ++asked == 1; }) && asked == 1);
+  // it answers the fifth: four waits, and not a question more
+  asked = 0;
+  auto t0 = clk::now();
+  CHECK(wsdr::answers_again([&] { return ++asked == 5; }) && asked == 5);
+  CHECK(clk::now() - t0 >= 4 * wsdr::kLinkAsk);
+  // silent for as long as the Fold8's was at most: still in time, with room to spare
+  constexpr auto kSilent = std::chrono::milliseconds(160);
+  static_assert(wsdr::kLinkBack >= 3 * kSilent);
+  t0 = clk::now();
+  CHECK(wsdr::answers_again([&] { return clk::now() - t0 >= kSilent; }) && clk::now() - t0 >= kSilent);
+  // it never does (pulled out): lost, but not before the time is over, and asked a last time then
+  t0 = clk::now();
+  clk::time_point last{};
+  CHECK(!wsdr::answers_again([&] {
+    last = clk::now();
+    return false;
+  }));
+  CHECK(last - t0 >= wsdr::kLinkBack - wsdr::kLinkAsk && clk::now() - t0 >= wsdr::kLinkBack);
+}
+
 int main() {
   if (!std::getenv("KP_STREAM_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   whole_stream();
@@ -1629,6 +1660,7 @@ int main() {
   many_short_banks();
   still_ends_the_run();
   nearly_all_lost();
+  link_back();
   spells(20261210, 200, 13, false, Layout::Continuous);
   spells(1, 100, 17, true, Layout::Continuous);
   spells(2, 100, 17, true, Layout::Gapped);
