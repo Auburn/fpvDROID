@@ -457,7 +457,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         previewBox = box
         preview = PreviewTile(context).apply { setOnClickListener { on.onClose() } }
         box.addView(preview, LayoutParams(-1, -1))
-        val badge = LinearLayout(context).apply { orientation = Gravity.CENTER_VERTICAL }
+        val badge = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         previewBadge = badge
         dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Skin.TEXT_3) }
         badge.addView(dot, LinearLayout.LayoutParams(dpi(8f), dpi(8f)))
