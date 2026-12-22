@@ -419,56 +419,56 @@ static void a_clean_signal_reads_clean() {
                  b.sync_snr, c.sync_snr, d.sync_snr);
 }
 
-// A noisy signal keeps its colour, though one line's burst is mostly noise then (colour_reference.h): the same hue as
+// A noisy signal keeps its colour, though one line's burst is mostly noise then (ntsc_reference.h): the same hue as
 // the clean signal's, and the paler the larger the noise: three quarters of its strength (0.76 and more) and half of
-// it (0.52) where the noise through the colour path is some three times the burst. With the comb filter it is paler,
-// 0.58 and 0.35 and more, and the coloured snow is out of it as well (colour_cells.h): red less green of a pixel is
-// within some 14 levels of the picture's (rms), where the line's own colour, as it comes, is 77 and 119 off. A noisy
-// signal without a burst gets no colour from its noise.
-static void a_noisy_signal_keeps_its_colour() {
-  for (const double hue : {0.6, 2.4, 4.4}) {
-   for (const bool comb : {false, true}) {
-    const PictureOpts pic{.comb = comb};
-    const Signal s = coloured(1.0, hue);
-    const std::vector<Picture> whole = frames_of(s, pic);
-    const auto [r0, b0] = tint(whole, 8);
-    const double size0 = std::hypot(r0, b0);
-    double left[2] = {};
-    bool ok = clean().colour == false && size0 > 20;
-    int i = 0;
-    for (const float sd : {1.5f, 3.f}) {
-      const Signal f = faded(s, 0, 1.0, 0.5f, sd);
-      const Watched w = watched(f, pic, nullptr, DecoderOpts{}, 18);
-      const std::vector<Picture> &got = w.pics;
-      const DecoderStats &st = w.st;
-      const auto [r1, b1] = tint(got, 16);
-      const double turn = std::fabs(std::remainder(std::atan2(b1, r1) - std::atan2(b0, r0), 2 * M_PI));
-      left[i] = std::hypot(r1, b1) / std::max(size0, 1e-9);
-      // (how far a pixel's red less green is from the pictures' mean, in the pictures' middle)
-      double sum = 0, count = 0;
-      for (size_t p = got.size() - std::min<size_t>(got.size(), 16); p < got.size(); p++)
-        for (size_t y = 100; y < 380; y++)
-          for (size_t x = 100; x < 620; x++) {
-            const uint8_t *c = &got[p].px[4 * (y * 720 + x)];
-            sum += std::pow(c[0] - c[1] - r1, 2), count++;
-          }
-      const double scatter = std::sqrt(sum / std::max(count, 1.0));
-      const bool one = st.colour && got.size() + 2 >= whole.size() && turn < 0.3 && (!comb || scatter < 20);
-      ok = ok && one;
-      if (shown(one))
-        std::fprintf(
-            stderr,
-            "  colour in noise %.1f MHz, hue %.1f: clean red-green %+.0f blue-green %+.0f; noisy %+.0f %+.0f "
-            "(%.0f %% of the size, %.2f rad off), comb filter %s: a pixel's %.1f off the mean; colour %s, %zu pictures "
-            "of %zu\n",
-            sd, hue, r0, b0, r1, b1, 100 * left[i], turn, comb ? "on" : "off", scatter, st.colour ? "on" : "off",
-            got.size(), whole.size());
-      i++;
-    }
-    CHECK(ok);
-    CHECK(left[0] < 1.1 && left[0] > (comb ? 0.5 : 0.65) && left[0] > left[1] && left[1] > (comb ? 0.3 : 0.4));
-   }
+// it (0.52) where the noise through the colour path is some three times the burst. With the comb filter (and the noise
+// filter, as the app has them) it is paler, 0.62 and 0.39 and more, and the coloured snow is out of it as well
+// (colour_cells.h): red less green of a pixel is within some 17 levels of the picture's (rms), where the line's own
+// colour, as it comes, is 77 and 119 off. A noisy signal without a burst gets no colour from its noise.
+static void keeps_its_colour(double hue, bool comb) {
+  const PictureOpts pic{.comb = comb, .noise_filter = comb};
+  const Signal s = coloured(1.0, hue);
+  const std::vector<Picture> whole = frames_of(s, pic);
+  const auto [r0, b0] = tint(whole, 8);
+  const double size0 = std::hypot(r0, b0);
+  double left[2] = {};
+  bool ok = clean().colour == false && size0 > 20;
+  int i = 0;
+  for (const float sd : {1.5f, 3.f}) {
+    const Signal f = faded(s, 0, 1.0, 0.5f, sd);
+    const Watched w = watched(f, pic, nullptr, DecoderOpts{}, 18);
+    const std::vector<Picture> &got = w.pics;
+    const DecoderStats &st = w.st;
+    const auto [r1, b1] = tint(got, 16);
+    const double turn = std::fabs(std::remainder(std::atan2(b1, r1) - std::atan2(b0, r0), 2 * M_PI));
+    left[i] = std::hypot(r1, b1) / std::max(size0, 1e-9);
+    // (how far a pixel's red less green is from the pictures' mean, in the pictures' middle)
+    double sum = 0, count = 0;
+    for (size_t p = got.size() - std::min<size_t>(got.size(), 16); p < got.size(); p++)
+      for (size_t y = 100; y < 380; y++)
+        for (size_t x = 100; x < 620; x++) {
+          const uint8_t *c = &got[p].px[4 * (y * 720 + x)];
+          sum += std::pow(c[0] - c[1] - r1, 2), count++;
+        }
+    const double scatter = std::sqrt(sum / std::max(count, 1.0));
+    const bool one = st.colour && got.size() + 2 >= whole.size() && turn < 0.3 && (!comb || scatter < 20);
+    ok = ok && one;
+    if (shown(one))
+      std::fprintf(
+          stderr,
+          "  colour in noise %.1f MHz, hue %.1f: clean red-green %+.0f blue-green %+.0f; noisy %+.0f %+.0f "
+          "(%.0f %% of the size, %.2f rad off), comb filter %s: a pixel's %.1f off the mean; colour %s, %zu pictures "
+          "of %zu\n",
+          sd, hue, r0, b0, r1, b1, 100 * left[i], turn, comb ? "on" : "off", scatter, st.colour ? "on" : "off",
+          got.size(), whole.size());
+    i++;
   }
+  CHECK(ok);
+  CHECK(left[0] < 1.1 && left[0] > (comb ? 0.5 : 0.65) && left[0] > left[1] && left[1] > (comb ? 0.3 : 0.4));
+}
+static void a_noisy_signal_keeps_its_colour() {
+  for (const double hue : {0.6, 2.4, 4.4})
+    for (const bool comb : {false, true}) keeps_its_colour(hue, comb);
   const DecoderStats grey = decode(faded(video(1.0, on_the_grid, nullptr), 0, 1.0, 0.5f, 3.f));
   CHECK(!grey.colour && grey.holding);
 }
@@ -499,9 +499,72 @@ static void a_noisy_signals_colours_after_a_jump() {
                  turn, 100 * left, (unsigned long long)w.st.rephases);
 }
 
+// Another camera comes on, its lines elsewhere (a block of samples missing) and its subcarrier too, 0.05 rad a line off
+// the last one's (125 Hz), on a signal that is not clean: its colours are right at once. The decoder tells the colour's
+// reference as it moves the line grid (Decoder::signal_moved). Left to find it by itself, the reference had 40 of the 290
+// strips of 8 rows in the first five pictures more than 0.5 rad off in hue: bands down the picture.
+static void another_cameras_colours_are_right_at_once() {
+  constexpr size_t kGone = 4093;
+  constexpr double kAt = 0.6, kHue = 0.6;
+  const int64_t from = static_cast<int64_t>(kAt * 1e6 / kNtscTv.line_us);
+  Signal s = video(1.0, on_the_grid, [&](Signal &d, int64_t line, double start) {
+    const double cycles = 227.5 + (line < from ? 0 : 0.05 / (2 * M_PI));
+    wave(d, start, 5.3, 7.8, cycles, 1.0, M_PI);
+    wave(d, start, 9.4, 62.0, cycles, 0.6, M_PI + kHue);
+  });
+  const auto [r0, b0] = tint(frames_of(coloured(0.4, kHue), kComb), 8);
+  s = faded(s, 0, 1.0, 0.7f, 0.9f);
+  const auto at = s.d.begin() + static_cast<ptrdiff_t>(kAt * kFs);
+  s.d.erase(at, at + static_cast<ptrdiff_t>(kGone));
+  const Watched w = watched(s, kComb, nullptr, DecoderOpts{}, 60);
+  int pictures = 0, off = 0;
+  for (const Picture &p : w.pics) {
+    if (p.times.t_first < kT0 + kAt + 1 / 59.94 || pictures == 5) continue;
+    pictures++;
+    for (size_t y = 8; y + 8 <= 472; y += 8) {
+      double r = 0, b = 0;
+      for (size_t x = 4 * (y * 720 + 40); x < 4 * ((y + 8) * 720); x += 4) r += p.px[x] - p.px[x + 1], b += p.px[x + 2] - p.px[x + 1];
+      off += std::fabs(std::remainder(std::atan2(b, r) - std::atan2(b0, r0), 2 * M_PI)) > 0.5;
+    }
+  }
+  const bool ok = w.st.rephases == 1 && pictures == 5 && off < 15;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  another camera: %d strips of 8 rows of %d pictures more than 0.5 rad off in hue; %llu re-phases\n",
+                 off, pictures, (unsigned long long)w.st.rephases);
+}
+
+// A signal gets weak, comes back, and gets weak again, and its colours are others by then: the second spell has them from
+// its first picture on, not the first spell's (ColourCells: what is known of a row is as old as it is, also where the
+// fields between were clean and never came to the cells).
+static void a_second_weak_spell_has_its_own_colours() {
+  constexpr double kThen = 0.6 + M_PI, kNow = 0.6;  // (hues: the other way round)
+  constexpr double kChange = 0.9, kSecond = 1.1, kEnd = 1.25;
+  Signal s = coloured(kEnd, kThen);
+  const Signal now = coloured(kEnd, kNow);
+  const auto [r0, b0] = tint(frames_of(now, kComb), 8);
+  std::copy(now.d.begin() + static_cast<ptrdiff_t>(kChange * kFs), now.d.end(),
+            s.d.begin() + static_cast<ptrdiff_t>(kChange * kFs));
+  s = faded(faded(s, 0.3, 0.6, 0.5f, 2.f), kSecond, kEnd, 0.5f, 2.f);
+  double furthest = 0, least = 9;
+  int pictures = 0;
+  for (const Picture &p : watched(s, PictureOpts{.comb = true, .noise_filter = true}, nullptr, DecoderOpts{}, 60).pics) {
+    if (p.times.t_first < kT0 + kSecond || pictures == 4) continue;
+    pictures++;
+    const auto [r, b] = tint({p}, 1);
+    furthest = std::max(furthest, std::fabs(std::remainder(std::atan2(b, r) - std::atan2(b0, r0), 2 * M_PI)));
+    least = std::min(least, std::hypot(r, b) / std::hypot(r0, b0));
+  }
+  const bool ok = pictures == 4 && furthest < 0.3 && least > 0.35;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  a second weak spell: its first %d pictures at most %.2f rad off its colour, at %.2f of its "
+                 "strength and over\n", pictures, furthest, least);
+}
+
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
 
-// PAL's colour reference is not held half a turn off the subcarrier (burst_lock.h; the reference by itself:
+// PAL's colour reference is not held half a turn off the subcarrier (pal_reference.h; the reference by itself:
 // burst_lock_tests.cpp), here in the whole decoder: PAL's colour bars, 0.2 s of nothing but noise, then the bars of
 // a camera switched on (its lines and its subcarrier begin anew, at full strength; the decoder keeps its colour
 // reference through an acquisition of the same standard), with the new subcarrier at each of eight phases against
@@ -890,6 +953,8 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_signal_reads_clean),
     KP_CASE(a_noisy_signal_keeps_its_colour),
     KP_CASE(a_noisy_signals_colours_after_a_jump),
+    KP_CASE(another_cameras_colours_are_right_at_once),
+    KP_CASE(a_second_weak_spell_has_its_own_colours),
     KP_CASE(pal_colour_comes_back_when_a_camera_restarts),
     KP_CASE(a_noisy_signal_gets_a_channel_filter),
     KP_CASE(a_weak_signal_under_its_tuning_is_acquired),

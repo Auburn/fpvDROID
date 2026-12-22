@@ -14,6 +14,7 @@
 
 #include "cases.h"
 #include "decoder_tests.h"
+#include "stray_run.h"
 #include "video.h"
 
 // A picture with one upright edge, 30 us into every line, between two greys.
@@ -109,7 +110,7 @@ static void held_lines_count_alike_with_the_comb_filter() {
 }
 
 // Held through a weak stretch, the grid goes only a little of the way to what each look at the fold has, and still
-// follows a camera whose crystal is not the one the line period was measured on (LineHold::steer): the picture is
+// follows a camera whose crystal is not the one the line period was measured on (held_clock.h): the picture is
 // where it belongs a second into the stretch, to 2 pixels (0.15 us), with lines 10 and 40 parts in a million longer
 // or shorter from where it begins, and with the same ones. (With the period held still, 10 put it 18 pixels to the
 // side.)
@@ -182,7 +183,7 @@ static Held held_grid(double ppm, float left, float sd) {
 }
 
 // A held grid lies still: the steps it goes in to where each look has the hsync get as small as the mean of them all
-// (LineHold::steer), and are larger again only where that is not where the lines are. On a steady signal it is within
+// (held_clock.h), and are larger again only where that is not where the lines are. On a steady signal it is within
 // 0.015 us of the lines, rms (0.008; 0.038 in steps of a sixteenth throughout). And on one so faint that a look
 // hardly shows the hsync, from another camera at that, its lines 25 ppm longer, within 0.2 (0.12). (With such looks
 // left out of the count of what the grid is off by, it settled 3 us to the side for good.)
@@ -229,6 +230,36 @@ static void stray_pulses_move_no_held_grid() {
   count("noise of 2.4 MHz", faded(clean, 0.4, 5.0, 0.5f, 2.4f));
 }
 
+// What a run of strays has to be for the grid to go there (stray_run.h, by itself): six of them, each a line after the
+// one before to 3 % of a line, with four lines and more without an hsync; and while the hold has the lines at a known
+// period twelve, to 0.3 us. (By 8 to 0.6 us a weak flight's grid went 4 us to the side now and then.)
+static void a_run_of_strays_is_long_and_even_enough() {
+  // the how-manyth of `count` strays, each `late` us later than a line after the one before, says the grid is to go (0: none)
+  const auto says = [](bool held, double late, int lines_missed = 20, int count = 40) {
+    StrayRun run(kFs);
+    for (int i = 0; i < lines_missed; i++) run.missed();
+    for (int i = 0; i < count; i++)
+      if (run.stray(1000 + i * (kT + late * kUs), kT, held)) return i + 1;
+    return 0;
+  };
+  CHECK(says(false, 0) == 6 && says(false, 1.8) == 6 && says(false, -1.8) == 6 && says(false, 2.0) == 0);
+  CHECK(says(false, 0, 4) == 6 && says(false, 0, 3) == 0);
+  CHECK(says(true, 0) == 12 && says(true, 0.25) == 12 && says(true, -0.25) == 12 && says(true, 0.35) == 0);
+  // one off the run begins another; so does what comes after samples were lost, or after a line's own hsync
+  StrayRun run(kFs);
+  for (int i = 0; i < 9; i++) run.missed();
+  const auto five = [&](double from) {
+    bool any = false;
+    for (int i = 0; i < 5; i++) any |= run.stray(from + i * kT, kT, false);
+    return any;
+  };
+  CHECK(!five(1000) && run.third(1000 + 5 * kT, kT) && !five(1000 + 5.5 * kT));
+  run.cut();
+  CHECK(!run.third(1000 + 10.5 * kT, kT) && !five(1000 + 10.5 * kT) && run.stray(1000 + 15.5 * kT, kT, false));
+  run.clear();
+  CHECK(run.lines_missed() == 0 && !five(1000 + 16.5 * kT) && !run.stray(1000 + 21.5 * kT, kT, false));
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(an_upright_edge_is_straight),
@@ -237,6 +268,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_held_grid_follows_another_crystal),
     KP_CASE(a_held_grid_lies_still_where_the_lines_are),
     KP_CASE(stray_pulses_move_no_held_grid),
+    KP_CASE(a_run_of_strays_is_long_and_even_enough),
 };
 
 int main(int argc, char **argv) {

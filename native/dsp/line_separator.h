@@ -35,7 +35,7 @@
 #include <memory>
 #include <optional>
 
-#include "burst_lock.h"
+#include "line_colour.h"
 #include "filter_colour.h"
 #include "rings.h"
 #include "sync_levels.h"
@@ -46,13 +46,14 @@ namespace kp {
 
 class LineSeparator {
 public:
-  // Where a line is: its field, its row in the field's picture, and which stretch of unbroken stream it is in.
-  // Two lines are combed with each other when they are lag() rows apart in one field, with no jump of the stream
-  // between them.
+  // Where a line is: which of the two kinds of field it is in, its row in the field's picture, which stretch of
+  // unbroken stream it is in, and the how-manyth field of all that is (one to the next, drawn or not). Two lines are
+  // combed with each other when they are lag() rows apart in one field, with no jump of the stream between them.
   struct Place {
     int field = -1;
     int64_t k = -1;
     uint64_t epoch = 0;
+    uint64_t nth = 0;
   };
 
   // filter: what the front end's channel filter took of the colour at each brightness while it is in

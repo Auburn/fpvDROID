@@ -494,11 +494,12 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
   const Line &cur = back(0), &mid = back(_lag), &up = back(2 * _lag);
   if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
   // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
-  // colour if its colour was calm too, the noise filter if it was filtered too)
+  // colour if its colour was calm too, the noise filter if it was filtered too, and for its colour if that was not
+  // drawn calm instead)
   const bool calm = mid.col && mid.calm, filter = mid.col && mid.noise.filter > 0;
   const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
   const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
-  const bool filter_on = below && _drawn.filtered;
+  const bool filter_on = below && _drawn.filtered, colour_on = filter_on && !_drawn.calm;
   _drawn = {mid.at.field, mid.at.k, mid.col, calm, filter};
   if (!mid.have) {
     std::fill(row, row + _w, 0xff000000u);
@@ -512,9 +513,12 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
     };
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
-    if (filter) _noise_filter.colour(_u.data(), _v.data(), mid.yl.data(), mid.noise, filter_on);
+    // (One or the other. With the noise filter's pass ahead of the cells a weak signal's colours were as far from the
+    // scene's to a tenth of a level, of 7, for up to a tenth more of the decoder's time.)
     if (calm)
-      _cells.smooth(_u.data() + kPre, _v.data() + kPre, mid.k_uv, mid.noise.power, mid.at.field, mid.at.k, runs_on);
+      _cells.smooth(_u.data() + kPre, _v.data() + kPre, mid.k_uv, mid.noise.power, mid.at.nth, mid.at.k, runs_on);
+    else if (filter)
+      _noise_filter.colour(_u.data(), _v.data(), mid.yl.data(), mid.noise, colour_on);
     if (_filter.on()) size_by_brightness(mid);
     const T *y = rolled_off();
     const float edge = _roll ? _roll_mhz : kEdgeMhz;

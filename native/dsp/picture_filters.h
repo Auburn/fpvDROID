@@ -12,7 +12,7 @@
 #include <optional>
 
 #include "biquad.h"
-#include "burst_lock.h"
+#include "line_colour.h"
 #include "rings.h"
 #include "video.h"
 
