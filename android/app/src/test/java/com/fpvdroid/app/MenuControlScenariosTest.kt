@@ -1,8 +1,13 @@
 package com.fpvdroid.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.ScrollView
 import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -738,6 +743,71 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals(listOf(Settings.STRETCH, Settings.CROP, Settings.FIT), fake.calls("setView").map { viewOf(it).fit })
     }
 
+    // ------------------------------------------------------------------------------------------ rows that come and go
+    /** Analog's and HDZero's settings are each under a heading of their own, closed until it is tapped. */
+    @Test
+    fun pictureSectionsOpenAndCloseEachByItself() {
+        running()
+        showTab(R.string.tab_picture)
+        val analog = listOf(R.string.comb_filter, R.string.smooth_lines, R.string.hold_torn, R.string.auto_levels,
+            R.string.noise_filter, R.string.weak_signal)
+        val hdzero = listOf(R.string.hdzero_osd, R.string.hdzero_hide)
+        fun assertShown(analogOpen: Boolean, hdzeroOpen: Boolean) {
+            for (row in analog) assertEquals(str(row), analogOpen, control(row).isShown)
+            for (row in hdzero) assertEquals(str(row), hdzeroOpen, control(row).isShown)
+            for (row in listOf(R.string.max_screen_hz, R.string.vsync)) assertTrue(str(row), control(row).isShown)
+        }
+        fake.clearCalls()
+        assertShown(analogOpen = false, hdzeroOpen = false)
+        click(control(R.string.system_analog).parent as View)   // anywhere on the heading's row
+        assertShown(analogOpen = true, hdzeroOpen = false)
+        click(control(R.string.system_hdzero))
+        assertShown(analogOpen = true, hdzeroOpen = true)
+        click(control(R.string.system_analog))
+        assertShown(analogOpen = false, hdzeroOpen = true)
+        assertChanges()   // looking at the settings changes none
+    }
+
+    /**
+     * Rows that appear under a setting are scrolled to, but only as far as leaves the setting itself in view: whichever
+     * page it is on, and however many the rows are.
+     */
+    @Test
+    fun rowsThatAppearAreScrolledToWithTheRowAboveThemStillInView() {
+        running()
+        fun opened(tab: Int, control: () -> View) {
+            showTab(tab)
+            val row = control().parent as View
+            val page = row.parent as ViewGroup
+            val scroller = page.parent as ScrollView
+            val before = page.children().filter { it.isShown }
+            click(control())
+            scrolls()
+            val name = str(tab)
+            val last = page.children().last { it.isShown && it !in before }
+            assertTrue("$name: the page has moved", scroller.scrollY > 0)
+            val top = row.top - scroller.scrollY
+            assertTrue("$name: the row tapped is clear of the fade at the top: $top", top >= scroller.verticalFadingEdgeLength)
+            // all of the rows, or where they are too many as much of them as fits under the row tapped
+            assertTrue("$name: the last row", last.bottom <= scroller.scrollY + scroller.height || top == scroller.verticalFadingEdgeLength)
+        }
+        opened(R.string.tab_picture) { control(R.string.system_hdzero) }
+        opened(R.string.tab_picture) { control(R.string.system_analog) }
+        opened(R.string.tab_view) { control(R.string.goggles) }
+        opened(R.string.tab_signal) { pill(R.string.dev_options) }
+    }
+
+    private fun ViewGroup.children() = (0 until childCount).map { getChildAt(it) }
+
+    /** Let a page's scroll finish: it moves on only as the page is drawn. */
+    private fun scrolls() {
+        val screen = Canvas(Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888))
+        repeat(2) {
+            looper.idleFor(Duration.ofMillis(300))
+            decor.draw(screen)
+        }
+    }
+
     // ------------------------------------------------------------------------------------------ accessibility
     @Test
     fun controlsSayWhatTheyAreToAScreenReader() {
@@ -772,5 +842,12 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertTrue("raised: ${s.value}", s.value > 1f)
         assertEquals(s.value, viewOf(fake.last("setView")).scale, 0.0001f)
         assertEquals(s.value, s.createAccessibilityNodeInfo().rangeInfo.current, 0.0001f)
+
+        showTab(R.string.tab_picture)
+        val section = control(R.string.system_analog)
+        assertEquals("Analog", section.createAccessibilityNodeInfo().contentDescription?.toString())
+        assertEquals("Collapsed", section.createAccessibilityNodeInfo().stateDescription?.toString())
+        click(section)
+        assertEquals("Expanded", section.createAccessibilityNodeInfo().stateDescription?.toString())
     }
 }

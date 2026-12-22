@@ -137,6 +137,9 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
 
+Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
+straight into the buffer the screen is showing.
+
 The settings that are for one kind of video only are in two sections under these, **Analog** and **HDZero**: a tap on
 the heading opens or closes one.
 
@@ -146,7 +149,7 @@ the heading opens or closes one.
 |---|---|---|
 | Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
 | Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
-| Hold torn lines | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
+| Hide static rows | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
 | Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
 | Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
 | Weak signal recovery | Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing | On |
@@ -167,9 +170,6 @@ The Picture tab's Auto levels turns it off.
 |---|---|---|
 | Show OSD | The flight controller's OSD over an HDZero picture | On |
 | Hide bad blocks | Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing | On |
-
-Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
-straight into the buffer the screen is showing.
 
 #### Measured latency
 

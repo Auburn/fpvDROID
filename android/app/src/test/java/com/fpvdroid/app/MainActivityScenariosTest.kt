@@ -58,11 +58,6 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(app.resources.displayMetrics.density, activity.resources.displayMetrics.density)
     }
 
-    /** The engine calls that change something, since the last [FakeEngine.clearCalls]. */
-    private fun changes() = fake.radioCalls().filter { it.name !in setOf("setSurface", "redraw", "superspeed", "setPreview") }
-
-    private fun assertChanges(vararg expected: Call) = assertEquals(expected.toList(), changes())
-
     private fun call(name: String, vararg args: Any?) = Call(name, args.toList())
     private fun rateCall(rate: SampleRate) = call("setWatchRate", rate.rateSel, rate.fallsBack)
 
@@ -365,30 +360,6 @@ class MainActivityScenariosTest : AppHarness() {
         click(control(R.string.comb_filter))    // on again
         assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false,
             noiseFilter = false, weakSignal = false)))
-    }
-
-    /** Analog's and HDZero's settings are each under a heading of their own, closed until it is tapped. */
-    @Test
-    fun pictureSectionsOpenAndCloseEachByItself() {
-        running()
-        showTab(R.string.tab_picture)
-        val analog = listOf(R.string.comb_filter, R.string.smooth_lines, R.string.hold_torn, R.string.auto_levels,
-            R.string.noise_filter, R.string.weak_signal)
-        val hdzero = listOf(R.string.hdzero_osd, R.string.hdzero_hide)
-        fun assertShown(analogOpen: Boolean, hdzeroOpen: Boolean) {
-            for (row in analog) assertEquals(str(row), analogOpen, control(row).isShown)
-            for (row in hdzero) assertEquals(str(row), hdzeroOpen, control(row).isShown)
-            for (row in listOf(R.string.max_screen_hz, R.string.vsync)) assertTrue(str(row), control(row).isShown)
-        }
-        fake.clearCalls()
-        assertShown(analogOpen = false, hdzeroOpen = false)
-        click(control(R.string.system_analog).parent as View)   // anywhere on the heading's row
-        assertShown(analogOpen = true, hdzeroOpen = false)
-        click(control(R.string.system_hdzero))
-        assertShown(analogOpen = true, hdzeroOpen = true)
-        click(control(R.string.system_analog))
-        assertShown(analogOpen = false, hdzeroOpen = true)
-        assertChanges()   // looking at the settings changes none
     }
 
     @Test

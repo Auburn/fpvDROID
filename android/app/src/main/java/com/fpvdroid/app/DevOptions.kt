@@ -10,14 +10,8 @@ import kotlin.math.roundToInt
  * shows or hides the rows under it: an IQ capture (how long, whether again and again until stopped, then Capture), Save
  * logs, and the folder both are saved to (Open). What they do is the listener's ([MenuView.Listener]: the activity's
  * [DevTools]); what has become of it comes back in [render].
- * [showRows] is the menu's: rows shown or hidden, each after the line above it, the last brought into view.
  */
-internal class DevOptions(
-    page: LinearLayout,
-    private val s: Settings,
-    private val on: MenuView.Listener,
-    private val showRows: (Boolean, List<View>) -> Unit,
-) {
+internal class DevOptions(page: LinearLayout, private val s: Settings, private val on: MenuView.Listener) {
     private val ctx = page.context
     private val res = ctx.resources
     private var open = false

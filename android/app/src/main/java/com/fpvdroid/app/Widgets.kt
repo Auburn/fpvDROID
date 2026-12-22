@@ -25,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
@@ -820,12 +821,8 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
         addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
         addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
         when (control) {
-            is Toggle -> {
-                // the switch alone is a small thing to hit with a gloved thumb: the whole row works it
-                control.contentDescription = title
-                setOnClickListener { control.performClick() }
-            }
-            is SectionArrow -> {   // a section's heading: the whole row opens and closes it
+            is Toggle, is SectionArrow -> {
+                // the switch or the arrow alone is a small thing to hit with a gloved thumb: the whole row works it
                 control.contentDescription = title
                 setOnClickListener { control.performClick() }
             }
@@ -844,8 +841,28 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
     }
 }
 
-/** A hairline between settings. */
-fun divider(ctx: Context) = View(ctx).apply {
+/** A hairline between settings, starting [inset] px in. */
+fun divider(ctx: Context, inset: Int = 0) = View(ctx).apply {
     setBackgroundColor(Color.argb(18, 255, 255, 255))
-    layoutParams = LinearLayout.LayoutParams(-1, 1)
+    layoutParams = LinearLayout.LayoutParams(-1, 1).apply { marginStart = inset }
+}
+
+/**
+ * Rows that come and go with the row above them on a menu page, each after its line: [views] in that order, so the last
+ * is a row. As they appear they are brought into view, but never so far that the row above them leaves at the top.
+ * (They are on the page itself, not in a group of their own: MenuView.peek fades the page's children one by one.)
+ */
+fun showRows(on: Boolean, views: List<View>) {
+    val last = views.last()
+    val appearing = on && last.visibility != View.VISIBLE
+    for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
+    if (!appearing) return
+    val page = last.parent as LinearLayout
+    val scroller = page.parent as ScrollView
+    val above = page.getChildAt(page.indexOfChild(views.first()) - 1)
+    scroller.post {
+        val foot = last.bottom + page.paddingBottom
+        if (foot > scroller.scrollY + scroller.height)   // (the row above clear of the fade along the top edge)
+            scroller.smoothScrollTo(0, min(foot - scroller.height, above.top - scroller.verticalFadingEdgeLength))
+    }
 }
