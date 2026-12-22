@@ -936,7 +936,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val TABLET_MIN_WIDTH_DP = 600
         const val TABLET_RAIL_FRACTION = 0.36f
         /** Maximum width of the settings card on tablets in pixels; narrower screens use the available space. */
-        const val TABLET_CARD_MAX_PX = 800
+        const val TABLET_CARD_MAX_PX = 1700
         const val TABLET_TILE_MAX_DP = 140f
         /** Maximum menu height on phones (dp); tablets use the available display height. */
         const val HEIGHT_DP = 470f
