@@ -244,14 +244,16 @@ constexpr int kRows = kNtsc.window.lines;
 struct Rule {
   TornLines torn{kFs};
   uint64_t at = 0;  // the next line's first sample
+  std::function<std::vector<uint8_t>(int)> noisy;  // the marks of line(row) (Demodulated::noisy); none: not known
   Rule() { torn.set_std(kNtsc); }
   // A field (0 or 1) of the lines line(row): how many of its rows are held
   int field(int which, const std::function<std::vector<float>(int)> &line) {
     torn.begin_field();
     int held = 0;
     for (int k = 0; k < kRows; k++) {
-      const std::vector<float> d = line(k);
-      for (size_t i = 0; i < d.size(); i += 512) torn.keep(at + i, d.data() + i, std::min<size_t>(512, d.size() - i));
+      const Demodulated b{.d = line(k), .noisy = noisy ? noisy(k) : std::vector<uint8_t>{}};
+      const std::vector<float> &d = b.d;
+      for (size_t i = 0; i < d.size(); i += 512) torn.keep(at + i, b, i, std::min<size_t>(512, d.size() - i));
       torn.line(k, static_cast<double>(at), static_cast<double>(d.size()), +1.f, {kTip, kBlank});
       held += torn.hold_row(which, k, 0);
       at += d.size();
@@ -288,6 +290,39 @@ static void a_busy_picture_with_a_clean_sync_is_not_torn() {
   CHECK(noisy.torn.rows_torn() == 4u * kRows);
 }
 
+// Interference that the discriminator's output does not show, its carrier followed (carrier_track.h), but the front end
+// knows of (Demodulated::noisy), tears a line as what shows does: here the sync is hit as well. A few marks are not
+// enough, and a line whose sync came out clean, marked or not, is not torn.
+static void a_line_known_to_be_noise_is_torn() {
+  Noise nz{0x5eed};
+  const auto line = [](int) { return a_line(kGrey); };
+  const auto hit_sync = [&](int) { return hit(a_line(kGrey), 0, 9, nz); };
+  const auto marked = [](double from_us, double to_us) {
+    return [=](int) {
+      std::vector<uint8_t> m((static_cast<size_t>(kT) + Demodulated::kMark - 1) / Demodulated::kMark, 0);
+      for (size_t i = 0; i < m.size(); i++) {
+        const double us = static_cast<double>(i * Demodulated::kMark) / kUs;
+        m[i] = us >= from_us && us < to_us;
+      }
+      return m;
+    };
+  };
+  const auto torn = [&](const std::function<std::vector<float>(int)> &of, double from_us, double to_us) {
+    Rule r;
+    r.noisy = marked(from_us, to_us);
+    for (int f = 0; f < 4; f++) r.field(f % 2, of);
+    return r.torn.rows_torn();
+  };
+  const uint64_t known = torn(hit_sync, 0, 35), shown_only = torn(hit_sync, 0, 0), few = torn(hit_sync, 20, 26),
+                 clean_sync = torn(line, 0, 99);
+  const bool ok = known == 4u * kRows && shown_only == 0 && few == 0 && clean_sync == 0;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  rows torn: %llu with 35 us known to be noise, %llu with none, %llu with 6 us, %llu with "
+                 "all of it and a clean sync\n", (unsigned long long)known, (unsigned long long)shown_only,
+                 (unsigned long long)few, (unsigned long long)clean_sync);
+}
+
 // Rows torn by the dozen are a weak signal's, whose noise is shown as it is. Here every fourth line is torn, over
 // its sync and half of its picture: the first of them are held, until enough of the last few hundred rows were
 // torn, and from there on none is. A line that is noise from end to end is held all the same.
@@ -320,6 +355,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_picture_is_never_held),
     KP_CASE(a_dropout_is_held_two_frames_at_most),
     KP_CASE(a_busy_picture_with_a_clean_sync_is_not_torn),
+    KP_CASE(a_line_known_to_be_noise_is_torn),
     KP_CASE(many_torn_rows_are_a_weak_signals),
 };
 

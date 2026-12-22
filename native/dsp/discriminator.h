@@ -1,5 +1,5 @@
-// fpvDROID front end: the angle of a product of two samples, for the discriminator (demod.cpp) and for where a weak
-// signal's carrier is (carrier_track.cpp).
+// fpvDROID front end: the FM discriminator, in 32-bit floats (in 16-bit ones: half_demod.cpp), and the angle of a
+// product of two samples it is made of, which also says where a weak signal's carrier is (carrier_lines.cpp).
 #pragma once
 #include <cmath>
 
@@ -37,5 +37,9 @@ inline float atan_place(float r, float y, float x, float k, const Atan &c) {
 inline float atan2_bf(float y, float x, float k, const Atan &c) {
   return atan_place(atan_small(atan_ratio(y, x, c), c), y, x, k, c);
 }
+
+// The discriminator: out[i] = the angle from sample i - 1 to sample i of (r, q), times k, for i < n. (r0, q0): the
+// sample ahead of the first.
+void discriminate(const float *r, const float *q, int n, float r0, float q0, float k, float *out);
 
 }  // namespace kp

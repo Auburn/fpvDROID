@@ -22,10 +22,9 @@
 
 #include "bank_holes.h"
 #include "bank_order.h"
+#include "analog_queue.h"
 #include "blind_spot_repair.h"
 #include "capture_pack.h"
-#include "decode_queue.h"
-#include "demod_queue.h"
 #include "decoder_helps.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
@@ -471,93 +470,89 @@ static void gate_offers_the_keeper_only_pictures_shown() {
   CHECK(kept == 2);
 }
 
-// ---------------------------------------------------------------------------------------- DecodeQueue
+// ---------------------------------------------------------------------------------------- AnalogQueue
 
-static DemodBlock block(DecodeQueue &q, float tag, bool gap = false) {
-  DemodBlock b = q.blank();
+// The queue to the decoder, of blocks as a bank makes them at 40 MS/s: so many wait.
+constexpr size_t kBlock = 4096, kWait = AnalogQueue<Demodulated>::kLate / kBlock;
+using BlockQueue = AnalogQueue<Demodulated>;
+
+static Demodulated block(BlockQueue &q, float tag, bool gap = false) {
+  Demodulated b = q.blank();
   b.d.assign(4, tag);
-  b.gap = gap;
+  b.cut = {.lost = 0, .gap = gap};
   return b;
 }
 
 static void queue_in_order() {
-  DecodeQueue q;
+  BlockQueue q(kBlock);
   const std::atomic<bool> stop{false};
-  DemodBlock b;
+  Demodulated b;
   CHECK(!q.pop(b, 1, stop));
   q.push(block(q, 1));
   q.push(block(q, 2, true));
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 1 && !b.gap);
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 2 && b.gap);
+  CHECK(q.pop(b, 1, stop) && b.d[0] == 1 && !b.cut.gap);
+  CHECK(q.pop(b, 1, stop) && b.d[0] == 2 && b.cut.gap);
   CHECK(!q.pop(b, 1, stop) && q.dropped() == 0);
 }
 
-static void queue_full_loses_the_oldest_and_keeps_its_gap() {
-  DecodeQueue q;
+// A full queue loses its oldest block. Its samples, and those lost before it, are lost before the block after it, for
+// the decoder to run on over, and a gap it had is that one's.
+static void queue_full_loses_the_oldest_and_says_so() {
+  BlockQueue q(kBlock);
   const std::atomic<bool> stop{false};
-  q.push(block(q, 0, true));  // the stream had a hole before this one
-  for (size_t i = 1; i <= DecodeQueue::kCap; i++) q.push(block(q, static_cast<float>(i)));
+  Demodulated b = block(q, 0, true);  // the stream had a hole before this one, and a bank lost
+  b.cut.lost = 7;
+  q.push(std::move(b));
+  for (size_t i = 1; i <= kWait; i++) q.push(block(q, static_cast<float>(i)));
   CHECK(q.dropped() == 1);
-  DemodBlock b;
-  // block 0 went; the hole it marked is now marked on block 1
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 1 && b.gap);
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 2 && !b.gap);
-  // lost blocks without a gap mark nothing on the next (two places were free: the rest of these each lose one)
-  for (size_t i = 0; i < DecodeQueue::kCap; i++) q.push(block(q, 100));
-  CHECK(q.dropped() == 1 + DecodeQueue::kCap - 2);
-  CHECK(q.pop(b, 1, stop) && !b.gap);
-  q.reset_dropped();
-  CHECK(q.dropped() == 0);
-  q.clear();
-  CHECK(!q.pop(b, 1, stop));
+  CHECK(q.pop(b, 1, stop) && b.d[0] == 1 && b.cut.gap && b.cut.lost == 7 + 4);
+  CHECK(q.pop(b, 1, stop) && b.d[0] == 2 && !b.cut.gap && b.cut.lost == 0);
+  // (two places were free: the rest of these each lose one)
+  for (size_t i = 0; i < kWait; i++) q.push(block(q, 100));
+  CHECK(q.dropped() == 1 + kWait - 2);
+  CHECK(q.pop(b, 1, stop) && !b.cut.gap && b.cut.lost == 4 * (kWait - 2));
 }
 
-// A lost block's samples, and those lost before it, are lost before the block after it, for its decoder to run on
-// over (FrontEnd::lost); not when that block is for another decoder.
-static void queue_full_carries_the_lost_samples_on() {
-  const auto a = std::make_shared<FrontEnd>(20e6, 0, FrameSink{}), b = std::make_shared<FrontEnd>(20e6, 0, FrameSink{});
-  const std::atomic<bool> stop{false};
-  DemodBlock got;
-  for (const bool same : {true, false}) {
-    DecodeQueue q;
-    DemodBlock first = block(q, 0);
-    first.fe = a;
-    first.lost = 7;  // (a bank lost before it)
-    q.push(std::move(first));
-    for (size_t i = 1; i <= DecodeQueue::kCap; i++) {
-      DemodBlock next = block(q, static_cast<float>(i));
-      next.fe = same ? a : b;
-      q.push(std::move(next));
+// What may wait is a time, whatever the stream's rate: of a bank at 20 MS/s, which makes twice as much output, half as
+// many. (Counted in banks, a picture that was late was twice as late at 20: 53 ms, where at 40 it was 26.)
+static void queue_waits_as_long_at_either_rate() {
+  for (const size_t a_block : {kBlock, 2 * kBlock}) {
+    BlockQueue q(a_block);
+    for (size_t i = 0; i < 2 * kWait; i++) {
+      Demodulated b = q.blank();
+      b.d.assign(a_block, 0.f);
+      q.push(std::move(b));
     }
-    CHECK(q.dropped() == 1);
-    CHECK(q.pop(got, 1, stop) && got.d[0] == 1 && got.lost == (same ? 7u + 4u : 0u) && !got.gap);
-    CHECK(q.pop(got, 1, stop) && got.lost == 0);
+    const std::atomic<bool> stop{false};
+    size_t waiting = 0;
+    for (Demodulated b; q.pop(b, 0, stop);) waiting += b.d.size();
+    CHECK(waiting == BlockQueue::kLate && q.dropped() == 2 * kWait - BlockQueue::kLate / a_block);
   }
 }
 
 // A decoder that is behind for a moment loses nothing: the writer waits for it while it catches up
-// (DecodeQueue::wait_for_room). One that is too slow is waited for no longer than Backlog::kPassing, for all that it
+// (AnalogQueue::wait_for_room). One that is too slow is waited for no longer than Backlog::kPassing, for all that it
 // goes on taking blocks, and loses the oldest from then on, the writer at its own pace again.
 static void queue_waits_for_a_decoder_that_catches_up() {
   using Clock = Backlog::Clock;
   using Ms = std::chrono::milliseconds;
   std::atomic<bool> stop{false};
   {
-    DecodeQueue q;
+    BlockQueue q(kBlock);
     size_t had = 0;
     std::thread reader([&] {  // (comes 20 ms late, and is through three times the queue in some 20 ms more)
       std::this_thread::sleep_for(Ms(20));
-      for (DemodBlock b; had < 3 * DecodeQueue::kCap && q.pop(b, 1000, stop); had++)
+      for (Demodulated b; had < 3 * kWait && q.pop(b, 1000, stop); had++)
         if (had % 16 == 0) std::this_thread::sleep_for(Ms(1));
     });
-    for (size_t i = 0; i < 3 * DecodeQueue::kCap; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
+    for (size_t i = 0; i < 3 * kWait; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
     reader.join();
-    CHECK(q.dropped() == 0 && had == 3 * DecodeQueue::kCap);
+    CHECK(q.dropped() == 0 && had == 3 * kWait);
   }
   {
-    DecodeQueue q;  // (blocks ten times as fast as they are taken)
+    BlockQueue q(kBlock);  // (blocks ten times as fast as they are taken)
     std::thread reader([&] {
-      for (DemodBlock b; !stop;)
+      for (Demodulated b; !stop;)
         if (q.pop(b, 10, stop)) std::this_thread::sleep_for(Ms(2));
     });
     Clock::duration waited{};
@@ -571,12 +566,12 @@ static void queue_waits_for_a_decoder_that_catches_up() {
     stop = true;
     q.wake();
     reader.join();
-    CHECK(q.dropped() > DecodeQueue::kCap && waited < Ms(100));
+    CHECK(q.dropped() > kWait && waited < Ms(100));
     stop = false;
   }
   // told to stop while it waits, it does not wait to the end
-  DecodeQueue full;
-  for (size_t i = 0; i < DecodeQueue::kCap; i++) full.wait_for_room(stop), full.push(block(full, 0));
+  BlockQueue full(kBlock);
+  for (size_t i = 0; i < kWait; i++) full.wait_for_room(stop), full.push(block(full, 0));
   std::thread closer([&] {
     std::this_thread::sleep_for(Ms(50));
     stop = true;
@@ -590,69 +585,42 @@ static void queue_waits_for_a_decoder_that_catches_up() {
 }
 
 static void queue_buffers_go_round() {
-  DecodeQueue q;
+  BlockQueue q(kBlock);
   const std::atomic<bool> stop{false};
-  DemodBlock b = q.blank();
+  Demodulated b = q.blank();
   b.d.reserve(5000);
   q.push(std::move(b));
-  DemodBlock got;
+  Demodulated got;
   CHECK(q.pop(got, 1, stop));
+  const float *was = got.d.data();
   q.recycle(std::move(got));
-  // the buffer comes back, with the room it had
-  const DemodBlock again = q.blank();
-  CHECK(again.d.capacity() >= 5000 && !again.fe && !again.gap);
+  const Demodulated again = q.blank();
+  CHECK(again.d.data() == was && again.d.capacity() >= 5000);
   CHECK(q.blank().d.capacity() == 0);
 }
 
-// The banks on their way to the demod thread (DemodQueue): the stream's buffers change hands and come back, and a queue
-// that is full loses its oldest bank, whose output and what was lost before it is lost before the bank after it.
-static void banks_for_the_demod_thread() {
-  const auto fe = std::make_shared<FrontEnd>(40e6, 0, FrameSink{});
+// The queue to the demod thread takes four times as much of a backlog that passes, and what a thread that is behind for
+// good has there is cut short to what waits as a rule (Backlog): what goes is told of as lost before the bank that is
+// then the first.
+static void queue_nobody_catches_up_with_is_cut_short() {
   const std::atomic<bool> stop{false};
-  DemodQueue q;
-  IqBlock iq;
-  for (size_t i = 0; i <= DemodQueue::kCap; i++) {
-    iq.as_floats(8).assign(8, cf(static_cast<float>(i), 0));
-    q.push({.fe = fe, .iq = {}, .outputs = 4, .lost = i == 0 ? 7u : 0u, .gap = i == 0, .holes = {}, .t_sampled = 0},
-           iq);
-  }
-  DemodBank got;
-  CHECK(q.dropped() == 1 && q.pop(got, 1, stop));
-  CHECK(got.iq.size() == 8 && got.iq.iq[0] == cf(1, 0) && got.lost == 7 + 4 && got.gap && got.fe == fe);
-  got.iq.iq.reserve(5000);
-  q.recycle(std::move(got));
-  CHECK(q.pop(got, 1, stop) && got.iq.iq[0] == cf(2, 0) && got.lost == 0 && !got.gap);
-  bool back = false;  // the buffer comes round again, with the room it had
-  for (int i = 0; i < 3 && !back; i++) q.push({}, iq), back = iq.iq.capacity() >= 5000;
-  CHECK(back);
-}
-
-// A demod thread that is behind for good has its queue cut short (Backlog, DemodQueue::kShort), and what goes is told
-// of as lost before the bank that is then the first.
-static void banks_nobody_catches_up_with() {
-  const auto fe = std::make_shared<FrontEnd>(40e6, 0, FrameSink{});
-  const std::atomic<bool> stop{false};
-  DemodQueue q;
-  IqBlock iq;
-  constexpr size_t kWaiting = 300;
-  const auto push = [&](size_t i) {
-    iq.as_floats(8).assign(8, cf(static_cast<float>(i), 0));
-    q.push({.fe = fe, .iq = {}, .outputs = 4, .lost = 0, .gap = false, .holes = {}, .t_sampled = 0}, iq);
-  };
-  for (size_t i = 0; i < kWaiting; i++) push(i);
+  AnalogQueue<DemodBank> q(kBlock, AnalogQueue<DemodBank>::kPassing);
+  size_t n = 0;
+  const auto push = [&] { q.push({.iq = {}, .outputs = 4, .cut = {}, .holes = {}, .t_sampled = double(n++)}); };
+  while (n < 3 * kWait) push();
   CHECK(q.dropped() == 0);
   std::this_thread::sleep_for(Backlog::kPassing + std::chrono::milliseconds(50));
-  push(kWaiting);
-  constexpr size_t kGone = kWaiting + 1 - DemodQueue::kShort;
+  push();
+  const size_t gone = 3 * kWait + 1 - kWait;
   DemodBank got;
-  CHECK(q.dropped() == kGone && q.pop(got, 1, stop));
-  CHECK(got.iq.iq[0] == cf(static_cast<float>(kGone), 0) && got.lost == 4 * kGone && !got.gap);
+  CHECK(q.dropped() == gone && q.pop(got, 1, stop));
+  CHECK(got.t_sampled == double(gone) && got.cut.lost == 4 * gone && !got.cut.gap);
 }
 
 static void queue_pop_gives_up_when_told_to_stop() {
-  DecodeQueue q;
+  BlockQueue q(kBlock);
   const std::atomic<bool> stop{true};
-  DemodBlock b;
+  Demodulated b;
   CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
 }
 
@@ -1482,12 +1450,11 @@ int main() {
   gate_hides_the_strips_of_hidden_frames();
   gate_offers_the_keeper_only_pictures_shown();
   queue_in_order();
-  queue_full_loses_the_oldest_and_keeps_its_gap();
-  queue_full_carries_the_lost_samples_on();
+  queue_full_loses_the_oldest_and_says_so();
+  queue_waits_as_long_at_either_rate();
   queue_waits_for_a_decoder_that_catches_up();
   queue_buffers_go_round();
-  banks_for_the_demod_thread();
-  banks_nobody_catches_up_with();
+  queue_nobody_catches_up_with_is_cut_short();
   queue_pop_gives_up_when_told_to_stop();
   queue_try_push_leaves_the_newest_out();
   recording_packs_both_paths_then_its_json();

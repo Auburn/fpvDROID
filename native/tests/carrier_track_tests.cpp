@@ -154,7 +154,7 @@ static void a_moment_without_a_signal_leaves_nothing_behind() {
       Noise noise{seed * 0x9e3779b97f4a7c15ull};
       FrontEnd fe(kFs40, kAbove * 1e6, [](const Frame &) {}, DecoderOpts{}, kFollowed);
       std::vector<cf> x(8192);
-      std::vector<float> d;
+      Demodulated d;
       double ph = 0;
       const double goes = kGoes + 0.0031 * static_cast<double>(seed),
                    sd = std::sqrt(0.5 * 4 / std::pow(10, 0.9));  // (9 dB)
@@ -261,7 +261,8 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
   const size_t late = (k == 2 ? 6 : 0) + ChannelFilter::kHistory / 2 + CarrierTrack::kDelay;
   std::vector<double> at(chunk, 0.0);  // (squares, by the place in the chunk)
   double sum = 0, all = 0, n = 0, second = 0, seconds = 0;
-  std::vector<float> d;
+  Demodulated block;
+  const std::vector<float> &d = block.d;
   const size_t from = static_cast<size_t>(0.3 * fs) / kBlock;
   uint64_t lost = 0;
   size_t since = 99;  // blocks since one was lost
@@ -274,11 +275,9 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
     }
     const bool turn = turn_every && b > from && b % turn_every == 0;
     if (turn) fe.set_picture((on = !on) ? kFollowed : kPlain);
-    fe.skipped(lost);
-    fe.demod(x.data() + b * kBlock, kBlock, d);
+    fe.demod(x.data() + b * kBlock, kBlock, block, {.lost = std::exchange(lost, 0)});
     if (turn && !on) stops += std::pow(d[0] - sent.d[b * chunk - late], 2), stopped++;
-    fe.lost(std::exchange(lost, 0));
-    fe.decode(d);
+    fe.decode(block);
     if (b > from)
       for (size_t i = 0; i < d.size(); i++) {
         const double off = d[i] - sent.d[b * chunk + i - late];
@@ -373,8 +372,7 @@ static void samples_lost_while_it_is_followed() {
           pics.push_back({std::vector<uint8_t>(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4), f.times});
       },
       DecoderOpts{}, kFollowed);
-  std::vector<float> d;
-  std::vector<uint8_t> noisy;
+  Demodulated d;
   constexpr size_t kBlock = 4096;
   uint64_t lost = 0;
   for (size_t at = 0; at + kBlock <= x.size(); at += kBlock) {
@@ -384,11 +382,8 @@ static void samples_lost_while_it_is_followed() {
     }
     IqBlock b;
     b.as_floats(kBlock).assign(x.begin() + at, x.begin() + at + kBlock);
-    fe.skipped(lost);
-    fe.demod(b, d, noisy);
-    fe.lost(lost);
-    fe.decode(d, 0, {}, noisy);
-    lost = 0;
+    fe.demod(b, d, {.lost = std::exchange(lost, 0)});
+    fe.decode(d);
   }
   const DecoderStats st = fe.stats();
   const double o = off(pics, clean, 30);
@@ -418,19 +413,15 @@ static void a_burst_is_known_by_the_block_it_is_in() {
   uint64_t held[2] = {}, torn[2] = {}, marked = 0;
   for (const size_t behind : {0, 6}) {
     FrontEnd fe(kFs, kAbove * 1e6, [](const Frame &) {}, DecoderOpts{}, p);
-    struct Block {
-      std::vector<float> d;
-      std::vector<uint8_t> noisy;
-    };
-    std::deque<Block> queue;
+    std::deque<Demodulated> queue;
     for (size_t at = 0; at + 4096 <= x.size(); at += 4096) {
       IqBlock b;
       b.as_floats(4096).assign(x.begin() + at, x.begin() + at + 4096);
       queue.emplace_back();
-      fe.demod(b, queue.back().d, queue.back().noisy);
+      fe.demod(b, queue.back());
       if (behind == 0 && at > 9000000) marked += std::count(queue.back().noisy.begin(), queue.back().noisy.end(), 1);
       if (queue.size() <= behind) continue;
-      fe.decode(queue.front().d, 0, {}, queue.front().noisy);
+      fe.decode(queue.front());
       queue.pop_front();
     }
     held[behind > 0] = fe.stats().rows_held, torn[behind > 0] = fe.stats().rows_torn;
@@ -438,14 +429,14 @@ static void a_burst_is_known_by_the_block_it_is_in() {
   const uint64_t bursts = (x.size() - 9000000) / 33367;
   const bool ok = torn[0] > bursts / 5 && held[0] > bursts / 5 &&
                   std::llabs((long long)(torn[1] - torn[0])) * 20 < (long long)torn[0] &&
-                  marked > bursts * 600 / FrontEnd::kMark / 2 && marked < bursts * 600 / FrontEnd::kMark * 2;
+                  marked > bursts * 600 / Demodulated::kMark / 2 && marked < bursts * 600 / Demodulated::kMark * 2;
   CHECK(ok);
   if (shown(ok))
     std::fprintf(
         stderr,
         "  %llu bursts: %llu marks of %zu samples, %llu rows torn and %llu held; with the decoder 6 blocks behind "
         "%llu and %llu\n",
-        (unsigned long long)bursts, (unsigned long long)marked, FrontEnd::kMark, (unsigned long long)torn[0],
+        (unsigned long long)bursts, (unsigned long long)marked, Demodulated::kMark, (unsigned long long)torn[0],
         (unsigned long long)held[0], (unsigned long long)torn[1], (unsigned long long)held[1]);
 }
 
@@ -475,7 +466,7 @@ static void the_same_at_40_in_either_arithmetic() {
                 {std::vector<uint8_t>(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4), f.times});
         },
         DecoderOpts{.half_floats = half}, kFollowed);
-    std::vector<float> d;
+    Demodulated d;
     for (size_t at = 0; at + 8192 <= x.size(); at += 8192) fe.demod(x.data() + at, 8192, d), fe.decode(d);
     locked[half] = fe.stats().lines_locked;
   }

@@ -160,7 +160,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
   for Hold torn lines. MEASURED (2026-12-22, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75,
   switch off and on by turns): 200 -> 543 in a deep fade, 185 -> 429 at 5 dB, 144 on a strong signal either way, where
-  it is not at work. So demodulating has a thread of its own (`native/radio/demod_queue.h`): in a deep fade without
+  it is not at work. So demodulating has a thread of its own (`native/radio/analog_watch.h`): in a deep fade without
   end, as the app runs it, that thread is 71 % busy, decoding 64 % and combining 29 %, and nothing is dropped. Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
@@ -1641,8 +1641,10 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 
 ## Layout
 
-- `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, with a weak signal's carrier
-  followed ahead of it (`carrier_track.cpp`), acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
+- `native/dsp/` — video decoder: a front end of two halves (`front_end.cpp`), from the stream to the discriminator's
+  output (`demod.cpp`, `discriminator.cpp`), with a weak signal's carrier followed ahead of that (`carrier_track.cpp`,
+  by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
+  (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
   hsync's own edge, and how far the grid of lines goes to it), the
   hold for a weak signal (`line_hold.cpp`: its lines carried by a fold of them, at their own steady period) and its
   channel filter (and the colour evened out behind that filter), the levels a noisy
@@ -1659,8 +1661,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
-  watch's banks, both antennas made one stream (`radio_watch.cpp`), and that on its way through the demod thread and
-  the decode thread (`demod_queue.h`, `decode_queue.h`); the gain, whose it is and how a change
+  watch's banks, both antennas made one stream (`radio_watch.cpp`), and that through the demod thread and the decode
+  thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
   combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
   weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`); when 40 MS/s gives way to 20

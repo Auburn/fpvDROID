@@ -129,9 +129,9 @@ FrontEnd::HalfDemod::HalfDemod(const float *h, ChannelFilter *chan, CarrierTrack
   for (auto *v : {&_er, &_ei, &_cr, &_ci}) v->assign(len, 0);
   for (auto *v : {&_yr, &_yi}) v->assign(len + ChannelFilter::kRun16Over, 0);
   for (int t = 0; t < kEven; t++) _h[t] = to16(h[2 * t]);
-  if (!_track) return;
-  for (auto *v : {&_dr, &_di}) v->assign(kLate + kTab / 2 + 16, 0);
-  for (auto &v : _wide) v.assign(kTab / 2 + 16, 0.f);
+  if (!_chan) return;
+  for (auto *v : {&_past_r, &_past_q}) *v = WithHistory<uint16_t, kPast>(kTab / 2 + 16);
+  for (auto &v : _wide) v.assign(kPast + kTab / 2 + 16, 0.f);
 }
 
 void FrontEnd::HalfDemod::tune(double hz, double fs_in) {
@@ -153,38 +153,22 @@ int FrontEnd::HalfDemod::run(In in, int m, int &phase, cf dc, cf rot, const floa
   if (_chan) {
     _chan->look16(y.r, y.q, ny);
     y = _chan->run16(_yr.data(), _yi.data(), ny);
-  }
-  if (_track) {
-    tracked(y, ny, k, centre, follow, out);
+    y = {_past_r.take(y.r, ny), _past_q.take(y.q, ny)};
+    if (follow > 0) {  // (as FrontEnd::demod in 32-bit floats has it)
+      constexpr int kThen = kRoom - ChannelFilter::kHistory / 2;
+      to_floats(y.r - kPast, kPast + ny, _wide[0].data()), to_floats(y.q - kPast, kPast + ny, _wide[1].data());
+      to_floats(_yr.data() + kThen, ny, _wide[2].data()), to_floats(_yi.data() + kThen, ny, _wide[3].data());
+      _track->demod(_wide[0].data() + kPast, _wide[1].data() + kPast, _wide[2].data(), _wide[3].data(), ny, follow,
+                    _chan->taps(), centre, out);
+      return ny;
+    }
+    discriminate16(y.r - CarrierTrack::kDelay, y.q - CarrierTrack::kDelay, ny, out, k, centre);
     return ny;
   }
   y.r[-1] = _prev_r, y.q[-1] = _prev_i;
   discriminate16(y.r, y.q, ny, out, k, centre);
   _prev_r = y.r[ny - 1], _prev_i = y.q[ny - 1];
   return ny;
-}
-
-void FrontEnd::HalfDemod::tracked(ChannelFilter::Stream16 y, int ny, float k, float centre, float follow, float *out) {
-  const size_t n = static_cast<size_t>(ny);
-  std::memcpy(_dr.data() + kLate, y.r, n * sizeof(uint16_t)),
-      std::memcpy(_di.data() + kLate, y.q, n * sizeof(uint16_t));
-  if (follow > 0) {
-    // (the filter leaves what it was given where it was, and is half its length late)
-    constexpr int kThen = kRoom - ChannelFilter::kHistory / 2;
-    const uint16_t *from[4] = {y.r, y.q, _yr.data() + kThen, _yi.data() + kThen};
-    for (int j = 0; j < 4; j++) to_floats(from[j], ny, _wide[j].data());
-    const CarrierTrack::Stream s = _track->follow(_wide[0].data(), _wide[1].data(), _wide[2].data(), _wide[3].data(),
-                                                  ny, follow, _chan->taps(), ChannelFilter::kTaps);
-    discriminate(s.r, s.q, ny, cf(s.r[-1], s.q[-1]), k, out);
-    for (int i = 0; i < ny; i++) out[i] += s.add[i] + centre;
-  } else {
-    // (of a chunk nobody follows only its end is kept, for when the next one is)
-    const int m = std::min(ny, CarrierTrack::kKept);
-    to_floats(y.r + (ny - m), m, _wide[0].data()), to_floats(y.q + (ny - m), m, _wide[1].data());
-    _track->passed(_wide[0].data(), _wide[1].data(), m, ny);
-    discriminate16(_dr.data() + 1, _di.data() + 1, ny, out, k, centre);
-  }
-  for (auto *v : {&_dr, &_di}) std::memmove(v->data(), v->data() + n, kLate * sizeof(uint16_t));
 }
 
 // (64 samples at a time in 16-bit floats, those added up in 32-bit ones)

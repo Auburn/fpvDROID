@@ -146,11 +146,12 @@ constexpr double kT0 = 1000.0;  // when sample 0 was taken, as the decoder is to
 // before(at): called ahead of each block, with the sample the block begins at.
 inline void feed(FrontEnd &fe, const Signal &s, const std::function<void(size_t)> &before = nullptr,
                  size_t size = 4096) {
-  std::vector<float> block;
+  Demodulated block;
   for (size_t at = 0; at < s.d.size(); at += size) {
     if (before) before(at);
-    block.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + size));
-    fe.decode(block, kT0 + static_cast<double>(at + block.size() - 1) / kFs);
+    block.d.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + size));
+    block.t_end = kT0 + static_cast<double>(at + block.d.size() - 1) / kFs;
+    fe.decode(block);
   }
 }
 
@@ -503,11 +504,12 @@ inline Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &
     const size_t bytes = static_cast<size_t>(f.width) * f.height * 4;
     w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + bytes), f.times});
   }, o, p);
-  std::vector<float> d;
+  Demodulated d;
   for (size_t at = 0; at < x.size(); at += 4096) {
     const size_t n = std::min<size_t>(4096, x.size() - at);
     fe.demod(x.data() + at, n, d);
-    fe.decode(d, kT0 + static_cast<double>(at + n - 1) / kFs);
+    d.t_end = kT0 + static_cast<double>(at + n - 1) / kFs;
+    fe.decode(d);
     w.widest = std::max(w.widest, fe.stats().filter_mhz);
   }
   w.st = fe.stats();

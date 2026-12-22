@@ -3,7 +3,8 @@
 //
 // A line torn by a burst of interference has, for a stretch of it, samples beyond anything the video reaches (more
 // than a sync depth under the tip, or over white), and so has its blanking. A line's noise is its longest run of
-// such blocks of ~4.2 us (a few samples out in each); a line whose tip and back porch are both clean (each within a
+// such blocks of ~4.2 us (a few samples out in each, or known to the front end to be noise more than signal:
+// Demodulated::noisy); a line whose tip and back porch are both clean (each within a
 // depth of its mean) is no torn line however busy its picture (a bright sky, a lamp shone into the camera), and
 // gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to
 // kHoldMax frames in a row, while fewer than kBurstLines of the last few hundred rows were torn: more is a weak
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "demodulated.h"
 #include "rings.h"
 #include "sync_levels.h"
 #include "video_std.h"
@@ -30,16 +32,9 @@ public:
   // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
   // (The switch has gone on or off: what was kept until then is not the picture's that comes.)
   void forget();
-  // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds), the first being
-  // sample `at`: every one while the switch is on, for line() to measure. One that the front end knows to be noise
-  // more than signal (carrier_track.h, whose output does not show it) is handed over kNoise higher: beyond any video.
-  static constexpr float kNoise = 99;
-  void keep(uint64_t at, const float *d, size_t cnt) {
-    if (!_keeping) _from = at;
-    _keeping = true;
-    ring_put(_raw.data(), kMask, at, d, cnt);
-    _w = at + cnt;
-  }
+  // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds): those of b from
+  // `from` on, the first being sample `at` of the stream. Every one while the switch is on, for line() to measure.
+  void keep(uint64_t at, const Demodulated &b, size_t from, size_t cnt);
   // A field begins: none of its lines is measured yet.
   void begin_field();
   // The picture line of row k has ended: it began at sample ls and is T samples long, in a signal at these levels
@@ -74,13 +69,13 @@ private:
   };
 
   uint8_t run_of(double ls, double T, float sign, LevelPair lv);
-  const float *stretch(int64_t i0, int64_t i1);
 
   double _fs;
   int _block, _need;  // a block, in samples, and how many of them out of range make it a noisy one
   // The discriminator's output by sample index: samples [_from, _w) of it, the last kMask + 1 at most, while
   // _keeping. (_wrap: a line of it in one piece, where it runs over the ring's end.)
   std::vector<float> _raw, _wrap;
+  std::vector<uint8_t> _noisy, _noisy_wrap;  // ... and of each sample, whether it is known to be noise
   uint64_t _from = 0, _w = 0;
   bool _keeping = false;
   std::vector<LineNoise> _noise;  // of each row's line, in the field in hand

@@ -56,7 +56,7 @@ void Radio::handle_watch_hdz(Bank &b) {
   const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
   uint64_t missing = step.missing;
   if (!_hdz || _hdz->setup().shift_hz != b.shift_hz || _hdz->setup().antennas != div || _hdz->setup().band != _hdz_band) {
-    end_hdz();
+    end_watch();
     if (div != asked) KP_LOGW("radio: HDZero on one antenna (the adapter has one path)");
     KP_LOGI("radio: HDZero, carrier at %+.3f MHz of the centre %.1f MHz, %s%s", b.shift_hz / 1e6, b.centre_hz / 1e6,
             div == Diversity::Combine ? "two antennas, combined"
@@ -89,15 +89,6 @@ void Radio::hdz_gain(const Bank &b, const HdzLevel::Looked &l) {
   if (!_gain.hdz_bank(b.seen(), l)) return;
   const double db = write_watch_gain();
   KP_LOGI("radio: HDZero gain %.0f -> %.0f dB (level %.0f)", before, db, _gain.hdz_read());
-}
-
-// The HDZero watch that was on, if one was, is over: its decoder goes, and its threads with it. Out of the status's
-// sight first (the threads take a moment to end), with what it lost kept for the status's count.
-void Radio::end_hdz() {
-  std::unique_ptr<HdzWatch> over;
-  std::lock_guard<std::mutex> l(_m);
-  if (_hdz) _hdz_lost += _hdz->lost();
-  over = std::move(_hdz);
 }
 
 // The scan's last part: a step on each HDZero channel the analog plan saw something wide on (hdz_scan.h).

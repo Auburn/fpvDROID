@@ -166,7 +166,7 @@ static void frames_say_when_their_lines_were_taken() {
     frames++;
     timed += fr.times.t_first != 0 || fr.times.t_last != 0;
   });
-  fe.decode(s.d, {});
+  fe.decode({.d = s.d});
   CHECK(frames >= 8 && timed == 0);
 }
 

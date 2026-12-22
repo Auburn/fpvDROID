@@ -1,7 +1,7 @@
 // fpvDROID radio: the decoder's helps as debug switches, to see what each does by itself. Each is a DecoderOpts flag
 // (video.h) with a name: the app's "env" extra (Native.setDebugEnv) and kp_live's environment variable of that name.
 // Each starts the way DecoderOpts has it (all on), and a change takes effect with the next decoder the radio makes
-// (Radio::new_front_end: at the next carrier or rate watched).
+// (Radio::new_analog_watch: at the next carrier or rate watched).
 // Adding one: a DecoderOpts field, a row in kDecoderHelps, and its sentence in docs/development.md.
 #pragma once
 #include <atomic>

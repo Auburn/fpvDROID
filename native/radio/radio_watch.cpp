@@ -1,7 +1,7 @@
 // fpvDROID radio: the Radio's analog watch, on the DSP thread: a watched bank's two antennas unpacked (laid out whole,
 // or fetched by the combiner from the bank's words), read for the gain (analog_gain.h, gain_control.h), repaired
-// (blind_spot_repair.h), combined (combine.h) and on to the demod thread (radio.cpp). What the two
-// systems' watches share (the bank's test, a restarted stream, the gain's write, the debug recording, the lost
+// (blind_spot_repair.h), combined (combine.h) and on to the watch's decoder (analog_watch.h). What the
+// two systems' watches share (the bank's test, a restarted stream, the gain's write, the debug recording, the lost
 // blocks, the live SNR) is radio.cpp's, but for a bank's path unpacked whole (unpack: here with the unpacking they
 // share); HDZero's half is radio_hdz.cpp.
 #include <algorithm>
@@ -40,7 +40,7 @@ void Radio::watch_gain(const Bank &b, const LevelReading::Looked &a, const Level
             db < before ? "is at the receiver's ceiling" : "has room for more", _gain.size());
 }
 
-// One bank of a watch: both antennas' samples in, one stream of them on to the demod thread.
+// One bank of a watch: both antennas' samples in, one stream of them on to the watch's decoder.
 void Radio::handle_watch(Bank &b) {
   double req;
   int req_rate;
@@ -54,20 +54,20 @@ void Radio::handle_watch(Bank &b) {
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
   const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
-  uint64_t lost = 0;  // samples of discriminator output lost before this bank, for the decoder to run on over
-  if (!_fe || b.fs != _fe_fs || b.shift_hz != _fe_shift) new_front_end(b);
+  StreamCut cut;
+  if (!_analog || b.fs != _analog->setup().fs || b.shift_hz != _analog->setup().shift_hz) new_analog_watch(b);
   else if (step.restarted) give_up = stream_restarted(b, t);
-  else lost = lost_samples(step.missing, b);
+  else cut.lost = lost_samples(step.missing, b);
   if (give_up || blocks_lost(b, t)) {
     fall_back(req);
     return;
   }
   // After a restart, or banks lost on the way here, this bank does not follow on from the last one. Banks lost the
   // decoder runs on over; anything else is a gap, whose frames are torn.
-  const bool cut = !step.follows(), gap = cut && !lost;
+  cut.gap = !step.follows() && !cut.lost;
   record_bank(b);
   take_diversity(b);
-  if (cut) _combiner.cut();  // (it must not delay a path with samples from before the hole)
+  if (!step.follows()) _combiner.cut();  // (it must not delay a path with samples from before the hole)
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair, the
   // noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's words itself.
@@ -77,21 +77,20 @@ void Radio::handle_watch(Bank &b) {
   else
     watch_laid_out(b, repair, t);
   note_combiner(b.fs, t);
-  hand_on(b, lost, gap);
+  _analog->bank(_iq, cut, b.holes, b.t_sampled);
 }
 
 // Banks of the watch lost on the way here (BankOrder::Step::missing) as samples of discriminator output, for the
-// decoder to run its line grid on over (FrontEnd::lost): their frames are whole, the lines they cut into keep the
-// picture before. 0: none, a longer hole than the decoder is told of (FrontEnd::kLostMostS: no picture to keep), or
-// KP_ANALOG_LOST=0 (the stream joined over them as it was before the decoder was told of them, for comparing the two
-// on a phone).
+// decoder to run its line grid on over (StreamCut::lost): their frames are whole, the lines they cut into keep the
+// picture before. 0: none, or KP_ANALOG_LOST=0 (the stream joined over them as it was before the decoder was told of
+// them, for comparing the two on a phone).
 uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
   static const bool told = [] {
     const char *e = std::getenv("KP_ANALOG_LOST");
     return !e || std::atoi(e) != 0;
   }();
-  const double s = static_cast<double>(missing) * static_cast<double>(b.data.size() / 8) / b.fs;  // the hole, seconds
-  return told && s <= FrontEnd::kLostMostS ? static_cast<uint64_t>(std::llround(s * _fe->fs_demod())) : 0;
+  // (a bank's number that went back is very many lost: a million is an outage as well, and does not run over)
+  return told ? std::min<uint64_t>(missing, 1000000) * _analog->outputs(b.data.size() / 8) : 0;
 }
 
 // A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read
@@ -102,7 +101,7 @@ uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
 // A bank with holes (BankHoles: a quarter or two lost on the way, zeros in their place) comes this way too. To the
 // gain and the SNR it is a bank lost: what they read of it would be the zeros' as well. The recording has it as it
 // came. Then noise goes in the holes, as strong as the rest of the bank, path by path (noise_in_holes), and the
-// decoder is told of the output they reach (demod_loop: DemodBlock::holes). Once it has its line grid it runs
+// decoder is told of the output they reach (Demodulated::holes). Once it has its line grid it runs
 // on over them as over a bank lost on the way, the lines they cut into keeping the picture before, and the three
 // quarters that came reach the picture. While it acquires it takes the noise as it comes, a carrier gone for a moment
 // (FrontEnd::decode). Zeros are a carrier that stands still, a steady level it takes for a field's end: told of the
@@ -139,7 +138,7 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
 void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
   const size_t ns = b.data.size() / 8;
   BankPaths paths(b.data.data(), ns);
-  _combiner.process(paths, ns, _fe->takes_halves(), _iq);
+  _combiner.process(paths, ns, _analog->takes_halves(), _iq);
   const LevelReading::Looked &a = paths.looked(kPathA);
   watch_gain(b, a, &paths.looked(kPathB), t_ms);
   // (the repair is not at work: its stages are only told the gain)
@@ -176,16 +175,6 @@ void Radio::note_combiner(double fs, int64_t t_ms) {
   if (news)
     KP_LOGI("radio: antenna B taken as %d samples (%.0f ns) ahead of A, %s", cs.s.lag, cs.s.lag / fs * 1e9,
             cs.s.lag_measured ? "measured" : "none until measured");
-}
-
-// Bank b's stream, in _iq, on to the demod thread. lost: samples of discriminator output lost before it
-// (DemodBlock::lost). gap: the frames around it are torn (FrameGate).
-void Radio::hand_on(const Bank &b, uint64_t lost, bool gap) {
-  _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, bank by bank
-  const size_t outputs = static_cast<size_t>(std::llround(static_cast<double>(_iq.size()) * _fe->fs_demod() / b.fs));
-  _demodq.push(
-      {.fe = _fe, .iq = {}, .outputs = outputs, .lost = lost, .gap = gap, .holes = b.holes, .t_sampled = b.t_sampled},
-      _iq);
 }
 
 }  // namespace kp

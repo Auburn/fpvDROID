@@ -72,7 +72,7 @@ public:
     }
     _cv.notify_one();
   }
-  // The writer waits until there is room, but not past `until` (nor after wake() with stop set).
+  // The writer waits until there is room for one more, but not past `until` (nor after wake() with stop set).
   void wait_for_room(std::chrono::steady_clock::time_point until, const std::atomic<bool> &stop) {
     std::unique_lock<std::mutex> l(_m);
     _room.wait_until(l, until, [&] { return _q.size() < _cap || stop; });

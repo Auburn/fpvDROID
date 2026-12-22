@@ -13,6 +13,8 @@
 #include "log.h"
 #include "stream88xx.h"
 #include "tables.h"
+#include "radio_clock.h"
+#include "thread_load.h"
 #include "thread_placement.h"
 
 namespace kp {
@@ -28,10 +30,6 @@ constexpr double kFs = 40e6;  // HDZero is only ever watched at 40 MS/s
 constexpr int kLastLineAgo = hdz::kLook;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
-double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
-int64_t ms_now() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
-}
 
 // One bank of 64-bit words -> int16 I, Q of path A (and of path B, from (*b)[lead] on: its 12-bit values 24 bits
 // up, kDmaBothPaths8822b), the 12-bit value x 16 as .cs16 recordings have it. "Is there a path B" is asked once,
@@ -60,30 +58,6 @@ void unpack16(const uint8_t *p, size_t ns, std::vector<int16_t> &a, std::vector<
     pb[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w >> 24) * 16);
   }
 }
-
-// The share of its time one thread spends working, renewed about once a second for the status.
-class Load {
-public:
-  explicit Load(std::atomic<double> &shown) : _shown(shown) {}
-  void add(double busy_s) { _busy += busy_s; }
-  // Once a second: the load renewed, and the seconds it was taken over (for whatever else the thread counts at that
-  // pace). 0 otherwise.
-  double second() {
-    const double dt = span_s();
-    if (dt < 1) return 0;
-    _shown = _busy / dt;
-    _busy = 0;
-    _t0 = Clock::now();
-    return dt;
-  }
-  double busy_s() const { return _busy; }      // of the span_s() since the load was last renewed
-  double span_s() const { return since_s(_t0); }
-
-private:
-  std::atomic<double> &_shown;
-  double _busy = 0;
-  Clock::time_point _t0 = Clock::now();
-};
 
 // A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
 // split follows whichever core is faster at the moment and a helper that wakes late costs nothing. A strip of a few
@@ -508,7 +482,7 @@ void HdzWatch::decode_loop() {
       _frames(out);
       if (finished) {  // (a frame is counted at its last rows)
         decoded++;
-        _last_frame_ms = ms_now();
+        _last_frame_ms = now_ms();
         picture.offer(_keep, out);
       }
       load.add(since_s(ta));
@@ -530,7 +504,7 @@ HdzWatch::Status HdzWatch::status() const {
   s.switches = _switches;
   s.fps = _fps;
   const int64_t last = _last_frame_ms;
-  s.frame_age_ms = last < 0 ? -1 : ms_now() - last;
+  s.frame_age_ms = last < 0 ? -1 : now_ms() - last;
   s.load_b = _load_b, s.load_fe = _load_fe, s.load_eq = _load_eq, s.load_decode = _load_decode;
   s.dropped_fe = _fq.dropped(), s.dropped_eq = _eq.dropped(), s.dropped_decode = _dq.dropped();
   s.repins = _repins;

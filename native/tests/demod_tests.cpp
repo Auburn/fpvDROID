@@ -69,11 +69,12 @@ static void add_carrier(std::vector<cf> &x, double fs, double mhz, double size) 
 
 // The stream through demod(), in calls of the lengths that next() gives (the last one cut to what is left).
 static std::vector<float> demod(FrontEnd &fe, const std::vector<cf> &x, const std::function<size_t()> &next) {
-  std::vector<float> all, d;
+  std::vector<float> all;
+  Demodulated d;
   for (size_t at = 0; at < x.size();) {
     const size_t n = std::min(next(), x.size() - at);
     fe.demod(x.data() + at, n, d);
-    all.insert(all.end(), d.begin(), d.end());
+    all.insert(all.end(), d.d.begin(), d.d.end());
     at += n;
   }
   return all;
@@ -394,7 +395,7 @@ static void samples_in_16_bit_floats() {
       double most = 0;
       bool sizes = true;
       size_t call = 0;
-      std::vector<float> a, b, c;
+      Demodulated a, b, c;
       IqBlock part, same;
       for (size_t at = 0; at < x.size(); at += chunk, call++) {
         const size_t n = std::min(chunk, x.size() - at);
@@ -405,8 +406,8 @@ static void samples_in_16_bit_floats() {
         floats.demod(same, a);
         halves.demod(part, b);
         turns.demod(call % 3 ? part : same, c);
-        sizes = sizes && a.size() == b.size() && a.size() == c.size();
-        most = std::max({most, apart(a, b, at ? 0 : 50), apart(a, c, at ? 0 : 50)});
+        sizes = sizes && a.d.size() == b.d.size() && a.d.size() == c.d.size();
+        most = std::max({most, apart(a.d, b.d, at ? 0 : 50), apart(a.d, c.d, at ? 0 : 50)});
       }
       const bool ok = sizes && most < 0.012;
       CHECK(ok);

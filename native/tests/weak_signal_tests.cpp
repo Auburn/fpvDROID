@@ -639,13 +639,14 @@ static void a_weak_signal_under_its_tuning_is_acquired() {
              cf(br, bi) * cf(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
     }
     FrontEnd fe(kFs, 0, [](const Frame &) {}, DecoderOpts{}, PictureOpts{});
-    std::vector<float> d;
+    Demodulated d;
     size_t blocks = 0, in = 0;
     float furthest = 0;
     for (size_t at = 0; at < n; at += 4096) {
       const size_t m = std::min<size_t>(4096, n - at);
       fe.demod(x.data() + at, m, d);
-      fe.decode(d, kT0 + static_cast<double>(at + m - 1) / kFs);
+      d.t_end = kT0 + static_cast<double>(at + m - 1) / kFs;
+      fe.decode(d);
       blocks++;
       if (fe.stats().filter_mhz > 0) in++;
       furthest = std::max(furthest, std::fabs(fe.stats().filter_centre));

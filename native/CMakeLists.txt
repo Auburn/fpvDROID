@@ -9,11 +9,11 @@ set(FPVDROID_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
-add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
-            dsp/carrier_track.cpp dsp/colour_cells.cpp dsp/colour_reference.cpp
-            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
-            dsp/even_fir.cpp dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/frame_comb.cpp
-            dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
+add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_lines.cpp
+            dsp/carrier_span.cpp dsp/carrier_strength.cpp dsp/carrier_track.cpp dsp/colour_cells.cpp
+            dsp/colour_reference.cpp dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp
+            dsp/discriminator.cpp dsp/drawn_levels.cpp dsp/even_fir.cpp dsp/field_rhythm.cpp dsp/filter_colour.cpp
+            dsp/fold.cpp dsp/frame_comb.cpp dsp/front_end.cpp dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
             dsp/noise_filter.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp dsp/step_grid.cpp
             dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
@@ -70,7 +70,8 @@ if(FPVDROID_RADIO)
   endif()
   # web/CMakeLists.txt lists the same sources
   set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/radio_watch.cpp
-      radio/analog_gain.cpp radio/blind_spot_repair.cpp radio/antenna_weights.cpp radio/combine.cpp
+      radio/analog_gain.cpp radio/analog_watch.cpp radio/blind_spot_repair.cpp radio/antenna_weights.cpp
+      radio/combine.cpp
       radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
       radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp
       radio/thread_placement.cpp)
@@ -138,6 +139,13 @@ if(NOT ANDROID)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... one analog watch's decoder as the radio runs it: banks in, pictures out of its threads
+  add_executable(kp_analog_watch_tests tests/analog_watch_tests.cpp radio/analog_watch.cpp radio/frame_gate.cpp
+                 radio/thread_placement.cpp)
+  target_include_directories(kp_analog_watch_tests PRIVATE radio)
+  target_link_libraries(kp_analog_watch_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_analog_watch_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(analog_watch kp_analog_watch_tests)
   # ... and its two-antenna combiner, from the banks' words
   add_executable(kp_combiner_tests tests/combiner_tests.cpp radio/antenna_weights.cpp radio/combine.cpp radio/analog_gain.cpp)
   target_include_directories(kp_combiner_tests PRIVATE radio)

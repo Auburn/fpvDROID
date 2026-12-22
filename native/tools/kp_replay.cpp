@@ -42,7 +42,7 @@
 //   Where they step over banks, the stream lost those while the recording was made, and their samples are not in
 //   it. --start from a whole bank (8192 samples).
 //   What goes missing (--drop, --seq) the decoder is told of, as the app's watch tells it of lost banks and its decode
-//   thread of a block it drops (FrontEnd::lost; a hole of up to FrontEnd::kLostMostS, as the app): it runs its grid
+//   thread of a block it drops (Demodulated::cut; a hole of up to FrontEnd::kLostMostS, as the app): it runs its grid
 //   on over them. --joined: not told, the stream joined over them, as the app was before (a hole moves the grid, the
 //   decoder finds it again a few lines later).
 //   --fades N: deep fades at random times, as when the quad flies through a multipath null or behind something: N a
@@ -397,11 +397,11 @@ int main(int argc, char **argv) {
       if (hit(b)) drops.emplace_back(static_cast<double>((b - lost++) * kBank) / fs, static_cast<double>(kBank));
   size_t holed = 0;
   uint32_t hole_seed = 1;
-  std::vector<FrontEnd::Stretch> told;  // the block's output its holes reach, for the decoder
+  std::vector<Demodulated::Stretch> told;  // the block's output its holes reach, for the decoder
   std::optional<RandomFades> random_fades;
   if (fades.per_s > 0) random_fades.emplace(fades, fs);
   FILE *grid = grid_file.empty() ? nullptr : std::fopen(grid_file.c_str(), "w");
-  std::vector<float> dbuf;
+  Demodulated block;
   double t_demod = 0, t_decode = 0, flash_ph = 0;
   size_t done = 0, next_report = static_cast<size_t>(fs);
   uint64_t last_frames = 0;
@@ -469,11 +469,8 @@ int main(int argc, char **argv) {
     const size_t n = next_block(std::min<size_t>(65536, total - done));
     if (!n) break;
     // the samples missing before this block, to the decoder as discriminator output (--joined: none)
-    if (lost && !joined) {
-      const auto outputs = static_cast<uint64_t>(std::llround(static_cast<double>(lost) * fe.fs_demod() / fs));
-      fe.skipped(outputs);
-      fe.lost(outputs);
-    }
+    const StreamCut cut = {
+        .lost = joined ? 0 : static_cast<uint64_t>(std::llround(static_cast<double>(lost) * fe.fs_demod() / fs))};
     lost = 0;
     if (flash != 0)
       for (size_t i = 0; i < n; i++) {
@@ -512,9 +509,10 @@ int main(int argc, char **argv) {
     t_dc += std::chrono::duration<double>(ta - tu).count();
     size_t nn = n;
     if (as20) nn = adapter20.run(x.data(), n);
-    fe.demod(x.data(), nn, dbuf);
+    fe.demod(x.data(), nn, block, cut);
+    block.holes = told;
     const auto tb = std::chrono::steady_clock::now();
-    fe.decode(dbuf, 0, told);
+    fe.decode(block);
     t_demod += std::chrono::duration<double>(tb - ta).count();
     t_decode += std::chrono::duration<double>(std::chrono::steady_clock::now() - tb).count();
     done += n;

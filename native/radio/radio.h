@@ -5,9 +5,10 @@
 //   test   - stream at a given rate and only count banks (USB/controller soak, no DSP)
 //   sweep  - the spectrum page: step across a span over and over for its spectrum alone (no sync check, no picture)
 // The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread, but for
-// an analog watch's demodulator and decoder (threads of their own) and an HDZero watch's (hdz_watch.h). Two-antenna
-// combining and off-centre tuning come from Play RX (github.com/scerstt/PlayRX, GPL-2.0), a Windows receiver built on
-// kepyur. HDZero is kepyur's own (its decoder is dsp/hdz, its half of the radio hdz_watch.h).
+// what a watch does after that, on threads of its own: an analog one's demodulator and decoder (analog_watch.h), an
+// HDZero one's (hdz_watch.h). Two-antenna combining and off-centre tuning come from Play RX (github.com/scerstt/PlayRX,
+// GPL-2.0), a Windows receiver built on kepyur. HDZero is kepyur's own (its decoder is dsp/hdz, its half of the radio
+// hdz_watch.h).
 #pragma once
 #include <atomic>
 #include <cmath>
@@ -22,12 +23,11 @@
 #include <utility>
 #include <vector>
 
+#include "analog_watch.h"
 #include "bank_holes.h"
 #include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "combine.h"
-#include "decode_queue.h"
-#include "demod_queue.h"
 #include "decoder_helps.h"
 #include "diversity.h"
 #include "fallback_policy.h"
@@ -36,6 +36,7 @@
 #include "hdz_scan.h"
 #include "hdz_watch.h"
 #include "pilots.h"
+#include "radio_clock.h"
 #include "recording.h"
 #include "scan.h"
 #include "spectrum.h"
@@ -201,8 +202,6 @@ private:
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
   void dsp_loop();
-  void demod_loop();
-  void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
   // watching: for the carrier being watched (its gain: gain_control.h); as analog, off-centre tuning applies (the
   // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
@@ -214,7 +213,8 @@ private:
   void begin_test();
   // a watched bank of an analog watch, step by step (radio_watch.cpp)
   void handle_watch(Bank &b);
-  void new_front_end(const Bank &b);
+  void new_analog_watch(const Bank &b);
+  void end_watch();  // the watch that is on, of either system: its decoder goes, and its threads with it
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
@@ -228,7 +228,6 @@ private:
   void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   uint64_t lost_samples(uint64_t missing, const Bank &b) const;
-  void hand_on(const Bank &b, uint64_t lost, bool gap);
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
@@ -251,7 +250,6 @@ private:
   void begin_watch_hdz(double hz);
   void handle_watch_hdz(Bank &b);
   void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
-  void end_hdz();
   bool start_hdz_steps();
   void handle_scan_hdz(Bank &b);
 
@@ -305,20 +303,11 @@ private:
   std::atomic<uint64_t> _cores_back{0};
   DecoderHelps _helps;  // set_decoder_help()
 
-  // An analog watch's work after the DSP thread's (the antennas made one stream): the discriminator, on the demod
-  // thread, and the video decoder, on the decode thread. Three cores.
-  std::thread _demod;
-  DemodQueue _demodq;
-  double _mload = 0;  // the demod thread's load ...
   FrameGate _gate;  // between the decoders and the frame sink: the frames torn by a hole in the stream stop here
-  std::thread _decoder;
-  DecodeQueue _decq;
-  double _dload = 0;  // ... and the decode thread's: 0..1 of its time, over the last second
 
   // DSP-thread state
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
-  std::shared_ptr<FrontEnd> _fe;
   BankOrder _watch_order;  // the watch's banks (either system's): does each follow on from the one before?
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
@@ -328,7 +317,6 @@ private:
   // ... and of the same spectrum, where the watched analog carrier is (carrier_centre), Hz: the status's
   // "carrier_mhz". 0: not measured, or the last spectrum did not place it (under _m)
   double _carrier_hz = 0;
-  double _fe_fs = 0, _fe_shift = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
   // (watch_laid_out()).
   IqBlock _iq;
@@ -369,20 +357,15 @@ private:
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;
   uint64_t _status_ticks = 0;
-  // video stats for status
-  DecoderStats _vstats;
-  uint64_t _frames_at_last = 0;
-  int64_t _fps_t0_ms = 0;
-  float _fps = 0;
-
-  // HDZero: what the app has set for every watch of it, and the decoder of the one that is on (hdz_watch.h): made by
-  // the DSP thread with the watch's first bank, replaced under _m (the status reads it there).
+  // The decoder of the analog watch that is on (analog_watch.h): made by the DSP thread with the watch's first bank,
+  // replaced under _m (the status reads it there).
+  std::unique_ptr<AnalogWatch> _analog;
+  // HDZero: what the app has set for every watch of it, and the decoder of the one that is on (hdz_watch.h),
+  // made and replaced like _analog.
   HdzWatch::Settings _hdz_settings;
   std::unique_ptr<HdzWatch> _hdz;
   hdz::Band _hdz_band = hdz::Band::Wide;  // DSP thread: the band the HDZero watch is made in (radio_hdz.cpp)
-  uint64_t _hdz_lost = 0;  // under _m: what the HDZero watches since open() lost in their queues, but the one on
+  uint64_t _watch_lost = 0;  // under _m: what the watches since open() lost in their queues, but the one on
 };
-
-int64_t now_ms();
 
 }  // namespace kp

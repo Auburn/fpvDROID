@@ -10,7 +10,7 @@ namespace kp {
 
 TornLines::TornLines(double fs)
     : _fs(fs), _block(std::max(16, static_cast<int>(std::lround(kBlockUs * 1e-6 * fs)))),
-      _need(std::max(3, (3 * _block + 32) / 64)), _raw(kMask + 1, 0.f) {}
+      _need(std::max(3, (3 * _block + 32) / 64)), _raw(kMask + 1, 0.f), _noisy(kMask + 1, 0) {}
 
 void TornLines::set_std(const VideoStd &s) {
   _noise.resize(static_cast<size_t>(s.window.lines));
@@ -34,15 +34,30 @@ void TornLines::line(int64_t k, double ls, double T, float sign, LevelPair lv) {
   n.whole = n.run >= static_cast<int>(T) / _block - 1;  // (every block of the line but one, at most)
 }
 
-// Samples [i0, i1) of the discriminator's output in one piece: as they lie in the ring, or a copy of them where
-// they run over its end.
-const float *TornLines::stretch(int64_t i0, int64_t i1) {
-  const size_t cnt = static_cast<size_t>(i1 - i0), at = static_cast<size_t>(i0) & kMask;
-  if (at + cnt <= kMask + 1) return _raw.data() + at;
-  if (_wrap.size() < cnt) _wrap.resize(cnt);
-  ring_get(_raw.data(), kMask, static_cast<uint64_t>(i0), _wrap.data(), cnt);
-  return _wrap.data();
+void TornLines::keep(uint64_t at, const Demodulated &b, size_t from, size_t cnt) {
+  if (!_keeping) _from = at;
+  _keeping = true;
+  ring_put(_raw.data(), kMask, at, b.d.data() + from, cnt);
+  for (size_t k = 0; k < cnt;) {  // (a mark's samples at a time, and no further than the ring's end)
+    const size_t to = static_cast<size_t>(at + k) & kMask, left = std::min(cnt - k, kMask + 1 - to);
+    const size_t n = b.noisy.empty() ? left : std::min(left, Demodulated::kMark - (from + k) % Demodulated::kMark);
+    std::fill_n(&_noisy[to], n, b.noisy.empty() ? uint8_t{0} : b.noisy[(from + k) / Demodulated::kMark]);
+    k += n;
+  }
+  _w = at + cnt;
 }
+
+namespace {
+// Samples [i0, i1) of a ring in one piece: as they lie in it, or a copy of them where they run over its end.
+template <class T>
+const T *stretch(const std::vector<T> &ring, std::vector<T> &wrap, int64_t i0, int64_t i1) {
+  const size_t cnt = static_cast<size_t>(i1 - i0), mask = ring.size() - 1, at = static_cast<size_t>(i0) & mask;
+  if (at + cnt <= ring.size()) return ring.data() + at;
+  if (wrap.size() < cnt) wrap.resize(cnt);
+  ring_get(ring.data(), mask, static_cast<uint64_t>(i0), wrap.data(), cnt);
+  return wrap.data();
+}
+}  // namespace
 
 // The noise of the line that began at ls: its longest run of noisy blocks (0: the line is not in the ring, or
 // there are no levels to measure it against).
@@ -53,21 +68,25 @@ uint8_t TornLines::run_of(double ls, double T, float sign, LevelPair lv) {
     return 0;
   const float span = lv.blank - lv.tip;
   if (span < 0.2f) return 0;
-  const float *x = stretch(i0, i1);  // x[i]: sample i0 + i
+  const float *x = stretch(_raw, _wrap, i0, i1);  // x[i]: sample i0 + i
+  const uint8_t *noisy = stretch(_noisy, _noisy_wrap, i0, i1);
   const float inv = 1.f / span;
   int run = 0, longest = 0;
   for (int64_t b = 0; b + _block <= i1 - i0; b += _block) {
     int out = 0;
     for (int i = 0; i < _block; i++) {
       const float u = (sign * x[b + i] - lv.tip) * inv;  // 0 at the tip, 1 at blanking, ~3.5 at white
-      out += u < -1.f || u > 4.5f;
+      out += (u < -1.f) | (u > 4.5f) | noisy[b + i];
     }
     run = out >= _need ? run + 1 : 0;
     longest = std::max(longest, run);
   }
   if (longest <= kCleanMost) return static_cast<uint8_t>(longest);
   // Is the line's sync clean where it is flat (the windows the sync's noise is read in, sync_noise.h): every
-  // sample within a sync depth of the window's mean?
+  // sample within a sync depth of the window's mean? (By the output alone: in a stretch known to be noise the lines
+  // before may have made it as clean as any, carrier_track.h, and such a line is worth its place in the picture.
+  // MEASURED: with a mark in it taken for a torn sync, five recordings made noisy came out up to 8 % further from
+  // their clean pictures.)
   const double us = 1e-6 * _fs;
   const auto clean = [&](const double window[2]) {
     const int64_t j0 = static_cast<int64_t>(ls + window[0] * us) - i0;
