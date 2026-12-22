@@ -246,13 +246,15 @@ private:
   PictureLevels pic_levels;
   // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank) the hsyncs
   // keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid while the PLL
-  // freewheels moves the line grid onto them within a few lines. While the hold carries the lines and the line period
-  // is known (LineHold::period), a run of strays that moves the grid is of kHeldRun of them, each a line after the
-  // one before to kEvenUs; else of 6, to 3 % of a line. Noise has six of the latter now and then: MEASURED on two
-  // weak flights, 8 re-phases of a held grid so and 2 this way, and a signal that has really moved, untold, is found
-  // in half the lines or less that 12 to 0.3 us took.
-  static constexpr double kEvenUs = 0.6;
-  static constexpr int kHeldRun = 8;
+  // freewheels moves the line grid onto them within a few lines.
+  // While the hold carries the lines and the line period is known (LineHold::period), such a run is of kHeldRun of
+  // them, each a line after the one before to kEvenUs; else of 6, to 3 % of a line. Noise has six of the latter now and
+  // then. MEASURED on a weak flight: 8 re-phases of a held grid so, none of them right (4 us to the side, and back 50
+  // lines later), 1 this way. And a signal that has really moved, untold, is found all the same, by these or by the
+  // hold's own fold: 29 blocks missing from each of three weak recordings, every one found, with up to 1 % fewer lines
+  // locked than by 8 strays to 0.6 us (which made 2 to 4 of the wrong ones).
+  static constexpr double kEvenUs = 0.3;
+  static constexpr int kHeldRun = 12;
   bool held_known() const { return hold.holding() && hold.period(); }
   int miss_run = 0, stray_run = 0;
   double last_stray = -1;
