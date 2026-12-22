@@ -143,10 +143,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   on a clean signal. The colour (`NoiseFilter::colour`) is smoothed along the line and down the field over neighbours
   of the same brightness and colour. Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
   a half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
-  differ by no more than noise. So edges, grass and OSD text stay. While the signal is noisy it added 16 % to the
-  decoding on an LG G7 (a second of video 528 -> 611 ms), 6 % on a clean one, with the comb in 32-bit floats. In
-  16-bit ones it takes half as many instructions, a quarter to a third on top of the comb's own; not timed yet. Two
-  more are about the delay itself. **Max screen Hz**
+  differ by no more than noise. So edges, grass and OSD text stay. MEASURED (2026-12-22, LG G7, `kp_replay --comb
+  --smooth --hold-torn --auto-levels` on a Cortex-A75, five rounds by turns, ms of decode() per second of video): on a
+  noisy signal (26 dB CNR) 401 -> 457 (+14 %), on a clean one 386 -> 404 (+5 %); with the comb in 32-bit floats,
+  noisy, 519 -> 603 (+16 %). Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
