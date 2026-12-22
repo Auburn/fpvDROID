@@ -327,6 +327,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("on unless it was set", savedSettings().autoLevels)
         assertTrue("on unless it was set", savedSettings().noiseFilter)
         assertTrue("on unless it was set", savedSettings().weakSignal)
+        click(control(R.string.system_analog))   // the section opened
         fake.clearCalls()
         click(control(R.string.comb_filter))    // off
         assertChanges(call("setPicture", asInstalled.copy(comb = false)))
@@ -366,6 +367,30 @@ class MainActivityScenariosTest : AppHarness() {
             noiseFilter = false, weakSignal = false)))
     }
 
+    /** Analog's and HDZero's settings are each under a heading of their own, closed until it is tapped. */
+    @Test
+    fun pictureSectionsOpenAndCloseEachByItself() {
+        running()
+        showTab(R.string.tab_picture)
+        val analog = listOf(R.string.comb_filter, R.string.smooth_lines, R.string.hold_torn, R.string.auto_levels,
+            R.string.noise_filter, R.string.weak_signal)
+        val hdzero = listOf(R.string.hdzero_osd, R.string.hdzero_hide)
+        fun assertShown(analogOpen: Boolean, hdzeroOpen: Boolean) {
+            for (row in analog) assertEquals(str(row), analogOpen, control(row).isShown)
+            for (row in hdzero) assertEquals(str(row), hdzeroOpen, control(row).isShown)
+            for (row in listOf(R.string.max_screen_hz, R.string.vsync)) assertTrue(str(row), control(row).isShown)
+        }
+        fake.clearCalls()
+        assertShown(analogOpen = false, hdzeroOpen = false)
+        click(control(R.string.system_analog).parent as View)   // anywhere on the heading's row
+        assertShown(analogOpen = true, hdzeroOpen = false)
+        click(control(R.string.system_hdzero))
+        assertShown(analogOpen = true, hdzeroOpen = true)
+        click(control(R.string.system_analog))
+        assertShown(analogOpen = false, hdzeroOpen = true)
+        assertChanges()   // looking at the settings changes none
+    }
+
     @Test
     fun vsyncShowsWholePicturesAndWithoutItStripsGoUp() {
         running()
@@ -386,6 +411,7 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         assertEquals("on unless it was set", true, fake.osdShown)
         showTab(R.string.tab_picture)
+        click(control(R.string.system_hdzero))   // the section opened
         click(control(R.string.hdzero_osd))
         assertEquals(false, fake.osdShown)
         assertFalse(savedSettings().osd)
@@ -399,6 +425,7 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         assertEquals("on unless it was set", true, fake.hdzHide)
         showTab(R.string.tab_picture)
+        click(control(R.string.system_hdzero))   // the section opened
         click(control(R.string.hdzero_hide))
         assertEquals(false, fake.hdzHide)
         assertFalse(savedSettings().hdzHide)

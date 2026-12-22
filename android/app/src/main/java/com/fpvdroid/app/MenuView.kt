@@ -481,24 +481,31 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         pageScrollers += this
     }
 
-    /** A row that has just appeared may be below the card's edge: bring it into view. */
-    private fun reveal(row: View) {
+    /**
+     * A row that has just appeared may be below the card's edge: bring it into view, but not so far that [heading],
+     * the one it is under, leaves at the top.
+     */
+    private fun reveal(row: View, heading: View?) {
         val scroller = pageScrollers.firstOrNull { row.isDescendantOf(it) } ?: return
         scroller.post {
             val bottom = row.bottom + dpi(16f)
-            if (bottom > scroller.scrollY + scroller.height) scroller.smoothScrollTo(0, bottom - scroller.height)
+            if (bottom > scroller.scrollY + scroller.height) {
+                val to = bottom - scroller.height
+                // (clear of the fade along the top edge)
+                scroller.smoothScrollTo(0, if (heading == null) to else min(to, heading.top - scroller.verticalFadingEdgeLength))
+            }
         }
     }
 
     /**
      * Rows that come and go with a setting, each after the line above it: [views] in that order, so the last is a
-     * row, brought into view as they appear. (Kept on the page itself, not in a group of their own: [peek] fades
-     * the page's children one by one, all but the row being dragged.)
+     * row, brought into view as they appear, with the [heading] they are under, if any. (Kept on the page itself,
+     * not in a group of their own: [peek] fades the page's children one by one, all but the row being dragged.)
      */
-    private fun showRows(on: Boolean, views: List<View>) {
+    private fun showRows(on: Boolean, views: List<View>, heading: View? = null) {
         val appearing = on && views.last().visibility != View.VISIBLE
         for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
-        if (appearing) reveal(views.last())
+        if (appearing) reveal(views.last(), heading)
     }
 
     private fun View.isDescendantOf(group: ViewGroup): Boolean {
@@ -754,28 +761,39 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 set(v)
                 on.onPicture()
             })
-        p.addView(toggle(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hold_torn, R.string.hold_torn_detail, s.holdTorn) { s.holdTorn = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.auto_levels, R.string.auto_levels_detail, s.autoLevels) { s.autoLevels = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.noise_filter, R.string.noise_filter_detail, s.noiseFilter) { s.noiseFilter = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.weak_signal, R.string.weak_signal_detail, s.weakSignal) { s.weakSignal = it })
-        p.addView(divider(context))
         maxHzRow = toggle(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
         p.addView(maxHzRow)
         p.addView(divider(context))
         vsyncRow = toggle(R.string.vsync, R.string.vsync_detail, s.vsync) { s.vsync = it }
         p.addView(vsyncRow)
         p.addView(divider(context))
-        p.addView(toggle(R.string.hdzero_osd, R.string.hdzero_osd_detail, s.osd) { s.osd = it })
+        addSection(p, R.string.system_analog, listOf(
+            toggle(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it },
+            toggle(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it },
+            toggle(R.string.hold_torn, R.string.hold_torn_detail, s.holdTorn) { s.holdTorn = it },
+            toggle(R.string.auto_levels, R.string.auto_levels_detail, s.autoLevels) { s.autoLevels = it },
+            toggle(R.string.noise_filter, R.string.noise_filter_detail, s.noiseFilter) { s.noiseFilter = it },
+            toggle(R.string.weak_signal, R.string.weak_signal_detail, s.weakSignal) { s.weakSignal = it }))
         p.addView(divider(context))
-        p.addView(toggle(R.string.hdzero_hide, R.string.hdzero_hide_detail, s.hdzHide) { s.hdzHide = it })
+        addSection(p, R.string.system_hdzero, listOf(
+            toggle(R.string.hdzero_osd, R.string.hdzero_osd_detail, s.osd) { s.osd = it },
+            toggle(R.string.hdzero_hide, R.string.hdzero_hide_detail, s.hdzHide) { s.hdzHide = it }))
         return p
+    }
+
+    /** On the page [p], a heading that shows and hides [rows], set in a little under it. Closed to begin with. */
+    private fun addSection(p: LinearLayout, title: Int, rows: List<SettingRow>) {
+        lateinit var heading: SettingRow
+        val views = rows.flatMap { row ->
+            val line = divider(context)
+            (line.layoutParams as LinearLayout.LayoutParams).marginStart = dpi(SECTION_INSET_DP)
+            row.setPadding(dpi(SECTION_INSET_DP), row.paddingTop, row.paddingRight, row.paddingBottom)
+            listOf(line, row)
+        }
+        heading = SettingRow(context, str(title), "", SectionArrow(context) { open -> showRows(open, views, heading) })
+        p.addView(heading)
+        for (v in views) p.addView(v)
+        showRows(false, views)
     }
 
     /** Vsync was set from outside the menu (the debug extra): its switch follows [Settings]. */
@@ -846,7 +864,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })
-        devOptions = DevOptions(p, s, on, ::showRows)
+        devOptions = DevOptions(p, s, on) { open, rows -> showRows(open, rows) }
         return p
     }
 
@@ -892,6 +910,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val VERTICAL_MARGIN = 0.65f
         /** A page's padding above and below (dp). */
         const val PAGE_PAD_DP = 16f
+        /** How far in (dp) the settings of a section are from its heading. */
+        const val SECTION_INSET_DP = 16f
         /** On the channel page (dp): the gap above the tiles, the one above the scan row, and the scan row's height. */
         const val TILES_TOP_DP = 12f
         const val SCAN_TOP_DP = 14f

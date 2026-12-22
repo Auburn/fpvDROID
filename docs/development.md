@@ -121,7 +121,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
-- **Picture** — comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
+- **Picture** — Max screen Hz and Vsync, then what is for one system only, under a heading each that a tap opens
+  (`SectionArrow`; both closed to begin with): Analog, and HDZero. The comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
   lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
   (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
@@ -176,8 +177,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
   still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
   the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
-  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero: Show OSD** (on by
-  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
+  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. HDZero's **Show OSD** (on by
+  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). HDZero's **Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
@@ -1468,7 +1469,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   pictures twice, strips or not. The equalizer's word to the front end that it cannot read the symbols lands at a
   symbol that depends on the threads' timing (two whole-frame watches under the address sanitizer gave 9 of 41
   pictures apart).
-- **Hiding blocks received badly** (Picture's HDZero: Hide bad blocks, on by default: `HdzWatch::Settings::hide`,
+- **Hiding blocks received badly** (Hide bad blocks in Picture's HDZero section, on by default: `HdzWatch::Settings::hide`,
   `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
   picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:
   it flashes. The front end flags each cell's doubts in its byte's spare bits (`doubt.h` `kSignDoubt`, `kLevelDoubt`, a
