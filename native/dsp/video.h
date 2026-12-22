@@ -16,12 +16,11 @@
 #include <span>
 #include <vector>
 
+#include "iq_block.h"
 #include "picture_layer.h"
 #include "video_std.h"
 
 namespace kp {
-
-using cf = std::complex<float>;
 
 // When the lines of a picture, or of a part of one, were taken: for telling how old they are on screen. On the
 // steady clock, in seconds: when the adapter took the sample that was the decoder's newest as a line was drawn,
@@ -241,6 +240,8 @@ public:
   // decode() -> frames. Each half is single-threaded.
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
   void demod(const cf *x, size_t n, std::vector<float> &out);
+  // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so.
+  void demod(const IqBlock &x, std::vector<float> &out);
   void decode(const std::vector<float> &d, double t_end = 0);
   // Samples [from, to) of a block of discriminator output, or of the input demod() made it of (reached()).
   struct Stretch {
@@ -270,6 +271,8 @@ public:
   // halfband and the discriminator at 40 MS/s, the channel filter where there is one. (The comb's lines go by the
   // same option: LineSeparator.)
   bool half() const { return _half; }
+  // Whether demod() takes samples that are 16-bit floats already: where its mixer counts in them.
+  bool takes_halves() const { return _half_demod != nullptr; }
 
 private:
   class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
@@ -297,6 +300,10 @@ private:
   // channel filter knows by it where the adapter's DC lies).
   void set_shift(double shift_hz);
   void tune(double hz);
+  // the steps of a demod() whatever the samples are in: as it begins, and as each chunk of them does (demod.cpp)
+  float retune();
+  cf next_chunk(int m, cf mean);
+  float to_mhz() const;
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
   size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached

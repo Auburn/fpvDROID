@@ -137,6 +137,7 @@ void Radio::open(int fd) {
   _gate.reset();
   _faults_seen = 0;
   _started = false;
+  _combiner.new_adapter();
   _dsp = std::thread([this] { dsp_loop(); });
   _decoder = std::thread([this] { decode_loop(); });
   _rx->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { on_bank(b, n, m); });
@@ -507,7 +508,7 @@ void Radio::new_front_end(const Bank &b) {
   _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, _gate.sink(), o, _picture.load(), _gate.keeper());
   _fe_fs = b.fs;
   _fe_shift = b.shift_hz;
-  _combiner.reset(b.fs);
+  _combiner.reset({b.fs, b.shift_hz});
   _repair.new_stream();
 }
 
@@ -635,8 +636,9 @@ bool Radio::capture_step(const Bank &b) {
   // (a bank with holes is none of a capture's: its spectrum would read the zeros as a quiet band. Left out, it is a
   // bank lost to the step, which the next one's number shows: Steps::take)
   if (b.holes || !b.tuned_to(_steps.hz(), kFs)) return false;
-  unpack(b, kPathA, _iq);
-  return _steps.take(_iq, b.seq, b.gen, b.centre_hz);
+  std::vector<cf> &iq = _iq.as_floats(b.data.size() / 8);
+  unpack(b, kPathA, iq);
+  return _steps.take(iq, b.seq, b.gen, b.centre_hz);
 }
 
 void Radio::handle_scan(Bank &b) {

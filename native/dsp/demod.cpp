@@ -38,6 +38,26 @@ void FrontEnd::tune(double hz) {
 #endif
 }
 
+// A demod() begins: the channel filter as decode() last wanted it. Its middle goes to 0 (the mixer), and comes back
+// onto the discriminator's output: that much, in MHz, is what this returns.
+float FrontEnd::retune() {
+  if (_chan && _chan->retune()) tune(_shift + _chan->centre() * 1e6);
+  return _chan ? _chan->centre() : 0.f;
+}
+
+// The discriminator's output, rad a sample, in MHz.
+float FrontEnd::to_mhz() const { return static_cast<float>(_fs_out / (2 * M_PI) / 1e6); }
+
+// A chunk of m samples of mean `mean` begins: the DC (the chunks' mean, smoothed across them: the adapter's DC line) is
+// moved on to it, and the mixer's turn to where the next chunk starts. Returns the turn this one starts at.
+cf FrontEnd::next_chunk(int m, cf mean) {
+  _dc += (mean - _dc) * 0.3f;
+  const cf rot = _rot;
+  _rot = m < kTab ? rot * cf(_tr[m], _ti[m]) : rot * _stepN;  // (after a short chunk: at step^m, not step^kTab)
+  _rot /= std::abs(_rot);
+  return rot;
+}
+
 namespace {
 // Branch-free atan2 (a polynomial, max error ~1e-4 rad) so the discriminator's loops vectorise. In three steps,
 // each a loop of its own there: the ratio of the smaller of |x| and |y| to the larger (the divide), that ratio's
@@ -70,6 +90,22 @@ inline float atan2_bf(float y, float x, float k, const Atan &c) {
 }
 }  // namespace
 
+void FrontEnd::demod(const IqBlock &x, std::vector<float> &out) {
+  if (!x.half) return demod(x.iq.data(), x.iq.size(), out);
+#if defined(__aarch64__)
+  const size_t n = x.size();
+  out.resize((n + 1 - static_cast<size_t>(_phase)) / 2);  // (as below, at 40 MS/s)
+  const float centre = retune(), k = to_mhz();
+  float *d = out.data();
+  for (size_t at = 0; at < n; at += kTab) {
+    const int m = static_cast<int>(std::min<size_t>(n - at, kTab));
+    const HalfSamples in = {x.r.data() + at, x.i.data() + at};
+    const cf rot = next_chunk(m, HalfDemod::mean(in, m));
+    d += _half_demod->run(in, m, _phase, _dc, rot, _tr.data(), _ti.data(), k, centre, d);
+  }
+#endif
+}
+
 void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   // One output a sample, or at 40 MS/s one for each even place of the halfband's windows among the n (the first of
   // those is sample _phase). Sized once, and not emptied first: a vector that comes in this long, as the radio's
@@ -77,11 +113,7 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   // own writes. (Grown chunk by chunk from nothing, it would be 16 KiB of zeros a bank.)
   out.resize(_decimate ? (n + 1 - static_cast<size_t>(_phase)) / 2 : n);
   float *d = out.data();
-  // the channel filter as decode() last wanted it: its middle goes to 0 (the mixer), and comes back onto the
-  // discriminator's output below
-  if (_chan && _chan->retune()) tune(_shift + _chan->centre() * 1e6);
-  const float centre = _chan ? _chan->centre() : 0.f;
-  const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
+  const float centre = retune(), k = to_mhz();
   const Atan at = {kAtan.p3, kAtan.p2, kAtan.p1, kAtan.half_pi, kAtan.pi, kAtan.tiny};
   // The channel filter wants room for its history in front of each chunk it is given: in front of the mixed samples,
   // or at 40 MS/s of the decimated ones.
@@ -92,25 +124,18 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   static_assert(P <= kHb - 1);
   for (int m, ny; n > 0; d += ny, xs += m, n -= m) {  // (a chunk: m samples in, ny outputs)
     m = static_cast<int>(std::min<size_t>(n, kTab));
-    // DC: block mean, smoothed across blocks (the adapter's DC line)
     float sr = 0, si = 0;
     for (int i = 0; i < m; i++) {
       sr += xs[i].real();
       si += xs[i].imag();
     }
-    _dc += (cf(sr / m, si / m) - _dc) * 0.3f;
+    const cf rot = next_chunk(m, cf(sr / m, si / m));
     const float dr = _dc.real(), di = _dc.imag();
-    const float pr = _rot.real(), pi = _rot.imag();
+    const float pr = rot.real(), pi = rot.imag();
     const float *tr = _tr.data(), *ti = _ti.data();
-    // ... the next chunk's start of the mixer's turn
-    _rot *= _stepN;
-    if (m < kTab) {  // a short chunk: the next one starts at step^m, not step^kTab
-      _rot = cf(pr, pi) * cf(tr[m], ti[m]);
-    }
-    _rot /= std::abs(_rot);
 #if defined(__aarch64__)
     if (_half_demod) {  // (at 40 MS/s in 16-bit floats, from here to the output)
-      ny = _half_demod->run(xs, m, _phase, _dc, cf(pr, pi), tr, ti, k, centre, d);
+      ny = _half_demod->run(FloatSamples{xs}, m, _phase, _dc, rot, tr, ti, k, centre, d);
       continue;
     }
 #endif

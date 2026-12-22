@@ -677,8 +677,8 @@ private:
     c.on = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, c.v_switched);
     c.phase = burst.phase();
     c.size = burst.size();
-    if (c.on) c.calm = burst.calm();
-    if (c.on && pic.noise_filter) c.noise = burst.noise();
+    if (c.on) c.calm = burst.calm(), c.noise = burst.noise();
+    if (!pic.noise_filter) c.noise.filter = 0;
     return c;
   }
 

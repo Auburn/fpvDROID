@@ -2,8 +2,8 @@
 // (DecoderOpts::half_floats): a chunk's samples through the mixer, the halfband, the channel filter and the
 // discriminator, eight to a NEON register where 32-bit floats are four. The steps are demod()'s 32-bit ones
 // (demod.cpp): the same layout of the even and the odd places, the same _phase. The samples come in as 32-bit floats
-// (the radio's, in ADC steps: 2048 at full scale), and a 16-bit float keeps each to 1 part in 2048, about what the ADC
-// itself resolves; the output, in MHz, is 32-bit.
+// (the radio's, in ADC steps: 2048 at full scale) or as 16-bit ones already (the combiner's, in the same steps), which
+// keep each to 1 part in 2048, about what the ADC itself resolves; the output, in MHz, is 32-bit.
 // Built on arm64 only: elsewhere a FrontEnd never makes one.
 #pragma once
 
@@ -15,6 +15,14 @@
 
 namespace kp {
 
+// A chunk's samples: I, Q, I, Q, ... in 32-bit floats; or every I and every Q, in 16-bit ones (their bits).
+struct FloatSamples {
+  const cf *x;
+};
+struct HalfSamples {
+  const uint16_t *r, *q;
+};
+
 class FrontEnd::HalfDemod {
 public:
   // h: the halfband's kHb taps; chan: the channel filter (null: none)
@@ -24,9 +32,11 @@ public:
   void tune(double hz, double fs_in);
   // One chunk of m samples (m <= kTab), less dc and turned by rot step^i, from `phase` (FrontEnd::_phase, moved on for
   // the next chunk), into out: rad a sample times k, and centre. tr, ti: the 32-bit table, for the samples the vectors
-  // leave over. Returns how many outputs.
-  int run(const cf *xs, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k, float centre,
-          float *out);
+  // leave over. Returns how many outputs. In: FloatSamples or HalfSamples.
+  template <class In>
+  int run(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k, float centre, float *out);
+  // The mean of a chunk of m samples.
+  static cf mean(HalfSamples in, int m);
 
 private:
   static constexpr int kEven = kHb / 2 + 1;  // the halfband's taps at its even places
@@ -38,7 +48,8 @@ private:
   static constexpr float kScale = 1.f / 32;
 
   // The mixer and the halfband: into _yr and _yi, after the room in front. Returns how many outputs.
-  int halve(const cf *xs, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti);
+  template <class In>
+  int halve(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti);
 
   ChannelFilter *_chan;
   uint16_t _h[kEven];

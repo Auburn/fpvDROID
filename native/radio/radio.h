@@ -216,7 +216,7 @@ private:
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
-  void take_diversity(double fs);
+  void take_diversity(const Bank &b);
   void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
   void watch_from_words(const Bank &b, int64_t t_ms);
   void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
@@ -326,7 +326,8 @@ private:
   double _fe_fs = 0, _fe_shift = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
   // (watch_laid_out()).
-  std::vector<cf> _iq, _iqb;
+  IqBlock _iq;
+  std::vector<cf> _iqb;
   uint32_t _hole_seed = 1;    // the noise put in a watched bank's holes (watch_laid_out)
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
