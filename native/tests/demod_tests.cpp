@@ -405,8 +405,8 @@ static void the_channel_filters_16_bit_run() {
           hr[P + i] = r16[at + i], hq[P + i] = q16[at + i];
         }
         const ChannelFilter::Stream a = f32.run(cr.data(), cq.data(), static_cast<int>(m));
-        const ChannelFilter::Stream b = f16.run16(hr.data(), hq.data(), static_cast<int>(m));
-        same = same && std::memcmp(a.r, b.r, m * sizeof(float)) == 0 && std::memcmp(a.q, b.q, m * sizeof(float)) == 0;
+        const ChannelFilter::Stream16 b = f16.run16(hr.data(), hq.data(), static_cast<int>(m));
+        for (size_t i = 0; i < m; i++) same = same && a.r[i] == half::to32(b.r[i]) && a.q[i] == half::to32(b.q[i]);
       }
       CHECK(same);
       if (shown(same))

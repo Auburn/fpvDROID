@@ -1,7 +1,8 @@
 // fpvDROID: 16-bit floats (IEEE half precision, eight to a NEON register) on an arm64 core that has ARMv8.2's FP16
-// arithmetic: what HDZero's resampler (hdz/resample.cpp) and the analog front end (demod.cpp: the 40 MS/s mixer and
-// halfband; channel_filter.cpp: the channel filter) share. The values are kept as their bits (uint16_t), so that
-// arrays of them can be members on any machine; only arm64 builds the code that counts in them.
+// arithmetic: what HDZero's resampler (hdz/resample.cpp), the analog front end (half_demod.cpp: demod() at 40 MS/s;
+// channel_filter.cpp: the channel filter) and the comb's lines (line_separator.cpp, by lanes.h) share. The values are
+// kept as their bits (uint16_t), so that arrays of them can be members on any machine; only arm64 builds the code that
+// counts in them.
 #pragma once
 
 #include <cstdint>

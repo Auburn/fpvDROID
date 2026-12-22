@@ -18,7 +18,7 @@
 #include "field_rhythm.h"
 #include "filter_colour.h"
 #include "half.h"
-#include "half_mixer.h"
+#include "half_demod.h"
 #include "line_clock.h"
 #include "line_draw.h"
 #include "line_hold.h"
@@ -51,8 +51,10 @@ public:
   Decoder(double fs, FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
           const std::atomic<PictureOpts> &picture)
       : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
-        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
-        snap(filt), clock(fs), flip(fs), out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
+        drawer(o.width, fs, filter_colour),
+        sep(LineSeparator::make(fs, o.width, filter_colour, o.half_floats && half::cpu_has_fp16())), burst(o.hold),
+        filt(fs, o.colour), snap(filt), clock(fs), flip(fs),
+        out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
         pic_levels(fs), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -203,7 +205,7 @@ private:
   // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
   // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
-  LineSeparator sep;
+  std::unique_ptr<LineSeparator> sep;
   bool comb = false;          // the lines go through it (refresh_switches)
   uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
@@ -471,7 +473,7 @@ private:
     drawn.forget();
     pic_levels.set_std(s);
     filters_change([&] { filt.set_std(s); });
-    sep.set_std(s);
+    sep->set_std(s);
     stream_epoch++;
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
@@ -490,7 +492,7 @@ private:
     // back (it draws each a line or two late) are not drawn: their rows keep what the picture before had.
     filters_change([&] { comb = pic.comb; });
     stream_epoch++;
-    sep.forget();
+    sep->forget();
   }
 
   void count_line(bool locked) {
@@ -658,12 +660,12 @@ private:
   // lines after the picture's last bring its last rows.)
   void comb_line(const LineInfo &l, bool picture, bool locked) {
     const LineSeparator::Place at{l.field, l.k, stream_epoch};
-    if (picture) sep.refer(colour(sep.take(R, l.ls, at, levels.sign, l.levels), locked));
-    else sep.pass(at);
-    const int64_t above = l.k - sep.lag();
+    if (picture) sep->refer(colour(sep->take(R, l.ls, at, levels.sign, l.levels), locked));
+    else sep->pass(at);
+    const int64_t above = l.k - sep->lag();
     if (!in_picture(above)) return;
-    if (was_lost(sep.lag())) sep.lost_row(l.field, above);
-    else if (sep.draw(row_to_draw(above), pic_levels.drawn())) row_drawn(above);
+    if (was_lost(sep->lag())) sep->lost_row(l.field, above);
+    else if (sep->draw(row_to_draw(above), pic_levels.drawn())) row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
@@ -683,7 +685,7 @@ private:
   // drawn beside the picture all the same, for what the drawers carry on from one row into the next (PAL's mean with
   // the line before, a noisy signal's calm colour).
   uint32_t *row_to_draw(int64_t k, bool beside = false) {
-    return out.row(k, beside || (pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep.lag() : 0)));
+    return out.row(k, beside || (pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep->lag() : 0)));
   }
 
   // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the
@@ -782,7 +784,7 @@ private:
       if (noise.round()) {
         if (const float snr = noise.snr(depth); snr > 0) {
           burst.sync_snr(snr);  // (colour goes by it ...
-          sep.sync_snr(snr);    // ... and how much fine detail the whole-line separator keeps)
+          sep->sync_snr(snr);   // ... and how much fine detail the whole-line separator keeps)
         }
         snr_now = noise.snr(depth, SyncNoise::kEvery);
       }
@@ -898,9 +900,6 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   const bool in16 = o.half_floats && half::cpu_has_fp16();  // (DecoderOpts::half_floats)
   if (_decimate) {  // (a chunk's outputs, the halfband's reach or the channel filter's room, a pass's overrun)
     for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 4 * kHbGroups, 0.f);
-#if defined(__aarch64__)
-    if (in16) _half_mix = new HalfMixer(_h);
-#endif
   } else {
     _wr.assign(kHb + kTab, 0.f);
     _wi.assign(kHb + kTab, 0.f);
@@ -908,18 +907,21 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   _dec = new Decoder(_fs_out, std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in, in16);
-  _half = _half_mix || (_chan && in16);
+#if defined(__aarch64__)
+  if (in16 && _decimate) _half_demod = new HalfDemod(_h, _chan);
+#endif
+  _half = _half_demod || (_chan && in16);
   KP_LOGI("video: the %s in %s floats",
-          !_half       ? "front end"
-          : !_half_mix ? "front end's channel filter"
-          : _chan      ? "front end's mixer, halfband and channel filter"
-                       : "front end's mixer and halfband",
+          !_half         ? "front end"
+          : !_half_demod ? "front end's channel filter"
+          : _chan        ? "front end's mixer, halfband, channel filter and discriminator"
+                         : "front end's mixer, halfband and discriminator",
           _half ? "16-bit" : "32-bit");
   set_shift(shift_hz);
 }
 
 FrontEnd::~FrontEnd() {
-  delete _half_mix;
+  delete _half_demod;
   delete _chan;
   delete _dec;
 }

@@ -101,10 +101,14 @@ public:
   // samples each: the chunk through the filter, or with the filter out half its length early: delayed by as much
   // as the filter delays, without a sample being moved.
   Stream run(float *r, float *q, int n);
-  // ... the same of 16-bit floats (half.h; arm64 only): the room in front is the stream's last kHistory samples as
-  // 16-bit floats, and what comes out is 32-bit, as run()'s. r and q have room for kRun16Over more values after the
-  // chunk's, which it reads (its outputs past n come of them and are not used).
-  Stream run16(uint16_t *r, uint16_t *q, int n);
+  // ... the same of 16-bit floats (half.h; arm64 only), in and out: the room in front is the stream's last kHistory
+  // samples. What comes out has a place in front that may be written (the discriminator's sample before). r and q
+  // have room for kRun16Over more values after the chunk's, which it reads (its outputs past n come of them and are
+  // not used).
+  struct Stream16 {
+    uint16_t *r, *q;
+  };
+  Stream16 run16(uint16_t *r, uint16_t *q, int n);
   static constexpr int kGroups16 = 3;                  // the 16-bit filter's outputs a pass, in eights
   static constexpr int kRun16Over = 8 * kGroups16;     // ... and so how far past a chunk it reads
   // A chunk of the mixed samples as run() is about to get them (n of I at r, of Q at q, after the room in front), for
@@ -172,7 +176,7 @@ private:
   // (arm64: with every retune, for run16 and run()); a chunk's samples for run(), and run16's history
   bool _half;
   uint16_t _h16[kTaps / 2 + 1] = {};
-  std::vector<uint16_t> _s16;
+  std::vector<uint16_t> _s16, _fr16, _fq16;
   std::vector<uint16_t> _hist_r16 = std::vector<uint16_t>(kHistory), _hist_q16 = std::vector<uint16_t>(kHistory);
   // look(): where the carrier goes, by the spectrum of the stream as the filter's mixer has it
   CarrierSpan _carrier;
