@@ -96,6 +96,8 @@ private:
 // Neither counts in the first kGraceMs of a watch. On some hosts a fresh stream starts badly for a while: a
 // Pixel 8 Pro loses the run at bank 51-55 for one to four seconds, a restart each time, before it keeps up for
 // good. A link that cannot carry 40 MS/s goes on restarting past the grace, and still falls back.
+// Nor in the first kGraceMs after the kernel reset the adapter's USB port under the stream (port_reset()): that says
+// nothing of the rate (a Galaxy Z Fold8's did it at 40 and at 20 MS/s alike), and what follows is a fresh stream.
 // And none at all once a stream that had fallen back wedged at 20 MS/s for good (the receiver stopped: the wedge
 // was back straight after being freed): on such a host 20 MS/s is worse than a 40 MS/s that restarts, so there is
 // no more falling back for as long as this object lives (adapter_opened() keeps that).
@@ -156,6 +158,9 @@ public:
   // late_busy() alone, and nothing it shows takes it, or a later watch, to 20 MS/s.
   void watch_started(int64_t now_ms, bool may_fall_back = true);
   void watch_ended();                  // the radio left the watch for another mode
+  // The adapter's USB port was reset under the stream, which goes on with the adapter open: what was counted is
+  // forgotten and the grace runs anew, as after an open. A fallback made already stays.
+  void port_reset(int64_t now_ms);
   // The stream restarted during a watch at fs. True: fall back now (active() from here on).
   bool stream_restarted(int64_t now_ms, double fs);
   // The receiver's count of lost blocks is due: read it and call blocks_lost(). Asked with every bank of a watch.
@@ -183,6 +188,7 @@ private:
     uint64_t lost_busy;  // the blocks lost while the host was busy, since this stream's first poll
   };
 
+  void forget();  // nothing counted yet: a new stream is measured from its own first block
   bool counts(int64_t now_ms, double fs) const;
   void fall_back(Fallback to);
 

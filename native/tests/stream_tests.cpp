@@ -11,6 +11,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1633,7 +1634,14 @@ static void link_back() {
     last = clk::now();
     return false;
   }));
-  CHECK(last - t0 >= wsdr::kLinkBack - wsdr::kLinkAsk && clk::now() - t0 >= wsdr::kLinkBack);
+  CHECK(last - t0 >= wsdr::kLinkBack);
+  // a question left open takes longer than all of kLinkBack (a register read times out after a second), and the chip
+  // is back by then: asked once more, not lost on the one question
+  asked = 0;
+  CHECK(wsdr::answers_again([&] {
+    if (++asked == 1) std::this_thread::sleep_for(wsdr::kLinkBack + wsdr::kLinkAsk);
+    return asked == 2;
+  }) && asked == 2);
 }
 
 int main() {

@@ -123,6 +123,38 @@ static void fallback_lost_blocks_slowly() {
   CHECK(!p.active());
 }
 
+// The kernel resets the adapter's USB port under the stream (issue 115's Fold8), which goes on in place: nothing the
+// drop cost is held against 40 MS/s, and the fresh stream has a grace of its own, as after an open.
+static void fallback_not_for_a_port_reset() {
+  FP p;
+  p.watch_started(0);
+  uint64_t lost = 0;
+  int64_t t = FP::kGraceMs;
+  // every 15 s for five minutes, each with 21 blocks lost as the fresh stream begins (an LG G7+'s, 2026-12-22), and
+  // now and then two restarts before it holds
+  for (int i = 0; i < 20; i++) {
+    CHECK(!poll(p, t, t + 14000, k40, lost));
+    t += 15000;
+    p.port_reset(t);
+    for (int k = 0; k <= i % 3; k++) CHECK(!p.stream_restarted(t + 300 * k, k40));
+    lost += 21;
+  }
+  CHECK(!p.active());
+  // what was counted before a reset is forgotten: two restarts, the reset, and one more
+  FP q;
+  q.watch_started(0);
+  const int64_t g = FP::kGraceMs;
+  CHECK(!q.stream_restarted(g, k40) && !q.stream_restarted(g + 100, k40));
+  q.port_reset(g + 200);
+  CHECK(!q.stream_restarted(g + 200, k40) && !q.active());
+  // a stream that does not hold up falls back all the same, once the new grace is over
+  const int64_t g2 = g + 200 + FP::kGraceMs;
+  CHECK(!q.stream_restarted(g2, k40) && !q.stream_restarted(g2 + 100, k40) && q.stream_restarted(g2 + 200, k40));
+  // and a fallback made stays through the resets after it
+  q.port_reset(g2 + 5000);
+  CHECK(q.active() && q.rate_for(1) == 2);
+}
+
 static void fallback_poll_cadence() {
   FP p;
   p.watch_started(100);
@@ -1801,6 +1833,7 @@ int main(int argc, char **argv) {
   fallback_only_from_40();
   fallback_lost_blocks();
   fallback_lost_blocks_slowly();
+  fallback_not_for_a_port_reset();
   fallback_poll_cadence();
   fallback_cleared();
   fallback_disabled_by_a_wedge_at_20();

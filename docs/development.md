@@ -273,7 +273,8 @@ it back: that is done at once, a gap of about three seconds without the menu com
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
 adapter may hold up better. A USB link that fails for a moment under the stream (a Galaxy Z Fold8's did every few
 seconds to minutes) is waited for, up to half a second, and costs a stream restart (below) if the adapter answers by
-then. An adapter that has not, and is still plugged in (the radio's "adapter
+then. When it was the phone that reset the USB port, that restart does not count towards Auto's going from 40 to 20 MS/s.
+An adapter that has not answered, and is still plugged in (the radio's "adapter
 lost" with Android still listing the device: seen on a Pixel 8 Pro, where the same device opened without
 trouble a moment later) is opened again the same way, up to three times in two minutes; after that, or when the
 adapter is no longer listed, it is a failure like any other: the menu, a wait, and for one that keeps dropping
@@ -1765,8 +1766,8 @@ up: by default that is remembered for as long as the app runs, and every open af
 chip's own recovery on from its start, where each open used to pay a stream restart for finding out again
 (measured on a Pixel 8 Pro only; on a phone that seldom locks the adapter up this switch is the way back).
 A lock-up the chip's own recovery does not free is freed from the phone, and the log has
-`RX-DMA stall: RX DMA pulsed, interface selected again (libusb 0)` for it: 0 says the phone took the second
-request, and the `banks so far` of the `stream fault` lines after it say whether the stream came back.
+`stream: RX-DMA stall: RX DMA pulsed` and `session: interface selected again (libusb 0)` for it: 0 says the phone
+took the second request, and the `banks so far` of the `stream fault` lines after it say whether the stream came back.
 `WSDR_GIVE_UP_S=20` makes the receiver stop 20 s after every open, saying a lock-up did not come free, so that
 the app opens the adapter again: several opens in one run of the app, to see what the later ones do (the app
 takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).
@@ -1911,6 +1912,7 @@ KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's fra
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 KP_SIM_PORT_RESETS=1 build/desktop/kp_sim --watch 5769   # ... each for a reset of the USB port: it stays at 40 MS/s too
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height
