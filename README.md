@@ -139,6 +139,7 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 | Analog: Hold torn lines | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
 | Analog: Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
 | Analog: Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
+| Analog: Weak signal recovery | Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing | On |
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
 | HDZero: Show OSD | The flight controller's OSD over an HDZero picture | On |

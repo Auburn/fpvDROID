@@ -123,12 +123,15 @@ KP_HALF_CODE void discriminate16(const uint16_t *__restrict r, const uint16_t *_
 }
 }  // namespace
 
-FrontEnd::HalfDemod::HalfDemod(const float *h, ChannelFilter *chan) : _chan(chan) {
+FrontEnd::HalfDemod::HalfDemod(const float *h, ChannelFilter *chan, CarrierTrack *track) : _chan(chan), _track(track) {
   // (a chunk's outputs, the halfband's reach, a pass's overrun of 32; and after the output, what run16 reads past it)
   const size_t len = kTab / 2 + 2 * kHb + 32;
   for (auto *v : {&_er, &_ei, &_cr, &_ci}) v->assign(len, 0);
   for (auto *v : {&_yr, &_yi}) v->assign(len + ChannelFilter::kRun16Over, 0);
   for (int t = 0; t < kEven; t++) _h[t] = to16(h[2 * t]);
+  if (!_track) return;
+  for (auto *v : {&_dr, &_di}) v->assign(kLate + kTab / 2 + 16, 0);
+  for (auto &v : _wide) v.assign(kTab / 2 + 16, 0.f);
 }
 
 void FrontEnd::HalfDemod::tune(double hz, double fs_in) {
@@ -143,7 +146,7 @@ void FrontEnd::HalfDemod::tune(double hz, double fs_in) {
 
 template <class In>
 int FrontEnd::HalfDemod::run(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k,
-                             float centre, float *out) {
+                             float centre, float follow, float *out) {
   const int ny = halve(in, m, phase, dc, rot * kScale, tr, ti);
   if (ny == 0) return 0;
   ChannelFilter::Stream16 y = {_yr.data() + kRoom, _yi.data() + kRoom};
@@ -151,10 +154,37 @@ int FrontEnd::HalfDemod::run(In in, int m, int &phase, cf dc, cf rot, const floa
     _chan->look16(y.r, y.q, ny);
     y = _chan->run16(_yr.data(), _yi.data(), ny);
   }
+  if (_track) {
+    tracked(y, ny, k, centre, follow, out);
+    return ny;
+  }
   y.r[-1] = _prev_r, y.q[-1] = _prev_i;
   discriminate16(y.r, y.q, ny, out, k, centre);
   _prev_r = y.r[ny - 1], _prev_i = y.q[ny - 1];
   return ny;
+}
+
+void FrontEnd::HalfDemod::tracked(ChannelFilter::Stream16 y, int ny, float k, float centre, float follow, float *out) {
+  const size_t n = static_cast<size_t>(ny);
+  std::memcpy(_dr.data() + kLate, y.r, n * sizeof(uint16_t)),
+      std::memcpy(_di.data() + kLate, y.q, n * sizeof(uint16_t));
+  if (follow > 0) {
+    // (the filter leaves what it was given where it was, and is half its length late)
+    constexpr int kThen = kRoom - ChannelFilter::kHistory / 2;
+    const uint16_t *from[4] = {y.r, y.q, _yr.data() + kThen, _yi.data() + kThen};
+    for (int j = 0; j < 4; j++) to_floats(from[j], ny, _wide[j].data());
+    const CarrierTrack::Stream s = _track->follow(_wide[0].data(), _wide[1].data(), _wide[2].data(), _wide[3].data(),
+                                                  ny, follow, _chan->taps(), ChannelFilter::kTaps);
+    discriminate(s.r, s.q, ny, cf(s.r[-1], s.q[-1]), k, out);
+    for (int i = 0; i < ny; i++) out[i] += s.add[i] + centre;
+  } else {
+    // (of a chunk nobody follows only its end is kept, for when the next one is)
+    const int m = std::min(ny, CarrierTrack::kKept);
+    to_floats(y.r + (ny - m), m, _wide[0].data()), to_floats(y.q + (ny - m), m, _wide[1].data());
+    _track->passed(_wide[0].data(), _wide[1].data(), m, ny);
+    discriminate16(_dr.data() + 1, _di.data() + 1, ny, out, k, centre);
+  }
+  for (auto *v : {&_dr, &_di}) std::memmove(v->data(), v->data() + n, kLate * sizeof(uint16_t));
 }
 
 // (64 samples at a time in 16-bit floats, those added up in 32-bit ones)
@@ -211,9 +241,9 @@ int FrontEnd::HalfDemod::halve(In in, int m, int &phase, cf dc, cf rot, const fl
 }
 
 template int FrontEnd::HalfDemod::run(FloatSamples, int, int &, cf, cf, const float *, const float *, float, float,
-                                      float *);
+                                      float, float *);
 template int FrontEnd::HalfDemod::run(HalfSamples, int, int &, cf, cf, const float *, const float *, float, float,
-                                      float *);
+                                      float, float *);
 
 }  // namespace kp
 #endif

@@ -49,14 +49,16 @@
 #include <vector>
 
 #include "carrier_span.h"
+#include "even_fir.h"
 #include "sync_noise.h"
 
 namespace kp {
 
 class ChannelFilter {
 public:
-  static constexpr int kTaps = 23;
-  static constexpr int kHistory = kTaps - 1;  // samples of the stream that run() wants room for ahead of a chunk
+  static constexpr int kTaps = EvenFir::kTaps;
+  static constexpr int kHistory =
+      EvenFir::kHistory;  // samples of the stream that run() wants room for ahead of a chunk
 
   // fs: the stream's sample rate where the filter sits (just ahead of the discriminator); fs_in: the stream's rate as
   // it came (before any halfband); shift_hz: how far the stream's own 0 Hz, where the adapter's DC is, lies under the
@@ -93,6 +95,9 @@ public:
   // The filter's middle, MHz above the carrier (0 with the filter out). The mixer brings it to 0, a low-pass does
   // the rest, and the discriminator's output gets it added back, so that the decoder's levels are where they were.
   float centre() const { return _centre; }
+  // It is in; and its kTaps taps then.
+  bool in() const { return _width > 0; }
+  const float *taps() const { return _fir.taps(); }
   struct Stream {
     const float *r, *q;
   };
@@ -109,8 +114,7 @@ public:
     uint16_t *r, *q;
   };
   Stream16 run16(uint16_t *r, uint16_t *q, int n);
-  static constexpr int kGroups16 = 3;                  // the 16-bit filter's outputs a pass, in eights
-  static constexpr int kRun16Over = 8 * kGroups16;     // ... and so how far past a chunk it reads
+  static constexpr int kRun16Over = EvenFir::kOver;
   // A chunk of the mixed samples as run() is about to get them (n of I at r, of Q at q, after the room in front), for
   // the spectrum (CarrierSpan::look).
   void look(const float *r, const float *q, int n) { _carrier.look(r, q, n, _centre); }
@@ -142,8 +146,6 @@ private:
   // (the deepest measured: 2.3 MHz)
   static constexpr float kTipDepths = 1.75f, kDeepestMhz = 2.6f;
 
-  void fir(const float *s, int n, std::vector<float> &out) const;
-  void fir_half(const float *s, int n, std::vector<float> &out);  // (arm64 only)
   bool steer_acquiring(const Sync &s, double seconds, Shape &want);  // steer() while acquiring
   void out(Shape &want);                                              // steer(): the filter out
   float tip_reach(float sign) const;  // steer(): from the filter's middle out to the tip where the spectrum has it
@@ -166,17 +168,13 @@ private:
   } _acq;
   float _at = 0, _now = 0, _depth = 0, _tip_reach = 0;  // (_tip_reach: the farthest tip_reach() lately)
   int _at_n = 0;
-  // retune(), run(): the filter in use, its taps, the stream's last kHistory samples (I and Q), and a chunk
-  // through the filter
+  // retune(), run(): the filter in use, the stream's last kHistory samples (I and Q), and a chunk through the filter
   float _width = 0, _centre = 0;
-  float _h[kTaps] = {};
+  EvenFir _fir;
   std::vector<float> _hist_r, _hist_q;
   std::vector<float> _fr, _fq;
-  // 16-bit floats: whether run() counts in them; the taps from the middle out (_h[0 .. kHistory / 2]) as their bits
-  // (arm64: with every retune, for run16 and run()); a chunk's samples for run(), and run16's history
-  bool _half;
-  uint16_t _h16[kTaps / 2 + 1] = {};
-  std::vector<uint16_t> _s16, _fr16, _fq16;
+  // ... and run16()'s
+  std::vector<uint16_t> _fr16, _fq16;
   std::vector<uint16_t> _hist_r16 = std::vector<uint16_t>(kHistory), _hist_q16 = std::vector<uint16_t>(kHistory);
   // look(): where the carrier goes, by the spectrum of the stream as the filter's mixer has it
   CarrierSpan _carrier;

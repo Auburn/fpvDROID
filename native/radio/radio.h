@@ -4,10 +4,10 @@
 //   watch  - tune to one pilot and decode its video as analog or as HDZero (frames to the FrameSink)
 //   test   - stream at a given rate and only count banks (USB/controller soak, no DSP)
 //   sweep  - the spectrum page: step across a span over and over for its spectrum alone (no sync check, no picture)
-// The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread.
-// Two-antenna combining and off-centre tuning come from Play RX
-// (github.com/scerstt/PlayRX, GPL-2.0), a Windows receiver built on kepyur. HDZero is kepyur's own (its decoder is
-// dsp/hdz, its half of the radio hdz_watch.h).
+// The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread, but for
+// an analog watch's demodulator and decoder (threads of their own) and an HDZero watch's (hdz_watch.h). Two-antenna
+// combining and off-centre tuning come from Play RX (github.com/scerstt/PlayRX, GPL-2.0), a Windows receiver built on
+// kepyur. HDZero is kepyur's own (its decoder is dsp/hdz, its half of the radio hdz_watch.h).
 #pragma once
 #include <atomic>
 #include <cmath>
@@ -27,6 +27,7 @@
 #include "blind_spot_repair.h"
 #include "combine.h"
 #include "decode_queue.h"
+#include "demod_queue.h"
 #include "decoder_helps.h"
 #include "diversity.h"
 #include "fallback_policy.h"
@@ -140,7 +141,7 @@ public:
   // as it was before (to see the two side by side: its steps, the streaks they draw). Takes effect at the next
   // watch().
   void set_app_gain(bool on) { _gain.set_enabled(on); }
-  // The DSP and decode threads kept off the slowest cores (thread_placement.h); off: left to the OS. Takes
+  // The DSP, demod and decode threads kept off the slowest cores (thread_placement.h); off: left to the OS. Takes
   // effect when those threads next start: at the next open() (HDZero's own: with its next watch).
   void set_fast_cores(bool on);
   // One of the decoder's helps by its name in kDecoderHelps (decoder_helps.h), to see each by itself. Takes effect
@@ -200,6 +201,7 @@ private:
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
   void dsp_loop();
+  void demod_loop();
   void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
   // watching: for the carrier being watched (its gain: gain_control.h); as analog, off-centre tuning applies (the
@@ -226,7 +228,7 @@ private:
   void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   uint64_t lost_samples(uint64_t missing, const Bank &b) const;
-  void demod_for_decoder(const Bank &b, uint64_t lost, bool gap);
+  void hand_on(const Bank &b, uint64_t lost, bool gap);
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
@@ -298,17 +300,20 @@ private:
   std::atomic<bool> _started{false};  // open() has the receiver started: only then can it be found stopped
 
   std::atomic<bool> _fast_cores{true};  // set_fast_cores()
-  // times since open() the DSP or the decode thread had lost its cores to Android and was given them back
-  // (thread_placement.h CoreKeeper): as a rule two for a trip out of the app and back, one a thread
+  // times since open() the DSP, the demod or the decode thread had lost its cores to Android and was given them back
+  // (thread_placement.h CoreKeeper): as a rule three for a trip out of the app and back, one a thread
   std::atomic<uint64_t> _cores_back{0};
   DecoderHelps _helps;  // set_decoder_help()
 
-  // decode thread: watch mode runs demod on the DSP thread and the video decoder here (two cores)
+  // An analog watch's work after the DSP thread's (the antennas made one stream): the discriminator, on the demod
+  // thread, and the video decoder, on the decode thread. Three cores.
+  std::thread _demod;
+  DemodQueue _demodq;
+  double _mload = 0;  // the demod thread's load ...
   FrameGate _gate;  // between the decoders and the frame sink: the frames torn by a hole in the stream stop here
   std::thread _decoder;
   DecodeQueue _decq;
-
-  double _dload = 0;
+  double _dload = 0;  // ... and the decode thread's: 0..1 of its time, over the last second
 
   // DSP-thread state
   uint64_t _epoch_seen = ~0ull;

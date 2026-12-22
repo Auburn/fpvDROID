@@ -1,9 +1,10 @@
-// fpvDROID radio: demodulated blocks on their way from the DSP thread to the decode thread.
+// fpvDROID radio: demodulated blocks on their way from the demod thread to the decode thread.
 #pragma once
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -14,7 +15,8 @@ namespace kp {
 
 struct DemodBlock {
   std::shared_ptr<FrontEnd> fe;  // the decoder it is for
-  std::vector<float> d;          // discriminator output
+  std::vector<float> d;          // discriminator output ...
+  std::vector<uint8_t> noisy;    // ... and which stretches of it are noise more than signal (FrontEnd::kMark)
   // The stream before this block: samples of discriminator output lost just before it, which the decoder runs its
   // grid on over (FrontEnd::lost: banks the adapter dropped, a block dropped here) ...
   uint64_t lost = 0;
@@ -26,7 +28,7 @@ struct DemodBlock {
   double t_sampled = 0;          // when its last sample was taken (steady clock, s; 0: not known)
 };
 
-// The DSP thread fills blocks and push()es them, the decode thread pop()s and decodes them. A decoder that falls
+// The demod thread fills blocks and push()es them, the decode thread pop()s and decodes them. A decoder that falls
 // behind loses the oldest block (its samples are lost to it); the buffer of a block goes round again (blank(),
 // recycle()).
 class DecodeQueue {
@@ -34,13 +36,13 @@ public:
   static constexpr size_t kCap = 128;   // blocks: ~26 ms behind at 40 MS/s
   static constexpr size_t kPool = 256;  // buffers kept for reuse
 
-  // DSP thread: a block to fill, with the buffer of an earlier one where there is one.
+  // Demod thread: a block to fill, with the buffers of an earlier one where there is one.
   DemodBlock blank() {
     DemodBlock b;
-    b.d = _pool.take();
+    std::tie(b.d, b.noisy) = _pool.take();
     return b;
   }
-  // DSP thread. A full queue loses its oldest block. Its samples, and those lost before it, are lost before the
+  // Demod thread. A full queue loses its oldest block. Its samples, and those lost before it, are lost before the
   // block after it, for the same decoder (DemodBlock::lost). That is not a hole for FrameGate to hide: a decoder that
   // falls behind loses blocks many times a second (a hot phone, a weak signal), and hiding a frame for each would
   // freeze the picture. A stream gap the lost block carried moves on to the block after it.
@@ -48,13 +50,13 @@ public:
     _q.push(std::move(b), [this](DemodBlock &dropped, DemodBlock &next) {
       if (dropped.fe == next.fe) next.lost += dropped.lost + dropped.d.size();
       next.gap |= dropped.gap;
-      _pool.give(std::move(dropped.d));
+      recycle(std::move(dropped));
     });
   }
   // Decode thread: the oldest block, waiting up to wait_ms for one (or for wake() with stop set). False: none.
   bool pop(DemodBlock &out, int wait_ms, const std::atomic<bool> &stop) { return _q.pop(out, wait_ms, stop); }
-  // Decode thread: a decoded block's buffer, for blank().
-  void recycle(DemodBlock &&b) { _pool.give(std::move(b.d)); }
+  // Decode thread: a decoded block's buffers, for blank().
+  void recycle(DemodBlock &&b) { _pool.give({std::move(b.d), std::move(b.noisy)}); }
   void wake() { _q.wake(); }    // a pop() that is waiting looks at `stop` again
   void clear() { _q.clear(); }  // the blocks queued go (their buffers too)
   uint64_t dropped() const { return _q.dropped(); }  // blocks lost to a full queue since reset_dropped()
@@ -62,7 +64,7 @@ public:
 
 private:
   ThreadQueue<DemodBlock> _q{kCap};
-  Pool<std::vector<float>> _pool{kPool};
+  Pool<std::pair<std::vector<float>, std::vector<uint8_t>>> _pool{kPool};
 };
 
 }  // namespace kp

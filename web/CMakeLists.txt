@@ -21,12 +21,13 @@ add_subdirectory(${ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
 target_compile_definitions(wsdrcore PRIVATE WSDR_JS_BULKIN)
 
 add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/acquire.cpp
-            ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/carrier_span.cpp ${ROOT}/native/dsp/channel_filter.cpp
-            ${ROOT}/native/dsp/colour_cells.cpp ${ROOT}/native/dsp/colour_reference.cpp
+            ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/carrier_span.cpp ${ROOT}/native/dsp/carrier_track.cpp
+            ${ROOT}/native/dsp/channel_filter.cpp ${ROOT}/native/dsp/colour_cells.cpp
+            ${ROOT}/native/dsp/colour_reference.cpp
             ${ROOT}/native/dsp/dc_restore.cpp
             ${ROOT}/native/dsp/deinterlace.cpp ${ROOT}/native/dsp/filter_colour.cpp
-            ${ROOT}/native/dsp/demod.cpp ${ROOT}/native/dsp/drawn_levels.cpp ${ROOT}/native/dsp/field_rhythm.cpp
-            ${ROOT}/native/dsp/fold.cpp ${ROOT}/native/dsp/line_clock.cpp
+            ${ROOT}/native/dsp/demod.cpp ${ROOT}/native/dsp/drawn_levels.cpp ${ROOT}/native/dsp/even_fir.cpp
+            ${ROOT}/native/dsp/field_rhythm.cpp ${ROOT}/native/dsp/fold.cpp ${ROOT}/native/dsp/line_clock.cpp
             ${ROOT}/native/dsp/line_draw.cpp ${ROOT}/native/dsp/line_hold.cpp ${ROOT}/native/dsp/line_separator.cpp
             ${ROOT}/native/dsp/noise_filter.cpp ${ROOT}/native/dsp/picture_filters.cpp ${ROOT}/native/dsp/picture_levels.cpp ${ROOT}/native/dsp/spectrum.cpp
             ${ROOT}/native/dsp/step_grid.cpp ${ROOT}/native/dsp/digital.cpp ${ROOT}/native/dsp/wifi.cpp
@@ -60,7 +61,7 @@ target_include_directories(fpvdroid PRIVATE ${ROOT}/native/radio)
 target_compile_options(fpvdroid PRIVATE -O2 -Wall)
 target_link_libraries(fpvdroid fpvdroid_dsp hdz_dsp wsdrcore)
 target_link_directories(fpvdroid PRIVATE ${LIBUSB_PREFIX}/lib)
-# A fixed heap (growth + pthreads slows every heap access), a thread pool (the radio starts ~6, and up to 6 more
+# A fixed heap (growth + pthreads slows every heap access), a thread pool (the radio starts ~7, and up to 6 more
 # for as long as it watches HDZero), 1 MB stacks.
 target_link_options(fpvdroid PRIVATE ${KP_EXC} -sJSPI -lembind -sENVIRONMENT=web,worker -sMODULARIZE -sEXPORT_ES6
   -sINITIAL_MEMORY=512MB -sSTACK_SIZE=1MB -sDEFAULT_PTHREAD_STACK_SIZE=1MB -sPTHREAD_POOL_SIZE=18

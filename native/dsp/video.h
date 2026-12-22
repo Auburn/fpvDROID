@@ -216,6 +216,11 @@ struct PictureOpts {
   // picture, its colour speckle and its grain, by how noisy the bursts say the colour is (BurstLock::noise). Edges and
   // texture stay. Little is done to a clean signal, and nothing to a picture without colour (the bursts tell the noise).
   bool noise_filter : 1 = false;
+  // Weak signal recovery (carrier_track.h): while the channel filter is in, the carrier is followed by what the lines
+  // before had, ahead of the discriminator, whose threshold a signal under 10 dB is lost at. Shapes and lines come
+  // out of the noise; at 6 to 9 dB some fine detail goes with it. demod() costs two to three times
+  // as much while it is at work (demod_queue.h).
+  bool follow_carrier : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
@@ -224,9 +229,10 @@ constexpr int kStripRows = 32;
 
 class Decoder;
 class ChannelFilter;
+class CarrierTrack;
 
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
-// noisy] -> FM discriminator -> Decoder.
+// noisy -> the carrier followed (PictureOpts::follow_carrier)] -> FM discriminator -> Decoder.
 class FrontEnd {
 public:
   FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {},
@@ -239,10 +245,18 @@ public:
   // The two halves, for running them on two threads: demod() -> discriminator output (MHz at fs_demod),
   // decode() -> frames. Each half is single-threaded.
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
-  void demod(const cf *x, size_t n, std::vector<float> &out);
+  void demod(const cf *x, size_t n, std::vector<float> &out) { demod(x, n, out, _marks); }
   // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so.
-  void demod(const IqBlock &x, std::vector<float> &out);
-  void decode(const std::vector<float> &d, double t_end = 0);
+  void demod(const IqBlock &x, std::vector<float> &out) { demod(x, out, _marks); }
+  void decode(const std::vector<float> &d, double t_end = 0) { decode(d, t_end, {}); }
+  // With the two halves on two threads, what demod() has found of a block goes with it, to decode(): noisy, for every
+  // kMark outputs whether they are noise more than signal (1) or not (empty: not known). (Kept here for decode(), it
+  // was a later block's: with the decoder 4 blocks behind 3.6 lines in a hundred more were not found.)
+  static constexpr size_t kMark = 32;
+  void demod(const IqBlock &x, std::vector<float> &out, std::vector<uint8_t> &noisy);
+  // The demod half: n samples of discriminator output were lost just before the block demod() is given next (as lost(),
+  // which is the decode half's): what the lines before had lies that much further back (CarrierTrack::lost).
+  void skipped(uint64_t n) { _skipped += n; }
   // Samples [from, to) of a block of discriminator output, or of the input demod() made it of (reached()).
   struct Stretch {
     size_t from = 0, to = 0;
@@ -255,7 +269,11 @@ public:
   // decode() with stretches of d lost on the way, in turn (the holes of a bank the stream handed on short, as far as
   // they reach: reached()): the decoder runs on over them as over samples lost before a block (lost()), whatever
   // they hold, and over the start of the next block where one reaches past d's end. Empty ones are none.
-  void decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in);
+  void decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in) {
+    decode(d, t_end, lost_in, _marks);
+  }
+  void decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in,
+              std::span<const uint8_t> noisy);
   // The decode half: n samples of discriminator output (at fs_demod()) were lost just before the block decode() is
   // given next: banks the adapter dropped, or a block the decode thread had no time for. The line grid runs on over
   // them at its period and the fields at their rhythm, and the lines they cut into are not drawn: their rows keep
@@ -300,12 +318,23 @@ private:
   // channel filter knows by it where the adapter's DC lies).
   void set_shift(double shift_hz);
   void tune(double hz);
+  void demod(const cf *x, size_t n, std::vector<float> &out, std::vector<uint8_t> &noisy);
   // the steps of a demod() whatever the samples are in: as it begins, and as each chunk of them does (demod.cpp)
+  void begin(size_t outputs, std::vector<float> &out, std::vector<uint8_t> &noisy);
+  void mark(size_t at, int ny, std::vector<uint8_t> &noisy) const;
+  static void discriminate(const float *r, const float *q, int n, cf before, float k, float *out);
   float retune();
   cf next_chunk(int m, cf mean);
   float to_mhz() const;
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
+  CarrierTrack *_track = nullptr;  // the carrier followed, behind that filter; null: no filter
+  // The line period, samples of discriminator output, as decode() last had it (0: no lock), for demod(); and, for one
+  // block, whether the carrier is followed by it (0: not)
+  std::atomic<float> _period{0};
+  float _follow = 0;
+  uint64_t _skipped = 0;
+  std::vector<uint8_t> _marks;  // demod() and decode() by turns on one thread: the marks of the block between them
   size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached
 };
 

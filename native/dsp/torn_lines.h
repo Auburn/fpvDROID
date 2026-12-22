@@ -30,8 +30,10 @@ public:
   // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
   // (The switch has gone on or off: what was kept until then is not the picture's that comes.)
   void forget();
-  // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds), the first
-  // being sample `at`: every one while the switch is on, for line() to measure.
+  // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds), the first being
+  // sample `at`: every one while the switch is on, for line() to measure. One that the front end knows to be noise
+  // more than signal (carrier_track.h, whose output does not show it) is handed over kNoise higher: beyond any video.
+  static constexpr float kNoise = 99;
   void keep(uint64_t at, const float *d, size_t cnt) {
     if (!_keeping) _from = at;
     _keeping = true;

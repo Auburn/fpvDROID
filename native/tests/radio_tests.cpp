@@ -25,6 +25,7 @@
 #include "blind_spot_repair.h"
 #include "capture_pack.h"
 #include "decode_queue.h"
+#include "demod_queue.h"
 #include "decoder_helps.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
@@ -547,6 +548,29 @@ static void queue_buffers_go_round() {
   const DemodBlock again = q.blank();
   CHECK(again.d.capacity() >= 5000 && !again.fe && !again.gap);
   CHECK(q.blank().d.capacity() == 0);
+}
+
+// The banks on their way to the demod thread (DemodQueue): the stream's buffers change hands and come back, and a queue
+// that is full loses its oldest bank, whose output and what was lost before it is lost before the bank after it.
+static void banks_for_the_demod_thread() {
+  const auto fe = std::make_shared<FrontEnd>(40e6, 0, FrameSink{});
+  const std::atomic<bool> stop{false};
+  DemodQueue q;
+  IqBlock iq;
+  for (size_t i = 0; i <= DemodQueue::kCap; i++) {
+    iq.as_floats(8).assign(8, cf(static_cast<float>(i), 0));
+    q.push({.fe = fe, .iq = {}, .outputs = 4, .lost = i == 0 ? 7u : 0u, .gap = i == 0, .holes = {}, .t_sampled = 0},
+           iq);
+  }
+  DemodBank got;
+  CHECK(q.dropped() == 1 && q.pop(got, 1, stop));
+  CHECK(got.iq.size() == 8 && got.iq.iq[0] == cf(1, 0) && got.lost == 7 + 4 && got.gap && got.fe == fe);
+  got.iq.iq.reserve(5000);
+  q.recycle(std::move(got));
+  CHECK(q.pop(got, 1, stop) && got.iq.iq[0] == cf(2, 0) && got.lost == 0 && !got.gap);
+  bool back = false;  // the buffer comes round again, with the room it had
+  for (int i = 0; i < 3 && !back; i++) q.push({}, iq), back = iq.iq.capacity() >= 5000;
+  CHECK(back);
 }
 
 static void queue_pop_gives_up_when_told_to_stop() {
@@ -1385,6 +1409,7 @@ int main() {
   queue_full_loses_the_oldest_and_keeps_its_gap();
   queue_full_carries_the_lost_samples_on();
   queue_buffers_go_round();
+  banks_for_the_demod_thread();
   queue_pop_gives_up_when_told_to_stop();
   queue_try_push_leaves_the_newest_out();
   recording_packs_both_paths_then_its_json();

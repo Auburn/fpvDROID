@@ -113,6 +113,25 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         assertTrue("no sample rate for HDZero: ${statsText()}", statsText().startsWith("${str(R.string.hdzero_overload_advice_on_best)}\n"))
     }
 
+    /** The thread that demodulates is the full one: only the switch that fills it is named, and not once it is off. */
+    @Test
+    fun aFullDemodThreadIsToldOfWeakSignalRecovery() {
+        running()
+        advance(6000)
+        fake.dspLoad = 0.6; fake.demodLoad = 0.97
+        advance(500)
+        assertEquals(str(R.string.overload_advice_weak_signal), detail)
+        assertTrue("and no sample rate, which is no help: ${statsText()}",
+            statsText().startsWith("${str(R.string.overload_advice_weak_signal)}\n"))
+        fake.dspLoad = 0.98   // another is fuller
+        advance(500)
+        assertEquals(str(R.string.overload_advice), detail)
+        fake.dspLoad = 0.6
+        Settings(app).weakSignal = false
+        advance(500)
+        assertEquals(str(R.string.overload_advice), detail)
+    }
+
     @Test
     fun lateUsbBlocksSayItOnlyWhileTheRadioHoldsEnoughOfThemAgainstThePhone() {
         running()

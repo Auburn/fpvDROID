@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
+#include "atan.h"
+#include "carrier_track.h"
 #include "channel_filter.h"
 #include "half_demod.h"
 #include "sums.h"
@@ -58,63 +61,79 @@ cf FrontEnd::next_chunk(int m, cf mean) {
   return rot;
 }
 
-namespace {
-// Branch-free atan2 (a polynomial, max error ~1e-4 rad) so the discriminator's loops vectorise. In three steps,
-// each a loop of its own there: the ratio of the smaller of |x| and |y| to the larger (the divide), that ratio's
-// angle (the polynomial), and the angle put where (x, y) is, times k.
-struct Atan {
-  float p3, p2, p1, half_pi, pi, tiny;
-};
-// (Read from memory once a call, which volatile sees to: as literals in the loops, each is made again from an
-// integer at every pass on arm64, six instructions more for four outputs.)
-const volatile Atan kAtan = {-0.0464964749f, 0.15931422f, -0.327622764f, 1.57079637f, 3.14159274f, 1e-20f};
-inline float atan_ratio(float y, float x, const Atan &c) {
-  const float ax = std::fabs(x), ay = std::fabs(y);
-  const float mx = ax > ay ? ax : ay, mn = ax > ay ? ay : ax;
-  return mn / (mx + c.tiny);
+// A block begins, of so many outputs. Sized once, and not emptied first: a vector that comes in this long, as the
+// radio's blocks do (their buffers go round, decode_queue.h), is then not filled with zeros ahead of the
+// discriminator's own writes. (Grown chunk by chunk from nothing, it would be 16 KiB of zeros a bank.)
+void FrontEnd::begin(size_t outputs, std::vector<float> &out, std::vector<uint8_t> &noisy) {
+  out.resize(outputs);
+  noisy.clear();
+  if (!_track) return;
+  const bool wanted = _picture.load(std::memory_order_relaxed).follow_carrier && _chan->in();
+  _follow = wanted ? _period.load(std::memory_order_relaxed) : 0;
+  if (_follow > 0) noisy.assign((outputs + kMark - 1) / kMark, 0);
+  _track->lost(std::exchange(_skipped, 0), _follow);
 }
-inline float atan_small(float a, const Atan &c) {
-  const float s = a * a;
-  return ((c.p3 * s + c.p2) * s + c.p1) * s * a + a;
-}
-// (under the x axis the angle is the other way: times -k there, which is the angle negated and then times k to
-// the bit, and one operation less)
-inline float atan_place(float r, float y, float x, float k, const Atan &c) {
-  r = std::fabs(y) > std::fabs(x) ? c.half_pi - r : r;
-  r = x < 0 ? c.pi - r : r;
-  return r * (y < 0 ? -k : k);
-}
-// atan2(y, x) k, the three steps for one output
-inline float atan2_bf(float y, float x, float k, const Atan &c) {
-  return atan_place(atan_small(atan_ratio(y, x, c), c), y, x, k, c);
-}
-}  // namespace
 
-void FrontEnd::demod(const IqBlock &x, std::vector<float> &out) {
-  if (!x.half) return demod(x.iq.data(), x.iq.size(), out);
+// The marks of the ny outputs from `at` on, by the one in the middle of each kMark.
+void FrontEnd::mark(size_t at, int ny, std::vector<uint8_t> &noisy) const {
+  if (!_track || !_track->following()) return;
+  const size_t end = at + static_cast<size_t>(ny);
+  for (size_t m = at / kMark; m < noisy.size() && m * kMark + kMark / 2 < end; m++)
+    if (const size_t i = m * kMark + kMark / 2; i >= at) noisy[m] = _track->noisy()[i - at];
+}
+
+// The discriminator: out[i] = the angle from sample i - 1 to sample i of (r, q), times k (before: the one ahead of the
+// first).
+void FrontEnd::discriminate(const float *r, const float *q, int n, cf before, float k, float *out) {
+  if (n <= 0) return;
+  const Atan at = atan_constants();
+  const float lr = before.real(), li = before.imag();
+  out[0] = atan2_bf(q[0] * lr - r[0] * li, r[0] * lr + q[0] * li, k, at);
+  // The rest a block at a time, in three loops: each sample times the conjugate of the one before and that
+  // product's ratio (atan_ratio), the ratios' angles (atan_small), the angles in place and in MHz
+  // (atan_place). In one loop, an output's operations hang on each other in a row some 75 cycles long on a
+  // phone's core, with the divide in the middle, and the core has to get through it before it can begin the
+  // next four outputs (LG G7: 59 cycles for four outputs; in two loops 44, in three 38).
+  constexpr int kBlock = 128;
+  float re[kBlock], im[kBlock], ratio[kBlock];
+  for (int b = 1; b < n; b += kBlock) {
+    const int nb = std::min(kBlock, n - b);
+    const float *x = r + b, *y = q + b;
+    for (int i = 0; i < nb; i++) {
+      re[i] = x[i] * x[i - 1] + y[i] * y[i - 1];
+      im[i] = y[i] * x[i - 1] - x[i] * y[i - 1];
+      ratio[i] = atan_ratio(im[i], re[i], at);
+    }
+    for (int i = 0; i < nb; i++) ratio[i] = atan_small(ratio[i], at);
+    float *o = out + b;
+    for (int i = 0; i < nb; i++) o[i] = atan_place(ratio[i], im[i], re[i], k, at);
+  }
+}
+
+void FrontEnd::demod(const IqBlock &x, std::vector<float> &out, std::vector<uint8_t> &noisy) {
+  if (!x.half) return demod(x.iq.data(), x.iq.size(), out, noisy);
 #if defined(__aarch64__)
   const size_t n = x.size();
-  out.resize((n + 1 - static_cast<size_t>(_phase)) / 2);  // (as below, at 40 MS/s)
   const float centre = retune(), k = to_mhz();
+  begin((n + 1 - static_cast<size_t>(_phase)) / 2, out, noisy);  // (as below, at 40 MS/s)
   float *d = out.data();
   for (size_t at = 0; at < n; at += kTab) {
     const int m = static_cast<int>(std::min<size_t>(n - at, kTab));
     const HalfSamples in = {x.r.data() + at, x.i.data() + at};
     const cf rot = next_chunk(m, HalfDemod::mean(in, m));
-    d += _half_demod->run(in, m, _phase, _dc, rot, _tr.data(), _ti.data(), k, centre, d);
+    const int ny = _half_demod->run(in, m, _phase, _dc, rot, _tr.data(), _ti.data(), k, centre, _follow, d);
+    mark(static_cast<size_t>(d - out.data()), ny, noisy);
+    d += ny;
   }
 #endif
 }
 
-void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
-  // One output a sample, or at 40 MS/s one for each even place of the halfband's windows among the n (the first of
-  // those is sample _phase). Sized once, and not emptied first: a vector that comes in this long, as the radio's
-  // blocks do (their buffers go round, decode_queue.h), is then not filled with zeros ahead of the discriminator's
-  // own writes. (Grown chunk by chunk from nothing, it would be 16 KiB of zeros a bank.)
-  out.resize(_decimate ? (n + 1 - static_cast<size_t>(_phase)) / 2 : n);
-  float *d = out.data();
+void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out, std::vector<uint8_t> &noisy) {
   const float centre = retune(), k = to_mhz();
-  const Atan at = {kAtan.p3, kAtan.p2, kAtan.p1, kAtan.half_pi, kAtan.pi, kAtan.tiny};
+  // One output a sample, or at 40 MS/s one for each even place of the halfband's windows among the n (the first of
+  // those is sample _phase).
+  begin(_decimate ? (n + 1 - static_cast<size_t>(_phase)) / 2 : n, out, noisy);
+  float *d = out.data();
   // The channel filter wants room for its history in front of each chunk it is given: in front of the mixed samples,
   // or at 40 MS/s of the decimated ones.
   constexpr int P = ChannelFilter::kHistory;
@@ -135,7 +154,8 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     const float *tr = _tr.data(), *ti = _ti.data();
 #if defined(__aarch64__)
     if (_half_demod) {  // (at 40 MS/s in 16-bit floats, from here to the output)
-      ny = _half_demod->run(FloatSamples{xs}, m, _phase, _dc, rot, tr, ti, k, centre, d);
+      ny = _half_demod->run(FloatSamples{xs}, m, _phase, _dc, rot, tr, ti, k, centre, _follow, d);
+      mark(static_cast<size_t>(d - out.data()), ny, noisy);
       continue;
     }
 #endif
@@ -239,30 +259,23 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       yr = f.r;
       yi = f.q;
     }
-    float lr = _prev.real(), li = _prev.imag();
+    // ... and the carrier followed behind it (or, not followed, only as late as if it were)
+    const float *add = nullptr;
+    if (_track && ny > 0) {
+      const int then = P - ChannelFilter::kHistory / 2;  // (the filter is half its length late)
+      const CarrierTrack::Stream s =
+          _follow > 0 ? _track->follow(yr, yi, fr + then, fq + then, ny, _follow, _chan->taps(), ChannelFilter::kTaps)
+                      : _track->pass(yr, yi, ny);
+      yr = s.r, yi = s.q, add = s.add;
+      _prev = cf(yr[-1], yi[-1]);
+      mark(static_cast<size_t>(d - out.data()), ny, noisy);
+    }
     if (ny > 0) {
-      d[0] = atan2_bf(yi[0] * lr - yr[0] * li, yr[0] * lr + yi[0] * li, k, at);
-      // The rest a block at a time, in three loops: each sample times the conjugate of the one before and that
-      // product's ratio (atan_ratio), the ratios' angles (atan_small), the angles in place and in MHz
-      // (atan_place). In one loop, an output's operations hang on each other in a row some 75 cycles long on a
-      // phone's core, with the divide in the middle, and the core has to get through it before it can begin the
-      // next four outputs (LG G7: 59 cycles for four outputs; in two loops 44, in three 38).
-      constexpr int kBlock = 128;
-      float re[kBlock], im[kBlock], ratio[kBlock];
-      for (int b = 1; b < ny; b += kBlock) {
-        const int nb = std::min(kBlock, ny - b);
-        const float *r = yr + b, *q = yi + b;
-        for (int i = 0; i < nb; i++) {
-          re[i] = r[i] * r[i - 1] + q[i] * q[i - 1];
-          im[i] = q[i] * r[i - 1] - r[i] * q[i - 1];
-          ratio[i] = atan_ratio(im[i], re[i], at);
-        }
-        for (int i = 0; i < nb; i++) ratio[i] = atan_small(ratio[i], at);
-        float *o = d + b;
-        for (int i = 0; i < nb; i++) o[i] = atan_place(ratio[i], im[i], re[i], k, at);
-      }
+      discriminate(yr, yi, ny, _prev, k, d);
       _prev = cf(yr[ny - 1], yi[ny - 1]);
-      if (centre != 0)
+      if (add)
+        for (int j = 0; j < ny; j++) d[j] += add[j] + centre;
+      else if (centre != 0)
         for (int j = 0; j < ny; j++) d[j] += centre;
     }
   }

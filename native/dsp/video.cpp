@@ -12,6 +12,7 @@
 #include "acquire.h"
 #include "biquad.h"
 #include "burst_lock.h"
+#include "carrier_track.h"
 #include "channel_filter.h"
 #include "deinterlace.h"
 #include "drawn_levels.h"
@@ -123,7 +124,9 @@ public:
   // path in a loop of its own; one pass ahead of it, the sync path's low-pass in a spare lane, is kepyur's,
   // gilankpam/kepyur 3c9f51d.)
   // t_end: when the block's last sample was taken (steady clock, s; 0: not known), for the frames' LineTimes.
-  void push_block(const float *d, size_t cnt, double t_end) {
+  // noisy: which of the block's samples are noise more than signal, a mark for every FrontEnd::kMark of them, the first
+  // mark's first sample `at` samples before d (null: not known).
+  void push_block(const float *d, size_t cnt, double t_end, const uint8_t *noisy, size_t at) {
     blk_end = n + cnt;
     blk_t = t_end;
     float mb[kPiece];  // the sync path
@@ -134,7 +137,15 @@ public:
       snap = filt;
       snap_at = n;
       piece_rings = rings_due(pn);
-      if (pic.hold_torn) torn.keep(n, d, pn);
+      if (pic.hold_torn) {
+        float marked[kPiece];
+        const size_t from = at, to = at + pn - 1;
+        const bool any = noisy && std::any_of(noisy + from / FrontEnd::kMark, noisy + to / FrontEnd::kMark + 1,
+                                              [](uint8_t m) { return m != 0; });
+        for (size_t k = 0; any && k < pn; k++) marked[k] = d[k] + TornLines::kNoise * noisy[(at + k) / FrontEnd::kMark];
+        torn.keep(n, any ? marked : d, pn);
+      }
+      at += pn;
       filt.run(R, d, pn, mb, comb, piece_rings);
       if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
@@ -148,6 +159,9 @@ public:
       cnt -= pn;
     }
   }
+
+  // The line period, samples; 0: no lock.
+  double period() const { return acquiring ? 0 : T; }
 
   // fpvDROID: cnt samples of the stream were lost before the next block (FrontEnd::lost). The tracking moves on past
   // them: the line in hand and every line after it that ends inside them end on the grid, at its period, as lost
@@ -921,8 +935,9 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   _dec = new Decoder(_fs_out, std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, fs_in, shift_hz, o.channel_filter_in, in16);
+  if (_chan) _track = new CarrierTrack(_fs_out, in16);
 #if defined(__aarch64__)
-  if (in16 && _decimate) _half_demod = new HalfDemod(_h, _chan);
+  if (in16 && _decimate) _half_demod = new HalfDemod(_h, _chan, _track);
 #endif
   _half = _half_demod || (_chan && in16);
   KP_LOGI("video: the %s in %s floats",
@@ -936,6 +951,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
 
 FrontEnd::~FrontEnd() {
   delete _half_demod;
+  delete _track;
   delete _chan;
   delete _dec;
 }
@@ -950,17 +966,19 @@ DecoderStats FrontEnd::stats() const {
   return s;
 }
 
-void FrontEnd::decode(const std::vector<float> &d, double t_end) { decode(d, t_end, {}); }
-
-void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in) {
+void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const Stretch> lost_in,
+                      std::span<const uint8_t> noisy) {
+  const uint8_t *marks = noisy.size() * kMark >= d.size() ? noisy.data() : nullptr;
   size_t at = 0;  // d decoded up to here
   const auto decode_to = [&](size_t to) {
     if (to <= at) return;
     // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
     // a moment after it, which matters to a few lines' colour when the filter changes)
     if (_chan) _dec->filtered_by(_chan->in_use());
-    _dec->push_block(d.data() + at, to - at, t_end != 0 ? t_end - static_cast<double>(d.size() - to) / _fs_out : 0);
+    _dec->push_block(d.data() + at, to - at, t_end != 0 ? t_end - static_cast<double>(d.size() - to) / _fs_out : 0,
+                     marks, at);
     if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / _fs_out);
+    _period.store(static_cast<float>(_dec->period()), std::memory_order_relaxed);
     at = to;
   };
   // (While it acquires, the decoder has no grid to run on over a stretch and would join over it: taken as it comes,
@@ -987,7 +1005,8 @@ void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const
 // kHistory outputs before each and the output itself, the discriminator's the one before.
 FrontEnd::Stretch FrontEnd::reached(size_t from, size_t to) const {
   const size_t k = _decimate ? 2 : 1;
-  return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1};
+  return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1 +
+                        (_track ? CarrierTrack::kReach : 0)};
 }
 
 void FrontEnd::lost(uint64_t n) { _dec->lost(n); }

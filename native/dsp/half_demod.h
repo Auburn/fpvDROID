@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "carrier_track.h"
 #include "channel_filter.h"
 #include "video.h"
 
@@ -25,16 +26,18 @@ struct HalfSamples {
 
 class FrontEnd::HalfDemod {
 public:
-  // h: the halfband's kHb taps; chan: the channel filter (null: none)
-  HalfDemod(const float *h, ChannelFilter *chan);
+  // h: the halfband's kHb taps; chan: the channel filter (null: none), and track: what follows the carrier behind it
+  HalfDemod(const float *h, ChannelFilter *chan, CarrierTrack *track);
   // The mixer's table for bringing hz to 0 (FrontEnd::tune's step^i, i < kTab), split into its even and odd places as
   // 16-bit floats, each rounded once from the double (not from FrontEnd's 32-bit table, which would round it twice).
   void tune(double hz, double fs_in);
-  // One chunk of m samples (m <= kTab), less dc and turned by rot step^i, from `phase` (FrontEnd::_phase, moved on for
-  // the next chunk), into out: rad a sample times k, and centre. tr, ti: the 32-bit table, for the samples the vectors
-  // leave over. Returns how many outputs. In: FloatSamples or HalfSamples.
+  // One chunk of m samples (m <= kTab), less dc and turned by rot step^i, from `phase` (FrontEnd::_phase, moved on
+  // for the next chunk), into out: rad a sample times k, and centre. tr, ti: the 32-bit table, for the samples the
+  // vectors leave over. follow: the line period by which the carrier is to be followed (0: it is not). Returns how
+  // many outputs. In: FloatSamples or HalfSamples.
   template <class In>
-  int run(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k, float centre, float *out);
+  int run(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k, float centre,
+          float follow, float *out);
   // The mean of a chunk of m samples.
   static cf mean(HalfSamples in, int m);
 
@@ -51,7 +54,11 @@ private:
   template <class In>
   int halve(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti);
 
+  // A chunk's ny outputs of the channel filter (y) on to the discriminator, by way of _track.
+  void tracked(ChannelFilter::Stream16 y, int ny, float k, float centre, float follow, float *out);
+
   ChannelFilter *_chan;
+  CarrierTrack *_track;
   uint16_t _h[kEven];
   // The mixed samples at the even and the odd places (the odd ones halved), each with kHb / 2 of history in front
   std::vector<uint16_t> _er, _ei, _cr, _ci;
@@ -61,6 +68,11 @@ private:
   // for what run16 reads past the chunk
   std::vector<uint16_t> _yr, _yi;
   uint16_t _prev_r = 0, _prev_i = 0;  // the discriminator's sample before the chunk
+  // With _track: the filter's output as late as that gives it out, kLate places in front of a chunk; and a chunk in
+  // 32-bit floats for it, as the filter left it and as it was before
+  static constexpr int kLate = CarrierTrack::kDelay + 1;
+  std::vector<uint16_t> _dr, _di;
+  std::vector<float> _wide[4];
 };
 
 }  // namespace kp

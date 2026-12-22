@@ -42,9 +42,10 @@ std::string Radio::status_json() {
   // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
   // host is not keeping up when they add up
   const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
-  // decode_dropped: lost since open() in the queues after the DSP thread, as the processing falls behind: blocks of
-  // demodulated video before the analog decoder, and an HDZero watch's blocks, symbol batches and frames
-  const uint64_t decode_dropped = _decq.dropped() + _hdz_lost + (_hdz ? _hdz->lost() : 0);
+  // decode_dropped: lost since open() in the queues after the DSP thread, as the processing falls behind: banks
+  // before the demod thread and blocks of demodulated video before the analog decoder, and an HDZero watch's blocks,
+  // symbol batches and frames
+  const uint64_t decode_dropped = _demodq.dropped() + _decq.dropped() + _hdz_lost + (_hdz ? _hdz->lost() : 0);
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
@@ -70,7 +71,8 @@ std::string Radio::status_json() {
     hs.json(o);
     if (hs.fe.locked && rs.centre_hz > 0) o << ",\"carrier_mhz\":" << num((rs.centre_hz + hs.fe.carrier_hz) / 1e6);
   } else {
-    o << ",\"decode_load\":" << num(_dload);
+    // (the busier of the two threads after the DSP thread; and the first of them, which "Weak signal recovery" fills)
+    o << ",\"decode_load\":" << num(std::max(_mload, _dload)) << ",\"demod_load\":" << num(_mload);
     if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
     if (_mode == Mode::Watch && _carrier_hz > 0) o << ",\"carrier_mhz\":" << num(_carrier_hz / 1e6);
     // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder
@@ -146,23 +148,22 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }
-  KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
-          "stream %llu usb %llu decode %llu, %s, %s %s%s lock %.2f fps %.0f, acq %llu "
-          "lost %llu rephase %llu, lines lost on the way %llu, level jumps %llu, fields coasted %llu put right %llu, "
-          "holds %llu, sync snr %.1f, levels %.2f..%.2f (camera %.2f..%.2f), channel filter %.0f MHz, torn frames "
-          "hidden %llu",
-          _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
-          _load * 100, _dload * 100, (unsigned long long)rs.drops,
-          (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-          stream.c_str(), _vstats.std_name,
-          _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
-          (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
-          (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.lines_lost,
-          (unsigned long long)_vstats.level_jumps,
-          (unsigned long long)_vstats.fields_coasted, (unsigned long long)_vstats.starts_put_right,
-          (unsigned long long)_vstats.holds, _vstats.sync_snr, _vstats.levels_drawn.black,
-          _vstats.levels_drawn.white, _vstats.camera_range.black, _vstats.camera_range.white, _vstats.filter_mhz,
-          (unsigned long long)_gate.hidden());
+  KP_LOGI(
+      "status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu dsp %.0f%% demod %.0f%% decode %.0f%%, dropped "
+      "stream %llu usb %llu decode %llu, %s, %s %s%s lock %.2f fps %.0f, acq %llu "
+      "lost %llu rephase %llu, lines lost on the way %llu, level jumps %llu, fields coasted %llu put right %llu, "
+      "holds %llu, sync snr %.1f, levels %.2f..%.2f (camera %.2f..%.2f), channel filter %.0f MHz, torn frames "
+      "hidden %llu",
+      _watch_hz / 1e6, _gain.asked_db(), _gain.size(), _load * 100, _mload * 100, _dload * 100,
+      (unsigned long long)rs.drops, (unsigned long long)_dropped.load(),
+      (unsigned long long)(_demodq.dropped() + _decq.dropped()), stream.c_str(), _vstats.std_name,
+      _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
+      (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
+      (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.lines_lost,
+      (unsigned long long)_vstats.level_jumps, (unsigned long long)_vstats.fields_coasted,
+      (unsigned long long)_vstats.starts_put_right, (unsigned long long)_vstats.holds, _vstats.sync_snr,
+      _vstats.levels_drawn.black, _vstats.levels_drawn.white, _vstats.camera_range.black, _vstats.camera_range.white,
+      _vstats.filter_mhz, (unsigned long long)_gate.hidden());
 }
 
 }  // namespace kp

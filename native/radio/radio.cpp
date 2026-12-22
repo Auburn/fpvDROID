@@ -133,11 +133,13 @@ void Radio::open(int fd) {
     std::lock_guard<std::mutex> l(_rxm);
     _rx = std::move(rx);
   }
+  _demodq.reset_dropped();
   _decq.reset_dropped();
   _gate.reset();
   _faults_seen = 0;
   _started = false;
   _dsp = std::thread([this] { dsp_loop(); });
+  _demod = std::thread([this] { demod_loop(); });
   _decoder = std::thread([this] { decode_loop(); });
   _rx->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { on_bank(b, n, m); });
   _started = true;
@@ -149,8 +151,11 @@ void Radio::close() {
   if (_rx) _rx->stop();
   if (_dsp.joinable()) _dsp.join();
   end_hdz();
+  _demodq.wake();
+  if (_demod.joinable()) _demod.join();
   _decq.wake();
   if (_decoder.joinable()) _decoder.join();
+  _demodq.clear();
   _decq.clear();
   _fe.reset();
   _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
@@ -528,8 +533,8 @@ bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
   double load;
   {
     std::lock_guard<std::mutex> l(_m);
-    // the DSP thread, or the decoding after it: the analog decode thread, or an HDZero watch's busiest thread
-    load = std::max(_load, _hdz ? _hdz->load() : _dload);
+    // the DSP thread, or the work after it: the analog demod or decode thread, or an HDZero watch's busiest thread
+    load = std::max(_load, _hdz ? _hdz->load() : std::max(_mload, _dload));
   }
   return _fb.blocks_lost(t_ms, b.fs, _rx->status().drops, load);
 }
@@ -578,6 +583,41 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, 
   _carrier_hz = c.centre_hz ? centre_hz + *c.centre_hz : 0;
 }
 
+// An analog watch's banks through the discriminator, each on to the decode thread with what was found of it: the
+// output its holes reach (DemodBlock::holes) and its stretches of noise (DemodBlock::noisy).
+void Radio::demod_loop() {
+  boost_thread("demod");
+  CoreKeeper cores("demod", _fast_cores);
+  double busy = 0;
+  int64_t t0 = now_ms();
+  while (!_stop) {
+    DemodBank bank;
+    if (!_demodq.pop(bank, 200, _stop)) continue;
+    const auto ta = std::chrono::steady_clock::now();
+    DemodBlock blk = _decq.blank();
+    blk.fe = bank.fe;
+    blk.lost = bank.lost;
+    blk.gap = bank.gap;
+    blk.t_sampled = bank.t_sampled;
+    bank.fe->skipped(bank.lost);
+    bank.fe->demod(bank.iq, blk.d, blk.noisy);
+    size_t k = 0;
+    bank.holes.runs(bank.iq.size(), [&](size_t from, size_t to, bool hole) {
+      if (hole) blk.holes[k++] = bank.fe->reached(from, to);
+    });
+    _decq.push(std::move(blk));
+    _demodq.recycle(std::move(bank));
+    busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
+    if (const int64_t t = now_ms(); t - t0 >= 1000) {
+      if (cores.look()) _cores_back++;  // (as the DSP thread's; here with the first bank after a pause)
+      std::lock_guard<std::mutex> l(_m);
+      _mload = busy / ((t - t0) / 1000.0);
+      busy = 0;
+      t0 = t;
+    }
+  }
+}
+
 void Radio::decode_loop() {
   boost_thread("decode");
   CoreKeeper cores("decode", _fast_cores);
@@ -595,7 +635,7 @@ void Radio::decode_loop() {
     }
     if (blk.gap) _gate.gap(now_ms());  // the frame this block is in is torn, and the next while the decoder re-phases
     cur->lost(blk.lost);               // (samples lost before it: the decoder runs on over them, as over its holes)
-    cur->decode(blk.d, blk.t_sampled, blk.holes);
+    cur->decode(blk.d, blk.t_sampled, blk.holes, blk.noisy);
     busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
     _decq.recycle(std::move(blk));
     const int64_t t = now_ms();

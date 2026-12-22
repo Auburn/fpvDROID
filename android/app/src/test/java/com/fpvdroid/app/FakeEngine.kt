@@ -137,6 +137,7 @@ class FakeEngine : Engine, Recorder {
     /** How many of those the radio holds against the watch now running ("late_busy": its last 5 s, lost while busy). */
     var lateBusy = 0L
     var dspLoad = 0.3
+    var demodLoad = 0.0   // the thread that demodulates an analog watch
     /** Where the radio measures the VTX watched, MHz ("carrier_mhz"); null: not measured. */
     var carrierMhz: Double? = null
     /** 40 MS/s kept dropping out: the watch fell back to 20 ("fallback", "watch_msps"). */
@@ -487,7 +488,8 @@ class FakeEngine : Engine, Recorder {
         o.put("decode_dropped", decodeDropped)
         o.put("restarts", 0)
         o.put("dsp_load", dspLoad)
-        o.put("decode_load", dspLoad)
+        o.put("decode_load", maxOf(dspLoad, demodLoad))
+        o.put("demod_load", demodLoad)
         o.put("watch_msps", if (mode == "watch") (if (fallback) 20 else 40) else 0)
         o.put("fallback", fallback)
         o.put("gain_auto", gainAuto)

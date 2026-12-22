@@ -137,6 +137,8 @@
     <string name="auto_levels_detail">Adjust the white/black point based on the video feed, increases contrast without clipping</string>
     <string name="noise_filter">Analog: Noise filter</string>
     <string name="noise_filter_detail">Reduces colour speckle and grain. Needs the comb filter. Off saves processing</string>
+    <string name="weak_signal">Analog: Weak signal recovery</string>
+    <string name="weak_signal_detail">Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing</string>
     <string name="max_screen_hz">Max screen Hz</string>
     <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
     <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->
@@ -390,6 +392,8 @@
     <!-- the same two with Diversity on Best already -->
     <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Comb filter or Smooth lines.</string>
     <string name="hdzero_overload_advice_on_best">The phone can\'t keep up with HDZero.</string>
+    <!-- the analog one where it is that switch's own thread that is full: the others would not help it -->
+    <string name="overload_advice_weak_signal">The phone can\'t keep up. Turn off Weak signal recovery.</string>
     <!-- after the analog advice on the Signal tab -->
     <string name="overload_rate_advice">Or set Sample rate to 20.</string>
     <!-- %1$s: the HDZero mode the VTX is in ("1080p24") -->

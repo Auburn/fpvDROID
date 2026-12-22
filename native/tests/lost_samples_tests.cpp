@@ -16,6 +16,7 @@
 
 #include "bank_holes.h"
 #include "cases.h"
+#include "carrier_track.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
 #include "log.h"
@@ -221,8 +222,9 @@ static void a_banks_holes_while_acquiring() {
 // but for the holes of one (their samples swapped two by two: the same sums, so the same DC taken out), make the same
 // output outside the stretches reached() gives (to a rounding), and differ through each nearly to its ends: the
 // halfband's taps at its ends are a ten-thousandth, which the rounding allowed takes in at 40 MS/s, and so are the
-// channel filter's ends, which in or out delays the stream by half its length. Holes at a bank's start, at its end
-// (reaching into the next bank's output), and two.
+// channel filter's ends, which in or out delays the stream by half its length, and what follows the carrier behind
+// it, by CarrierTrack::kDelay more. (While that is at work a sample does tell on all that is told: kReach.) Holes at
+// a bank's start, at its end (reaching into the next bank's output), and two.
 static void holes_reach_no_further_than_told() {
   constexpr size_t kBanks = 4, kHit = 2;  // the bank with the holes
   for (const double fs : {40e6, 20e6})
@@ -256,7 +258,8 @@ static void holes_reach_no_further_than_told() {
           dy.insert(dy.end(), block.begin(), block.end());
         }
         const size_t at = kHit * (dx.size() / kBanks);  // the output of the bank with the holes
-        const size_t ends = (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 : 0);
+        const size_t ends =
+            (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 + CarrierTrack::kDelay : 0);
         bool ok = dx.size() == dy.size();
         for (const FrontEnd::Stretch s : told) {
           size_t first = SIZE_MAX, last = 0;

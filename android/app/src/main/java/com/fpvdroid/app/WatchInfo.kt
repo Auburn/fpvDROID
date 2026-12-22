@@ -32,7 +32,7 @@ data class WatchInfo(
     val fellBack: Boolean = false,
     /** The adapter's gain (dB) where it is the app's to set (Auto); null: set by hand. */
     val gainDb: Int? = null,
-    /** The busier of the two processing threads, % of its time. */
+    /** The busiest of the processing threads, % of its time. */
     val load: Int? = null,
     /** The phone's battery and heat; null: not read yet. */
     val phone: PhoneReading? = null,
