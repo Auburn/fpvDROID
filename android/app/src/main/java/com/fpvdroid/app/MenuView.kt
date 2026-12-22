@@ -319,7 +319,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val bodyLp = body.layoutParams as LinearLayout.LayoutParams
         val cardLp = (body.getChildAt(1).layoutParams as LinearLayout.LayoutParams)
         if (tablet) {
-            val cardWidth = (inside - railWidth - dpi(12f)).coerceAtLeast(0).coerceAtMost(dpi(TABLET_CARD_MAX_DP))
+            val cardWidth = (inside - railWidth - dpi(12f)).coerceAtLeast(0).coerceAtMost(TABLET_CARD_MAX_PX)
             bodyLp.width = railWidth + dpi(12f) + cardWidth
             bodyLp.gravity = Gravity.CENTER_HORIZONTAL
             cardLp.width = cardWidth
@@ -935,8 +935,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** Tablets scale density by at most 1.2 ([uiScale]) and spend the remaining width on the preview. */
         const val TABLET_MIN_WIDTH_DP = 600
         const val TABLET_RAIL_FRACTION = 0.36f
-        /** Maximum width of the settings card on tablets; narrower screens use the available space. */
-        const val TABLET_CARD_MAX_DP = 800f
+        /** Maximum width of the settings card on tablets in pixels; narrower screens use the available space. */
+        const val TABLET_CARD_MAX_PX = 800
         const val TABLET_TILE_MAX_DP = 140f
         /** Maximum menu height on phones (dp); tablets use the available display height. */
         const val HEIGHT_DP = 470f
