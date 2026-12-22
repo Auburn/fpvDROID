@@ -66,7 +66,7 @@ void Radio::handle_watch(Bank &b) {
   // decoder runs on over; anything else is a gap, whose frames are torn.
   const bool cut = !step.follows(), gap = cut && !lost;
   record_bank(b);
-  take_diversity(b.fs);
+  take_diversity(b.fs, b.shift_hz);
   if (cut) _combiner.cut();  // (it must not delay a path with samples from before the hole)
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair, the
@@ -148,11 +148,11 @@ void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
 
 // The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
 // by the same. A change starts the combiner afresh.
-void Radio::take_diversity(double fs) {
+void Radio::take_diversity(double fs, double shift_hz) {
   const Diversity d = _diversity.load();
   if (d == _bank_diversity) return;
   _bank_diversity = d;
-  _combiner.reset(fs, d == Diversity::Best);
+  _combiner.reset(fs, shift_hz, d == Diversity::Best);
   KP_LOGI("radio: video antennas %s", d == Diversity::Combine ? "A + B combined"
                                       : d == Diversity::Best  ? "the cleaner of A and B"
                                                               : "A only");

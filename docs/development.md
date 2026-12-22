@@ -168,8 +168,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
-  both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
-  by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
+  both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
+  the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
+  (`native/radio/antenna_weights.h`); it adds about half again to the work of one of the two processing
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_combiner_tests
@@ -1589,8 +1590,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
   watch's banks, from both antennas to the decode thread (`radio_watch.cpp`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
-  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them;
-  its estimate of signal and noise, and the reading it takes of a signal too weak for that, `m2m4.h`); when 40
+  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
+  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`; the estimate of signal and noise
+  that Best goes by, `m2m4.h`); when 40
   MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
   samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
@@ -1878,20 +1880,9 @@ Pixel 8 Pro.
 core, and nothing that wants the paths laid out (Blind spot repair at work, a bank with holes, the live SNR's
 reading now and then), the samples go from the bank's words as integers into a 16-bit combiner and on into the
 mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
-Best, 20 MS/s and every other machine combine in 32-bit. A path's powers and fourth powers do not fit one 16-bit
-scale from a weak signal to a strong one, so each path's block of 1024 is counted in a unit of its own, a power
-of two; it goes by the path's DC as well as by its samples, because a strong carrier near the stream's centre
-can leave a DC far over the noise the path has gone to
-(`combining_in_16_bit_floats_after_a_strong_carrier_is_gone`). The sums are 16-bit over 64 samples, then 32-bit;
-the estimates and weights are the 32-bit combiner's code. MEASURED (2026-12-21, LG G7, three two-antenna
-recordings, by turns with the 32-bit combiner, ms per second of 40 MS/s signal): Cortex-A75, combining 280 ->
-190 (-32 %), with demod() -23 to -26 %, with decode() too -13 to -17 %; Cortex-A55, combining 870-886 -> 494-518
-(-42 %), -26 to -31 % and -14 to -20 %. The samples' rounding is 66 dB or more under the stream; the weights' is
-up to 50 dB under it on a clean signal (`combining_in_16_bit_floats_makes_the_32_bit_stream` in
-`kp_combiner_tests`, on arm64 only). On six recordings the frames, losses and holds are the same and the locked
-lines within 0.06 points; pictures of the strong ones are 55 to 61 dB PSNR from the 32-bit combiner's (the
-middle frame), of the weak ones 16 to 47 dB, where the 32-bit combiner's own with noise of 0.02 of an ADC step
-added are 17 to 34 dB. Not timed on the Pixel 8 Pro.
+Best, 20 MS/s and every other machine combine in 32-bit. The weights are worked out in 32-bit floats either way, by
+a look at an eighth of the samples; the 16-bit part is each sample's own arithmetic, its rounding 60 dB or more under
+the stream (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_combiner_tests`, on arm64 only).
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 

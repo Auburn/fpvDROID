@@ -49,7 +49,7 @@ set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")
 add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radio.cpp
   ${ROOT}/native/radio/radio_hdz.cpp ${ROOT}/native/radio/radio_status.cpp ${ROOT}/native/radio/radio_watch.cpp
   ${ROOT}/native/radio/analog_gain.cpp
-  ${ROOT}/native/radio/blind_spot_repair.cpp ${ROOT}/native/radio/combine.cpp
+  ${ROOT}/native/radio/blind_spot_repair.cpp ${ROOT}/native/radio/antenna_weights.cpp ${ROOT}/native/radio/combine.cpp
   ${ROOT}/native/radio/fallback_policy.cpp
   ${ROOT}/native/radio/frame_gate.cpp ${ROOT}/native/radio/gain_control.cpp ${ROOT}/native/radio/pilots.cpp
   ${ROOT}/native/radio/recording.cpp ${ROOT}/native/radio/scan.cpp
