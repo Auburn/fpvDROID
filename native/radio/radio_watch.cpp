@@ -95,9 +95,9 @@ uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
 }
 
 // A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read
-// and changed there by what wants them so, and then combined: path B lined up and turned into step with A, and both
-// weighted by their SNR (Combine) or the cleaner of the two taken (Best), in place of A in _iq. repair: Blind spot
-// repair is at work on this bank.
+// and changed there by what wants them so, and then combined: path B lined up with A, and the two added by the weights
+// with the most signal over the noise (Combine) or the cleaner of the two taken (Best), in place of A in _iq. repair:
+// Blind spot repair is at work on this bank.
 //
 // A bank with holes (BankHoles: a quarter or two lost on the way, zeros in their place) comes this way too. To the
 // gain and the SNR it is a bank lost: what they read of it would be the zeros' as well. The recording has it as it

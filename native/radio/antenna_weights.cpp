@@ -10,8 +10,11 @@ namespace {
 using cd = AntennaWeights::cd;
 constexpr int kN = static_cast<int>(AntennaWeights::kPoints);
 
+// (Where no figure is given, a number was chosen on two weak flights, by eye or by the bench, and nothing there hangs on it:
+// at half or twice as much the weights are the same to 25 dB and more.)
+//
 // The carrier's band: so far either side of it (a sync tip lies 2.7 MHz under it, white as far over), without the
-// bins about the stream's 0 Hz, where the adapter's DC is.
+// bins about the stream's 0 Hz, where the adapter's DC is (the window spreads it over three, whatever their width).
 constexpr double kBandMhz = 5, kDcMhz = 0.75;
 // The noise's groups: this wide (half of it at 20 MS/s, where there is little room), so far from the carrier or more (at
 // 20 MS/s less, or a stream tuned beside its carrier has them all on one side of it) and no further, and clear of the
@@ -22,10 +25,12 @@ constexpr double kWideFs = 30;  // (MS/s: the rates over this are the 40)
 // The band's average: ~5 blocks (130 us at 40 MS/s).
 constexpr double kFollow = 0.2;
 // The noise's: every kLearnEvery blocks (a bank; at first every block), over kLong of those (25 ms at 40 MS/s). A look
-// with the signal kStrong times over the noise counts half, a stronger one less: its skirts are in the groups. What is
+// with the signal kLoud times over the noise counts half, a stronger one less: its skirts are in the groups. What is
 // learned is forgotten over kForget times that long all the same: read against a wrong noise, anything looks strong.
+// (Without that a flight's first half second was combined a sample out of step.) How much noise there is in all follows
+// a look by kLevelLeast at least.
 constexpr size_t kLearnEvery = 8, kSettle = 4 * kLearnEvery;
-constexpr double kLong = 125, kStrong = 100, kForget = 4;
+constexpr double kLong = 125, kLoud = 100, kForget = 4, kLevelLeast = 0.05;
 // The noise has changed (a burst, another gain) when through some weights it is this many times what was learned, against
 // through others: from there it is learned anew, by kAnew a look.
 constexpr double kChanged = 2.5, kAnew = 0.5;
@@ -37,22 +42,31 @@ constexpr double kLeastNoise = kN * 0.375 / 6;
 // The coherence taken for a little less than it reads (an error in it costs more on the high side), and at most.
 constexpr double kSafe = 0.98, kMostShared = 0.95;
 // A signal this many times over the noise by weights that do not know of the shared part: that part counts half (20 dB).
-constexpr double kStrongEnough = 100;
-// A delay of more than half a sample is taken only where it makes the groups' coherences add up to this many times what
-// they do within that (as powers): where a signal reaches some of the groups their phases slope as if by a delay.
-constexpr double kClearDelay = 1.5;
-// That delay is the paths' own where the groups are this coherent with it undone (at 20 MS/s, where they lie closer
-// together, more so), this many of them do not stand out, and it is no further than this from a whole number of samples:
-// seen on either side of the carrier alone, an offset has a fainter double 40 to 70 ns off, and that is not. MEASURED: on
-// two weak flights all through 0.53 to 0.63, all of them, and 1.3 to 2.4 ns; where a strong signal's skirts are in the
-// groups 0.1 to 0.3, a fifth of them, and any delay.
-constexpr double kDelayKnown = 0.4, kDelayKnown20 = 0.8, kQuiet = 0.9, kWhole = 0.2;
+constexpr double kPlainDoes = 100;
+// The straight line through the groups is held level by this much of their weight: from one side of the carrier alone its
+// slope is a guess.
+constexpr double kLevelled = 0.05;
+// The noise's delay between the paths is seen on either side of the carrier alone, and nearest it only at some distance: a
+// delay has a fainter double some 40 to 70 ns off, at the other sign of the coherence. Two kinds are to be told apart:
+//  - an offset of the paths that is not undone, or wrongly: a whole number of samples (to kWhole). It makes the groups'
+//    coherences add up higher than its double does, if by little at 20 MS/s, where they are close together: by kOffset
+//    (as powers) over any delay within half a sample it is taken, where kQuiet of the groups do not stand out. (Asked
+//    for as much as the other kind there, a lag one sample wrong stayed so: read by the double the shared noise was
+//    added and not taken off, and a recording that had 95 of 100 lines locked before had 41.)
+//  - where the signal reaches some of the groups (those stand out) their phases slope as if by any delay: that has to be
+//    kClearDelay times.
+constexpr double kWhole = 0.25, kOffset = 1.08, kClearDelay = 1.5, kQuiet = 0.9;
+// The delay is the paths' own, and lines them up (lag_by_noise), where it is such a whole number of samples, the groups are
+// that quiet, and they are this coherent with it undone. MEASURED: on two weak flights all through 0.53 to 0.63, all of
+// them, and 1.3 to 2.4 ns; where a strong signal's skirts are in the groups 0.1 to 0.3, a fifth of them, and any delay.
+constexpr double kDelayKnown = 0.4;
 
 // a * b. (std::complex's looks for a NaN in every product, by a call.)
 inline cd mul(cd a, cd b) {
   return {a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real()};
 }
 inline double square(double x) { return x * x; }
+inline bool whole(double samples) { return std::fabs(samples - std::round(samples)) < kWhole; }
 }  // namespace
 
 void AntennaWeights::Sum::add(v4f x) {
@@ -77,7 +91,7 @@ AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _c
     }
   const double step = _fs / kN;  // MHz a bin
   for (int i = -kN / 2; i < kN / 2; i++)
-    if (std::fabs(i * step - _carrier) <= kBandMhz && std::fabs(i * step) >= kDcMhz)
+    if (std::fabs(i * step - _carrier) <= kBandMhz && std::fabs(i * step) >= kDcMhz && std::abs(i) > 1)
       _band.push_back(static_cast<uint8_t>((i + kN) % kN));
   // the groups, from the lowest frequency up, one beside the other wherever there is room
   const bool wide = _fs > kWideFs;
@@ -115,7 +129,7 @@ void AntennaWeights::spectrum(const std::array<v4f, kPoints> &x) {
       }
 }
 
-AntennaWeights::Pair AntennaWeights::next(const Look &x) {
+void AntennaWeights::next(const Look &x) {
   Sum band;
   for (const auto &stretch : x) {
     spectrum(stretch);
@@ -129,14 +143,13 @@ AntennaWeights::Pair AntennaWeights::next(const Look &x) {
     noise_at_carrier();
   }
   solve(shared_that_counts());
-  return _w;
 }
 
 // What the groups have gathered, into their averages. A look counts by its shape and not by its size: a change of the
 // gain alone is nothing new.
 void AntennaWeights::learn_noise() {
   if (_groups.empty()) return;
-  const double looks = _blocks < kSettle ? 1 : kLearnEvery, bins = _groups[0].end - _groups[0].first;  // (all are as wide)
+  const double looks = _blocks <= kSettle ? 1 : kLearnEvery, bins = _groups[0].end - _groups[0].first;  // (all are as wide)
   std::array<Cov, kMostGroups> now;
   double total = 0;
   for (size_t i = 0; i < _groups.size(); i++) {
@@ -145,7 +158,7 @@ void AntennaWeights::learn_noise() {
     _groups[i].now = {};
     total += now[i].aa + now[i].bb;
   }
-  const double counts = 1 / (1 + square(_over / kStrong));
+  const double counts = 1 / (1 + square(_over / kLoud));
   _learned = std::min(_learned * (1 - 1 / (kForget * kLong)) + counts, kLong);
   double rate = counts / _learned;
   if (_blocks >= kSettle && noise_changed(now, total)) {
@@ -160,7 +173,7 @@ void AntennaWeights::learn_noise() {
     mean += std::sqrt(g.aa * g.bb);
   }
   const double level = total * mean / (static_cast<double>(_groups.size()) * bins * looks) * static_cast<double>(_band.size());
-  _level += (level - _level) * std::max(counts / _learned, 0.05);
+  _level += (level - _level) * std::max(counts / _learned, kLevelLeast);
 }
 
 // Whether the groups' noise, all of it together, is another than the one learned: the most and the least of it there is
@@ -175,7 +188,8 @@ bool AntennaWeights::noise_changed(const std::array<Cov, kMostGroups> &now, doub
 }
 
 // The delay with which the groups' coherences c, weighed by w, add up highest, in radians a MHz (*add_up: how high).
-double AntennaWeights::delay_of_noise(const std::array<cd, kMostGroups> &c, const std::array<double, kMostGroups> &w,
+// quiet: none of them to speak of stands out.
+double AntennaWeights::delay_of_noise(const std::array<cd, kMostGroups> &c, const std::array<double, kMostGroups> &w, bool quiet,
                                       double *add_up) const {
   static_assert(kMostGroups % 4 == 0);
   float cr[kMostGroups] = {}, ci[kMostGroups] = {};
@@ -190,17 +204,24 @@ double AntennaWeights::delay_of_noise(const std::array<cd, kMostGroups> &c, cons
     }
     sum[j] = square(ar[0] + ar[1] + ar[2] + ar[3]) + square(ai[0] + ai[1] + ai[2] + ai[3]);
   }
+  // the highest of the steps from .. to, and where it is between them: the top of the parabola through three
+  struct Top {
+    double height, us;
+  };
+  const auto top = [&](int from, int to) {
+    const auto j = std::max_element(sum.begin() + from, sum.begin() + to + 1) - sum.begin();
+    double at = static_cast<double>(j) - kDelays;
+    if (j > 0 && j < 2 * kDelays) {
+      const double l = sum[j - 1], r = sum[j + 1], bend = l + r - 2 * sum[j];
+      if (bend < 0) at += std::clamp(0.5 * (l - r) / bend, -0.5, 0.5);
+    }
+    return Top{sum[j], at * kDelayStepUs};
+  };
   const int half = static_cast<int>(0.5 / _fs / kDelayStepUs);  // (half a sample)
-  const auto top = [&](int from, int to) { return std::max_element(sum.begin() + from, sum.begin() + to + 1) - sum.begin(); };
-  const auto near = top(kDelays - half, kDelays + half), any = top(0, 2 * kDelays);
-  const auto best = sum[any] > kClearDelay * sum[near] ? any : near;
-  double at = static_cast<double>(best) - kDelays;
-  if (best > 0 && best < 2 * kDelays) {  // (between two steps: the top of the parabola through three)
-    const double l = sum[best - 1], r = sum[best + 1], bend = l + r - 2 * sum[best];
-    if (bend < 0) at += std::clamp(0.5 * (l - r) / bend, -0.5, 0.5);
-  }
-  *add_up = std::sqrt(sum[best]);
-  return 2 * M_PI * kDelayStepUs * at;
+  const Top near = top(kDelays - half, kDelays + half), any = top(0, 2 * kDelays);
+  const Top best = any.height > (quiet && whole(any.us * _fs) ? kOffset : kClearDelay) * near.height ? any : near;
+  *add_up = std::sqrt(best.height);
+  return 2 * M_PI * best.us;
 }
 
 // The noise in the carrier's band, by the groups either side of it: a straight line through the (logarithm of the)
@@ -218,29 +239,23 @@ void AntennaWeights::noise_at_carrier() {
     c[i] = n.ab / std::sqrt(n.aa * n.bb);
     sum += w[i];
   }
+  const auto level = std::count_if(w.data(), w.data() + _groups.size(), [](double x) { return x > 0.5; });
+  const bool quiet = static_cast<double>(level) >= kQuiet * static_cast<double>(_groups.size());
   double add_up;
-  _delay = delay_of_noise(c, w, &add_up);
-  const double m = static_cast<double>(_groups.size()), samples = _delay / (2 * M_PI) * _fs;
-  const auto quiet = std::count_if(w.data(), w.data() + _groups.size(), [](double x) { return x > 0.5; });
-  _delay_known = add_up > (_fs > kWideFs ? kDelayKnown : kDelayKnown20) * sum && static_cast<double>(quiet) >= kQuiet * m &&
-                 std::fabs(samples - std::round(samples)) < kWhole;
-  // (the paths once lined up by a measured offset, no more than half a sample can be left)
-  const double most = _lag_measured ? M_PI / _fs : 1e9, delay = std::clamp(_delay, -most, most);
+  _delay = delay_of_noise(c, w, quiet, &add_up);
+  _delay_known = quiet && whole(_delay / (2 * M_PI) * _fs) && add_up > kDelayKnown * sum;
   double s1 = 0, s2 = 0, r0 = 0, r1 = 0;
   cd c0{}, c1{};
   for (size_t i = 0; i < _groups.size(); i++) {
     const Cov &n = _groups[i].noise;
     const double x = _groups[i].mhz / 10, r = std::log(n.aa / n.bb);
-    const cd u = mul(c[i], std::polar(1., -delay * _groups[i].mhz));
+    const cd u = mul(c[i], std::polar(1., -_delay * _groups[i].mhz));
     s1 += w[i] * x, s2 += w[i] * x * x, r0 += w[i] * r, r1 += w[i] * x * r, c0 += w[i] * u, c1 += w[i] * x * u;
   }
-  s2 += 0.05 * sum;  // (from one side alone the slope is a guess: kept small)
+  s2 += kLevelled * sum;
   const double det = sum * s2 - s1 * s1;
   _ratio = std::exp((s2 * r0 - s1 * r1) / det);
-  _shared = (s2 * c0 - s1 * c1) / det;
-  // over the whole of the band the shared part is out of step by its delay
-  const double off = delay * kBandMhz;
-  _shared *= kSafe * (std::fabs(off) > 1e-3 ? std::sin(off) / off : 1);
+  _shared = kSafe / det * (s2 * c0 - s1 * c1);
   if (const double size = std::abs(_shared); size > kMostShared) _shared *= kMostShared / size;
 }
 
@@ -253,7 +268,7 @@ AntennaWeights::cd AntennaWeights::shared_that_counts() const {
   const double u2 = 0.5 + (g > 0 ? 0.5 * d / g : 0), v2 = std::max(0., 1 - u2), uv = std::sqrt(u2 * v2);
   const double along = ab > 0 ? mul(std::conj(_signal.ab), _shared).real() / ab : _shared.real();
   const double band = u2 * aa + v2 * bb + 2 * uv * ab, noise = 1 + 2 * uv * along;
-  return _shared / (1 + square(band / (noise * _level) / kStrongEnough));
+  return _shared / (1 + square(band / (noise * _level) / kPlainDoes));
 }
 
 // The weights by the band's covariance T and the noise's, R = [[r, shared], [shared*, 1 / r]] with r^2 the paths' ratio:
@@ -279,14 +294,10 @@ void AntennaWeights::solve(cd shared) {
   _w.a = cf(mul(a, turn)), _w.b = cf(mul(b, turn));
 }
 
-void AntennaWeights::delayed_by(int lag, bool measured) {
-  _lag_measured = measured;
+void AntennaWeights::delayed_by(int lag) {
   if (lag == _lag) return;
-  // what is known of the phases between the paths turns with it
   const double turn = 2 * M_PI * (lag - _lag) / _fs;  // (radians a MHz)
   for (Group &g : _groups) g.noise.ab = mul(g.noise.ab, std::polar(1., turn * (g.mhz + _carrier)));
-  _signal.ab = mul(_signal.ab, std::polar(1., turn * _carrier));
-  _w.b *= cf(std::polar(1., turn * _carrier));
   _lag = lag;
 }
 

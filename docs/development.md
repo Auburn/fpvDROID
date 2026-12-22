@@ -170,8 +170,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
   the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
-  (`native/radio/antenna_weights.h`); it adds about half again to the work of one of the two processing
-  threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
+  (`native/radio/antenna_weights.h`); on an LG G7's fast core it takes 28 % of the core at 40 MS/s, beside the
+  demodulator's 16 to 22 on the same thread. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_combiner_tests
   --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
@@ -1591,9 +1591,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   watch's banks, from both antennas to the decode thread (`radio_watch.cpp`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
   combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
-  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`; the estimate of signal and noise
-  that Best goes by, `m2m4.h`); when 40
-  MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
+  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`); when 40 MS/s gives way to 20
+  (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
   samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
   of their own, and what the log says of it (`blind_spot_repair.cpp`);
@@ -1883,6 +1882,9 @@ mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) car
 Best, 20 MS/s and every other machine combine in 32-bit. The weights are worked out in 32-bit floats either way, by
 a look at an eighth of the samples; the 16-bit part is each sample's own arithmetic, its rounding 60 dB or more under
 the stream (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_combiner_tests`, on arm64 only).
+MEASURED (2026-12-22, LG G7, `kp_combiner_tests --time`, five rounds by turns against main ff8e6643, whose weights
+took the two noises for unrelated; ns a sample, from the bank's words): Cortex-A75 5.96 -> 7.05, Cortex-A55 17.5 ->
+23.2; Best the same. Not timed on the Pixel 8 Pro.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 

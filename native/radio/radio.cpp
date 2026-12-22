@@ -137,6 +137,7 @@ void Radio::open(int fd) {
   _gate.reset();
   _faults_seen = 0;
   _started = false;
+  _combiner.new_adapter();
   _dsp = std::thread([this] { dsp_loop(); });
   _decoder = std::thread([this] { decode_loop(); });
   _rx->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &m) { on_bank(b, n, m); });

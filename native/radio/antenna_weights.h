@@ -21,6 +21,8 @@
 // MEASURED (2026-12-22) by a tone the transmitter itself sends (the sync tip) against the noise beside it, on two weak
 // flights: 3.1 and 2.0 dB over the weights before (each path by its amplitude over its noise); on nine older weak
 // recordings of two antennas 0.1 to 12.8 dB. Within 0.4 dB of the best weights there are, in every recording but one.
+// Decoded, 34 recordings of two antennas, strong and weak: 81.6 of 100 lines find their hsync for 62.1 before, and none of
+// them has fewer.
 #pragma once
 #include <array>
 #include <complex>
@@ -44,7 +46,7 @@ public:
   // Of a block of n samples (kLeast or more) kStretches stretches of kPoints are looked at, spread over it.
   static constexpr size_t kPoints = 64, kStretches = 2, kLeast = kPoints * kStretches;
   static constexpr size_t stretch_at(size_t s, size_t n) { return (2 * s + 1) * n / (2 * kStretches) - kPoints / 2; }
-  // Those samples of both paths, each path without its DC: A's real and imaginary part, then B's.
+  // Those samples of both paths: A's real and imaginary part, then B's. (With their DC: the bins it reaches are not used.)
   using Look = std::array<std::array<v4f, kPoints>, kStretches>;
 
   // fs: the stream's sample rate; carrier_hz: where in it the carrier is, from its middle
@@ -52,11 +54,14 @@ public:
 
   // The weights at the end of the next block. Together they are of one size, and turned to be as near the last ones as
   // they can be: the stream's size and phase do not step from block to block.
-  Pair next(const Look &x);
+  void next(const Look &x);
+  // Those of the last one.
+  const Pair &now() const { return _w; }
 
-  // The delay the combiner puts between the paths (Combiner::Stats::lag), and whether it was measured. It turns their
-  // phases: tell it before the first block it applies to.
-  void delayed_by(int lag, bool measured);
+  // The delay the combiner puts between the paths (Combiner::Stats::lag): tell it before the first block it applies to.
+  // It turns the phase between them, and what is known of the noise turns with it. (The signal's is found again within
+  // some blocks.)
+  void delayed_by(int lag);
   // That delay as the shared noise has it, which reaches both paths at once: nothing where too little of it is shared, or
   // is to be seen beside the signal.
   std::optional<int> lag_by_noise() const;
@@ -69,7 +74,7 @@ public:
   Reading reading() const;
 
 private:
-  static constexpr size_t kMostGroups = 32;
+  static constexpr size_t kMostGroups = 16;
   // The noise's own delay between the paths is looked for up to so many steps either way (300 ns: Combiner::kMaxLag)
   static constexpr int kDelays = 30;
   static constexpr double kDelayStepUs = 0.01;
@@ -100,7 +105,8 @@ private:
   void learn_noise();
   bool noise_changed(const std::array<Cov, kMostGroups> &now, double total) const;
   void noise_at_carrier();
-  double delay_of_noise(const std::array<cd, kMostGroups> &c, const std::array<double, kMostGroups> &w, double *add_up) const;
+  double delay_of_noise(const std::array<cd, kMostGroups> &c, const std::array<double, kMostGroups> &w, bool quiet,
+                        double *add_up) const;
   cd shared_that_counts() const;
   void solve(cd shared);
 
@@ -117,7 +123,6 @@ private:
 
   size_t _blocks = 0;
   int _lag = 0;
-  bool _lag_measured = false;
   Cov _signal;            // the carrier's band, signal and noise
   double _learned = 0;    // how much has gone into the groups' averages
   double _level = 0;      // the noise in the carrier's band: the geometric mean of the paths' powers, a block's

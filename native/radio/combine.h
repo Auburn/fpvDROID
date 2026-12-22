@@ -2,8 +2,7 @@
 // adapters; namespace kp here instead of arx. Changed here: the two paths are lined up in time first, and the
 // per-sample loops are plain float arithmetic.
 //
-// Two-antenna video: path A and path B of the 8812BU combined into one stream before FM demodulation
-// (maximal-ratio combining).
+// Two-antenna video: path A and path B of the 8812BU combined into one stream before FM demodulation.
 //
 // One chip and one clock, but the two paths need not come out of it in step, and not by the same time on every
 // board. wifi-sdr FINDINGS.md ("8822B dual-path tap") has path B leading path A by ~146 ns (6 samples at 40 MS/s),
@@ -13,12 +12,12 @@
 // as they come, the paths would cancel 3.4 MHz either side of the carrier, where the colour is. So the leading
 // path is delayed by a whole number of samples first. That number is measured, once at the start and then again
 // every half second: by the noise the paths share, where that can be read (antenna_weights.h), else from the paths'
-// correlation at each lag, where that has one clear peak. A measurement without either keeps the lag in use. Before the first measurement at a sample rate the paths are
-// taken as they come (no delay). No figure suits every board, and a wrong one costs: starting from 146 ns on a
-// 0bda:b812, the coherence of the paths fell from 0.97 to 0.75 at 40 MS/s, and a picture with little in it (a flat
-// grey screen with an OSD) may never let a lag stand out. The offset belongs to the adapter, not to the signal, so
-// it is measured once per sample rate and kept: reset() (a new carrier, a fallback to 20 MS/s, combining switched
-// on again) starts from the one last measured at the new rate.
+// correlation at each lag, where that has one clear peak. A measurement without either keeps the lag in use. Before
+// the first measurement at a sample rate the paths are taken as they come (no delay). No figure suits every board,
+// and a wrong one costs: starting from 146 ns on a 0bda:b812, the coherence of the paths fell from 0.97 to 0.75 at
+// 40 MS/s, and a picture with little in it (a flat grey screen with an OSD) may never let a lag stand out. The
+// offset belongs to the adapter, not to the signal, so it is measured once per sample rate and kept: reset() (a new
+// carrier, a fallback to 20 MS/s, combining switched on again) starts from the one last measured at the new rate.
 //
 // Then, every block of kBlock samples, both paths are multiplied by a weight each and added: the weights with the most
 // signal for the noise that comes out with it, by a noise the two paths partly share (antenna_weights.h). A faded or
@@ -26,7 +25,7 @@
 // fades that make sparkles). The weights move smoothly from block to block.
 //
 // Select (Diversity "Best", as kepyur has it): the cleaner path alone instead of the weighted sum, for less work.
-// Each path's signal and noise power come from the first kStat samples of each block (the M2M4 estimator, m2m4.h), the
+// Each path's signal and noise power come from the first kStat samples of each block (the M2M4 estimator, combine.cpp), the
 // phase between the paths from their cross-correlation there, and the stream out is one path without its DC, turned by
 // one angle. It changes over at the start of a block, when the other path's SNR (each counted up to
 // kSnrCap, so that two clean paths count alike and nothing changes between them) is kSwitch times the one in use;
@@ -42,7 +41,6 @@
 
 #include "antenna_weights.h"
 #include "iq_block.h"
-#include "m2m4.h"
 
 namespace kp {
 
@@ -68,13 +66,18 @@ public:
   // each sample rate is kept, and the stream at fs starts from the one measured at fs (none yet: 0). An adapter's
   // offset does not change with the carrier, and a picture with little in it may not let it be measured again.
   // The Radio keeps one Combiner for the process, so this lasts through a reopen of the adapter; another adapter
-  // with another offset has it replaced at its first clear measurement.
+  // with another offset has it replaced at its first clear measurement (new_adapter).
   // select: the cleaner path alone (as above) from here on, or combining (false, as a Combiner starts); without
   // it, the one in use.
   void reset(double fs, double carrier_hz, bool select);
   void reset(double fs, double carrier_hz) { reset(fs, carrier_hz, _kept.select); }
   void reset(double fs, bool select) = delete;  // (it would be taken for a carrier 1 Hz off)
   bool select() const { return _kept.select; }
+  // An adapter has been opened, maybe another one: the offsets kept are where its streams start from, but the noise the
+  // last one's paths shared does not speak for them any more (pick_lag). Before the reset() for its first stream.
+  void new_adapter() {
+    for (KnownLag &k : _kept.lags) k.by_noise = false;
+  }
   // The samples of the next process() do not follow on from the last one's (banks lost in between, or the stream
   // restarted): what was kept of the last ones for the delay is dropped. Everything else stays.
   void cut();
@@ -106,7 +109,7 @@ public:
   void process(Paths &paths, size_t n, bool halves, IqBlock &out);
 
   struct Stats {
-    float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and combined (sum), wideband, dB
+    float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and of the stream out, wideband, dB
     // B's part of the combined signal (0 = A only, 0.5 = equal, 1 = B only)
     float b_share = 0;
     float a_fade = 0;       // fraction of the time A alone was below kFadeDb ...
@@ -143,10 +146,14 @@ private:
   Power estimate(const Moments &m, double kn);
   std::complex<double> phase() const;
   // combining
-  using Weights = AntennaWeights::Pair;
   void follow_dc(const std::array<float, 4> &mean);
+  // How the block's samples are combined: sample i (from 0) of both paths by the weights a + (i + 1) da and b + (i + 1) db,
+  // and k + (i + 1) dk added, which is what takes the paths' DCs out.
+  struct Ramp {
+    cf a, b, k, da, db, dk;
+  };
   template <class At>
-  Weights weigh(size_t n, At at);
+  Ramp weigh(size_t n, At at);
   void from_paths(Paths &paths, cf *out, size_t n);
   void from_paths(Paths &paths, uint16_t *r, uint16_t *i, size_t n);  // (combining alone, in 16-bit floats)
   void combine_block(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i);
@@ -164,9 +171,7 @@ private:
   double _m2a = 0, _m4a = 0, _m2b = 0, _m4b = 0;
   std::complex<double> _c{};
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
-  // combining
-  AntennaWeights _weights;
-  Weights _w;  // in effect at the end of the last block
+  AntennaWeights _weights;  // combining
   // time offset between the paths
   double _fs;
   int _lag;                    // B leads A by this many samples
