@@ -8,7 +8,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <utility>
 
+#include "combine_half.h"
 #include "vec.h"
 
 namespace kp {
@@ -142,8 +144,8 @@ void Combiner::process(cf *a, const cf *b, size_t n) {
   std::copy(tb, tb + kMaxLag, _tail_b);
 }
 
-void Combiner::process(Paths &paths, cf *out, size_t n) {
-  if (n == 0) return;
+void Combiner::process(Paths &paths, size_t n, bool halves, IqBlock &out) {
+  if (n == 0) return void(out.as_floats(0));
   if (_cut) {
     cf a0, b0;
     if (!_init) paths.fetch(0, 0, 1, &a0), paths.fetch(1, 0, 1, &b0);
@@ -156,6 +158,19 @@ void Combiner::process(Paths &paths, cf *out, size_t n) {
     paths.fetch(1, kMaxLag, kSlice, b + kMaxLag);
     measure_lag(a, b);
   }
+#if defined(__aarch64__)
+  if (halves && !_kept.select && n % 8 == 0) {
+    out.as_halves(n);
+    from_paths(paths, out.r.data(), out.i.data(), n);
+    return;
+  }
+#else
+  (void)halves;  // (no core but an arm64 one counts in them)
+#endif
+  from_paths(paths, out.as_floats(n).data(), n);
+}
+
+void Combiner::from_paths(Paths &paths, cf *out, size_t n) {
   // The samples at .. at + m of a path as process(a, b, n) has them: `lag` samples late where the path is the
   // leading one (B: _lag > 0; A: _lag < 0), the call's first of those the end of the last call's.
   const size_t lags[2] = {_lag < 0 ? static_cast<size_t>(-_lag) : 0, _lag > 0 ? static_cast<size_t>(_lag) : 0};
@@ -342,27 +357,18 @@ __attribute__((always_inline)) inline void Combiner::tally(double snra, double s
   _nb++;
 }
 
-// Combining: the statistics over the whole block, and both paths weighted by them.
-void Combiner::combine_block(cf *a, const cf *b, size_t n) {
-  // The samples as plain floats (real, imaginary, real, ...), and every sum over the block in float, made double
-  // once per block: this runs on every sample of both paths.
-  float *x = reinterpret_cast<float *>(a);
-  const float *y = reinterpret_cast<const float *>(b);
-  // DC (the adapter's DC line), smoothed across blocks like the demodulator does
-  const std::array<float, 4> s = sums(x, y, n);
+// Combining: each path's DC (the adapter's DC line; mean: the block's own), smoothed across blocks as the demodulator
+// does.
+__attribute__((always_inline)) inline void Combiner::follow_dc(const std::array<float, 4> &mean) {
   for (int j = 0; j < 4; j++) {
-    const float mean = s[j] / n;
-    if (!_init) _dc[j] = mean;
-    _dc[j] += (mean - _dc[j]) * 0.3f;
+    if (!_init) _dc[j] = mean[j];
+    _dc[j] += (mean[j] - _dc[j]) * 0.3f;
   }
-  // The moments, and each sample without its DC, the real and the imaginary parts apart, kept for the combining
-  // below (which then has neither to take the DC off nor to take the samples apart again: on a phone's middle cores
-  // both passes are held up by nothing but the number of float operations). A block is kBlock samples at most:
-  // process() deals them out.
-  float ar[kBlock], ai[kBlock], br[kBlock], bi[kBlock];
-  const Moments m = moments(x, y, n, _dc, [&](size_t i, float xr, float xi, float yr, float yi) {
-    ar[i] = xr, ai[i] = xi, br[i] = yr, bi[i] = yi;
-  });
+}
+
+// Combining: the block's moments (over its n samples) into the estimates, and the weights they make into _w. Returns
+// the weights before: over the block they move from those to these. Always inline, as the steps it is made of.
+__attribute__((always_inline)) inline Combiner::Weights Combiner::weigh(const Moments &m, size_t n) {
   const Power p = estimate(m, _init ? 0.01 : 1.0);  // the noise over ~5 ms
   const std::complex<double> rot = phase();         // turns B into step with A
   double wa = std::sqrt(p.sa) / p.na, wb = std::sqrt(p.sb) / p.nb;
@@ -378,12 +384,33 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
     wa = 1 - _alone, wb = _alone;
   }
   const double tot = wa + wb;
-  const float wa_new = static_cast<float>(wa / tot);
-  const float wbr_new = static_cast<float>(wb / tot * rot.real()), wbi_new = static_cast<float>(wb / tot * rot.imag());
+  const double snra = p.sa / p.na, snrb = p.sb / p.nb, snrc = snra + snrb;
+  tally(snra, snrb, snrc, read ? snrb / snrc : _alone);  // no signal read: the path used alone
+  return std::exchange(_w, {static_cast<float>(wa / tot), static_cast<float>(wb / tot * rot.real()),
+                            static_cast<float>(wb / tot * rot.imag())});
+}
+
+// Combining: the statistics over the whole block, and both paths weighted by them.
+void Combiner::combine_block(cf *a, const cf *b, size_t n) {
+  // The samples as plain floats (real, imaginary, real, ...), and every sum over the block in float, made double
+  // once per block: this runs on every sample of both paths.
+  float *x = reinterpret_cast<float *>(a);
+  const float *y = reinterpret_cast<const float *>(b);
+  const std::array<float, 4> s = sums(x, y, n);
+  follow_dc({s[0] / n, s[1] / n, s[2] / n, s[3] / n});
+  // The moments, and each sample without its DC, the real and the imaginary parts apart, kept for the combining
+  // below (which then has neither to take the DC off nor to take the samples apart again: on a phone's middle cores
+  // both passes are held up by nothing but the number of float operations). A block is kBlock samples at most:
+  // process() deals them out.
+  float ar[kBlock], ai[kBlock], br[kBlock], bi[kBlock];
+  const Moments m = moments(x, y, n, _dc, [&](size_t i, float xr, float xi, float yr, float yi) {
+    ar[i] = xr, ai[i] = xi, br[i] = yr, bi[i] = yi;
+  });
+  const Weights was = weigh(m, n);
   // combine, the weights moving linearly from the last block's to this one's
   {
-    const float wa0 = _wa, wbr0 = _wbr, wbi0 = _wbi;
-    const float dwa = (wa_new - wa0) / n, dwbr = (wbr_new - wbr0) / n, dwbi = (wbi_new - wbi0) / n;
+    const float wa0 = was.a, wbr0 = was.br, wbi0 = was.bi;
+    const float dwa = (_w.a - wa0) / n, dwbr = (_w.br - wbr0) / n, dwbi = (_w.bi - wbi0) / n;
     // Four samples at a time, written out: as plain arithmetic over the samples the compiler counted them in
     // integers and made a float of every count (a fifth of this loop on a phone's middle cores), and put as
     // groups like the sums above it made half-width work of it. t: how far into the block each of the four is,
@@ -405,12 +432,47 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
       x[2 * i + 1] = ua * ai[i] + ubr * bi[i] + ubi * br[i];
     }
   }
-  _wa = wa_new;
-  _wbr = wbr_new;
-  _wbi = wbi_new;
-  const double snra = p.sa / p.na, snrb = p.sb / p.nb, snrc = snra + snrb;
-  tally(snra, snrb, snrc, read ? snrb / snrc : _alone);  // no signal read: the path used alone
 }
+
+#if defined(__aarch64__)
+// combine_block() in 16-bit floats. x: A's I and Q, then B's, as the ADC's integers. A 16-bit float does not reach from
+// a weak path's fourth power to a strong one's (six decades of power), so each path's block is counted in a unit of its
+// own (unit()), and the weights have the units in them.
+void Combiner::combine_block(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i) {
+  const combine_half::Extent a = combine_half::extent(x[0], x[1], n), b = combine_half::extent(x[2], x[3], n);
+  follow_dc({a.r, a.i, b.r, b.i});
+  const float ua = combine_half::unit(a.top, _dc[0], _dc[1]), ub = combine_half::unit(b.top, _dc[2], _dc[3]);
+  uint16_t y[4][kBlock];
+  const combine_half::Sums t = combine_half::moments(x, n, ua, ub, _dc, y);
+  const double aa = static_cast<double>(ua) * ua, bb = static_cast<double>(ub) * ub, ab = static_cast<double>(ua) * ub;
+  const double in = 1.0 / static_cast<double>(n);
+  const Weights was = weigh({t.a2 * aa * in, t.a4 * aa * aa * in, t.b2 * bb * in, t.b4 * bb * bb * in, t.cr * ab * in,
+                             t.ci * ab * in}, n);
+  const float w0[3] = {was.a * ua, was.br * ub, was.bi * ub}, kn = 1.f / static_cast<float>(n);
+  const float dw[3] = {(_w.a - was.a) * ua * kn, (_w.br - was.br) * ub * kn, (_w.bi - was.bi) * ub * kn};
+  combine_half::weighted(y, n, w0, dw, r, i);
+}
+
+void Combiner::from_paths(Paths &paths, uint16_t *r, uint16_t *i, size_t n) {
+  // each path's I and Q, the block at hand behind the last kMaxLag samples before it, from which the path that leads is
+  // taken its `lag` samples late
+  int16_t x[4][kMaxLag + kBlock];
+  for (int j = 0; j < kMaxLag; j++) {
+    x[0][j] = static_cast<int16_t>(_tail_a[j].real()), x[1][j] = static_cast<int16_t>(_tail_a[j].imag());
+    x[2][j] = static_cast<int16_t>(_tail_b[j].real()), x[3][j] = static_cast<int16_t>(_tail_b[j].imag());
+  }
+  int16_t *const to[4] = {x[0] + kMaxLag, x[1] + kMaxLag, x[2] + kMaxLag, x[3] + kMaxLag};
+  const int late_a = std::max(-_lag, 0), late_b = std::max(_lag, 0);
+  const int16_t *const from[4] = {to[0] - late_a, to[1] - late_a, to[2] - late_b, to[3] - late_b};
+  for (size_t at = 0; at < n; at += kBlock) {
+    const size_t m = std::min(n - at, kBlock);
+    paths.fetch_both(at, m, to);
+    combine_block(from, m, r + at, i + at);
+    for (int16_t *p : x) std::memmove(p, p + m, kMaxLag * sizeof(int16_t));
+  }
+  for (int j = 0; j < kMaxLag; j++) _tail_a[j] = cf(x[0][j], x[1][j]), _tail_b[j] = cf(x[2][j], x[3][j]);
+}
+#endif
 
 // Select: the statistics as combining takes them, but over the block's first kStat samples only (a, b: those ns of
 // each path), and the change of path they may call for.

@@ -635,8 +635,9 @@ bool Radio::capture_step(const Bank &b) {
   // (a bank with holes is none of a capture's: its spectrum would read the zeros as a quiet band. Left out, it is a
   // bank lost to the step, which the next one's number shows: Steps::take)
   if (b.holes || !b.tuned_to(_steps.hz(), kFs)) return false;
-  unpack(b, kPathA, _iq);
-  return _steps.take(_iq, b.seq, b.gen, b.centre_hz);
+  std::vector<cf> &iq = _iq.as_floats(b.data.size() / 8);
+  unpack(b, kPathA, iq);
+  return _steps.take(iq, b.seq, b.gen, b.centre_hz);
 }
 
 void Radio::handle_scan(Bank &b) {

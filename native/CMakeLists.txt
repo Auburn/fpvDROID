@@ -131,13 +131,18 @@ if(NOT ANDROID)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${entries})
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
-  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp
-                 radio/recording.cpp radio/steps.cpp)
+  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/fallback_policy.cpp
+                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... and its two-antenna combiner, from the banks' words
+  add_executable(kp_combiner_tests tests/combiner_tests.cpp radio/combine.cpp radio/analog_gain.cpp)
+  target_include_directories(kp_combiner_tests PRIVATE radio)
+  target_link_libraries(kp_combiner_tests PRIVATE fpvdroid_dsp wsdr_pk48)
+  target_compile_options(kp_combiner_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(combiner kp_combiner_tests)
   # the analog Auto gain's rule on level traces, through a model of the receiver's limiter
   add_executable(kp_gain_tests tests/gain_tests.cpp radio/analog_gain.cpp radio/gain_control.cpp)
   target_include_directories(kp_gain_tests PRIVATE radio)

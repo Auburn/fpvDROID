@@ -1,8 +1,8 @@
 // fpvDROID: 16-bit floats (IEEE half precision, eight to a NEON register) on an arm64 core that has ARMv8.2's FP16
 // arithmetic: what HDZero's resampler (hdz/resample.cpp), the analog front end (half_demod.cpp: demod() at 40 MS/s;
-// channel_filter.cpp: the channel filter) and the comb's lines (line_separator.cpp, by lanes.h) share. The values are
-// kept as their bits (uint16_t), so that arrays of them can be members on any machine; only arm64 builds the code that
-// counts in them.
+// channel_filter.cpp: the channel filter), the comb's lines (line_separator.cpp, by lanes.h) and the two-antenna
+// combiner (radio/combine_half.h) share. The values are kept as their bits (uint16_t), so that arrays of them can be
+// members on any machine; only arm64 builds the code that counts in them.
 #pragma once
 
 #include <cstdint>
@@ -72,6 +72,10 @@ KP_HALF_INLINE float16x8_t load8f(const float *p) {
 KP_HALF_INLINE void store8f(float *p, float16x8_t v) {
   vst1q_f32(p, vcvt_f32_f16(vget_low_f16(v)));
   vst1q_f32(p + 4, vcvt_high_f32_f16(v));
+}
+// a vector's two halves as 32-bit floats, added up: four of its sum's eight terms, for sums longer than 16 bits hold
+KP_HALF_INLINE float32x4_t halves_added(float16x8_t v) {
+  return vaddq_f32(vcvt_f32_f16(vget_low_f16(v)), vcvt_high_f32_f16(v));
 }
 // n 16-bit floats at h as 32-bit at f, and on to the next multiple of 8 (both arrays have the room)
 KP_HALF_CODE inline void to_floats(const uint16_t *__restrict h, int n, float *__restrict f) {
