@@ -120,7 +120,8 @@ works for analog and HDZero, and the clips are MP4s in **Movies/fpvDROID**, so t
 
 On the DVR tab you can:
 
-- Turn on **Auto-record**, which starts a clip when the signal locks and saves it when the signal drops.
+- Turn on **Auto-record**, which starts a clip when the signal locks and saves it once the signal is lost for
+  10 seconds.
 - Pick the quality, or set your own bitrate.
 - Leave the OSD out of HDZero clips.
 - Limit how much space the clips take. The oldest are deleted to make room for new ones.

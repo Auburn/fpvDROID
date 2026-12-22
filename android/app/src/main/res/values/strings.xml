@@ -279,7 +279,7 @@
 
     <!-- ======================================================================== DVR tab -->
     <string name="dvr_auto_record">Auto-record</string>
-    <string name="dvr_auto_record_detail">Start recording when signal locks, save it when drops</string>
+    <string name="dvr_auto_record_detail">Start recording when signal locks, save once it is lost for 10 seconds</string>
     <string name="dvr_record_osd">HDZero: Record OSD</string>
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
     <string name="dvr_quality">Quality</string>

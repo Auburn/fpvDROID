@@ -132,14 +132,16 @@ clip.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Auto-record | Starts a clip after one second of stable video, and saves it when the picture is lost | Off |
+| Auto-record | Starts a clip after one second of stable video, and saves it when the picture has been lost for 10 seconds | Off |
 | HDZero: Record OSD | Records the flight controller's OSD in HDZero clips. Off, it is only on the screen. A clip under way keeps what it started with | On |
 | Quality | Low, Balanced, Best or a custom bitrate. The menu shows what each comes to in Mb/s for the feed you are watching | Balanced |
 | Keep recordings | The most space the clips may take: 1, 5 or 20 GB, or your own limit. After each clip is saved, the oldest are deleted until the rest fit. The newest is always kept | All |
 | Recordings | How many clips there are, their size and length, and the free space on the phone. Open shows the folder | |
 
-Auto-record starts a new clip each time the signal returns. To keep one clip going through short dropouts, leave it off
-and use the record button. If you stop a clip by hand, Auto-record waits for a new feed.
+With Auto-record on, a dropout of up to 10 seconds stays in the same clip: played back, the last picture stands still
+until the signal returns. After a longer one the clip is saved, and the next stable video starts a new one. To keep one
+clip going through dropouts of any length, leave Auto-record off and use the record button. If you stop a clip by hand,
+Auto-record starts no other until you change channel or the picture has been lost for 10 seconds.
 
 Choosing a limit below what the clips already take asks before deleting anything. Only clips made by this install of
 the app are counted or deleted.

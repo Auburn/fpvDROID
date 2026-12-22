@@ -46,7 +46,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
-    fun autoRecordIsOneSwitchOffByDefaultAndItsStopUsesTheRenderer() {
+    fun autoRecordIsOneSwitchOffByDefaultAndItsClipRunsThroughABlink() {
         assertFalse(savedSettings().autoRecord)
         running()
         showTab(R.string.tab_dvr)
@@ -59,11 +59,11 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.locked = false
         advance(500)
         assertFalse(fake.clipStopped)
-        // A fade and a new picture can both happen before Android polls. Both transitions still count.
+        // A fade and a new picture, both before Android polls.
         fake.screenGeneration += 2
         fake.locked = true
-        advance(300)
-        assertTrue(fake.clipStopped)
+        advance(1500)
+        assertFalse(fake.clipStopped)
     }
 
     @Test
@@ -85,7 +85,13 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         first("Saved test clip")
         advance(1500)
         assertTrue(fake.clipDone === first)
+        // a loss that a clip would have gone on through is not a new feed
         fake.screenGeneration += 2
+        advance(1500)
+        assertTrue(fake.clipDone === first)
+        fake.screenGeneration++
+        advance(10_500)
+        fake.screenGeneration++
         advance(1500)
         assertTrue(fake.clipDone !== first)
     }
@@ -99,7 +105,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         advance(1500)
         val first = checkNotNull(fake.clipDone)
         fake.screenGeneration = 2
-        advance(300)
+        advance(10_500)
         assertTrue(fake.clipStopped)
         fake.screenGeneration = 3
         advance(1500)
