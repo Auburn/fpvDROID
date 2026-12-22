@@ -117,6 +117,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val testResults = mutableListOf<String>()
     private var testRequested = false
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        drawLargerOnATablet()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
