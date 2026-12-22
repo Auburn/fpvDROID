@@ -283,9 +283,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     /**
-     * On a phone the menu takes the whole screen; on anything larger it stays a phone-shaped group in the middle,
-     * drawn as much larger as fills it ([uiScale]). The channel tiles take what height the card can spare, within
-     * reason.
+     * Phones retain the compact, capped menu. Tablets use the available screen width and height at native density:
+     * the rail grows with the preview, the settings card gets the remaining width, and rows share spare height.
      */
     override fun onMeasure(w: Int, h: Int) {
         val lp = group.layoutParams
@@ -900,7 +899,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val TABLET_MIN_WIDTH_DP = 600
         const val TABLET_OUTER_MARGIN_DP = 18f
         const val TABLET_RAIL_FRACTION = 0.40f
-        /** The menu is no higher than this (dp), and has room for all its words down to this wide ([uiScale] uses both). */
+        /** Maximum menu height on phones (dp); tablets use the available display height. */
         const val HEIGHT_DP = 470f
         const val LEAST_WIDTH_DP = 760f
         /** A screen lower than this is short: most phones held sideways are, by a little. */
