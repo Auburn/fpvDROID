@@ -58,7 +58,8 @@ void CarrierTrack::measure(const float *yr, const float *yq, const float *xr, co
   for (int i = 0; i < ntaps; i++) h0 += h[i] * h[i], h2 += i >= 2 ? h[i] * h[i - 2] : 0;
   const float taken = 1 - 2 * h[ntaps / 2] + h0;  // (of white noise of power 1 h0 goes through, and so much does not)
   const float least = kNoisy * static_cast<float>(10e6 / _fs);
-  double in_all = 0, out_all = 0;
+  float ins[kMost / kBlock], outs[kMost / kBlock];  // each block's, a sample
+  int blocks = 0;
   uint8_t *late = _late.data() + kKept;
   for (int b = 0; b < n; b += kBlock) {
     const int m = std::min(kBlock, n - b);
@@ -71,14 +72,20 @@ void CarrierTrack::measure(const float *yr, const float *yq, const float *xr, co
     const float noise = (out + _blk_out) / taken;  // (of this block and the last one)
     const bool noisy = in + _blk_in - h0 * noise < least * noise;
     _blk_in = in, _blk_out = out;
-    in_all += in, out_all += out;
+    if (2 * m >= kBlock || b == 0)
+      ins[blocks] = in / static_cast<float>(m), outs[blocks++] = out / static_cast<float>(m);
     // (from the two blocks' middle on, as far as the output has got)
     for (int i = b - kDelay; i < b + m; i++) late[i] = noisy;
   }
-  const double noise = out_all / n / taken, carrier = std::max(in_all / n - noise * h0, 1e-3 * noise);
+  // (the chunk's are those of the block in the middle, by size: a burst of interference is not the whole chunk's noise)
+  const auto middle = [blocks](float *v) {
+    std::nth_element(v, v + blocks / 2, v + blocks);
+    return static_cast<double>(v[blocks / 2]);
+  };
+  const double noise = middle(outs) / taken, carrier = std::max(middle(ins) - noise * h0, 1e-3 * noise);
   const double over = carrier / std::max(noise * 10e6 / _fs, 1e-20);
   _db = static_cast<float>(10 * std::log10(over));
-  _carrier += std::min(1., n / (kNoneS * _fs)) * (std::min(over, 4.) - _carrier);
+  _carrier += std::min(1., n / (kNoneS * _fs)) * (std::min(over, 1.) - _carrier);
   _none = 10 * std::log10(_carrier + 1e-9) < kNoneDb;
   _own = static_cast<float>(carrier * (2 * kSpan + 1));
   _of_noise = static_cast<float>(noise * h2 * (2 * kSpan + 1));
@@ -234,6 +241,7 @@ void CarrierTrack::take(const float *yr, const float *yq, int n) {
 void CarrierTrack::begin() {
   _following = true;
   _phase = 0;
+  _carrier = 0;
   for (int i = kKept - kTaps; i < kKept; i++) _zr[i] = _yr[i - kAhead], _zq[i] = _yq[i - kAhead], _freq[i] = 0;
   _next = floor_div(_at - kAhead, kGrid);
   _points = 0;

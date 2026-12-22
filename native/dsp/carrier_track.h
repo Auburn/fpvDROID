@@ -91,18 +91,21 @@ private:
   static constexpr float kOpenDb = 8, kOpenAllDb = 14, kLeastColour = 0.2f, kColourDb[2] = {1, 5};
   // A block is noise more than signal where the signal is under this much of the noise in 10 MHz (2 dB).
   static constexpr float kNoisy = 1.585f;
-  // Without a carrier over some 10 ms the sums over the lines would make a picture of the noise, with pulses at any
-  // place, the decoder's grid and levels would follow those, and it would never see that the signal is gone. So under
-  // kNoneDb the stream goes on as it came. (MEASURED: after half a second without one a signal at 30 dB was not back
-  // within 1.2 s; so it is at once.)
-  static constexpr double kNoneDb = -4, kNoneS = 0.01;
+  // Without a carrier the sums over the lines make a picture of the noise, with pulses at any place, and the
+  // decoder's grid and levels follow those. So under kNoneDb, as it was over the last few ms (kNoneS, a carrier
+  // counted as no more than its noise, so that it is soon seen to be gone), the stream goes on as it came; and so it
+  // does at first, until a carrier is seen. MEASURED: judged over 10 ms from any strength, 26 of 480 signals that
+  // were gone for 8 to 50 ms were drawn wrong for up to a second after, and 33 of 180 gone for 0.1 to 0.6 s; so, 1
+  // and 1.
+  static constexpr double kNoneDb = -4, kNoneS = 0.004;
   // Where the line in hand holds one frequency for kAnewPoints points of the grid or so (3 us), and another than the
   // lines before did (the broad pulses of the vertical sync, the picture's first line, the edge of something large),
   // those count for nothing: from there on the sums begin anew. From kAnew[0] to [1] of the carrier's own part of
   // such a sum, by how much what it adds up to along the lines before is short of what it is. (Not where the signal
-  // is no stronger than its noise, kSureDb: it would be the noise that says so.)
+  // is far under its noise, kSureDb: it would be the noise that says so. From 1 to -3 dB, as that was at first, no
+  // vertical sync came through at -2 and under, and a signal acquired there had no picture, with 95 % of its lines.)
   static constexpr int kAnewPoints = 15;
-  static constexpr float kAnew[2] = {0.15f, 0.35f}, kSureDb[2] = {-3, 1};
+  static constexpr float kAnew[2] = {0.15f, 0.35f}, kSureDb[2] = {-5, -3};
 
   void begin();
   void take(const float *yr, const float *yq, int n);
@@ -130,7 +133,7 @@ private:
   uint32_t _phase = 0;    // what the last sample was turned back by (2^32 a turn)
   // how strong the carrier is
   float _db = 0;          // the carrier over the noise in 10 MHz, this chunk
-  double _carrier = 10;   // ... as a power, over kNoneS
+  double _carrier = 0;    // ... as a power, over kNoneS
   bool _none = false;     // ... too little for there to be one
   float _own = 0;         // the carrier's own part of a point's sum ...
   float _of_noise = 0;    // ... and the noise's (the channel filter makes neighbours alike)

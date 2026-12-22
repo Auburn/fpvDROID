@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -139,6 +140,61 @@ static void the_picture_stays_in_its_place() {
                  before, in, after, n, (unsigned long long)w.st.rephases);
 }
 
+// A moment without a signal, 25 and 60 ms, over ten noises: 0.15 s after it the lines find their hsync again as they
+// did before. (With the noise followed for the 20 to 30 ms until it was seen that there was no carrier, the sums over
+// the lines had pulses in it which the decoder took its levels and its grid from: two of the 20 had a quarter of
+// their lines locked for half a second after.)
+static void a_moment_without_a_signal_leaves_nothing_behind() {
+  constexpr double kFs40 = 2 * kFs, kGoes = 0.35;
+  const Signal sent = shapes(1.0);
+  int wrong = 0;
+  std::string which;
+  for (const double gone : {0.025, 0.06})
+    for (uint64_t seed = 1; seed <= 10; seed++) {
+      Noise noise{seed * 0x9e3779b97f4a7c15ull};
+      FrontEnd fe(kFs40, kAbove * 1e6, [](const Frame &) {}, DecoderOpts{}, kFollowed);
+      std::vector<cf> x(8192);
+      std::vector<float> d;
+      double ph = 0;
+      const double goes = kGoes + 0.0031 * static_cast<double>(seed),
+                   sd = std::sqrt(0.5 * 4 / std::pow(10, 0.9));  // (9 dB)
+      DecoderStats back;
+      for (size_t at = 0; at + x.size() <= 2 * sent.d.size(); at += x.size()) {
+        const double t0 = static_cast<double>(at) / kFs40;
+        if (t0 > goes + gone + 0.5) break;
+        for (size_t i = 0; i < x.size(); i++) {
+          ph = std::remainder(ph + 2 * M_PI * (sent.d[(at + i) / 2] + kAbove) * 1e6 / kFs40, 2 * M_PI);
+          const auto [r, q] = noise.normal2(sd);
+          const double t = static_cast<double>(at + i) / kFs40, size = t > goes && t < goes + gone ? 0 : 1;
+          x[i] = cf(static_cast<float>(size * std::cos(ph) + r), static_cast<float>(size * std::sin(ph) + q));
+        }
+        fe.demod(x.data(), x.size(), d);
+        fe.decode(d);
+        if (t0 < goes + gone + 0.15) back = fe.stats();
+      }
+      const DecoderStats st = fe.stats();
+      const double locked =
+          static_cast<double>(st.lines_locked - back.lines_locked) / static_cast<double>(st.lines - back.lines);
+      if (locked < 0.8) wrong++, which += " " + std::to_string(seed) + ":" + std::to_string(locked).substr(0, 4);
+    }
+  CHECK(wrong == 0);
+  if (shown(wrong == 0))
+    std::fprintf(stderr, "  a moment without a signal: %d of 20 not back 0.15 s after it%s\n", wrong, which.c_str());
+}
+
+// A signal well under its noise (-3 dB in 10 MHz) has pictures from the start: its fields' vertical syncs are found.
+// (With the lines before counting for the broad pulses too, none was, though 95 in a hundred lines found their
+// hsync.)
+static void a_signal_under_its_noise_has_pictures() {
+  const Watched w =
+      watch(on_a_carrier(shapes(0.6), -6, kAbove), kAbove, DecoderOpts{.channel_filter_in = true}, kFollowed);
+  const bool ok = w.pics.size() > 25;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  3 dB under the noise: %zu pictures in 0.6 s, %llu of %llu lines locked\n", w.pics.size(),
+                 (unsigned long long)w.st.lines_locked, (unsigned long long)w.st.lines);
+}
+
 // The signal goes, for half a second and for two, and is back at full strength: so is its picture, at once, in its
 // place. (Two seconds is longer than the lock had lasted: it is given up and had again. Following on through the
 // noise, the sums over the lines made a picture of their own, and the decoder went with that.)
@@ -177,8 +233,10 @@ struct Output {
          rms = 0;            // rms: over the eight samples of a chunk's (4096) that are worst off, and over all of them
   double after = 0;          // ... and over the second line's worth after each block that was lost
   double stopped = 0;        // ... and over the first of each block from which on it is not followed any more
+  double burst = 0;          // ... and over the third to fifth line's worth after each burst of interference
 };
-static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = true, size_t turn_every = 0) {
+static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = true, size_t turn_every = 0,
+                          size_t burst_every = 0) {
   const Signal sent = shapes(0.5);
   constexpr size_t kBlock = 4096;
   const size_t k = static_cast<size_t>(fs / kFs), chunk = kBlock / k;
@@ -191,6 +249,12 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
     const auto [r, q] = noise.normal2(sd);
     x[i] = cf(static_cast<float>(400 * (std::cos(ph) + r)), static_cast<float>(400 * (std::sin(ph) + q)));
   }
+  if (burst_every)  // (30 us of noise 20 dB over the carrier, in the middle of a block)
+    for (size_t at = kBlock * burst_every + kBlock / 2; at + kBlock < x.size(); at += kBlock * burst_every)
+      for (size_t i = at; i < at + static_cast<size_t>(30e-6 * fs); i++) {
+        const auto [r, q] = noise.normal2(400 * std::sqrt(0.5 * 100));
+        x[i] = cf(static_cast<float>(r), static_cast<float>(q));
+      }
   FrontEnd fe(fs, kAbove * 1e6, [](const Frame &) {}, 
               DecoderOpts{.channel_filter_in = true, .half_floats = in16}, kFollowed);
   // so late is what comes out: by the halfband, the channel filter and the follower
@@ -202,7 +266,7 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
   uint64_t lost = 0;
   size_t since = 99;  // blocks since one was lost
   bool on = true;
-  double stops = 0, stopped = 0;
+  double stops = 0, stopped = 0, bursts = 0, lines = 0;
   for (size_t b = 0; (b + 1) * kBlock <= x.size(); b++) {
     if (lose_every && b > from && b % lose_every == 0) {
       lost += chunk, since = 0;
@@ -219,13 +283,17 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
       for (size_t i = 0; i < d.size(); i++) {
         const double off = d[i] - sent.d[b * chunk + i - late];
         if (since == 0 && i > 64 && i < 1336) second += off * off, seconds++;
-        if (since < 4) continue;
+        const size_t line =
+            burst_every ? ((b * chunk + i + chunk * burst_every - chunk / 2 - late) % (chunk * burst_every)) / 1271 : 0;
+        if (burst_every && line >= 3 && line < 6) bursts += off * off, lines++;
+        if (since < 4 || (burst_every && line < 12)) continue;
         sum += off, all += off * off, n++, at[i] += off * off;
       }
     since++;
   }
   Output o{.mean = sum / n, .rms = std::sqrt(all / n), .after = std::sqrt(second / std::max(seconds, 1.0)),
-           .stopped = std::sqrt(stops / std::max(stopped, 1.0))};
+           .stopped = std::sqrt(stops / std::max(stopped, 1.0)),
+           .burst = std::sqrt(bursts / std::max(lines, 1.0))};
   for (size_t i = 0; i + 8 <= chunk; i++) {
     double w = 0;
     for (size_t j = i; j < i + 8; j++) w += at[j];
@@ -265,6 +333,17 @@ static void a_line_after_a_hole_is_as_good_as_any() {
   if (shown(ok))
     std::fprintf(stderr, "  a block in 47 lost: %.2f MHz off in the line after it (rms), %.2f otherwise\n", o.after,
                  o.rms);
+}
+
+// A burst of interference spoils its own line and the next, but not those after: the rest of the chunk it is in is not
+// taken for as weak as it was (and put through the narrowest filter: the third to fifth line then 0.57 MHz off, and
+// without their colour).
+static void a_burst_spoils_no_lines_after_it() {
+  const Output o = demodulated(kFs, 5, 0, true, 0, 11);
+  const bool ok = o.burst < 1.11 * o.rms;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  the third to fifth line after a burst: %.3f MHz off, %.3f elsewhere\n", o.burst, o.rms);
 }
 
 // Nobody sees it stop: the first of the output that is not followed any more is as good as the rest. (With the last
@@ -418,9 +497,12 @@ static const TestCase kCases[] = {
     KP_CASE(the_colour_comes_through),
     KP_CASE(the_picture_stays_in_its_place),
     KP_CASE(a_signal_that_goes_is_back_at_once),
+    KP_CASE(a_moment_without_a_signal_leaves_nothing_behind),
+    KP_CASE(a_signal_under_its_noise_has_pictures),
     KP_CASE(it_is_the_same_all_along_a_chunk),
     KP_CASE(a_line_after_a_hole_is_as_good_as_any),
     KP_CASE(it_stops_without_a_click),
+    KP_CASE(a_burst_spoils_no_lines_after_it),
     KP_CASE(samples_lost_while_it_is_followed),
     KP_CASE(a_burst_is_known_by_the_block_it_is_in),
     KP_CASE(the_same_at_40_in_either_arithmetic),
