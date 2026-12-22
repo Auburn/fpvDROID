@@ -1,5 +1,6 @@
 // kp_line_clock_tests: how evenly the picture's lines lie (ctest: "line_clock.*"): an upright edge through the decoder,
-// on a steady signal, with the levels sliding, and where the transmitter's line timing steps (line_clock.h). What it
+// on a steady signal, with the levels sliding, and where the transmitter's line timing steps (line_clock.h); and a weak
+// signal's, whose lines the hold carries (line_hold.h). What it
 // shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_line_clock_tests              every case; exits 1 if any fails
@@ -107,11 +108,81 @@ static void held_lines_count_alike_with_the_comb_filter() {
   }
 }
 
+// Held through a weak stretch, the grid goes only a little of the way to what each look at the fold has, and still follows
+// a camera whose crystal is not the one the line period was measured on (LineHold::steer): the picture is where it
+// belongs a second into the stretch, to 2 pixels (0.15 us), with lines 10 and 40 parts in a million longer or shorter from
+// where it begins, and with the same ones. (With the period held still, 10 put it 18 pixels to the side.)
+static void a_held_grid_follows_another_crystal() {
+  constexpr double kWeak = 0.6, kEnd = 2.1;
+  for (const double ppm : {0.0, 10.0, -40.0, 40.0}) {
+    const int64_t from = static_cast<int64_t>(kWeak * 1e6 / kNtscTv.line_us);
+    const Signal s = upright_edge(kEnd, [&](int64_t line) {
+      return line > from ? static_cast<double>(line - from) * kNtscTv.line_us * kUs * ppm * 1e-6 : 0.0;
+    });
+    DecoderOpts o;
+    o.colour = false;
+    const Watched w = watched(faded(s, kWeak, kEnd, 0.5f, 1.2f), PictureOpts{.comb = true}, nullptr, o, kLateCoasted);
+    // the mean picture of the last half second, row by row
+    const size_t n = w.pics.size(), back = std::min<size_t>(n, 28);
+    std::vector<double> sum(720 * 480, 0.0);
+    for (size_t i = n - back; i < n; i++)
+      for (size_t k = 0; k < sum.size(); k++) sum[k] += w.pics[i].px[k * 4 + 1];
+    Picture mean;
+    mean.px.assign(720 * 480 * 4, 0);
+    for (int x = 0; x < 720; x++) {
+      double column = 0;
+      for (int row = 40; row < 440; row++) column += sum[static_cast<size_t>(row) * 720 + x];
+      mean.px[static_cast<size_t>(x) * 4 + 1] = static_cast<uint8_t>(std::lround(column / (400.0 * static_cast<double>(back))));
+    }
+    static double place = 0;
+    const double at = edge_of(mean, 0);
+    if (ppm == 0) place = at;
+    const bool ok = w.st.holding && w.st.rephases == 0 && back == 28 && std::fabs(at - place) < 2;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  held, lines %+.0f ppm longer: the edge at %.2f px (%.2f with the same ones), %llu re-phases\n",
+                   ppm, at, place, (unsigned long long)w.st.rephases);
+  }
+}
+
+// Nor is a held grid moved by pulses that are no hsyncs (Decoder::on_hsync). Six of an hsync's length nearly a line apart
+// come up now and then, in noise or by something in the picture: a faint signal with nine such in a row, every one a
+// microsecond further along its line, in place of the lines' own hsyncs, ten times over: the grid stays. (By six of them to
+// 3 % of a line, as it is for a period that is not known, it went with them every time.) And none by noise alone, in 5 s
+// each of two faintnesses. A signal that has really moved is still found (weak_signal_tests:
+// a_block_missing_from_a_weak_signal).
+static void stray_pulses_move_no_held_grid() {
+  const Signal clean = video(5.0, on_the_grid, nullptr);
+  const auto count = [](const char *what, const Signal &s) {
+    const DecoderStats st = decode(s);
+    const bool ok = st.rephases == 0 && st.acquisitions == 1 && st.holds >= 1;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  held, %s: %llu re-phases, %llu acquisitions, %llu of %llu lines found their hsync\n", what,
+                   (unsigned long long)st.rephases, (unsigned long long)st.acquisitions, (unsigned long long)st.lines_locked,
+                   (unsigned long long)st.lines);
+  };
+  Signal s = faded(clean, 0.4, 5.0, 0.5f, 1.2f);
+  const auto faint = [](float level) { return 0.5f + 0.5f * (level - 0.5f); };
+  for (int run = 0; run < 10; run++)
+    for (int i = 0; i < 9; i++) {
+      const double start = (20000 + 5000 * run + i) * kNtscTv.line_us * kUs, at = start + (30 + i) * kUs;
+      s.put(start - kUs, start + 8 * kUs, faint(kBlank));
+      s.put(at - 3 * kUs, at + 8 * kUs, faint(kBlank));
+      s.put(at, at + 4.7 * kUs, faint(kTip));
+    }
+  count("nine strays in a row, ten times", s);
+  count("noise of 1.6 MHz", faded(clean, 0.4, 5.0, 0.5f, 1.6f));
+  count("noise of 2.4 MHz", faded(clean, 0.4, 5.0, 0.5f, 2.4f));
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(an_upright_edge_is_straight),
     KP_CASE(a_step_is_followed_within_lines),
     KP_CASE(held_lines_count_alike_with_the_comb_filter),
+    KP_CASE(a_held_grid_follows_another_crystal),
+    KP_CASE(stray_pulses_move_no_held_grid),
 };
 
 int main(int argc, char **argv) {
