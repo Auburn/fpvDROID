@@ -83,7 +83,7 @@ bool FrontEnd::cp_start(uint64_t a, int syms, int &best_i, std::complex<double> 
 // prefix keeps its second half's sums (kept_), and the next try, whose first half that is, sums its own second half
 // alone and looks first: the two halves' sums added, and the search with LOOK_LINE. Only where that may find the prefix
 // is cp_start asked, and it takes it as it always did: every lock is the one it was. After a prefix was found (a lock,
-// or a signal too weak for the band's mask) the next try asks cp_start straight away.
+// or a signal too weak to show its pilots) the next try asks cp_start straight away.
 bool FrontEnd::acq_prefix(uint64_t a, int &best_i, std::complex<double> &best_w) {
   const uint64_t second = a + uint64_t(ACQ_SYMS / 2) * T;
   if (kept_.at == a) {

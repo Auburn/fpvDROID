@@ -18,7 +18,11 @@ namespace hdz {
 namespace {
 
 using cf = std::complex<float>;
-constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band up with the mask
+constexpr int SEARCH_SYMS = 64;           // symbols the search for the whole carriers reads
+// How far from its channel a VTX is looked for, in either band: 145 parts per million at 5.8 GHz. Two whoops sat 180 and
+// 680 kHz off (MEASURED).
+constexpr double SEARCH_HZ = 845e3;
+constexpr float PILOTS_CLEAR = 0.15f;     // the least the right shift's share of the pilots' power is over the next best's
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
 constexpr int UNREAD = 8;                 // symbols in a row the equalizer cannot read before the cyclic prefix is asked ...
 constexpr int UNREAD_EVERY = 64;          // ... and again every so many while that goes on
@@ -39,7 +43,7 @@ struct Layout {
   int comb[112];   // ofdm.COMB: K = 4 mod 8, |K| <= 444, ascending
   uint8_t data[N], scale[N], all_data[N], band[N];
   float scale_f[N], all_data_f[N];  // the same as 0 / 1 multipliers (the per-symbol loops vectorise)
-  int occupied[N], n_occupied = 0, hole[16], n_hole = 0, n_scale = 0, n_all_data = 0;
+  int hole[16], n_hole = 0, n_scale = 0, n_all_data = 0;
   uint8_t gx[4][N];    // per pilot phase: the XOR pattern as stream bits (thumb.stream_bits)
   uint16_t cell[4][N]; // per pilot phase: the carriers with a data cell, from the highest down
   int n_cell[4] = {};
@@ -62,7 +66,6 @@ struct Layout {
       data[j] = band[j] && std::abs(k) >= 12 && !is_pil;          // ofdm.DATA
       scale[j] = data[j] && ((k % 8) + 8) % 8 != 4;                // equalize's scale set
       all_data[j] = DATA_CELL[0][j] & DATA_CELL[1][j] & DATA_CELL[2][j] & DATA_CELL[3][j];
-      if (band[j] && !(k >= -8 && k <= 3)) occupied[n_occupied++] = k;
       n_scale += scale[j], n_all_data += all_data[j];
       scale_f[j] = scale[j], all_data_f[j] = all_data[j];
       if (k >= -8 && k <= 3 && k != 0) hole[n_hole++] = k;
@@ -155,7 +158,6 @@ FrontEnd::FrontEnd(double offset_hz, int avg_cycles, int antennas, Band band, do
       ti_{std::vector<float>(N), std::vector<float>(ants_ == 2 ? N : 0)},
       cr_(N),
       ci_(N),
-      pow_bins_(N),
       kinds_(look_),
       seen_(look_ + 1, Seen{nullptr, 0}),
       vtx_mode_(band_),
@@ -234,46 +236,62 @@ void FrontEnd::run(const FrameFn &on_frame) {
   }
 }
 
-// acq_prefix (cp_start over 200 symbols), then ofdm.symbols' whole-carrier search. True when locked.
+// The whole carriers from where `fine` puts the VTX's carrier to where it is, by SEARCH_SYMS symbols from `at` on: the
+// shift that puts the 24 continual pilots, the same in every symbol, on bins that keep their phase from symbol to
+// symbol. None: not HDZero, or a VTX past the search's reach. What tells is how far the best shift's share of the power
+// is over the next best's, not how large it is: while a VTX sends one symbol over and over, every carrier keeps its
+// phase, and a wrong shift has had 0.9 (MEASURED).
+std::optional<int> FrontEnd::whole_carriers(uint64_t at, double fine) {
+  std::vector<float> power(N);
+  std::vector<cf> kept(N), last[2] = {std::vector<cf>(N), std::vector<cf>(N)};  // kept: each value times the last's, summed
+  const double cfo_before = cfo_;
+  cfo_ = fine, nco_at_ = double(at), nco_phase_ = 0;  // fft_symbol takes `fine` out as it does the carrier when tracking
+  for (int s = 0; s < SEARCH_SYMS; s++) {
+    fft_symbol(double(at + uint64_t(s) * T));
+    for (int x = 0; x < ants_; x++)
+      for (int n = 0; n < N; n++) {
+        const cf z(tr_[x][n], ti_[x][n]);
+        power[n] += std::norm(z), kept[n] += z * std::conj(last[x][n]), last[x][n] = z;
+      }
+  }
+  cfo_ = cfo_before;  // (a failed search leaves the status as it was)
+  float best = 0, next = 0;
+  int shift = 0;
+  const int reach = int(SEARCH_HZ / sp_);
+  for (int d = -reach; d <= reach; d++) {
+    float share = 0;
+    for (const int k : PILOTS) {
+      const int n = (k + 1 + d) & (N - 1);
+      share += std::abs(kept[n]) / (power[n] + 1e-30f) / float(PILOTS.size());
+    }
+    if (share > best) next = best, best = share, shift = d;
+    else next = std::max(next, share);
+  }
+  if (best - next < PILOTS_CLEAR) return std::nullopt;
+  return shift;
+}
+
+// acq_prefix (cp_start over 200 symbols: the symbols' place, and the carrier within a spacing), then whole_carriers.
+// True when locked.
 bool FrontEnd::acquire() {
   const uint64_t need = uint64_t(ACQ_SYMS) * T + N + CP;
   if (ny_ > RING / 2 && acq_from_ < ny_ - RING / 2) acq_from_ = ny_ - RING / 2;  // stale: start from recent samples
   if (ny_ < acq_from_ + need) return false;
   const uint64_t a = acq_from_;
   std::complex<double> best_w;
-  int best_i;
-  if (!acq_prefix(a, best_i, best_w)) {  // no cyclic prefix: not an HDZero signal (at this offset)
-    acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
-    return false;
+  int best_i = 0;
+  double fine = 0;
+  std::optional<int> whole;
+  if (acq_prefix(a, best_i, best_w)) {
+    fine = -std::arg(best_w) / (2 * M_PI) * fs_ / N;
+    whole = whole_carriers(a + best_i, fine);
   }
-  const double fine = -std::arg(best_w) / (2 * M_PI) * fs_ / N;
-  // power per FFT bin over SEARCH_SYMS symbols, then the whole-carrier shift that lines the occupied band and the
-  // empty centre carriers up with the mask
-  std::vector<double> &p = pow_bins_;
-  std::fill(p.begin(), p.end(), 0.0);
-  const double cfo_before = cfo_;
-  cfo_ = fine, nco_at_ = double(a), nco_phase_ = 0;  // fft_symbol takes `fine` out as it does the carrier when tracking
-  for (int s = 0; s < SEARCH_SYMS; s++) {
-    fft_symbol(double(a + best_i + uint64_t(s) * T));
-    for (int x = 0; x < ants_; x++)
-      for (int n = 0; n < N; n++) p[n] += tr_[x][n] * tr_[x][n] + ti_[x][n] * ti_[x][n];
-  }
-  cfo_ = cfo_before;  // (a failed search leaves the status as it was)
-  int best_d = 0;
-  double best_score = -1e300, occ = 0, hole = 0;
-  for (int d = -6; d <= 6; d++) {
-    double o = 0, h = 0;
-    for (int i = 0; i < LAY.n_occupied; i++) o += p[(LAY.occupied[i] + 1 + d) & (N - 1)];
-    for (int i = 0; i < LAY.n_hole; i++) h += p[(LAY.hole[i] + 1 + d) & (N - 1)];
-    o /= LAY.n_occupied, h /= LAY.n_hole;
-    if (o - h > best_score) best_score = o - h, best_d = d, occ = o, hole = h;
-  }
-  if (!(hole < 0.25 * occ)) {  // no empty centre where the mask puts it: wrong offset, or not HDZero
+  if (!whole) {  // not an HDZero signal (at this offset)
     acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
   }
   locked_ = true;
-  cfo_ = fine + best_d * sp_;
+  cfo_ = fine + *whole * sp_;
   sym_t_ = double(a + best_i);
   drift_ = 0;
   nco_at_ = double(a), nco_phase_ = 0;

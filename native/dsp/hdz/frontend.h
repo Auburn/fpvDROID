@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include "datalink.h"
@@ -146,6 +147,7 @@ class FrontEnd {
   void samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost);
   void run(const FrameFn &on_frame);
   bool acquire();
+  std::optional<int> whole_carriers(uint64_t at, double fine);  // acquire's second half
   // (prefix.cpp from here to prefix_move)
   // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
   // sample against the one N later (re, im), and the samples' power, summed
@@ -259,7 +261,6 @@ class FrontEnd {
   std::vector<cf> fft_buf_, eq_;
   std::vector<float> fr_, fi_, tr_[2], ti_[2];  // one symbol, real and imaginary parts apart: before and after the FFT
   std::vector<float> cr_, ci_;            // a ramp of rotations
-  std::vector<double> pow_bins_;
   double pow_avg_ = 0;           // mean data power after the channel, running
 
   uint64_t last_frame_sym_ = 0;  // symbol that completed the last frame the sync side saw counted (or 0 at lock)

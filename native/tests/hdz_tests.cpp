@@ -321,6 +321,45 @@ static void an_off_clock_and_noise() {
   CHECK(w.mean >= 0.75);
 }
 
+// A VTX off its channel by its crystal's error (180 and 680 kHz MEASURED on two whoops): the decoder finds it wherever
+// the search reaches, says where it is, and gives its frames as it does those of one on its channel, strong or weak, in
+// both bands. Further out there is no lock.
+static void a_vtx_off_its_channel() {
+  const auto off = [](const hdz::Mode &m, double by, double snr, double seconds) {
+    hdztx::Options o;
+    o.mode = &m;
+    o.offset_hz = 1e6 + by;
+    o.snr_db = snr;
+    const Run r = decode(o, seconds, Ants::A, {1e6});
+    char what[80];
+    std::snprintf(what, sizeof what, "%s %+.0f kHz off, %.0f dB", m.name, by / 1e3, snr);
+    show(what, r);
+    return r;
+  };
+  for (const double by : {-680e3, -300e3, -180e3, 180e3, 300e3, 680e3}) {
+    const Run r = off(hdz::k720p60, by, 30, 0.2);
+    CHECK(r.st.locked && r.frames >= 9 && r.worst >= 0.99);
+    CHECK(std::fabs(r.st.carrier_hz - (1e6 + by)) < 2e3);
+  }
+  for (const double by : {-680e3, -163e3, 163e3, 680e3}) {
+    const Run r = off(hdz::k540p60, by, 30, 0.2);
+    CHECK(r.st.locked && r.frames >= 9 && r.worst >= 0.99);
+    CHECK(std::fabs(r.st.carrier_hz - (1e6 + by)) < 2e3);
+  }
+  for (const double by : {-680e3, 680e3}) {  // weak: as many frames as on its channel
+    const Run r = off(hdz::k720p60, by, 14, 0.3);
+    CHECK(r.frames >= 12 && r.mean >= 0.75);
+  }
+  for (const double by : {-1.5e6, -1.0e6, 1.0e6, 1.5e6}) {
+    const Run r = off(hdz::k720p60, by, 30, 0.15);
+    CHECK(!r.st.locked && r.frames == 0);
+  }
+  for (const double by : {-1.0e6, 1.0e6}) {
+    const Run r = off(hdz::k540p60, by, 30, 0.15);
+    CHECK(!r.st.locked && r.frames == 0);
+  }
+}
+
 // Nothing to lock to: a channel 3 MHz from where the decoder is told it is (another channel), and noise alone.
 static void nothing_there() {
   hdztx::Options o;
@@ -1962,6 +2001,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_vtx_that_changes_mode),
     KP_CASE(a_burst_of_misread_headers),
     KP_CASE(an_off_clock_and_noise),
+    KP_CASE(a_vtx_off_its_channel),
     KP_CASE(a_weak_signal),
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
