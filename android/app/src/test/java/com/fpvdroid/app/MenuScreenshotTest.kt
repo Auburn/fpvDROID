@@ -2,6 +2,7 @@ package com.fpvdroid.app
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -42,6 +43,14 @@ import kotlin.math.roundToInt
 class MenuScreenshotTest {
     private val outDir: File by lazy {
         File(System.getProperty("fpvdroid.shots") ?: "build/menu-shots").also { it.mkdirs() }
+    }
+
+    /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
+    class MenuActivity : Activity() {
+        override fun attachBaseContext(base: Context) {
+            super.attachBaseContext(base)
+            drawLargerOnATablet()
+        }
     }
 
     /** Hears where the preview is, and whether a slider has the picture full size, and nothing else. */
@@ -99,7 +108,7 @@ class MenuScreenshotTest {
 
     private fun shoot(name: String, tab: Tab, state: MenuState, w: Int, h: Int, setup: Settings.() -> Unit = {},
                       then: (MenuView) -> Unit = {}) {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
         val prefs = activity.getSharedPreferences("t-$name", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val settings = Settings(prefs).apply(setup)
@@ -261,7 +270,7 @@ class MenuScreenshotTest {
 
     /** Channel-page screenshots at the threshold and compact tablet dimensions. */
     @Test @Config(qualifiers = TABLET_600)
-    fun tablet600Channel() = shoot("tablet_600_channel", Tab.CHANNEL, live, 1200, 1920, tuned)
+    fun tablet600Channel() = shoot("tablet_600_channel", Tab.CHANNEL, live, 1600, 1200, tuned)
 
     @Test @Config(qualifiers = SMALL_TABLET)
     fun tablet960x600Channel() = shoot("tablet_960x600_channel", Tab.CHANNEL, live, 1920, 1200, tuned)
@@ -495,10 +504,19 @@ class MenuScreenshotTest {
 
     /** The 600 dp smallest-width breakpoint is exercised, as is a compact 960 x 600 dp tablet. */
     @Test @Config(qualifiers = TABLET_600)
-    fun tabletAt600Dp() = shoot("tablet_600dp", Tab.VIEW, live, 1200, 1920, tuned)
+    fun tabletAt600Dp() = shoot("tablet_600dp", Tab.VIEW, live, 1600, 1200, tuned)
 
     @Test @Config(qualifiers = SMALL_TABLET)
     fun tablet960x600() = shoot("tablet_960x600", Tab.PICTURE, live, 1920, 1200, tuned)
+
+    @Test
+    fun scaleOfEachScreen() {
+        fun scale(w: Int, h: Int) = uiScale(Configuration().apply { smallestScreenWidthDp = minOf(w, h) })
+        assertEquals("a phone", 1f, scale(997, 448), 0f)
+        assertEquals("the smallest tablet", 1f, scale(960, 600), 0f)
+        assertEquals("in between", 1.125f, scale(1080, 675), 1e-4f)
+        assertEquals("a large tablet: the cap", 1.25f, scale(1318, 825), 0f)
+    }
 
     /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
     @Test
@@ -529,7 +547,7 @@ class MenuScreenshotTest {
     fun previewFollowsTheSlide() {
         ShadowChoreographer.setPaused(true)   // frames come as the clock moves on, so the slide can be stepped through
         ShadowChoreographer.setFrameDelay(FRAME)
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
         val told = ArrayList<Int>()
         val menu = MenuView(activity, Settings(activity), object : MenuView.Listener by Quiet() {
             override fun onPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) { told += top }
@@ -569,7 +587,7 @@ class MenuScreenshotTest {
         const val PHONE = "w914dp-h411dp-land-420dpi"
         const val SMALL = "w800dp-h360dp-land-xhdpi"
         const val TABLET = "w1280dp-h800dp-land-xhdpi"
-        const val TABLET_600 = "sw600dp-w600dp-h960dp-port-xhdpi"
+        const val TABLET_600 = "sw600dp-w800dp-h600dp-land-xhdpi"
         const val SMALL_TABLET = "sw600dp-w960dp-h600dp-land-xhdpi"
         const val FOLD = "w883dp-h851dp-land-390dpi"
         private val FRAME = Duration.ofMillis(16)
