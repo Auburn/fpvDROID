@@ -25,7 +25,7 @@ constexpr double kFs = 40e6;  // HDZero is only ever watched at 40 MS/s
 // completed its stream (the next frame's symbol 2: mode.h TAIL_END), which the equalizer takes so many symbols
 // later; its first, the picture's symbols before that (Mode::picture_symbols: 411 in
 // 720p60). For the screen's latency (render/latency.h). In symbols of the mode (Mode::symbol_s).
-constexpr int kLastLineAgo = hdz::look_ahead(hdz::kAvgCycles);
+constexpr int kLastLineAgo = hdz::kLook;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
 double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -381,7 +381,7 @@ void HdzWatch::frontend_loop() {
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
       if (!fe)
-        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, hdz::kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band,
+        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, blk.y_b.empty() ? 1 : 2, _setup.band,
                                              hdz::kDcCornerHz);  // (the banks came through the adapter's DC filter)
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();

@@ -30,17 +30,12 @@ struct Mrc {
   }
 
   // One symbol: the antennas' carriers x0 and x1 (nb of them, real and imaginary parts in turn) combined into o.
-  // Returns the sum of the combined carriers' power, each times sf (1 or 0).
-  [[gnu::always_inline]] float symbol(const float *x0, const float *x1, const float *sf, int nb, float *o) const {
-    float pw = 0;
+  [[gnu::always_inline]] void symbol(const float *x0, const float *x1, int nb, float *o) const {
     for (int j = 0; j < nb; j++) {
       const float ar = x0[2 * j], ai = x0[2 * j + 1], br = x1[2 * j], bi = x1[2 * j + 1];
-      const float re = ar * g_re[0][j] - ai * g_im[0][j] + br * g_re[1][j] - bi * g_im[1][j];
-      const float im = ar * g_im[0][j] + ai * g_re[0][j] + br * g_im[1][j] + bi * g_re[1][j];
-      o[2 * j] = re, o[2 * j + 1] = im;
-      pw += sf[j] * (re * re + im * im);
+      o[2 * j] = ar * g_re[0][j] - ai * g_im[0][j] + br * g_re[1][j] - bi * g_im[1][j];
+      o[2 * j + 1] = ar * g_im[0][j] + ai * g_re[0][j] + br * g_im[1][j] + bi * g_re[1][j];
     }
-    return pw;
   }
 
   float g_re[2][Channel::N], g_im[2][Channel::N];  // each antenna's gain times its share of the weights, q / (q0 + q1)

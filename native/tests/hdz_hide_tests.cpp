@@ -426,7 +426,7 @@ static void hiding_leaves_a_clean_picture() {
     o.snr_db = snr;
     o.status = hdztx::vtx_byte(*o.mode);
     hdztx::Transmitter tx(o);
-    hdz::Decoder plain({o.offset_hz}), hiding({o.offset_hz, hdz::kAvgCycles, 1, hdz::Band::Wide, hdz::kHideLimit});
+    hdz::Decoder plain({o.offset_hz}), hiding({o.offset_hz, 1, hdz::Band::Wide, hdz::kHideLimit});
     std::vector<std::vector<uint8_t>> frames[2];
     const auto keep = [](std::vector<std::vector<uint8_t>> &to) {
       return [&to](const uint8_t *rgbx, const hdz::Mode &m) { to.emplace_back(rgbx, rgbx + size_t(m.w) * m.h * 4); };
@@ -477,7 +477,7 @@ static void strips_give_the_whole_frames_pictures() {
       for (size_t i = 0; i < size_t(m.w) * m.h * 4; i++) h = (h ^ rgbx[i]) * 1099511628211ull;
       pictures.push_back(h);
     };
-    Side(const hdz::Mode &m, int strip_rows) : fe(1e6, hdz::kAvgCycles, 1, m.band) { fe.set_doubt(true), fe.set_strips(strip_rows); }
+    Side(const hdz::Mode &m, int strip_rows) : fe(1e6, 1, m.band) { fe.set_doubt(true), fe.set_strips(strip_rows); }
   };
   int cut = 0;  // frames given up after a strip, over all the runs: the take-back is theirs to show
   for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop})

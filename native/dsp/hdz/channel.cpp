@@ -1,7 +1,8 @@
 #include "channel.h"
 
 #include <cmath>
-#include <complex>
+
+#include "resample.h"
 
 namespace hdz {
 
@@ -62,47 +63,45 @@ struct Fit {
 };
 const Fit FIT;
 
-// exp(i a n) for n = 0 .. N - 1: the first 8 one by one, the rest 8 at a time
-template <int N>
-struct Turns {
-  static_assert(N % 8 == 0);
-  float re[N], im[N];
-  explicit Turns(float a) {
-    const std::complex<float> step = std::polar(1.0f, a), step8 = std::polar(1.0f, 8 * a);
-    std::complex<float> z = 1;
-    for (int n = 0; n < 8; n++, z *= step) re[n] = z.real(), im[n] = z.imag();
-    const float sr = step8.real(), si = step8.imag();
-    for (int n = 8; n < N; n += 8)
-      for (int i = n; i < n + 8; i++) re[i] = re[i - 8] * sr - im[i - 8] * si, im[i] = re[i - 8] * si + im[i - 8] * sr;
-  }
-};
-
 }  // namespace
 
-bool channel_gain(const PilotSums &sums, AdapterDc dc, Channel &out) {
-  // the channel on the comb: the pilots' means, the DC filter taken out of them, so that what lies between them is
-  // smooth where the filter is not
+void channel_gain(std::span<const PilotSymbol> symbols, AdapterDc dc, Channel &out) {
+  // the pilots summed, by quarter of the comb: a symbol has one quarter's
+  float sum_re[4][NC / 4] = {}, sum_im[4][NC / 4] = {};
+  int count[4] = {};
+  for (const PilotSymbol &s : symbols) {
+    for (int i = 0; i < NC / 4; i++) {
+      const std::complex<float> p = s.band[8 * (s.ph + 4 * i)];
+      sum_re[s.ph][i] += p.real(), sum_im[s.ph][i] += p.imag();
+    }
+    count[s.ph]++;
+  }
+  if (!((count[0] || count[2]) && (count[1] || count[3]))) {  // no two comb carriers next to each other
+    std::fill(std::begin(out.a2), std::end(out.a2), 0.0f), out.power = 0;
+    return;
+  }
+  // the channel on the comb: the pilots' means, their signs and the DC filter taken off them, so that what lies between
+  // them is smooth where the filter is not
   float re[NC], im[NC];
   for (int n = 0; n < NC; n++) {
     const float c = float(-444 + 8 * n), u = std::abs(c - dc.at) <= kReach ? dc.undo(c) : 0.0f;
-    const float k = sums.count[n] > 0 ? 1 / sums.count[n] : 0.0f, r = sums.re[n] * k, i = sums.im[n] * k;
+    const float k = count[n % 4] ? kPilotSign[size_t(8 * n)] / float(count[n % 4]) : 0.0f;
+    const float r = sum_re[n % 4][n / 4] * k, i = sum_im[n % 4][n / 4] * k;
     re[n] = r - i * u, im[n] = i + r * u;
   }
-  // its mean turn from one comb carrier to the next: its mean delay against the FFT's window
+  // its mean turn from one comb carrier to the next, its mean delay against the FFT's window, taken out
   float tr = 0, ti = 0;
   for (int n = 1; n < NC; n++) tr += re[n] * re[n - 1] + im[n] * im[n - 1], ti += im[n] * re[n - 1] - re[n] * im[n - 1];
-  if (tr == 0 && ti == 0) return false;
-  const float turn = std::atan2(ti, tr);
-  const Turns<NC> by_comb(turn);
-  const Turns<8> in_gap(turn / 8);
+  float turn_re[Channel::N], turn_im[Channel::N];
+  ramp(turn_re, turn_im, Channel::N, 0, std::atan2(ti, tr) / 8);
   for (int n = 0; n < NC; n++) {
-    const float r = re[n] * by_comb.re[n] + im[n] * by_comb.im[n], i = im[n] * by_comb.re[n] - re[n] * by_comb.im[n];
+    const float cr = turn_re[8 * n], ci = turn_im[8 * n], r = re[n] * cr + im[n] * ci, i = im[n] * cr - re[n] * ci;
     re[n] = r, im[n] = i;
   }
   // the comb carriers that say nothing, on the line between those either side of them that do: the empty centre's, the
   // one at the DC, and those whose symbols were not received
   const int at_dc = dc_comb(dc.at);
-  const auto silent = [&](int n) { return n == kCentre || n == at_dc || sums.count[n] == 0; };
+  const auto silent = [&](int n) { return n == kCentre || n == at_dc || !count[n % 4]; };
   for (int n = 0, last = -1; n < NC; n++) {  // last: the one before that said something
     if (!silent(n)) {
       last = n;
@@ -122,15 +121,14 @@ bool channel_gain(const PilotSums &sums, AdapterDc dc, Channel &out) {
     const auto &w = FIT.w[n - first];
     const float *const hr = &re[first], *const hi = &im[first];
     float *const g_re = &out.g_re[8 * n], *const g_im = &out.g_im[8 * n], *const a2 = &out.a2[8 * n];
-    const float br = by_comb.re[n], bi = by_comb.im[n];
+    const float *const pr = &turn_re[8 * n], *const pi = &turn_im[8 * n];
     for (int c = 0; c < 8; c++) {
       const float r = w[0][c] * hr[0] + w[1][c] * hr[1] + w[2][c] * hr[2] + w[3][c] * hr[3] +
                       w[4][c] * hr[4] + w[5][c] * hr[5] + w[6][c] * hr[6] + w[7][c] * hr[7];
       const float i = w[0][c] * hi[0] + w[1][c] * hi[1] + w[2][c] * hi[2] + w[3][c] * hi[3] +
                       w[4][c] * hi[4] + w[5][c] * hi[5] + w[6][c] * hi[6] + w[7][c] * hi[7];
       const float size2 = r * r + i * i, k = kPilotSize / (size2 + 1e-30f);
-      const float pr = br * in_gap.re[c] - bi * in_gap.im[c], pi = br * in_gap.im[c] + bi * in_gap.re[c];
-      g_re[c] = (r * pr - i * pi) * k, g_im[c] = -(r * pi + i * pr) * k, a2[c] = size2;
+      g_re[c] = (r * pr[c] - i * pi[c]) * k, g_im[c] = -(r * pi[c] + i * pr[c]) * k, a2[c] = size2;
     }
     power += a2[0];
   }
@@ -143,7 +141,6 @@ bool channel_gain(const PilotSums &sums, AdapterDc dc, Channel &out) {
       out.g_re[j] = gr - gi * u, out.g_im[j] = gi + gr * u;
     }
   }
-  return true;
 }
 
 }  // namespace hdz

@@ -6,7 +6,7 @@
 // what the decoder reads (dsp/hdz/README.md "How the front end works", dsp/hdz/tables.h):
 // - OFDM at 27 MS/s (the narrow band's 540p60: 17): 1024 carriers 26.4 kHz apart (16.6), a cyclic prefix of 32,
 //   carriers -444..444 in use, the centre ones (-8..3) empty.
-// - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
+// - 24 continual pilots (tables.h PILOTS), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol; all of them at 4/3 of the cells'
 //   size and each always of its own sign (dsp/hdz/channel.h), as a real VTX sends them.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
@@ -507,10 +507,10 @@ private:
     bool scattered[N] = {};
     for (int n = ph; n < 112; n += 4) {
       if (L.hole[L.comb[n]]) continue;  // carrier -4: in the empty centre, which the decoder reads its noise from
-      v[L.comb[n]] = hdz::kPilotSize * hdz::kPilotSign[size_t(n)];  // (the decoder finds the quarter by their power)
+      v[L.comb[n]] = hdz::kPilotSize * hdz::kPilotSign[size_t(8 * n)];  // (the decoder finds the quarter by their power)
       scattered[L.comb[n]] = true;
     }
-    for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = hdz::kPilotSize * float(hdz::PILOT_SIGNS[i]);
+    for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = hdz::kPilotSize * hdz::kPilotSign[size_t(hdz::PILOTS[i] + 444)];
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
       // a symbol of the header's kind: its points on the axes, which the decoder tells from the picture's 16QAM by

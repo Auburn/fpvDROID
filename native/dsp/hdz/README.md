@@ -118,7 +118,7 @@ that are not built here.
 ## hdz_replay
 
 ```
-hdz_replay REC.cs16 [--b REC-b.cs16] [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--osd] [--frames | --bits OUT]
+hdz_replay REC.cs16 [--b REC-b.cs16] [--offset HZ] [--start S] [--seconds S] [--chunk PAIRS] [--osd] [--frames | --bits OUT]
 hdz_replay --from-bits CELLS_FILE [--frame N]
 hdz_replay --coef-from-bits CELLS_FILE FRAME OUT_PREFIX
 ```
@@ -590,7 +590,7 @@ real FC (the layouts are the firmware's and the goggles'); the Betaflight font o
 ## Two antennas (2026-11-24)
 
 The RTL8812BU sends both of its antennas (path A, path B) in every sample word; one antenna is what everything
-above uses. `FrontEnd(offset, avg, 2)` / `hdz_replay --b` decode the two together:
+above uses. `FrontEnd(offset, 2)` / `hdz_replay --b` decode the two together:
 
 - `AntennaPrep` (resample.h): B delayed by 6 samples (it leads A by 5.9, wifi-sdr FINDINGS).
   `Resampler::remove_dc()` takes the offset out of each antenna in the mixer (the mean of each 4096 samples, a
@@ -603,9 +603,7 @@ above uses. `FrontEnd(offset, avg, 2)` / `hdz_replay --b` decode the two togethe
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
 - The equalizer finds each antenna's channel from its own scattered pilots, equalizes each, and averages the two
   per carrier weighted by |h|² / noise (maximal-ratio combining, `mrc.h`: the weights worked out with the gains,
-  once per pilot cycle). The noise is each antenna's power on the empty centre carriers. A channel from squared
-  pilots has a sign of its own: B's sign against A's, per band half, is the one that makes the two equalized halves
-  agree.
+  once per pilot cycle). The noise is each antenna's power on the empty centre carriers.
 
 Recordings of 2026-11-24 (T4U on the PC, R2, gain 30, VTX 3 m away behind things; `spike/rec/ab-r2-*`), frames
 decoded, `--offset 0`:
@@ -850,7 +848,7 @@ the selector's own sums are over an eighth of the samples, about 9 ms per second
   same samples on both.
 
 **Why the 20 dB line: a change of antenna damages the frame it falls in.** The equalizer's channel is an average
-over 32 symbols around the symbol in hand, and the pilots' phase reference is the old antenna's until 8 symbols
+over the symbols around the one in hand (32 then, 16 now), and the pilots' phase reference is the old antenna's until 8 symbols
 have disagreed with it. Forced changes on a clean recording (`r1-g12`, 26 dB) between it and a copy of it with an
 echo (another channel, as clean): every frame with a change in it had 8 to 15 % of its cells wrong on average, up
 to 90 %; frames without one were untouched. A clean antenna is therefore never left (the reading of `r1-g12` is
@@ -889,9 +887,9 @@ switch freely without the damage. Known limit: an antenna that reads above 20 dB
   continual pilots against their running reference; the slope drives a timing loop (PI: symbol period, so
   clock offset), the phase steps a carrier loop (less the 2π × advance / 1024 the transmitter's centre being
   one carrier up gives every symbol). Lock is lost after 8 symbols in a row with incoherent pilots.
-- Equalize the symbol at the centre of the channel window (`--avg` cycles): channel per comb carrier from the
-  scattered pilots squared, interpolated (worked out once per pilot cycle of 4 symbols); 180° from the continual
-  pilots' signs per half; scale from a running mean of the data power; 16QAM decisions at ±0.67.
+- Equalize the symbols in the middle of the channel window (16 symbols): the channel per comb carrier from the
+  scattered pilots, whose signs and size are known, and a smooth fit through them (worked out once per pilot cycle of
+  4 symbols), which gives the scale and the 180° too; 16QAM decisions at ±0.67.
 - Frames: a run of 13 QPSK-like symbols starts a frame 3 symbols earlier; picture symbols (after the 17-symbol
   preamble, not QPSK-like) give their cells from the highest carrier down, XORed with the pattern; a frame is
   delivered at its 426th symbol, only if its preamble was seen while locked.

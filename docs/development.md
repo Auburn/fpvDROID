@@ -915,10 +915,13 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   DC, those not received) are on the line between their neighbours. The size and the 180 degrees come with it, so the
   running mean of the cells' power, the continual pilots' vote per half band and Combine's agreement of the antennas'
   signs are gone, and a fall or rise of the signal is followed within 8 symbols.
-  Only pilots that were received count (`FrontEnd::kHeard`: the symbol's carriers have twice the empty ones' power): a
-  placeholder's or a deep fade's shrank the average for the symbols beside them (a bank lost: 0.77 of a 540p90 crop
+  Only pilots that were received count (`FrontEnd::kHeard`, `kFallen`: a symbol whose carriers have under twice the empty
+  ones' power, and under half of what the symbols received lately had, is noise): a placeholder's or a deep fade's shrank the average for the symbols beside them (a bank lost: 0.77 of a 540p90 crop
   frame right). And such a symbol is a lost one to its frame (`frame_symbol`): judged like the others, one of noise that
-  passed for the other kind moved every cell after it by a symbol.
+  passed for the other kind moved every cell after it by a symbol. Both are asked, since another transmitter on the empty
+  carriers alone reads as noise over the signal: with a bare carrier there 20 dB under the VTX, or 6 MHz of noise 12 dB
+  under it, the first test alone took every symbol for a lost one and gave 0 of 60 frames (22 of 60 with the noise),
+  where all 60 come with both, as before (720p60 and 540p90, 0.5 s each; `a_carrier_on_the_empty_centre`).
   Measured (cells wrong, main ff8e6643 / with this; antenna A; the mean of four recordings, 720p60, 1080p30, 540p90 and
   540p60, 0.6 s each, against main's decode of them as recorded; an echo 0.28 us late added, then white noise):
 

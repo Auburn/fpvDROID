@@ -13,20 +13,21 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <complex>
+#include <span>
 
 namespace hdz {
 
-// The scattered pilots' size against the picture cells' mean (root mean square). (MEASURED: 1.324 to 1.336.)
+// The pilots' size against the picture cells' mean (root mean square). (MEASURED: 1.324 to 1.336.)
 inline constexpr float kPilotSize = 4.0f / 3;
 
-// Their signs, by comb carrier: the pseudo-random sequence s[c] = s[c - 2] ^ s[c - 11] over the band's carriers from
-// -444 on (1: negative), of which the comb carriers have every eighth. It is DVB-T's pilots' sequence, and the
-// continual pilots' measured signs (tables.h PILOT_SIGNS) are its bits as well, all 24; they are of the same size.
-inline constexpr std::array<float, 112> kPilotSign = [] {
-  bool s[889] = {0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1};
-  for (int c = 11; c < 889; c++) s[c] = s[c - 2] != s[c - 11];
-  std::array<float, 112> sign{};
-  for (int n = 0; n < 112; n++) sign[n] = s[8 * n] ? -1.0f : 1.0f;
+// Their signs, by carrier from -444 on: the pseudo-random sequence s[c] = s[c - 2] ^ s[c - 11] (1: negative), DVB-T's
+// pilots' sequence. The scattered pilots have every eighth of it, the continual ones (tables.h PILOTS) theirs.
+inline constexpr std::array<float, 889> kPilotSign = [] {
+  std::array<bool, 889> s{0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1};
+  for (size_t c = 11; c < s.size(); c++) s[c] = s[c - 2] != s[c - 11];
+  std::array<float, 889> sign{};
+  for (size_t c = 0; c < s.size(); c++) sign[c] = s[c] ? -1.0f : 1.0f;
   return sign;
 }();
 
@@ -45,10 +46,11 @@ struct AdapterDc {
   float undo(float c) const { return q > 0 ? -std::clamp(q / (c - at), -kMost, kMost) : 0.0f; }
 };
 
-// The scattered pilots of the symbols around one, their signs taken off, summed by comb carrier; and how many each sum
-// has
-struct PilotSums {
-  float re[112], im[112], count[112];
+// A symbol whose scattered pilots count: its band, carriers -444 to 444, and the quarter of the comb they are on (comb
+// carriers ph, ph + 4 ...).
+struct PilotSymbol {
+  const std::complex<float> *band;
+  int ph;
 };
 
 // Of the band's carriers from -444 on (8 per comb gap; the last 7 are past the band):
@@ -56,13 +58,14 @@ struct Channel {
   static constexpr int N = 896;
   float g_re[N], g_im[N];  // what a carrier is multiplied by to be the cell sent, the cells' mean power being 1
   float a2[N];             // the channel's power there, as the pilots have it (kPilotSize^2 of the cells')
-  float power;             // its mean over the comb carriers
+  float power;             // its mean over the comb carriers; 0: none (channel_gain)
 };
 
-// The channel from the pilots' sums over the channel window, with the adapter's DC at dc. The DC filter is taken out of
-// the gains; a2 is the channel without it (it is the same on both antennas' carriers, at the one DC their shared
-// synthesizer gives them, so it would not move the weights between them). False, and `out` left as it is, when the
-// sums have no two comb carriers next to each other: too few of the window's symbols were received.
-bool channel_gain(const PilotSums &sums, AdapterDc dc, Channel &out);
+// The channel from the pilots of `symbols`: those received of the symbols around the ones it is for, with the
+// adapter's DC at dc. The DC filter is taken out of the gains; a2 is the channel without it (it is the same on both
+// antennas' carriers, at the one DC their shared synthesizer gives them, so it would not move the weights between
+// them). When too few were received to have two comb carriers next to each other, power and a2 are 0 and the gains stay
+// the last ones: the symbols they are for are noise.
+void channel_gain(std::span<const PilotSymbol> symbols, AdapterDc dc, Channel &out);
 
 }  // namespace hdz

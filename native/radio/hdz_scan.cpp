@@ -46,8 +46,7 @@ std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<flo
   // band if they show neither
   const size_t probe = std::min(x.size(), hdz::BandProbe::kPairs);
   const hdz::Band band = hdz::band_shown(probe, [&](size_t i) { return x[i]; }).value_or(hdz::Band::Wide);
-  hdz::FrontEnd fe(shift_hz, hdz::kAvgCycles, 1, band,
-                   hdz::kDcCornerHz);  // (the adapter's DC filter taken out, as the watch has it)
+  hdz::FrontEnd fe(shift_hz, 1, band, hdz::kDcCornerHz);  // (the adapter's DC filter taken out, as the watch has it)
   fe.push(iq.data(), x.size(), [](const uint8_t *, size_t, const hdz::Mode &, int, int) {});
   const hdz::Status st = fe.status();
   KP_LOGI("scan: HDZero %s %.0f MHz (carrier %+.2f MHz of the centre%s) -> %s evm %.1f dB", t.ch.name, t.ch.hz / 1e6,

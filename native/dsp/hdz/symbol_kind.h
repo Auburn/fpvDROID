@@ -56,7 +56,7 @@ class SymbolKinds {
   // as far: a 16QAM symbol turned by 45 degrees reads as the header's kind, one of the header's kind turned by 30 as
   // 16QAM, and either in a fade's dip near 0. So each rule goes by it only where it is sure.
 
-  // look: how many symbols have come after one when it is asked about (FrontEnd look_)
+  // look: how many symbols have come after one when it is asked about (FrontEnd: kLook)
   explicit SymbolKinds(int look) : came_(size_t(look) + 3) { reset(); }
   void reset() {
     std::fill(std::begin(share_), std::end(share_), CLEAN), mid_ = CLEAN, since_ = 0;
