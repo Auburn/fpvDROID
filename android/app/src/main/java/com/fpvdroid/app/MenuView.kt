@@ -264,7 +264,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         group.addView(statusLine, LinearLayout.LayoutParams(-1, dpi(STATUS_ROW_DP)))
         body.addView(rail, LinearLayout.LayoutParams(dpi(RAIL_DP), -1))
         body.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(12f) })
-        group.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        group.addView(body, LinearLayout.LayoutParams(-1, 0, 1f).apply { gravity = Gravity.CENTER_HORIZONTAL })
         addView(group, LayoutParams(-1, -1, Gravity.CENTER))
         // over the closed menu, the whole screen, so that its Record button receives its own taps (where it lies:
         // placeInfo); a touch anywhere else goes through it
@@ -314,10 +314,24 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val ends = (base * VERTICAL_MARGIN).roundToInt()
         group.setPadding(max(base, cutLeft + dpi(8f)), ends, max(base, cutRight + dpi(8f)), ends)
         // Calculate after setPadding: cutout changes and the first measure pass must use current insets.
-        val railWidth = if (tablet) {
-            val inside = (lp.width - group.paddingLeft - group.paddingRight).coerceAtLeast(0)
-            (inside * TABLET_RAIL_FRACTION).roundToInt()
-        } else dpi(RAIL_DP)
+        val inside = (lp.width - group.paddingLeft - group.paddingRight).coerceAtLeast(0)
+        val railWidth = if (tablet) (inside * TABLET_RAIL_FRACTION).roundToInt() else dpi(RAIL_DP)
+        val bodyLp = body.layoutParams as LinearLayout.LayoutParams
+        val cardLp = (body.getChildAt(1).layoutParams as LinearLayout.LayoutParams)
+        if (tablet) {
+            val cardWidth = (inside - railWidth - dpi(12f)).coerceAtLeast(0).coerceAtMost(TABLET_CARD_MAX_PX)
+            bodyLp.width = railWidth + dpi(12f) + cardWidth
+            bodyLp.gravity = Gravity.CENTER_HORIZONTAL
+            cardLp.width = cardWidth
+            cardLp.weight = 0f
+        } else {
+            bodyLp.width = -1
+            bodyLp.gravity = Gravity.CENTER_HORIZONTAL
+            cardLp.width = 0
+            cardLp.weight = 1f
+        }
+        body.layoutParams = bodyLp
+        card.layoutParams = cardLp
         (body.getChildAt(0).layoutParams as LinearLayout.LayoutParams).width = railWidth
         placeInfo(MeasureSpec.getSize(w), MeasureSpec.getSize(h))
         val cardHeight = lp.height - group.paddingTop - group.paddingBottom - dpi(STATUS_ROW_DP)
@@ -921,6 +935,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** Tablets scale density by at most 1.2 ([uiScale]) and spend the remaining width on the preview. */
         const val TABLET_MIN_WIDTH_DP = 600
         const val TABLET_RAIL_FRACTION = 0.36f
+        /** Maximum width of the settings card on tablets in pixels; narrower screens use the available space. */
+        const val TABLET_CARD_MAX_PX = 800
         const val TABLET_TILE_MAX_DP = 140f
         /** Maximum menu height on phones (dp); tablets use the available display height. */
         const val HEIGHT_DP = 470f
