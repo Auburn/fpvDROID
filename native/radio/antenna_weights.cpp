@@ -62,7 +62,9 @@ void AntennaWeights::Sum::add(v4f x) {
   d += x * __builtin_shufflevector(x, x, 3, 2, 1, 0);
 }
 
-AntennaWeights::Cov AntennaWeights::Sum::cov() const { return {p[0] + p[1], p[2] + p[3], cd(c[0] + c[1], d[1] - d[0])}; }
+AntennaWeights::Cov AntennaWeights::Sum::cov(double bins) const {
+  return {p[0] + p[1] + kLeastNoise * bins, p[2] + p[3] + kLeastNoise * bins, cd(c[0] + c[1], d[1] - d[0])};
+}
 
 AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _carrier(carrier_hz / 1e6) {
   const double step = _fs / kN;  // MHz a bin
@@ -92,7 +94,7 @@ void AntennaWeights::next(const Look &x) {
     for (Group &g : _groups)
       for (int k = g.first; k < g.end; k++) g.now.add(bins[k]);
   }
-  _signal.toward(band.cov(), _signal.aa + _signal.bb > 0 ? kFollow : 1);
+  _signal.toward(band.cov(static_cast<double>(_band.size() * kStretches)), _blocks > 0 ? kFollow : 1);
   _blocks++;
   if (++_looks == kLearnEvery || _blocks <= kSettle) {
     learn_noise();
@@ -124,8 +126,7 @@ void AntennaWeights::learn_noise() {
   Cov all, known;
   double total = 0;
   for (size_t i = 0; i < _groups.size(); i++) {
-    now[i] = _groups[i].now.cov();
-    now[i].aa += kLeastNoise * bins * looks * kStretches, now[i].bb += kLeastNoise * bins * looks * kStretches;
+    now[i] = _groups[i].now.cov(bins * looks * kStretches);
     _groups[i].now = {};
     total += now[i].aa + now[i].bb;
     all.add(now[i], 1), known.add(_groups[i].noise, 1);
@@ -202,11 +203,10 @@ AntennaWeights::Cov AntennaWeights::noise_that_counts() const {
 }
 
 void AntennaWeights::solve() {
-  if (!(_signal.aa + _signal.bb > 0)) return;  // (silence: the weights stay)
   const Best w = best(_signal, noise_that_counts());
   _over = w.over;
   const double size = std::abs(w.a) + std::abs(w.b);
-  if (!(size > 0)) return;
+  if (!(size > 0)) return;  // (none is better than another: they stay)
   const cd o = mul(std::conj(w.a), cd(_w.a)) + mul(std::conj(w.b), cd(_w.b));
   const double along = std::abs(o);
   const cd turn = along > 1e-9 * size ? o / (along * size) : cd(1 / size);

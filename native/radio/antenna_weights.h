@@ -96,11 +96,11 @@ private:
     double over;
   };
   static Best best(const Cov &t, const Cov &n);
-  // ... summed up over bins, each as Look has a sample.
+  // ... summed up over bins, each as Look has a sample. cov(): so many bins', with the least noise a path can have in each.
   struct Sum {
     v4f p{}, c{}, d{};
     void add(v4f x);
-    Cov cov() const;
+    Cov cov(double bins) const;
   };
   // A stretch of the spectrum with nothing in it but noise (it does not reach over 0 Hz).
   struct Group {

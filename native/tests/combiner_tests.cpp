@@ -418,7 +418,7 @@ static cf sample_of(const IqBlock &x, size_t i) {
 }
 
 // Combining in 16-bit floats (an arm64 core that has them) makes the stream combining in 32-bit floats makes, but for
-// each sample's rounding: 60 dB under the stream and more in the middle block and 58 in any (66 and 62 as measured). The
+// each sample's rounding: 60 dB under the stream and more in the middle block and 58 in any (66 and 59 as measured). The
 // weights are the same, worked out in 32-bit floats either way. Of strong paths, weak ones, paths that jump up and down
 // 40 dB, a carrier past the ADC's range, and with one path or both silent; the paths in step and apart either way; calls of
 // a bank and of less; across a cut(); and with every fifth call made the 32-bit way, as the radio's are when something wants the paths laid out.

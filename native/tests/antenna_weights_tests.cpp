@@ -175,13 +175,15 @@ static void combining_adds_up_two_paths_of_unrelated_noise() {
 
 // An antenna that hears nothing of the transmitter still has the shared noise, which is taken off the other's.
 static void combining_uses_an_antenna_without_a_signal() {
-  // (or not even noise: a path that is silent is left out, and the other is read for what it is)
+  // (or not even noise: a path that is silent is left out, and the other reads as it does beside one that is not)
   OnAir o = on_air({.amp = {steady(6), steady(6)}, .noise = {steady(0), steady(0)}}, 80 * kBank, 125);
+  Combiner beside({40e6, 0}), c({40e6, 0});
+  feed(beside, o.t);
   std::fill(o.t.b.begin(), o.t.b.end(), cf{});
-  Combiner c({40e6, 0});
   const std::vector<cf> out = feed(c, o.t);
   const Combiner::Stats s = c.take_stats();
-  CHECK(std::abs(s.snr_a_db - 5) < 1.5 && s.snr_b_db < -50 && s.b_share < 0.01 && std::abs(s.snr_c_db - s.snr_a_db) < 0.1);
+  CHECK(std::abs(s.snr_a_db - beside.take_stats().snr_a_db) < 0.3 && s.snr_b_db < -30 && s.b_share < 0.01 &&
+        std::abs(s.snr_c_db - s.snr_a_db) < 0.1);
   CHECK(carrier_over_rest(out, 0, o.carrier, 40 * kBank, 80 * kBank) > 5.7);
   for (const int without : {0, 1}) {
     Air k{.amp = {steady(0), steady(0)}, .noise = {steady(0), steady(0)}, .turn = 1, .shared = 0.72, .shared_turn = 2.5};
