@@ -260,6 +260,8 @@ class FrontEnd {
   std::vector<float> fr_, fi_, tr_[2], ti_[2];  // one symbol, real and imaginary parts apart: before and after the FFT
   std::vector<float> cr_, ci_;            // a ramp of rotations
   std::vector<double> pow_bins_;
+  std::vector<std::complex<double>> turn_bins_;  // ... and each bin's turn from symbol to symbol, summed (acquire)
+  std::vector<std::complex<float>> last_bins_;   // ... from this: the symbol before, each antenna's
   double pow_avg_ = 0;           // mean data power after the channel, running
 
   uint64_t last_frame_sym_ = 0;  // symbol that completed the last frame the sync side saw counted (or 0 at lock)

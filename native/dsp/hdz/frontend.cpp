@@ -19,6 +19,12 @@ namespace {
 
 using cf = std::complex<float>;
 constexpr int SEARCH_SYMS = 64;           // symbols whose power lines the band up with the mask
+// Whole carriers from its channel that a VTX is looked for: +-845 kHz (the narrow band: 530), 145 parts per million at
+// 5.8 GHz. Two whoops sat 180 and 680 kHz off (MEASURED).
+constexpr int SEARCH_CARRIERS = 32;
+// The share of the pilots' power that must keep its phase over those symbols: 0.64 to 0.93 at the locks of three
+// recordings, two of them too weak for a picture (MEASURED); about 0.11 on carriers that are not pilots.
+constexpr double PILOTS_SEEN = 0.35;
 constexpr int HOLD = 512;                 // symbols (20 ms) without pilot coherence before the lock is given up
 constexpr int UNREAD = 8;                 // symbols in a row the equalizer cannot read before the cyclic prefix is asked ...
 constexpr int UNREAD_EVERY = 64;          // ... and again every so many while that goes on
@@ -251,24 +257,42 @@ bool FrontEnd::acquire() {
   // empty centre carriers up with the mask
   std::vector<double> &p = pow_bins_;
   std::fill(p.begin(), p.end(), 0.0);
+  // and what each bin's value turns by from one symbol to the next, summed: the continual pilots are the same every
+  // symbol, so theirs add up to their power, where the data's come to an eighth of it (64 symbols of random points)
+  std::vector<std::complex<double>> &turn = turn_bins_;
+  turn.assign(N, 0.0);
+  std::vector<cf> &last = last_bins_;
+  last.assign(size_t(ants_) * N, cf(0));
   const double cfo_before = cfo_;
   cfo_ = fine, nco_at_ = double(a), nco_phase_ = 0;  // fft_symbol takes `fine` out as it does the carrier when tracking
   for (int s = 0; s < SEARCH_SYMS; s++) {
     fft_symbol(double(a + best_i + uint64_t(s) * T));
     for (int x = 0; x < ants_; x++)
-      for (int n = 0; n < N; n++) p[n] += tr_[x][n] * tr_[x][n] + ti_[x][n] * ti_[x][n];
+      for (int n = 0; n < N; n++) {
+        const cf now_n(tr_[x][n], ti_[x][n]);
+        p[n] += std::norm(now_n);
+        if (s) turn[n] += std::complex<double>(now_n * std::conj(last[size_t(x) * N + n]));
+        last[size_t(x) * N + n] = now_n;
+      }
   }
   cfo_ = cfo_before;  // (a failed search leaves the status as it was)
+  // The shift that puts the pilots' carriers on bins that keep their phase. (By the band's power against the empty
+  // centre's alone, as before, a weak antenna's lock came 4 carriers off: MEASURED on a recording at -7 dB EVM.)
   int best_d = 0;
-  double best_score = -1e300, occ = 0, hole = 0;
-  for (int d = -6; d <= 6; d++) {
-    double o = 0, h = 0;
-    for (int i = 0; i < LAY.n_occupied; i++) o += p[(LAY.occupied[i] + 1 + d) & (N - 1)];
-    for (int i = 0; i < LAY.n_hole; i++) h += p[(LAY.hole[i] + 1 + d) & (N - 1)];
-    o /= LAY.n_occupied, h /= LAY.n_hole;
-    if (o - h > best_score) best_score = o - h, best_d = d, occ = o, hole = h;
+  double best = -1, occ = 0, hole = 0;
+  for (int d = -SEARCH_CARRIERS; d <= SEARCH_CARRIERS; d++) {
+    double c = 0;
+    for (int i = 0; i < 24; i++) {
+      const int n = (PILOTS[i] + 1 + d) & (N - 1);
+      c += std::abs(turn[n]) / (p[n] + 1e-30);
+    }
+    if (c > best) best = c, best_d = d;
   }
-  if (!(hole < 0.25 * occ)) {  // no empty centre where the mask puts it: wrong offset, or not HDZero
+  for (int i = 0; i < LAY.n_occupied; i++) occ += p[(LAY.occupied[i] + 1 + best_d) & (N - 1)];
+  for (int i = 0; i < LAY.n_hole; i++) hole += p[(LAY.hole[i] + 1 + best_d) & (N - 1)];
+  occ /= LAY.n_occupied, hole /= LAY.n_hole;
+  // no pilots anywhere the search reaches, or no empty centre between them: not HDZero, or a VTX too far off
+  if (best < 24 * PILOTS_SEEN || !(hole < 0.25 * occ)) {
     acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
   }

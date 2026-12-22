@@ -877,8 +877,9 @@ switch freely without the damage. Known limit: an antenna that reads above 20 dB
   where what aliases onto the band starts; −0.8 dB at 11.5 MHz and −1.3 dB at the outermost carrier, which the
   equalizer takes out with the channel).
 - Acquire: `ofdm.cp_start` over 200 symbols (prefix timing, fine carrier; metric ≥ 0.5), then the whole-carrier
-  offset from 64 symbols' power against the band and the empty centre (±6 carriers; refused unless the centre
-  is below a quarter of the band's power).
+  offset over 64 symbols: the shift, of ±32 carriers (±845 kHz, narrow ±530), that puts the 24 continual pilots on
+  bins that keep their phase from symbol to symbol. Refused unless 0.35 of the pilots' power does, and unless the
+  empty centre is below a quarter of the band's power.
 - Track, per symbol: FFT with the window 8 samples inside the prefix; common phase and timing slope from the 24
   continual pilots against their running reference; the slope drives a timing loop (PI: symbol period, so
   clock offset), the phase steps a carrier loop (less the 2π × advance / 1024 the transmitter's centre being
