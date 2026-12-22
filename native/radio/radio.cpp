@@ -605,9 +605,10 @@ void Radio::demod_loop() {
     bank.holes.runs(bank.iq.size(), [&](size_t from, size_t to, bool hole) {
       if (hole) blk.holes[k++] = bank.fe->reached(from, to);
     });
+    busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
+    _decq.wait_for_room(_stop);
     _decq.push(std::move(blk));
     _demodq.recycle(std::move(bank));
-    busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
     if (const int64_t t = now_ms(); t - t0 >= 1000) {
       if (cores.look()) _cores_back++;  // (as the DSP thread's; here with the first bank after a pause)
       std::lock_guard<std::mutex> l(_m);

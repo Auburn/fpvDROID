@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <tuple>
@@ -53,6 +54,15 @@ public:
       recycle(std::move(dropped));
     });
   }
+  // Demod thread, ahead of a push(): a full queue is given the time to get room. After a stall of all the app's
+  // threads the two ahead of the decoder are through what has waited in half the time it takes (LG G7: 101 blocks
+  // were lost here to one touch of the screen). But a decoder too slow for the stream would only get further behind:
+  // kCatchUp after the queue was last less than half full it is waited for no longer, and loses the oldest.
+  static constexpr std::chrono::milliseconds kCatchUp{200};
+  void wait_for_room(const std::atomic<bool> &stop) {
+    if (_q.size() < kCap / 2) _roomy = std::chrono::steady_clock::now();
+    _q.wait_for_room(_roomy + kCatchUp, stop);
+  }
   // Decode thread: the oldest block, waiting up to wait_ms for one (or for wake() with stop set). False: none.
   bool pop(DemodBlock &out, int wait_ms, const std::atomic<bool> &stop) { return _q.pop(out, wait_ms, stop); }
   // Decode thread: a decoded block's buffers, for blank().
@@ -64,6 +74,7 @@ public:
 
 private:
   ThreadQueue<DemodBlock> _q{kCap};
+  std::chrono::steady_clock::time_point _roomy{};  // wait_for_room(): when it was last less than half full
   Pool<std::pair<std::vector<float>, std::vector<uint8_t>>> _pool{kPool};
 };
 

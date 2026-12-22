@@ -32,8 +32,8 @@ struct DemodBank {
 // loses a block (DecodeQueue): its samples are lost before the bank after it.
 class DemodQueue {
 public:
-  // Banks: 100 ms at 40 MS/s, as many as wait for the DSP thread (Radio::_qcap). Android stops a thread for some tens of
-  // ms as it takes its cores off it (a touch, another app in front), and with room for 13 ms 122 and 224 banks were lost
+  // Banks: 100 ms at 40 MS/s, as many as wait for the DSP thread (Radio::_qcap). Android stops the app's threads for
+  // some tens of ms now and then (a touch, another app in front), and with room for 13 ms 122 and 224 banks were lost
   // to that within a minute (LG G7).
   static constexpr size_t kCap = 512;
   static constexpr size_t kPool = 128;  // buffers kept for reuse

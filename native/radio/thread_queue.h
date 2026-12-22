@@ -67,6 +67,11 @@ public:
     }
     _cv.notify_one();
   }
+  // The writer waits until there is room, but not past `until` (nor after wake() with stop set).
+  void wait_for_room(std::chrono::steady_clock::time_point until, const std::atomic<bool> &stop) {
+    std::unique_lock<std::mutex> l(_m);
+    _room.wait_until(l, until, [&] { return _q.size() < _cap || stop; });
+  }
   // The oldest entry, waiting up to wait_ms for one (or for wake() with stop set). False: none.
   bool pop(T &out, int wait_ms, const std::atomic<bool> &stop) {
     {
@@ -79,11 +84,12 @@ public:
     _room.notify_one();
     return true;
   }
-  // A pop() that is waiting looks at its stop flag again. (Through the lock: a pop() between its look at the flag and
-  // its wait is not missed.)
+  // A pop() or a wait_for_room() that is waiting looks at its stop flag again. (Through the lock: one between its look
+  // at the flag and its wait is not missed.)
   void wake() {
     { std::lock_guard<std::mutex> l(_m); }
     _cv.notify_all();
+    _room.notify_all();
   }
   void clear() {
     std::lock_guard<std::mutex> l(_m);

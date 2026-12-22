@@ -535,6 +535,38 @@ static void queue_full_carries_the_lost_samples_on() {
   }
 }
 
+// A decoder that is behind for a moment loses nothing: the writer waits for it while it catches up
+// (DecodeQueue::wait_for_room). One that never does is waited for no longer than kCatchUp, and loses the oldest from
+// then on, the writer at its own pace again.
+static void queue_waits_for_a_decoder_that_catches_up() {
+  using Clock = std::chrono::steady_clock;
+  std::atomic<bool> stop{false};
+  {
+    DecodeQueue q;
+    size_t had = 0;
+    std::thread reader([&] {  // (comes 20 ms late, and is through three times the queue in some 20 ms more)
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      for (DemodBlock b; had < 3 * DecodeQueue::kCap && q.pop(b, 1000, stop); had++)
+        if (had % 16 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    for (size_t i = 0; i < 3 * DecodeQueue::kCap; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
+    reader.join();
+    CHECK(q.dropped() == 0 && had == 3 * DecodeQueue::kCap);
+  }
+  DecodeQueue q;
+  const auto t0 = Clock::now();
+  for (size_t i = 0; i < 3 * DecodeQueue::kCap; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
+  const auto took = Clock::now() - t0;
+  CHECK(q.dropped() == 2 * DecodeQueue::kCap && took >= DecodeQueue::kCatchUp / 2 && took < 3 * DecodeQueue::kCatchUp);
+  // told to stop, it waits for nothing
+  DecodeQueue full;
+  for (size_t i = 0; i < DecodeQueue::kCap; i++) full.wait_for_room(stop), full.push(block(full, 0));
+  stop = true;
+  const auto t1 = Clock::now();
+  full.wait_for_room(stop);
+  CHECK(Clock::now() - t1 < DecodeQueue::kCatchUp / 2);
+}
+
 static void queue_buffers_go_round() {
   DecodeQueue q;
   const std::atomic<bool> stop{false};
@@ -1408,6 +1440,7 @@ int main() {
   queue_in_order();
   queue_full_loses_the_oldest_and_keeps_its_gap();
   queue_full_carries_the_lost_samples_on();
+  queue_waits_for_a_decoder_that_catches_up();
   queue_buffers_go_round();
   banks_for_the_demod_thread();
   queue_pop_gives_up_when_told_to_stop();
