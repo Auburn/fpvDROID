@@ -761,6 +761,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         p.addView(toggle(R.string.auto_levels, R.string.auto_levels_detail, s.autoLevels) { s.autoLevels = it })
         p.addView(divider(context))
+        p.addView(toggle(R.string.noise_filter, R.string.noise_filter_detail, s.noiseFilter) { s.noiseFilter = it })
+        p.addView(divider(context))
         maxHzRow = toggle(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
         p.addView(maxHzRow)
         p.addView(divider(context))

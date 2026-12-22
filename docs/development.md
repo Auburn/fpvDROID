@@ -127,15 +127,26 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   fifth less of the decoder's time on a phone) and smooth lines (no stair steps, no shimmer). Both are on by
   default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
-  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as it was a frame ago, two frames in a row
-  at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise from
-  end to end (a dropout) is held the same way however many there are. Off saves its share of the decoding (on a PC
-  about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
+  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
+  a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
+  from end to end (a dropout) is held the same way however many there are. The picture before is the other field's,
+  a 60th of a second old. A line with samples lost shows it too, with the switch off as well. Off saves its share of
+  the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
   widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
-  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. Two more are about the delay
-  itself. **Max screen Hz**
+  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
+  default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
+  signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
+  mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr
+  110 to 140). How far it goes is set by the colour path's noise over the bursts (`BurstLock::noise`): next to nothing
+  on a clean signal. The colour (`NoiseFilter::colour`) is smoothed along the line and down the field over neighbours
+  of the same brightness and colour. Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
+  a half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
+  differ by no more than noise. So edges, grass and OSD text stay. MEASURED (2026-12-22, LG G7, `kp_replay --comb
+  --smooth --hold-torn --auto-levels` on a Cortex-A75, five rounds by turns, ms of decode() per second of video): on a
+  noisy signal (26 dB CNR) 401 -> 457 (+14 %), on a clean one 386 -> 404 (+5 %); with the comb in 32-bit floats,
+  noisy, 519 -> 603 (+16 %). Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
@@ -161,7 +172,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
-  phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
+  phase carried through the change; the combiner's own work is about a third of Combine's (`kp_combiner_tests
   --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
   repaired whole; without it, of the path not in use only the eighth that is judged is read (but for the live SNR's
   12 ms every half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A
@@ -1563,20 +1574,25 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 
 ## Layout
 
-- `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, the
-  hold and channel filter for a weak signal (and the colour evened out behind that filter), the colour reference,
-  the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) and deinterlacing in files of their own), the adapter's DC
-  filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
-  (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
+- `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, when
+  each line begins (`line_clock.cpp`: its hsync's own edge, and how far the grid of lines goes to it), the
+  hold and channel filter for a weak signal (and the colour evened out behind that filter), the levels a noisy
+  signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
+  lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
+  in bands of wrong brightness), the colour reference, the luma and colour filters,
+  line drawing, the whole-line comb (`line_separator.cpp`) with the noise filter (`noise_filter.cpp`), and
+  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
+  pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
+  once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
   watch's banks, from both antennas to the decode thread (`radio_watch.cpp`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
-  combining (`combine.cpp`; its estimate of signal and noise, and the reading it takes of a signal too weak for
-  that, `m2m4.h`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
-  screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
+  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them;
+  its estimate of signal and noise, and the reading it takes of a signal too weak for that, `m2m4.h`); when 40
+  MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
+  samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
   of their own, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
@@ -1814,10 +1830,11 @@ not the same at every gain: what was measured at each gain is kept for it), when
 when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
 that close wants the gain set by hand).
 
-**The analog front end and the comb in 16-bit floats** (`native/dsp/half_mixer.h` `FrontEnd::HalfMixer`,
-`channel_filter.cpp` `ChannelFilter::run16`, `demod.cpp` `discriminate16`, `line_separator.cpp` `onto_grid16` to
-`draw16`, `native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16
-(`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
+**The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
+`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and the
+noise filter's in `noise_filter.cpp`, which are written once for both arithmetics, `native/dsp/half.h`, which
+HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
+LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
 A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
 32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the
 discriminator (at 20 MS/s the channel filter alone, from the mixer's 32-bit samples to a 32-bit discriminator).
@@ -1826,9 +1843,9 @@ discriminator divides by an estimate of the reciprocal and one step. Its output 
 sync, the levels and the notch chain (the comb filter off). With the comb filter on, a line is 16-bit from the
 pixel grid to its pixels (0 at blanking, 1 at white: an eighth of an 8-bit level at white, finer the darker),
 but for the sums that run along a noisy signal's calm colour. Every other machine (the PC, the browser) is
-32-bit throughout: there is no 16-bit path in plain C++, so the desktop tests run the 32-bit one, and the 16-bit
+32-bit throughout: nothing builds for 16-bit there, so the desktop tests run the 32-bit path, and the 16-bit
 one is tested on arm64: `kp_demod_tests` (each test in both arithmetics, and the two against each other),
-`kp_decoder_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one level apart at the most) and
+`kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one or two levels apart at the most) and
 `kp_weak_signal_tests`, the static arm64 programs on a phone (a minute; under `qemu-aarch64-static` the last
 takes the better part of an hour). The log says which a watch has (`video: the front end's mixer, halfband,
 channel filter and discriminator in 16-bit floats`); `kp_replay --demod-float` (`half_floats` off) runs the
@@ -1856,21 +1873,25 @@ clean NTSC colour 194 -> 163 and 467 -> 346 (both together -23 %), a live PAL re
 254 (-14 %), the weak flight recording 258 -> 224 and 376 -> 329 (-13 %); Cortex-A55 684 -> 474 and 1582 -> 1130
 (-29 %), 678 -> 468 and 954 -> 830 (-20 %), 903 -> 694 and 1312 -> 1130 (-18 %). These two are not timed on the
 Pixel 8 Pro.
-**Combine in 16-bit floats** (`Combiner::process(BothPaths &, ...)`, `native/radio/combine_half.h`,
-`native/radio/bank_paths.h`): with both antennas combined at 40 MS/s on such a core, and nothing that wants the
-paths laid out (Blind spot repair at work, a bank with holes, the live SNR's reading now and then), the samples go
-from the bank's words as integers into a 16-bit combiner and on into the mixer (`FrontEnd::demod` of 16-bit
-samples), with no 32-bit stream between. Best, 20 MS/s and every other machine combine in 32-bit. A path's powers
-and fourth powers do not fit one 16-bit scale from a weak signal to a strong one, so each path's block of 1024 is
-counted in a unit of its own, a power of two; the sums are 16-bit over 64 samples, then 32-bit; the estimates and
-weights are the 32-bit combiner's code. MEASURED (2026-12-21, LG G7, three two-antenna recordings, by turns with
-the 32-bit combiner, ms per second of 40 MS/s signal): Cortex-A75, combining 280 -> 190 (-32 %), with demod()
--23 to -26 %, with decode() too -13 to -17 %; Cortex-A55, combining 870-886 -> 494-518 (-42 %), -26 to -31 % and
--14 to -20 %. The samples' rounding is 66 dB or more under the stream; the weights' is up to 50 dB under it on a
-clean signal (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_radio_tests`, on arm64 only). On six
-recordings the frames, losses and holds are the same and the locked lines within 0.06 points; pictures of the
-strong ones are 55 to 61 dB PSNR from the 32-bit combiner's (the middle frame), of the weak ones 16 to 47 dB, where
-the 32-bit combiner's own with noise of 0.02 of an ADC step added are 17 to 34 dB. Not timed on the Pixel 8 Pro.
+**Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
+`native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined at 40 MS/s on such a
+core, and nothing that wants the paths laid out (Blind spot repair at work, a bank with holes, the live SNR's
+reading now and then), the samples go from the bank's words as integers into a 16-bit combiner and on into the
+mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
+Best, 20 MS/s and every other machine combine in 32-bit. A path's powers and fourth powers do not fit one 16-bit
+scale from a weak signal to a strong one, so each path's block of 1024 is counted in a unit of its own, a power
+of two; it goes by the path's DC as well as by its samples, because a strong carrier near the stream's centre
+can leave a DC far over the noise the path has gone to
+(`combining_in_16_bit_floats_after_a_strong_carrier_is_gone`). The sums are 16-bit over 64 samples, then 32-bit;
+the estimates and weights are the 32-bit combiner's code. MEASURED (2026-12-21, LG G7, three two-antenna
+recordings, by turns with the 32-bit combiner, ms per second of 40 MS/s signal): Cortex-A75, combining 280 ->
+190 (-32 %), with demod() -23 to -26 %, with decode() too -13 to -17 %; Cortex-A55, combining 870-886 -> 494-518
+(-42 %), -26 to -31 % and -14 to -20 %. The samples' rounding is 66 dB or more under the stream; the weights' is
+up to 50 dB under it on a clean signal (`combining_in_16_bit_floats_makes_the_32_bit_stream` in
+`kp_combiner_tests`, on arm64 only). On six recordings the frames, losses and holds are the same and the locked
+lines within 0.06 points; pictures of the strong ones are 55 to 61 dB PSNR from the 32-bit combiner's (the
+middle frame), of the weak ones 16 to 47 dB, where the 32-bit combiner's own with noise of 0.02 of an ADC step
+added are 17 to 34 dB. Not timed on the Pixel 8 Pro.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 
@@ -1893,7 +1914,7 @@ build/desktop/kp_replay rec-1_b.cs16   # its path B: rate and centre from rec-1.
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_LEAD_NS=146 build/desktop/kp_sim --watch 5769 --diversity   # path B 146 ns ahead of A: the combiner measures and undoes it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --best   # Diversity Best: the antenna in use and its changes every second
-build/desktop/kp_radio_tests --time   # what the combiner costs a sample, combining and in Best
+build/desktop/kp_combiner_tests --time   # what the combiner costs a sample, combining and in Best
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --sweep 5635 5955   # the Spectrum tab's sweep: its band picture every second
 #   (the simulated receiver moves the recording with no chip filter, so this picture's floor stands up to 2.8 dB high at
 #   every step's centre, every 15 MHz: BandMap takes out the chip's 40 MS/s passband, which the simulator never put in)

@@ -91,6 +91,12 @@ struct Calm {
   int cells = 0;    // along the line: the mean over so many cells either side (a cell: a few pixels)
 };
 
+// How noisy a line's colour path is, and how far that is filtered away (PictureOpts::noise_filter, noise_filter.h).
+struct LineNoise {
+  float filter = 0;  // 0: not at all (the line is drawn as it comes), 1: whole
+  float power = 0;   // a sample, mean square, MHz^2 (as Burst::noise, over the last lines)
+};
+
 // What the burst lock makes of a line: whether it is in colour, and the reference its colour is drawn against. Both
 // ways of drawing a line take it (LineDrawer::draw, LineSeparator::refer).
 struct LineColour {
@@ -99,6 +105,7 @@ struct LineColour {
   double phase = 0;         // the reference phase after its burst, rad ...
   float size = 0;           // ... and the burst amplitude its colour is drawn against, MHz
   Calm calm;                // how calm that is drawn (share 0: as it comes)
+  LineNoise noise;          // how noisy, and how far that is filtered away (filter 0: not at all)
 };
 
 class BurstLock {
@@ -132,6 +139,7 @@ public:
   double phase() const { return _phase; }            // the reference phase after the last burst (rad) ...
   float size() const { return _size; }               // ... and the burst amplitude the colour is drawn against
   Calm calm() const;                                 // ... and how calm it is drawn
+  LineNoise noise() const;                           // ... and how noisy it is (PictureOpts::noise_filter)
   float err() const { return _err; }                 // the bursts' mean |phase error| against the reference (rad)
 
 private:
@@ -182,6 +190,12 @@ private:
   // blur at colour edges doubles (2.9 to 5.7) at any snr. A clean signal (snr 57 there) keeps its sharp colour.
   static constexpr Calm kEachCalm{0.3f, 2};
   static constexpr float kEachHi = 50, kEachLo = 30;
+  // The noise filter goes by the colour's own noise, which the sync does not show: an FM signal's noise grows with the
+  // frequency, and the colour sits at the top of the band. A signal whose sync reads 110 to 140 (the quad 90 m off on
+  // 10 mW; kEachHi is 50) has a sky mottled purple and green by it, 2.5 to 4 levels of 255 from picture to picture,
+  // where the same sky has 1 with the quad close by. Not at all with the noise under kNoiseLo of the bursts' size (the
+  // close signal reads 0.053, 0.047 to 0.067 as it goes), whole from kNoiseHi (0.075 at a sync snr of 140).
+  static constexpr float kNoiseLo = 0.055f, kNoiseHi = 0.067f;
 
   // Way::mean: the last kLines bursts (of `lines` so far), each turned back by the reference predicted for its
   // line: their mean, and the means of their sizes and of the colour path's noise over them (a sample: mean square).

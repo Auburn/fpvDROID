@@ -36,11 +36,36 @@ inline void unpack_path(int path, const uint8_t *p, size_t n, cf *out) {
     unpack_words<0>(p, n, out);
 }
 
+// n of the words (a multiple of 8) as both paths' samples, the ADC's integers: A's I and Q into x[0] and x[1], B's into
+// x[2] and x[3].
+inline void unpack_both(const uint8_t *p, size_t n, int16_t *const x[4]) {
+#if defined(__aarch64__)
+  // Eight words at a time: taken apart into their four 16-bit parts, a path's 12 bits of I or of Q lie in one of those
+  // or across two, and go to the top of an integer, then down with the sign.
+  for (size_t i = 0; i < n; i += 8) {
+    const uint16x8x4_t w = vld4q_u16(reinterpret_cast<const uint16_t *>(p + 8 * i));
+    const auto put = [i](int16_t *to, uint16x8_t top) {
+      vst1q_s16(to + i, vshrq_n_s16(vreinterpretq_s16_u16(top), 4));
+    };
+    put(x[0], vshlq_n_u16(w.val[0], 4));                             // [11:0]
+    put(x[1], vsliq_n_u16(vshrq_n_u16(w.val[0], 8), w.val[1], 8));   // [23:12]
+    put(x[2], vsliq_n_u16(vshrq_n_u16(w.val[1], 4), w.val[2], 12));  // [35:24]
+    put(x[3], w.val[2]);                                             // [47:36]
+  }
+#else
+  for (size_t i = 0; i < n; i++) {
+    uint64_t w;
+    std::memcpy(&w, p + 8 * i, 8);
+    for (int k = 0; k < 4; k++) x[k][i] = static_cast<int16_t>(low12(w >> (12 * k)));
+  }
+#endif
+}
+
 // A watched bank's words as the combiner's two paths (Combiner::Paths): a stretch of a path is unpacked when the
 // combiner asks for it. On the way the gain's watch has its samples of each path looked through
 // (LevelReading::look): every one of them once and in the bank's order, whatever the combiner asks for twice or not
 // at all (in select mode it leaves most of the path it does not use alone).
-class BankPaths final : public Combiner::BothPaths {
+class BankPaths final : public Combiner::Paths {
 public:
   BankPaths(const uint8_t *words, size_t ns) : _words(words), _ns(ns) {}
   void fetch(int path, size_t from, size_t n, cf *out) override {
@@ -51,22 +76,10 @@ public:
     if (next < from + n) LevelReading::look(out + (next - from), from + n - next, _looked[path]);
     _seen[path] = from + n;
   }
-#if defined(__aarch64__)
-  // Both paths as they are in the words, eight words at a time: taken apart into their four 16-bit parts, a path's
-  // 12 bits of I or of Q lie in one of those or across two, and go to the top of an integer, then down with the sign.
-  void fetch(size_t from, size_t n, int16_t *ar, int16_t *ai, int16_t *br, int16_t *bi) override {
-    for (size_t i = 0; i < n; i += 8) {
-      const uint16x8x4_t w = vld4q_u16(reinterpret_cast<const uint16_t *>(_words + 8 * (from + i)));
-      const auto put = [i](int16_t *to, uint16x8_t top) { vst1q_s16(to + i, vshrq_n_s16(vreinterpretq_s16_u16(top), 4)); };
-      put(ar, vshlq_n_u16(w.val[0], 4));                               // [11:0]
-      put(ai, vsliq_n_u16(vshrq_n_u16(w.val[0], 8), w.val[1], 8));     // [23:12]
-      put(br, vsliq_n_u16(vshrq_n_u16(w.val[1], 4), w.val[2], 12));    // [35:24]
-      put(bi, w.val[2]);                                               // [47:36]
-    }
-    look(kA, from, n, ar, ai);
-    look(kB, from, n, br, bi);
+  void fetch_both(size_t from, size_t n, int16_t *const x[4]) override {
+    unpack_both(_words + 8 * from, n, x);
+    for (const int path : {0, 1}) look_up_to(path, from + n);
   }
-#endif
   // What the gain's watch reads of a path, once the combiner has had the bank.
   const LevelReading::Looked &looked(int path) {
     look_up_to(path, _ns);
@@ -74,29 +87,11 @@ public:
   }
 
 private:
-  static constexpr int kA = 0, kB = 1;
-#if defined(__aarch64__)
-  // The gain's watch over a path's samples from .. from + n as integers.
-  void look(int path, size_t from, size_t n, const int16_t *r, const int16_t *q) {
-    if (from + n <= _seen[path]) return;
-    look_up_to(path, from);
-    int64_t s2 = 0;
-    int32_t s1r = 0, s1i = 0;
-    size_t i = to_look_at(_seen[path]) - from, k = 0;
-    for (; i < n; i += kStride, k++) {
-      s1r += r[i], s1i += q[i];
-      s2 += r[i] * r[i] + q[i] * q[i];
-    }
-    LevelReading::Looked &l = _looked[path];
-    l = {l.s1r + static_cast<float>(s1r), l.s1i + static_cast<float>(s1i), l.s2 + static_cast<float>(s2), l.n + k};
-    _seen[path] = from + n;
-  }
-#endif
   static constexpr size_t kStride = LevelReading::kStride;
   // The first sample from `at` on that the gain's watch looks at.
   static size_t to_look_at(size_t at) { return (at + kStride - 1) / kStride * kStride; }
-  // The path looked through up to sample `to`, where the combiner did not ask for what lies before it: the
-  // samples to look at picked out of the words (kSome: those of one of select mode's blocks at a time).
+  // The path looked through up to sample `to`, where the combiner did not have it as floats: the samples to look at
+  // picked out of the words (kSome: those of one of its blocks at a time).
   void look_up_to(int path, size_t to) {
     constexpr size_t kSome = Combiner::kBlock / kStride;
     uint8_t words[8 * kSome];

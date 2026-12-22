@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
-#include <utility>
 #include <vector>
 
 #include "bank_paths.h"
@@ -114,48 +113,37 @@ uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
 // the eye with every frame there; with the noise taken for samples, 994 to 42790 and the decoder's levels jumping.
 void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
   LevelReading::Looked looked[2];
-  unpack(b, kPathA, _iq, &looked[kPathA]);
+  std::vector<cf> &iq = _iq.as_floats(b.data.size() / 8);
+  unpack(b, kPathA, iq, &looked[kPathA]);
   const bool both = both_paths();
   if (both) unpack(b, kPathB, _iqb, &looked[kPathB]);
   if (!b.holes) {
     watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
-    measure_snr(_iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
+    measure_snr(iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
   }
   if (b.holes) {
-    noise_in_holes(_iq.data(), b.holes, _hole_seed);
+    noise_in_holes(iq.data(), b.holes, _hole_seed);
     if (both) noise_in_holes(_iqb.data(), b.holes, _hole_seed);
   }
   // the chip's DC filter undone on each path in use, ahead of the combiner, at the gain the bank was taken at
-  _repair.bank({b.fs, b.shift_hz, _gain.bank_db()}, repair, t_ms, _iq, both ? &_iqb : nullptr);
-  if (both) _combiner.process(_iq.data(), _iqb.data(), std::min(_iq.size(), _iqb.size()));
+  _repair.bank({b.fs, b.shift_hz, _gain.bank_db()}, repair, t_ms, iq, both ? &_iqb : nullptr);
+  if (both) _combiner.process(iq.data(), _iqb.data(), std::min(iq.size(), _iqb.size()));
 }
 
 // A watched bank of both antennas where nothing wants its paths laid out: the combiner has each block of them from
-// the bank's words as it gets to it (BankPaths), and makes the same stream of them in _iq, to the bit (combining in
-// 16-bit floats, where the core and the front end have them: in _half_r and _half_i, but for the rounding). Laid out
-// first, a 40 MS/s bank's two paths are 128 KiB of floats that go out to the next cache and come back for the
-// combiner, and Best has seven eighths of the path it does not use unpacked for nothing. MEASURED on an LG G7 at
-// 40 MS/s, the DSP thread's share of its time at work: Combine 0.745 -> 0.731, Best 0.604 -> 0.587.
+// the bank's words as it gets to it (BankPaths), and makes the same stream of them in _iq, to the bit (or, combining
+// for a front end that takes 16-bit floats, in those, but for the rounding). Laid out first, a 40 MS/s bank's two
+// paths are 128 KiB of floats that go out to the next cache and come back for the combiner, and Best has seven eighths
+// of the path it does not use unpacked for nothing. MEASURED on an LG G7 at 40 MS/s, the DSP thread's share of its time
+// at work: Combine 0.745 -> 0.731, Best 0.604 -> 0.587.
 void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
   const size_t ns = b.data.size() / 8;
   BankPaths paths(b.data.data(), ns);
-#if defined(__aarch64__)
-  // (combining, the front end's mixer in 16-bit floats: the stream in them all the way from the words)
-  _halves = _fe->takes_halves() && !_combiner.select() && ns % 8 == 0;
-  if (_halves) {
-    _half_r.resize(ns);
-    _half_i.resize(ns);
-    _combiner.process(paths, _half_r.data(), _half_i.data(), ns);
-  }
-#endif
-  if (!_halves) {
-    _iq.resize(ns);
-    _combiner.process(paths, _iq.data(), ns);
-  }
+  _combiner.process(paths, ns, _fe->takes_halves(), _iq);
   const LevelReading::Looked &a = paths.looked(kPathA);
   watch_gain(b, a, &paths.looked(kPathB), t_ms);
   // (the repair is not at work: its stages are only told the gain)
-  _repair.bank({b.fs, b.shift_hz, _gain.bank_db()}, false, t_ms, _iq, nullptr);
+  _repair.bank({b.fs, b.shift_hz, _gain.bank_db()}, false, t_ms, _iq.iq, nullptr);
 }
 
 // The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
@@ -200,14 +188,9 @@ void Radio::demod_for_decoder(const Bank &b, uint64_t lost, bool gap) {
   blk.gap = gap;
   blk.t_sampled = b.t_sampled;
   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
-  const size_t ns = b.data.size() / 8;
-#if defined(__aarch64__)
-  if (std::exchange(_halves, false)) _fe->demod(_half_r.data(), _half_i.data(), ns, blk.d);
-  else
-#endif
-    _fe->demod(_iq.data(), ns, blk.d);
+  _fe->demod(_iq, blk.d);
   size_t k = 0;
-  b.holes.runs(ns, [&](size_t from, size_t to, bool hole) {
+  b.holes.runs(_iq.size(), [&](size_t from, size_t to, bool hole) {
     if (hole) blk.holes[k++] = _fe->reached(from, to);
   });
   _decq.push(std::move(blk));

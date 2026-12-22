@@ -379,11 +379,12 @@ static void sixteen_bits_read_as_thirty_two() {
 static void samples_in_16_bit_floats() {
   constexpr double fs = 40e6;
   const auto x = carrier(fs, 60000, 7, [](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / 40e6); }, cf(9, -6));
-  std::vector<uint16_t> r(x.size()), q(x.size());
+  IqBlock all;
+  all.as_halves(x.size());
   std::vector<cf> y(x.size());  // the same samples, as 32-bit floats
   for (size_t i = 0; i < x.size(); i++) {
-    r[i] = half::to16(x[i].real()), q[i] = half::to16(x[i].imag());
-    y[i] = cf(half::to32(r[i]), half::to32(q[i]));
+    all.r[i] = half::to16(x[i].real()), all.i[i] = half::to16(x[i].imag());
+    y[i] = cf(half::to32(all.r[i]), half::to32(all.i[i]));
   }
   for (const size_t chunk : {size_t(8192), size_t(4096), size_t(1001), size_t(40)})
     for (const bool filter : {false, true}) {
@@ -394,12 +395,16 @@ static void samples_in_16_bit_floats() {
       bool sizes = true;
       size_t call = 0;
       std::vector<float> a, b, c;
+      IqBlock part, same;
       for (size_t at = 0; at < x.size(); at += chunk, call++) {
         const size_t n = std::min(chunk, x.size() - at);
-        floats.demod(&y[at], n, a);
-        halves.demod(&r[at], &q[at], n, b);
-        if (call % 3) turns.demod(&r[at], &q[at], n, c);
-        else turns.demod(&y[at], n, c);
+        part.as_halves(n);
+        std::copy_n(&all.r[at], n, part.r.begin());
+        std::copy_n(&all.i[at], n, part.i.begin());
+        std::copy_n(&y[at], n, same.as_floats(n).begin());
+        floats.demod(same, a);
+        halves.demod(part, b);
+        turns.demod(call % 3 ? part : same, c);
         sizes = sizes && a.size() == b.size() && a.size() == c.size();
         most = std::max({most, apart(a, b, at ? 0 : 50), apart(a, c, at ? 0 : 50)});
       }

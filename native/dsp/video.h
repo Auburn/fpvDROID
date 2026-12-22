@@ -16,12 +16,11 @@
 #include <span>
 #include <vector>
 
+#include "iq_block.h"
 #include "picture_layer.h"
 #include "video_std.h"
 
 namespace kp {
-
-using cf = std::complex<float>;
 
 // When the lines of a picture, or of a part of one, were taken: for telling how old they are on screen. On the
 // steady clock, in seconds: when the adapter took the sample that was the decoder's newest as a line was drawn,
@@ -72,6 +71,10 @@ struct PictureInHand {
   PictureBuffer before;  // the one before, while the keeper has it and `now` is not finished
   // Frame::rest for a frame of `now`
   const uint8_t *rest() const { return before ? before->data() : nullptr; }
+  // Lines [y0, y1) (stride bytes each) are not drawn: the picture before's, which `now` has unless the keeper took it.
+  void keep(int y0, int y1, size_t stride) {
+    if (before) std::memcpy(now->data() + y0 * stride, before->data() + y0 * stride, (y1 - y0) * stride);
+  }
   // `now` has its last lines: all of them are its own.
   void finished() { before.reset(); }
   // The finished picture to the keeper, after the sink has had its frame f. True: the keeper took it, and `now` is
@@ -122,9 +125,11 @@ struct DecoderStats {
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
   float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
-  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as they were a frame ago
+  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as the picture before had
+  // them
   uint64_t rows_torn = 0, rows_held = 0;
-  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
+  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as the picture before had
+  // them
   uint64_t lines_lost = 0;
   // The picture's black and white points as it is drawn, and the camera's range as learned (the same, once it is
   // eased in and while Auto levels is on).
@@ -165,7 +170,7 @@ struct DecoderOpts {
   // discriminator, the channel filter at either rate, and the comb's passes over a line (line_separator.h). The
   // discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and so does every core
   // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
-  // compare. docs/development.md, "The analog front end in 16-bit floats".
+  // compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
   bool half_floats = true;
 };
 
@@ -196,17 +201,21 @@ struct PictureOpts {
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
   // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
-  // blanking and across a stretch of its picture, is shown as it was a frame ago, two frames in a row at most, while
-  // such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a dropout) is
-  // held the same way, however many there are, so a dropout of a frame or two shows the picture before instead of
-  // snow. After an idea of tinkerglass's analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog,
-  // AGPL-3.0: the idea only, written anew).
+  // blanking and across a stretch of its picture, is shown as the picture before had it (FieldFrames, deinterlace.h),
+  // two frames in a row at most, while such lines are rare: a weak signal's noise is shown as it is. A line that is
+  // noise from end to end (a dropout) is held the same way, however many there are, so a dropout of a frame or two
+  // shows the picture before instead of snow. After an idea of tinkerglass's analog mod for DJI Goggles 3
+  // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
   bool hold_torn : 1 = false;
   // Auto levels: the picture's black and white points at the camera's range, learned from the picture
   // (picture_levels.h); off, black at blanking and white at 2.5 sync depths above, as the standard has them. Takes
   // effect at once: off, the standard's levels from the next line; on, the range as learned so far (learning goes on
   // only while on), eased in.
   bool auto_levels : 1 = false;
+  // Noise filter (noise_filter.h; with the comb filter only): a signal's noise taken out of the level parts of the
+  // picture, its colour speckle and its grain, by how noisy the bursts say the colour is (BurstLock::noise). Edges and
+  // texture stay. Little is done to a clean signal, and nothing to a picture without colour (the bursts tell the noise).
+  bool noise_filter : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
@@ -231,11 +240,8 @@ public:
   // decode() -> frames. Each half is single-threaded.
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
   void demod(const cf *x, size_t n, std::vector<float> &out);
-#if defined(__aarch64__)
-  // The same of samples that are 16-bit floats already (half.h; the combiner's), where the front end takes them so.
-  bool takes_halves() const { return _half_mix != nullptr; }
-  void demod(const uint16_t *r, const uint16_t *i, size_t n, std::vector<float> &out);
-#endif
+  // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so.
+  void demod(const IqBlock &x, std::vector<float> &out);
   void decode(const std::vector<float> &d, double t_end = 0);
   // Samples [from, to) of a block of discriminator output, or of the input demod() made it of (reached()).
   struct Stretch {
@@ -265,9 +271,11 @@ public:
   // halfband and the discriminator at 40 MS/s, the channel filter where there is one. (The comb's lines go by the
   // same option: LineSeparator.)
   bool half() const { return _half; }
+  // Whether demod() takes samples that are 16-bit floats already: where its mixer counts in them.
+  bool takes_halves() const { return _half_demod != nullptr; }
 
 private:
-  class HalfMixer;  // the 40 MS/s mixer and halfband in 16-bit floats (half_mixer.h)
+  class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
   double _fs_in, _fs_out, _shift = 0;
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
@@ -284,18 +292,18 @@ private:
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
-  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): the mixer and the halfband in them, their
-  // output into the channel filter's 16-bit run. Null: in 32-bit floats, above.
-  HalfMixer *_half_mix = nullptr;
-  uint16_t _prev16r = 0, _prev16i = 0;  // ... and the discriminator's sample before, as _prev
+  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): demod() in them. Null: in 32-bit floats.
+  HalfDemod *_half_demod = nullptr;
   bool _half = false;  // half()
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
   // channel filter knows by it where the adapter's DC lies).
   void set_shift(double shift_hz);
   void tune(double hz);
-  template <class In>
-  void demod_half(In in, size_t n, float *d);
+  // the steps of a demod() whatever the samples are in: as it begins, and as each chunk of them does (demod.cpp)
+  float retune();
+  cf next_chunk(int m, cf mean);
+  float to_mhz() const;
   Decoder *_dec;
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
   size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached

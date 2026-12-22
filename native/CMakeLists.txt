@@ -10,10 +10,12 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
-            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp
-            dsp/filter_colour.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
-            dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp
-            dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp dsp/vert_sync.cpp dsp/log.cpp)
+            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
+            dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp
+            dsp/line_hold.cpp dsp/line_separator.cpp dsp/noise_filter.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp
+            dsp/spectrum.cpp
+            dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp
+            dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)
@@ -130,13 +132,18 @@ if(NOT ANDROID)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${entries})
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
-  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp
-                 radio/recording.cpp radio/steps.cpp)
+  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/fallback_policy.cpp
+                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... and its two-antenna combiner, from the banks' words
+  add_executable(kp_combiner_tests tests/combiner_tests.cpp radio/combine.cpp radio/analog_gain.cpp)
+  target_include_directories(kp_combiner_tests PRIVATE radio)
+  target_link_libraries(kp_combiner_tests PRIVATE fpvdroid_dsp wsdr_pk48)
+  target_compile_options(kp_combiner_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(combiner kp_combiner_tests)
   # the analog Auto gain's rule on level traces, through a model of the receiver's limiter
   add_executable(kp_gain_tests tests/gain_tests.cpp radio/analog_gain.cpp radio/gain_control.cpp)
   target_include_directories(kp_gain_tests PRIVATE radio)
@@ -154,6 +161,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_decoder_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_decoder_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME decoder COMMAND kp_decoder_tests)
+  # ... and the comb filter's lines in 16-bit floats against those in 32-bit (an arm64 core that has them only)
+  add_executable(kp_half_lines_tests tests/half_lines_tests.cpp)
+  target_link_libraries(kp_half_lines_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_half_lines_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME half_lines COMMAND kp_half_lines_tests)
   # ... and on a weak signal (what the two share: tests/decoder_tests.h)
   add_executable(kp_weak_signal_tests tests/weak_signal_tests.cpp)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
@@ -164,6 +176,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_burst_lock_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_burst_lock_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(burst_lock kp_burst_lock_tests)
+  # ... and how evenly its lines lie
+  add_executable(kp_line_clock_tests tests/line_clock_tests.cpp)
+  target_link_libraries(kp_line_clock_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_line_clock_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(line_clock kp_line_clock_tests)
   # ... and with lines torn by interference (Hold torn lines), and that switch's rule by itself
   add_executable(kp_torn_lines_tests tests/torn_lines_tests.cpp)
   target_link_libraries(kp_torn_lines_tests PRIVATE fpvdroid_dsp)
@@ -174,6 +191,16 @@ if(NOT ANDROID)
   target_link_libraries(kp_picture_levels_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_picture_levels_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(picture_levels kp_picture_levels_tests)
+  # ... and the levels a noisy signal's lines are drawn against, by themselves and through a fade of the sync tip
+  add_executable(kp_noise_filter_tests tests/noise_filter_tests.cpp)
+  target_link_libraries(kp_noise_filter_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_noise_filter_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(noise_filter kp_noise_filter_tests)
+
+  add_executable(kp_drawn_levels_tests tests/drawn_levels_tests.cpp)
+  target_link_libraries(kp_drawn_levels_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_drawn_levels_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(drawn_levels kp_drawn_levels_tests)
   # ... and with samples lost on the way, which the decoder is told of (FrontEnd::lost)
   add_executable(kp_lost_samples_tests tests/lost_samples_tests.cpp)
   target_include_directories(kp_lost_samples_tests PRIVATE radio)  # bank_holes.h

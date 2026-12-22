@@ -43,15 +43,15 @@
 // the demodulator sees no step. The time offset between the paths is measured and undone as for combining, so a
 // change does not move the picture in time either. A stream starts on A, and stays on it for its first kDcSamples.
 #pragma once
+#include <array>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 
+#include "iq_block.h"
 #include "m2m4.h"
 
 namespace kp {
-
-using cf = std::complex<float>;
 
 class Combiner {
 public:
@@ -96,6 +96,9 @@ public:
   class Paths {
   public:
     virtual void fetch(int path, size_t from, size_t n, cf *out) = 0;
+    // The same of both paths at once, as the ADC's integers: A's I into x[0] and its Q into x[1], B's into x[2] and
+    // x[3]. n: a multiple of 8.
+    virtual void fetch_both(size_t from, size_t n, int16_t *const x[4]) = 0;
 
   protected:
     ~Paths() = default;
@@ -103,22 +106,10 @@ public:
   // The same stream as process(a, b, n) makes of the two paths laid out, to the bit, into out. Each block's samples
   // are fetched, combined and done with while they are in the nearest cache, and select mode leaves seven eighths
   // of the path it does not use unfetched (what that is worth on a phone: Radio::watch_from_words).
-  void process(Paths &paths, cf *out, size_t n);
-  // Paths that can also give a stretch of both at once as integers (the ADC's), n a multiple of 8.
-  class BothPaths : public Paths {
-  public:
-    using Paths::fetch;
-#if defined(__aarch64__)
-    virtual void fetch(size_t from, size_t n, int16_t *ar, int16_t *ai, int16_t *br, int16_t *bi) = 0;
-#endif
-
-  protected:
-    ~BothPaths() = default;
-  };
-  // Combining (not select mode) in 16-bit floats (half.h; combine_half.h), on an arm64 core that has them: the
-  // stream's real and imaginary parts as 16-bit floats' bits into r and i, for FrontEnd::demod to take as they are.
-  // n: a multiple of 8. A call may follow one of process() and the other way about.
-  void process(BothPaths &paths, uint16_t *r, uint16_t *i, size_t n);
+  // halves: whoever takes the stream takes it in 16-bit floats too (FrontEnd::takes_halves()). Combining a multiple
+  // of 8 samples is then done in those as well (combine_half.h), and the stream is the same but for their rounding.
+  // out says which kind it holds; the kinds may take turns from one call to the next.
+  void process(Paths &paths, size_t n, bool halves, IqBlock &out);
 
   struct Stats {
     float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and combined (sum), wideband, dB
@@ -159,13 +150,15 @@ private:
   static Moments moments(const float *x, const float *y, size_t n, const float *dc, Keep keep);
   Power estimate(const Moments &m, double kn);
   std::complex<double> phase() const;
-  // what the block at hand is combined with at its end (the weights move there from _wa, _wbr, _wbi)
+  // combining: what each path is multiplied by (A's is real: B is the one that is turned)
   struct Weights {
-    float a, br, bi;
+    float a = 1, br = 0, bi = 0;
   };
+  void follow_dc(const std::array<float, 4> &mean);
   Weights weigh(const Moments &m, size_t n);
-  void combine_half(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i);
-  void begin(Paths &paths, size_t n);
+  void from_paths(Paths &paths, cf *out, size_t n);
+  void from_paths(Paths &paths, uint16_t *r, uint16_t *i, size_t n);  // (combining alone, in 16-bit floats)
+  void combine_block(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i);
   void tally(double snra, double snrb, double snrc, double share);
   void follow_on(cf a0, cf b0);
   bool slice_due(size_t n);
@@ -177,8 +170,7 @@ private:
   double _m2a = 0, _m4a = 0, _m2b = 0, _m4b = 0;
   std::complex<double> _c{};
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
-  // the weights in effect at the end of the last block (A's is real: B is the one that is turned)
-  float _wa = 1, _wbr = 0, _wbi = 0;
+  Weights _w;  // in effect at the end of the last block
   // combining where neither estimate reads a signal
   WeakReading _weak[2];  // each path's weak reading: A's, B's
   int _alone = 0;        // the path used alone (0 = A, 1 = B); while a signal is read, the one weighted the more

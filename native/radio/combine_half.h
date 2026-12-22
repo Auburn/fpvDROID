@@ -1,4 +1,4 @@
-// fpvDROID radio: the loops of combining in 16-bit floats (half.h; Combiner::combine_half has the block they are the
+// fpvDROID radio: the loops of combining in 16-bit floats (half.h; Combiner::combine_block has the block they are the
 // steps of). Eight samples to a NEON register where 32-bit floats are four. arm64 only.
 // Of these loops the turning of the integers into floats costs the most (on a Cortex-A75 4 cycles for eight, where a
 // multiply-add of eight is 1), so each sample is turned once and kept.
@@ -16,7 +16,7 @@ namespace kp::combine_half {
 using namespace half;
 
 // What a path's block needs before its moments: the mean of its real and imaginary parts, and the largest size of
-// either (as bits: no less than it, under twice it).
+// either.
 struct Extent {
   float r, i;
   int top;
@@ -32,31 +32,40 @@ inline Extent extent(const int16_t *__restrict r, const int16_t *__restrict q, s
   const float in = static_cast<float>(n);
   return {static_cast<float>(vaddvq_s32(sr)) / in, static_cast<float>(vaddvq_s32(sq)) / in, vmaxvq_s16(top)};
 }
-// The power of two that brings a block whose largest value is `top` to between 1 and 2.
-inline float unit(int top) { return std::ldexp(1.f, __builtin_clz(static_cast<unsigned>(std::max(top, 1))) - 31); }
 
-// Six sums over a block, each counted in 16-bit floats over kRun samples and then added up in 32-bit ones, so that a
-// sum's rounding stays that of its terms.
+// The unit (in counts, a power of two) a path's block is counted in: the largest no larger than its largest value
+// (top) or the DC taken off it (r, i), whichever is the larger. The DC counts because it is of the blocks before as
+// well: a strong carrier can leave one far over the noise the path has gone to since. So a sample less its DC is under
+// 4 units in I and in Q, its fourth power under 1024, and the eight of those that a 16-bit sum takes (kRun) well under
+// the 65504 it holds. (In a unit of the samples' alone those sums ran over, and the estimates never came back.)
+inline float unit(int top, float r, float i) {
+  const int most = std::max({top, static_cast<int>(std::fabs(r)), static_cast<int>(std::fabs(i)), 1});
+  return std::ldexp(1.f, 31 - __builtin_clz(static_cast<unsigned>(most)));
+}
+
+// The sums over a block of |a|^2, |a|^4, |b|^2, |b|^4 and a conj(b). Each is counted in 16-bit floats over kRun samples
+// and those added up in 32-bit ones, so that a sum's rounding stays that of its terms.
 inline constexpr size_t kRun = 64;
-struct Sums6 {
-  float v[6];
+struct Sums {
+  float a2, a4, b2, b4, cr, ci;
 };
-// The block's samples, each path's times its `s` and less its DC (d: times s already), into y, and the sums over them
-// of |a|^2, |a|^4, |b|^2, |b|^4 and a conj(b).
-KP_HALF_CODE inline Sums6 moments_half(const int16_t *const x[4], size_t n, const float s[2], const float d[4],
-                                       uint16_t (*__restrict y)[Combiner::kBlock]) {
-  const float16x8_t sa = dup8h(s[0]), sb = dup8h(s[1]);
-  const float16x8_t d0 = dup8h(-d[0]), d1 = dup8h(-d[1]), d2 = dup8h(-d[2]), d3 = dup8h(-d[3]);
+// The block's samples, each less its path's DC (dc: Combiner::_dc) and in its path's unit (ua, ub), into y, and their
+// sums.
+KP_HALF_CODE inline Sums moments(const int16_t *const x[4], size_t n, float ua, float ub, const float dc[4],
+                                 uint16_t (*__restrict y)[Combiner::kBlock]) {
+  const float sa = 1 / ua, sb = 1 / ub;
+  const float16x8_t va = dup8h(sa), vb = dup8h(sb);
+  const float16x8_t d0 = dup8h(-dc[0] * sa), d1 = dup8h(-dc[1] * sa), d2 = dup8h(-dc[2] * sb), d3 = dup8h(-dc[3] * sb);
   float32x4_t t[6];
   for (float32x4_t &v : t) v = vdupq_n_f32(0);
   for (size_t at = 0; at < n; at += kRun) {
     float16x8_t a2 = dup8h(0), a4 = a2, b2 = a2, b4 = a2, cr = a2, ci = a2;
     const size_t end = std::min(n, at + kRun);
     for (size_t i = at; i < end; i += 8) {
-      const float16x8_t ar = vfmaq_f16(d0, vcvtq_f16_s16(vld1q_s16(x[0] + i)), sa);
-      const float16x8_t ai = vfmaq_f16(d1, vcvtq_f16_s16(vld1q_s16(x[1] + i)), sa);
-      const float16x8_t br = vfmaq_f16(d2, vcvtq_f16_s16(vld1q_s16(x[2] + i)), sb);
-      const float16x8_t bi = vfmaq_f16(d3, vcvtq_f16_s16(vld1q_s16(x[3] + i)), sb);
+      const float16x8_t ar = vfmaq_f16(d0, vcvtq_f16_s16(vld1q_s16(x[0] + i)), va);
+      const float16x8_t ai = vfmaq_f16(d1, vcvtq_f16_s16(vld1q_s16(x[1] + i)), va);
+      const float16x8_t br = vfmaq_f16(d2, vcvtq_f16_s16(vld1q_s16(x[2] + i)), vb);
+      const float16x8_t bi = vfmaq_f16(d3, vcvtq_f16_s16(vld1q_s16(x[3] + i)), vb);
       store8h(y[0] + i, ar), store8h(y[1] + i, ai), store8h(y[2] + i, br), store8h(y[3] + i, bi);
       const float16x8_t pa = vfmaq_f16(vmulq_f16(ar, ar), ai, ai), pb = vfmaq_f16(vmulq_f16(br, br), bi, bi);
       a2 = vaddq_f16(a2, pa), a4 = vfmaq_f16(a4, pa, pa);
@@ -65,16 +74,14 @@ KP_HALF_CODE inline Sums6 moments_half(const int16_t *const x[4], size_t n, cons
       ci = vfmsq_f16(vfmaq_f16(ci, ai, br), ar, bi);
     }
     const float16x8_t u[6] = {a2, a4, b2, b4, cr, ci};
-    for (int k = 0; k < 6; k++) t[k] = vaddq_f32(t[k], vaddq_f32(vcvt_f32_f16(vget_low_f16(u[k])), vcvt_high_f32_f16(u[k])));
+    for (int k = 0; k < 6; k++) t[k] = vaddq_f32(t[k], halves_added(u[k]));
   }
-  Sums6 out;
-  for (int k = 0; k < 6; k++) out.v[k] = vaddvq_f32(t[k]);
-  return out;
+  return {vaddvq_f32(t[0]), vaddvq_f32(t[1]), vaddvq_f32(t[2]), vaddvq_f32(t[3]), vaddvq_f32(t[4]), vaddvq_f32(t[5])};
 }
 
 // The block combined: r + j i = a y_a + (br + j bi) y_b, the weights w0 + (i + 1) dw at sample i.
-KP_HALF_CODE inline void weigh_half(const uint16_t (*__restrict y)[Combiner::kBlock], size_t n, const float w0[3],
-                                    const float dw[3], uint16_t *__restrict r, uint16_t *__restrict q) {
+KP_HALF_CODE inline void weighted(const uint16_t (*__restrict y)[Combiner::kBlock], size_t n, const float w0[3],
+                                  const float dw[3], uint16_t *__restrict r, uint16_t *__restrict q) {
   constexpr __fp16 kCount[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   float16x8_t t = vld1q_f16(kCount);  // (whole numbers up to kBlock: exact)
   const float16x8_t eight = dup8h(8);

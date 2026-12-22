@@ -259,11 +259,12 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOffsetTuning(JNIEnv *
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPicture(JNIEnv *, jclass, jboolean comb, jboolean smooth,
                                                              jboolean hold_torn, jboolean strips,
-                                                             jboolean auto_levels) {
+                                                             jboolean auto_levels, jboolean noise_filter) {
   PictureOpts p;
   p.comb = comb;
   p.smooth_lines = smooth;
   p.hold_torn = hold_torn;
+  p.noise_filter = noise_filter;
   p.strips = strips;
   p.auto_levels = auto_levels;
   if (g_radio) g_radio->set_picture(p);

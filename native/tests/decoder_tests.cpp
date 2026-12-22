@@ -1,8 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
-// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have torn lines,
-// samples lost on the way and the black and white points by themselves (torn_lines_tests.cpp,
-// lost_samples_tests.cpp, picture_levels_tests.cpp); what they share is in decoder_tests.h.
+// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have how evenly the
+// lines lie, torn lines, samples lost on the way, the black and white points by themselves, the levels a noisy signal
+// is drawn against and the noise filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp,
+// picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -19,7 +20,6 @@
 #include "decoder_tests.h"
 #include "deinterlace.h"
 #include "field_rhythm.h"
-#include "half.h"
 #include "log.h"
 #include "picture_filters.h"
 #include "rings.h"
@@ -220,14 +220,6 @@ static void the_window_keeps_the_whole_picture() {
 
 // ---------------------------------------------------------------------------------------- level jumps
 
-// The whole signal, sync and picture alike, moved by by(seconds) MHz. A transmitter whose video input is AC-coupled
-// does that when the picture's brightness changes: seen from a camera pointed at a light flashing at 7 Hz, which
-// moved the sync by 1.3 times its depth with every flash (a Pixel 8 Pro's log, 2026-11-25).
-static Signal moved(Signal s, const std::function<double(double)> &by) {
-  for (size_t i = 0; i < s.d.size(); i++) s.d[i] += static_cast<float>(by(static_cast<double>(i) / kFs));
-  return s;
-}
-
 // by() for a light flashing at 7 Hz: the signal down by mhz while it is lit (the second half of each flash), and
 // each move taking tau seconds (an RC coupling's exponential; 0: at once).
 static std::function<double(double)> flashing(double mhz, double tau) {
@@ -303,12 +295,6 @@ static void the_picture_keeps_its_grey_through_a_jump() {
 // depth a line). Followed line by line there is nothing to jump to: the lock holds, no jump is counted, and the
 // picture keeps its grey all the way down. Without the following (follow_levels off) the kept levels are a
 // quarter of the depth behind before anything is done about it, and rows are off their grey by the hundred.
-static std::function<double(double)> sliding(double mhz) {
-  return [=](double t) {
-    const double ph = t * 59.94 - std::floor(t * 59.94);  // 0..1 through a field
-    return -mhz * (ph < 0.45 ? ph / 0.45 : (1 - ph) / 0.55);
-  };
-}
 static void the_levels_slide_down_every_field() {
   const Signal plain = video(1.0, on_the_grid, nullptr);
   const Watched base = watched(plain, PictureOpts{});
@@ -541,10 +527,11 @@ static void smooth_lines_stay_between_their_neighbours() {
   const size_t rowb = static_cast<size_t>(W) * 4;
   Deinterlacer deint;
   std::vector<uint8_t> field(rowb * A), frame(rowb * 2 * A);
+  const std::vector<uint8_t> all(A, 1);  // (every row drawn)
   const auto line = [&](int y) { return frame.data() + y * rowb; };
   // The frame smooth lines makes of the field; true when the field's own rows are in it as they are
   const auto smooth = [&](bool upper) {
-    deint.smooth(field.data(), upper, W, A, frame.data(), 0, 2 * A);
+    deint.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, 2 * A);
     bool kept = true;
     for (int y = upper ? 0 : 1; y < 2 * A; y += 2)
       kept &= std::equal(line(y), line(y) + rowb, field.data() + (y >> 1) * rowb);
@@ -632,6 +619,7 @@ static void smooth_lines_pixel_by_pixel() {
     for (const int A : {1, 2, 7}) {
       for (int kind = 0; kind < 4; kind++) {
         std::vector<uint8_t> field(static_cast<size_t>(W) * 4 * A);
+        const std::vector<uint8_t> all(A, 1);  // (every row drawn)
         for (int r = 0; r < A; r++) {
           for (int x = 0; x < W; x++) {
             uint8_t *p = field.data() + (static_cast<size_t>(r) * W + x) * 4;
@@ -646,8 +634,8 @@ static void smooth_lines_pixel_by_pixel() {
         for (const bool upper : {true, false}) {
           const std::vector<uint8_t> want = reference(field, upper, W, A);
           std::vector<uint8_t> whole(want.size(), 0x55), parts(want.size(), 0xaa);
-          deint.smooth(field.data(), upper, W, A, whole.data(), 0, 2 * A);
-          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), upper, W, A, parts.data(), y, y + 3);
+          deint.smooth(field.data(), all.data(), upper, W, A, whole.data(), 0, 2 * A);
+          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), all.data(), upper, W, A, parts.data(), y, y + 3);
           frames++;
           off += whole != want;
           strips_off += parts != want;
@@ -898,58 +886,6 @@ static void the_sync_path_four_samples_a_step() {
                  "301: %.2g)\n", worst, worst301);
 }
 
-// The comb filter's passes over a line in 16-bit floats (DecoderOpts::half_floats; an arm64 core with the arithmetic
-// only: elsewhere there is nothing to compare) draw what those in 32-bit draw, but for a level here and there (measured:
-// one at the most, 0.18 to 0.24 RMS):
-// in colour and in grey, with a noisy signal's calm colour and rolled-off brightness, upside down, and in a row whose
-// width is no multiple of eight. (Both get the same discriminator output, so only the lines are compared. Sized by
-// the channel filter (filter_colour.h): kp_weak_signal_tests, the_colour_is_evened_out_behind_the_filter.)
-static void lines_in_16_bit_floats_are_the_32_bit_ones() {
-  if (!half::cpu_has_fp16()) {
-    if (shown(true)) std::fprintf(stderr, "  no 16-bit float arithmetic on this machine: its lines are not compared\n");
-    return;
-  }
-  for (const Tv *tv : kBothTv) {
-    // colour bars whose brightness has detail in and under the colour band, another on every line
-    Signal colour = bar_video(*tv, 0.3);
-    for (size_t i = 0; i < colour.d.size(); i++)
-      if (colour.d[i] > 0.9f) colour.d[i] += static_cast<float>(0.3 * std::sin(0.31 * i) + 0.2 * std::sin(1.13 * i));
-    Signal down = colour;
-    for (float &v : down.d) v = -v;
-    const Signal grey = moving_stripes(0.3, *tv), noisy = faded(colour, 0, 0.3, 1.f, tv->v_switch ? 0.4f : 0.7f);
-    struct Case {
-      const char *name;
-      const Signal &s;
-      int width;
-    } cases[] = {{"colour", colour, 720}, {"colour, 717 wide", colour, 717}, {"upside down", down, 720},
-                 {"grey", grey, 720}, {"grey, 717 wide", grey, 717}, {"noisy", noisy, 720}};
-    for (const Case &c : cases) {
-      DecoderOpts o;
-      o.width = c.width;
-      const Watched in16 = watched(c.s, kComb, nullptr, o);
-      o.half_floats = false;
-      const Watched in32 = watched(c.s, kComb, nullptr, o);
-      CHECK(in16.st.colour == in32.st.colour && in16.pics.size() == in32.pics.size() && !in16.pics.empty());
-      if (in16.pics.size() != in32.pics.size() || in16.pics.empty()) continue;
-      const std::vector<uint8_t> &a = in16.pics.back().px, &b = in32.pics.back().px;
-      double sum = 0;
-      int most = 0;
-      for (size_t i = 0; i < a.size(); i++) {
-        const int d = std::abs(a[i] - b[i]);
-        sum += d * d;
-        most = std::max(most, d);
-      }
-      const double rms = std::sqrt(sum / static_cast<double>(a.size()));
-      const bool ok = rms < 0.4 && most <= 2;
-      CHECK(ok);
-      if (shown(ok))
-        std::fprintf(stderr, "  lines in 16-bit floats, %s, %s (colour %s, sync snr %.0f): %.3f levels RMS from the 32-bit "
-                     "ones, %d at the most\n", tv->std.name, c.name, in16.st.colour ? "on" : "off",
-                     static_cast<double>(in16.st.sync_snr), rms, most);
-    }
-  }
-}
-
 // ---------------------------------------------------------------------------------------- black and white
 
 // Through the decoder: a picture brighter than the standard's white (as a camera that overshoots it sends) keeps
@@ -1007,7 +943,6 @@ int main() {
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
   the_sync_path_four_samples_a_step();
-  lines_in_16_bit_floats_are_the_32_bit_ones();
   highlights_over_the_standard_white_are_kept();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
