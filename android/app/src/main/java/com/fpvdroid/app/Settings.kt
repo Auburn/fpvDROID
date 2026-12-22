@@ -189,7 +189,7 @@ class Settings(private val prefs: SharedPreferences) {
         const val FIT = 0
         const val STRETCH = 1
         const val CROP = 2
-        const val SCALE_MIN = 0.5f
+        const val SCALE_MIN = 0.2f
         const val SCALE_MAX = 1.5f
         const val EYE_SHIFT_MAX = 0.08f
         const val EYE_OFFSET_X_MAX = 0.1f
