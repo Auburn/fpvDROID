@@ -78,6 +78,11 @@ class RecordingProgress(o: JSONObject) {
     val lastEnd = End.entries.firstOrNull { it.name.equals(o.optString("last_end"), ignoreCase = true) } ?: End.NONE
 }
 
+/** A zip whose deflater hands on a MB at a time, not 512 bytes: of a GB of samples, that was two million calls. */
+private class WideZip(out: OutputStream) : ZipOutputStream(out) {
+    init { buf = ByteArray(1 shl 20) }
+}
+
 /**
  * The Signal tab's Developer options, the app's side: an IQ capture, and the logs, each saved to [DevFolder.PATH].
  *
@@ -273,8 +278,7 @@ internal class DevTools(
      * the .pk48 put in so far.
      */
     private fun zip(out: OutputStream, name: String, pk: File, json: File, seq: File?, read: AtomicLong) {
-        // (its deflater hands on 512 bytes at a time: buffered, or a GB is a million writes)
-        val zip = ZipOutputStream(out.buffered(1 shl 20))
+        val zip = WideZip(out.buffered())   // (buffered for the zip's own fields, which come a byte at a time)
         // the samples stored as the radio packed them: deflate gains ~7 % more over pk48 for ten times the time
         zip.setLevel(Deflater.NO_COMPRESSION)
         zip.putNextEntry(ZipEntry(pk.name))
