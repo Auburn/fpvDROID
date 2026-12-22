@@ -372,6 +372,11 @@ class Segmented(ctx: Context, private val labels: List<String>, selected: Int, p
 
     init { isClickable = true; isFocusable = true; describe() }
 
+    override fun setEnabled(enabled: Boolean) {
+        super.setEnabled(enabled)
+        alpha = if (enabled) 1f else 0.35f
+    }
+
     /** Without a pointer (a screen reader's double tap, a switch, a keyboard): on to the next choice, and round. */
     override fun performClick(): Boolean {
         super.performClick()

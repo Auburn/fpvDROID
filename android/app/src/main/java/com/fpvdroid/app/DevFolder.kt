@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
 
 /**
@@ -15,7 +17,8 @@ import java.io.OutputStream
 interface DevFolder {
     /**
      * A new file there named [name], of type [mime], written by [write]: visible to other apps once [write] has
-     * returned, and gone if it throws (which this does again). Its bytes.
+     * returned, and gone if it throws (which this does again). Its bytes, all of them on the phone's storage by then,
+     * none still to be written from Android's cache.
      */
     fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long
     /** The files of this install's there. */
@@ -38,6 +41,9 @@ private class PhoneDevFolder(private val context: Context) : DevFolder {
             }
             Counted(out).use {
                 write(it)
+                it.flush()
+                // (storage that cannot be asked this writes the file in its own time)
+                try { (out as? FileOutputStream)?.fd?.sync() } catch (_: IOException) {}
                 it.bytes
             }
         }

@@ -470,13 +470,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onDvrCount() = dvr.keepAndCountClips()
 
     // ---------------------------------------------------------------------------------------- developer options
-    override fun onCapture(seconds: Double) {
-        dev.startCapture(seconds)
+    override fun onCapture(seconds: Double, again: Boolean) {
+        dev.startCapture(seconds, again)
         refresh()
     }
 
-    override fun onCancelCapture() {
-        dev.cancelCapture()
+    override fun onStopCapture() {
+        dev.stopCapture()
         refresh()
     }
 

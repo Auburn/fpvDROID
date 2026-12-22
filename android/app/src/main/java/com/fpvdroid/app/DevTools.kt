@@ -2,6 +2,7 @@ package com.fpvdroid.app
 
 import android.content.Context
 import android.os.Handler
+import android.os.SystemClock
 import com.fpvdroid.app.RecordingProgress.End
 import org.json.JSONException
 import org.json.JSONObject
@@ -49,7 +50,14 @@ sealed interface LogsState {
 }
 
 /** What the Signal tab's Developer options say of their work. */
-data class DevState(val capture: CaptureState = CaptureState.Idle, val logs: LogsState = LogsState.Idle)
+data class DevState(
+    val capture: CaptureState = CaptureState.Idle,
+    val logs: LogsState = LogsState.Idle,
+    /** Which of a series of captures [capture] is, from 1; 0: one on its own. */
+    val nth: Int = 0,
+    /** The series goes on after [capture]: the next is asked for [DevTools.PAUSE_S] after this one is saved. */
+    val more: Boolean = false,
+)
 
 /**
  * The radio's IQ recordings as [Engine.recording] says them (native/radio/recording.h, Recording::Progress), each by
@@ -82,7 +90,10 @@ class RecordingProgress(o: JSONObject) {
  * radio's recording at each refresh ([poll]), whatever the adapter is doing: one is cut short by the adapter closing.
  * Once it has ended, a worker makes one PREFIX.zip of it in [DevFolder.PATH] ([saveRecording]): the .pk48 as it is,
  * its .json (in wifi-sdr's keys for pk48: kp_replay and hdz_replay read it, and wifi-sdr's tools), the .seq and the
- * logs ([AppLogs]); then the recording's own files go. One at a time.
+ * logs ([AppLogs]); then the recording's own files go. One at a time; or a series of them, one after another until
+ * [stopCapture], each asked for [PAUSE_S] after the one before is wholly saved, so that none is taken while the phone
+ * is still storing another. A series also ends with a capture that could not be made or saved (no room left, say); one
+ * cut short by the adapter closing is saved and the series goes on, the next waiting for the adapter to be back.
  *
  * Saving the logs puts one text file there ([AppLogs]): the app's log, Android's log of the app, and what phone,
  * version and settings they are of.
@@ -110,48 +121,74 @@ internal class DevTools(
         val state get() = CaptureState.Saving(name, if (bytes > 0) read.get().toFloat() / bytes else 0f)
     }
 
+    private val names = HashSet<String>()  // the captures' so far
+    private var series: Series? = null  // the series the last capture asked for is of; null: it is on its own
+
+    /**
+     * Captures of [seconds], one after another: [nth] is the last asked for, from 1, and while the series [goesOn]
+     * another follows it at [nextAt] (elapsedRealtime; 0: not known until that one is saved).
+     */
+    private class Series(val seconds: Double) {
+        var nth = 1
+        var goesOn = true
+        var nextAt = 0L
+    }
+
     private var logs: LogsState = LogsState.Idle
 
     /** What the Developer options say of their work. */
-    val state get() = DevState(saving?.state ?: captureState, logs)
+    val state get() = DevState(saving?.state ?: captureState, logs, series?.nth ?: 0, series?.goesOn ?: false)
 
-    /** A capture is asked for, under way or being saved: another waits for it to end. */
-    val capturing get() = asked != null || saving != null
+    /**
+     * Capture the next [seconds] of the watched channel, and [again] and again until [stopCapture]. Not while a capture
+     * is asked for, under way or being saved, or a series goes on.
+     */
+    fun startCapture(seconds: Double, again: Boolean) {
+        if (asked != null || saving != null || series?.goesOn == true) return
+        series = if (again) Series(seconds) else null
+        capture(seconds)
+    }
 
-    /** Capture the next [seconds] of the watched channel. Not while one is [capturing]. */
-    fun startCapture(seconds: Double) {
-        if (capturing) return
+    private fun capture(seconds: Double) {
         val dir = context.dataDir()
         // written there, then copied into the shared folder on the same storage while it is still there: room for
         // it twice (pk48 is never bigger than the words, but for a few bytes a bank)
         val need = captureBytes(seconds, settings) * 2 + ROOM_SPARE
         val free = dir.usableSpace
         if (free < need) {
-            captureState = CaptureState.Failed(res.getString(R.string.dev_capture_no_room, sizeWords(res, need), sizeWords(res, free)))
+            over(CaptureState.Failed(res.getString(R.string.dev_capture_no_room, sizeWords(res, need), sizeWords(res, free))))
             engine.log("dev: no room for an IQ capture of ${seconds.toInt()} s: ${free / 1_000_000} MB free")
             return
         }
-        // its own name: a recording kept from a save that failed may have this second's
+        // its own name: a recording kept from a save that failed may have this second's, or, the phone's clock set
+        // back, one before it, which the radio would say has ended
         val stamp = "rec-${stamp()}"
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) stamp else "$stamp-$it" }
-            .first { n -> listOf(".pk48", ".zip").none { File(dir, n + it).exists() } }
+            .first { n -> listOf(".pk48", ".zip").none { File(dir, n + it).exists() } && names.add(n) }
         val prefix = File(dir, name).absolutePath
         asked = prefix
         captureState = CaptureState.Waiting(name)
-        engine.log("dev: IQ capture of ${seconds.toInt()} s -> $name")
+        engine.log("dev: IQ capture of ${seconds.toInt()} s -> $name" + (series?.let { ", number ${it.nth} of a series" } ?: ""))
         engine.record(seconds, prefix)
     }
 
-    /** A capture still waiting for samples is taken back: [poll] says so, or that the radio had begun it already. */
-    fun cancelCapture() {
-        if (captureState !is CaptureState.Waiting) return
+    /**
+     * No more captures: a series ends with the one under way, which runs to its end and is saved. One still waiting for
+     * samples is taken back: [poll] says so, or that the radio had begun it already.
+     */
+    fun stopCapture() {
+        series?.goesOn = false
+        if (state.capture !is CaptureState.Waiting) return
         engine.record(0.0, "")
         engine.log("dev: IQ capture taken back")
     }
 
-    /** At each refresh, whatever the adapter is doing: the capture asked for, as the radio says of its recordings. */
+    /**
+     * At each refresh, whatever the adapter is doing: the capture asked for, as the radio says of its recordings, or
+     * the next of a series, once it is due.
+     */
     fun poll() {
-        val prefix = asked ?: return
+        val prefix = asked ?: return nextOfSeries()
         val rec = try {
             RecordingProgress(JSONObject(engine.recording()))
         } catch (e: JSONException) {
@@ -165,14 +202,30 @@ internal class DevTools(
             rec.waiting -> {}
             else -> {   // taken back, or another asked for in its place
                 asked = null
-                captureState = CaptureState.Idle
+                over(CaptureState.Idle)
             }
         }
     }
 
+    private fun nextOfSeries() {
+        val s = series ?: return
+        if (!s.goesOn || saving != null || s.nextAt == 0L || SystemClock.elapsedRealtime() < s.nextAt) return
+        s.nextAt = 0
+        s.nth++
+        capture(s.seconds)
+    }
+
+    /** The capture is over, and [how]: saved, the next of its series is due after the pause; if not, the series ends. */
+    private fun over(how: CaptureState) {
+        captureState = how
+        val s = series ?: return
+        if (how is CaptureState.Saved) s.nextAt = SystemClock.elapsedRealtime() + PAUSE_S * 1000
+        else s.goesOn = false
+    }
+
     private fun ended(prefix: String, end: End) {
         asked = null
-        if (end == End.FAILED) captureState = CaptureState.Failed(res.getString(R.string.dev_capture_not_written))
+        if (end == End.FAILED) over(CaptureState.Failed(res.getString(R.string.dev_capture_not_written)))
         else saveRecording(prefix)
     }
 
@@ -192,7 +245,7 @@ internal class DevTools(
         val meta = runCatching { JSONObject(json.readText()) }.getOrNull()
         if (!pk.exists() || meta == null) {
             engine.log("dev: $name not saved: no $name.pk48 or $name.json")
-            captureState = CaptureState.Failed(res.getString(R.string.dev_capture_not_written))
+            over(CaptureState.Failed(res.getString(R.string.dev_capture_not_written)))
             return
         }
         val whole = !meta.optBoolean("cut_short")
@@ -211,7 +264,7 @@ internal class DevTools(
             CaptureState.Failed(res.getString(R.string.dev_capture_not_saved, e.message ?: e.toString()))
         }) { result ->
             saving = null
-            captureState = result
+            over(result)
         }
     }
 
@@ -271,7 +324,10 @@ internal class DevTools(
     fun close() = offUi.close()
 
     companion object {
-        /** Spare room left on the phone after a capture, besides what [startCapture] works out it needs. */
+        /** From one capture of a series being saved to the next being asked for (s). */
+        const val PAUSE_S = 2
+
+        /** Spare room left on the phone after a capture, besides what [capture] works out it needs. */
         const val ROOM_SPARE = 200_000_000L
 
         /** The rate a capture's size and the room it needs are reckoned at, MS/s: the one set (a watch that has fallen
