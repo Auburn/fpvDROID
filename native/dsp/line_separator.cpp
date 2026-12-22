@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "lanes.h"
+#include "noise_filter.h"
 #include "pixels.h"
 
 namespace kp {
@@ -64,13 +65,7 @@ template <typename N> void lowpass(typename N::T *h, int taps, double fc, double
   for (int i = 0; i < taps; i++) h[i] = N::from(f[i]);
 }
 
-// p[0 .. n) with its ends held for k entries either side: p has that much room before and after it
-template <typename T> inline void hold_ends(T *p, int n, int k) {
-  const T first = p[0], last = p[n - 1];
-  for (int i = 0; i < k; i++) p[-1 - i] = first, p[n + i] = last;
-}
-
-// ... a copy of in[0 .. n) with them, into pad (n + 2 k): pad + k is in[0]
+// A copy of in[0 .. n) with its ends held (hold_ends), into pad (n + 2 k): pad + k is in[0]
 template <typename T> inline void held(const T *in, T *pad, int n, int k) {
   std::memcpy(pad + k, in, static_cast<size_t>(n) * sizeof(T));
   hold_ends(pad + k, n, k);
@@ -119,6 +114,7 @@ private:
     std::vector<T> yl;          // its brightness below the colour band
                                 // (a line that is not in colour: no yl, and of qr, qi the burst alone)
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
+    float mhz = 0;              // its colour band in MHz as the signal had it, over what it is here
     float depth = 0;            // the sync depth it was taken against, MHz ...
     float sign = 1, blank = 0;  // ... the polarity, and blanking where the stream has it (sign * the level)
     // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
@@ -127,6 +123,7 @@ private:
     float rr = 1, ri = 0, vr = 0, vi = 1;
     float k_uv = 0;             // colour to U/V in black-to-white units
     Calm calm;                  // how calm its colour is drawn (share 0: as it comes)
+    LineNoise noise;            // how noisy, its power in black to white squared, and how far that is filtered away
     bool col = false;           // in colour
     bool have = false;          // its samples were in the ring
   };
@@ -225,13 +222,14 @@ private:
   std::vector<T> _yr;                     // ... its brightness rolled off (rolled_off)
   std::vector<T> _pu, _pv;                // ... PAL: the row above's colour (mean_with_above)
   // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
-  // mean) and whether that colour was drawn calm.
+  // mean), whether that colour was drawn calm, and whether its noise was filtered.
   struct Drawn {
     int field = -1;
     int64_t k = -1;
-    bool col = false, calm = false;
+    bool col = false, calm = false, filtered = false;
   };
   Drawn _drawn;
+  NoiseFilter<N> _noise_filter;
 };
 
 }  // namespace
@@ -292,6 +290,7 @@ template <typename N> void Separator<N>::set_std(const VideoStd &s) {
   _rows = _pal ? 0 : s.window.lines;
   _before.assign(2 * static_cast<size_t>(_rows), {});
   _before_px.assign(_before.size() * kFramePx * static_cast<size_t>(_points), 0);
+  _noise_filter.set_std(_n, static_cast<float>(s.fsc * 1e-6));
   for (Line &l : _line) {
     l.s.assign(padded, 0);
     for (auto *a : {&l.qr, &l.qi, &l.yl}) a->assign(_n, 0);
@@ -336,6 +335,7 @@ std::optional<Burst> Separator<N>::take(const SampleRings &R, double ls, Place a
   // its sync at the high-frequency end, is at minus the level: taken against the level itself its picture came out
   // darker by twice that, most of it black.)
   l.depth = lv.blank - lv.tip;
+  l.mhz = 2.5f * l.depth / _kept;
   l.sign = sign;
   l.blank = sign * lv.blank;
   const int n = _n;
@@ -497,7 +497,7 @@ template <typename N> Burst Separator<N>::burst_of(const Line &l) const {
     var += r * r + i * i;
   }
   const float c = static_cast<float>(std::cos(l.ph0)), sn = static_cast<float>(std::sin(l.ph0));
-  const float mhz = 2.5f * l.depth / _kept;
+  const float mhz = l.mhz;
   return Burst{std::complex<float>(br * c + bi * sn, bi * c - br * sn) * mhz, var / cnt * mhz * mhz};
 }
 
@@ -505,6 +505,7 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
   Line &l = _line[_last];
   l.col = c.on && l.have;
   l.calm = c.calm;
+  l.noise = {c.noise.filter, c.noise.power / (l.mhz * l.mhz)};
   const double a = -(l.ph0 + c.phase);
   l.rr = static_cast<float>(std::cos(a));
   l.ri = static_cast<float>(std::sin(a));
@@ -632,11 +633,12 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
   const Line &cur = back(0), &mid = back(_lag), &up = back(2 * _lag);
   if (mid.at.field != cur.at.field || mid.at.k != cur.at.k - _lag) return false;
   // (what runs on from the row above, if that is the row drawn last: PAL's mean if it was in colour too, calm
-  // colour if its colour was calm too)
-  const bool calm = mid.col && mid.calm.share > 0;
+  // colour if its colour was calm too, the noise filter if it was filtered too)
+  const bool calm = mid.col && mid.calm.share > 0, filter = mid.col && mid.noise.filter > 0;
   const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
   const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
-  _drawn = {mid.at.field, mid.at.k, mid.col, calm};
+  const bool filter_on = below && _drawn.filtered;
+  _drawn = {mid.at.field, mid.at.k, mid.col, calm, filter};
   if (!mid.have) {
     std::fill(row, row + _w, 0xff000000u);
   } else if (!mid.col) {
@@ -649,9 +651,13 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
     };
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
+    if (filter) _noise_filter.colour(_u.data(), _v.data(), mid.yl.data(), mid.noise, filter_on);
     if (calm) calm_colour(mid, runs_on);
     if (_filter.on()) size_by_brightness(mid);
-    paint(row, rolled_off(), mid.k_uv, bw);
+    const T *y = rolled_off();
+    const float edge = _roll ? _roll_mhz : kEdgeMhz;
+    if (filter) y = _noise_filter.brightness(y, mid.yl.data(), mid.noise, edge, filter_on);
+    paint(row, y, mid.k_uv, bw);
   }
   return true;
 }

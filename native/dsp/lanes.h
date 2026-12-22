@@ -30,6 +30,12 @@ template <typename V> KP_LANE_FN inline bool any_over(V a, V b) {
   return (h[0] | h[1]) != 0;
 }
 
+// p[0 .. n) with its ends held for k entries either side: p has that much room before and after it
+template <typename T> inline void hold_ends(T *p, int n, int k) {
+  const T first = p[0], last = p[n - 1];
+  for (int i = 0; i < k; i++) p[-1 - i] = first, p[n + i] = last;
+}
+
 struct Lanes32 {
   using T = float;  // a value as an array keeps it
   using V = v4f;
@@ -50,7 +56,9 @@ struct Lanes32 {
   KP_LANE_FN static V all(float x) { return all4(x); }
   KP_LANE_FN static V over(V v) { return all4(1.f) / v; }
   // of kN vectors, each one's lanes added up, side by side
-  KP_LANE_FN static V sums(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
+  KP_LANE_FN static V sums(const V *a) { return fours(a); }
+  // of 4 vectors, each four entries added up, one four after the other
+  KP_LANE_FN static V fours(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
   // every second entry from p on; the entry before each of b's (a: the vector before b); and a's and b's by turns,
   // the first kN of them and the rest
   KP_LANE_FN static V every_second(const T *p) { return __builtin_shufflevector(load(p), load(p + kN), 0, 2, 4, 6); }
@@ -131,8 +139,9 @@ struct Lanes16 {
     return reinterpret_cast<V>(vmulq_f16(e, vrecpsq_f16(x, e)));
   }
   KP_LANE_FN static V sums(const V *a) {
-    return pairs(pairs(pairs(a[0], a[1]), pairs(a[2], a[3])), pairs(pairs(a[4], a[5]), pairs(a[6], a[7])));
+    return pairs(fours(a), fours(a + 4));
   }
+  KP_LANE_FN static V fours(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
   KP_LANE_FN static V every_second(const T *p) {
     return __builtin_shufflevector(load(p), load(p + kN), 0, 2, 4, 6, 8, 10, 12, 14);
   }

@@ -1,7 +1,8 @@
 // kp_burst_lock_tests: the colour reference by itself (burst_lock.h), on bursts made here (ctest: "burst_lock.*"):
-// how calm a moderately noisy signal's colour is drawn, which way the bursts are taken, and the reference's drift:
-// bounded through noise, kept through a fade, and found by a noisy signal; and that PAL's reference is not held half
-// a turn off. (The decoder's colour in noise: weak_signal_tests.cpp.) Its checks and its noise are decoder_tests.h's.
+// how calm a moderately noisy signal's colour is drawn, how far its noise is filtered, which way the bursts are taken,
+// and the reference's drift: bounded through noise, kept through a fade, and found by a noisy signal; and that PAL's
+// reference is not held half a turn off. (The decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.)
+// Its checks and its noise are decoder_tests.h's.
 //
 //   kp_burst_lock_tests              every case; exits 1 if any fails
 //   kp_burst_lock_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -33,6 +34,23 @@ static void a_moderately_noisy_signal_has_calm_colour() {
   CHECK(under.share == most.share && under.cells == most.cells);
   CHECK(at({57, 30}).share == 0 && at({57, 30, 30, 30, 30}).share > 0.5f);
   CHECK(at({30}, true).share == 0);
+}
+
+// How noisy a line's colour is, and how far the noise filter goes (BurstLock::noise, PictureOpts::noise_filter), go by
+// the colour path's noise over the bursts, not by the sync: not at all until 32 bursts are in and with the noise under
+// 0.055 of the bursts' size, half way at 0.061, whole from 0.067. And the noise itself goes with it, mean square in MHz
+// (bursts of 0.25 MHz, 0.08 of that: 0.02 squared).
+static void the_noise_filter_goes_by_the_colours_own_noise() {
+  const auto at = [](float noise, int lines = 64) {  // (the colour path's noise, rms, of the bursts' size)
+    BurstLock b(true);
+    b.set_std(false);
+    bool pal_v = false;
+    for (int64_t li = 0; li < lines; li++) b.line(Burst{std::polar(0.25f, 0.f), noise * noise * 0.0625f}, li, 2.f, pal_v);
+    return b.noise();
+  };
+  CHECK(at(0.04f).filter == 0 && at(0.054f).filter == 0 && at(0.08f, 20).filter == 0);
+  CHECK(std::fabs(at(0.061f).filter - 0.5f) < 0.01f);
+  CHECK(at(0.08f).filter == 1 && std::fabs(at(0.08f).power - 0.0004f) < 1e-6f);
 }
 
 // Line by line wants the bursts themselves clean too, not only the sync (BurstLock: behind the channel filter the
@@ -256,6 +274,7 @@ static void a_pal_reference_is_not_held_half_a_turn_off() {
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(a_moderately_noisy_signal_has_calm_colour),
+    KP_CASE(the_noise_filter_goes_by_the_colours_own_noise),
     KP_CASE(the_colour_goes_by_its_bursts_as_well),
     KP_CASE(colour_comes_back_after_a_long_hold),
     KP_CASE(and_without_the_hold),

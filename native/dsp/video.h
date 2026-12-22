@@ -213,6 +213,10 @@ struct PictureOpts {
   // effect at once: off, the standard's levels from the next line; on, the range as learned so far (learning goes on
   // only while on), eased in.
   bool auto_levels : 1 = false;
+  // Noise filter (noise_filter.h; with the comb filter only): a signal's noise taken out of the level parts of the
+  // picture, its colour speckle and its grain, by how noisy the bursts say the colour is (BurstLock::noise). Edges and
+  // texture stay. Little is done to a clean signal, and nothing to a picture without colour (the bursts tell the noise).
+  bool noise_filter : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,

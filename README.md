@@ -138,12 +138,13 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 | Analog: Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
 | Analog: Hold torn lines | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
 | Analog: Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
+| Analog: Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
 | HDZero: Show OSD | The flight controller's OSD over an HDZero picture | On |
 | HDZero: Hide bad blocks | Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing | On |
 
-None of the first three adds delay.
+None of the first five adds delay.
 
 The decoder shows NTSC and PAL in colour, and drops to black and white when the colour signal is too weak. It
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels

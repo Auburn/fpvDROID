@@ -24,7 +24,8 @@
 //    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
 //    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
 //    line's, the rest what the lines above it in the field had there. And behind the front end's channel filter
-//    the colour is sized for the brightness it lies on (filter_colour.h).
+//    the colour is sized for the brightness it lies on (filter_colour.h). With the noise filter on, a line's noise is
+//    first taken out of its level parts, by how noisy its colour path is (noise_filter.h).
 // PAL's subcarrier makes 283.75 cycles a line and its V is switched on every second line, so there the brightness
 // detail in the colour band has opposite signs two lines apart, not one. The comb is the same one with the lines two
 // above and two below (lag). A line whose V is switched has its colour band mirrored back first, so that every
@@ -92,8 +93,8 @@ public:
   // between the picture's black and white points bw (picture_levels.h); the colour as it is.
   virtual bool draw(uint32_t *row, BlackWhite bw) = 0;
   // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
-  // the row above, as LineDrawer::lost_row says. Not PAL's mean, which wants the line right above (and PAL's colour
-  // is never drawn calm).
+  // the row above, as LineDrawer::lost_row says, and so does the noise filter. Not in PAL, whose mean wants the line
+  // right above: there the noise filter starts over (and the colour is never drawn calm).
   virtual void lost_row(int field, int64_t k) = 0;
 
   // From where the brightness is rolled off (MHz; 0: not at all) for a signal whose sync reads this clean. An FM

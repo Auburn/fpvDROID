@@ -372,27 +372,6 @@ static void a_block_missing_from_a_weak_signal() {
 
 // ---------------------------------------------------------------------------------------- colour in noise
 
-// A wave of `cycles` cycles a line (on the samples' clock) added to the signal over [from_us, to_us) of the line
-// that begins at start, as far as that lies inside the signal.
-static void wave(Signal &s, double start, double from_us, double to_us, double cycles, double amp, double ph) {
-  const double w = 2 * M_PI * cycles / kT;
-  const int64_t a = std::max<int64_t>(0, std::llround(start + from_us * kUs));
-  const int64_t b = std::min<int64_t>(static_cast<int64_t>(s.d.size()), std::llround(start + to_us * kUs));
-  for (int64_t i = a; i < b; i++) s.d[i] += static_cast<float>(amp * std::cos(w * static_cast<double>(i) + ph));
-}
-
-// The grey picture in one colour: a burst on every picture line's back porch (40 IRE peak to peak, as the sync is
-// deep) and a subcarrier across the picture, `hue` radians from the burst. NTSC: 227.5 cycles a line. more: what
-// else is done to each picture line (video()'s damage).
-static Signal coloured(double seconds, double hue,
-                       const std::function<void(Signal &, int64_t, double)> &more = nullptr) {
-  return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
-    wave(s, start, 5.3, 7.8, 227.5, 1.0, M_PI);
-    wave(s, start, 9.4, 62.0, 227.5, 0.6, M_PI + hue);
-    if (more) more(s, line, start);
-  });
-}
-
 // What colour the middle of the last `back` pictures has on average: red and blue against green, 0..255.
 static std::pair<double, double> tint(const std::vector<Picture> &v, size_t back) {
   double rg = 0, bg = 0, n = 0;
@@ -516,41 +495,6 @@ static void pal_colour_comes_back_when_a_camera_restarts() {
 }
 
 // ---------------------------------------------------------------------------------------- the channel filter
-
-// The signal on its carrier, as the adapter gives it: FM with the discriminator's output as its frequency, the
-// carrier `above` MHz over the stream's middle, and white noise `cnr_db` under the carrier (in the whole stream).
-// (the signal's levels here are the test signal's: sync tip at -2 MHz, white near +4)
-static std::vector<cf> on_a_carrier(const Signal &s, double cnr_db, double above) {
-  std::vector<cf> x(s.d.size());
-  Noise noise{0x2545f4914f6cdd1dull};
-  const double sd = cnr_db > 90 ? 0 : std::sqrt(0.5 / std::pow(10, cnr_db / 10));
-  double ph = 0;
-  for (size_t i = 0; i < x.size(); i++) {
-    ph = std::remainder(ph + 2 * M_PI * (s.d[i] + above) * 1e6 / kFs, 2 * M_PI);
-    const auto [nr, ni] = noise.normal2(sd);
-    x[i] = cf(static_cast<float>(std::cos(ph) + nr), static_cast<float>(std::sin(ph) + ni));
-  }
-  return x;
-}
-
-// The stream through a whole front end (the discriminator too), the carrier `above` MHz over its middle
-static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &o = DecoderOpts{}, PictureOpts p = {}) {
-  Watched w;
-  FrontEnd fe(kFs, above * 1e6, [&](const Frame &f) {
-    if (!f.finished()) return;
-    const size_t bytes = static_cast<size_t>(f.width) * f.height * 4;
-    w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + bytes), f.times});
-  }, o, p);
-  std::vector<float> d;
-  for (size_t at = 0; at < x.size(); at += 4096) {
-    const size_t n = std::min<size_t>(4096, x.size() - at);
-    fe.demod(x.data() + at, n, d);
-    fe.decode(d, kT0 + static_cast<double>(at + n - 1) / kFs);
-    w.widest = std::max(w.widest, fe.stats().filter_mhz);
-  }
-  w.st = fe.stats();
-  return w;
-}
 
 // A clean signal never has the filter in, and its pictures are the ones a front end without the filter draws (the
 // stream only comes 11 samples later). A noisy one has it in within a tenth of a second, as wide as six of the

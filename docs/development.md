@@ -137,8 +137,18 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
   widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
-  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. Two more are about the delay
-  itself. **Max screen Hz**
+  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
+  default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
+  signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
+  mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr
+  110 to 140). How far it goes is set by the colour path's noise over the bursts (`BurstLock::noise`): next to nothing
+  on a clean signal. The colour (`NoiseFilter::colour`) is smoothed along the line and down the field over neighbours
+  of the same brightness and colour. Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
+  a half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
+  differ by no more than noise. So edges, grass and OSD text stay. MEASURED (2026-12-22, LG G7, `kp_replay --comb
+  --smooth --hold-torn --auto-levels` on a Cortex-A75, five rounds by turns, ms of decode() per second of video): on a
+  noisy signal (26 dB CNR) 401 -> 457 (+14 %), on a clean one 386 -> 404 (+5 %); with the comb in 32-bit floats,
+  noisy, 519 -> 603 (+16 %). Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
@@ -1572,9 +1582,10 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
   lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
   in bands of wrong brightness), the colour reference, the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) and deinterlacing in files of their own), the adapter's DC
-  filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
-  (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
+  line drawing, the whole-line comb (`line_separator.cpp`) with the noise filter (`noise_filter.cpp`), and
+  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
+  pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
+  once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
@@ -1821,9 +1832,10 @@ when a signal is too strong for the adapter (its samples are clipped then: they 
 that close wants the gain set by hand).
 
 **The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
-`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp`, which
-are written once for both arithmetics, `native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16
-(`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
+`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and the
+noise filter's in `noise_filter.cpp`, which are written once for both arithmetics, `native/dsp/half.h`, which
+HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
+LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
 A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
 32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the
 discriminator (at 20 MS/s the channel filter alone, from the mixer's 32-bit samples to a 32-bit discriminator).
@@ -1834,7 +1846,7 @@ pixel grid to its pixels (0 at blanking, 1 at white: an eighth of an 8-bit level
 but for the sums that run along a noisy signal's calm colour. Every other machine (the PC, the browser) is
 32-bit throughout: nothing builds for 16-bit there, so the desktop tests run the 32-bit path, and the 16-bit
 one is tested on arm64: `kp_demod_tests` (each test in both arithmetics, and the two against each other),
-`kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one level apart at the most) and
+`kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one or two levels apart at the most) and
 `kp_weak_signal_tests`, the static arm64 programs on a phone (a minute; under `qemu-aarch64-static` the last
 takes the better part of an hour). The log says which a watch has (`video: the front end's mixer, halfband,
 channel filter and discriminator in 16-bit floats`); `kp_replay --demod-float` (`half_floats` off) runs the
