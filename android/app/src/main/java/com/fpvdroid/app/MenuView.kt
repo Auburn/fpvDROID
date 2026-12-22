@@ -154,6 +154,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private lateinit var railPanel: RailPanel        // the rail's background, with the preview's hole in it
     private lateinit var preview: PreviewTile
     private lateinit var previewBox: FrameLayout     // the preview and the status badge over it
+    private lateinit var previewBadge: View
     private val previewAt = Rect()                   // where the listener was last told the preview is
     private lateinit var card: FrameLayout
     private val pageBodies = ArrayList<LinearLayout>()
@@ -361,6 +362,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * slide has it.
      */
     private fun placePreview() {
+        scalePreviewControls()
         val at = Rect(0, 0, preview.width, preview.height)
         offsetDescendantRectToMyCoords(preview, at)
         at.offset(0, body.translationY.roundToInt())
@@ -368,6 +370,32 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             previewAt.set(at)
             on.onPreview(at.left, at.top, at.right, at.bottom, preview.radius)
         }
+    }
+
+    /**
+     * The badge and the fullscreen glyph belong to the preview, not to the menu's density scale. Grow the badge
+     * from the phone preview's 188 dp width so its dot, label, spacing and inset stay proportional as the preview
+     * gets wider on tablets. Its text is bounded to the preview's remaining width.
+     */
+    private fun scalePreviewControls() {
+        if (!::previewBadge.isInitialized || preview.width <= 0) return
+        val scale = (preview.width.toFloat() / dpi(PreviewTile.CONTROL_BASE_WIDTH_DP)).coerceAtLeast(1f)
+        if (previewBadge.scaleX != scale || previewBadge.scaleY != scale) {
+            previewBadge.pivotX = 0f
+            previewBadge.pivotY = 0f
+            previewBadge.scaleX = scale
+            previewBadge.scaleY = scale
+        }
+        val lp = previewBadge.layoutParams as FrameLayout.LayoutParams
+        val top = dpi(10f * scale)
+        val side = dpi(11f * scale)
+        if (lp.topMargin != top || lp.marginStart != side || lp.marginEnd != side) {
+            lp.topMargin = top
+            lp.marginStart = side
+            lp.marginEnd = side
+            previewBadge.layoutParams = lp
+        }
+        statusTitle.maxWidth = (preview.width / scale - dpi(37f)).roundToInt().coerceAtLeast(0)
     }
 
     // ------------------------------------------------------------------------------------------ open, closed
@@ -429,7 +457,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         previewBox = box
         preview = PreviewTile(context).apply { setOnClickListener { on.onClose() } }
         box.addView(preview, LayoutParams(-1, -1))
-        val badge = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val badge = LinearLayout(context).apply { orientation = Gravity.CENTER_VERTICAL }
+        previewBadge = badge
         dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Skin.TEXT_3) }
         badge.addView(dot, LinearLayout.LayoutParams(dpi(8f), dpi(8f)))
         badge.addView(statusTitle, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(7f) })
@@ -889,7 +918,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     companion object {
         const val RAIL_DP = 204f
-        /** Tablets scale density by at most 1.15 ([uiScale]) and spend the remaining width on the preview. */
+        /** Tablets scale density by at most 1.2 ([uiScale]) and spend the remaining width on the preview. */
         const val TABLET_MIN_WIDTH_DP = 600
         const val TABLET_RAIL_FRACTION = 0.36f
         const val TABLET_TILE_MAX_DP = 140f
