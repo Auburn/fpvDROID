@@ -886,20 +886,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val disc = dot.background as GradientDrawable
         if (disc.color?.defaultColor != tone) disc.setColor(tone)   // (the same one set again is drawn again)
         // a locked picture speaks for itself: over it only the dot
-        statusTitle.say(st.headline)
-        statusTitle.visibility = if (st.locked || st.headline.isEmpty()) View.GONE else View.VISIBLE
+        statusTitle.sayOrGo(st.headline.takeUnless { st.locked })
 
         scanButton.isEnabled = st.radioReady && !st.scanning
         scanButton.say(str(if (st.scanning) R.string.scan_running else R.string.scan))
-        val words = when {
+        scanText.sayOrGo(when {
             st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
             st.scanFoundNothing -> str(R.string.scan_found_nothing)
             st.found.isEmpty() -> str(R.string.scan_hint)
             else -> ""
-        }
-        scanText.say(words)
-        scanText.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+        })
         if (st.found != foundShown) {
             foundShown = st.found
             foundRow.removeAllViews()

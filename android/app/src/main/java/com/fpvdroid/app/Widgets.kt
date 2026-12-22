@@ -99,12 +99,22 @@ fun TextView.say(words: String) {
     if (text.toString() != words) text = words
 }
 
+/** [this] says [words], or with none (null, or empty) it goes. */
+fun TextView.sayOrGo(words: String?) {
+    if (!words.isNullOrEmpty()) say(words)
+    visibility = if (words.isNullOrEmpty()) View.GONE else View.VISIBLE
+}
+
+/** A button's words: [on], greyed while it is disabled. */
+private fun buttonWords(on: Int) =
+    ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(Skin.TEXT_3, on))
+
 /** A shadow under the words, so that they read over the picture, whatever it shows (over black it is not seen). */
 fun TextView.overPicture() = apply { setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(200, 0, 0, 0)) }
 
-/** A rounded button. [primary]: the one obvious thing to press (white), else quiet glass. */
+/** A rounded button, of quiet glass. */
 @SuppressLint("ViewConstructor")
-class PillButton(ctx: Context, text: String, private val primary: Boolean = false) : TextView(ctx) {
+class PillButton(ctx: Context, text: String) : TextView(ctx) {
     init {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -115,22 +125,10 @@ class PillButton(ctx: Context, text: String, private val primary: Boolean = fals
         isFocusable = true
         minHeight = dpi(44f)
         setPadding(dpi(18f), 0, dpi(18f), 0)
-        restyle()
-    }
-
-    override fun setEnabled(enabled: Boolean) {
-        if (enabled == isEnabled) return   // a new background would fade in again
-        super.setEnabled(enabled)
-        restyle()
-    }
-
-    private fun restyle() {
+        setTextColor(buttonWords(Skin.TEXT))
         val r = dp(22f)
-        val shape = if (primary) rounded(Color.argb(if (isEnabled) 240 else 90, 255, 255, 255), r)
-        else rounded(Skin.FILL, r, Skin.STROKE, dpi(1f))
-        val ripple = ColorStateList.valueOf(if (primary) Color.argb(60, 0, 0, 0) else Color.argb(50, 255, 255, 255))
-        background = RippleDrawable(ripple, shape, rounded(Color.WHITE, r))
-        setTextColor(if (primary) Skin.ON_LIGHT else if (isEnabled) Skin.TEXT else Skin.TEXT_3)
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 255, 255, 255)),
+            rounded(Skin.FILL, r, Skin.STROKE, dpi(1f)), rounded(Color.WHITE, r))
     }
 }
 
@@ -252,8 +250,7 @@ class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Skin.MEDIUM
         letterSpacing = 0.22f
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(Skin.TEXT_3, Color.WHITE)))
+        setTextColor(buttonWords(Color.WHITE))
         gravity = Gravity.CENTER
         includeFontPadding = false
         isClickable = true

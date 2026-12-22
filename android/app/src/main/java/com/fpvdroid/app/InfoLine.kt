@@ -264,8 +264,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         if (want) {
             showFigures(st.info)
             val since = (st.record as? RecordState.Recording)?.since
-            time.say(since?.let { DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - it).coerceAtLeast(0) / 1000) } ?: "")
-            time.visibility = if (since == null) GONE else VISIBLE
+            time.sayOrGo(since?.let { DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - it).coerceAtLeast(0) / 1000) })
         }
         show(want)
     }

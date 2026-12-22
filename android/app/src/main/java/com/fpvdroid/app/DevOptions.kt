@@ -66,8 +66,7 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         sizeWords(res, DevTools.captureBytes(seconds, s)), DevTools.captureMsps(s))
 
     private fun showLength() {
-        val words = lengthWords()
-        lengthRow.detailView.say(words)
+        lengthRow.detailView.say(lengthWords())
     }
 
     /** What the capture button says, and what a [press] of it does (null: nothing, it is greyed). */
@@ -109,17 +108,17 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         // what a series goes by was settled as it began
         lengthRow.setAvailable(!st.more)
         againRow.setAvailable(!st.more)
-        captureRow.detailView.text = captureWords(st)
+        captureRow.detailView.say(captureWords(st))
         val action = captureAction(st)
-        captureButton.text = res.getString(action.label)
+        captureButton.say(res.getString(action.label))
         captureButton.isEnabled = action.press != null
         val l = st.logs
-        logsRow.detailView.text = when (l) {
+        logsRow.detailView.say(when (l) {
             LogsState.Idle -> res.getString(R.string.dev_logs_detail)
             LogsState.Saving -> res.getString(R.string.dev_saving)
             is LogsState.Saved -> res.getString(R.string.dev_logs_saved, l.name, DevFolder.PATH)
             is LogsState.Failed -> res.getString(R.string.dev_logs_failed, l.why)
-        }
+        })
         logsButton.isEnabled = l != LogsState.Saving
     }
 

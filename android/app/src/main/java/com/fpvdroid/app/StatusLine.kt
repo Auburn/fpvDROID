@@ -41,8 +41,7 @@ internal class StatusLine(ctx: Context, onAction: () -> Unit) : LinearLayout(ctx
             wordmark.visibility = if (st.quiet) VISIBLE else GONE
             detail.say(st.detail)
             detail.visibility = if (st.quiet) GONE else if (st.detail.isEmpty()) INVISIBLE else VISIBLE
-            action.say(st.action ?: "")
-            action.visibility = if (st.action == null) GONE else VISIBLE
+            action.sayOrGo(st.action)
         }
         hasAction = st.action != null
         isClickable = want && hasAction   // else a tap here is the menu's, or the picture's

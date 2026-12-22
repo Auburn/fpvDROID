@@ -1,7 +1,10 @@
 package com.fpvdroid.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.ViewTreeObserver
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -9,24 +12,39 @@ import org.robolectric.annotation.Config
 
 /**
  * What the menu costs while nothing changes. The status is read four times a second, the menu open or closed, and what
- * it says again must not be laid out or drawn again. Against the fake native side.
+ * it says again must not be laid out or drawn again. Against the fake native side, whose figures stand still: in flight
+ * they move, and each one that does has the info section laid out again.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class MenuIdleScenariosTest : MenuScenarioSteps() {
-    /** A second in which nothing changes, once every fade is over. */
-    private fun assertAtRest(what: String) {
-        advance(1000)
+    private val screen by lazy { Canvas(Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)) }
+
+    /** Lets [ms] pass, drawing as it goes (Robolectric does not, and a view not drawn since it last changed asks for no
+     * other frame). */
+    private fun drawFor(ms: Long) = repeat((ms / 50).toInt()) {
+        advance(50)
+        decor.draw(screen)
+    }
+
+    /** The layouts and the frames there are while [run] does. */
+    private fun counted(run: () -> Unit): Pair<Int, Int> {
         var layouts = 0
         var frames = 0
         val laidOut = ViewTreeObserver.OnGlobalLayoutListener { layouts++ }
         val drawn = ViewTreeObserver.OnPreDrawListener { frames++; true }
         decor.viewTreeObserver.addOnGlobalLayoutListener(laidOut)
         decor.viewTreeObserver.addOnPreDrawListener(drawn)
-        advance(1000)
+        run()
         decor.viewTreeObserver.removeOnGlobalLayoutListener(laidOut)
         decor.viewTreeObserver.removeOnPreDrawListener(drawn)
-        assertEquals("$what: layouts and frames in a second", "0 and 0", "$layouts and $frames")
+        return layouts to frames
+    }
+
+    /** A second in which nothing changes, once every fade is over. */
+    private fun assertAtRest(what: String) {
+        drawFor(1000)
+        assertEquals("$what: layouts and frames in a second", 0 to 0, counted { drawFor(1000) })
     }
 
     private fun assertEachTabAtRest(what: String, tabs: List<Tab> = Tab.entries) {
@@ -59,6 +77,21 @@ class MenuIdleScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         assertEachTabAtRest("a picture", Tab.entries - Tab.SPECTRUM)
         closeTheMenu()
-        assertAtRest("flying")
+        assertAtRest("a picture, closed")
+    }
+
+    /** The phone has its hands full then: how far it is changes at every poll, and is drawn, but moves nothing. */
+    @Test
+    fun aCaptureUnderWayLaysNothingOutAgain() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        click(pill(R.string.dev_capture_button))
+        fake.recordingRuns(doneS = 1.0)
+        fake.recordingWritesOut(0.1)
+        drawFor(1000)
+        val (layouts, frames) = counted { for (i in 2..5) { fake.recordingWritesOut(i * 0.1); drawFor(250) } }
+        assertEquals("layouts", 0, layouts)
+        assertTrue("its words are drawn as they change: $frames frames", frames >= 4)
     }
 }
