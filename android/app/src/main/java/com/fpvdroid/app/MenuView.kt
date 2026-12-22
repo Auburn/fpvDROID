@@ -889,7 +889,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     companion object {
         const val RAIL_DP = 204f
-        /** Tablets use the screen's real dp dimensions: keep typography native and spend width on the preview. */
+        /** Tablets scale density by at most 1.25 ([uiScale]) and spend the remaining width on the preview. */
         const val TABLET_MIN_WIDTH_DP = 600
         const val TABLET_RAIL_FRACTION = 0.36f
         const val TABLET_TILE_MAX_DP = 140f
