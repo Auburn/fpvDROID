@@ -513,8 +513,8 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
     };
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
-    // (One or the other. With the noise filter's pass ahead of the cells a weak signal's colours were as far from the
-    // scene's to a tenth of a level, of 7, for up to a tenth more of the decoder's time.)
+    // (One or the other. With the noise filter's pass ahead of the cells a weak signal's colours were a tenth of a level
+    // nearer to the scene's, of 8 to 9, and a little noisier, for 4 to 6 % more of the decoder's time on a PC.)
     if (calm)
       _cells.smooth(_u.data() + kPre, _v.data() + kPre, mid.k_uv, mid.noise.power, mid.at.nth, mid.at.k, runs_on);
     else if (filter)
