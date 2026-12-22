@@ -3,8 +3,8 @@ package com.fpvdroid.app
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -57,25 +57,19 @@ object Skin {
 }
 
 /**
- * How much larger than on a phone everything is drawn on [screen]: 1 on a phone; on a tablet, as much as has the
- * menu, laid out as on a phone ([MenuView.HEIGHT_DP] high and no narrower than [MenuView.LEAST_WIDTH_DP]), fill it
- * with some room above and below, up to twice. (From Piroman1200/Analog-SDR-FPV PR 144.)
+ * How much larger than on a phone everything is drawn on [screen]: 1 on a phone, up to 1.25 on a tablet. A tablet
+ * keeps at least [MenuView.TABLET_MIN_WIDTH_DP] of scaled smallest width, so it never drops to the phone layout.
  */
-fun uiScale(screen: Configuration): Float = min(
-    (screen.smallestScreenWidthDp - 32f) / MenuView.HEIGHT_DP,
-    max(screen.screenWidthDp, screen.screenHeightDp) / MenuView.LEAST_WIDTH_DP,
-).coerceIn(1f, 2f)
+fun uiScale(screen: Configuration): Float =
+    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.25f)
 
-/**
- * Draws what this activity shows [uiScale] times larger, by raising its density: every dp and sp in it is then so
- * much larger, the words' and the dialogs' too, and a tablet shows the phone's menu larger rather than a phone-sized
- * one in the middle of its screen. On a phone nothing is changed. It has to be called from the activity's
- * attachBaseContext (later, its sizes have been read), and the scale is then that for as long as the activity lives.
- */
+/** Raises this activity's density by [uiScale]; call it from attachBaseContext. */
 fun ContextThemeWrapper.drawLargerOnATablet() {
     val screen = baseContext.resources.configuration
     val scale = uiScale(screen)
-    if (scale > 1f) applyOverrideConfiguration(Configuration().apply { densityDpi = (screen.densityDpi * scale).roundToInt() })
+    if (scale > 1f) applyOverrideConfiguration(Configuration().apply {
+        densityDpi = (screen.densityDpi * scale).roundToInt()
+    })
 }
 
 fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -772,6 +766,9 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
         words.addView(titleView)
         words.addView(detailView, LayoutParams(-1, -2).apply { topMargin = dpi(4f) })
         if (detail.isEmpty()) detailView.visibility = GONE
+        // Tablet descriptions wrap at a readable measure instead of stretching across the entire settings card.
+        if (ctx.resources.configuration.smallestScreenWidthDp >= MenuView.TABLET_MIN_WIDTH_DP)
+            detailView.maxWidth = dpi(640f)
         addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
         addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
         when (control) {

@@ -45,6 +45,14 @@ class MenuScreenshotTest {
         File(System.getProperty("fpvdroid.shots") ?: "build/menu-shots").also { it.mkdirs() }
     }
 
+    /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
+    class MenuActivity : Activity() {
+        override fun attachBaseContext(base: Context) {
+            super.attachBaseContext(base)
+            drawLargerOnATablet()
+        }
+    }
+
     /** Hears where the preview is, and whether a slider has the picture full size, and nothing else. */
     private class Quiet : MenuView.Listener {
         val preview = RectF()
@@ -97,14 +105,6 @@ class MenuScreenshotTest {
     private val liveWeak = live.copy(record = RecordState.Ready(VideoStd.NTSC), info = WatchInfo("R4", 5769, offsetMhz = -2.4,
         format = "NTSC", snrA = 9.0, snrB = 13.0, using = 1, reception = Reception.Lock(71), usb = 93,
         rateMsps = 20, fellBack = true, gainDb = 36, load = 96, phone = PhoneReading(15, 39.2)))
-
-    /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
-    class MenuActivity : Activity() {
-        override fun attachBaseContext(base: Context) {
-            super.attachBaseContext(base)
-            drawLargerOnATablet()
-        }
-    }
 
     private fun shoot(name: String, tab: Tab, state: MenuState, w: Int, h: Int, setup: Settings.() -> Unit = {},
                       then: (MenuView) -> Unit = {}) {
@@ -267,6 +267,13 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = TABLET)
     fun tabletFullScreenWide() = shoot("tablet_full_screen_wide", Tab.CHANNEL, liveHdzero, 2560, 1600,
         { hdzeroF4(); hdzWide = true }, closed(2560, 1600))
+
+    /** Channel-page screenshots at the threshold and compact tablet dimensions. */
+    @Test @Config(qualifiers = TABLET_600)
+    fun tablet600Channel() = shoot("tablet_600_channel", Tab.CHANNEL, live, 1600, 1200, tuned)
+
+    @Test @Config(qualifiers = SMALL_TABLET)
+    fun tablet960x600Channel() = shoot("tablet_960x600_channel", Tab.CHANNEL, live, 1920, 1200, tuned)
 
     /** An unfolded foldable: a line in the bar under the picture. */
     @Test @Config(qualifiers = FOLD)
@@ -495,20 +502,20 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = FOLD)
     fun foldSignal() = shoot("fold_signal", Tab.SIGNAL, live, 2152, 2076, tuned)
 
-    /** A phone draws at the sizes given; a tablet as much larger as the menu has room for, both ways. */
+    /** The 600 dp smallest-width breakpoint is exercised, as is a compact 960 x 600 dp tablet. */
+    @Test @Config(qualifiers = TABLET_600)
+    fun tabletAt600Dp() = shoot("tablet_600dp", Tab.VIEW, live, 1600, 1200, tuned)
+
+    @Test @Config(qualifiers = SMALL_TABLET)
+    fun tablet960x600() = shoot("tablet_960x600", Tab.PICTURE, live, 1920, 1200, tuned)
+
     @Test
     fun scaleOfEachScreen() {
-        fun scale(w: Int, h: Int) = uiScale(Configuration().apply {
-            screenWidthDp = w
-            screenHeightDp = h
-            smallestScreenWidthDp = minOf(w, h)
-        })
-        assertEquals("a small phone", 1f, scale(800, 360))
-        assertEquals("a large one", 1f, scale(997, 448))
-        assertEquals("a tablet: its height", 768f / 470f, scale(1280, 800), 1e-4f)
-        assertEquals("a 4:3 tablet: its width", 1024f / 760f, scale(1024, 768), 1e-4f)
-        assertEquals("a foldable, nearly square: its width", 883f / 760f, scale(883, 851), 1e-4f)
-        assertEquals("a television: no more than twice", 2f, scale(1920, 1080))
+        fun scale(w: Int, h: Int) = uiScale(Configuration().apply { smallestScreenWidthDp = minOf(w, h) })
+        assertEquals("a phone", 1f, scale(997, 448), 0f)
+        assertEquals("the smallest tablet", 1f, scale(960, 600), 0f)
+        assertEquals("in between", 1.125f, scale(1080, 675), 1e-4f)
+        assertEquals("a large tablet: the cap", 1.25f, scale(1318, 825), 0f)
     }
 
     /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
@@ -580,6 +587,8 @@ class MenuScreenshotTest {
         const val PHONE = "w914dp-h411dp-land-420dpi"
         const val SMALL = "w800dp-h360dp-land-xhdpi"
         const val TABLET = "w1280dp-h800dp-land-xhdpi"
+        const val TABLET_600 = "sw600dp-w800dp-h600dp-land-xhdpi"
+        const val SMALL_TABLET = "sw600dp-w960dp-h600dp-land-xhdpi"
         const val FOLD = "w883dp-h851dp-land-390dpi"
         private val FRAME = Duration.ofMillis(16)
     }
