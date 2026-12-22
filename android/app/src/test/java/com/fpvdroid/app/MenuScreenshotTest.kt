@@ -324,7 +324,7 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = PHONE)
     fun signalDeveloperOptionsRepeating() = shoot("signal_dev_repeat", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
         devOptions(menu, 2400, 1080, live.copy(dev = DevState(CaptureState.Saved("rec-20261217-134602.zip", 590_000_000, true),
-            nth = 3, more = true)))
+            series = Series(5.0, nth = 3))))
     }
 
     /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its foot. */

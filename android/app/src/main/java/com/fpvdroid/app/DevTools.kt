@@ -53,11 +53,18 @@ sealed interface LogsState {
 data class DevState(
     val capture: CaptureState = CaptureState.Idle,
     val logs: LogsState = LogsState.Idle,
-    /** Which of a series of captures [capture] is, from 1; 0: one on its own. */
-    val nth: Int = 0,
-    /** The series goes on after [capture]: the next is asked for [DevTools.PAUSE_S] after this one is saved. */
-    val more: Boolean = false,
-)
+    /** The series [capture] is of; null: it is on its own. */
+    val series: Series? = null,
+) {
+    /** Another capture follows [capture]. */
+    val more get() = series?.goesOn == true
+}
+
+/**
+ * Captures of [seconds], one after another: [nth] is the last asked for, from 1, and while the series [goesOn] another
+ * follows it, [DevTools.PAUSE_S] after it is saved.
+ */
+data class Series(val seconds: Double, val nth: Int = 1, val goesOn: Boolean = true)
 
 /**
  * The radio's IQ recordings as [Engine.recording] says them (native/radio/recording.h, Recording::Progress), each by
@@ -93,7 +100,7 @@ private class WideZip(out: OutputStream) : ZipOutputStream(out) {
  * folder ([dataDir]), the quickest place on the phone for it, and leaves out of the recording what the phone cannot
  * store as fast as it comes (native/radio/recording.h), the live picture going on. The activity has this follow the
  * radio's recording at each refresh ([poll]), whatever the adapter is doing: one is cut short by the adapter closing.
- * Once it has ended, a worker makes one PREFIX.zip of it in [DevFolder.PATH] ([saveRecording]): the .pk48 as it is,
+ * Once it has ended, a worker makes one PREFIX.zip of it in [DevFolder.PATH] ([save]): the .pk48 as it is,
  * its .json (in wifi-sdr's keys for pk48: kp_replay and hdz_replay read it, and wifi-sdr's tools), the .seq and the
  * logs ([AppLogs]); then the recording's own files go. One at a time; or a series of them, one after another until
  * [stopCapture], each asked for [PAUSE_S] after the one before is wholly saved, so that none is taken while the phone
@@ -127,29 +134,20 @@ internal class DevTools(
     }
 
     private val names = HashSet<String>()  // the captures' so far
+    private var overAt = 0L             // when the last capture was over, saved or not (elapsedRealtime)
     private var series: Series? = null  // the series the last capture asked for is of; null: it is on its own
-
-    /**
-     * Captures of [seconds], one after another: [nth] is the last asked for, from 1, and while the series [goesOn]
-     * another follows it at [nextAt] (elapsedRealtime; 0: not known until that one is saved).
-     */
-    private class Series(val seconds: Double) {
-        var nth = 1
-        var goesOn = true
-        var nextAt = 0L
-    }
 
     private var logs: LogsState = LogsState.Idle
 
     /** What the Developer options say of their work. */
-    val state get() = DevState(saving?.state ?: captureState, logs, series?.nth ?: 0, series?.goesOn ?: false)
+    val state get() = DevState(saving?.state ?: captureState, logs, series)
 
-    /**
-     * Capture the next [seconds] of the watched channel, and [again] and again until [stopCapture]. Not while a capture
-     * is asked for, under way or being saved, or a series goes on.
-     */
+    /** A capture is asked for, under way or being saved, or its series goes on: nothing else is begun until it is over. */
+    private val busy get() = asked != null || saving != null || state.more
+
+    /** Capture the next [seconds] of the watched channel, and [again] and again until [stopCapture]. Not while [busy]. */
     fun startCapture(seconds: Double, again: Boolean) {
-        if (asked != null || saving != null || series?.goesOn == true) return
+        if (busy) return
         series = if (again) Series(seconds) else null
         capture(seconds)
     }
@@ -169,7 +167,8 @@ internal class DevTools(
         // back, one before it, which the radio would say has ended
         val stamp = "rec-${stamp()}"
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) stamp else "$stamp-$it" }
-            .first { n -> listOf(".pk48", ".zip").none { File(dir, n + it).exists() } && names.add(n) }
+            .first { n -> n !in names && listOf(".pk48", ".zip").none { File(dir, n + it).exists() } }
+        names += name
         val prefix = File(dir, name).absolutePath
         asked = prefix
         captureState = CaptureState.Waiting(name)
@@ -182,7 +181,7 @@ internal class DevTools(
      * samples is taken back: [poll] says so, or that the radio had begun it already.
      */
     fun stopCapture() {
-        series?.goesOn = false
+        series = series?.copy(goesOn = false)
         if (state.capture !is CaptureState.Waiting) return
         engine.record(0.0, "")
         engine.log("dev: IQ capture taken back")
@@ -193,7 +192,7 @@ internal class DevTools(
      * the next of a series, once it is due.
      */
     fun poll() {
-        val prefix = asked ?: return nextOfSeries()
+        val prefix = asked ?: return goOn()
         val rec = try {
             RecordingProgress(JSONObject(engine.recording()))
         } catch (e: JSONException) {
@@ -212,35 +211,43 @@ internal class DevTools(
         }
     }
 
-    private fun nextOfSeries() {
-        val s = series ?: return
-        if (!s.goesOn || saving != null || s.nextAt == 0L || SystemClock.elapsedRealtime() < s.nextAt) return
-        s.nextAt = 0
-        s.nth++
+    /** The next capture of a series that goes on, once the last has been saved for [PAUSE_S]. */
+    private fun goOn() {
+        val s = series?.takeIf { it.goesOn } ?: return
+        if (saving != null || SystemClock.elapsedRealtime() < overAt + PAUSE_S * 1000) return
+        series = s.copy(nth = s.nth + 1)
         capture(s.seconds)
     }
 
-    /** The capture is over, and [how]: saved, the next of its series is due after the pause; if not, the series ends. */
+    /** The capture is over, and [how]. One that was not saved ends its series. */
     private fun over(how: CaptureState) {
         captureState = how
-        val s = series ?: return
-        if (how is CaptureState.Saved) s.nextAt = SystemClock.elapsedRealtime() + PAUSE_S * 1000
-        else s.goesOn = false
+        overAt = SystemClock.elapsedRealtime()
+        if (how !is CaptureState.Saved) series = series?.copy(goesOn = false)
     }
 
     private fun ended(prefix: String, end: End) {
         asked = null
         if (end == End.FAILED) over(CaptureState.Failed(res.getString(R.string.dev_capture_not_written)))
-        else saveRecording(prefix)
+        else save(prefix)
+    }
+
+    /**
+     * The "pack" debug extra's: a recording already in the app's folder, [prefix], made into its .zip as a capture is.
+     * Not while [busy].
+     */
+    fun pack(prefix: String) {
+        if (busy) return engine.log("dev: ${File(prefix).name} not packed: a capture is under way")
+        series = null
+        save(prefix)
     }
 
     /**
      * The recording [prefix] (a path without endings: PREFIX.pk48 and PREFIX.json, and PREFIX.seq where there is one)
      * made into PREFIX.zip in [DevFolder.PATH], off the UI thread, and its own files deleted once it is; [state] says
-     * how it goes. Also the "pack" debug extra's, for a recording already in the app's folder.
+     * how it goes.
      */
-    fun saveRecording(prefix: String) {
-        if (saving != null) return
+    private fun save(prefix: String) {
         val name = File(prefix).name
         val pk = File("$prefix.pk48")
         val seq = File("$prefix.seq").takeIf { it.exists() }
@@ -255,11 +262,11 @@ internal class DevTools(
         }
         val whole = !meta.optBoolean("cut_short")
         val leftOut = meta.optLong("left_out")
-        val save = Saving(name, pk.length())
-        saving = save
+        val now = Saving(name, pk.length())
+        saving = now
         val zipName = "$name.zip"
         offUi.run<CaptureState>("IQ capture save", {
-            val bytes = shelf.put(zipName, "application/zip") { out -> zip(out, name, pk, json, seq, save.read) }
+            val bytes = shelf.put(zipName, "application/zip") { out -> zip(out, name, pk, json, seq, now.read) }
             for (f in listOfNotNull(pk, seq, json)) f.delete()
             engine.log("dev: $zipName saved to ${DevFolder.PATH}, ${bytes / 1_000_000} MB" +
                 (if (whole) "" else ", cut short") + if (leftOut > 0) ", $leftOut banks left out" else "")

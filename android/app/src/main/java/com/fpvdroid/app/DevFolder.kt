@@ -5,7 +5,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.OutputStream
 
 /**
@@ -36,15 +35,12 @@ interface DevFolder {
 private class PhoneDevFolder(private val context: Context) : DevFolder {
     override fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long =
         DevFolder.SHARED.put(context, name, mime) { uri ->
-            val out = checkNotNull(context.contentResolver.openOutputStream(uri)) {
+            checkNotNull(context.contentResolver.openFileDescriptor(uri, "w")) {
                 context.getString(R.string.dev_cannot_create)
-            }
-            Counted(out).use {
-                write(it)
-                it.flush()
-                // (storage that cannot be asked this writes the file in its own time)
-                try { (out as? FileOutputStream)?.fd?.sync() } catch (_: IOException) {}
-                it.bytes
+            }.use { file ->
+                write(FileOutputStream(file.fileDescriptor))
+                file.fileDescriptor.sync()   // (throws where the storage has not taken all of it)
+                file.statSize
             }
         }
 
@@ -53,23 +49,4 @@ private class PhoneDevFolder(private val context: Context) : DevFolder {
         DevFolder.SHARED.query(context, arrayOf(MediaColumns._ID)) { n++ }
         return n
     }
-}
-
-/** [out], counting the bytes written to it. */
-private class Counted(private val out: OutputStream) : OutputStream() {
-    var bytes = 0L
-        private set
-
-    override fun write(b: Int) {
-        out.write(b)
-        bytes++
-    }
-
-    override fun write(b: ByteArray, off: Int, len: Int) {
-        out.write(b, off, len)
-        bytes += len
-    }
-
-    override fun flush() = out.flush()
-    override fun close() = out.close()
 }

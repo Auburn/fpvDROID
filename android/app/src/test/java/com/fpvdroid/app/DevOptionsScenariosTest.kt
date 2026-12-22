@@ -424,6 +424,45 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         assertTrue(File(dir, "rec-2.pk48").exists())
     }
 
+    /** A recording already in the app's folder, as the "pack" debug extra takes one; [json] false: it cannot be packed. */
+    private fun oldRecording(json: Boolean = true) {
+        val old = File(activity.dataDir(), "rec-old").absolutePath
+        File("$old.pk48").writeBytes(ByteArray(100))
+        if (json) File("$old.json").writeText("{\"samples\":1,\"bank_samples\":4096}")
+    }
+
+    @Test
+    fun thePackExtraDuringACaptureDoesNotCostTheCapture() {
+        running()
+        repeatCaptures()
+        val name = File(asked()).name
+        fake.recordingRuns(doneS = 1.0)
+        advance(300)
+        oldRecording()
+        val stored = java.util.concurrent.CountDownLatch(1)
+        folder.slow = stored
+        controller.newIntent(Intent().putExtra("pack", "rec-old"))
+        advance(300)
+        assertEquals("Capture 1 · Capturing 1.0 of 5 s", words(R.string.dev_capture))
+        fake.recordingEnds()
+        advance(600)
+        stored.countDown()
+        waitForWords(R.string.dev_capture, "the capture saved") { it.contains("Saved $name.zip") }
+        assertEquals(setOf("$name.zip"), folder.files.keys.toSet())
+        assertTrue(File(activity.dataDir(), "rec-old.pk48").exists())   // it was not packed, and is still there to be
+    }
+
+    @Test
+    fun thePackExtraDuringASeriesDoesNotEndIt() {
+        running()
+        repeatCaptures()
+        captured()
+        oldRecording(json = false)
+        controller.newIntent(Intent().putExtra("pack", "rec-old"))
+        advance(2500)
+        assertEquals(2, askedFor())
+    }
+
     @Test
     fun savingTheLogsWritesOneTextFileWithTheAppsLogInIt() {
         File(app.getExternalFilesDir(null) ?: app.filesDir, "fpvdroid.log").writeText("12:00:00.000 I status: watch 5760.0 MHz\n")

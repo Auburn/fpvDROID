@@ -173,8 +173,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
      * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.pk48, NAME.json and the rest, made into
-     * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once
-     * it is).
+     * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.pack; NAME's files go once it is).
      */
     private fun handleIntent(i: Intent?) {
         i ?: return
@@ -218,7 +217,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         i.getStringExtra("pack")?.let { name ->
             engine.log("debug: pack $name")
-            dev.saveRecording(File(dataDir(), name).absolutePath)
+            dev.pack(File(dataDir(), name).absolutePath)
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
