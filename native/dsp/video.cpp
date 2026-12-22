@@ -1002,7 +1002,8 @@ void FrontEnd::decode(const std::vector<float> &d, double t_end, std::span<const
 
 // At 40 MS/s output j's halfband window is the input's 2j - 22 to 2j (from where the stream's first window began, 0 or
 // 1): a sample reaches from its own half place to kHb / 2 outputs after it. The channel filter's window is the
-// kHistory outputs before each and the output itself, the discriminator's the one before.
+// kHistory outputs before each and the output itself, the discriminator's the one before, and what follows a weak
+// signal's carrier between the two has a reach of its own (CarrierTrack::kReach).
 FrontEnd::Stretch FrontEnd::reached(size_t from, size_t to) const {
   const size_t k = _decimate ? 2 : 1;
   return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1 +

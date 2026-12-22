@@ -176,8 +176,9 @@ struct Output {
   double worst = 0,
          rms = 0;            // rms: over the eight samples of a chunk's (4096) that are worst off, and over all of them
   double after = 0;          // ... and over the second line's worth after each block that was lost
+  double stopped = 0;        // ... and over the first of each block from which on it is not followed any more
 };
-static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = true) {
+static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = true, size_t turn_every = 0) {
   const Signal sent = shapes(0.5);
   constexpr size_t kBlock = 4096;
   const size_t k = static_cast<size_t>(fs / kFs), chunk = kBlock / k;
@@ -200,13 +201,18 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
   const size_t from = static_cast<size_t>(0.3 * fs) / kBlock;
   uint64_t lost = 0;
   size_t since = 99;  // blocks since one was lost
+  bool on = true;
+  double stops = 0, stopped = 0;
   for (size_t b = 0; (b + 1) * kBlock <= x.size(); b++) {
     if (lose_every && b > from && b % lose_every == 0) {
       lost += chunk, since = 0;
       continue;
     }
+    const bool turn = turn_every && b > from && b % turn_every == 0;
+    if (turn) fe.set_picture((on = !on) ? kFollowed : kPlain);
     fe.skipped(lost);
     fe.demod(x.data() + b * kBlock, kBlock, d);
+    if (turn && !on) stops += std::pow(d[0] - sent.d[b * chunk - late], 2), stopped++;
     fe.lost(std::exchange(lost, 0));
     fe.decode(d);
     if (b > from)
@@ -218,7 +224,8 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
       }
     since++;
   }
-  Output o{.mean = sum / n, .rms = std::sqrt(all / n), .after = std::sqrt(second / std::max(seconds, 1.0))};
+  Output o{.mean = sum / n, .rms = std::sqrt(all / n), .after = std::sqrt(second / std::max(seconds, 1.0)),
+           .stopped = std::sqrt(stops / std::max(stopped, 1.0))};
   for (size_t i = 0; i + 8 <= chunk; i++) {
     double w = 0;
     for (size_t j = i; j < i + 8; j++) w += at[j];
@@ -258,6 +265,19 @@ static void a_line_after_a_hole_is_as_good_as_any() {
   if (shown(ok))
     std::fprintf(stderr, "  a block in 47 lost: %.2f MHz off in the line after it (rms), %.2f otherwise\n", o.after,
                  o.rms);
+}
+
+// Nobody sees it stop: the first of the output that is not followed any more is as good as the rest. (With the last
+// sample given out before in front of it, turned back by some phase as that was, it was 5 to 12 MHz off: a speck.)
+static void it_stops_without_a_click() {
+  for (const double fs : {kFs, 2 * kFs}) {
+    const Output o = demodulated(fs, 30, 0, true, 23);
+    const bool ok = o.stopped > 0 && o.stopped < 4 * o.rms && o.rms < 0.2;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %.0f MS/s: where it stops the output is %.3f MHz off, %.3f elsewhere\n", fs / 1e6,
+                   o.stopped, o.rms);
+  }
 }
 
 // Blocks lost on the way while it is at work, one of 4096 samples in 20, which the decoder is told of: the lines stay
@@ -400,6 +420,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_signal_that_goes_is_back_at_once),
     KP_CASE(it_is_the_same_all_along_a_chunk),
     KP_CASE(a_line_after_a_hole_is_as_good_as_any),
+    KP_CASE(it_stops_without_a_click),
     KP_CASE(samples_lost_while_it_is_followed),
     KP_CASE(a_burst_is_known_by_the_block_it_is_in),
     KP_CASE(the_same_at_40_in_either_arithmetic),

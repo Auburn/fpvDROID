@@ -123,7 +123,10 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         assertEquals(str(R.string.overload_advice_weak_signal), detail)
         assertTrue("and no sample rate, which is no help: ${statsText()}",
             statsText().startsWith("${str(R.string.overload_advice_weak_signal)}\n"))
-        fake.dspLoad = 0.98   // another is fuller
+        fake.demodLoad = 0.19   // the signal is strong again: the advice stays that one for as long as it is up
+        advance(1000)
+        assertEquals(str(R.string.overload_advice_weak_signal), detail)
+        fake.dspLoad = 0.98   // another falls behind
         advance(500)
         assertEquals(str(R.string.overload_advice), detail)
     }

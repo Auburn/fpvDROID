@@ -2,7 +2,6 @@
 #pragma once
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <tuple>
@@ -54,29 +53,27 @@ public:
       recycle(std::move(dropped));
     });
   }
-  // Demod thread, ahead of a push(): a full queue is given the time to get room, and what comes meanwhile waits for
-  // the demod thread (DemodQueue: 100 ms). After a stall of all the app's threads, or a spell on the slow cores (LG
-  // G7: a touch, a moment out of the app), the two ahead of the decoder are through what has waited long before it
-  // is: without this 101 blocks were lost here to one touch. But a decoder too slow for the stream only gets further
-  // behind: kCatchUp after the queue was last less than half full it is waited for no longer, and loses the oldest,
-  // 26 ms behind.
-  static constexpr std::chrono::milliseconds kCatchUp{1000};
+  // Demod thread, ahead of a push(): a full queue is given the time to get room while its backlog is a passing one,
+  // and what comes meanwhile waits for the demod thread (DemodQueue: 100 ms). After a stall of all the app's threads,
+  // or a spell on the slow cores (LG G7: a touch, a moment out of the app), the two ahead of the decoder are through
+  // what has waited long before it is: without this 101 blocks were lost here to one touch. A decoder too slow for
+  // the stream is not waited for, and loses the oldest, 26 ms behind.
   void wait_for_room(const std::atomic<bool> &stop) {
-    if (_q.size() < kCap / 2) _roomy = std::chrono::steady_clock::now();
-    _q.wait_for_room(_roomy + kCatchUp, stop);
+    _q.wait_for_room(_backlog.passing_until(_q.size() >= kCap / 2), stop);
   }
   // Decode thread: the oldest block, waiting up to wait_ms for one (or for wake() with stop set). False: none.
   bool pop(DemodBlock &out, int wait_ms, const std::atomic<bool> &stop) { return _q.pop(out, wait_ms, stop); }
   // Decode thread: a decoded block's buffers, for blank().
   void recycle(DemodBlock &&b) { _pool.give({std::move(b.d), std::move(b.noisy)}); }
-  void wake() { _q.wake(); }    // a pop() that is waiting looks at `stop` again
+  // A pop() or a wait_for_room() that is waiting looks at `stop` again.
+  void wake() { _q.wake(); }
   void clear() { _q.clear(); }  // the blocks queued go (their buffers too)
   uint64_t dropped() const { return _q.dropped(); }  // blocks lost to a full queue since reset_dropped()
   void reset_dropped() { _q.reset_dropped(); }
 
 private:
   ThreadQueue<DemodBlock> _q{kCap};
-  std::chrono::steady_clock::time_point _roomy{};  // wait_for_room(): when it was last less than half full
+  Backlog _backlog;  // the demod thread's: wait_for_room()
   Pool<std::pair<std::vector<float>, std::vector<uint8_t>>> _pool{kPool};
 };
 

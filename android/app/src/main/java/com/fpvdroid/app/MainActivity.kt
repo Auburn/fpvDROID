@@ -747,7 +747,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     /** The fullest thread is the one Weak signal recovery works on: no other switch makes that one's work less. */
-    private fun weakSignalFillsIt(st: RadioStatus) = !st.hdzero && st.demodBusiest && settings.weakSignal
+    private fun weakSignalFillsIt(st: RadioStatus) = !st.hdzero && keepingUp.demodFilled && settings.weakSignal
 
     /** The radio is on [mhz] by its own choice (after a scan), as HDZero or not: the picker and the saved channel follow. */
     private fun adoptChannel(mhz: Double, hdz: Boolean) {

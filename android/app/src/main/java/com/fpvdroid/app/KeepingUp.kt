@@ -17,6 +17,12 @@ class KeepingUp(private val log: (String) -> Unit) {
     private var queuedSeen = 0L   // the queues' count of lost blocks at the last poll
     private var heldUntil = 0L
     private var behind = false    // the answer at the last poll
+    /**
+     * Whether it was the thread that demodulates which was full when it last fell behind (RadioStatus.demodBusiest): what
+     * the advice goes by for as long as it is up, though the weak signal that filled it is gone.
+     */
+    var demodFilled = false
+        private set
 
     /** The radio was opened anew: its queues count from 0 again. */
     fun radioUp() {
@@ -26,7 +32,9 @@ class KeepingUp(private val log: (String) -> Unit) {
     /** Whether the phone is falling behind, after the radio said [st]. [now]: ms of the uptime clock. */
     fun update(st: RadioStatus, watching: Boolean, now: Long): Boolean {
         val queued = st.queueDropped + st.decodeDropped
-        if (watching && (queued > queuedSeen || st.load > FULL_LOAD)) heldUntil = now + HOLD_MS
+        val full = watching && (queued > queuedSeen || st.load > FULL_LOAD)
+        if (full) heldUntil = now + HOLD_MS
+        if (full || !behind) demodFilled = st.demodBusiest
         queuedSeen = queued
         val b = watching && (now < heldUntil || st.lateBusy >= LATE_BLOCKS)
         if (b != behind) {

@@ -73,7 +73,7 @@ void CarrierTrack::measure(const float *yr, const float *yq, const float *xr, co
     _blk_in = in, _blk_out = out;
     in_all += in, out_all += out;
     // (from the two blocks' middle on, as far as the output has got)
-    for (int i = std::max(b - kDelay, b - kKept); i < b + m; i++) late[i] = noisy;
+    for (int i = b - kDelay; i < b + m; i++) late[i] = noisy;
   }
   const double noise = out_all / n / taken, carrier = std::max(in_all / n - noise * h0, 1e-3 * noise);
   const double over = carrier / std::max(noise * 10e6 / _fs, 1e-20);
@@ -93,13 +93,13 @@ void CarrierTrack::points(int n, double period) {
     // every second sample times the conjugate of the one two before it (0.1 us), and those added up about each point
     const float *a = yr + kGrid * (_next - k_at) - 2 * kSpan, *b = yq + kGrid * (_next - k_at) - 2 * kSpan;
     float pr[2 * (kPiece + kSpan)], pq[2 * (kPiece + kSpan)];
-    for (int j = 0; j < 2 * (cnt + kSpan); j++) {
+    for (int j = 0; j < 2 * (cnt + kSpan) - 1; j++) {  // (the last is 2 kSpan on from the last point's first)
       const float r = a[2 * j], q = b[2 * j], r0 = a[2 * j - 2], q0 = b[2 * j - 2];
       pr[j] = r * r0 + q * q0;
       pq[j] = q * r0 - r * q0;
     }
     float ar[kPiece + kSpan], aq[kPiece + kSpan];  // (by twos first: the points are two products apart)
-    for (int j = 0; j < cnt + kSpan; j++) ar[j] = pr[2 * j] + pr[2 * j + 1], aq[j] = pq[2 * j] + pq[2 * j + 1];
+    for (int j = 0; j < cnt + kSpan - 1; j++) ar[j] = pr[2 * j] + pr[2 * j + 1], aq[j] = pq[2 * j] + pq[2 * j + 1];
     float sr[kPiece], sq[kPiece];
     for (int i = 0; i < cnt; i++) {
       float x = pr[2 * (i + kSpan)] - _of_noise, y = pq[2 * (i + kSpan)];
@@ -243,23 +243,21 @@ void CarrierTrack::begin() {
 
 CarrierTrack::Stream CarrierTrack::follow(const float *yr, const float *yq, const float *xr, const float *xq, int n,
                                           double period, const float *taps, int ntaps) {
-  const size_t bytes = static_cast<size_t>(n) * sizeof(float);
   take(yr, yq, n);
-  const float *late_r = _yr.data() + kKept - kDelay, *late_q = _yq.data() + kKept - kDelay;
-  // (the last output in front of this chunk's)
-  _fr[0] = _following ? _fr[_out] : late_r[-1], _fq[0] = _following ? _fq[_out] : late_q[-1];
-  _out = n;
   if (!_following) begin();
   measure(yr, yq, xr, xq, n, taps, ntaps);
   points(n, period);
   turn_back(n);
+  // (n samples and the one before them, all as they are given out now: that is what the discriminator wants in front)
   if (_none) {
-    std::memcpy(_fr.data() + 1, late_r, bytes), std::memcpy(_fq.data() + 1, late_q, bytes);
+    const size_t bytes = static_cast<size_t>(n + 1) * sizeof(float);
+    std::memcpy(_fr.data(), _yr.data() + kKept - kDelay - 1, bytes);
+    std::memcpy(_fq.data(), _yq.data() + kKept - kDelay - 1, bytes);
     std::fill_n(_add.begin(), n, 0.f);
   } else {
     _narrow.set(_bank[static_cast<size_t>(std::clamp(_db - kFromDb, 0.f, kFilters - 1.f))].data());
-    _narrow.run(_zr.data() + kKept - (kTaps - 1), n, _fr.data() + 1);
-    _narrow.run(_zq.data() + kKept - (kTaps - 1), n, _fq.data() + 1);
+    _narrow.run(_zr.data() + kKept - kTaps, n + 1, _fr.data());
+    _narrow.run(_zq.data() + kKept - kTaps, n + 1, _fq.data());
     const float mhz = static_cast<float>(_fs / 1e6), *freq = _freq.data() + kKept - kTaps / 2;
     for (int i = 0; i < n; i++) _add[i] = freq[i] * mhz;
   }
@@ -272,13 +270,9 @@ CarrierTrack::Stream CarrierTrack::follow(const float *yr, const float *yq, cons
 
 CarrierTrack::Stream CarrierTrack::pass(const float *yr, const float *yq, int n) {
   take(yr, yq, n);
-  float *r = _yr.data() + kKept - kDelay, *q = _yq.data() + kKept - kDelay;
-  // (what was given out last before this chunk: if it was followed until now, the narrower filter's. The sample whose
-  // place that takes is not asked for again.)
-  if (_following) r[-1] = _fr[_out], q[-1] = _fq[_out];
   _following = false;
   _at += n;
-  return {r, q, nullptr};
+  return {_yr.data() + kKept - kDelay, _yq.data() + kKept - kDelay, nullptr};
 }
 
 void CarrierTrack::passed(const float *yr, const float *yq, int m, int n) {

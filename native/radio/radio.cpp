@@ -153,8 +153,8 @@ void Radio::close() {
   if (_dsp.joinable()) _dsp.join();
   end_hdz();
   _demodq.wake();
+  _decq.wake();  // (the demod thread may be waiting there as well)
   if (_demod.joinable()) _demod.join();
-  _decq.wake();
   if (_decoder.joinable()) _decoder.join();
   _demodq.clear();
   _decq.clear();
@@ -389,6 +389,7 @@ void Radio::dsp_loop() {
     if (fresh) {
       // a mode change: set the radio up for it (a new watch builds a new decoder)
       _fe.reset();
+      _demodq.clear();  // (what the last watch still had to demodulate: its decoder is gone)
       _watch_order.reset();
       end_hdz();
       if (mode != Mode::Watch) _fb.watch_ended();
@@ -595,6 +596,8 @@ void Radio::demod_loop() {
     DemodBank bank;
     if (!_demodq.pop(bank, 200, _stop)) continue;
     const auto ta = std::chrono::steady_clock::now();
+    // (a longer hole than the decoder is told of, as this thread's queue cut short leaves at 20 MS/s: lost_samples())
+    if (static_cast<double>(bank.lost) > FrontEnd::kLostMostS * bank.fe->fs_demod()) bank.lost = 0, bank.gap = true;
     DemodBlock blk = _decq.blank();
     blk.fe = bank.fe;
     blk.lost = bank.lost;

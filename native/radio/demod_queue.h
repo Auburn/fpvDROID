@@ -36,17 +36,24 @@ public:
   // some tens of ms now and then (a touch, another app in front), and with room for 13 ms 122 and 224 banks were lost
   // to that within a minute (LG G7).
   static constexpr size_t kCap = 512;
+  // But no more than this many (26 ms) with a backlog that is there to stay (Backlog): a phone too slow for a weak
+  // signal's carrier would have its picture 100 ms late for as long as that is weak, and lose as many.
+  static constexpr size_t kShort = 128;
   static constexpr size_t kPool = 128;  // buffers kept for reuse
 
   // DSP thread: the stream of a bank is in iq, which gets the buffers of an earlier one for it.
   void push(DemodBank &&b, IqBlock &iq) {
     b.iq = _pool.take();
     std::swap(b.iq, iq);
-    _q.push(std::move(b), [this](DemodBank &dropped, DemodBank &next) {
-      if (dropped.fe == next.fe) next.lost += dropped.lost + dropped.outputs;
-      next.gap |= dropped.gap;
-      _pool.give(std::move(dropped.iq));
-    });
+    const bool passing = Backlog::Clock::now() < _backlog.passing_until(_q.size() >= kShort / 2);
+    _q.push(
+        std::move(b),
+        [this](DemodBank &dropped, DemodBank &next) {
+          if (dropped.fe == next.fe) next.lost += dropped.lost + dropped.outputs;
+          next.gap |= dropped.gap;
+          _pool.give(std::move(dropped.iq));
+        },
+        passing ? kCap : kShort);
   }
   // Demod thread: the oldest bank, waiting up to wait_ms for one (or for wake() with stop set). False: none.
   bool pop(DemodBank &out, int wait_ms, const std::atomic<bool> &stop) { return _q.pop(out, wait_ms, stop); }
@@ -59,6 +66,7 @@ public:
 
 private:
   ThreadQueue<DemodBank> _q{kCap};
+  Backlog _backlog;  // the DSP thread's: push()
   Pool<IqBlock> _pool{kPool};
 };
 

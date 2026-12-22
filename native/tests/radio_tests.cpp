@@ -536,35 +536,57 @@ static void queue_full_carries_the_lost_samples_on() {
 }
 
 // A decoder that is behind for a moment loses nothing: the writer waits for it while it catches up
-// (DecodeQueue::wait_for_room). One that never does is waited for no longer than kCatchUp, and loses the oldest from
-// then on, the writer at its own pace again.
+// (DecodeQueue::wait_for_room). One that is too slow is waited for no longer than Backlog::kPassing, for all that it
+// goes on taking blocks, and loses the oldest from then on, the writer at its own pace again.
 static void queue_waits_for_a_decoder_that_catches_up() {
-  using Clock = std::chrono::steady_clock;
+  using Clock = Backlog::Clock;
+  using Ms = std::chrono::milliseconds;
   std::atomic<bool> stop{false};
   {
     DecodeQueue q;
     size_t had = 0;
     std::thread reader([&] {  // (comes 20 ms late, and is through three times the queue in some 20 ms more)
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      std::this_thread::sleep_for(Ms(20));
       for (DemodBlock b; had < 3 * DecodeQueue::kCap && q.pop(b, 1000, stop); had++)
-        if (had % 16 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (had % 16 == 0) std::this_thread::sleep_for(Ms(1));
     });
     for (size_t i = 0; i < 3 * DecodeQueue::kCap; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
     reader.join();
     CHECK(q.dropped() == 0 && had == 3 * DecodeQueue::kCap);
   }
-  DecodeQueue q;
-  const auto t0 = Clock::now();
-  for (size_t i = 0; i < 3 * DecodeQueue::kCap; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
-  const auto took = Clock::now() - t0;
-  CHECK(q.dropped() == 2 * DecodeQueue::kCap && took >= DecodeQueue::kCatchUp / 2 && took < 3 * DecodeQueue::kCatchUp);
-  // told to stop, it waits for nothing
+  {
+    DecodeQueue q;  // (blocks ten times as fast as they are taken)
+    std::thread reader([&] {
+      for (DemodBlock b; !stop;)
+        if (q.pop(b, 10, stop)) std::this_thread::sleep_for(Ms(2));
+    });
+    Clock::duration waited{};
+    const auto t0 = Clock::now();
+    for (auto now = t0; now - t0 < Backlog::kPassing + Ms(600); now = Clock::now()) {
+      q.wait_for_room(stop);
+      if (now - t0 > Backlog::kPassing + Ms(200)) waited += Clock::now() - now;
+      q.push(block(q, 1));
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    stop = true;
+    q.wake();
+    reader.join();
+    CHECK(q.dropped() > DecodeQueue::kCap && waited < Ms(100));
+    stop = false;
+  }
+  // told to stop while it waits, it does not wait to the end
   DecodeQueue full;
   for (size_t i = 0; i < DecodeQueue::kCap; i++) full.wait_for_room(stop), full.push(block(full, 0));
-  stop = true;
+  std::thread closer([&] {
+    std::this_thread::sleep_for(Ms(50));
+    stop = true;
+    full.wake();
+  });
   const auto t1 = Clock::now();
   full.wait_for_room(stop);
-  CHECK(Clock::now() - t1 < DecodeQueue::kCatchUp / 2);
+  const auto took = Clock::now() - t1;
+  closer.join();
+  CHECK(took >= Ms(30) && took < Backlog::kPassing / 2);
 }
 
 static void queue_buffers_go_round() {
@@ -603,6 +625,28 @@ static void banks_for_the_demod_thread() {
   bool back = false;  // the buffer comes round again, with the room it had
   for (int i = 0; i < 3 && !back; i++) q.push({}, iq), back = iq.iq.capacity() >= 5000;
   CHECK(back);
+}
+
+// A demod thread that is behind for good has its queue cut short (Backlog, DemodQueue::kShort), and what goes is told
+// of as lost before the bank that is then the first.
+static void banks_nobody_catches_up_with() {
+  const auto fe = std::make_shared<FrontEnd>(40e6, 0, FrameSink{});
+  const std::atomic<bool> stop{false};
+  DemodQueue q;
+  IqBlock iq;
+  constexpr size_t kWaiting = 300;
+  const auto push = [&](size_t i) {
+    iq.as_floats(8).assign(8, cf(static_cast<float>(i), 0));
+    q.push({.fe = fe, .iq = {}, .outputs = 4, .lost = 0, .gap = false, .holes = {}, .t_sampled = 0}, iq);
+  };
+  for (size_t i = 0; i < kWaiting; i++) push(i);
+  CHECK(q.dropped() == 0);
+  std::this_thread::sleep_for(Backlog::kPassing + std::chrono::milliseconds(50));
+  push(kWaiting);
+  constexpr size_t kGone = kWaiting + 1 - DemodQueue::kShort;
+  DemodBank got;
+  CHECK(q.dropped() == kGone && q.pop(got, 1, stop));
+  CHECK(got.iq.iq[0] == cf(static_cast<float>(kGone), 0) && got.lost == 4 * kGone && !got.gap);
 }
 
 static void queue_pop_gives_up_when_told_to_stop() {
@@ -1443,6 +1487,7 @@ int main() {
   queue_waits_for_a_decoder_that_catches_up();
   queue_buffers_go_round();
   banks_for_the_demod_thread();
+  banks_nobody_catches_up_with();
   queue_pop_gives_up_when_told_to_stop();
   queue_try_push_leaves_the_newest_out();
   recording_packs_both_paths_then_its_json();

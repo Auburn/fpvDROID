@@ -24,9 +24,14 @@ public:
   // that now follows it (v itself when nothing else is queued): to keep the lost one's buffer, and to mark the hole.
   template <class Lost>
   void push(T &&v, Lost &&lost) {
+    push(std::move(v), std::forward<Lost>(lost), _cap);
+  }
+  // ... with room for only `most` this time (at most cap): of more than that, as many go.
+  template <class Lost>
+  void push(T &&v, Lost &&lost, size_t most) {
     {
       std::lock_guard<std::mutex> l(_m);
-      if (_q.size() >= _cap) {
+      while (_q.size() >= most) {
         T oldest = std::move(_q.front());
         _q.pop_front();
         _dropped++;
@@ -108,6 +113,27 @@ private:
   std::condition_variable _cv, _room;  // an entry to pop; room to push
   std::deque<T> _q;
   std::atomic<uint64_t> _dropped{0};
+};
+
+// Is what waits in a queue passing (a stall, a spell on the slow cores: the reader catches up, and nothing need be
+// lost) or there to stay (a reader too slow for the stream, by which waiting only makes the picture late)? It passes
+// for kPassing after the queue last had few waiting, for kFew on end. (For a moment it has few whenever the stream
+// pauses, as for a USB thread 15 ms late: taken for caught up then, a decoder 1.15 times too slow had the picture 80
+// ms behind for 26.) For the queue's one writer.
+class Backlog {
+public:
+  using Clock = std::chrono::steady_clock;
+  static constexpr std::chrono::milliseconds kPassing{1000}, kFew{100};
+  // After a look at the queue (many: more than few wait): until when what waits is taken for passing.
+  Clock::time_point passing_until(bool many) {
+    const Clock::time_point now = Clock::now();
+    if (many) _many = now;
+    else if (now - _many > kFew) _few = now;
+    return _few + kPassing;
+  }
+
+private:
+  Clock::time_point _many{}, _few{};  // when many last waited, and when few had for a while
 };
 
 // Buffers that go round: what a queue's reader is done with (give) is what its writer fills next (take), so that

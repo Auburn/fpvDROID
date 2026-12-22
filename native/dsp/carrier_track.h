@@ -23,6 +23,10 @@
 // detail with it: letters of the OSD keep 67 of 100 of their contrast at a steady 8 dB, 88 without. (With the filter
 // open to 11 dB sooner they keep 84, and the picture is grainier for it all the way: tried, and not liked.)
 //
+// What is left of the noise is alike over the length of a burst: in a burst's mean it is 0.23 of the colour path's at
+// 12 dB and 0.36 at 5 and under, for the 0.2 of a stream nobody follows, which is what the colour's reference counts
+// with (colour_reference.h: kNoise). It trusts a burst that much too much then; no harm of it was found.
+//
 // How strong the carrier is over the noise is read off the stream too: what the channel filter took off it is noise
 // (measure). Said for every kBlock samples, it is also how a dropout or a burst of interference is known (noisy()): the
 // discriminator's output, tame now, no longer shows it (torn_lines.h).
@@ -55,8 +59,8 @@ public:
     const float *add;    // ... and what is added to its output, MHz (null: nothing)
   };
   // A chunk of the stream as the channel filter left it (yr, yq) and as it was before it (xr, xq; as late as y), n
-  // samples of each. period: the decoder's line period, samples (0: it has no lock). taps: the channel filter's,
-  // ntaps of them.
+  // samples of each. period: the decoder's line period, samples (over 0: without a lock, pass()). taps: the channel
+  // filter's, ntaps of them.
   Stream follow(const float *yr, const float *yq, const float *xr, const float *xq, int n, double period,
                 const float *taps, int ntaps);
   // The same with nothing to be followed (the channel filter out, no lock, the switch off): the stream as it came, as
@@ -115,7 +119,6 @@ private:
   int _in = 0;
   std::vector<float> _zr, _zq;  // ... turned back
   std::vector<float> _fr, _fq;  // ... and through the narrower filter: what goes out, one in front
-  int _out = 0;                 // how many the last chunk's were
   std::vector<float> _freq;     // the frequency each sample was turned back by (turns a sample), as late as _z ...
   std::vector<float> _add;      // ... and as late as the output, MHz
   std::vector<std::vector<float>> _bank;  // the narrower filters, and the one in use

@@ -3,59 +3,66 @@
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
 //             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter]
-//             [--follow] [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid
-//             FILE] [-v] [--filter-in] [--no-filter-colour] [--demod-float] [--loop N] [--fade T:DB,T:DB,...]
-//             [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined] [--fades N] [--fade-ms MS] [--fade-db
-//             DB] [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
+//             [--follow]
+//             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
+//             [--filter-in] [--no-filter-colour] [--demod-float]
+//             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
+//             [--fades N] [--fade-ms MS] [--fade-db DB]
+//             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
 //   --comb, --smooth, --hold-torn, --auto-levels, --noise-filter, --follow: the picture switches of video.h (comb
-//   filter, smooth lines, hold torn lines, auto levels, noise filter). --as20: a 40 MS/s recording as the adapter
-//   delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then every other sample (Adapter20 below). So
-//   of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it. --mix HZ:
-//   the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json. One of the
-//   app's recordings (recording.h; an IQ capture from its Signal tab, NAME.zip unzipped): NAME.pk48 is path A,
-//   NAME_b.pk48 path B (iq_file.h). Path B of one made by 1.1.0 or before (NAME_b.cs16) has no .json of its own: path
-//   A's, NAME.json. The carrier: where the scanner finds video, or for one of the app's recordings too weak for it,
-//   where the app watched it (the .json's shift_hz); --offset HZ to say. --flash MHZ: the transmitter's frequency
-//   down by MHZ for half of every 1/7 s, as when its sync levels jump with a light flashing in the picture (an
-//   AC-coupled video input): the lock should hold through it. --no-levels, --no-flywheel, --no-hold, --no-coast,
-//   --no-filter: without the decoder's following of such jumps (and of levels that slide), without its vertical
-//   flywheel, without its holding of the grid through a weak signal, without its coasting through a dropout, without
-//   the front end's channel filter for a noisy one (DecoderOpts), to see what each does by itself. --coast-s S: coast
-//   for S seconds at most (5). --filter-in: that filter in whatever the sync's noise, to see what it does to a clean
-//   picture. --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that
-//   could take them in 16-bit (DecoderOpts::half_floats), for comparing the two. --no-filter-colour: the colour as
-//   the filter leaves it, not evened out over the brightness (filter_colour.h). --grid FILE: where the decoder has
-//   its line grid and its field, a row for every block of 65536 samples: samples done, acquiring, the line's start
-//   (samples), line period (us), field, the field's start (samples), tip, blank, lock, frames, held, sync snr,
-//   channel filter (MHz), --fade's ratio now (dB; 0 without), the sync depth of better times, colour on. For holding
-//   against where the signal's lines really are. --loop N: the first N samples (from --start) over and over, a long
-//   signal out of a short recording: with a whole number of frames the lines and the fields go on across the seam.
-//   --fade T:DB,T:DB,...: noise added for a carrier-to-noise ratio that follows these points (seconds of the stream,
-//   straight lines between them; 99 and over: none), and --fade-every S: the same again every S seconds. --drop
-//   T:N,T:N,...: N samples of the recording missing at T seconds of the stream, as when the phone drops a block.
-//   --seq REC.seq: the recording's bank numbers (the app writes them beside it: recording.h; an IQ capture's
-//   NAME.seq). Where they step over banks, the stream lost those while the recording was made, and their samples are
-//   not in it. --start from a whole bank (8192 samples). What goes missing (--drop, --seq) the decoder is told of, as
-//   the app's watch tells it of lost banks and its decode thread of a block it drops (FrontEnd::lost; a hole of up to
-//   FrontEnd::kLostMostS, as the app): it runs its grid on over them. --joined: not told, the stream joined over
-//   them, as the app was before (a hole moves the grid, the decoder finds it again a few lines later). --fades N:
-//   deep fades at random times, as when the quad flies through a multipath null or behind something: N a second on
-//   average while none is under way (so a few less with long ones), each 0.2 to --fade-ms ms long (3; at random
-//   between) and --fade-db dB deep (30), the signal stepping down and back up while the noise of --cnr and --fade
-//   stays where it is. So give --cnr (or --fade): without either, the recording's own noise fades with its signal and
-//   the fades do next to nothing. The same fades every run, and the noise the same with them or without. From Play RX
-//   (its kp_replay --fades). --undc, --no-undc: with or without the adapter's DC filter undone ahead of the decoder
-//   (dc_restore.h), as the radio does it for the app. Without either: undone for one of the app's own recordings (its
-//   .json says "watch"), which went through the chip, where the app would (the carrier within 5 MHz of the stream's
-//   centre); not for anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time
-//   constant to start from (5.6), --undc-fixed: and to stay with (not measured). --holes N: every Nth of the
-//   adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the way (radio/bank_holes.h
-//   BankHoles: the patterns of one and two holes in turn), and in them the noise the radio puts there, as strong as
-//   the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the stream hands on instead. The
-//   decoder is told of the output they reach, as the radio's watch tells it (FrontEnd::reached; --joined: not, it
-//   takes what is in them for samples). --lose-banks N: the same banks lost whole, as the stream dropped them before,
-//   told to the decoder as --drop's are (--joined: not). Not with --as20. kp_replay REC.cs16 --frames | ffplay -f
-//   rawvideo -pixel_format rgb0 -video_size 720x484 -i -
+//   filter, smooth lines, hold torn lines, auto levels, noise filter, weak signal recovery).
+//   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
+//   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
+//   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
+//   One of the app's recordings (recording.h; an IQ capture from its Signal tab, NAME.zip unzipped): NAME.pk48 is
+//   path A, NAME_b.pk48 path B (iq_file.h). Path B of one made by 1.1.0 or before (NAME_b.cs16) has no .json of
+//   its own: path A's, NAME.json.
+//   The carrier: where the scanner finds video, or for one of the app's recordings too weak for it, where the app
+//   watched it (the .json's shift_hz); --offset HZ to say.
+//   --flash MHZ: the transmitter's frequency down by MHZ for half of every 1/7 s, as when its sync levels jump with
+//   a light flashing in the picture (an AC-coupled video input): the lock should hold through it.
+//   --no-levels, --no-flywheel, --no-hold, --no-coast, --no-filter: without the decoder's following of such jumps
+//   (and of levels that slide), without its vertical flywheel, without its holding of the grid through a weak
+//   signal, without its coasting through a dropout, without the front end's channel filter for a noisy one
+//   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
+//   --filter-in: that filter in whatever the sync's noise, to see what it does to a clean picture.
+//   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
+//   take them in 16-bit (DecoderOpts::half_floats), for comparing the two.
+//   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
+//   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
+//   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
+//   lock, frames, held, sync snr, channel filter (MHz), --fade's ratio now (dB; 0 without), the sync depth of better
+//   times, colour on. For holding against where the signal's lines really are.
+//   --loop N: the first N samples (from --start) over and over, a long signal out of a short recording: with a whole
+//   number of frames the lines and the fields go on across the seam. --fade T:DB,T:DB,...: noise added for a
+//   carrier-to-noise ratio that follows these points (seconds of the stream, straight lines between them; 99 and
+//   over: none), and --fade-every S: the same again every S seconds. --drop T:N,T:N,...: N samples of the recording
+//   missing at T seconds of the stream, as when the phone drops a block.
+//   --seq REC.seq: the recording's bank numbers (the app writes them beside it: recording.h; an IQ capture's NAME.seq).
+//   Where they step over banks, the stream lost those while the recording was made, and their samples are not in
+//   it. --start from a whole bank (8192 samples).
+//   What goes missing (--drop, --seq) the decoder is told of, as the app's watch tells it of lost banks and its decode
+//   thread of a block it drops (FrontEnd::lost; a hole of up to FrontEnd::kLostMostS, as the app): it runs its grid
+//   on over them. --joined: not told, the stream joined over them, as the app was before (a hole moves the grid, the
+//   decoder finds it again a few lines later).
+//   --fades N: deep fades at random times, as when the quad flies through a multipath null or behind something: N a
+//   second on average while none is under way (so a few less with long ones), each 0.2 to --fade-ms ms long (3; at
+//   random between) and --fade-db dB deep (30), the signal stepping down and back up while the noise of --cnr and
+//   --fade stays where it is. So give --cnr (or --fade): without either, the recording's own noise fades with its
+//   signal and the fades do next to nothing. The same fades every run, and the noise the same with them or without.
+//   From Play RX (its kp_replay --fades).
+//   --undc, --no-undc: with or without the adapter's DC filter undone ahead of the decoder (dc_restore.h), as the
+//   radio does it for the app. Without either: undone for one of the app's own recordings (its .json says "watch"),
+//   which went through the chip, where the app would (the carrier within 5 MHz of the stream's centre); not for
+//   anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time constant to start
+//   from (5.6), --undc-fixed: and to stay with (not measured).
+//   --holes N: every Nth of the adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the
+//   way (radio/bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
+//   puts there, as strong as the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the
+//   stream hands on instead. The decoder is told of the output they reach, as the radio's watch tells it
+//   (FrontEnd::reached; --joined: not, it takes what is in them for samples). --lose-banks N: the same banks lost
+//   whole, as the stream dropped them before, told to the decoder as --drop's are (--joined: not). Not with --as20.
+//   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -235,17 +242,14 @@ int main(int argc, char **argv) {
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
-      std::fprintf(
-          stderr,
-          "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash "
-          "MHZ]\n"
-          "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter] "
-          "[--follow]\n"
-          "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
-          "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
-          "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
-          "       [--fades N] [--fade-ms MS] [--fade-db DB]\n"
-          "       [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]\n");
+      std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
+                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter]\n"
+                           "       [--follow]\n"
+                           "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
+                           "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
+                           "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
+                           "       [--fades N] [--fade-ms MS] [--fade-db DB]\n"
+                           "       [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]\n");
       return 2;
     }
   }

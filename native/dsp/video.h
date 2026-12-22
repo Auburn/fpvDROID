@@ -262,9 +262,9 @@ public:
     size_t from = 0, to = 0;
   };
   // The discriminator output of a demod() that its input's samples [from, to) reach: from their own place up to as
-  // far after it as the halfband's, the channel filter's and the discriminator's history keep anything of them, which
-  // may be past the end of that output, into the next demod()'s. (Through all of the input, the mean the DC is taken
-  // out by, a little.)
+  // far after it as the halfband's, the channel filter's, the carrier follower's and the discriminator's history keep
+  // anything of them, which may be past the end of that output, into the next demod()'s. (Through all of the input,
+  // the mean the DC is taken out by, a little.)
   Stretch reached(size_t from, size_t to) const;
   // decode() with stretches of d lost on the way, in turn (the holes of a bank the stream handed on short, as far as
   // they reach: reached()): the decoder runs on over them as over samples lost before a block (lost()), whatever
