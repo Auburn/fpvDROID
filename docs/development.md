@@ -1814,9 +1814,9 @@ not the same at every gain: what was measured at each gain is kept for it), when
 when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
 that close wants the gain set by hand).
 
-**The analog front end and the comb in 16-bit floats** (`native/dsp/half_mixer.h` `FrontEnd::HalfMixer`,
-`channel_filter.cpp` `ChannelFilter::run16`, `demod.cpp` `discriminate16`, `line_separator.cpp` `onto_grid16` to
-`draw16`, `native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16
+**The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
+`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp`, which
+are written once for both arithmetics, `native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16
 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
 A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
 32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the
@@ -1826,9 +1826,9 @@ discriminator divides by an estimate of the reciprocal and one step. Its output 
 sync, the levels and the notch chain (the comb filter off). With the comb filter on, a line is 16-bit from the
 pixel grid to its pixels (0 at blanking, 1 at white: an eighth of an 8-bit level at white, finer the darker),
 but for the sums that run along a noisy signal's calm colour. Every other machine (the PC, the browser) is
-32-bit throughout: there is no 16-bit path in plain C++, so the desktop tests run the 32-bit one, and the 16-bit
+32-bit throughout: nothing builds for 16-bit there, so the desktop tests run the 32-bit path, and the 16-bit
 one is tested on arm64: `kp_demod_tests` (each test in both arithmetics, and the two against each other),
-`kp_decoder_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one level apart at the most) and
+`kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one level apart at the most) and
 `kp_weak_signal_tests`, the static arm64 programs on a phone (a minute; under `qemu-aarch64-static` the last
 takes the better part of an hour). The log says which a watch has (`video: the front end's mixer, halfband,
 channel filter and discriminator in 16-bit floats`); `kp_replay --demod-float` (`half_floats` off) runs the

@@ -11,7 +11,7 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
             dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp
-            dsp/filter_colour.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
+            dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
             dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp
             dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
@@ -154,6 +154,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_decoder_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_decoder_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME decoder COMMAND kp_decoder_tests)
+  # ... and the comb filter's lines in 16-bit floats against those in 32-bit (an arm64 core that has them only)
+  add_executable(kp_half_lines_tests tests/half_lines_tests.cpp)
+  target_link_libraries(kp_half_lines_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_half_lines_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME half_lines COMMAND kp_half_lines_tests)
   # ... and on a weak signal (what the two share: tests/decoder_tests.h)
   add_executable(kp_weak_signal_tests tests/weak_signal_tests.cpp)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)

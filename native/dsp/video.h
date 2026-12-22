@@ -262,7 +262,7 @@ public:
   bool half() const { return _half; }
 
 private:
-  class HalfMixer;  // the 40 MS/s mixer and halfband in 16-bit floats (half_mixer.h)
+  class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
   double _fs_in, _fs_out, _shift = 0;
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
@@ -279,10 +279,8 @@ private:
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
-  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): the mixer and the halfband in them, their
-  // output into the channel filter's 16-bit run. Null: in 32-bit floats, above.
-  HalfMixer *_half_mix = nullptr;
-  uint16_t _prev16r = 0, _prev16i = 0;  // ... and the discriminator's sample before, as _prev
+  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): demod() in them. Null: in 32-bit floats.
+  HalfDemod *_half_demod = nullptr;
   bool _half = false;  // half()
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
