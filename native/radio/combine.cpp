@@ -286,9 +286,9 @@ void Combiner::pick_lag() {
   const std::optional<double> signal = lag_by_signal();
   // The noise the paths share, where that can be read, has the adapter's offset and nothing else. The signal reaches the
   // two antennas by reflections too, each in its own way. MEASURED on two weak flights with an offset of 2 ns all through
-  // (by the noise): by the signal -1 to 2 samples by turns, and the stream 1.4 to 3.6 dB worse for it. But the noise is
-  // seen on either side of the carrier alone, where an offset of 25 ns looks much like one of -16: it is believed where
-  // the signal is not far from it, or once it has been. (Best does not look at it, but keeps what combining found.)
+  // (by the noise): by the signal -1 to 2 samples by turns, and the stream 1.4 to 3.6 dB worse for it. So the noise is
+  // believed where the signal is not far from it, or once it has been. (Best does not look at it, but keeps what
+  // combining found.)
   const std::optional<int> noise = _kept.select ? std::nullopt : _weights.lag_by_noise();
   if (noise && std::abs(*noise) < kMaxLag &&
       (!signal || std::abs(*noise - *signal) < kLagBeside || (_lag_by_noise && *noise == _lag)))

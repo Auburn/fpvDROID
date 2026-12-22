@@ -41,11 +41,12 @@ constexpr double kStrongEnough = 100;
 // A delay of more than half a sample is taken only where it makes the groups' coherences add up to this many times what
 // they do within that (as powers): where a signal reaches some of the groups their phases slope as if by a delay.
 constexpr double kClearDelay = 1.5;
-// That delay is the paths' own where the groups are this coherent with it undone, this many of them do not stand out, and
-// they lie far enough apart (at 20 MS/s they do not: an offset of a sample looks much like none). MEASURED: on two weak
-// flights all through 0.53 to 0.63, all of them, and 1.3 to 2.4 ns; where a strong signal's skirts are in the groups 0.1
-// to 0.3, a fifth of them, and any delay.
-constexpr double kDelayKnown = 0.4, kQuiet = 0.9;
+// That delay is the paths' own where the groups are this coherent with it undone (at 20 MS/s, where they lie closer
+// together, more so), this many of them do not stand out, and it is no further than this from a whole number of samples:
+// seen on either side of the carrier alone, an offset has a fainter double 40 to 70 ns off, and that is not. MEASURED: on
+// two weak flights all through 0.53 to 0.63, all of them, and 1.3 to 2.4 ns; where a strong signal's skirts are in the
+// groups 0.1 to 0.3, a fifth of them, and any delay.
+constexpr double kDelayKnown = 0.4, kDelayKnown20 = 0.8, kQuiet = 0.9, kWhole = 0.2;
 
 // a * b. (std::complex's looks for a NaN in every product, by a call.)
 inline cd mul(cd a, cd b) {
@@ -219,9 +220,10 @@ void AntennaWeights::noise_at_carrier() {
   }
   double add_up;
   _delay = delay_of_noise(c, w, &add_up);
-  const double m = static_cast<double>(_groups.size());
+  const double m = static_cast<double>(_groups.size()), samples = _delay / (2 * M_PI) * _fs;
   const auto quiet = std::count_if(w.data(), w.data() + _groups.size(), [](double x) { return x > 0.5; });
-  _delay_known = _fs > kWideFs && add_up > kDelayKnown * sum && static_cast<double>(quiet) >= kQuiet * m;
+  _delay_known = add_up > (_fs > kWideFs ? kDelayKnown : kDelayKnown20) * sum && static_cast<double>(quiet) >= kQuiet * m &&
+                 std::fabs(samples - std::round(samples)) < kWhole;
   // (the paths once lined up by a measured offset, no more than half a sample can be left)
   const double most = _lag_measured ? M_PI / _fs : 1e9, delay = std::clamp(_delay, -most, most);
   double s1 = 0, s2 = 0, r0 = 0, r1 = 0;
