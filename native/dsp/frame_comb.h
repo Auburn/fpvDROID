@@ -44,15 +44,14 @@ private:
 
   // t, a point for every second pixel, off the pixels q
   void take_out(T *q, T *t) const;
+  // Where the line kept of a row is (row: field 1's come after field 0's)
+  T *before(int row) { return _before.data() + static_cast<size_t>(row) * 2 * static_cast<size_t>(_n); }
 
   int _n = 0;     // a line's points, a multiple of 8
   int _rows = 0;  // a field's
-  // The colour band of the last line on each row, before anything was taken out: a point for every second pixel (it is
-  // low-passed to well under half of what that holds). 0 where there is none.
-  struct Band {
-    std::vector<T> r, i;
-  };
-  std::vector<Band> _before;
+  // The colour band of the last line on each row, before anything was taken out: r and then i, a point for every second
+  // pixel (it is low-passed to well under half of what that holds). 0 where there is none.
+  std::vector<T> _before;
   std::vector<T> _tr, _ti;  // line(): what is taken out of the points, and one more (take_out)
 };
 

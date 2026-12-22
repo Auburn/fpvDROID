@@ -126,10 +126,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
   (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
   turns; off, a 3 MHz low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone, measured
-  before the comb over frames, which costs 8 to 9 % more: MEASURED (2026-12-22, LG G7, `kp_replay --comb --smooth
-  --hold-torn --auto-levels --noise-filter` on a Cortex-A75, five to seven rounds by turns, ms of decode() per second
-  of video), a still scene 404 -> 440, in flight 455 -> 493, with noise at 26 dB CNR 462 -> 501, with the comb in
-  32-bit floats 520 -> 568; on a Cortex-A55 1322 -> 1461, +10 %) and smooth lines (no stair steps, no shimmer). Both
+  before the comb over frames, which costs 4 to 5 % more: MEASURED (2026-12-22, LG G7, `kp_replay --comb --smooth
+  --hold-torn --auto-levels --noise-filter` on a Cortex-A75, seven rounds by turns, ms of decode() per second of
+  video), a still scene 406 -> 423, in flight 456 -> 477, with noise at 26 dB CNR 459 -> 483, with the comb in 32-bit
+  floats 520 -> 555 (+7 %); on a Cortex-A55 1328 -> 1407 (+6 %)) and smooth lines (no stair steps, no shimmer). Both
   are on by default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
