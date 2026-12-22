@@ -127,10 +127,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   fifth less of the decoder's time on a phone) and smooth lines (no stair steps, no shimmer). Both are on by
   default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
-  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as it was a frame ago, two frames in a row
-  at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise from
-  end to end (a dropout) is held the same way however many there are. Off saves its share of the decoding (on a PC
-  about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
+  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
+  a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
+  from end to end (a dropout) is held the same way however many there are. The picture before is the other field's,
+  a 60th of a second old. A line with samples lost shows it too, with the switch off as well. Off saves its share of
+  the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
   widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,

@@ -179,8 +179,7 @@ public:
       _p.before.reset();
       _shape = &m, _drawn = 0, _topped = false;
     }
-    if (_p.before && y0 > _drawn)  // rows the stream skipped, or the top a swap left: the picture kept's
-      std::memcpy(_p.now->data() + _drawn * line, _p.before->data() + _drawn * line, (y0 - _drawn) * line);
+    if (y0 > _drawn) _p.keep(_drawn, y0, line);  // rows the stream skipped, or the top a swap left
     _topped |= y0 == 0;
     _drawn = std::max(_drawn, y1);
     return _p.now->data() + y0 * line;
