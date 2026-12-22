@@ -661,12 +661,7 @@ class ChannelTile(ctx: Context) : View(ctx) {
 
     init { isClickable = true; isFocusable = true }
 
-    override fun onMeasure(w: Int, h: Int) {
-        val desiredHeight = dpi(60f)
-        val maxHeight = if (resources.configuration.smallestScreenWidthDp >= MenuView.TABLET_MIN_WIDTH_DP)
-            dpi(MenuView.TABLET_TILE_MAX_DP) else Int.MAX_VALUE
-        setMeasuredDimension(resolveSize(dpi(120f), w), resolveSize(desiredHeight.coerceAtMost(maxHeight), h).coerceAtMost(maxHeight))
-    }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(resolveSize(dpi(120f), w), resolveSize(dpi(60f), h))
 
     override fun onDraw(c: Canvas) {
         val ch = channel ?: return
