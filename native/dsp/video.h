@@ -72,6 +72,10 @@ struct PictureInHand {
   PictureBuffer before;  // the one before, while the keeper has it and `now` is not finished
   // Frame::rest for a frame of `now`
   const uint8_t *rest() const { return before ? before->data() : nullptr; }
+  // Lines [y0, y1) (stride bytes each) are not drawn: the picture before's, which `now` has unless the keeper took it.
+  void keep(int y0, int y1, size_t stride) {
+    if (before) std::memcpy(now->data() + y0 * stride, before->data() + y0 * stride, (y1 - y0) * stride);
+  }
   // `now` has its last lines: all of them are its own.
   void finished() { before.reset(); }
   // The finished picture to the keeper, after the sink has had its frame f. True: the keeper took it, and `now` is
@@ -122,9 +126,11 @@ struct DecoderStats {
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
   float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
-  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as they were a frame ago
+  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as the picture before had
+  // them
   uint64_t rows_torn = 0, rows_held = 0;
-  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
+  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as the picture before had
+  // them
   uint64_t lines_lost = 0;
   // The picture's black and white points as it is drawn, and the camera's range as learned (the same, once it is
   // eased in and while Auto levels is on).
@@ -165,7 +171,7 @@ struct DecoderOpts {
   // discriminator, the channel filter at either rate, and the comb's passes over a line (line_separator.h). The
   // discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and so does every core
   // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
-  // compare. docs/development.md, "The analog front end in 16-bit floats".
+  // compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
   bool half_floats = true;
 };
 
@@ -196,11 +202,11 @@ struct PictureOpts {
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
   // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
-  // blanking and across a stretch of its picture, is shown as it was a frame ago, two frames in a row at most, while
-  // such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a dropout) is
-  // held the same way, however many there are, so a dropout of a frame or two shows the picture before instead of
-  // snow. After an idea of tinkerglass's analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog,
-  // AGPL-3.0: the idea only, written anew).
+  // blanking and across a stretch of its picture, is shown as the picture before had it (FieldFrames, deinterlace.h),
+  // two frames in a row at most, while such lines are rare: a weak signal's noise is shown as it is. A line that is
+  // noise from end to end (a dropout) is held the same way, however many there are, so a dropout of a frame or two
+  // shows the picture before instead of snow. After an idea of tinkerglass's analog mod for DJI Goggles 3
+  // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
   bool hold_torn : 1 = false;
   // Auto levels: the picture's black and white points at the camera's range, learned from the picture
   // (picture_levels.h); off, black at blanking and white at 2.5 sync depths above, as the standard has them. Takes

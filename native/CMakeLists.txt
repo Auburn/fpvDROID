@@ -10,10 +10,11 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
-            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp
-            dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp
-            dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp
-            dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp dsp/vert_sync.cpp dsp/log.cpp)
+            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
+            dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_draw.cpp
+            dsp/line_hold.cpp dsp/line_separator.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp
+            dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp
+            dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)
@@ -179,6 +180,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_picture_levels_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_picture_levels_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(picture_levels kp_picture_levels_tests)
+  # ... and the levels a noisy signal's lines are drawn against, by themselves and through a fade of the sync tip
+  add_executable(kp_drawn_levels_tests tests/drawn_levels_tests.cpp)
+  target_link_libraries(kp_drawn_levels_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_drawn_levels_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(drawn_levels kp_drawn_levels_tests)
   # ... and with samples lost on the way, which the decoder is told of (FrontEnd::lost)
   add_executable(kp_lost_samples_tests tests/lost_samples_tests.cpp)
   target_include_directories(kp_lost_samples_tests PRIVATE radio)  # bank_holes.h
