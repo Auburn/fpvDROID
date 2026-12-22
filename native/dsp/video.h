@@ -167,10 +167,11 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
-  // The front end in 16-bit floats where the core has the arithmetic (half.h): at 40 MS/s the mixer and the halfband,
-  // and the channel filter at either rate. The discriminator and all after it stay 32-bit, and so does every core
+  // In 16-bit floats where the core has the arithmetic (half.h): at 40 MS/s the mixer, the halfband and the
+  // discriminator, the channel filter at either rate, and the comb's passes over a line (line_separator.h). The
+  // discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and so does every core
   // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
-  // compare. docs/development.md, "The analog front end in 16-bit floats".
+  // compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
   bool half_floats = true;
 };
 
@@ -265,12 +266,13 @@ public:
   static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
-  // Whether any of it counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them): the mixer and the
-  // halfband at 40 MS/s, the channel filter where there is one.
+  // Whether any of it counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them): the mixer, the
+  // halfband and the discriminator at 40 MS/s, the channel filter where there is one. (The comb's lines go by the
+  // same option: LineSeparator.)
   bool half() const { return _half; }
 
 private:
-  class HalfMixer;  // the 40 MS/s mixer and halfband in 16-bit floats (half_mixer.h)
+  class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
   double _fs_in, _fs_out, _shift = 0;
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
@@ -287,9 +289,8 @@ private:
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
-  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): the mixer and the halfband in them, their
-  // output into the channel filter's 16-bit run. Null: in 32-bit floats, above.
-  HalfMixer *_half_mix = nullptr;
+  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): demod() in them. Null: in 32-bit floats.
+  HalfDemod *_half_demod = nullptr;
   bool _half = false;  // half()
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the

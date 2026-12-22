@@ -11,6 +11,7 @@
 // What differs by more than noise makes it is the picture's, and stays: an edge, grass, a letter of the OSD. Only rows
 // of the same field are used, so nothing waits. A row is worked on in cells of 4 pixels: the colour is no finer than
 // ten, and in cells it takes a fraction of the time that the same over every pixel took and smooths as much to a tenth.
+// The passes are written once, for either arithmetic (lanes.h), as the separator's are.
 #pragma once
 #include <array>
 #include <vector>
@@ -19,20 +20,25 @@
 
 namespace kp {
 
-class NoiseFilter {
+// The filter in N's arithmetic (Lanes32, Lanes16).
+template <typename N> class NoiseFilter {
+  using T = typename N::T;
+
 public:
-  // n: a row's pixels, a multiple of 16; fsc: the standard's subcarrier, MHz.
+  // n: a row's pixels, a multiple of 8, at least 32; fsc: the standard's subcarrier, MHz.
   void set_std(int n, float fsc);
 
   // One row, in its turn: its colour u, v in place, and then its brightness y: where that then is. yl: its
   // brightness below the colour band. noise: the line's, its power in the row's own units (black to white, squared).
   // runs_on: the row above it in the field was filtered last; else this one starts over.
-  void colour(float *u, float *v, const float *yl, LineNoise noise, bool runs_on);
+  void colour(T *u, T *v, const T *yl, LineNoise noise, bool runs_on);
   // edge: from where the brightness is rolled off, MHz
-  const float *brightness(const float *y, const float *yl, LineNoise noise, float edge, bool runs_on);
+  const T *brightness(const T *y, const T *yl, LineNoise noise, float edge, bool runs_on);
 
 private:
-  static constexpr int kPad = 8;  // cells of room either side of a row of them
+  // Cells of room either side of a row of them: for a cell's neighbours, and for the last vector of cells, which may
+  // reach past the row's end.
+  static constexpr int kPad = 16;
   // A cell's level neighbours are the kReach cells either side of it, each as far as its brightness below the colour
   // band is the cell's own: whole where they are the same, not at all from kLevel of black to white apart ...
   static constexpr int kReach = 3;
@@ -53,16 +59,16 @@ private:
 
   // A row of cells' colour and brightness, with room either side.
   struct Cells {
-    std::vector<float> u, v, y;
+    std::vector<T> u, v, y;
   };
-  template <typename S> void towards(const float *a, const float *b, float *out, S share);
+  template <typename S> void towards(const T *a, const T *b, T *out, S share);
 
   int _n = 0, _m = 0;  // a row's pixels, and its cells
   float _fsc = 0;
-  Cells _own, _above, _change;                     // the row in hand; the row above, filtered; what the filter changes
-  std::array<std::vector<float>, kReach> _alike;   // how alike the cells 1, 2 .. kReach apart are
-  std::vector<float> _row, _out;                   // the brightness: blended with the rows above; as it is drawn
-  std::vector<float> _apart, _share;               // towards()
+  Cells _own, _above, _change;                 // the row in hand; the row above, filtered; what the filter changes
+  std::array<std::vector<T>, kReach> _alike;   // how alike the cells 1, 2 .. kReach apart are
+  std::vector<T> _row, _out;                   // the brightness: blended with the rows above; as it is drawn
+  std::vector<T> _apart, _share;               // towards()
 };
 
 }  // namespace kp

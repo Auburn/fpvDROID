@@ -57,9 +57,9 @@ static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from
 }
 
 // How far a lost bank's pictures may lie from the clean signal's: the lines after a hole are where the grid ran on to
-// at its period, and the line PLL had them where the hsyncs it found put them, a few hundredths of a sample either
-// way (where those were found is whole samples); these stripes go from black to white in four pixels, and that is up
-// to 30 levels of a pixel. A line out of place, or one not drawn (black), is off by most of the range.
+// at its period, and in the clean signal where the hsyncs it found put them, a few hundredths of a sample either way;
+// these stripes go from black to white in four pixels, and that is up to 30 levels of a pixel. A line out of place, or
+// one not drawn (black), is off by most of the range.
 constexpr int kPllJitter = 40;
 
 // Told of them, the decoder keeps its grid and its fields through the lost banks, whatever the picture switches:
@@ -67,7 +67,7 @@ constexpr int kPllJitter = 40;
 // them, but for the rows of the lines they cut into, which keep what the picture before had. Joined over them, the
 // grid moves at nearly every hole.
 static void lost_banks_keep_the_grid() {
-  for (const Tv *tv : kBothTv)
+  for (const Tv *tv : kBothStillTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}, PictureOpts{.strips = true},
                                 PictureOpts{.comb = true, .smooth_lines = true, .hold_torn = true}}) {
       const Signal s = still_stripes(1.0, *tv);
@@ -89,7 +89,7 @@ static void lost_banks_keep_the_grid() {
 // A moving picture: each row of a picture is the clean signal's, or where the row's line was lost the picture before's
 // at that place, to the byte: the last thing shown there, and nothing older.
 static void lost_rows_keep_the_picture_before() {
-  for (const Tv *tv : kBothTv) {
+  for (const Tv *tv : kBothStillTv) {
     const Signal s = moving_stripes(1.0, *tv);
     const std::vector<Picture> clean_p = frames_of(s, PictureOpts{});
     const Watched lost = banks_lost(s, PictureOpts{}, true);
@@ -136,7 +136,7 @@ static void lost_banks_keep_the_colours() {
 // Banks lost while the decoder is acquiring are joined over (there is no grid yet to keep): it acquires all the same,
 // and keeps its grid through the holes after.
 static void lost_banks_while_acquiring() {
-  const Signal s = still_stripes(0.6);
+  const Signal s = still_stripes(0.6, kStillNtscTv);
   const Watched lost = banks_lost(s, PictureOpts{}, true, 0);
   const bool ok = lost.st.acquisitions == 1 && lost.st.losses == 0 && lost.st.rephases <= 1 && lost.st.lines_lost > 0 &&
                   same_but_for_kept(frames_of(s, PictureOpts{}), lost.pics, 4, kPllJitter, false);
@@ -182,7 +182,7 @@ static Watched banks_with_holes(const Signal &s, PictureOpts p, bool told, size_
 // picture before had. Taking what is in them for samples, it draws them (and the radio's noise had it put its levels
 // wrong: kp_replay --holes --joined).
 static void a_banks_holes_keep_the_grid() {
-  for (const Tv *tv : kBothTv)
+  for (const Tv *tv : kBothStillTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}}) {
       const Signal s = still_stripes(1.0, *tv);
       const Watched clean_w = watched(s, p), told = banks_with_holes(s, p, true), taken = banks_with_holes(s, p, false);
@@ -205,7 +205,7 @@ static void a_banks_holes_keep_the_grid() {
 // over, the acquisition's stretch would not keep the line period), and acquires all the same; after that it is told
 // of them, and keeps its grid through them.
 static void a_banks_holes_while_acquiring() {
-  const Signal s = still_stripes(0.6);
+  const Signal s = still_stripes(0.6, kStillNtscTv);
   const Watched w = banks_with_holes(s, PictureOpts{}, true, 0);
   const bool ok = w.st.acquisitions == 1 && w.st.losses == 0 && w.st.rephases <= 1 && w.st.lines_lost > 0 &&
                   same_but_for_kept(frames_of(s, PictureOpts{}), w.pics, 4, kPllJitter, false);

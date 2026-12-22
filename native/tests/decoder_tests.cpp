@@ -1,9 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
-// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have torn lines,
-// samples lost on the way, the black and white points by themselves and the noise filter (torn_lines_tests.cpp,
-// lost_samples_tests.cpp, picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is
-// in decoder_tests.h.
+// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have how evenly the
+// lines lie, torn lines, samples lost on the way, the black and white points by themselves, the levels a noisy signal
+// is drawn against and the noise filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp,
+// picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -220,14 +220,6 @@ static void the_window_keeps_the_whole_picture() {
 
 // ---------------------------------------------------------------------------------------- level jumps
 
-// The whole signal, sync and picture alike, moved by by(seconds) MHz. A transmitter whose video input is AC-coupled
-// does that when the picture's brightness changes: seen from a camera pointed at a light flashing at 7 Hz, which
-// moved the sync by 1.3 times its depth with every flash (a Pixel 8 Pro's log, 2026-11-25).
-static Signal moved(Signal s, const std::function<double(double)> &by) {
-  for (size_t i = 0; i < s.d.size(); i++) s.d[i] += static_cast<float>(by(static_cast<double>(i) / kFs));
-  return s;
-}
-
 // by() for a light flashing at 7 Hz: the signal down by mhz while it is lit (the second half of each flash), and
 // each move taking tau seconds (an RC coupling's exponential; 0: at once).
 static std::function<double(double)> flashing(double mhz, double tau) {
@@ -303,12 +295,6 @@ static void the_picture_keeps_its_grey_through_a_jump() {
 // depth a line). Followed line by line there is nothing to jump to: the lock holds, no jump is counted, and the
 // picture keeps its grey all the way down. Without the following (follow_levels off) the kept levels are a
 // quarter of the depth behind before anything is done about it, and rows are off their grey by the hundred.
-static std::function<double(double)> sliding(double mhz) {
-  return [=](double t) {
-    const double ph = t * 59.94 - std::floor(t * 59.94);  // 0..1 through a field
-    return -mhz * (ph < 0.45 ? ph / 0.45 : (1 - ph) / 0.55);
-  };
-}
 static void the_levels_slide_down_every_field() {
   const Signal plain = video(1.0, on_the_grid, nullptr);
   const Watched base = watched(plain, PictureOpts{});
