@@ -261,7 +261,7 @@ class MenuScreenshotTest {
 
     /** Channel-page screenshots at the threshold and compact tablet dimensions. */
     @Test @Config(qualifiers = TABLET_600)
-    fun tablet600Channel() = shoot("tablet_600_channel", Tab.CHANNEL, live, 1920, 720, tuned)
+    fun tablet600Channel() = shoot("tablet_600_channel", Tab.CHANNEL, live, 1200, 1920, tuned)
 
     @Test @Config(qualifiers = SMALL_TABLET)
     fun tablet960x600Channel() = shoot("tablet_960x600_channel", Tab.CHANNEL, live, 1920, 1200, tuned)
@@ -495,7 +495,7 @@ class MenuScreenshotTest {
 
     /** The 600 dp smallest-width breakpoint is exercised, as is a compact 960 x 600 dp tablet. */
     @Test @Config(qualifiers = TABLET_600)
-    fun tabletAt600Dp() = shoot("tablet_600dp", Tab.VIEW, live, 1920, 720, tuned)
+    fun tabletAt600Dp() = shoot("tablet_600dp", Tab.VIEW, live, 1200, 1920, tuned)
 
     @Test @Config(qualifiers = SMALL_TABLET)
     fun tablet960x600() = shoot("tablet_960x600", Tab.PICTURE, live, 1920, 1200, tuned)
@@ -569,7 +569,7 @@ class MenuScreenshotTest {
         const val PHONE = "w914dp-h411dp-land-420dpi"
         const val SMALL = "w800dp-h360dp-land-xhdpi"
         const val TABLET = "w1280dp-h800dp-land-xhdpi"
-        const val TABLET_600 = "sw600dp-w960dp-h360dp-land-xhdpi"
+        const val TABLET_600 = "sw600dp-w600dp-h960dp-port-xhdpi"
         const val SMALL_TABLET = "sw600dp-w960dp-h600dp-land-xhdpi"
         const val FOLD = "w883dp-h851dp-land-390dpi"
         private val FRAME = Duration.ofMillis(16)
