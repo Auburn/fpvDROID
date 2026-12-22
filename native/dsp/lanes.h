@@ -23,6 +23,12 @@ namespace kp {
 template <typename V> KP_LANE_FN inline V vmin(V a, V b) { return a < b ? a : b; }
 template <typename V> KP_LANE_FN inline V vmax(V a, V b) { return a > b ? a : b; }
 template <typename V> KP_LANE_FN inline V vabs(V a) { return vmax(a, -a); }
+// Is any of a's lanes over b's?
+template <typename V> KP_LANE_FN inline bool any_over(V a, V b) {
+  typedef int64_t Halves __attribute__((vector_size(16)));
+  const Halves h = reinterpret_cast<Halves>(a > b);
+  return (h[0] | h[1]) != 0;
+}
 
 // p[0 .. n) with its ends held for k entries either side: p has that much room before and after it
 template <typename T> inline void hold_ends(T *p, int n, int k) {
@@ -53,6 +59,10 @@ struct Lanes32 {
   KP_LANE_FN static V sums(const V *a) { return fours(a); }
   // of 4 vectors, each four entries added up, one four after the other
   KP_LANE_FN static V fours(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
+  // every second entry from p on; and a's and b's entries by turns, the first kN of them and the rest
+  KP_LANE_FN static V every_second(const T *p) { return __builtin_shufflevector(load(p), load(p + kN), 0, 2, 4, 6); }
+  KP_LANE_FN static V turns(V a, V b) { return __builtin_shufflevector(a, b, 0, 4, 1, 5); }
+  KP_LANE_FN static V turns_on(V a, V b) { return __builtin_shufflevector(a, b, 2, 6, 3, 7); }
   // kN pixels, 0 to kFull
   KP_LANE_FN static Px rgb(V r, V g, V b) { return rgb_px(r, g, b); }
   KP_LANE_FN static Px grey(V y) { return grey_px(y); }
@@ -130,6 +140,11 @@ struct Lanes16 {
     return pairs(fours(a), fours(a + 4));
   }
   KP_LANE_FN static V fours(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
+  KP_LANE_FN static V every_second(const T *p) {
+    return __builtin_shufflevector(load(p), load(p + kN), 0, 2, 4, 6, 8, 10, 12, 14);
+  }
+  KP_LANE_FN static V turns(V a, V b) { return __builtin_shufflevector(a, b, 0, 8, 1, 9, 2, 10, 3, 11); }
+  KP_LANE_FN static V turns_on(V a, V b) { return __builtin_shufflevector(a, b, 4, 12, 5, 13, 6, 14, 7, 15); }
   KP_LANE_FN static Px rgb(V r, V g, V b) { return {{bytes(r), bytes(g), bytes(b), vdup_n_u8(255)}}; }
   KP_LANE_FN static Px grey(V y) {
     const uint8x8_t q = bytes(y);

@@ -20,13 +20,12 @@ namespace kp {
 namespace {
 using Clock = std::chrono::steady_clock;
 
-constexpr double kFs = 40e6;   // HDZero is only ever watched at 40 MS/s
-constexpr int kAvgCycles = 8;  // scattered-pilot cycles the front end's channel estimate averages
+constexpr double kFs = 40e6;  // HDZero is only ever watched at 40 MS/s
 // When a frame's lines were taken, from the bank whose symbols completed it: its last line in the symbol that
-// completed its stream (the next frame's symbol 2: mode.h TAIL_END), which the equalizer takes half its channel
-// window later (FrontEnd look_); its first, the picture's symbols before that (Mode::picture_symbols: 411 in
+// completed its stream (the next frame's symbol 2: mode.h TAIL_END), which the equalizer takes so many symbols
+// later; its first, the picture's symbols before that (Mode::picture_symbols: 411 in
 // 720p60). For the screen's latency (render/latency.h). In symbols of the mode (Mode::symbol_s).
-constexpr int kLastLineAgo = 4 * kAvgCycles / 2 - 1;
+constexpr int kLastLineAgo = hdz::kLook;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
 double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -180,6 +179,11 @@ public:
       _shape = &m, _drawn = 0, _topped = false;
     }
     if (y0 > _drawn) _p.keep(_drawn, y0, line);  // rows the stream skipped, or the top a swap left
+    if (y0 < _drawn && _p.before) {  // the frame before was given up after rows of its own: they are here, not in the
+      _p.keep(_drawn, m.h, line);    // picture kept, so the lines below them come here as well
+      _p.finished();
+      _drawn = m.h;
+    }
     _topped |= y0 == 0;
     _drawn = std::max(_drawn, y1);
     return _p.now->data() + y0 * line;
@@ -377,7 +381,7 @@ void HdzWatch::frontend_loop() {
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
       if (!fe)
-        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2, _setup.band,
+        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, blk.y_b.empty() ? 1 : 2, _setup.band,
                                              hdz::kDcCornerHz);  // (the banks came through the adapter's DC filter)
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();

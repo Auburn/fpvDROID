@@ -66,7 +66,7 @@ void Radio::handle_watch(Bank &b) {
   // decoder runs on over; anything else is a gap, whose frames are torn.
   const bool cut = !step.follows(), gap = cut && !lost;
   record_bank(b);
-  take_diversity(b.fs);
+  take_diversity(b);
   if (cut) _combiner.cut();  // (it must not delay a path with samples from before the hole)
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair, the
@@ -95,9 +95,9 @@ uint64_t Radio::lost_samples(uint64_t missing, const Bank &b) const {
 }
 
 // A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read
-// and changed there by what wants them so, and then combined: path B lined up and turned into step with A, and both
-// weighted by their SNR (Combine) or the cleaner of the two taken (Best), in place of A in _iq. repair: Blind spot
-// repair is at work on this bank.
+// and changed there by what wants them so, and then combined: path B lined up with A, and the two added by the weights
+// with the most signal over the noise (Combine) or the cleaner of the two taken (Best), in place of A in _iq. repair:
+// Blind spot repair is at work on this bank.
 //
 // A bank with holes (BankHoles: a quarter or two lost on the way, zeros in their place) comes this way too. To the
 // gain and the SNR it is a bank lost: what they read of it would be the zeros' as well. The recording has it as it
@@ -148,11 +148,11 @@ void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
 
 // The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
 // by the same. A change starts the combiner afresh.
-void Radio::take_diversity(double fs) {
+void Radio::take_diversity(const Bank &b) {
   const Diversity d = _diversity.load();
   if (d == _bank_diversity) return;
   _bank_diversity = d;
-  _combiner.reset(fs, d == Diversity::Best);
+  _combiner.reset({b.fs, b.shift_hz}, d == Diversity::Best);
   KP_LOGI("radio: video antennas %s", d == Diversity::Combine ? "A + B combined"
                                       : d == Diversity::Best  ? "the cleaner of A and B"
                                                               : "A only");
