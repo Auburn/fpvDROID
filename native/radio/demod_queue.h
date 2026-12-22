@@ -2,7 +2,7 @@
 // demod thread, which puts that through the discriminator (Radio::demod_loop).
 //
 // Two threads for the two, because one core does not do both: on an LG G7 at 40 MS/s combining both antennas takes
-// 27 % of a fast core and demodulating 14 to 20, but 42 to 54 while a weak signal's carrier is followed
+// 27 % of a fast core and demodulating 14 to 20, but 43 to 54 while a weak signal's carrier is followed
 // (carrier_track.h), and in a long fade the thread that did all of it fell up to 0.6 s behind.
 #pragma once
 #include <atomic>

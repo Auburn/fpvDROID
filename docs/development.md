@@ -159,9 +159,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   detail goes with the noise: OSD letters keep two thirds of their contrast. It leaves off where there is no carrier at
   all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
   for Hold torn lines. MEASURED (2026-12-22, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75,
-  five rounds by turns): 193 -> 535 in a deep fade, 178 -> 423 at 5 dB, 138 -> 144 on a strong signal, where it is not
-  at work. So demodulating has a thread of its own (`native/radio/demod_queue.h`): in a deep fade without end, as the
-  app runs it, that thread is 71 % busy, decoding 64 % and combining 29 %, and nothing is dropped. Two more are about the delay itself. **Max screen Hz**
+  switch off and on by turns): 200 -> 543 in a deep fade, 185 -> 429 at 5 dB, 144 on a strong signal either way, where
+  it is not at work. So demodulating has a thread of its own (`native/radio/demod_queue.h`): in a deep fade without
+  end, as the app runs it, that thread is 71 % busy, decoding 64 % and combining 29 %, and nothing is dropped. Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
