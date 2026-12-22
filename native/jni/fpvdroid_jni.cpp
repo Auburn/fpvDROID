@@ -264,7 +264,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPicture(JNIEnv *, jclass,
   p.comb = comb;
   p.smooth_lines = smooth;
   p.hold_torn = hold_torn;
-  p.quiet = noise_filter;
+  p.noise_filter = noise_filter;
   p.strips = strips;
   p.auto_levels = auto_levels;
   if (g_radio) g_radio->set_picture(p);

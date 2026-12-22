@@ -135,13 +135,13 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
   widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
   eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
-  default, no delay, with the comb filter only; `PictureOpts::quiet`) takes the signal's noise out of the level parts
-  of the picture. An FM signal's noise grows with the frequency, so a sky is mottled purple and green and has a fine
-  grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr 110 to 140). How far it goes is set by
-  the colour path's noise over the bursts (`BurstLock::quiet`): next to nothing on a clean signal. The colour
-  (`LineSeparator::quiet_colour`) is smoothed along the line and down the field over neighbours of the same
-  brightness and colour. Of the brightness (`LineSeparator::quiet_brightness`) the fine detail is turned down to a
-  half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
+  default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
+  signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
+  mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr
+  110 to 140). How far it goes is set by the colour path's noise over the bursts (`BurstLock::noise`): next to nothing
+  on a clean signal. The colour (`NoiseFilter::colour`) is smoothed along the line and down the field over neighbours
+  of the same brightness and colour. Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
+  a half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
   differ by no more than noise. So edges, grass and OSD text stay. While the signal is noisy it adds 16 % to the
   decoding on an LG G7 (a second of video 528 -> 611 ms), 6 % on a clean one. Two more are about the delay
   itself. **Max screen Hz**
@@ -1577,8 +1577,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
   lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
   in bands of wrong brightness), the colour reference, the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) and deinterlacing in files of their own), the adapter's DC
-  filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
+  line drawing, the whole-line comb (`line_separator.cpp`) with the noise filter (`noise_filter.cpp`), and
+  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).

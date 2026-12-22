@@ -73,11 +73,12 @@ Calm BurstLock::calm() const {
   return {1.f - t * (1.f - kEachCalm.share), static_cast<int>(std::lround(t * kEachCalm.cells))};
 }
 
-// How quiet the colour is drawn: by the colour path's noise over the bursts, t of the way from as it comes (at
-// kQuietLo of the bursts' size and under) to whole (kQuietHi and over).
-Quiet BurstLock::quiet() const {
-  const float t = std::clamp((colour_noise() - kQuietLo) / (kQuietHi - kQuietLo), 0.f, 1.f);
-  return {t, 1.f - t * (1.f - kQuietShare), std::sqrt(_bursts.noise)};
+// How noisy the colour is, and how far the noise filter goes: by the colour path's noise over the bursts, from not at
+// all (at kNoiseLo of the bursts' size and under, and until enough of them are in) to whole (kNoiseHi and over).
+LineNoise BurstLock::noise() const {
+  if (_bursts.lines < kMin || _bursts.power <= 0) return {};
+  const float over = std::sqrt(_bursts.noise / _bursts.power);
+  return {std::clamp((over - kNoiseLo) / (kNoiseHi - kNoiseLo), 0.f, 1.f), _bursts.noise};
 }
 
 // A burst has been followed: d, the burst against the reference as it was predicted, and e, its |phase error|.

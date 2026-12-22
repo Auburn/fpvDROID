@@ -19,7 +19,8 @@
 //    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
 //    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
 //    line's, the rest what the lines above it in the field had there. And behind the front end's channel filter
-//    the colour is sized for the brightness it lies on (filter_colour.h).
+//    the colour is sized for the brightness it lies on (filter_colour.h). With the noise filter on, a line's noise is
+//    first taken out of its level parts, by how noisy its colour path is (noise_filter.h).
 // PAL's subcarrier makes 283.75 cycles a line and its V is switched on every second line, so there the brightness
 // detail in the colour band has opposite signs two lines apart, not one. The comb is the same one with the lines two
 // above and two below (lag). A line whose V is switched has its colour band mirrored back first, so that every
@@ -35,6 +36,7 @@
 
 #include "burst_lock.h"
 #include "filter_colour.h"
+#include "noise_filter.h"
 #include "rings.h"
 #include "sync_levels.h"
 #include "video.h"
@@ -81,8 +83,8 @@ public:
   // between the picture's black and white points bw (picture_levels.h); the colour as it is.
   bool draw(uint32_t *row, BlackWhite bw);
   // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
-  // the row above, as LineDrawer::lost_row says. Not PAL's mean, which wants the line right above (and PAL's colour
-  // is never drawn calm).
+  // the row above, as LineDrawer::lost_row says, and so does the noise filter. Not in PAL, whose mean wants the line
+  // right above: there the noise filter starts over (and the colour is never drawn calm).
   void lost_row(int field, int64_t k) {
     if (!_pal && field == _drawn.field && k == _drawn.k + 1) _drawn.k = k;
   }
@@ -110,6 +112,7 @@ private:
     std::vector<float> yl;      // its brightness below the colour band
                                 // (a line that is not in colour: no yl, and of qr, qi the burst alone)
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
+    float mhz = 0;              // its colour band in MHz as the signal had it, over what it is here
     float depth = 0;            // the sync depth it was taken against, MHz ...
     float sign = 1, blank = 0;  // ... the polarity, and blanking where the stream has it (sign * the level)
     // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
@@ -118,7 +121,7 @@ private:
     float rr = 1, ri = 0, vr = 0, vi = 1;
     float k_uv = 0;             // colour to U/V in black-to-white units
     Calm calm;                  // how calm its colour is drawn (share 0: as it comes)
-    Quiet quiet;                // how quiet (along 0: as it comes)
+    LineNoise noise;            // how noisy, its power in black to white squared, and how far that is filtered away
     bool col = false;           // in colour
     bool have = false;          // its samples were in the ring
   };
@@ -137,27 +140,7 @@ private:
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
-  // Quiet colour works on cells of kQuietCell pixels (the colour is no finer than ten pixels across: a cell's mean
-  // has all of it but its finest noise). A cell's level neighbours are the kQuietCells cells either side of it,
-  // each as far as its brightness below the colour band is the cell's own: whole where they are the same, not at
-  // all from kQuietLevel of black to white apart.
-  static constexpr int kQuietCell = 4, kQuietCells = 3;
-  static constexpr float kQuietLevel = 0.03f;
-  // ... and as far as its colour is the cell's own: whole where they are the same, not at all from kQuietOther
-  // times the noise's power apart (two cells of one colour are twice the noise's power apart on average: a sixth
-  // of the smoothing is given up, and a colour that changes where the brightness does not is kept)
-  static constexpr float kQuietOther = 12;
-  static_assert(kQuietCells == 3 && 2 * kQuietCells + 4 <= kPad);  // (the cells' rows have room for the neighbours of a last four)
   static_assert(FilterColour::kStretch <= kPost);  // (size_by_brightness: the last stretch reaches into the margin)
-  // Quiet brightness. The noise in a line's detail (its brightness less what is below the colour band), mean square,
-  // of the colour path's: an FM signal's noise grows with the frequency, so the one tells the other. Measured on a
-  // recording's sky with noise added, 14 to 30 dB CNR: 1.75 with the whole band kept (roll_off), less by the square
-  // of where it is rolled off. (NTSC's: PAL's colour lies higher, in more noise, by the square again.)
-  static constexpr float kDetailNoise = 1.75f;
-  static constexpr float kDetailLeast = 0.5f;  // detail that is all noise comes down to this: a grain is left
-  static constexpr float kAboveShare = 0.5f;   // of a row that differs from the one above by noise alone, that one's
-  // ... whole where they differ by this many times the noise or less, none of it at twice that (mean square)
-  static constexpr float kAboveNoise = 1.6f;
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
   static constexpr int kKept = 5;
 
@@ -174,15 +157,13 @@ private:
   void grey(uint32_t *row, const Line &l, BlackWhite bw);
   void separate(const Line *up, const Line &mid, const Line *dn);
   void mean_with_above(bool there);
-  void quiet_colour(const Line &l, bool runs_on);
   void calm_colour(const Line &l, bool runs_on);
   void size_by_brightness(const Line &l);
   const float *rolled_off();
-  const float *quiet_brightness(const Line &l, const float *y, bool runs_on);
   void paint(uint32_t *row, const float *y, float k_uv, BlackWhite bw);
 
   double _fs;
-  int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 16: Quiet's cells go by fours)
+  int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 16: noise_filter.h)
   const FilterColour &_filter;
   bool _pal = false;
   int _lag = 1;  // rows between a line and each of the two it is combed with
@@ -203,19 +184,17 @@ private:
   bool _was_col = false;
   std::vector<float> _in, _mr, _mi;                      // take(): the ring's stretch where it wraps, the mix
   std::vector<float> _y, _u, _v, _su, _sv, _cu, _cv;     // draw(): the row; sums; the rows above (calm)
-  std::vector<float> _sl, _qu, _qv, _ql, _du, _dv;       // ... quiet: cells' brightness; the row above; changes
-  std::array<std::vector<float>, kQuietCells> _qw;       // ... how alike the cells 1, 2, 3 apart are
-  std::vector<float> _yq, _ya, _cp, _cg;                 // ... quiet: brightness; the row above's; cells
   std::vector<float> _yr;                                // ... its brightness rolled off (rolled_off)
   std::vector<float> _pu, _pv;                           // ... PAL: the row above's colour (mean_with_above)
   // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
-  // mean), whether that colour was drawn calm, and whether quiet.
+  // mean), whether that colour was drawn calm, and whether its noise was filtered.
   struct Drawn {
     int field = -1;
     int64_t k = -1;
-    bool col = false, calm = false, quiet = false;
+    bool col = false, calm = false, filtered = false;
   };
   Drawn _drawn;
+  NoiseFilter _noise_filter;
 };
 
 }  // namespace kp

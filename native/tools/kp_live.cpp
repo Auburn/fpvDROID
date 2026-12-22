@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     else if (k == "--smooth") pic.smooth_lines = true;
     else if (k == "--hold-torn") pic.hold_torn = true;
     else if (k == "--auto-levels") pic.auto_levels = true;
-    else if (k == "--quiet") pic.quiet = true;
+    else if (k == "--noise-filter") pic.noise_filter = true;
     else if (k == "--strips") pic.strips = true;  // low latency (the app's Vsync off): pictures in strips
     else if (k == "--record" && i + 2 < argc) { record_s = std::atof(argv[++i]); record_to = argv[++i]; }
     else if (k == "-v") set_log_debug(true);

@@ -679,7 +679,7 @@ private:
     c.phase = burst.phase();
     c.size = burst.size();
     if (c.on) c.calm = burst.calm();
-    if (c.on && pic.quiet) c.quiet = burst.quiet();
+    if (c.on && pic.noise_filter) c.noise = burst.noise();
     return c;
   }
 

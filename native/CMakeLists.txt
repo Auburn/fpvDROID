@@ -12,7 +12,7 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
             dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
             dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp
-            dsp/line_separator.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp
+            dsp/line_separator.cpp dsp/noise_filter.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp
             dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp
             dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
@@ -176,6 +176,11 @@ if(NOT ANDROID)
   target_compile_options(kp_picture_levels_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(picture_levels kp_picture_levels_tests)
   # ... and the levels a noisy signal's lines are drawn against, by themselves and through a fade of the sync tip
+  add_executable(kp_noise_filter_tests tests/noise_filter_tests.cpp)
+  target_link_libraries(kp_noise_filter_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_noise_filter_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(noise_filter kp_noise_filter_tests)
+
   add_executable(kp_drawn_levels_tests tests/drawn_levels_tests.cpp)
   target_link_libraries(kp_drawn_levels_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_drawn_levels_tests PRIVATE -O2 -Wall -Wextra)

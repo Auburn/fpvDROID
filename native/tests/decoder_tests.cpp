@@ -1,8 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
 // black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have torn lines,
-// samples lost on the way and the black and white points by themselves (torn_lines_tests.cpp,
-// lost_samples_tests.cpp, picture_levels_tests.cpp, drawn_levels_tests.cpp); what they share is in decoder_tests.h.
+// samples lost on the way, the black and white points by themselves and the noise filter (torn_lines_tests.cpp,
+// lost_samples_tests.cpp, picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is
+// in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
