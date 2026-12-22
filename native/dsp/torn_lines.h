@@ -75,7 +75,8 @@ private:
   // The discriminator's output by sample index: samples [_from, _w) of it, the last kMask + 1 at most, while
   // _keeping. (_wrap: a line of it in one piece, where it runs over the ring's end.)
   std::vector<float> _raw, _wrap;
-  std::vector<uint8_t> _noisy, _noisy_wrap;  // ... and of each sample, whether it is known to be noise
+  std::vector<uint8_t> _noisy, _noisy_wrap;  // ... and of each sample, whether it is known to be noise ...
+  uint64_t _noisy_to = 0;                    // ... which none is from this one on
   uint64_t _from = 0, _w = 0;
   bool _keeping = false;
   std::vector<LineNoise> _noise;  // of each row's line, in the field in hand
