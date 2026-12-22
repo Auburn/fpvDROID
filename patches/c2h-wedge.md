@@ -745,7 +745,7 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
   15 times of 15, no open of the adapter again; 0.45 to 1.8 s from the watch beginning to a stream that lasted, and
   720p60 locked at 60 fps after those plug-ins it was left in long enough to say. On main the day before it had
   come back after none of three. In place of the pulse, SET_INTERFACE freed none of 13 on the Pixel 8 Pro ("The
-  pulse that frees a wedge"): it is the second of two, and `unwedge()` now does both, on every host.
+  pulse that frees a wedge"): it is the second of two, and a run that ends on a wedge now does both, on every host.
 - **On the Pixel 8 Pro, which the pulse alone frees, the second request changes nothing** (2026-12-20: this
   branch and main at 81a07e2 by turns as one test copy, no transmitter). With the onboard pulse off
   (`WSDR_WEDGE_US=0`), so that every wedge is the host's to free, in two 75 s watches each at 20 MS/s: 231 wedges
@@ -765,4 +765,82 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
 - **Left on the Fold8:** `adapter lost: bulk-IN status 1` (a transfer error) four times in ~100 s of stream, 5
   to 39 s into a run, each answered by a whole open (~2 s; 12 s once, two opens failing on a control read). Two
   came 0.1 s and 3.6 s after a burst of onboard pulses with strays and doubled packets. The cause is not known,
-  nor whether 1.0.2 would do the same there, which never streamed that long on it.
+  nor whether 1.0.2 would do the same there, which never streamed that long on it. The next section goes on from here.
+
+## A USB link that fails under the stream
+
+From the Fold8's app log of 2026-12-22 (fpvDROID issue 115; main at a485d769, analog R1 at 5658 MHz, 167 s from the
+first open to the save). Again a log alone: nothing was run here, and it has no kernel lines.
+
+- **What came.** Nine wedges, each brought back at the next start. Beside them bulk IN failed 11 times: 4 times with
+  libusb status 5 (no device), where the Receiver's one question to the chip was answered and a new start brought
+  the stream back in ~0.3 s (one failed again 0.6 s later); 7 times the question was not answered, status 1 (a bus
+  error) in each, and the adapter was given up as lost and opened again.
+- **What it is, by the signs.** Closing the adapter after such a loss, the app no longer held its interface
+  (`libusb_release_interface` -99, the ioctl refused with something other than ENODEV), though Android told of no
+  detach or attach; after a real unplugging it is -4 with a detach, and after a plain wedge there is no error. That is
+  what the kernel resetting the port under an open device leaves, as wifi-sdr saw for a failed wake-up from U2
+  (FINDINGS "USB 3 link sleep"). The link's sleep is not the reason here: the phone has U1 and U2 off. That the
+  device kept its address says nothing: on this phone it has the same one after a real replug.
+- **Not the sample rate, by this log.** 4 losses and 2 restarts in 81 s of 40 MS/s, 3 and 2 in 37 s of 20 MS/s (after
+  the app had fallen back, so after bad spells). Nor the stream alone: two opens failed half way through the
+  bring-up, 0.8 s in, with nothing streaming. The plug, the OTG adapter and the port are left; not told apart.
+- **What a loss cost.** 48 s of the 167 without a stream: 1.8 s where the open worked at once, 5.6 s where it failed
+  first, and 10 to 12 s from the fourth loss within two minutes on, which the app takes for a failing radio
+  (`LOSS_REOPENS`) and waits 10 s for.
+- **How soon the chip is back.** In 5 of the 7 the app closed the adapter 0.04 to 0.16 s after it had seen the loss,
+  and the chip took its power-off sequence on the same handle; in the other 2 it closed within 3 ms, and the chip did
+  not answer yet.
+- **So a run that failed now waits for the chip,** up to 500 ms, and starts again on the open adapter
+  ([README.md](README.md), "A USB link that fails under the stream"). It does nothing about the link's failing.
+  Not run on the Fold8 yet. What to look for in its log: `session: bulk-IN status 1: the chip answers after N ms`
+  (only where it did not answer at once), `session: the USB port was reset under the adapter; interface selected again
+  (libusb 0)`, and whether banks come after them; `no answer from the chip in` is a loss as before.
+
+MEASURED on the LG G7+ (2026-12-22, `0bda:b812`, analog R1, no transmitter, runs of ~50 s; the change as it first
+stood, 2a2f3969, which told a failed link by the kind of error and not by the chip's register) with a test copy that reset
+its own USB port every 5 to 8 s of stream (USBDEVFS_RESET on its fd, from another thread) and could go back to the old
+way by a switch:
+
+- **A port reset is what the Fold8's faults look like.** With nothing else forced, broken packets and then bulk-IN
+  status 5, no detach, the chip answering 2 to 3 ms after the fault was seen (the reset itself took 0.16 s): 4 of 4.
+- **The reset does let the link sleep again:** 0xFF08 read 1b after it where `open()` had left 03, and 03 again after
+  `Session::relink`. That cost the old way stale banks for the rest of the open on this phone, which has U1 on: 636 and
+  615 in two runs of five resets, against 1 and 0.
+- **The loss,** bulk-IN status 1 forced and the chip kept silent for 0.3 s from the reset, at 40 MS/s, two runs each by
+  turns:
+
+  | | Lost | From the reset to the next bank |
+  |---|---|---|
+  | Asked once, as before | 8 of 10 | 3.0 to 3.2 s (6), 13.1 s (2, the fourth in a run); not lost: 0.45, 0.67 s |
+  | Waited for | 0 of 12 | 0.39 to 0.42 s (10); 0.70, 0.77 s with a wedge in the first start after it |
+
+  At 20 MS/s 5 of 5 came back in place, and 9 of 9 on Auto, through its fallback to 20 MS/s: a retune after a
+  recovery works.
+- **A chip that stays silent** (2.5 s) is still a loss: `no answer from the chip in 504..510 ms`, then the open; 3.6 to
+  3.7 s to the next bank, the half second more than before.
+- **A reset took Auto to 20 MS/s for good.** On Auto the fourth reset, 20 s into the watch, was followed by 21 blocks
+  lost within 80 ms of the new start, and that is the fallback's evidence against 40 MS/s. Before, the open that
+  followed a loss gave the watch a new grace of 10 s, and cleared a fallback; a start in place did neither. So a reset
+  of the port now begins the grace anew and what was counted is forgotten (`FallbackPolicy::port_reset`). It is told
+  by the chip: 0xFF08 read 1b after all 30 resets in these runs, where `Session::open` had left 03 (wifi-sdr's FINDINGS
+  have 19 after a reset on AMD's xHCI and on a Pixel 8 Pro, which do not ask for the link's sleep).
+
+MEASURED again on the LG G7+ the same day with the change as it is now (merged with main ff8e6643, and 8e90a31e from
+the question after each tune on; the same adapter and channel, no transmitter), the test copy also logging 0xFF08 at every recovery and tune, 25 to 60 s a run:
+
+- **43 of 44 resets came back in place,** 40 of them under the stream and 4 inside a tune. With status 1 forced and the
+  chip silent for 0.3 s, 0.42 to 0.60 s from the reset to the next bank, and 0.66 to 1.03 s where the first start after
+  it stalled; with nothing forced, 0.28 to 0.42 s. That is ~0.05 s more than before, for the tune after each. The other one: a
+  run with the onboard pulse off (`WSDR_WEDGE_US=0`), where the start stalled twice and the app opened the adapter
+  again, the rule for that as it was; 4.1 s.
+- **The chip tells a reset from a stall every time.** 0xFF08 read 1b at all 43 recoveries after a reset, and 03 at all
+  14 after a stall.
+- **Auto stayed at 40 MS/s** through resets every 5, 12 and 13 s, in runs that lost 118 to 482 blocks.
+- **A reset inside a tune may fail nothing.** One of the first two was only waited out: the tune returned, the next run
+  streamed, and with the link's sleep on 39 stale banks came within 2 s. So the Receiver asks the chip after every
+  tune (`Session::port_reset`): the next two were seen, and that run ended with none stale.
+- **The new start after a reset often begins with a burst of stalls** that the onboard pulse frees, 70 to 330 pulses and
+  40 to 200 blocks lost at one go, with this change as with its first form; the runs that opened the adapter again had
+  none. Why is not known.
+- **A chip silent for 2.5 s** is lost as before, 3 of 3: 3.5 to 4.0 s to the next bank.

@@ -313,6 +313,7 @@ private:
   // DSP-thread state
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
+  uint64_t _port_resets_seen = 0;  // its count of USB port resets, as the watch's last restart (or its start) had it
   std::shared_ptr<FrontEnd> _fe;
   BankOrder _watch_order;  // the watch's banks (either system's): does each follow on from the one before?
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs

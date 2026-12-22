@@ -117,7 +117,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   idea comes from the channel analyser of [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver).
 - **View** — aspect ratio (an analog camera's, 4:3 or 16:9 for a widescreen one: an HDZero picture takes its
   VTX's, under HDZero's Modes), scaling (**Fit** the whole picture,
-  **Stretch** it to the screen, or **Crop** it to fill the screen), size (50–150 %), and **Goggles**: the
+  **Stretch** it to the screen, or **Crop** it to fill the screen), size (20–150 %), and **Goggles**: the
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
@@ -197,7 +197,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
   50 after 0.15 s (at once from 18).
 
-  Under the numbers, **Developer options** shows four more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
+  Under the numbers, **Developer options** shows five more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
   capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
   only its own files there), where the phone's file app shows it and it can be shared. The radio writes its debug
@@ -237,6 +237,16 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
   it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
   unpacked at the sample rate set and 200 MB more.
+
+  With **Repeat captures** on, Capture begins a series (`DevTools.kt`): each capture is asked for 2 s after the one
+  before is saved, which is when its zip is published, its bytes are on the storage (`DevFolder.kt` syncs the file:
+  Android would else go on writing it from its cache into the next capture) and the recording it was made from is
+  deleted. So no capture is taken while the phone still stores another. Stop ends the series: a capture under way runs
+  to its end and is saved, one still waiting for samples is taken back (its button says Cancel). A series also ends
+  with a capture that could not be made or saved, for want of room most likely, and the row then says which it was and
+  why ("Capture 4 · Not enough room on the phone"). One cut short by the adapter closing is saved, and the next waits
+  for the adapter to be back. The app follows its captures only while it is on screen: a series left in the background
+  goes on when the app is back.
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
@@ -278,7 +288,10 @@ channel it was on. On some phones' USB 3 ports (a Pixel 8 Pro's, for one) the ch
 every few seconds to minutes (wifi-sdr's "C2H wedge", FINDINGS §4), and only opening the adapter again brings
 it back: that is done at once, a gap of about three seconds without the menu coming up (the last picture
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
-adapter may hold up better. An adapter that stops answering while it is still plugged in (the radio's "adapter
+adapter may hold up better. A USB link that fails for a moment under the stream (a Galaxy Z Fold8's did every few
+seconds to minutes) is waited for, up to half a second, and costs a stream restart (below) if the adapter answers by
+then. When it was the phone that reset the USB port, that restart does not count towards Auto's going from 40 to 20 MS/s.
+An adapter that has not answered, and is still plugged in (the radio's "adapter
 lost" with Android still listing the device: seen on a Pixel 8 Pro, where the same device opened without
 trouble a moment later) is opened again the same way, up to three times in two minutes; after that, or when the
 adapter is no longer listed, it is a failure like any other: the menu, a wait, and for one that keeps dropping
@@ -1828,8 +1841,8 @@ up: by default that is remembered for as long as the app runs, and every open af
 chip's own recovery on from its start, where each open used to pay a stream restart for finding out again
 (measured on a Pixel 8 Pro only; on a phone that seldom locks the adapter up this switch is the way back).
 A lock-up the chip's own recovery does not free is freed from the phone, and the log has
-`RX-DMA stall: RX DMA pulsed, interface selected again (libusb 0)` for it: 0 says the phone took the second
-request, and the `banks so far` of the `stream fault` lines after it say whether the stream came back.
+`stream: RX-DMA stall: RX DMA pulsed` and `session: interface selected again (libusb 0)` for it: 0 says the phone
+took the second request, and the `banks so far` of the `stream fault` lines after it say whether the stream came back.
 `WSDR_GIVE_UP_S=20` makes the receiver stop 20 s after every open, saying a lock-up did not come free, so that
 the app opens the adapter again: several opens in one run of the app, to see what the later ones do (the app
 takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).
@@ -1986,6 +1999,7 @@ KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's fra
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 KP_SIM_PORT_RESETS=1 build/desktop/kp_sim --watch 5769   # ... each for a reset of the USB port: it stays at 40 MS/s too
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height

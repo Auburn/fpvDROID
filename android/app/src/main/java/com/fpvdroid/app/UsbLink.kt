@@ -456,7 +456,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     }
 
     /**
-     * The receiver says the adapter is lost (after a stream fault it asked the chip one question and got no answer)
+     * The receiver says the adapter is lost (after a stream fault the chip gave it no answer for half a second)
      * while Android still lists it. That is not an unplugging, which the detach broadcast tells of, but a chip that
      * stopped answering for a moment: on a Pixel 8 Pro the same device opened without trouble 2.5 s later. Opening
      * the adapter again is the cure, as after a wedge, and is done the same way: at once, quietly, the picture kept.
