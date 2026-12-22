@@ -13,8 +13,8 @@
 //    there by more than their noise, the last field counts for less.
 // MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (colour_reference.h): the
 // colour's error against the scene 11.1 to 9.4 and 12.1 to 10.7 levels. A coloured box moving 9 and 14 pixels a field
-// leaves 13 % of its colour behind after four fields 10 dB over the noise and 19 % at 5 dB; the smoothing along the
-// row and down the field alone that this took the place of, 16 and 25 %.
+// leaves none of its colour behind after four fields with noise a fifth of that, and 6 and 2 % with noise nearly as
+// large.
 #pragma once
 #include <cstdint>
 #include <vector>
