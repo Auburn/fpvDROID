@@ -2,7 +2,8 @@
 // "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it,
 // where a mode's pictures are taken from (dsp/hdz/mode.h), how a symbol's kind is told and whether it brings picture
 // cells (dsp/hdz/symbol_kind.h), the frame's count of symbols passed over and what it puts right
-// (dsp/hdz/skip_count.h), and what a block's bits stand for (dsp/hdz/blocks.cpp). The decoder as a whole on
+// (dsp/hdz/skip_count.h), the channel from the scattered pilots (dsp/hdz/channel.h), and what a block's bits stand for
+// (dsp/hdz/blocks.cpp). The decoder as a whole on
 // the synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "blocks.h"
+#include "channel.h"
 #include "doubt.h"
 #include "hdz_tx.h"
 #include "lost_runs.h"
@@ -34,6 +36,73 @@ static int g_checks = 0, g_failed = 0;
       std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
     }                                                                             \
   } while (0)
+
+// The channel from the scattered pilots (channel.h). The continual pilots' signs, as they were measured, are the
+// same sequence's. A channel of two echoes, turned by any phase (which way up it is comes from the signs),
+// behind the adapter's DC filter: a cell times its gain is the cell as sent, on every carrier that has cells, at a
+// comb carrier the DC has taken too; also when half the comb's symbols were not received. The pilots' noise is mostly
+// out of it: a gain is nearer the truth than a pilot. And with no two neighbours on the comb there is no channel:
+// its power is 0 and the gains stay as they were.
+static void the_channel_from_the_pilots() {
+  using cd = std::complex<double>;
+  constexpr int kMeasured[24] = {1, -1, 1, 1, 1, -1, -1, -1, -1, -1, 1, 1, 1, -1, -1, -1, -1, 1, -1, -1, 1, 1, 1, -1};
+  for (int i = 0; i < 24; i++) CHECK(hdz::kPilotSign[size_t(hdz::PILOTS[i] + 444)] == float(kMeasured[i]));
+
+  const hdz::AdapterDc dc{76.4f, 1.06f};  // (the DC beside comb carrier 76)
+  const auto channel = [](double c, double phase) {  // at carrier c: a path 9 samples late, and an echo of 0.7
+    const auto path = [c](double size, double samples, double turn) { return std::polar(size, turn - 2 * M_PI * c * samples / 1024); };
+    return 40.0 * std::polar(1.0, phase) * (path(1, 9, 0) + path(0.7, -4, 2));
+  };
+  const auto filter = [&dc](double c) { return cd(0, c - dc.at) / cd(dc.q, c - dc.at); };
+  std::mt19937 rng(3);
+  // the worst and the mean square error of the cells, from 16 symbols, each pilot with noise of `noise` of the
+  // channel's size, those with the quarters in `heard` (a bit each) received
+  struct Error {
+    double worst = 0, mean = 0;
+  };
+  const auto error = [&](double phase, double noise, unsigned heard) {
+    std::normal_distribution<double> nd(0, 40 * noise / std::sqrt(2.0));
+    std::vector<std::vector<std::complex<float>>> bands;
+    std::vector<hdz::PilotSymbol> symbols;
+    for (int s = 0; s < 16; s++) {
+      if (!(heard >> (s % 4) & 1)) continue;
+      auto &band = bands.emplace_back(889);
+      for (int n = s % 4; n < 112; n += 4) {
+        const double c = -444 + 8 * n, sent = n == 55 ? 0 : double(hdz::kPilotSize * hdz::kPilotSign[size_t(8 * n)]);
+        band[size_t(8 * n)] = std::complex<float>(sent * channel(c, phase) * filter(c) + cd(nd(rng), nd(rng)));
+      }
+      symbols.push_back({band.data(), s % 4});
+    }
+    static hdz::Channel ch;
+    hdz::channel_gain(symbols, dc, ch);
+    CHECK(ch.power > 0);
+    Error e;
+    int cells = 0;
+    for (int c = -444; c <= 444; c++) {
+      if (std::abs(c) < 12 || std::abs(c - dc.at) < 1) continue;  // (the centre, and what the filter has taken)
+      const cd g(ch.g_re[c + 444], ch.g_im[c + 444]), was = channel(c, phase) * filter(c);
+      const double err = std::norm(g * was - 1.0) * std::norm(channel(c, phase)) / 1600;  // (against the noise: by the channel's power)
+      e.worst = std::max(e.worst, err), e.mean += err, cells++;
+    }
+    e.mean /= cells;
+    return e;
+  };
+  for (const double phase : {0.0, 1.5, 3.1, -2.0}) CHECK(error(phase, 0, 15).worst < 3e-3);  // (-25 dB; the fit's own)
+  CHECK(error(1, 0, 3).mean < 0.01 && error(1, 0, 6).mean < 0.01);
+  double mean = 0;
+  for (int k = 0; k < 20; k++) mean += error(0.3 * k, 0.3, 15).mean / 20;
+  CHECK(mean < 0.5 * 0.09 / 4 * 9 / 16);  // half the noise of a pilot's mean of four
+
+  const std::vector<std::complex<float>> band(889, 40.0f);
+  static hdz::Channel kept;
+  for (const std::vector<int> &quarters : {std::vector<int>{}, {2}, {1, 3}}) {
+    std::vector<hdz::PilotSymbol> few;
+    for (const int ph : quarters) few.push_back({band.data(), ph});
+    kept.g_re[5] = kept.a2[5] = kept.power = 7;
+    hdz::channel_gain(few, dc, kept);
+    CHECK(kept.power == 0 && kept.a2[5] == 0 && kept.g_re[5] == 7);
+  }
+}
 
 // The VTX's own word on its mode, the first byte of its status packet (mode.h, kStatusModes: the goggles' bytes), and
 // what the front end goes by: a status packet that names a mode the decoder does not take keeps the frames back
@@ -253,7 +322,7 @@ static void where_pictures_are_taken_from() {
 // as the header's kind are. And the signal is clean enough to learn where pictures begin from (quiet: mode.h
 // PictureStart) by the line, once the run's own symbols have made it, and not before.
 static void the_kinds_of_symbol() {
-  constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
+  constexpr int kLook = hdz::kLook;
   hdz::SymbolKinds k(kLook);
   uint64_t s = 0;
   // n symbols with that share, their cells lying neither way (a fade's dip): how many are picture symbols
@@ -316,7 +385,7 @@ static void the_kinds_of_symbol() {
 // not seen; and picture symbols whose share is under it (a fade's end), 13 of which began a frame where none was.
 // Where the lie does not say, the line. And the line itself is where it was: it goes by the shares alone.
 static void a_symbols_kind_by_how_its_cells_lie() {
-  constexpr int kLook = 15;
+  constexpr int kLook = hdz::kLook;
   hdz::SymbolKinds k(kLook), by_share(kLook);
   uint64_t s = 0;
   const auto picture = [&](float share, float axes) {
@@ -349,7 +418,7 @@ static void a_symbols_kind_by_how_its_cells_lie() {
 // the frame's picture has begun, points on the axes alone make a symbol the header's.
 static void a_symbols_cells_by_how_they_lie() {
   using Place = hdz::SymbolKinds::Place;
-  constexpr int kLook = 15;
+  constexpr int kLook = hdz::kLook;
   hdz::SymbolKinds k(kLook);
   // clean picture symbols: the line at 0.129
   for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .axes = -0.9f});
@@ -419,7 +488,7 @@ static void a_symbols_cells_by_how_they_lie() {
 // and cells that lie neither way in a symbol that is not LOUDER.
 static void the_share_by_its_own_power_where_weighed() {
   using Place = hdz::SymbolKinds::Place;
-  constexpr int kLook = 15;
+  constexpr int kLook = hdz::kLook;
   hdz::SymbolKinds k(kLook);
   for (uint64_t s = 0; s < 200; s++) k.picture(s, {.inner = 0.258f, .axes = -0.9f});  // clean: the line at 0.129
   uint64_t came = 0;
@@ -818,6 +887,7 @@ static void the_runs_of_placeholders() {
 }
 
 int main() {
+  the_channel_from_the_pilots();
   the_vtx_says_its_mode();
   the_runs_of_placeholders();
   the_modes_vote();

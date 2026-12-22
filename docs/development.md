@@ -123,9 +123,14 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   vertical offset that move both together.
 - **Picture** — comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
-  lines next to each line, PAL with the lines two away; off, a 3 MHz low-pass and a notch, for an eighth to a
-  fifth less of the decoder's time on a phone) and smooth lines (no stair steps, no shimmer). Both are on by
-  default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
+  lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
+  (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
+  turns; off, a 3 MHz low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone, measured
+  before the comb over frames, which costs 4 to 5 % more: MEASURED (2026-12-22, LG G7, `kp_replay --comb --smooth
+  --hold-torn --auto-levels --noise-filter` on a Cortex-A75, seven rounds by turns, ms of decode() per second of
+  video), a still scene 406 -> 423, in flight 456 -> 477, with noise at 26 dB CNR 459 -> 483, with the comb in 32-bit
+  floats 520 -> 555 (+7 %); on a Cortex-A55 1328 -> 1407 (+6 %)) and smooth lines (no stair steps, no shimmer). Both
+  are on by default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
   a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
@@ -168,9 +173,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
-  both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
-  by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
-  threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
+  both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
+  the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
+  (`native/radio/antenna_weights.h`); on an LG G7's fast core it takes 28 % of the core at 40 MS/s, beside the
+  demodulator's 16 to 22 on the same thread. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_combiner_tests
   --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
@@ -898,7 +904,58 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   took 0.85 to 2.1 ms, and the equalizer's 12 to 33 us, where it took 0.32 to 0.98 ms (a PC, one antenna and Combine).
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
-- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`): the 8812BU's DC canceller leaves a
+- **The scattered pilots** (`native/dsp/hdz/channel.h`, `channel.cpp`, `mrc.h`, `FrontEnd::track`): the equalizer's
+  channel comes from the pilots on every eighth carrier, a quarter of them in each symbol. Their signs are fixed: every
+  eighth bit of s[c] = s[c - 2] ^ s[c - 11], c the carrier from -444 on, the sequence of DVB-T's pilots; and so are the
+  24 continual pilots' signs. All pilots are at 4/3 of the cells' size. The rule is from fpvdangy's OpenOFDM (a mod for
+  the DJI Goggles 3 whose decoder began as a port of this one), which found it on one VTX's recording. MEASURED here on
+  the recordings of two VTXs (the phone's of 2026-12-06 in 720p60, 1080p30 and 540p90 crop, a Nano 90's in 540p90 and
+  540p60): every sign right in every recording that does not fade, 99.7 to 99.9 % in three that do; the cells' size 0.748
+  to 0.756 of the pilots'; the sign of the picture's cells against the pilots' never turned in 237 000 symbols.
+  Before, the signs were taken for unknown: the pilots were averaged squared, over 32 symbols, and the roots unwrapped
+  from one comb carrier to the next. Where the channel had a notch, or turned within the window, a wrong root put the
+  rest of the half band upside down, and the average was two symbols late for the four it served.
+  Now: the pilots with their signs taken off, averaged over 16 symbols whose middle is the middle of the four; the mean
+  delay taken out; and each carrier from the 8 comb carriers around it, by the least-squares weights for echoes within 16
+  samples of the mean delay (`Fit`). The comb carriers that say nothing (the empty centre's, the one at the adapter's
+  DC, those not received) are on the line between their neighbours. The size and the 180 degrees come with it, so the
+  running mean of the cells' power, the continual pilots' vote per half band and Combine's agreement of the antennas'
+  signs are gone, and a fall or rise of the signal is followed within 8 symbols.
+  Only pilots that were received count (`FrontEnd::kHeard`, `kFallen`: a symbol whose carriers have under twice the empty
+  ones' power, and under half of what the symbols received lately had, is noise): a placeholder's or a deep fade's shrank the average for the symbols beside them (a bank lost: 0.77 of a 540p90 crop
+  frame right). And such a symbol is a lost one to its frame (`frame_symbol`): judged like the others, one of noise that
+  passed for the other kind moved every cell after it by a symbol. Both are asked, since another transmitter on the empty
+  carriers alone reads as noise over the signal: with a bare carrier there 20 dB under the VTX, or 6 MHz of noise 12 dB
+  under it, the first test alone took every symbol for a lost one and gave 0 of 60 frames (22 of 60 with the noise),
+  where all 60 come with both, as before (720p60 and 540p90, 0.5 s each; `a_carrier_on_the_empty_centre`).
+  Measured (cells wrong, main ff8e6643 / with this; antenna A; the mean of four recordings, 720p60, 1080p30, 540p90 and
+  540p60, 0.6 s each, against main's decode of them as recorded; an echo 0.28 us late added, then white noise):
+
+  | echo: size, turns a second | as recorded | 20 dB | 16 dB | 13 dB |
+  |---|---|---|---|---|
+  | none | 0.00 / 0.03 % | 1.36 / 1.27 % | 7.95 / 7.61 % | 19.27 / 18.70 % |
+  | 0.5, 100 | 0.12 / 0.05 % | 4.14 / 3.35 % | 11.73 / 10.76 % | 22.02 / 20.92 % |
+  | 0.5, 300 | 11.59 / 0.33 % | 16.50 / 4.77 % | 22.33 / 12.15 % | 29.97 / 22.03 % |
+  | 0.8, 100 | 16.22 / 0.42 % | 20.67 / 7.68 % | 26.31 / 14.83 % | 43.76 / 33.17 % |
+  | 0.8, 300 | 51.44 / 6.82 % | 53.29 / 12.05 % | 56.36 / 19.55 % | 60.65 / 45.75 % |
+
+  (main's 0.00 is by construction; a frame not given, or given as another mode's, counts as all wrong: 142 / 49 of
+  2510). At 5.8 GHz an echo turns 19
+  times a second for each m/s its path changes by. Combine on the 720p60 recording at 20 and 13 dB: 0.42 / 0.40 and 8.99 / 8.78 %
+  without an echo, 1.46 / 0.41 and 9.85 / 7.47 % with 0.5 at 300 Hz. In flight as recorded (R8, 540p90 crop, three clips
+  of 2.6 s, fading 10 to 15 dB): the error of the symbols whose cells are known beforehand (the header's kind) -9.8 /
+  -10.6, -8.7 / -10.2 and -6.5 / -7.8 dB with antenna A, frames 476 / 492, OSD packets 760 / 797; the weak 1080p30
+  rec-214144 the same within 0.2 dB. The window: 32 symbols are a little better standing still (7.32 % at 16 dB) and
+  much worse with the 300 Hz echoes (7.84 and 23.96 % as recorded), 12 the other way round. The middle of the window alone (the
+  same 16 symbols two symbols late, as before) gives 2.72 % where this has 0.33.
+  Cost, a PC, clang, a second of 720p60 (`push_sync` / `equalize`): antenna A 61 / 72 ms before, 64 / 67 ms now;
+  Combine 104 / 98 before, 110 / 86 now. Pictures come 6 symbols (0.23 ms) sooner. No setting: nothing is left that the
+  old way does better. Not on a phone yet. Tests: `echoes_that_move`, `the_channel_from_the_pilots`; the synthetic
+  transmitter sends the pilots as a VTX does (it drew the scattered ones' signs at random, which is why no test
+  could show any of this). Scripts: `logs/tghdz` in the worktree video-feed-issues-0a1855.
+- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`; since "The scattered pilots", above,
+  nothing is unwrapped, and the comb carrier at the DC is on the line between its neighbours; what follows is how it
+  was found, and its numbers are the estimate's before that): the 8812BU's DC canceller leaves a
   notch at the samples' 0 Hz (a high pass of one pole, 3 dB down at 28 kHz at 0 dB of gain: "The adapter's DC
   filter, taken out", below), and the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The
   equalizer has the channel's rotation per comb carrier from the scattered pilots squared (their signs are unknown), so
@@ -948,9 +1005,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   the narrow): one carrier away about 3 dB and 45 degrees, the two sides turned opposite ways. The scattered pilots are
   8 carriers apart, so the channel estimate ran straight over it, and the carriers there were equalized as if it were
   not there (the diagonal stripes of carriers weak in every symbol, and the colour blocks at the adapter's centre that
-  keep going wrong, below). Now the pilots' squares are divided by H^2 before they are interpolated, and the gains of
+  keep going wrong, below). Now the pilots are divided by H before they are interpolated, and the gains of
   the carriers within 64 of the DC by H (1 / H held to 10 dB: the carriers nearer than q / 3 are all but erased; the
-  per-carrier doubts take those), and the data link's three cells likewise. The watch and the scan's try take it out at
+  per-carrier doubts take those) (the data link's three cells among them). The watch and the scan's try take it out at
   `hdz::kDcCornerHz` (28 kHz), and the watch tests' banks carry it, as the adapter's do; `hdz_replay` takes it out by
   default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
   adapter; `kp_gen --hdz` puts it on its recordings, as the adapter would. Measured. Synthetic (`kp_hdz_tests`
@@ -1582,8 +1639,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
   in bands of wrong brightness), what the bursts say of a line's colour (`burst_lock.cpp`; NTSC's reference, which
   takes each burst for what its noise leaves it worth, `colour_reference.cpp`), the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) with the noise filter (`noise_filter.cpp`) and a noisy
-  signal's colour in cells followed from row to row and from field to field (`colour_cells.cpp`), and
+  line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames (`frame_comb.cpp`), the
+  noise filter (`noise_filter.cpp`) and a noisy signal's colour in cells followed from row to row and from field to
+  field (`colour_cells.cpp`), and
   deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
   pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
   once for every measure that reads it (`step_grid.cpp`),
@@ -1592,9 +1650,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
   watch's banks, from both antennas to the decode thread (`radio_watch.cpp`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
-  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them;
-  its estimate of signal and noise, and the reading it takes of a signal too weak for that, `m2m4.h`); when 40
-  MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
+  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
+  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`); when 40 MS/s gives way to 20
+  (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
   samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
   of their own, and what the log says of it (`blind_spot_repair.cpp`);
@@ -1834,9 +1892,9 @@ when a signal is too strong for the adapter (its samples are clipped then: they 
 that close wants the gain set by hand).
 
 **The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
-`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and the
-noise filter's in `noise_filter.cpp`, which are written once for both arithmetics, `native/dsp/half.h`, which
-HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
+`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and
+`frame_comb.cpp` and the noise filter's in `noise_filter.cpp`, which are written once for both arithmetics,
+`native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
 LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
 A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
 32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the
@@ -1881,20 +1939,13 @@ Pixel 8 Pro.
 core, and nothing that wants the paths laid out (Blind spot repair at work, a bank with holes, the live SNR's
 reading now and then), the samples go from the bank's words as integers into a 16-bit combiner and on into the
 mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
-Best, 20 MS/s and every other machine combine in 32-bit. A path's powers and fourth powers do not fit one 16-bit
-scale from a weak signal to a strong one, so each path's block of 1024 is counted in a unit of its own, a power
-of two; it goes by the path's DC as well as by its samples, because a strong carrier near the stream's centre
-can leave a DC far over the noise the path has gone to
-(`combining_in_16_bit_floats_after_a_strong_carrier_is_gone`). The sums are 16-bit over 64 samples, then 32-bit;
-the estimates and weights are the 32-bit combiner's code. MEASURED (2026-12-21, LG G7, three two-antenna
-recordings, by turns with the 32-bit combiner, ms per second of 40 MS/s signal): Cortex-A75, combining 280 ->
-190 (-32 %), with demod() -23 to -26 %, with decode() too -13 to -17 %; Cortex-A55, combining 870-886 -> 494-518
-(-42 %), -26 to -31 % and -14 to -20 %. The samples' rounding is 66 dB or more under the stream; the weights' is
-up to 50 dB under it on a clean signal (`combining_in_16_bit_floats_makes_the_32_bit_stream` in
-`kp_combiner_tests`, on arm64 only). On six recordings the frames, losses and holds are the same and the locked
-lines within 0.06 points; pictures of the strong ones are 55 to 61 dB PSNR from the 32-bit combiner's (the
-middle frame), of the weak ones 16 to 47 dB, where the 32-bit combiner's own with noise of 0.02 of an ADC step
-added are 17 to 34 dB. Not timed on the Pixel 8 Pro.
+Best, 20 MS/s and every other machine combine in 32-bit. The weights are worked out in 32-bit floats either way, by
+a look at an eighth of the samples; the 16-bit part is each sample's own arithmetic, its rounding 60 dB or more under
+the stream (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_combiner_tests`, on arm64 only).
+MEASURED (2026-12-22, LG G7, `kp_combiner_tests --time`, five rounds by turns against main ff8e6643, whose weights
+took the two noises for unrelated; ns a sample, from the bank's words): Cortex-A75 5.96 -> 7.05, Cortex-A55 17.5 ->
+23.2; Best the same. (Timed with the noise's delay looked for over 61 steps; read off neighbouring groups, as it is now,
+combining takes 2 % more arm64 instructions, by qemu.) Not timed on the Pixel 8 Pro.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 

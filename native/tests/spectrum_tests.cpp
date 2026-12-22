@@ -307,6 +307,15 @@ static void the_fft_is_the_dft() {
     CHECK(rel_err(windowed, dft_w) < 1e-6);
     CHECK(rel_err(planned, before) < 1e-5);
     CHECK(rel_err(inplace, planned) == 0);
+    if (n < 4) continue;
+    // ... and of two signals at once, each what it is by itself (the second: the first one backwards)
+    std::vector<v4f> both(n), of_both(n);
+    std::vector<cf> back(x.rbegin(), x.rend()), of_back(n), first(n), second(n);
+    for (int i = 0; i < n; i++) both[i] = v4f{x[i].real(), x[i].imag(), back[i].real(), back[i].imag()};
+    fft.run(both.data(), w.data(), of_both.data());
+    fft.run(back.data(), w.data(), of_back.data());
+    for (int i = 0; i < n; i++) first[i] = cf(of_both[i][0], of_both[i][1]), second[i] = cf(of_both[i][2], of_both[i][3]);
+    CHECK(rel_err(first, windowed) < 1e-6 && rel_err(second, of_back) < 1e-6);
   }
 }
 
@@ -322,7 +331,7 @@ static double us_per(int runs, F f) {
 static void time_it() {
   std::mt19937 rng(5);
   std::normal_distribution<float> nd(0, 300);
-  for (int n : {256, 1024}) {
+  for (int n : {64, 256, 1024}) {
     const int runs = 4000000 / n;
     std::vector<cf> x(n), y(n);
     for (auto &v : x) v = cf(nd(rng), nd(rng));
@@ -333,8 +342,11 @@ static void time_it() {
       for (int i = 0; i < n; i++) y[i] = x[i] * w[i];
       fft_before(y.data(), n);
     });
-    std::printf("FFT of %4d points, windowed: planned %.2f us, before %.2f us (%.2fx)\n", n, planned, before,
-                before / planned);
+    std::vector<v4f> two(n), of_two(n);
+    for (int i = 0; i < n; i++) two[i] = v4f{x[i].real(), x[i].imag(), x[i].imag(), x[i].real()};
+    const double at_once = us_per(runs, [&] { fft.run(two.data(), w.data(), of_two.data()); });
+    std::printf("FFT of %4d points, windowed: planned %.2f us, before %.2f us (%.2fx), of two signals at once %.2f us\n", n,
+                planned, before, before / planned, at_once);
   }
   std::vector<cf> step(480000);
   for (auto &v : step) v = cf(nd(rng), nd(rng));

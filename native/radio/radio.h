@@ -216,7 +216,7 @@ private:
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
-  void take_diversity(double fs);
+  void take_diversity(const Bank &b);
   void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
   void watch_from_words(const Bank &b, int64_t t_ms);
   void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);

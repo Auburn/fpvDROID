@@ -235,7 +235,7 @@ struct Told {
 static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, Told told = {}) {
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
-  hdz::FrontEnd fe(told.offset_hz.value_or(o.offset_hz), 8, ants == Ants::Combine ? 2 : 1, o.mode->band,
+  hdz::FrontEnd fe(told.offset_hz.value_or(o.offset_hz), ants == Ants::Combine ? 2 : 1, o.mode->band,
                    told.corner_hz.value_or(o.dc_notch_hz));
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
@@ -374,7 +374,7 @@ static void a_vtx_switched_on() {
         y.resize(ra.process(a.data(), pairs, y.data()));
         // the try (from the first sample fed) at which a front end fed from `from` on is locked first; -1: none
         const auto locked_at = [&](size_t from) -> long {
-          hdz::FrontEnd fe(o.offset_hz, 8, ants, mode->band);
+          hdz::FrontEnd fe(o.offset_hz, ants, mode->band);
           for (size_t m = 1; from + m * T <= y.size(); m++) {
             fe.push_resampled(&y[from + (m - 1) * T], T, [](const uint8_t *, size_t, const hdz::Mode &, int, int) {},
                               ants == 2 ? &yb[from + (m - 1) * T] : nullptr);
@@ -398,9 +398,8 @@ static void a_vtx_switched_on() {
 // alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
 // of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost. Antenna A alone
 // also with its fades 1 and 2 ms later, where the frame each fade spoils has its header and 25 or 50 picture symbols
-// before the fall: noise from there on, and as much of it lagging the equalizer's scale as with the fades at the
-// frames' starts (SymbolKinds::noise_alone). Main 0ea3d68 gave that frame (0.23 and 0.29 of its cells right) in 7 and
-// 8 of 8 draws of the noise, and with the fades at the frames' starts (0.17) as the app's arm64 build.
+// before the fall: noise from there on, lost symbols to the front end (FrontEnd::kHeard). Main 0ea3d68 gave that frame (0.23
+// and 0.29 of its cells right) in 7 and 8 of 8 draws of the noise, and with the fades at the frames' starts (0.17) as the app's arm64 build.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -556,8 +555,66 @@ static void a_weak_signal() {
   }
 }
 
+// Echoes that move, as they do in flight: the channel turns through its notches many times a second, and has to be known
+// where each symbol is. One of half the signal's size turning 300 times a second (a path that changes by 16 m/s), and
+// one of 0.8 of it turning 100 times, in the wide band and the narrow. (Before the pilots' signs were known the channel
+// came from 32 symbols, was two symbols late, and the roots at its notches were guessed: the worst frame 0.94 and 0.96
+// right in 720p60, 0.73 and 0.46 in 540p60.)
+static void echoes_that_move() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60})
+    for (const auto &[echo, hz, right] : {std::tuple{0.5, 300.0, 0.985}, std::tuple{0.8, 100.0, 0.975}}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 35;
+      o.echo = echo, o.echo_hz = hz;
+      const Run r = decode(o, 0.25);
+      show((std::string(m->name) + ", an echo of " + std::to_string(echo).substr(0, 3) + " at " + std::to_string(int(hz)) + " Hz").c_str(), r);
+      CHECK(r.frames >= 12);
+      CHECK(r.worst >= right);
+    }
+}
+
+// Another transmitter on the few carriers the VTX leaves empty at its centre, from 0.1 s on: a bare carrier 12 dB under it.
+// The front end reads its noise there, which is then well over the signal, while the cells are clean: the frames come
+// all the same. (Told by the empty carriers alone, every symbol was one that was not received, and no frame came:
+// FrontEnd::kFallen.)
+static void a_carrier_on_the_empty_centre() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd fe(o.offset_hz, 1, m->band);
+    Sent sent{tx};
+    constexpr size_t kBank = 16384;
+    const size_t from = size_t(0.1 * hdztx::kFs) / kBank * kBank, to = size_t(0.35 * hdztx::kFs);
+    const double tone = (o.offset_hz - 2.5 * hdz::msps(m->band) * 1e6 / 1024) / hdztx::kFs;  // cycles a sample
+    size_t at = 0;
+    int frames = 0;
+    double worst = 1, power = 0;
+    std::vector<int16_t> a(2 * kBank);
+    for (; at < to; at += kBank) {
+      tx.next(a.data(), nullptr, kBank);
+      if (at == 0) for (const int16_t v : a) power += double(v) * v / kBank;
+      for (size_t i = 0; at >= from && i < kBank; i++) {
+        const cf z = cf(std::polar(0.25 * std::sqrt(power), 2 * M_PI * std::fmod(tone * double(at + i), 1.0)));
+        a[2 * i] = int16_t(std::lround(a[2 * i] + z.real())), a[2 * i + 1] = int16_t(std::lround(a[2 * i + 1] + z.imag()));
+      }
+      fe.push(a.data(), kBank, [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
+        if (at > from + size_t(hdztx::kFs / m->fps())) frames++, worst = std::min(worst, sent.nearest(cells, n, mode).equal);
+      });
+    }
+    if (g_verbose)
+      std::printf("%s, a carrier on the empty centre: %d frames after it, the worst %.4f right\n", m->name, frames, worst);
+    CHECK(frames >= int(0.25 * m->fps()) - 3);
+    CHECK(worst >= 0.97);
+  }
+}
+
 // Fast fades: the signal falls 10 dB in 50 us (a symbol and a half), stays down 2 ms and comes back as fast, every 11
-// ms. The equalizer's scale (a running mean of 64 symbols) lags each step: at a fall every symbol's points shrink into
+// ms. The equalizer's scale (the pilots' of the 16 symbols around) lags each step: at a fall the points shrink into
 // the 16QAM's inner square for a while, the header's kind's too (their share of inner points up to 1, far over the
 // line), and at a rise they swell. Inside the pictures the symbols of the header's kind are told by how their cells lie
 // all the same (symbol_kind.h picture_cells), so no frame's cells move by a symbol: after the first ten frames (the
@@ -606,7 +663,7 @@ static void samples_go_missing() {
     o.offset_hz = 1e6;
     o.snr_db = 35;
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    hdz::FrontEnd fe(o.offset_hz, 1, mode->band);
     Sent sent{tx};
     constexpr size_t kBank = 16384;
     const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
@@ -679,7 +736,7 @@ static void a_lost_bank_costs_no_frame() {
         o.snr_db = 30;
         hdztx::Transmitter tx(o);
         const bool two = ants == Ants::Combine;
-        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        hdz::FrontEnd fe(o.offset_hz, two ? 2 : 1, mode->band);
         fe.set_doubt(true);  // (as the watch has it: the Hide keeps the lost symbols' blocks)
         hdz::AntennaPrep prep;
         Sent sent{tx};
@@ -757,7 +814,7 @@ static void a_holed_bank_costs_no_frame() {
         o.snr_db = 30;
         hdztx::Transmitter tx(o);
         const bool two = ants == Ants::Combine;
-        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        hdz::FrontEnd fe(o.offset_hz, two ? 2 : 1, mode->band);
         fe.set_doubt(true);
         hdz::AntennaPrep prep;
         Sent sent{tx};
@@ -820,7 +877,7 @@ static void missing_samples_keep_the_lock() {
     o.offset_hz = 1e6;
     o.snr_db = 35;
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    hdz::FrontEnd fe(o.offset_hz, 1, mode->band);
     Sent sent{tx};
     constexpr size_t kBank = 8192;
     const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
@@ -931,7 +988,7 @@ static AfterBreak after_a_break(const hdz::Mode &mode, bool burst, int runs, int
     return r.from >= 0 && at.frame == r.from && at.symbol >= 3 && at.symbol < 3 + faded ? 0.001 : 1.0;
   };
   hdztx::Transmitter tx(o);
-  hdz::FrontEnd fe(o.offset_hz, 8, 1, mode.band);
+  hdz::FrontEnd fe(o.offset_hz, 1, mode.band);
   Sent sent{tx};
   const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
     const int f = which_frame(sent, cells, n, m, 0.9);
@@ -1029,7 +1086,7 @@ static void late_headers_keep_the_frames_place() {
     return (at.frame == 4 || at.frame == 5) && at.symbol >= 3 && at.symbol < 13 ? 0.001 : 1.0;
   };
   hdztx::Transmitter tx(o);
-  hdz::FrontEnd fe(o.offset_hz, 8, 1, m.band);
+  hdz::FrontEnd fe(o.offset_hz, 1, m.band);
   Sent sent{tx};
   std::vector<int> came;
   int wrong = 0;
@@ -1457,7 +1514,7 @@ static void a_clean_1080p30_signal() {
 // rest moved: on the recordings bursts of static, 2 or 4 frames in 11 of 540p90, 2 in 59 of 540p60.) And at 8 dB, with
 // the frames' symbols 20 to 34 3 dB down: as noise draws a weak real VTX's symbols of the header's kind towards the
 // inner points (on a recording with noise added they were taken for picture 15 to 53 % of the time), so the dip draws
-// the transmitter's (the equalizer's scale, a mean over 64 symbols, lags it). From 38 every frame comes as right as
+// the transmitter's (the equalizer's scale, the pilots' of the 16 symbols around, lags it). From 38 every frame comes as right as
 // 8 dB lets it (the 0.53 of a_weak_signal); taken from symbol 19, every 540p90 frame came moved (0.26 of its cells
 // right). That is all this half shows: that the header's symbols before 38 are kept out. Symbol 38 of a frame whose
 // picture begins at 39 is open to noise all the same (mode.h PictureStart), and is not dipped here.
@@ -1565,7 +1622,7 @@ static void strips_add_up() {
     o.snr_db = 30;
     o.status = hdztx::vtx_byte(*m);  // (the modes the frames do not tell)
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd whole(1e6, 8, 1, m->band), strips(1e6, 8, 1, m->band), switched(1e6, 8, 1, m->band);
+    hdz::FrontEnd whole(1e6, 1, m->band), strips(1e6, 1, m->band), switched(1e6, 1, m->band);
     strips.set_strips(kRows);
     std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
     struct Join {  // a frame put together from its strips
@@ -1963,6 +2020,8 @@ static const TestCase kCases[] = {
     KP_CASE(a_burst_of_misread_headers),
     KP_CASE(an_off_clock_and_noise),
     KP_CASE(a_weak_signal),
+    KP_CASE(echoes_that_move),
+    KP_CASE(a_carrier_on_the_empty_centre),
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
     KP_CASE(a_lost_bank_costs_no_frame),

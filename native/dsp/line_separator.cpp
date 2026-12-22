@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "colour_cells.h"
+#include "frame_comb.h"
 #include "lanes.h"
 #include "noise_filter.h"
 #include "pixels.h"
@@ -190,6 +191,7 @@ private:
     bool col = false, calm = false, filtered = false;
   };
   Drawn _drawn;
+  FrameComb<N> _frame_comb;  // NTSC: refer()
   NoiseFilter<N> _noise_filter;
   ColourCells<N> _cells;
 };
@@ -249,6 +251,7 @@ template <typename N> void Separator<N>::set_std(const VideoStd &s) {
   _in.assign(static_cast<size_t>(_n * _step) + 4 * kTaps, 0.f);
   _noise_filter.set_std(_n, static_cast<float>(s.fsc * 1e-6));
   _cells.set_width(_w);
+  _frame_comb.set(_pal ? 0 : s.window.lines, _w);
   for (Line &l : _line) {
     l.s.assign(padded, 0);
     for (auto *a : {&l.qr, &l.qi, &l.yl}) a->assign(_n, 0);
@@ -272,6 +275,7 @@ template <typename N> void Separator<N>::forget() {
     l.at = Place{};
     l.have = l.col = false;
   }
+  _frame_comb.forget();
   _drawn = {};
 }
 
@@ -483,6 +487,7 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
         N::store(qr + x, q[0]);
         N::store(qi + x, q[1]);
       });
+  if (!_pal) _frame_comb.line(l.at.field, static_cast<int>(l.at.k), qr + kPre, qi + kPre, l.noise.power);
 }
 
 template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {

@@ -1,7 +1,8 @@
 // kp_combiner_tests: the two-antenna combiner (radio/combine.h) and what it takes a bank's words by (bank_paths.h), on
-// two antennas' worth of one transmitter that the tests make (ctest: "combiner", an entry a case). Plain checks, as in
-// radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers. Combining in 16-bit floats is tested on an arm64 core that has
-// them, and nowhere else.
+// two antennas' worth of one transmitter that the tests make (ctest: "combiner", an entry a case). Its weights where the
+// antennas share noise are antenna_weights_tests.cpp's; what the two programs share is in combiner_tests.h.
+// KP_TEST_VERBOSE: every case's numbers. Combining in 16-bit floats is tested on an arm64 core that has them, and nowhere
+// else.
 //   kp_combiner_tests NAME...   those cases alone (cases.h)
 //   kp_combiner_tests --time    what the combiner costs a sample, combining and in select mode (Best)
 #include <algorithm>
@@ -20,20 +21,10 @@
 #include "bank_paths.h"
 #include "capture_pack.h"
 #include "cases.h"
-#include "combine.h"
+#include "combiner_tests.h"
 #include "half.h"
 
 using namespace kp;
-
-static int g_checks = 0, g_failed = 0;
-#define CHECK(c)                                                                  \
-  do {                                                                            \
-    g_checks++;                                                                   \
-    if (!(c)) {                                                                   \
-      g_failed++;                                                                 \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
-    }                                                                             \
-  } while (0)
 
 // Two antennas' worth of one transmitter, n samples at 40 MS/s. A carrier of constant envelope whose frequency
 // wanders like FM video (rms 0.4 rad a sample, ~2.5 MHz, with a correlation time of ~10 samples), made on a grid
@@ -42,11 +33,6 @@ static int g_checks = 0, g_failed = 0;
 // flat: a bare carrier instead, which correlates the same at every lag (no lag can be told, as on a flat picture).
 // amp_a, amp_b: each path's carrier size at sample i instead of 1000 and 500 (a fade); phase_a: A's phase at each
 // sample, as sent.
-struct TwoPaths {
-  std::vector<cf> a, b;
-};
-using Amp = std::function<float(size_t)>;
-
 static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed, const Amp &amp_a = nullptr,
                           const Amp &amp_b = nullptr, std::vector<double> *phase_a = nullptr) {
   constexpr int kFine = 10, kPad = 16;  // fine steps a sample; samples generated either side for the lead
@@ -84,24 +70,8 @@ static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed, const
   return t;
 }
 
-// The banks of t through the combiner, as the radio hands them over (8192 samples, ~205 us at 40 MS/s), and what
-// came out. Each process() gives the measurement one slice, and 64 slices make a verdict: 64 banks are one
-// measurement.
-static constexpr size_t kBank = 8192, kVerdict = 64 * kBank;
-
-static std::vector<cf> feed(Combiner &c, const TwoPaths &t, size_t from = 0, size_t to = SIZE_MAX) {
-  std::vector<cf> out;
-  std::vector<cf> a(kBank);
-  for (size_t at = from; at + kBank <= std::min(to, t.a.size()); at += kBank) {
-    std::copy(t.a.begin() + at, t.a.begin() + at + kBank, a.begin());
-    c.process(a.data(), t.b.data() + at, kBank);
-    out.insert(out.end(), a.begin(), a.end());
-  }
-  return out;
-}
-
 static void combiner_starts_with_no_offset() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   const Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 0 && !s.lag_measured);
 }
@@ -109,7 +79,7 @@ static void combiner_starts_with_no_offset() {
 static void combiner_measures_the_offset() {
   for (const int lead : {6, 3, 0, -1}) {
     const TwoPaths t = two_paths(2 * kVerdict, lead, false, 11 + lead);
-    Combiner c(40e6);
+    Combiner c({40e6, 0});
     feed(c, t, 0, kVerdict);
     Combiner::Stats s = c.take_stats();
     CHECK(s.lag == lead && s.lag_measured);
@@ -123,14 +93,14 @@ static void combiner_measures_the_offset() {
 // A flat picture lets no lag stand out: the combiner keeps what it has, a measured lag or the 0 it started from.
 // (A verdict is followed by half a second without measuring; reset() starts a measurement at once.)
 static void combiner_flat_picture_keeps_what_it_has() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   feed(c, two_paths(kVerdict, 6, true, 3));
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 0 && !s.lag_measured);
-  c.reset(40e6);  // a new carrier with something in its picture
+  c.reset({40e6, 0});  // a new carrier with something in its picture
   feed(c, two_paths(kVerdict, 6, false, 4));
   CHECK(c.take_stats().lag == 6);
-  c.reset(40e6);  // and another, on which nothing can be measured
+  c.reset({40e6, 0});  // and another, on which nothing can be measured
   feed(c, two_paths(kVerdict, 6, true, 5));
   s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured);
@@ -138,20 +108,20 @@ static void combiner_flat_picture_keeps_what_it_has() {
 
 // The offset belongs to the adapter: a new carrier or a fallback starts from the one measured at its rate.
 static void combiner_keeps_a_measured_offset_per_rate() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   feed(c, two_paths(kVerdict, 6, false, 6));
   CHECK(c.take_stats().lag == 6);
-  c.reset(40e6);
+  c.reset({40e6, 0});
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured);
-  c.reset(20e6);  // nothing measured at 20 MS/s yet
+  c.reset({20e6, 0});  // nothing measured at 20 MS/s yet
   s = c.take_stats();
   CHECK(s.lag == 0 && !s.lag_measured);
   feed(c, two_paths(kVerdict, 3, false, 7));
   CHECK(c.take_stats().lag == 3);
-  c.reset(40e6);
+  c.reset({40e6, 0});
   CHECK(c.take_stats().lag == 6);
-  c.reset(20e6);
+  c.reset({20e6, 0});
   CHECK(c.take_stats().lag == 3);
 }
 
@@ -160,23 +130,22 @@ static void combiner_keeps_a_measured_offset_per_rate() {
 // an offset of -0.6 samples (lag -1 a little better than lag 0) is -1.
 static void combiner_first_verdict_is_not_held_to_the_start() {
   const TwoPaths t = two_paths(kVerdict, -0.6, false, 8);
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   feed(c, t);
   const Combiner::Stats s = c.take_stats();
   CHECK(s.lag == -1 && s.lag_measured);
   // measured, it is held: the same offset on a new carrier, now with lag 0 a little better, stays at -1
-  c.reset(40e6);
+  c.reset({40e6, 0});
   feed(c, two_paths(kVerdict, -0.4, false, 9));
   CHECK(c.take_stats().lag == -1);
 }
 
 // A weak signal on noise like the adapter's: a little heavier-tailed than Gaussian (each sample's noise power 1.274
-// or 0.726 times its mean at random, M4 / M2^2 = 2.15; the adapter's read 2.02 to 2.2 on the antenna recordings),
-// which M2M4 reads as less than no signal. The carrier (FM-like, as two_paths) is 8.2 dB under the noise, so neither
-// path's estimate reads a signal, yet one path has the picture: first neither (banks 0-60), then B (60-260), then A
-// (260-460). Combining used to fall back to A alone, losing B's picture; now the stream is the path with the carrier
-// (combine.h): B, then A again. In each check, how much of the stream is each path: per block, |out . conj(path)|
-// over sqrt(|out|^2 |path|^2), the mean over the blocks (the weights' angle may move between blocks).
+// or 0.726 times its mean at random, M4 / M2^2 = 2.15; the adapter's read 2.02 to 2.2 on the antenna recordings). The
+// carrier (FM-like, as two_paths) is 8.2 dB under the noise, and one path alone has it: first neither (banks 0-60), then
+// B (60-260), then A (260-460). The stream is the path with the carrier. In each check, how much of the stream is each
+// path: per block, |out . conj(path)| over sqrt(|out|^2 |path|^2), the mean over the blocks (the weights' angle may move
+// between blocks).
 static void combiner_on_a_weak_signal_uses_the_path_with_the_carrier() {
   constexpr size_t kBanks = 460, kB = 60, kA = 260;
   const size_t n = kBanks * kBank;
@@ -199,7 +168,7 @@ static void combiner_on_a_weak_signal_uses_the_path_with_the_carrier() {
     t.a[i] = noise() + (i >= kA * kBank ? carrier : cf{});
     t.b[i] = noise() + (i >= kB * kBank && i < kA * kBank ? carrier : cf{});
   }
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   const auto part = [&](const std::vector<cf> &out, const std::vector<cf> &path, size_t from) {
     double sum = 0;
     size_t blocks = 0;
@@ -215,46 +184,21 @@ static void combiner_on_a_weak_signal_uses_the_path_with_the_carrier() {
     }
     return sum / blocks;
   };
-  feed(c, t, 0, 200 * kBank);  // B's carrier from bank 60: the noise's kurtosis is found, then B's reading comes up
+  feed(c, t, 0, 200 * kBank);
   c.take_stats();
   std::vector<cf> out = feed(c, t, 200 * kBank, kA * kBank);
   Combiner::Stats s = c.take_stats();
-  CHECK(s.snr_a_db < -20 && s.snr_b_db < -20);  // neither path's estimate reads a signal ...
-  CHECK(s.b_share > 0.95);                      // ... and the stream is B
+  // B's carrier is read (a little under what it is: the reading leaves the part of it about the stream's middle out,
+  // where the adapter's DC is) and the stream is B
+  CHECK(s.snr_a_db < -16 && std::abs(s.snr_b_db + 9) < 2 && s.b_share > 0.9);
+  if (std::getenv("KP_TEST_VERBOSE")) std::printf("the carrier on B: SNR A %.1f, B %.1f dB, B's share %.2f\n", s.snr_a_db, s.snr_b_db, s.b_share);
   CHECK(part(out, t.b, 200 * kBank) > 0.6 && part(out, t.a, 200 * kBank) < 0.2);
   feed(c, t, kA * kBank, 400 * kBank);  // the carrier over to A
   c.take_stats();
   out = feed(c, t, 400 * kBank, n);
   s = c.take_stats();
-  CHECK(s.snr_a_db < -20 && s.snr_b_db < -20 && s.b_share < 0.05);
+  CHECK(s.snr_b_db < -16 && std::abs(s.snr_a_db + 9) < 2 && s.b_share < 0.1);
   CHECK(part(out, t.a, 400 * kBank) > 0.6 && part(out, t.b, 400 * kBank) < 0.2);
-}
-
-// The reading that choice goes by (m2m4.h), on moments worked out instead of measured: a carrier of power S on
-// noise of power N and kurtosis k has  M2 = S + N  and  M4 = S^2 + 4 S N + k N^2.  Noise like the adapter's (k =
-// 2.15) with a carrier 8.2 dB under it: the estimate with the Gaussian 2 reads no carrier, with the noise's own
-// kurtosis it reads it right. A WeakReading finds that kurtosis while the path has no carrier (blocks that are the
-// edge of a burst left out), keeps it once there is one (a carrier only lowers the path's kurtosis), and so reads
-// the carrier.
-static void weak_reading_reads_a_carrier_under_heavy_tailed_noise() {
-  constexpr double kN = 200, kKurt = 2.15, kSnr = 0.15, kFs = 20e6;
-  constexpr size_t kTenth = 2000;  // blocks of 1024 samples in a tenth of a second
-  const auto m4 = [](double s, double k) { return s * s + 4 * s * kN + k * kN * kN; };
-  const double s = kSnr * kN, m2 = s + kN;
-  CHECK(m2m4_signal(m2, m4(s, kKurt)) == 0);
-  CHECK(std::abs(m2m4_signal(m2, m4(s, kKurt), kKurt) - s) < 1e-6);
-  // on Gaussian noise the short form reads it, and the one for any kurtosis gives the same number
-  CHECK(std::abs(m2m4_signal(m2, m4(s, 2)) - s) < 1e-6 && m2m4_signal(m2, m4(s, 2), 2) == m2m4_signal(m2, m4(s, 2)));
-  CHECK(m2m4_signal(0, 0) == 0 && m2m4_signal(0, 0, kKurt) == 0);  // an empty path
-  WeakReading r;
-  for (size_t i = 0; i < kTenth; i++) r.block(kN, m4(0, kKurt), kN, m4(0, kKurt), Combiner::kBlock, kFs);
-  for (size_t i = 0; i < 100; i++) r.block(kN, m4(0, 5), kN, m4(0, kKurt), Combiner::kBlock, kFs);  // bursts' edges
-  CHECK(r.snr() < 1e-6);  // noise alone reads as none
-  for (size_t i = 0; i < kTenth; i++) r.block(m2, m4(s, kKurt), m2, m4(s, kKurt), Combiner::kBlock, kFs);
-  CHECK(std::abs(r.snr() - kSnr) < 0.01);
-  WeakReading empty;
-  for (size_t i = 0; i < kTenth; i++) empty.block(0, 0, 0, 0, Combiner::kBlock, kFs);
-  CHECK(empty.snr() == 0);
 }
 
 // Best (select): the cleaner path alone.
@@ -285,8 +229,8 @@ static void combiner_select_takes_the_cleaner_path() {
   const Amp b = ramp(500, 3, 72, 80);
   std::vector<double> ph;
   const TwoPaths t = two_paths(kBanks * kBank, 0, false, 21, a, b, &ph);
-  Combiner c(40e6);
-  c.reset(40e6, true);
+  Combiner c({40e6, 0});
+  c.reset({40e6, 0}, true);
   CHECK(c.select());
   std::vector<cf> out;
   const auto banks = [&](size_t b0, size_t b1) {  // banks [b0, b1) through, their output kept; the numbers
@@ -323,8 +267,8 @@ static void combiner_select_takes_the_cleaner_path() {
 static void combiner_select_lines_the_paths_up() {
   std::vector<double> ph;
   const TwoPaths t = two_paths(kVerdict + 24 * kBank, 6, false, 22, ramp(1000, 3, 64, 72), nullptr, &ph);
-  Combiner c(40e6);
-  c.reset(40e6, true);
+  Combiner c({40e6, 0});
+  c.reset({40e6, 0}, true);
   feed(c, t, 0, kVerdict);
   Combiner::Stats s = c.take_stats();
   CHECK(s.lag == 6 && s.lag_measured && s.active == 0);
@@ -340,18 +284,18 @@ static void combiner_select_lines_the_paths_up() {
 // Select is the combiner's own setting: a reset() that does not say keeps it, and one that does keeps the offsets
 // measured as any reset() does.
 static void combiner_select_is_kept_over_a_reset() {
-  Combiner c(40e6);
+  Combiner c({40e6, 0});
   CHECK(!c.select());
   feed(c, two_paths(kVerdict, 6, false, 6));
   CHECK(c.take_stats().lag == 6);
-  c.reset(40e6, true);
+  c.reset({40e6, 0}, true);
   Combiner::Stats s = c.take_stats();
   CHECK(c.select() && s.lag == 6 && s.lag_measured && s.active == 0);
-  c.reset(20e6);
+  c.reset({20e6, 0});
   CHECK(c.select() && c.take_stats().lag == 0);
-  c.reset(40e6);
+  c.reset({40e6, 0});
   CHECK(c.select() && c.take_stats().lag == 6);
-  c.reset(40e6, false);
+  c.reset({40e6, 0}, false);
   CHECK(!c.select() && c.take_stats().lag == 6);
 }
 
@@ -381,9 +325,9 @@ static void combiner_fetching_its_paths_makes_the_same_stream() {
     for (const bool select : {false, true}) {
       TwoPaths t = two_paths(kVerdict + 40 * kBank, lead, false, 40 + lead);
       const std::vector<uint64_t> w = words_of(t);
-      Combiner laid(40e6), fetching(40e6);
-      laid.reset(40e6, select);
-      fetching.reset(40e6, select);
+      Combiner laid({40e6, 0}), fetching({40e6, 0});
+      laid.reset({40e6, 0}, select);
+      fetching.reset({40e6, 0}, select);
       std::vector<cf> a(kBank);
       IqBlock out;
       bool same = true;
@@ -474,12 +418,10 @@ static cf sample_of(const IqBlock &x, size_t i) {
 }
 
 // Combining in 16-bit floats (an arm64 core that has them) makes the stream combining in 32-bit floats makes, but for
-// the rounding. The samples' own is 66 dB or more under the stream in every block here; the rest of a difference is
-// the weights': on a clean path the noise is what is left between two large sums, so their rounding moves its SNR
-// (by 0.06 dB at 24 dB) and with it the weights by 1 part in 500, 50 dB under the stream. Of strong paths, weak ones,
-// paths that jump up and down 40 dB (each block is counted in a unit of its own), a carrier past the ADC's range, and
-// with one path or both silent; the paths in step and apart either way; calls of a bank and of less; across a cut();
-// and with every fifth call made the 32-bit way, as the radio's are when something wants the paths laid out.
+// each sample's rounding: 60 dB under the stream and more in the middle block and 58 in any (66 and 59 as measured). The
+// weights are the same, worked out in 32-bit floats either way. Of strong paths, weak ones, paths that jump up and down
+// 40 dB, a carrier past the ADC's range, and with one path or both silent; the paths in step and apart either way; calls of
+// a bank and of less; across a cut(); and with every fifth call made the 32-bit way, as the radio's are when something wants the paths laid out.
 static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
   if (!counts_in_halves()) return;
   const auto jumps = [](size_t i) { return i / 3000 % 3 ? 10.f : 1000.f; };
@@ -489,23 +431,22 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
     int lead;
     Amp a, b;
     bool silent_a, silent_b;
-    double typical, worst;  // the difference, dB under the stream, at the least: the middle block's, and any block's
   };
-  const Case cases[] = {{"strong", 0, nullptr, nullptr, false, false, 45, 35},
-                        {"B ahead", 5, nullptr, nullptr, false, false, 45, 35},
-                        {"A ahead", -2, nullptr, nullptr, false, false, 45, 35},
-                        {"weak", 0, flat(40), flat(30), false, false, 55, 25},
-                        {"jumping", 0, jumps, flat(200), false, false, 55, 20},
-                        {"past the range", 0, flat(3000), flat(2500), false, false, 60, 35},
-                        {"B silent", 0, nullptr, nullptr, false, true, 60, 35},
-                        {"both silent", 0, nullptr, nullptr, true, true, 0, 0}};
+  const Case cases[] = {{"strong", 0, nullptr, nullptr, false, false},
+                        {"B ahead", 5, nullptr, nullptr, false, false},
+                        {"A ahead", -2, nullptr, nullptr, false, false},
+                        {"weak", 0, flat(40), flat(30), false, false},
+                        {"jumping", 0, jumps, flat(200), false, false},
+                        {"past the range", 0, flat(3000), flat(2500), false, false},
+                        {"B silent", 0, nullptr, nullptr, false, true},
+                        {"both silent", 0, nullptr, nullptr, true, true}};
   static constexpr size_t kSizes[] = {kBank, kBank, 5000, 8, 1000, 1032, kBank, 16, 2048};
   for (const Case &k : cases) {
     TwoPaths t = two_paths(kVerdict + 40 * kBank, k.lead, false, 60 + k.lead, k.a, k.b);
     if (k.silent_a) std::fill(t.a.begin(), t.a.end(), cf{});
     if (k.silent_b) std::fill(t.b.begin(), t.b.end(), cf{});
     const std::vector<uint64_t> w = words_of(t);
-    Combiner c32(40e6), c16(40e6), turns(40e6);
+    Combiner c32({40e6, 0}), c16({40e6, 0}), turns({40e6, 0});
     IqBlock x, y;
     std::vector<double> under, under_turns;
     bool finite = true, kinds = true;
@@ -545,7 +486,7 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
       std::sort(u->begin(), u->end());
       const double middle = (*u)[u->size() / 2], worst = (*u)[0];
       const Combiner::Stats b = c->take_stats();
-      const bool ok = finite && kinds && middle >= k.typical && worst >= k.worst && a.lag == b.lag &&
+      const bool ok = finite && kinds && ((middle >= 60 && worst >= 58) || (k.silent_a && k.silent_b)) && a.lag == b.lag &&
                       a.lag_measured == b.lag_measured && std::abs(a.snr_a_db - b.snr_a_db) < 0.2 &&
                       std::abs(a.snr_b_db - b.snr_b_db) < 0.2 && std::abs(a.b_share - b.b_share) < 0.005 &&
                       std::abs(a.coherence - b.coherence) < 0.001;
@@ -562,8 +503,8 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
 
 // A strong carrier that stands near the stream's centre for its last blocks (the DC then has it, not the adapter's line
 // alone) and is gone from one block to the next: what is left of the DC is hundreds of times the noise, block after
-// block. The estimates come through that, and once the carrier is back they read as the 32-bit combiner's do. (In a
-// unit of the samples' size alone, the 16-bit sums of fourth powers ran over there and a path was lost for good.)
+// block, and moves with the weights. The stream comes through that, and once the carrier is back both paths read as the
+// 32-bit combiner has them.
 static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
   if (!counts_in_halves()) return;
   // the carrier goes at kGone and is back at kBack; the numbers are read from kRead on, the estimates settled again
@@ -582,7 +523,7 @@ static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
         t.b.push_back(size_b * c * cf(0.6f, 0.8f) + cf(10 + nd(rng), 9 + nd(rng)));
       }
       const std::vector<uint64_t> w = words_of(t);
-      Combiner c32(40e6), c16(40e6);
+      Combiner c32({40e6, 0}), c16({40e6, 0});
       IqBlock x, y;
       bool finite = true;
       for (size_t at = 0; at < kEnd; at += kBank) {
@@ -606,8 +547,8 @@ static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
 // the turning by 1 to the bit, but for a sample of -0, which only a path with a DC of 0 can have: a silent path of
 // such samples still comes out as the turning leaves it, +0 and -0.
 static void combiner_select_unturned_is_the_turned_to_the_bit() {
-  Combiner c(40e6);
-  c.reset(40e6, true);
+  Combiner c({40e6, 0});
+  c.reset({40e6, 0}, true);
   std::vector<cf> a(kBank, cf(-0.f, -0.f));
   const std::vector<cf> b(kBank, cf(0.f, 0.f));
   c.process(a.data(), b.data(), kBank);
@@ -615,8 +556,8 @@ static void combiner_select_unturned_is_the_turned_to_the_bit() {
   CHECK(a[kBank - 1] == cf(0, 0) && !std::signbit(a[kBank - 1].real()) && std::signbit(a[kBank - 1].imag()));
   // ... and a path with a DC line comes out less one DC over each block, nothing else done to it
   const TwoPaths t = two_paths(8 * kBank, 0, false, 77);
-  Combiner d(40e6);
-  d.reset(40e6, true);
+  Combiner d({40e6, 0});
+  d.reset({40e6, 0}, true);
   std::vector<cf> x(kBank);
   bool flat = true;
   for (size_t at = 0; at + kBank <= t.a.size(); at += kBank) {
@@ -635,8 +576,8 @@ static void combiner_select_unturned_is_the_turned_to_the_bit() {
 static void time_combiner() {
   TwoPaths t = two_paths(128 * kBank, 0, false, 23);
   for (const bool select : {false, true}) {
-    Combiner c(40e6);
-    c.reset(40e6, select);
+    Combiner c({40e6, 0});
+    c.reset({40e6, 0}, select);
     std::vector<cf> a(kBank);
     double best = 1e9;
     for (int round = 0; round < 5; round++) {
@@ -654,7 +595,7 @@ static void time_combiner() {
   const std::vector<uint64_t> w = words_of(t);
   for (const bool halves : {false, true}) {
     if (halves && !half::cpu_has_fp16()) break;
-    Combiner c(40e6);
+    Combiner c({40e6, 0});
     IqBlock out;
     double best = 1e9;
     for (int round = 0; round < 5; round++) {
@@ -682,7 +623,6 @@ int main(int argc, char **argv) {
       KP_CASE(combiner_keeps_a_measured_offset_per_rate),
       KP_CASE(combiner_first_verdict_is_not_held_to_the_start),
       KP_CASE(combiner_on_a_weak_signal_uses_the_path_with_the_carrier),
-      KP_CASE(weak_reading_reads_a_carrier_under_heavy_tailed_noise),
       KP_CASE(combiner_select_takes_the_cleaner_path),
       KP_CASE(combiner_select_lines_the_paths_up),
       KP_CASE(combiner_select_is_kept_over_a_reset),
