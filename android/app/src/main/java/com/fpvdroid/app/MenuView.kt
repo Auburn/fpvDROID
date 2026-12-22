@@ -243,6 +243,19 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.SIGNAL -> buildSignalPage()
             Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount) { state.record.std } }
         })
+        // Configure once, after all pages exist. WRAP_CONTENT preserves each row's natural height; weight shares
+        // only the spare height when the tablet's fill-viewport page has room.
+        if (resources.configuration.smallestScreenWidthDp >= TABLET_MIN_WIDTH_DP) {
+            for (page in pageBodies) for (i in 0 until page.childCount) {
+                val child = page.getChildAt(i)
+                if (child is SettingRow) {
+                    val rowLp = child.layoutParams as LinearLayout.LayoutParams
+                    rowLp.height = LayoutParams.WRAP_CONTENT
+                    rowLp.weight = 1f
+                    child.layoutParams = rowLp
+                }
+            }
+        }
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
         // the card's words are; under it the rail and the card
@@ -291,49 +304,30 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val tablet = resources.configuration.smallestScreenWidthDp >= TABLET_MIN_WIDTH_DP
         val availableWidth = MeasureSpec.getSize(w)
         val availableHeight = MeasureSpec.getSize(h)
-        lp.width = if (tablet) (availableWidth - dpi(TABLET_OUTER_MARGIN_DP * 2)).coerceAtLeast(0)
-            else min(availableWidth, dpi(1010f))
+        // The group padding is the tablet's outer margin; do not add a second, separate margin around it.
+        lp.width = if (tablet) availableWidth else min(availableWidth, dpi(1010f))
         lp.height = if (tablet) availableHeight else min(availableHeight, dpi(HEIGHT_DP))
-        val railWidth = if (tablet) {
-            val inside = lp.width - group.paddingLeft - group.paddingRight
-            (inside * TABLET_RAIL_FRACTION).roundToInt()
-        } else dpi(RAIL_DP)
-        (body.getChildAt(0).layoutParams as LinearLayout.LayoutParams).width = railWidth
         // the margin round the menu (the status's line inside it at the top): less of it on a short screen, where
         // every line counts, and above and below a third less again than at the sides
         val base = dpi(if (lp.height < dpi(SHORT_DP)) 12f else 18f)
         val ends = (base * VERTICAL_MARGIN).roundToInt()
         group.setPadding(max(base, cutLeft + dpi(8f)), ends, max(base, cutRight + dpi(8f)), ends)
+        // Calculate after setPadding: cutout changes and the first measure pass must use current insets.
+        val railWidth = if (tablet) {
+            val inside = (lp.width - group.paddingLeft - group.paddingRight).coerceAtLeast(0)
+            (inside * TABLET_RAIL_FRACTION).roundToInt()
+        } else dpi(RAIL_DP)
+        (body.getChildAt(0).layoutParams as LinearLayout.LayoutParams).width = railWidth
         placeInfo(MeasureSpec.getSize(w), MeasureSpec.getSize(h))
         val cardHeight = lp.height - group.paddingTop - group.paddingBottom - dpi(STATUS_ROW_DP)
         fitRail(cardHeight - rail.paddingTop - rail.paddingBottom)
         // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
         val rows = tileRows.count { it.visibility == View.VISIBLE }
-        val tablet = resources.configuration.smallestScreenWidthDp >= TABLET_MIN_WIDTH_DP
         val availableTileHeight = (cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows
-        val tileHeight = if (tablet) availableTileHeight.coerceAtLeast(dpi(TILE_MIN_DP))
+        val tileHeight = if (tablet) availableTileHeight.coerceIn(dpi(TILE_MIN_DP), dpi(TABLET_TILE_MAX_DP))
             else availableTileHeight.coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(84f))
         for (r in tileRows) r.layoutParams.height = tileHeight
-        if (tablet) stretchSettingRows()
         super.onMeasure(w, h)
-    }
-
-    /**
-     * On tablets the page has the full display height. Share its spare vertical space between setting rows so the
-     * controls use that height instead of leaving a short stack at the top; dividers and section notes stay compact.
-     */
-    private fun stretchSettingRows() {
-        for (page in pageBodies) for (i in 0 until page.childCount) {
-            val child = page.getChildAt(i)
-            if (child is SettingRow) {
-                val lp = child.layoutParams as? LinearLayout.LayoutParams ?: continue
-                if (lp.height != 0 || lp.weight != 1f) {
-                    lp.height = 0
-                    lp.weight = 1f
-                    child.layoutParams = lp
-                }
-            }
-        }
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -897,8 +891,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val RAIL_DP = 204f
         /** Tablets use the screen's real dp dimensions: keep typography native and spend width on the preview. */
         const val TABLET_MIN_WIDTH_DP = 600
-        const val TABLET_OUTER_MARGIN_DP = 18f
-        const val TABLET_RAIL_FRACTION = 0.40f
+        const val TABLET_RAIL_FRACTION = 0.36f
+        const val TABLET_TILE_MAX_DP = 140f
         /** Maximum menu height on phones (dp); tablets use the available display height. */
         const val HEIGHT_DP = 470f
         const val LEAST_WIDTH_DP = 760f
