@@ -60,7 +60,7 @@ With the menu closed, figures in the black beside the picture say how the channe
 channel, its frequency, how far the VTX is from it as the radio measures it, the picture's format, and the phone's
 battery and temperature. At the top right, the record button (with the clip's time under it while it records). Lower
 on the right: each antenna's signal in dB; for analog, **Lock**, the share of the picture's lines in sync, and for HDZero, **Corrupt**, the share of the
-picture's blocks that came in corrupt (with **HDZero: Hide bad blocks** on, which judges them); how much of the
+picture's blocks that came in corrupt (with HDZero's **Hide bad blocks** on, which judges them); how much of the
 adapter's stream arrives over **USB**; those three over the past two seconds; the sample rate if 40 MS/s kept
 dropping out; **CPU**, how much of its time the app's busiest processing thread is at work
 (at 100 % it falls behind and the picture breaks up); and the gain while it is automatic. A figure that is low turns
@@ -100,14 +100,14 @@ room for them all, the least important give way. With goggles on they are not sh
   no picture then, and the status line says which mode the VTX is in.
 - The picture is shown at the aspect ratio the VTX says its camera has, as the goggles show it: 4:3, or 16:9 for a
   widescreen camera (1080p30 always is). The View tab's aspect ratio is for analog cameras.
-- The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's
-  HDZero: Show OSD turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw
+- The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (Show OSD, in the
+  Picture tab's HDZero section, turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw
   it across their whole 16:9 screen.
 - On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone. Before
   kepyur's weak-signal fix the decoder froze about 8 dB earlier. Parts that are noise alone are left out, so the
   last good picture stays there. Blocks received too weakly to trust keep the picture before for a frame or two
-  instead of flashing, which takes more than half the one-frame flashes out of a weak picture (the Picture tab's
-  HDZero: Hide bad blocks turns it off).
+  instead of flashing, which takes more than half the one-frame flashes out of a weak picture (Hide bad blocks, in
+  the Picture tab's HDZero section, turns it off).
 - With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
   picture about 10 ms sooner (not measured with this app yet).
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
@@ -134,18 +134,27 @@ While you drag a slider on the View tab, the menu steps aside so you can judge t
 
 | Setting | What it does | Default |
 |---|---|---|
-| Analog: Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
-| Analog: Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
-| Analog: Hold torn lines | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
-| Analog: Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
-| Analog: Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
-| Analog: Weak signal recovery | Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing | On |
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
-| HDZero: Show OSD | The flight controller's OSD over an HDZero picture | On |
-| HDZero: Hide bad blocks | Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing | On |
 
-None of the first five adds delay.
+Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
+straight into the buffer the screen is showing.
+
+The settings that are for one kind of video only are in two sections under these, **Analog** and **HDZero**: a tap on
+the heading opens or closes one.
+
+**Analog**
+
+| Setting | What it does | Default |
+|---|---|---|
+| Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
+| Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
+| Hide static rows | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
+| Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
+| Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
+| Weak signal recovery | Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing | On |
+
+None of them adds delay.
 
 The decoder shows NTSC and PAL in colour, and drops to black and white when the colour signal is too weak. It
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
@@ -155,8 +164,12 @@ white. The range only widens (a brighter sky is let in within a tenth of a secon
 not stretched). Only a clean signal teaches it, so noise cannot widen it; on a weak signal the range stays in use.
 The Picture tab's Auto levels turns it off.
 
-Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
-straight into the buffer the screen is showing.
+**HDZero**
+
+| Setting | What it does | Default |
+|---|---|---|
+| Show OSD | The flight controller's OSD over an HDZero picture | On |
+| Hide bad blocks | Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing | On |
 
 #### Measured latency
 

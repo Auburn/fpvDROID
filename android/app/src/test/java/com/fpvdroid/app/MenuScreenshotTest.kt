@@ -303,6 +303,20 @@ class MenuScreenshotTest {
     fun picture() = shoot("picture", Tab.PICTURE, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
+    fun pictureAnalog() = shoot("picture_analog", Tab.PICTURE, live, 2400, 1080, tuned) { section(it, R.string.system_analog) }
+
+    @Test @Config(qualifiers = PHONE)
+    fun pictureHdzero() = shoot("picture_hdzero", Tab.PICTURE, live, 2400, 1080, hdzeroF4) { section(it, R.string.system_hdzero) }
+
+    /** The Picture tab's section [title] opened by a tap on its heading, and scrolled to as it then is. */
+    private fun section(menu: MenuView, title: Int) {
+        viewsIn(menu).filterIsInstance<SectionArrow>().first { it.contentDescription == menu.context.getString(title) }.performClick()
+        layout(menu, 2400, 1080)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))   // the scroll
+        layout(menu, 2400, 1080)
+    }
+
+    @Test @Config(qualifiers = PHONE)
     fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
@@ -332,8 +346,7 @@ class MenuScreenshotTest {
 
     /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its foot. */
     private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState) {
-        fun all(v: View): List<View> = listOf(v) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
-        val button = all(menu).filterIsInstance<PillButton>().first { it.text.toString() == menu.context.getString(R.string.dev_options) }
+        val button = viewsIn(menu).filterIsInstance<PillButton>().first { it.text.toString() == menu.context.getString(R.string.dev_options) }
         button.performClick()
         menu.render(state)
         layout(menu, w, h)

@@ -160,7 +160,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val previewAt = Rect()                   // where the listener was last told the preview is
     private lateinit var card: FrameLayout
     private val pageBodies = ArrayList<LinearLayout>()
-    private val pageScrollers = ArrayList<ScrollView>()
     private var peeking: View? = null
     private var peekBody: LinearLayout? = null   // the page whose other rows the peek has faded
     private var peekShade = 255                  // how much of the scrim and the card is showing, 0..255
@@ -201,6 +200,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
+    private lateinit var picturePage: PicturePage
     private lateinit var dvrPage: DvrPage
 
     // view page
@@ -208,10 +208,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private lateinit var sizeRow: SettingRow
     private lateinit var sizeDivider: View          // the line above it: both give way to the goggles rows
     private val eyeViews = mutableListOf<View>()   // goggles only: their rows, each after the line above it
-
-    // picture page
-    private lateinit var maxHzRow: SettingRow
-    private lateinit var vsyncRow: SettingRow
 
     // signal page
     private lateinit var offsetRow: SettingRow
@@ -242,7 +238,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.CHANNEL -> buildChannelPage()
             Tab.SPECTRUM -> page().also { spectrumPage = SpectrumPage(it, s, on, ::syncChannel) }
             Tab.VIEW -> buildViewPage()
-            Tab.PICTURE -> buildPicturePage()
+            Tab.PICTURE -> page().also { picturePage = PicturePage(it, s, on::onPicture) }
             Tab.SIGNAL -> buildSignalPage()
             Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount) { state.record.std } }
         })
@@ -509,36 +505,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         isVerticalFadingEdgeEnabled = true
         setFadingEdgeLength(dpi(28f))
         addView(content, ViewGroup.LayoutParams(-1, -2))
-        pageScrollers += this
-    }
-
-    /** A row that has just appeared may be below the card's edge: bring it into view. */
-    private fun reveal(row: View) {
-        val scroller = pageScrollers.firstOrNull { row.isDescendantOf(it) } ?: return
-        scroller.post {
-            val bottom = row.bottom + dpi(16f)
-            if (bottom > scroller.scrollY + scroller.height) scroller.smoothScrollTo(0, bottom - scroller.height)
-        }
-    }
-
-    /**
-     * Rows that come and go with a setting, each after the line above it: [views] in that order, so the last is a
-     * row, brought into view as they appear. (Kept on the page itself, not in a group of their own: [peek] fades
-     * the page's children one by one, all but the row being dragged.)
-     */
-    private fun showRows(on: Boolean, views: List<View>) {
-        val appearing = on && views.last().visibility != View.VISIBLE
-        for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
-        if (appearing) reveal(views.last())
-    }
-
-    private fun View.isDescendantOf(group: ViewGroup): Boolean {
-        var p = parent
-        while (p != null) {
-            if (p === group) return true
-            p = p.parent
-        }
-        return false
     }
 
     private fun page() = LinearLayout(context).apply {
@@ -778,53 +744,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     // ------------------------------------------------------------------------------------------ picture
-    private fun buildPicturePage(): View {
-        val p = page()
-        fun toggle(title: Int, words: Int, value: Boolean, set: (Boolean) -> Unit) =
-            SettingRow(context, str(title), str(words), Toggle(context, value) { v ->
-                set(v)
-                on.onPicture()
-            })
-        p.addView(toggle(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hold_torn, R.string.hold_torn_detail, s.holdTorn) { s.holdTorn = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.auto_levels, R.string.auto_levels_detail, s.autoLevels) { s.autoLevels = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.noise_filter, R.string.noise_filter_detail, s.noiseFilter) { s.noiseFilter = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.weak_signal, R.string.weak_signal_detail, s.weakSignal) { s.weakSignal = it })
-        p.addView(divider(context))
-        maxHzRow = toggle(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
-        p.addView(maxHzRow)
-        p.addView(divider(context))
-        vsyncRow = toggle(R.string.vsync, R.string.vsync_detail, s.vsync) { s.vsync = it }
-        p.addView(vsyncRow)
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hdzero_osd, R.string.hdzero_osd_detail, s.osd) { s.osd = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hdzero_hide, R.string.hdzero_hide_detail, s.hdzHide) { s.hdzHide = it })
-        return p
-    }
-
     /** Vsync was set from outside the menu (the debug extra): its switch follows [Settings]. */
-    fun syncVsync() = (vsyncRow.control as Toggle).set(s.vsync, animate = false)
+    fun syncVsync() = picturePage.syncVsync()
 
-    /**
-     * The screen's refresh rate, said under Max screen Hz: [now], and where it differs [flying], what it was the
-     * last time the menu was closed (0: not known). An open menu can hold the screen at a faster rate than it runs
-     * at with the picture alone.
-     */
-    fun showScreenHz(now: Float, flying: Float) {
-        fun hz(v: Float) = if (abs(v - v.roundToInt()) < 0.01f) str(R.string.hz, v.roundToInt()) else str(R.string.hz_fraction, v)
-        maxHzRow.detailView.text = str(R.string.max_screen_hz_detail) + when {
-            now <= 0 -> ""
-            flying > 0 && hz(flying) != hz(now) -> "\n" + str(R.string.screen_hz_now_closed, hz(now), hz(flying))
-            else -> "\n" + str(R.string.screen_hz_now, hz(now))
-        }
-    }
+    /** The screen's refresh rate for the Picture tab ([PicturePage.showScreenHz]). */
+    fun showScreenHz(now: Float, flying: Float) = picturePage.showScreenHz(now, flying)
 
     // ------------------------------------------------------------------------------------------ signal
     private fun buildSignalPage(): View {
@@ -877,7 +801,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })
-        devOptions = DevOptions(p, s, on, ::showRows)
+        devOptions = DevOptions(p, s, on)
         return p
     }
 

@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -16,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -23,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.min
@@ -743,6 +746,54 @@ class FoundChip(
     }
 }
 
+/** The arrow at the end of a section's heading: down while the section is closed, up while it is open. */
+@SuppressLint("ViewConstructor")
+class SectionArrow(ctx: Context, private val onChange: (Boolean) -> Unit) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Skin.TEXT_2
+    }
+    private val arrow = Path()
+
+    var isOpen = false
+        private set
+
+    init { isClickable = true; isFocusable = true; describe() }
+
+    private fun describe() {
+        if (Build.VERSION.SDK_INT >= 30)
+            stateDescription = context.getString(if (isOpen) R.string.a11y_section_open else R.string.a11y_section_closed)
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+
+    // as wide as a switch, so that the arrows and the switches on a page line up
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dpi(50f), dpi(30f))
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val x = w / 2f
+        val y = h / 2f
+        arrow.rewind()
+        arrow.moveTo(x - dp(6f), y - dp(3f))
+        arrow.lineTo(x, y + dp(3f))
+        arrow.lineTo(x + dp(6f), y - dp(3f))
+    }
+
+    override fun onDraw(c: Canvas) = c.drawPath(arrow, paint)
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        isOpen = !isOpen
+        describe()
+        animate().rotation(if (isOpen) 180f else 0f).setDuration(160).start()
+        onChange(isOpen)
+        return true
+    }
+}
+
 /** A setting: what it is called and what it does on the left, its control on the right. */
 @SuppressLint("ViewConstructor")
 class SettingRow(ctx: Context, title: String, detail: String, val control: View) : LinearLayout(ctx) {
@@ -761,8 +812,8 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
         addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
         addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
         when (control) {
-            is Toggle -> {
-                // the switch alone is a small thing to hit with a gloved thumb: the whole row works it
+            is Toggle, is SectionArrow -> {
+                // the switch or the arrow alone is a small thing to hit with a gloved thumb: the whole row works it
                 control.contentDescription = title
                 setOnClickListener { control.performClick() }
             }
@@ -781,8 +832,28 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
     }
 }
 
-/** A hairline between settings. */
-fun divider(ctx: Context) = View(ctx).apply {
+/** A hairline between settings, starting [inset] px in. */
+fun divider(ctx: Context, inset: Int = 0) = View(ctx).apply {
     setBackgroundColor(Color.argb(18, 255, 255, 255))
-    layoutParams = LinearLayout.LayoutParams(-1, 1)
+    layoutParams = LinearLayout.LayoutParams(-1, 1).apply { marginStart = inset }
+}
+
+/**
+ * Rows that come and go with the row above them on a menu page, each after its line: [views] in that order, so the last
+ * is a row. As they appear they are brought into view, but never so far that the row above them leaves at the top.
+ * (They are on the page itself, not in a group of their own: MenuView.peek fades the page's children one by one.)
+ */
+fun showRows(on: Boolean, views: List<View>) {
+    val last = views.last()
+    val appearing = on && last.visibility != View.VISIBLE
+    for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
+    if (!appearing) return
+    val page = last.parent as LinearLayout
+    val scroller = page.parent as ScrollView
+    val above = page.getChildAt(page.indexOfChild(views.first()) - 1)
+    scroller.post {
+        val foot = last.bottom + page.paddingBottom
+        if (foot > scroller.scrollY + scroller.height)   // (the row above clear of the fade along the top edge)
+            scroller.smoothScrollTo(0, min(foot - scroller.height, above.top - scroller.verticalFadingEdgeLength))
+    }
 }

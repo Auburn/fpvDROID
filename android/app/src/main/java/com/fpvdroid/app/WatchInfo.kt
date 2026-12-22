@@ -47,7 +47,7 @@ sealed interface Reception {
 
     /**
      * Of an HDZero picture's blocks, the share received corrupt (0..1), as the decoder judges them where it hides them
-     * (HDZero: Hide bad blocks; native/dsp/hdz/blocks.h HideCount).
+     * (HDZero's Hide bad blocks; native/dsp/hdz/blocks.h HideCount).
      */
     data class Corrupt(val share: Double) : Reception
 }

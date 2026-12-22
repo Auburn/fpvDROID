@@ -121,7 +121,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
-- **Picture** — comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
+- **Picture** (`PicturePage.kt`) — Max screen Hz and Vsync, then what is for one system only, under a heading each
+  that a tap opens (`SectionArrow`; both closed to begin with): Analog, and HDZero. Analog's first two are the comb
+  filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
   lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
   (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
@@ -130,7 +132,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   --hold-torn --auto-levels --noise-filter` on a Cortex-A75, seven rounds by turns, ms of decode() per second of
   video), a still scene 406 -> 423, in flight 456 -> 477, with noise at 26 dB CNR 459 -> 483, with the comb in 32-bit
   floats 520 -> 555 (+7 %); on a Cortex-A55 1328 -> 1407 (+6 %)) and smooth lines (no stair steps, no shimmer). Both
-  are on by default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
+  are on by default, work on every camera, and neither adds delay. **Hide static rows** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
   a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
@@ -159,7 +161,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   through a narrower filter. Shapes and lines come out of the static, down to about 0 dB. Between 6 and 9 dB fine
   detail goes with the noise: OSD letters keep two thirds of their contrast. It leaves off where there is no carrier at
   all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
-  for Hold torn lines. MEASURED (2026-12-22, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75,
+  for Hide static rows. MEASURED (2026-12-22, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75,
   switch off and on by turns): 200 -> 525 in a deep fade, 182 -> 418 at 5 dB, 143 on a strong signal either way, where
   it is not at work. So demodulating has a thread of its own (`native/radio/analog_watch.h`): in a deep fade without
   end, as the app runs it, that thread is 71 % busy, decoding 64 % and combining 29 %, and nothing is dropped. Two more are about the delay itself. **Max screen Hz**
@@ -176,8 +178,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
   still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
   the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
-  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero: Show OSD** (on by
-  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
+  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. HDZero's **Show OSD** (on by
+  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). HDZero's **Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
@@ -1468,7 +1470,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   pictures twice, strips or not. The equalizer's word to the front end that it cannot read the symbols lands at a
   symbol that depends on the threads' timing (two whole-frame watches under the address sanitizer gave 9 of 41
   pictures apart).
-- **Hiding blocks received badly** (Picture's HDZero: Hide bad blocks, on by default: `HdzWatch::Settings::hide`,
+- **Hiding blocks received badly** (Hide bad blocks in Picture's HDZero section, on by default: `HdzWatch::Settings::hide`,
   `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
   picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:
   it flashes. The front end flags each cell's doubts in its byte's spare bits (`doubt.h` `kSignDoubt`, `kLevelDoubt`, a
@@ -1708,7 +1710,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
-- `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
+- `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu; `SpectrumPage`,
+  `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own),
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
