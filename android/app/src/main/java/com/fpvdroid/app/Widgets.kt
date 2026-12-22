@@ -57,11 +57,11 @@ object Skin {
 }
 
 /**
- * How much larger than on a phone everything is drawn on [screen]: 1 on a phone, up to 1.1 on a tablet. A tablet
+ * How much larger than on a phone everything is drawn on [screen]: 1 on a phone, up to 1.15 on a tablet. A tablet
  * keeps at least [MenuView.TABLET_MIN_WIDTH_DP] of scaled smallest width, so it never drops to the phone layout.
  */
 fun uiScale(screen: Configuration): Float =
-    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.1f)
+    (screen.smallestScreenWidthDp.toFloat() / MenuView.TABLET_MIN_WIDTH_DP).coerceIn(1f, 1.15f)
 
 /** Raises this activity's density by [uiScale]; call it from attachBaseContext. */
 fun ContextThemeWrapper.drawLargerOnATablet() {
