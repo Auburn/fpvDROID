@@ -54,11 +54,13 @@ public:
       recycle(std::move(dropped));
     });
   }
-  // Demod thread, ahead of a push(): a full queue is given the time to get room. After a stall of all the app's
-  // threads the two ahead of the decoder are through what has waited in half the time it takes (LG G7: 101 blocks
-  // were lost here to one touch of the screen). But a decoder too slow for the stream would only get further behind:
-  // kCatchUp after the queue was last less than half full it is waited for no longer, and loses the oldest.
-  static constexpr std::chrono::milliseconds kCatchUp{200};
+  // Demod thread, ahead of a push(): a full queue is given the time to get room, and what comes meanwhile waits for
+  // the demod thread (DemodQueue: 100 ms). After a stall of all the app's threads, or a spell on the slow cores (LG
+  // G7: a touch, a moment out of the app), the two ahead of the decoder are through what has waited long before it
+  // is: without this 101 blocks were lost here to one touch. But a decoder too slow for the stream only gets further
+  // behind: kCatchUp after the queue was last less than half full it is waited for no longer, and loses the oldest,
+  // 26 ms behind.
+  static constexpr std::chrono::milliseconds kCatchUp{1000};
   void wait_for_room(const std::atomic<bool> &stop) {
     if (_q.size() < kCap / 2) _roomy = std::chrono::steady_clock::now();
     _q.wait_for_room(_roomy + kCatchUp, stop);
