@@ -762,9 +762,6 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
         words.addView(titleView)
         words.addView(detailView, LayoutParams(-1, -2).apply { topMargin = dpi(4f) })
         if (detail.isEmpty()) detailView.visibility = GONE
-        // Tablet descriptions wrap at a readable measure instead of stretching across the entire settings card.
-        if (ctx.resources.configuration.smallestScreenWidthDp >= MenuView.TABLET_MIN_WIDTH_DP)
-            detailView.maxWidth = dpi(640f)
         addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
         addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
         when (control) {
