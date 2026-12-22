@@ -28,6 +28,7 @@ void LineHold::set_std(double T) {
 // are the old one's.
 void LineHold::stale() {
   _fold_n = _fold_due = 0;
+  _looks = 0, _err = 0;
   _sure_start = _base_start = -1;
 }
 
@@ -39,10 +40,13 @@ void LineHold::enter() {
   _carry = 0;
   _wide_n = 0;
   _wide_line = 0;
+  _looks = kManyLooks;
+  _err = _err_var = _T_held = 0;
 }
 
 void LineHold::acquired() {
   enter();
+  _looks = 0;
   _grace = 0;  // (no line counts as found before it is)
   _fold_n = 0;
 }
@@ -129,17 +133,41 @@ LineHold::Verdict LineHold::line(const SyncSamples &s, const Line &l) {
     }
   }
   if (!seen) return v;
+  // (the period is known, not only from this line on; nothing seen for a while: it is what is known best)
+  const bool known = _long_ok;
+  if (!known) _T_held = 0;
+  else if (_T_held == 0 || _unseen >= kCoastLines) _T_held = _T_long;
   _unseen = _unsure = 0;
   const double err = seen->pos - _ref;
-  const double c = kSteer * err;
+  const double c = err * (known ? steer(err, seen->blank - seen->tip >= kClear * fold_noise()) : kSteer);
   if (std::fabs(err) < 0.5e-6 * _fs) sure(l.next + c, static_cast<uint64_t>(l.idx) + 1);
-  if (_long_ok) v.T = _T_long;
-  else v.T = l.T + err * (1.0 / 8192);
+  v.T = known ? _T_held : l.T + err * (1.0 / 8192);
   fold_moved(c);
   // (the levels are measured ones from here on: no more of the histogram's)
   v.levels = LevelPair{l.levels.tip + 0.5f * (seen->tip - l.levels.tip), l.levels.blank + 0.5f * (seen->blank - l.levels.blank)};
   v.next = l.next + c;
   return v;
+}
+
+// How much of the way the grid goes to where a look has the pulse, err samples off it, the line period being known; and
+// that period goes with it (kLeastSteer). clear: the pulse stands well out of the fold's noise.
+double LineHold::steer(double err, bool clear) {
+  _looks = std::min(_looks + 1, kManyLooks);
+  if (clear) {
+    const double d = err - _err;
+    _err += d / 16;
+    _err_var += (d * d - _err_var) / 32;
+    if (_looks > 32 && std::fabs(_err) > kOffBy * std::sqrt(_err_var) + kOffUs * 1e-6 * _fs)
+      _looks = std::max(kSettle + 16, std::min(_looks, 512) / 2);
+  }
+  const double a = std::clamp(1.0 / std::max(1, _looks - kSettle), kLeastSteer, kSteer);
+  _err -= a * err;  // (the grid is that much nearer)
+  if (clear) {
+    const double b = a * a / 4 * (_looks < kSettle + kPeriodLooks ? 1 : kSteady);
+    _T_held += std::clamp(b * err / 4, -1e-3, 1e-3);  // (four lines a look)
+  }
+  _T_held = std::clamp(_T_held, _T_long * (1 - kPeriodMost), _T_long * (1 + kPeriodMost));
+  return a;
 }
 
 // Fewer than half of the lines find their hsync: the fold steers from here on. The lines of the way down here

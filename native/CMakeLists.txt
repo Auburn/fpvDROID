@@ -9,7 +9,7 @@ set(FPVDROID_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
-add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
+add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/colour_cells.cpp dsp/colour_reference.cpp dsp/carrier_span.cpp
             dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
             dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp
             dsp/line_hold.cpp dsp/line_separator.cpp dsp/noise_filter.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp

@@ -1,0 +1,81 @@
+// fpvDROID decoder: a noisy signal's colour, in cells of the picture (NTSC, with the comb filter: LineSeparator::draw has
+// it done to each row BurstLock::calm says is noisy).
+//
+// Coloured snow is as fine as the colour filter lets it be, a megahertz and more across, and another on every line and in
+// every field. The picture's colours change slowly along a row, from row to row and from field to field. So the colour is
+// taken in cells of kCell pixels, the mean over kWindow pixels about each cell's start, and each cell is followed by a
+// Kalman filter, down the field and from the last field to this one: what the row above and the last field have there,
+// each for as much as it is still worth, and the row's own for as much as its noise leaves of it. The colour is drawn as
+// a straight line from each cell to the next, paler where even all of that together is unsure.
+//  - Detail finer than a cell is put back on top as far as the pixels under it are spread wider than noise spreads them.
+//  - The picture moves, and its light changes. Where the colour over a few cells and the rows above has gone from what the
+//    last field had there, by more than the noise of so many rows, the last field counts for less.
+// MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (colour_reference.h): the colour's
+// error against the scene 11.1 to 9.4 and 12.1 to 10.7 levels. A coloured box moving 9 and 14 pixels a field leaves 13 %
+// of its colour behind after four fields 10 dB over the noise and 19 % at 5 dB; the smoothing along the row and down the
+// field alone that this took the place of, 16 and 25 %.
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "lanes.h"
+
+namespace kp {
+
+template <typename N> class ColourCells {
+  using T = typename N::T;
+
+public:
+  // width: the picture's pixels. Everything is forgotten.
+  void set_width(int width);
+  // Row k of a field of this kind, in its turn: its colour u, v, from the picture's first pixel on, in place. There are to
+  // be kWindow / 2 pixels of the line before that one, and kWindow after the last. scale: from the row's units to U and
+  // V's, black to white; noise: the colour path's noise, a pixel (the row's units, mean square). runs_on: the row above in
+  // the field came here last; else this one starts over.
+  void smooth(T *u, T *v, float scale, float noise, int field, int64_t k, bool runs_on);
+
+private:
+  static constexpr int kCell = 8, kWindow = 24;
+  static constexpr int kRows = 300;
+  // The noise in a cell's mean, U and V together, of the noise in the row: as in a burst's (ColourReference), but that the
+  // line's own is by the cell's spread.
+  static constexpr float kOwnNoise = 0.16f, kUsualNoise = 0.035f;
+  // How far colours go from one row to the next, and from one field to the next (U and V, black to white, squared), and
+  // how far from grey they are to begin with (kAnyColour).
+  static constexpr float kRowWalk = 1e-4f, kFieldWalk = 5e-3f, kAnyColour = 0.04f;
+  static constexpr uint32_t kStale = 60;  // fields after which what a row had is forgotten
+  // The row above and the last field are not two witnesses (the row above has the last field in it): together this much
+  // less sure than two would be.
+  static constexpr float kNotTwo = 1.5f;
+  static constexpr float kEdge = 10;  // off by more than this many times what is likely (mean square): another colour
+  static constexpr float kPaler = 0.01f;  // as unsure as this: half as strong
+  // Fine detail is what a cell's spread has over kDetailOver times the noise's own; and less of it on a noisy row
+  static constexpr float kDetailOver = 1.5f, kDetailLess = 100;
+  // The last field's colour is another: by what the rows above were off it (each row kRowsKept of the one before it), over
+  // kChangedCells cells, more than kChanged times the noise's. Then it is that much less sure (kDoubt times).
+  static constexpr float kRowsKept = 0.85f, kChanged = 16, kDoubt = 2;
+  static constexpr int kChangedCells = 5;
+
+  // What is known of a row's cells: the colour (U and V), and how unsure it is (mean square, U and V together).
+  struct Row {
+    float *u, *v, *p;
+  };
+  Row row(size_t k) { return {&_rows[3 * k * _m], &_rows[(3 * k + 1) * _m], &_rows[(3 * k + 2) * _m]}; }
+  void measure(const T *u, const T *v, float scale, float noise);
+  void compare(const Row &last, bool known, float walk, bool runs_on);
+
+  int _cells = 0;      // a row's cells: one at every kCell-th pixel, and one past the last
+  size_t _m = 0;       // ... to a multiple of four
+  std::vector<float> _rows;    // each row as it was drawn last, and the row drawn last of all (kRows)
+  std::vector<uint32_t> _at;   // in which field that was (0: never)
+  uint32_t _fields = 1;
+  int _field = -1;     // the row drawn last: its field's kind, and where in it
+  int64_t _k = 0;
+  // the row in hand, by cells: its mean, the noise in that, how much of its spread is detail; what it is drawn as
+  std::vector<float> _mu, _mv, _noise, _detail, _du, _dv;
+  std::vector<float> _ou, _ov, _ow;  // how far off the last field's the rows above were, by their worth, and that worth
+  std::vector<float> _doubt;         // ... and so how much less sure the last field's is
+  std::vector<float> _sum;           // (scratch)
+};
+
+}  // namespace kp

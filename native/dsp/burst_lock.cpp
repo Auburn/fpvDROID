@@ -1,4 +1,4 @@
-// fpvDROID decoder: the colour reference. See burst_lock.h.
+// fpvDROID decoder: what the bursts say of a line's colour. See burst_lock.h.
 #include "burst_lock.h"
 
 #include <algorithm>
@@ -8,30 +8,30 @@ namespace kp {
 
 using cf = std::complex<float>;
 
-bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
-  const cf b = burst.mean;
-  const float mag = std::abs(b);
-  const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
-  _bursts.add(b, burst.noise);
-  const Way now = way();
-  const bool mean = now == Way::mean;
-  if (mean != _mean) {
-    _mean = mean;
-    _avg = {};
-  }
+bool BurstLock::line(const Burst &b, int64_t li, float depth, bool &pal_v) {
+  _bursts.add(b.mean, b.noise);
+  if (_pal) return follow_pal(b, li, depth, pal_v);
   pal_v = false;
-  if (mean) return follow_mean(b, mag, burst.noise, pred, li);
+  _ref.take(b.mean, b.noise, li, depth);
+  _phase = _ref.phase();
+  const cf d = b.mean * std::polar(1.f, static_cast<float>(-_phase));
+  note(li, d, std::abs(d), std::fabs(std::arg(d)));
+  _size = _ref.size();
+  return _on = _ref.on();
+}
+
+bool BurstLock::follow_pal(const Burst &burst, int64_t li, float depth, bool &pal_v) {
+  const cf b = burst.mean;
+  const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
   const cf d = b * std::polar(1.f, static_cast<float>(-pred));  // the burst against the reference
   double e = std::arg(d);
-  if (_pal) {
-    // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg
-    // in U/V) lands at -45, a V-switched line's (225 deg) at +45.
-    pal_v = e > 0;
-    e += pal_v ? -M_PI / 4 : M_PI / 4;
-  }
+  // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg in U/V) lands at
+  // -45, a V-switched line's (225 deg) at +45.
+  pal_v = e > 0;
+  e += pal_v ? -M_PI / 4 : M_PI / 4;
   if (_last_line < 0) {
     _phase = pred + e;
-  } else if (_pal && li - _last_line == 1) {
+  } else if (li - _last_line == 1) {
     // this line's burst and the last line's together: their sum is on the subcarrier (see the header)
     const double pair = std::arg(d + _last_d);
     _phase = pred + kPairStep * pair;
@@ -41,34 +41,18 @@ bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
     drift(kEachDrift * e, li);
   }
   _phase = std::remainder(_phase, 2 * M_PI);
-  note(li, d, mag, static_cast<float>(std::fabs(e)));
+  note(li, d, std::abs(b), static_cast<float>(std::fabs(e)));
   _size = _mag;
   // a burst near the expected size (~1/4 of the sync depth) and steady, in a signal whose sync is not too noisy
-  return killer(now == Way::each && _mag > 0.08f * depth && _err < 0.5f);
+  return killer(!_noise.noisy && _mag > 0.08f * depth && _err < 0.5f);
 }
 
-bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) {
-  const cf d = b * std::polar(1.f, static_cast<float>(-pred));
-  _avg.add(d, mag, nv);
-  const float coh = _avg.coherence();
-  const double ez = std::arg(_avg.z), step = kStep * ez;
-  if (_avg.leads()) drift(kDrift * ez, li);  // (not through a fade: see the header)
-  _phase = std::remainder(pred + step, 2 * M_PI);
-  _avg.z *= std::polar(1.f, static_cast<float>(-step));  // (the mean is against the reference, and turns with it)
-  note(li, d, mag, std::fabs(std::arg(d)));
-  if (!_avg.known()) return _on;  // (as it was, until there is a mean to go by)
-  const bool on = killer(coh > (_on ? kOff : kOn));
-  // the burst's size as the mean has it, and the saturation down by the signal's share (LineColour::size divides)
-  const float s = std::norm(_avg.z), share = s / std::max(s + kNoise * _avg.noise, 1e-12f);
-  _size = std::abs(_avg.z) / std::max(share, 0.02f);
-  return on;
-}
-
-// How calm the colour is drawn. Averaged (Way::mean): kMeanCalm. Line by line, NTSC, with the sync's snr known and
-// under kEachHi: t of the way from sharp to kEachCalm, which it is at kEachLo and under.
+// How calm the colour is drawn (NTSC). A noisy signal's, by its sync or by its bursts: kNoisyCalm. Else, with the sync's
+// snr known and under kEachHi: t of the way from sharp to kEachCalm, which it is at kEachLo and under.
 Calm BurstLock::calm() const {
-  if (_mean) return kMeanCalm;
-  if (_pal || _snr <= 0 || _snr >= kEachHi) return {};
+  if (_pal) return {};
+  if (_noise.noisy || !_bursts.clean) return kNoisyCalm;
+  if (_snr <= 0 || _snr >= kEachHi) return {};
   const float t = std::min(1.f, (kEachHi - _snr) / (kEachHi - kEachLo));
   return {1.f - t * (1.f - kEachCalm.share), static_cast<int>(std::lround(t * kEachCalm.cells))};
 }

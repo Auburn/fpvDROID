@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstring>
 
+#include "colour_cells.h"
 #include "lanes.h"
 #include "noise_filter.h"
 #include "pixels.h"
@@ -137,10 +138,9 @@ private:
   static constexpr int kPre = 72, kPost = 24;     // margin pixels either side of the picture
   static constexpr int kTaps = 16, kPhases = 64;  // the resampler: taps a point, and points between two samples
   static constexpr int kCT = 25, kYT = 17, kLT = 15;  // taps: colour low-pass, brightness below the band, roll-off
-  static constexpr int kPad = 16;  // room either side of a line for the widest of those, and of the calm mean
+  static constexpr int kPad = 16;  // room either side of a line for the widest of those
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
-  static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
   static_assert(FilterColour::kStretch <= kPost);  // (size_by_brightness: the last stretch reaches into the margin)
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
   static constexpr int kKept = 5;
@@ -159,7 +159,6 @@ private:
   void grey(uint32_t *row, const Line &l, BlackWhite bw);
   void separate(const Line *up, const Line &mid, const Line *dn);
   void mean_with_above(bool there);
-  void calm_colour(const Line &l, bool runs_on);
   void size_by_brightness(const Line &l);
   const T *rolled_off();
   void paint(uint32_t *row, const T *y, float k_uv, BlackWhite bw);
@@ -186,8 +185,7 @@ private:
   bool _was_col = false;
   std::vector<float> _in;                 // take(): the ring's stretch where it wraps ...
   std::vector<T> _in16, _mr, _mi;         // ... in 16-bit floats (onto_grid: Lanes16 only), and the mix
-  std::vector<T> _y, _u, _v, _su, _sv;    // draw(): the row, and a copy of its colour with its ends held (calm)
-  std::vector<float> _cu, _cv;            // ... what the rows above had of that
+  std::vector<T> _y, _u, _v;              // draw(): the row ...
   std::vector<T> _yr;                     // ... its brightness rolled off (rolled_off)
   std::vector<T> _pu, _pv;                // ... PAL: the row above's colour (mean_with_above)
   // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
@@ -199,6 +197,7 @@ private:
   };
   Drawn _drawn;
   NoiseFilter<N> _noise_filter;
+  ColourCells<N> _cells;
 };
 
 }  // namespace
@@ -250,13 +249,12 @@ template <typename N> void Separator<N>::set_std(const VideoStd &s) {
   lowpass<N>(_hc, kCT, 1.3e6 / fg);  // colour: the U / V bandwidth
   lowpass<N>(_hy, kYT, 1.0e6 / fg);  // brightness below the colour band, line against line
   lowpass<N>(_h3, kLT, 3.0e6 / fg);  // a line without colour: the notch chain's 3 MHz
-  const size_t padded = static_cast<size_t>(_n + 2 * kPad), calm_room = 4;  // (calm_colour reads a little past)
+  const size_t padded = static_cast<size_t>(_n + 2 * kPad);
   for (auto *a : {&_yr, &_mr, &_mi, &_y}) a->assign(padded, 0);
-  for (auto *a : {&_su, &_sv}) a->assign(padded + calm_room, 0);
   for (auto *a : {&_u, &_v, &_pu, &_pv}) a->assign(_n, 0);
-  for (auto *a : {&_cu, &_cv}) a->assign(_n, 0.f);
   _in.assign(static_cast<size_t>(_n * _step) + 4 * kTaps, 0.f);
   _noise_filter.set_std(_n, static_cast<float>(s.fsc * 1e-6));
+  _cells.set_width(_w);
   for (Line &l : _line) {
     l.s.assign(padded, 0);
     for (auto *a : {&l.qr, &l.qi, &l.yl}) a->assign(_n, 0);
@@ -516,7 +514,7 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
     if (filter) _noise_filter.colour(_u.data(), _v.data(), mid.yl.data(), mid.noise, filter_on);
-    if (calm) calm_colour(mid, runs_on);
+    if (calm) _cells.smooth(_u.data() + kPre, _v.data() + kPre, mid.k_uv, mid.noise.power, mid.at.field, mid.at.k, runs_on);
     if (_filter.on()) size_by_brightness(mid);
     const T *y = rolled_off();
     const float edge = _roll ? _roll_mhz : kEdgeMhz;
@@ -573,7 +571,7 @@ template <typename N> void Separator<N>::separate(const Line *up, const Line &mi
     // brightness: the line less that colour put back on the subcarrier (turned off the reference again first)
     const V ar = hi * vr + hr * rr, ai = hi * vi - hr * ri;
     const V yv = N::load(s + x) - ar * N::load(ec + x) + ai * N::load(es + x);
-    // colour, faded where neither neighbour matches (a calm line's is not: it is smoothed, calm_colour)
+    // colour, faded where neither neighbour matches (a calm line's is not: it is smoothed, _cells)
     const V g = calm ? one : m;
     return std::array<V, 3>{yv, hr * g, hi * g};
   };
@@ -604,47 +602,11 @@ template <typename N> void Separator<N>::mean_with_above(bool there) {
       });
 }
 
-// A noisy signal's colour: _u and _v become the mean over some pixels either side, and of that only the line's share
-// (Calm) is this line's, the rest what the rows above had. runs_on: there are such rows (else this row starts over).
-template <typename N> void Separator<N>::calm_colour(const Line &l, bool runs_on) {
-  const int n = _n, hw = std::min(l.calm.cells * kCalmCell + kCalmCell / 2, kPad);  // (cells, in pixels)
-  T *u = _u.data(), *v = _v.data(), *pu = _su.data(), *pv = _sv.data();
-  held(u, pu, n, kPad);
-  held(v, pv, n, kPad);
-  const float k = 1.f / (2 * hw + 1), share = runs_on ? l.calm.share : 1.f;
-  float au = 0, av = 0;
-  // (pixels -hw .. hw of x = 0)
-  for (int i = kPad - hw; i <= kPad + hw; i++) au += N::value(pu[i]), av += N::value(pv[i]);
-  float *cu = _cu.data(), *cv = _cv.data();
-  // The sums run on along the row (in 32-bit floats in either arithmetic: a 16-bit one would drift): a pixel's is the
-  // one before's and the difference of the entry that comes in at the far end and the one that goes out at the near
-  // end. Only that is carried from pixel to pixel, so four pixels a pass: the four differences at once, the four sums
-  // by them one after the other, and the rest at once again.
-  // (The last pixel's difference reads one entry past the padded row. The row has it, calm_room, and it goes
-  // nowhere.)
-  const T *in_u = pu + kPad + hw + 1, *out_u = pu + kPad - hw, *in_v = pv + kPad + hw + 1, *out_v = pv + kPad - hw;
-  const v4f kv = all4(k), sh = all4(share);
-  for (int x = 0; x < n; x += 4) {
-    const v4f du = N::load_wide(in_u + x) - N::load_wide(out_u + x);
-    const v4f dv = N::load_wide(in_v + x) - N::load_wide(out_v + x);
-    const float u1 = au + du[0], u2 = u1 + du[1], u3 = u2 + du[2];
-    const float v1 = av + dv[0], v2 = v1 + dv[1], v3 = v2 + dv[2];
-    const v4f su = {au, u1, u2, u3}, sv = {av, v1, v2, v3};
-    au = u3 + du[3], av = v3 + dv[3];
-    const v4f ou = load4(cu + x), ov = load4(cv + x);
-    const v4f nu = ou + sh * (su * kv - ou), nv = ov + sh * (sv * kv - ov);
-    store4(cu + x, nu);
-    store4(cv + x, nv);
-    N::store_wide(u + x, nu);
-    N::store_wide(v + x, nv);
-  }
-}
-
 // Behind the channel filter: the picture's colour in _u and _v sized for the brightness it lies on, a stretch at a
 // time, as filter_colour.h has it. Of the burst, which k_uv goes by, the filter let through what it lets through of
 // a colour at blanking; of a stretch's colour, what it lets through at the stretch's brightness: the line's below
 // the colour band, its mean over the stretch, in MHz the way the stream had it (the line is 0 at blanking and 1
-// at white, the right way up). What calm_colour keeps for the rows below is the colour as the filter left it.
+// at white, the right way up). What _cells keeps for the rows below is the colour as the filter left it.
 template <typename N> void Separator<N>::size_by_brightness(const Line &l) {
   constexpr int kStretch = FilterColour::kStretch;
   const float white = 2.5f * l.depth * l.sign, blank = l.blank;

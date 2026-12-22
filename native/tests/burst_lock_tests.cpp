@@ -1,7 +1,7 @@
 // kp_burst_lock_tests: the colour reference by itself (burst_lock.h), on bursts made here (ctest: "burst_lock.*"):
-// how calm a moderately noisy signal's colour is drawn, how far its noise is filtered, which way the bursts are taken,
-// and the reference's drift: bounded through noise, kept through a fade, and found by a noisy signal; and that PAL's
-// reference is not held half a turn off. (The decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.)
+// how calm a moderately noisy signal's colour is drawn, how far its noise is filtered, and what passes for a noisy one;
+// that the reference comes through noise and fades, is found on a noisy signal, and follows a subcarrier that jumps, told
+// of it or not; that a camera without colour stays grey; and that PAL's reference is not held half a turn off. (The decoder's colour in noise: weak_signal_tests.cpp, noise_filter_tests.cpp.)
 // Its checks and its noise are decoder_tests.h's.
 //
 //   kp_burst_lock_tests              every case; exits 1 if any fails
@@ -22,7 +22,7 @@
 // last ten judgements or so: one noisy one does not blur a clean signal's colour. NTSC only.
 static void a_moderately_noisy_signal_has_calm_colour() {
   const auto at = [](std::initializer_list<float> snrs, bool pal = false) {
-    BurstLock b(true);
+    BurstLock b;
     b.set_std(pal);
     for (const float snr : snrs) b.sync_snr(snr);
     return b.calm();
@@ -42,7 +42,7 @@ static void a_moderately_noisy_signal_has_calm_colour() {
 // (bursts of 0.25 MHz, 0.08 of that: 0.02 squared).
 static void the_noise_filter_goes_by_the_colours_own_noise() {
   const auto at = [](float noise, int lines = 64) {  // (the colour path's noise, rms, of the bursts' size)
-    BurstLock b(true);
+    BurstLock b;
     b.set_std(false);
     bool pal_v = false;
     for (int64_t li = 0; li < lines; li++) b.line(Burst{std::polar(0.25f, 0.f), noise * noise * 0.0625f}, li, 2.f, pal_v);
@@ -53,45 +53,44 @@ static void the_noise_filter_goes_by_the_colours_own_noise() {
   CHECK(at(0.08f).filter == 1 && std::fabs(at(0.08f).power - 0.0004f) < 1e-6f);
 }
 
-// Line by line wants the bursts themselves clean too, not only the sync (BurstLock: behind the channel filter the
-// sync's snr rises much more than the colour's). A sync clean enough for line by line, and bursts of 0.25 MHz: with
-// a thirtieth of their power as the colour path's noise over them, line by line; as much noise as burst, averaged;
-// 2.5 times the noise, line by line still, having begun so (it goes under 2). PAL keeps line by line: it averages
-// nothing.
+// A signal's colour is as noisy as its bursts too, not only as its sync (BurstLock: behind the channel filter the sync's
+// snr rises much more than the colour's). A sync at an snr of 40, moderately noisy, and bursts of 0.25 MHz: with a
+// thirtieth of their power as the colour path's noise over them, drawn as such a signal's; as much noise as burst, as a
+// noisy one's; 2.5 times the noise, not yet, having begun clean (it goes under 2). PAL is never drawn calm.
 static void the_colour_goes_by_its_bursts_as_well() {
-  const auto averaged = [](float noise, bool pal) {
-    BurstLock b(true);
+  const auto noisy = [](float noise, bool pal) {
+    BurstLock b;
     b.set_std(pal);
     for (int k = 0; k < 20; k++) b.sync_snr(40);
     bool pal_v = false;
     for (int64_t li = 0; li < 200; li++) b.line(Burst{std::polar(0.25f, 0.f), noise}, li, 1.5f, pal_v);
-    return b.averaging();
+    return b.calm().share > 0 && b.calm().share < 0.2f;
   };
-  const bool clean = averaged(0.002f, false), snowy = averaged(0.0625f, false), between = averaged(0.025f, false),
-             pal = averaged(0.0625f, true);
+  const bool clean = noisy(0.002f, false), snowy = noisy(0.0625f, false), between = noisy(0.025f, false),
+             pal = noisy(0.0625f, true);
   const bool ok = !clean && snowy && !between && !pal;
   CHECK(ok);
   if (shown(ok))
     std::fprintf(stderr, "  bursts 31 times the noise: %s; as much as the noise: %s; 2.5 times: %s; PAL as much: %s\n",
-                 clean ? "averaged" : "line by line", snowy ? "averaged" : "line by line",
-                 between ? "averaged" : "line by line", pal ? "averaged" : "line by line");
+                 clean ? "noisy" : "clean", snowy ? "noisy" : "clean", between ? "noisy" : "clean", pal ? "noisy" : "clean");
 }
 
-// ---------------------------------------------------------------------------------------- the reference's drift
+// ---------------------------------------------------------------------------------------- the reference in noise
 
 constexpr int64_t kSecond = 15734;  // NTSC lines
 constexpr float kDepth = 1.5f;      // the sync depth the bursts are judged by, MHz
 
 // What a stretch of lines is like: the sync's snr, the bursts' size (MHz), the noise on a burst's mean (each of I
-// and Q, MHz) and the colour path's noise over it as the decoder measures it (a sample, mean square).
+// and Q, MHz) and the colour path's noise over it as the decoder measures it (a sample, mean square: measured on
+// generated signals, five times the square of the noise on the mean).
 struct Lines {
   float sync_snr, burst;
   double sd;
   float noise;
 };
-constexpr Lines kClean{60, 0.25f, 0.003, 0.002f};  // taken line by line
-constexpr Lines kNoisy{2, 0.25f, 0.25, 0.1f};      // a burst as large as its noise: averaged, and in colour
-constexpr Lines kAtNoise{2, 0.025f, 0.25, 0.1f};   // a tenth of its noise: no colour to be had
+constexpr Lines kClean{60, 0.25f, 0.003, 0.002f};
+constexpr Lines kNoisy{2, 0.25f, 0.25, 0.3125f};    // a burst as large as its noise: in colour
+constexpr Lines kAtNoise{2, 0.025f, 0.25, 0.3125f};  // a tenth of its noise: no colour to be had
 
 // What a run of lines came to: how many of them it took for colour to be on (all of them: it never was); how many of
 // its lines the last one without colour was, and the last whose V switch was read wrong (PAL; 0: none); and the
@@ -102,8 +101,7 @@ struct Run {
 };
 
 // A BurstLock on the bursts of a subcarrier `dphi` rad a line off the nominal, with noise that is the same from run
-// to run. hold: the decoder has every line's start, so that a noisy signal's bursts are averaged. pal: PAL's bursts,
-// 45 degrees either side of the subcarrier by turns (every odd line's V switched).
+// to run. pal: PAL's bursts, 45 degrees either side of the subcarrier by turns (every odd line's V switched).
 struct Bursts {
   BurstLock lock;
   double dphi;
@@ -111,8 +109,7 @@ struct Bursts {
   bool pal;
   double jump = 0;  // the subcarrier's phase from here on, against where it was (rad: a camera switched off and on)
   int64_t line = 0;
-  Bursts(double dphi_, uint64_t seed, bool hold = true, bool pal_ = false)
-      : lock(hold), dphi(dphi_), noise{seed}, pal(pal_) {
+  Bursts(double dphi_, uint64_t seed, bool pal_ = false) : dphi(dphi_), noise{seed}, pal(pal_) {
     lock.set_std(pal);
   }
   // `count` more lines like `l`.
@@ -139,21 +136,25 @@ struct Bursts {
   double off() const { return std::fabs(std::remainder(lock.phase() - at(line - 1), 2 * M_PI)); }
 };
 
-// Colour comes back at once after a long stretch of a signal at the noise (the reference's drift, burst_lock.h: an
-// LG G7 stayed grey for 70 s at full strength after one, until a retune). A subcarrier 0.02 rad a line off the
-// nominal (that G7's VTX): clean for half a second, 30 s of bursts a tenth the size of their noise with the sync
-// noisy, then clean again. For each of sixteen runs of noise: colour before, none at the stretch's end, and back
+constexpr uint64_t kSeeds = 0x9e3779b97f4a7c15ull;
+
+// Colour comes back at once after a long stretch of a signal at the noise (an LG G7 stayed grey for 70 s at full strength
+// after one, until a retune: the drift of a reference that followed the noise had walked off). A subcarrier 0.02 rad a
+// line off the nominal (that G7's VTX): clean for half a second, 30 s of bursts a tenth the size of their noise with the
+// sync noisy, then clean again. For each of sixteen runs of noise: colour before, none at the stretch's end, and back
 // within a quarter of a second with the reference on the bursts.
-static void back_after_noise(const char *what, bool hold) {
+static void back_after_noise(bool pal) {
   int64_t slowest = 0;
   double worst = 0;
   bool ok = true;
   for (uint64_t seed = 1; seed <= 16; seed++) {
-    Bursts s(0.02, 0x9e3779b97f4a7c15ull * seed, hold);
+    Bursts s(0.02, kSeeds * seed, pal);
     s.run(kSecond / 2, kClean);
     const bool before = s.lock.on();
+    // (none: PAL's goes off, NTSC's is so pale that nothing is to be seen of it)
+    const float full = s.lock.size();
     s.run(30 * kSecond, kAtNoise);
-    const bool grey = !s.lock.on();
+    const bool grey = !s.lock.on() || s.lock.size() > 10 * full;
     const int64_t took = s.run(kSecond / 2, kClean).took;
     const double e = s.off();
     const bool one = before && grey && took < kSecond / 4 && e < 0.2;
@@ -167,56 +168,146 @@ static void back_after_noise(const char *what, bool hold) {
   }
   CHECK(ok);
   if (shown(ok))
-    std::fprintf(stderr, "  %s: colour back within %lld lines (the slowest of 16 runs), the reference at most %.3f "
-                 "rad off\n", what, (long long)slowest, worst);
+    std::fprintf(stderr, "  30 s through noise%s: colour back within %lld lines (the slowest of 16 runs), the reference "
+                 "at most %.3f rad off\n", pal ? ", PAL" : "", (long long)slowest, worst);
 }
+static void colour_comes_back_after_long_noise() { back_after_noise(false); }
+// PAL's bursts are followed line by line whatever the noise, which makes a random walk of the drift: kDriftMost alone
+// keeps that where the PLL pulls it back from (without it, 9 of the 16 runs stay grey).
+static void and_pals() { back_after_noise(true); }
 
-// With the hold the noise's bursts are averaged, and the drift is kept through a fade and bounded after it: the
-// bound brings the colour back (without it, 3 of the 16 runs stay grey).
-static void colour_comes_back_after_a_long_hold() { back_after_noise("30 s held through noise", true); }
-// Without it they are followed line by line whatever the noise, and the noise makes a random walk of the drift: the
-// bound alone keeps that where line by line pulls it back from (without the bound, 9 of the 16 runs stay grey).
-static void and_without_the_hold() { back_after_noise("30 s of noise without the hold", false); }
-
-// A fade keeps the drift (with the hold): a noisy signal in colour, its bursts averaged, 6000 lines at the noise,
-// and the noisy signal again: back in colour within 400 lines in each of 32 runs of noise (130 on average; a drift
-// that followed the noise through the fade took 500, and 3900 at the slowest).
-static void a_fade_keeps_the_drift() {
-  int64_t slowest = 0;
+// A fade is nothing to the reference: a noisy signal in colour, 6000 lines at the noise, and the noisy signal again: on
+// the bursts within 400 lines in each of 32 runs of noise.
+static void a_fade_is_come_through() {
+  double worst = 0;
   bool ok = true;
   for (uint64_t seed = 1; seed <= 32; seed++) {
-    Bursts s(0.02, 0x9e3779b97f4a7c15ull * seed);
-    s.run(3 * kSecond, kNoisy);
-    const bool before = s.lock.averaging() && s.lock.on();
+    Bursts s(0.02, kSeeds * seed);
+    const double before = s.run(3 * kSecond, kNoisy, kSecond).furthest;
     s.run(6000, kAtNoise);
-    const int64_t took = s.run(kSecond, kNoisy).took;
-    ok = ok && before && took < 400;
-    slowest = std::max(slowest, took);
-    if (!before) std::fprintf(stderr, "  run %llu: no colour before the fade\n", (unsigned long long)seed);
+    const Run r = s.run(kSecond, kNoisy, 400);
+    ok = ok && before < 0.6 && r.furthest < 0.6 && r.grey_until < 400;
+    worst = std::max({worst, before, r.furthest});
   }
   CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  after a fade of 6000 lines: colour back within %lld lines (the slowest of 32 runs)\n",
-                 (long long)slowest);
+  if (shown(ok)) std::fprintf(stderr, "  a fade of 6000 lines: the reference at most %.2f rad off either side of it (32 runs)\n", worst);
 }
 
-// A noisy signal comes into colour, wherever its subcarrier is: bursts as large as their noise, averaged from the
-// start, on the nominal subcarrier and 0.02 and 0.05 rad a line off it, the drift from 0: in colour within 5 s in
-// each of 32 runs of noise. (A drift that only ever followed a mean that held the bursts left 2 or 3 of the 32
-// without colour for good: noise had pushed it off, and kept there the mean never had the bursts back.)
+// A noisy signal comes into colour, wherever its subcarrier is: bursts as large as their noise from the start, on the
+// nominal subcarrier and 0.02, 0.05 and 0.15 rad a line off it (375 Hz), the drift from 0: in colour and on the bursts
+// within a second in each of 32 runs of noise, and from there on.
 static void a_noisy_signal_comes_into_colour() {
-  for (const double dphi : {0.0, 0.02, 0.05}) {
-    int64_t slowest = 0;
+  for (const double dphi : {0.0, 0.02, 0.05, -0.15}) {
+    double worst = 0;
+    int64_t grey = 0;
     for (uint64_t seed = 1; seed <= 32; seed++) {
-      Bursts s(dphi, 0x9e3779b97f4a7c15ull * seed);
-      slowest = std::max(slowest, s.run(5 * kSecond, kNoisy).took);
+      Bursts s(dphi, kSeeds * seed);
+      const Run r = s.run(5 * kSecond, kNoisy, kSecond);
+      worst = std::max(worst, r.furthest);
+      grey = std::max(grey, r.grey_until);
     }
-    const bool ok = slowest < 5 * kSecond;
+    const bool ok = worst < 0.6 && grey < kSecond;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  a noisy signal %.2f rad a line off: in colour within %lld lines (the slowest of 32 "
-                   "runs)\n", dphi, (long long)slowest);
+      std::fprintf(stderr, "  a noisy signal %.2f rad a line off: without colour until line %lld at most, the reference "
+                   "from a second on at most %.2f rad off (32 runs)\n", dphi, (long long)grey, worst);
   }
+}
+
+// ---------------------------------------------------------------------------------------- the subcarrier jumps
+
+// The subcarrier is elsewhere from one line to the next (another camera, a camera switched on again, samples lost), by
+// each 16th of a turn in turn. Lines until the reference is within 0.5 rad of it for good:
+//  - a clean signal, whether the decoder has said so (moved()) or not;
+//  - a noisy one that it has said so of, and one it has not: that the search finds.
+static void a_subcarrier_that_jumps_is_followed() {
+  struct Case {
+    const char *what;
+    const Lines &like;
+    bool told;
+    int64_t within;
+  };
+  for (const Case &c : {Case{"clean, told", kClean, true, 40}, Case{"clean, not told", kClean, false, 80},
+                        Case{"noisy, told", kNoisy, true, 600}, Case{"noisy, not told", kNoisy, false, 6000}}) {
+    int64_t slowest = 0;
+    for (int k = 1; k < 16; k++) {
+      Bursts s(0.02, kSeeds * k);
+      s.run(kSecond, c.like);
+      s.jump = 2 * M_PI * k / 16;
+      if (c.told) s.lock.moved();
+      int64_t last = 0;
+      for (int64_t li = 0; li < kSecond; li++) {
+        s.run(1, c.like);
+        if (s.off() > 0.5) last = li + 1;
+      }
+      slowest = std::max(slowest, last);
+    }
+    CHECK(slowest < c.within);
+    if (shown(slowest < c.within))
+      std::fprintf(stderr, "  a jump of the subcarrier (%s): followed within %lld lines (the slowest of 15 jumps)\n",
+                   c.what, (long long)slowest);
+  }
+}
+
+// Reflections turn a clean signal's bursts for some tens of lines and let them go again, by as much as a radian and a
+// half: that is no jump. The reference is back within 0.3 rad 100 lines after each of twenty such spells, and never takes
+// the picture's colour half a turn round.
+static void bursts_turned_for_a_while_are_no_jump() {
+  Bursts s(0.02, kSeeds);
+  s.run(kSecond, kClean);
+  double after = 0, most = 0;
+  for (int spell = 0; spell < 20; spell++) {
+    for (int li = 0; li < 40; li++) {
+      s.jump = (spell % 2 ? 1.5 : -1.5) * std::sin(M_PI * li / 40);
+      s.run(1, kClean);
+      most = std::max(most, std::fabs(std::remainder(s.lock.phase() - 0.02 * static_cast<double>(s.line - 1), 2 * M_PI)));
+    }
+    s.jump = 0;
+    s.run(100, kClean);
+    after = std::max(after, s.off());
+    s.run(200, kClean);
+  }
+  CHECK(after < 0.3 && most < 1.5);
+  if (shown(after < 0.3 && most < 1.5))
+    std::fprintf(stderr, "  bursts turned by 1.5 rad for 40 lines at a time: the reference up to %.2f rad with them, %.2f "
+                 "100 lines later\n", most, after);
+}
+
+// ---------------------------------------------------------------------------------------- a camera without colour
+
+// How strong the picture's colour is drawn, of what it is with a clean signal's bursts of 0.25 MHz.
+static double strength(const BurstLock &b) { return b.on() ? 0.25 / b.size() : 0; }
+
+// A camera that sends no burst: grey, however noisy it gets (the noise in its place is no colour), from the start and after
+// one with colour. And a noisy signal that has a burst, as large as its noise, keeps most of its colour.
+static void a_camera_without_colour_stays_grey() {
+  const auto most = [](Bursts &s, const Lines &l, int64_t lines) {
+    double m = 0;
+    for (int64_t k = 0; k < lines; k++) {
+      s.run(1, l);
+      m = std::max(m, strength(s.lock));
+    }
+    return m;
+  };
+  double from_start = 0, after = 0, coloured = 1;
+  for (uint64_t seed = 1; seed <= 8; seed++) {
+    for (const Lines &l : {Lines{60, 0, 0.003, 4.5e-5f}, Lines{20, 0, 0.08, 0.032f}, Lines{2, 0, 0.25, 0.3125f}}) {
+      Bursts s(0.02, kSeeds * seed);
+      from_start = std::max(from_start, most(s, l, 2 * kSecond));
+      Bursts t(0.02, kSeeds * seed);
+      t.run(kSecond, kClean);
+      t.run(kSecond / 4, l);
+      after = std::max(after, most(t, l, 2 * kSecond));
+    }
+    Bursts s(0.02, kSeeds * seed);
+    s.run(kSecond, kNoisy);
+    for (int64_t k = 0; k < kSecond; k++) s.run(1, kNoisy), coloured = std::min(coloured, strength(s.lock));
+  }
+  const bool ok = from_start < 0.25 && after < 0.25 && coloured > 0.6;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  no burst: colour at most %.2f as strong as it would be, %.2f after a camera with colour; a "
+                 "burst as large as its noise: %.2f and over\n", from_start, after, coloured);
 }
 
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
@@ -236,11 +327,11 @@ constexpr int64_t kPalSettled = 1000;               // lines into a run: the ref
 // every V switch read wrong.) And a reference that is right holds through noise: five seconds of bursts with a phase
 // noise of 0.4 rad, in colour all the way, and never as much as a quarter turn off.
 static void a_pal_reference_is_not_held_half_a_turn_off() {
-  constexpr uint64_t kSeed = 0x9e3779b97f4a7c15ull;
+  constexpr uint64_t kSeed = kSeeds;
   int64_t slowest = 0, stuck = 0;
   double worst = 0;
   for (int k = 0; k < 64; k++) {
-    Bursts s(0.02, kSeed, true, true);
+    Bursts s(0.02, kSeed, true);
     const Run first = s.run(kPalSecond / 2, kPalClean);
     const bool before = s.lock.on() && first.v_wrong_until < 100;
     s.line += 1000;
@@ -261,7 +352,7 @@ static void a_pal_reference_is_not_held_half_a_turn_off() {
     std::fprintf(stderr, "  PAL, 64 jumps of the subcarrier: %lld left without colour or with the V switch wrong for "
                  "the whole second; right again within %lld lines, the reference then at most %.3f rad off\n",
                  (long long)stuck, (long long)slowest, worst);
-  Bursts shaky(0.02, kSeed, true, true);
+  Bursts shaky(0.02, kSeed, true);
   shaky.run(kPalSecond / 2, kPalClean);
   const Run r = shaky.run(5 * kPalSecond, kPalShaky, kPalSettled);
   const bool steady = r.grey_until == 0 && r.furthest < M_PI / 2;
@@ -276,10 +367,13 @@ static const TestCase kCases[] = {
     KP_CASE(a_moderately_noisy_signal_has_calm_colour),
     KP_CASE(the_noise_filter_goes_by_the_colours_own_noise),
     KP_CASE(the_colour_goes_by_its_bursts_as_well),
-    KP_CASE(colour_comes_back_after_a_long_hold),
-    KP_CASE(and_without_the_hold),
-    KP_CASE(a_fade_keeps_the_drift),
+    KP_CASE(colour_comes_back_after_long_noise),
+    KP_CASE(and_pals),
+    KP_CASE(a_fade_is_come_through),
     KP_CASE(a_noisy_signal_comes_into_colour),
+    KP_CASE(a_subcarrier_that_jumps_is_followed),
+    KP_CASE(bursts_turned_for_a_while_are_no_jump),
+    KP_CASE(a_camera_without_colour_stays_grey),
     KP_CASE(a_pal_reference_is_not_held_half_a_turn_off),
 };
 

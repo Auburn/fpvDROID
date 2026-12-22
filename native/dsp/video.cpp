@@ -52,7 +52,7 @@ public:
           const std::atomic<PictureOpts> &picture)
       : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
         drawer(o.width, fs, filter_colour),
-        sep(LineSeparator::make(fs, o.width, filter_colour, o.half_floats && half::cpu_has_fp16())), burst(o.hold),
+        sep(LineSeparator::make(fs, o.width, filter_colour, o.half_floats && half::cpu_has_fp16())),
         filt(fs, o.colour), snap(filt), clock(fs), flip(fs),
         out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
         pic_levels(fs), hold(fs, o.coast ? o.coast_s : 0) {
@@ -247,6 +247,8 @@ private:
   // fpvDROID: re-phase instead of re-acquire. After a jump in the signal (stream restart, a dropped bank)
   // the hsyncs keep coming, one line apart, but outside the PLL's window. A run of them on a steady grid
   // while the PLL freewheels moves the line grid onto them within a few lines.
+  static constexpr double kEvenUs = 0.3;
+  static constexpr int kHeldRun = 12;
   int miss_run = 0, stray_run = 0;
   double last_stray = -1;
   uint64_t rephases = 0;
@@ -544,6 +546,7 @@ private:
   void restart_acquisition() {
     losses++;
     acquiring = true;
+    burst.moved();
     acq_n = 0;
     flip.restart();
     lines = lines_locked = 0;
@@ -671,14 +674,14 @@ private:
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
   // colour, and the reference its colour is drawn against.
   LineColour colour(const std::optional<Burst> &b, bool locked) {
-    // (in colour: a line whose hsync was found, or one the hold has the start of, for a noisy signal's colour)
-    const bool wanted = o.colour && (locked || (hold.holding() && burst.averaging()));
+    // (in colour: a line whose hsync was found, or one the hold has the start of all the same)
+    const bool wanted = o.colour && (locked || (o.hold && burst.every_line()));
     LineColour c;
     c.on = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, c.v_switched);
     c.phase = burst.phase();
     c.size = burst.size();
-    if (c.on) c.calm = burst.calm();
-    if (c.on && pic.noise_filter) c.noise = burst.noise();
+    if (c.on) c.calm = burst.calm(), c.noise = burst.noise();
+    if (!pic.noise_filter) c.noise.filter = 0;
     return c;
   }
 
@@ -798,6 +801,7 @@ private:
     if (v.levels) levels.set(v.levels->tip, v.levels->blank);
     if (v.rephased) {  // the signal had moved, and the grid is on it again
       rephases++;
+      burst.moved();
       stream_epoch++;
       rhythm.doubt();
       vert.reset();
@@ -862,10 +866,15 @@ private:
       return;
     }
     // an hsync-width pulse off the grid: noise, an equalising pulse, or the picture has jumped
-    if (last_stray >= 0 && std::fabs(edge - last_stray - T) < 0.03 * T) stray_run++;
+    // The line period known (LineHold::period), a jump's hsyncs come a line apart to kEvenUs; and noise has one pulse
+    // after another nearly so now and then, so while the hold carries the lines there it takes kHeldRun of them.
+    // (MEASURED on one weak flight, 6 of them to 3 % of a line: six re-phases, none of them right.)
+    const bool known = hold.period().has_value();
+    if (last_stray >= 0 && std::fabs(edge - last_stray - T) < (known ? kEvenUs * 1e-6 * fs : 0.03 * T)) stray_run++;
     else stray_run = 1;
     last_stray = edge;
-    if (stray_run >= 6 && miss_run >= 4) {
+    if (stray_run >= (known && hold.holding() ? kHeldRun : 6) && miss_run >= 4) {
+      burst.moved();
       rephases++;
       stream_epoch++;
       if (faint()) rhythm.doubt();
