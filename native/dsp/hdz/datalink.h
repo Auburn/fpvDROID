@@ -29,6 +29,8 @@ class DataLink {
   // carriers -9, -10, -11 of one symbol, equalized as the picture's cells are (points on the diagonals)
   void push(const std::complex<float> *c);
   const Osd &osd() const { return osd_; }
+  // The state of the data link before this one, on the same VTX: its screen and counts go on in this one.
+  void set_osd(const Osd &o) { osd_ = o, osd_.status_repeats = 0; }
 
  private:
   void cell(float su, float sv);
@@ -39,8 +41,8 @@ class DataLink {
 
   // Viterbi (K = 7, outputs 133 and 171 octal per input bit), decided 64 cells back, a block's worth at a time
   static constexpr int HIST = 256, LAG = 64;
-  float pm_[64];
-  uint64_t hist_[HIST];  // per cell: bit s = state s was reached from its upper predecessor
+  alignas(16) float pm_[2][64];  // the states' metrics, before a cell and after it by turns: pm_[n_ & 1] are the latest
+  uint32_t hist_[HIST][2];  // per cell: which states were reached from their upper predecessor (datalink.cpp, upper)
   uint64_t n_ = 0;       // cells taken in
   // blocks of 128 bits
   bool synced_ = false;

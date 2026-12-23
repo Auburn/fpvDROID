@@ -225,6 +225,7 @@ HdzLevel::Looked HdzWatch::came(const uint8_t *words, size_t pairs, double t_sam
   if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
     _sel.process(_iq.data(), iq_b, pairs, _fe_locked, _fe_reading);
     _active = _sel.active();
+    for (int t = 0; t < 2; t++) _signal[t] = static_cast<float>(_sel.signal(t));
     _switches = _sel.switches();
   }
   // A front end locks only to its own band's symbols, so a watch of the other band never locks: while it has no lock,
@@ -314,7 +315,7 @@ void HdzWatch::resample_b_loop() {
       to_front_end(std::move(blk));
       load.add(since_s(t0));
     }
-    if (load.second() > 0 && cores.look()) _repins++;
+    if (cores.look(load.second() > 0, _bq.size() > kBQueue / 2)) _repins++;
   }
 }
 
@@ -354,9 +355,12 @@ void HdzWatch::frontend_loop() {
                 "ms, dropped %llu", gap * 1e3, depth, kFrontEndQueue, load.busy_s() * 1e3, load.span_s() * 1e3,
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
-      if (!fe)
+      if (!fe) {
         fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, blk.y_b.empty() ? 1 : 2, _setup.band,
                                              hdz::kDcCornerHz);  // (the banks came through the adapter's DC filter)
+        std::lock_guard<std::mutex> l(_sm);
+        fe->set_osd(_osd);  // (after a stall: the OSD stays on the picture)
+      }
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
       fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data(), blk.lost);
@@ -397,8 +401,7 @@ void HdzWatch::equalize_loop() {
   boost_thread("hdz equalizer");
   CoreKeeper cores("hdz equalizer", _setup.fast_cores);
   Load load(_load_eq);
-  uint64_t link_packets = 0;  // of the front end whose data link _osd holds
-  const void *link_fe = nullptr;
+  uint64_t link_packets = 0;  // _osd's
   std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
   double t_sampled = 0;                      // the batch in hand's
   // The decoder is behind: a strip joins the one before it while that is still queued (its rows follow that one's),
@@ -432,15 +435,15 @@ void HdzWatch::equalize_loop() {
       b.fe->set_strips(_set.strips ? kHdzStripRows : 0);
       b.fe->set_doubt(_set.hide);  // (the cells' doubts are for hiding alone)
       b.fe->equalize(std::move(b.syms), on_cells, done);  // (it keeps the batch a few rounds: hdz::EqIn)
-      if (const hdz::Osd &o = b.fe->osd(); o.packets != link_packets || b.fe.get() != link_fe) {
+      if (const hdz::Osd &o = b.fe->osd(); o.packets != link_packets) {
         std::lock_guard<std::mutex> l(_sm);
-        _osd = o, link_packets = o.packets, link_fe = b.fe.get();
+        _osd = o, link_packets = o.packets;
       }
       load.add(since_s(ta));
       b.fe.reset();
       for (auto &v : done) _epool.give(std::move(v));
     }
-    if (load.second() > 0 && cores.look()) _repins++;
+    if (cores.look(load.second() > 0, _eq.size() > kBehind)) _repins++;
   }
 }
 
@@ -477,7 +480,7 @@ void HdzWatch::decode_loop() {
           std::lock_guard<std::mutex> l(_sm);
           osd = _osd;
         }
-        out.layer = osd_layer.update(_set.osd, osd, m.w, m.h);
+        out.layer = osd_layer.update(_set.osd, osd);
       }
       _frames(out);
       if (finished) {  // (a frame is counted at its last rows)
@@ -488,10 +491,11 @@ void HdzWatch::decode_loop() {
       load.add(since_s(ta));
       _cpool.give(std::move(f.cells));
     }
-    if (const double dt = load.second(); dt > 0) {
+    const double dt = load.second();
+    if (cores.look(dt > 0, _dq.size() > 1)) _repins++;  // (a strip or a frame waits as a rule, two when it is behind)
+    if (dt > 0) {
       _fps = static_cast<float>((decoded - decoded_at_last) / dt);
       decoded_at_last = decoded;
-      if (cores.look()) _repins++;
     }
   }
 }
@@ -517,10 +521,11 @@ HdzWatch::Status HdzWatch::status() const {
   s.snr_db[0] = s.fe.ant_snr_db[0], s.snr_db[1] = s.fe.ant_snr_db[1];
   if (s.active >= 0 && s.fe.ants > 0) {
     // Best: the front end reads the antenna in use alone. The idle one's figure is an estimate: that reading moved by
-    // the two levels' ratio (what the selector compares). None without a reading or a level.
-    const double r = s.fe.ant_snr_db[0], lv[2] = {_level_a, _level_b};
-    const double idle = r > 0 && lv[0] > 0 && lv[1] > 0 ? r + 20 * std::log10(lv[!s.active] / lv[s.active]) : 0;
-    s.snr_db[s.active] = static_cast<float>(r), s.snr_db[!s.active] = static_cast<float>(idle);
+    // how much further the other's signal is over its own noise (what the selector goes by). None without a reading or a
+    // signal.
+    const float r = s.fe.ant_snr_db[0], used = _signal[s.active], idle = _signal[!s.active];
+    s.snr_db[s.active] = r;
+    s.snr_db[!s.active] = r > 0 && used > 0 && idle > 0 ? std::max(0.f, r + 10 * std::log10(idle / used)) : 0;
   }
   s.undecoded = hdz::undecoded_mode(_osd);
   s.aspect = hdz::picture_aspect(*s.fe.mode, _osd);

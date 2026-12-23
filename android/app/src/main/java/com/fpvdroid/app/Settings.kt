@@ -86,7 +86,7 @@ class Settings(private val prefs: SharedPreferences) {
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')
-    // dvr: Auto-record starts a clip when a picture locks and saves it when the picture fades
+    // dvr: Auto-record starts a clip when a picture locks and saves it when the picture stays away
     var autoRecord by pref("auto_record", false)
     var dvrOsd by pref("dvr_osd", true)                      // HDZero's OSD in the clips (else on screen only)
     // the phone's microphone in the clips: on only while Android allows it (MainActivity sees to that)
@@ -137,6 +137,8 @@ class Settings(private val prefs: SharedPreferences) {
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
+    // the newest release not to be told of again (UpdatePopup), as a versionCode (0: none)
+    var updateSkipped by pref("update_skipped", 0)
 
     /** The channel picked is [ch]; on none, the frequency [mhz] itself (a transmitter off every channel); as HDZero or not. */
     fun choose(ch: Channel?, mhz: Double, hdz: Boolean) {

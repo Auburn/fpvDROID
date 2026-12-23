@@ -29,6 +29,18 @@
     <!-- for a screen reader: the small picture at the foot of the rail, which closes the menu -->
     <string name="close_menu">Close menu</string>
 
+    <!-- ======================================================================== a newer release, at the app's start -->
+    <!-- %1$s: its version ("1.3.0") -->
+    <string name="update_title">fpvDROID %1$s is out</string>
+    <!-- %1$s: the version installed -->
+    <string name="update_detail">You have %1$s. Your settings are kept.\nUpdate downloads it in your browser: open it there to install.</string>
+    <string name="update">Update</string>
+    <string name="update_skip">Skip this version</string>
+    <!-- for a screen reader: the cross that closes it until the next start -->
+    <string name="close">Close</string>
+    <!-- %1$s: the web page the releases are on -->
+    <string name="update_no_browser">No app on this phone opens web pages. The new version is at %1$s.</string>
+
     <!-- ======================================================================== shared by several tabs -->
     <string name="choice_auto">Auto</string>
     <string name="system_analog">Analog</string>
@@ -281,7 +293,7 @@
 
     <!-- ======================================================================== DVR tab -->
     <string name="dvr_auto_record">Auto-record</string>
-    <string name="dvr_auto_record_detail">Start recording when signal locks, save it when drops</string>
+    <string name="dvr_auto_record_detail">Start recording when signal locks, save once it is lost for 10 seconds</string>
     <string name="dvr_record_osd">HDZero: Record OSD</string>
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
     <string name="dvr_mic">Record microphone</string>
@@ -348,9 +360,11 @@
     <string name="save">Save</string>
     <!-- said when a clip has been saved -->
     <string name="dvr_saved">Saved %1$s</string>
-    <!-- the same (%1$s), where the microphone was to be recorded and could not be, or not all the way -->
+    <!-- the same, of a clip that ended by itself: %1$s says why, as in dvr_failed; %2$s is the file -->
+    <string name="dvr_cut_short">DVR: %1$s. Saved %2$s</string>
+    <!-- either of the two (%1$s), where the microphone was to be recorded and could not be, or not all the way -->
     <string name="dvr_mic_failed">%1$s. The microphone failed: sound is missing</string>
-    <!-- either of them or dvr_failed (%1$s), where the recorder fell behind -->
+    <!-- one of the three or dvr_failed (%1$s), where the recorder fell behind -->
     <plurals name="dvr_frames_dropped">
         <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
         <item quantity="other">%1$s (%2$d DVR frames dropped)</item>
@@ -365,6 +379,7 @@
     <string name="dvr_encoder_refused">Cannot submit picture to encoder</string>
     <string name="dvr_encoder_stuck">Encoder timed out finishing the clip</string>
     <string name="dvr_no_pictures">No complete pictures to save</string>
+    <string name="dvr_storage_low">The phone\'s storage is almost full</string>
 
     <!-- ======================================================================== the status
          A headline over the small picture in the rail, the detail along the top of the menu (and over the picture

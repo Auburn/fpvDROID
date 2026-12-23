@@ -402,6 +402,13 @@ static void on_a_real_thread() {
       CHECK(mask_now() == two);
       CHECK(!keeper.look());
     }
+    // between two looks that are due it looks when it falls behind, once
+    android();
+    CHECK(!keeper.look(false, false) && mask_now() == all);
+    CHECK(keeper.look(false, true) && mask_now() == two);
+    android();
+    CHECK(!keeper.look(false, true) && mask_now() == all);  // (behind still)
+    CHECK(!keeper.look(false, false) && keeper.look(false, true) && mask_now() == two);
     // pinned by its owner to one of its cores: left there
     CHECK(set_mask(0, one));
     CHECK(!keeper.look());

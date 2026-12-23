@@ -57,6 +57,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private lateinit var dvr: DvrControl
     private lateinit var dev: DevTools
     private lateinit var link: UsbLink
+    private lateinit var updates: UpdatePopup
 
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
@@ -153,6 +154,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         loadOsdFont()
         engine.setBackdrop(true, true)
         buildUi()
+        updates = UpdatePopup(this, settings, ui, engine::log)
+        updates.check { !menu.pictureFull }   // (as it is behind an open menu while a View slider is held)
         dvr.findEncoders()
         matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
@@ -300,6 +303,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onDestroy() {
         dvr.close()
         dev.close()
+        updates.close()
         ui.removeCallbacksAndMessages(null)
         link.stop()
         super.onDestroy()
@@ -968,6 +972,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun closeMenu() {
         if (!menu.isOpen) return
+        updates.close()   // it comes up over the menu the app starts with, never over the picture
         menu.close()   // all but its status line, which stays over the picture while it has something to say
         tellRefresh()   // from here on the screen's rate is the one it flies at
         menuAuto = false

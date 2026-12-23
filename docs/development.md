@@ -184,7 +184,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
-  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
+  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching (one
+  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
@@ -311,7 +312,9 @@ adapter is no longer listed, it is a failure like any other: the menu, a wait, a
 out the advice to unplug it and plug it back in. A stream restart, which is what a fault costs that the stream
 cannot get over in place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or
 two instead), leaves a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at
-most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
+most twice a second, and the decoder is told, so that it takes the next field where it finds it and not where the
+stream before had it due (`AnalogDecoder::restarted`). While watching it also says when the phone is not keeping up, and
+what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
 the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
 four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
@@ -391,10 +394,16 @@ and up to four weaker signals were looked at and passed over.
 **Record** at the top right of the full-screen picture starts an MP4 once NTSC, PAL or an HDZero mode the
 decoder takes has locked (`VideoStd`, `RadioStatus.kt`: the HDZero modes of one raster and rate are one; the clip's
 rasters for each are `DvrFormat.sizes`).
-The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
+The DVR tab's Auto-record (off by default) starts and stops clips on the signal (`DvrControl.kt`). The UI's status
 poll requires a second of continuous lock to auto-start. The renderer publishes a generation
-when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
-the clip. A manual stop or encoder failure suppresses another automatic attempt on the same feed. With
+when a picture arrives or starts fading to its no-signal card (no frame for 1.2 s), so a loss between polls still
+restarts that second. Auto-record makes one clip of a reception. Both are over once the picture has been away for 10 s,
+at once when it is back in another standard or HDZero mode, and when the radio sends it elsewhere (below; opening the
+adapter again after a USB fault is that too, though it takes only seconds). Until then the clip goes on through every
+loss, and one that was stopped by hand or failed is not followed by another. The 10 s count from when the picture
+leaves the screen. For analog that can be 5 s after the signal has gone, as the decoder coasts (`DecoderOpts::coast_s`),
+and the snow of those seconds is in the clip. After it nothing goes into the encoder, and the pictures have their
+capture times: a player holds the last one over a gap, and a clip stopped during a loss ends with its last picture. With
 Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
 Movies/fpvDROID (MediaStore; the app asks for no media permission, so only the clips this install made)
 when it opens, when the app comes back and after each save, and its Open shows the folder in the phone's
@@ -448,17 +457,21 @@ missing; `fill`: the missing lines sent; `release`), so `kp_dvr_share_tests` run
 context has the GPU's low priority, and a width that stays as it is is copied instead of resampled. The clip-end log
 counts the pictures of each kind and the MiB uploaded. A full ring drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
-pending MediaStore file in Movies/fpvDROID. The radio's own calls that send the picture elsewhere (a scan,
+pending MediaStore file in Movies/fpvDROID. After the first picture an error only ends the clip: it is finalized with what
+it has, and the message says why it ended (`DvrClip.drain`); only one that cannot be finalized is deleted. Less than 300 MB
+free on the phone, looked at once a second, is such an error, and starts no clip: a full disk can cost the whole file, as
+Android 10's muxer does not say that its writes fail. The radio's own calls that send the picture elsewhere (a scan,
 another channel, a sweep, a stream test, idle, the radio closed: disconnecting, or leaving the app) end the clip
 natively before they act (`end_dvr_clip`), and so does a picture of another size (a change of standard, or of
 HDZero mode). The same channel tuned again for a setting (the sample rate, tuning beside the channel) keeps it, an
 HDZero one too. The debug IQ recording for
 `kp_replay` is separate.
 
-HDZero's OSD is the app's own drawing, and it is not in the pictures: the decode thread keeps it as a layer of the
-picture's size beside them (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`, `osd_draw.h`), drawing again only the
-rows of characters that changed, and every frame names it (`Frame::layer`). The screen and the DVR's worker each keep
-a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it on the picture
+HDZero's OSD is the app's own drawing, and it is not in the pictures: the decode thread keeps it as a layer beside them,
+the goggles' own 1280 × 720 screen with their font's pixels as they are (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`,
+`osd_draw.h`), drawing again only the rows of characters that changed, and every frame names it (`Frame::layer`). The
+screen and the DVR's worker each keep
+a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it over the whole picture
 in the shader that draws it: the screen always (`video_renderer.cpp`, a program of its own with one more sample a
 pixel; pictures without a layer, analog's among them, are drawn with the program they always were), the worker in a
 clip that records it (the DVR tab's HDZero: Record OSD, on by default, as it stands when the clip starts:
@@ -466,13 +479,14 @@ clip that records it (the DVR tab's HDZero: Record OSD, on by default, as it sta
 GPU once, without the OSD, and a clip with or without it is made from the same copy of the screen's texture.
 The decode thread waits for neither of the two: it draws a row of characters only while none is taking the layer's
 lines, else with its next frame (`PictureLayer::draw`), and the two take theirs side by side.
-`kp_hdz_tests` `the_osd_layer_follows_the_screen`: through changes of rows, grid, size and font the layer is what
-`OsdPainter` draws on a clear picture, with no more than the changed rows' lines sent. `kp_hdz_watch_tests`
+`kp_hdz_tests` `the_osd_layer_follows_the_screen`: through changes of rows, grid and font the layer is what
+`OsdPainter` draws on a clear screen, with no more than the changed rows' lines sent. `kp_hdz_watch_tests`
 `the_osd_is_a_layer_over_the_pictures`: from a test VTX whose data link sends an OSD character (`hdz_tx.h`
 `Options::osd_char`), whole frames and strips, the pictures kept are those of a watch that shows no OSD, and the
 frames have the layer. `kp_dvr_share_tests`: on a GPU, the layer laid on by the screen's shader and by the worker's
-is the characters written into the picture's own pixels (at the picture's size the same; enlarged or resized the
-same where no character is near). An analog OSD is in the signal itself.
+is the characters written into the picture's own pixels (a layer of the picture's size, at that size, the same; enlarged or
+resized the same where no character is near), and one of another size lies over all of the picture. An analog OSD is in
+the signal itself.
 
 Seen on the G7 (Adreno 630, driver V@415; 2026-12-16, 720p60 with a flight controller's OSD): the picture whole and
 the OSD on it with front-buffer drawing, idle and recording, with Vsync on and in the menu's preview; in the clip
@@ -1673,8 +1687,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 - **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
   (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen with the goggles' font, which
   the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)), as a
-  layer of the picture's size that the GPU lays on it ([Android DVR](#android-dvr)): it is wherever the picture is
-  (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
+  layer that the GPU stretches over the picture ([Android DVR](#android-dvr)): it is wherever the picture is
+  (fitted, cropped, goggles, the preview). It stays through a lost lock and a stalled stream (the VTX sends each row
+  about once a second). The goggles put the 50 × 18
   grid on a 1280 × 720 screen, wider than a 4:3 picture: here it is squeezed to the picture's width, and stretched
   back with a 16:9 camera's picture (over a 4:3 one its characters stay narrower than on the goggles).
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
@@ -1683,7 +1698,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming; and HDZero's
   own `"aspect"`, the shape to show it at, under Modes) and
   `"antennas"` (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an
-  estimate from the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each
+  estimate, by how far each is over its own noise floor). Then the detail under `"hdz"` (lock, the mode, carrier, clock,
+  EVM, frames, each
   antenna's signal over noise, level, each thread's load and its queue's drops since the decoder was made) and
   `"link"` (packets, the flight controller's name, the OSD's size). What its queues lose is in the top-level
   `"decode_dropped"` too, which counts both systems' losses after the DSP thread since the adapter was opened: the
@@ -1752,7 +1768,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
   watch's banks, both antennas made one stream (`radio_watch.cpp`), and that through the demod thread and the decode
-  thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`); the gain, whose it is and how a change
+  thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`; how much waits in them, and for the DSP thread,
+  when a thread falls behind: `Backlog`, `thread_queue.h`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
   combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
   weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`); when 40 MS/s gives way to 20
@@ -1787,8 +1804,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
-  `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` + `DvrSound` (the encoders and the MP4), `DvrPage` (its tab),
-  `DvrFolder` (the clips' folder: counted, opened).
+  `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` + `DvrSound` (the encoders and the MP4), `DvrPage`
+  (its tab), `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup` (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
@@ -1839,7 +1856,8 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK.
+gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
+published as the latest release. Only builds signed with the release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,
@@ -1941,7 +1959,8 @@ the processing threads on any core (from the next open; by default they are kept
 cores, where they fall behind). Kept, not put there once: Android takes a thread's cores off it whenever it
 moves the app to another of its groups of cores, which it does when the app leaves the screen and again when it
 returns, and while the app is not in front its group has the slow cores only. So each thread looks once a
-second whether it still has its cores and asks for them again when Android has changed them. The log then says
+second, and at once when it falls behind its queue, whether it still has its cores and asks for them again when Android
+has changed them. The log then says
 `dsp thread on cores 4,5,6,7 again (the OS had it on 0-7)` (or, once, `dsp thread on cores 4,5,6,7: Invalid
 argument (the OS has it on 0-3)` while the app is not in front), and the status counts the times the DSP,
 demod and decode threads got their cores back as `cores put back` (`"cores_back"`): as a rule three for a trip out of
@@ -2089,6 +2108,7 @@ KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769 
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 KP_SIM_PORT_RESETS=1 build/desktop/kp_sim --watch 5769   # ... each for a reset of the USB port: it stays at 40 MS/s too
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_GAIN_DB=30 build/desktop/kp_sim --watch 5769   # the recording taken at 30 dB, its samples following the gain: too strong at 30, right at 15, where the app's own gain stays
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height

@@ -1,7 +1,5 @@
 #include "fallback_policy.h"
 
-#include <algorithm>
-
 #include "log.h"
 
 namespace kp {
@@ -70,11 +68,9 @@ void FallbackPolicy::watch_ended() {
   forget();
 }
 
-// Evidence towards a fallback is only taken at 40 MS/s, after the grace, in a watch that may fall back, and while
-// falling back is still allowed.
-bool FallbackPolicy::counts(int64_t now_ms, double fs) const {
-  return fs == 40e6 && _may_fall_back && !_disabled && now_ms - _t0_ms >= kGraceMs;
-}
+// Evidence towards a fallback is only taken at 40 MS/s, in a watch that may fall back, and while falling back is still
+// allowed.
+bool FallbackPolicy::counts(double fs) const { return fs == 40e6 && _may_fall_back && !_disabled; }
 
 void FallbackPolicy::fall_back(Fallback to) {
   if (_fb != Fallback::Held) _fb = to;  // a held fallback stays held, whatever else is seen
@@ -83,7 +79,7 @@ void FallbackPolicy::fall_back(Fallback to) {
 
 bool FallbackPolicy::stream_restarted(int64_t now_ms, double fs) {
   std::lock_guard<std::mutex> l(_m);
-  if (!counts(now_ms, fs)) return false;
+  if (!counts(fs) || !past_grace(now_ms)) return false;
   _restarts.push_back(now_ms);
   while (now_ms - _restarts.front() > kWindowMs) _restarts.pop_front();
   if (static_cast<int>(_restarts.size()) < kFaults) return false;
@@ -111,21 +107,19 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   }
   _marks.push_back({now_ms, lost_total, lost_busy});
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
-  // the rule that lets one spell pass, on the same polls: only heard in the log line below
-  const bool kept_up = fs == 40e6 && _may_fall_back && !_disabled &&
-                       _spells.poll(now_ms, lost_total, now_ms - _t0_ms >= kGraceMs);
-  if (!counts(now_ms, fs)) return false;
-  // from the first poll after the grace: what the grace itself lost is not held against the stream
-  const auto from = std::find_if(_marks.begin(), _marks.end(),
-                                 [&](const Mark &m) { return m.ms - _t0_ms >= kGraceMs; });
-  const uint64_t lost = lost_total - from->lost;
-  if (lost < static_cast<uint64_t>(kDrops)) return false;
-  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: watching at 20 MS/s from now on (%s)",
-          static_cast<unsigned long long>(lost), (now_ms - from->ms) / 1000.0,
-          kept_up ? "kept up: a spell after another, or a heavy one"
-                  : "one spell, which LostBlocksRule would let pass");
-  fall_back(Fallback::Evidence);
-  return true;
+  if (!counts(fs)) return false;
+  using Says = LostBlocksRule::Says;
+  const Says says = _spells.poll(now_ms, lost_total, past_grace(now_ms));
+  if (says == Says::Nothing) return false;
+  const bool fall = says == Says::FallBack;
+  const Mark &from = _marks.front();
+  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", static_cast<unsigned long long>(lost_total - from.lost),
+          static_cast<double>(now_ms - from.ms) / 1000.0,
+          fall                    ? "watching at 20 MS/s from now on"
+          : says == Says::InGrace ? "a spell in the watch's first 10 s, noted"
+                                  : "one spell, let pass (another within 40 s goes to 20 MS/s)");
+  if (fall) fall_back(Fallback::Evidence);
+  return fall;
 }
 
 void FallbackPolicy::receiver_stopped(Stopped why, bool watching, double fs) {

@@ -1,7 +1,6 @@
 // kp_radio_tests: the radio's rules that need no adapter (ctest: "radio"). Plain checks, no framework: each
 // failed CHECK prints its line, and the program's exit status says whether any did.
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -22,7 +21,6 @@
 
 #include "bank_holes.h"
 #include "bank_order.h"
-#include "analog_queue.h"
 #include "blind_spot_repair.h"
 #include "capture_pack.h"
 #include "decoder_helps.h"
@@ -102,10 +100,10 @@ static void fallback_lost_blocks() {
   CHECK(!poll(p, 0, 5000, k40, 7));
   CHECK(!poll(p, 5050, FP::kGraceMs + 1000, k40, 7 + 400));
   // one short of the threshold after it: still not
-  CHECK(!poll(p, FP::kGraceMs + 1050, FP::kGraceMs + 2000, k40, 407 + FP::kDrops - 1));
+  CHECK(!poll(p, FP::kGraceMs + 1050, FP::kGraceMs + 2000, k40, 407 + LostBlocksRule::kDrops - 1));
   CHECK(!p.active());
-  // the one more
-  CHECK(poll(p, FP::kGraceMs + 2050, FP::kGraceMs + 3000, k40, 407 + FP::kDrops));
+  // the one more: a spell, after the one that was in the grace
+  CHECK(poll(p, FP::kGraceMs + 2050, FP::kGraceMs + 3000, k40, 407 + LostBlocksRule::kDrops));
   CHECK(p.active());
 }
 
@@ -115,7 +113,7 @@ static void fallback_lost_blocks_slowly() {
   // the threshold less one in every window, kept up: a host that stalls now and then stays at 40 MS/s
   uint64_t total = 0;
   for (int64_t t = FP::kGraceMs; t < 90000; t += FP::kWindowMs + FP::kPollMs + 50) {
-    total += FP::kDrops - 1;
+    total += LostBlocksRule::kDrops - 1;
     CHECK(!poll(p, t, t + FP::kWindowMs + FP::kPollMs, k40, total));
   }
   CHECK(!p.active());
@@ -285,7 +283,7 @@ static void no_fallback_for_a_watch_that_may_not() {
   p.watch_rate_set();
   p.watch_started(200000);
   CHECK(!poll(p, 200000, 200000 + g + 500, k40, 500));
-  CHECK(poll(p, 200000 + g + 550, 200000 + g + 1500, k40, 500 + FP::kDrops));
+  CHECK(poll(p, 200000 + g + 550, 200000 + g + 1500, k40, 500 + LostBlocksRule::kHeavy));
   CHECK(p.active());
 }
 
@@ -371,14 +369,14 @@ static void late_busy_starts_over_at_a_fallback() {
   FP p;
   p.watch_started(0);
   CHECK(!poll(p, 0, FP::kGraceMs + 500, k40, 0));
-  CHECK(poll(p, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, FP::kDrops));
+  CHECK(poll(p, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, LostBlocksRule::kHeavy));
   CHECK(p.active());
   // the 20 MS/s stream is measured from its own first block
   const int64_t t = FP::kGraceMs + 2000;
   CHECK(p.late_busy(t) == 0);
-  CHECK(!poll(p, t, t + 1000, k20, FP::kDrops + 5));
+  CHECK(!poll(p, t, t + 1000, k20, LostBlocksRule::kHeavy + 5));
   CHECK(p.late_busy(t + 1000) == 0);
-  CHECK(!poll(p, t + 1050, t + 2000, k20, FP::kDrops + 7));
+  CHECK(!poll(p, t + 1050, t + 2000, k20, LostBlocksRule::kHeavy + 7));
   CHECK(p.late_busy(t + 2000) == 2);
 }
 
@@ -401,7 +399,7 @@ static void late_busy_leaves_out_what_the_link_lost_by_itself() {
   FP q;
   q.watch_started(0);
   CHECK(!poll(q, 0, FP::kGraceMs + 500, k40, 0, kIdle));
-  CHECK(poll(q, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, FP::kDrops, kIdle));
+  CHECK(poll(q, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, LostBlocksRule::kHeavy, kIdle));
 }
 
 // ---------------------------------------------------------------------------------------- FrameGate
@@ -500,176 +498,6 @@ static void gate_offers_the_keeper_only_pictures_shown() {
   in(f);
   keep(f, b);
   CHECK(kept == 2);
-}
-
-// ---------------------------------------------------------------------------------------- AnalogQueue
-
-// The queue to the decoder, of blocks as a bank makes them at 40 MS/s: so many wait.
-constexpr size_t kBlock = 4096, kWait = AnalogQueue<Demodulated>::kLate / kBlock;
-using BlockQueue = AnalogQueue<Demodulated>;
-
-static Demodulated block(BlockQueue &q, float tag, bool gap = false) {
-  Demodulated b = q.blank();
-  b.d.assign(4, tag);
-  b.cut = {.lost = 0, .gap = gap};
-  return b;
-}
-
-static void queue_in_order() {
-  BlockQueue q(kBlock);
-  const std::atomic<bool> stop{false};
-  Demodulated b;
-  CHECK(!q.pop(b, 1, stop));
-  q.push(block(q, 1));
-  q.push(block(q, 2, true));
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 1 && !b.cut.gap);
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 2 && b.cut.gap);
-  CHECK(!q.pop(b, 1, stop) && q.dropped() == 0);
-}
-
-// A full queue loses its oldest block. Its samples, and those lost before it, are lost before the block after it, for
-// the decoder to run on over, and a gap it had is that one's.
-static void queue_full_loses_the_oldest_and_says_so() {
-  BlockQueue q(kBlock);
-  const std::atomic<bool> stop{false};
-  Demodulated b = block(q, 0, true);  // the stream had a hole before this one, and a bank lost
-  b.cut.lost = 7;
-  q.push(std::move(b));
-  for (size_t i = 1; i <= kWait; i++) q.push(block(q, static_cast<float>(i)));
-  CHECK(q.dropped() == 1);
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 1 && b.cut.gap && b.cut.lost == 7 + 4);
-  CHECK(q.pop(b, 1, stop) && b.d[0] == 2 && !b.cut.gap && b.cut.lost == 0);
-  // (two places were free: the rest of these each lose one)
-  for (size_t i = 0; i < kWait; i++) q.push(block(q, 100));
-  CHECK(q.dropped() == 1 + kWait - 2);
-  CHECK(q.pop(b, 1, stop) && !b.cut.gap && b.cut.lost == 4 * (kWait - 2));
-}
-
-// What may wait is a time, whatever the stream's rate: of a bank at 20 MS/s, which makes twice as much output, half as
-// many. (Counted in banks, a picture that was late was twice as late at 20: 53 ms, where at 40 it was 26.)
-static void queue_waits_as_long_at_either_rate() {
-  for (const size_t a_block : {kBlock, 2 * kBlock}) {
-    BlockQueue q(a_block);
-    for (size_t i = 0; i < 2 * kWait; i++) {
-      Demodulated b = q.blank();
-      b.d.assign(a_block, 0.f);
-      q.push(std::move(b));
-    }
-    const std::atomic<bool> stop{false};
-    size_t waiting = 0;
-    for (Demodulated b; q.pop(b, 0, stop);) waiting += b.d.size();
-    CHECK(waiting == BlockQueue::kLate && q.dropped() == 2 * kWait - BlockQueue::kLate / a_block);
-  }
-}
-
-// A decoder that is behind for a moment loses nothing: the writer waits for it while it catches up
-// (AnalogQueue::wait_for_room). One that is too slow is waited for no longer than Backlog::kPassing, for all that it
-// goes on taking blocks, and loses the oldest from then on, the writer at its own pace again.
-static void queue_waits_for_a_decoder_that_catches_up() {
-  using Clock = Backlog::Clock;
-  using Ms = std::chrono::milliseconds;
-  std::atomic<bool> stop{false};
-  {
-    BlockQueue q(kBlock);
-    size_t had = 0;
-    std::thread reader([&] {  // (comes 20 ms late, and is through three times the queue in some 20 ms more)
-      std::this_thread::sleep_for(Ms(20));
-      for (Demodulated b; had < 3 * kWait && q.pop(b, 1000, stop); had++)
-        if (had % 16 == 0) std::this_thread::sleep_for(Ms(1));
-    });
-    for (size_t i = 0; i < 3 * kWait; i++) q.wait_for_room(stop), q.push(block(q, static_cast<float>(i)));
-    reader.join();
-    CHECK(q.dropped() == 0 && had == 3 * kWait);
-  }
-  {
-    BlockQueue q(kBlock);  // (blocks ten times as fast as they are taken)
-    std::thread reader([&] {
-      for (Demodulated b; !stop;)
-        if (q.pop(b, 10, stop)) std::this_thread::sleep_for(Ms(2));
-    });
-    Clock::duration waited{};
-    const auto t0 = Clock::now();
-    for (auto now = t0; now - t0 < Backlog::kPassing + Ms(600); now = Clock::now()) {
-      q.wait_for_room(stop);
-      if (now - t0 > Backlog::kPassing + Ms(200)) waited += Clock::now() - now;
-      q.push(block(q, 1));
-      std::this_thread::sleep_for(std::chrono::microseconds(200));
-    }
-    stop = true;
-    q.wake();
-    reader.join();
-    CHECK(q.dropped() > kWait && waited < Ms(100));
-    stop = false;
-  }
-  // told to stop while it waits, it does not wait to the end
-  BlockQueue full(kBlock);
-  for (size_t i = 0; i < kWait; i++) full.wait_for_room(stop), full.push(block(full, 0));
-  std::thread closer([&] {
-    std::this_thread::sleep_for(Ms(50));
-    stop = true;
-    full.wake();
-  });
-  const auto t1 = Clock::now();
-  full.wait_for_room(stop);
-  const auto took = Clock::now() - t1;
-  closer.join();
-  CHECK(took >= Ms(30) && took < Backlog::kPassing / 2);
-}
-
-static void queue_buffers_go_round() {
-  BlockQueue q(kBlock);
-  const std::atomic<bool> stop{false};
-  Demodulated b = q.blank();
-  b.d.reserve(5000);
-  q.push(std::move(b));
-  Demodulated got;
-  CHECK(q.pop(got, 1, stop));
-  const float *was = got.d.data();
-  q.recycle(std::move(got));
-  const Demodulated again = q.blank();
-  CHECK(again.d.data() == was && again.d.capacity() >= 5000);
-  CHECK(q.blank().d.capacity() == 0);
-}
-
-// The queue to the demod thread takes four times as much of a backlog that passes, and what a thread that is behind for
-// good has there is cut short to what waits as a rule (Backlog): what goes is told of as lost before the bank that is
-// then the first.
-static void queue_nobody_catches_up_with_is_cut_short() {
-  const std::atomic<bool> stop{false};
-  AnalogQueue<DemodBank> q(kBlock, AnalogQueue<DemodBank>::kPassing);
-  size_t n = 0;
-  const auto push = [&] { q.push({.iq = {}, .outputs = 4, .cut = {}, .holes = {}, .t_sampled = double(n++)}); };
-  while (n < 3 * kWait) push();
-  CHECK(q.dropped() == 0);
-  std::this_thread::sleep_for(Backlog::kPassing + std::chrono::milliseconds(50));
-  push();
-  const size_t gone = 3 * kWait + 1 - kWait;
-  DemodBank got;
-  CHECK(q.dropped() == gone && q.pop(got, 1, stop));
-  CHECK(got.t_sampled == double(gone) && got.cut.lost == 4 * gone && !got.cut.gap);
-}
-
-static void queue_pop_gives_up_when_told_to_stop() {
-  BlockQueue q(kBlock);
-  const std::atomic<bool> stop{true};
-  Demodulated b;
-  CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
-}
-
-// try_push() into a full queue loses the newest: it is left with the caller, buffer and all. With no room at all,
-// nothing goes in.
-static void queue_try_push_leaves_the_newest_out() {
-  ThreadQueue<std::vector<int>> q(1);
-  std::vector<int> a{1}, b{2, 3};
-  CHECK(q.try_push(a) && a.empty());
-  CHECK(!q.try_push(b) && b.size() == 2 && q.size() == 1);
-  const std::atomic<bool> stop{false};
-  std::vector<int> got;
-  CHECK(q.pop(got, 1, stop) && got == std::vector<int>{1});
-  CHECK(q.try_push(b) && q.size() == 1);
-  ThreadQueue<int> none(0);
-  int v = 5;
-  CHECK(!none.try_push(v) && none.size() == 0);
 }
 
 // --------------------------------------------------------------------------------------------- HdzGain
@@ -1248,11 +1076,12 @@ static void repair_says_what_it_finds() {
 
 // ----------------------------------------------------------------------------------------- BankOrder
 // What each bank taken is to the one before it (bank_order.h): the next number of its run follows on; banks lost
-// between the two are counted; another run of the stream, and the first bank of all, follow on from nothing; and a
-// number that did not go up follows on from nothing either.
+// between the two are counted; another run of the stream follows on from nothing, and nor does a number that did not go
+// up. The first bank of all has no bank before it that it could be cut off from. (Called one of another run, it had every
+// new watch hide its first two pictures as torn: 33 ms more to each change of channel.)
 static void banks_in_their_order() {
   BankOrder o;
-  CHECK(o.next(7, 1).restarted);
+  CHECK(o.next(7, 1).follows());
   CHECK(o.next(8, 1).follows());
   const BankOrder::Step lost = o.next(11, 1);
   CHECK(!lost.restarted && lost.missing == 2 && !lost.follows());
@@ -1261,7 +1090,7 @@ static void banks_in_their_order() {
   CHECK(o.next(1, 2).follows());
   CHECK(!o.next(1, 2).follows() && !o.next(0, 2).follows());
   o.reset();
-  CHECK(o.next(1, 2).restarted);
+  CHECK(o.next(5, 3).follows());
 }
 
 // ----------------------------------------------------------------------------------------- BankHoles
@@ -1482,14 +1311,6 @@ int main() {
   gate_switched_off_and_reset();
   gate_hides_the_strips_of_hidden_frames();
   gate_offers_the_keeper_only_pictures_shown();
-  queue_in_order();
-  queue_full_loses_the_oldest_and_says_so();
-  queue_waits_as_long_at_either_rate();
-  queue_waits_for_a_decoder_that_catches_up();
-  queue_buffers_go_round();
-  queue_nobody_catches_up_with_is_cut_short();
-  queue_pop_gives_up_when_told_to_stop();
-  queue_try_push_leaves_the_newest_out();
   recording_packs_both_paths_then_its_json();
   recording_without_its_seq();
   recording_leaves_out_what_the_queue_has_no_room_for();

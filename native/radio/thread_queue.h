@@ -31,7 +31,7 @@ public:
   void push(T &&v, Lost &&lost, size_t most) {
     {
       std::lock_guard<std::mutex> l(_m);
-      while (_q.size() >= most) {
+      while (!_q.empty() && _q.size() >= most) {
         T oldest = std::move(_q.front());
         _q.pop_front();
         _dropped++;
@@ -115,25 +115,68 @@ private:
   std::atomic<uint64_t> _dropped{0};
 };
 
-// Is what waits in a queue passing (a stall, a spell on the slow cores: the reader catches up, and nothing need be
-// lost) or there to stay (a reader too slow for the stream, by which waiting only makes the picture late)? It passes
-// for kPassing after the queue last had few waiting, for kFew on end. (For a moment it has few whenever the stream
-// pauses, as for a USB thread 15 ms late: taken for caught up then, a decoder 1.15 times too slow had the picture 80
-// ms behind for 26.) For the queue's one writer.
+// How much may wait in a queue whose reader falls behind, said in samples at 20 MS/s, whatever the stream's rate: a bank is
+// 0.2 ms at 40 MS/s and 0.41 at 20, and by the bank a picture was twice as late at 20. Is what waits passing (a stall, a
+// spell on the slow cores: the reader catches up, and nothing need be lost) or there to stay (a reader too slow for the
+// stream, by which waiting only makes the picture late)?
+//  - It passes for kPassing after the queue last had few waiting (under half of kMostLate), for kFew on end: then `most`
+//    may wait. (For a moment it has few whenever the stream pauses, as for a USB thread 15 ms late: taken for caught up
+//    then, a decoder 1.15 times too slow had the picture 80 ms behind for 26.)
+//  - After that kMostLate, 26 ms, enough for a reader that shares its core with another thread, 8 ms away in every 24.
+//  - But where the queue has not been nearly empty for kFew either, its backlog stands: it is no help against anything, a
+//    full queue having no room for a stall, and the picture is late by it for as long as the reader is too slow. Then
+//    kMostStanding, 4 ms, until the queue has been nearly empty again and again for kClear.
+// Modelled in small steps (2026-12-23), a decoder 1.15 times too slow: 26.4 ms late -> 4.2, as many blocks lost (16 %);
+// with nothing but kMostStanding after kPassing, the reader that shares its core lost 15 % of its blocks, now none.
+// For the queue's one writer.
 class Backlog {
 public:
   using Clock = std::chrono::steady_clock;
-  static constexpr std::chrono::milliseconds kPassing{1000}, kFew{100};
-  // After a look at the queue (many: more than few wait): until when what waits is taken for passing.
-  Clock::time_point passing_until(bool many) {
-    const Clock::time_point now = Clock::now();
-    if (many) _many = now;
-    else if (now - _many > kFew) _few = now;
-    return _few + kPassing;
+  static constexpr std::chrono::milliseconds kPassing{1000}, kFew{100}, kClear{500};
+  static constexpr size_t kMostStanding = 80000, kMostLate = size_t{1} << 19, kMostPassing = size_t{1} << 21;
+  // n samples of a stream at fs, as what waits is said here.
+  static constexpr size_t samples(size_t n, double fs) { return static_cast<size_t>(static_cast<double>(n) * 20e6 / fs); }
+  // So much waits for a reader that has fallen behind: 2 ms, where one that keeps up finds a block or two.
+  static constexpr bool behind(size_t waiting) { return waiting > kMostStanding / 2; }
+  // most: what may wait of a backlog that passes.
+  explicit Backlog(size_t most = kMostPassing) : _most(most) {}
+  // The stream begins anew (another channel, a step of a scan, a fault): what waits is taken for passing for kPassing. A
+  // scan's or a sweep's step is over sooner, and so has all the room there is for the banks that come while the radio works
+  // on the step before. (Without this those were lost and taken again: with a transmitter in every step, and the times of
+  // an LG G7's slow core, kp_sim's scan of 6.1 s took 8.3.)
+  void restart(Clock::time_point now) {
+    _stands = false;
+    _few = _empty = now;
+    _many = _filled = {};
+  }
+  // The writer is about to add to a queue in which `waiting` wait: how many may.
+  size_t room(size_t waiting, Clock::time_point now) {
+    look(waiting, now);
+    return _stands ? kMostStanding : now < _few + kPassing ? _most : kMostLate;
+  }
+  // ... until when what waits is taken for passing.
+  Clock::time_point passing_until(size_t waiting, Clock::time_point now) {
+    look(waiting, now);
+    return _stands ? now : _few + kPassing;
   }
 
 private:
-  Clock::time_point _many{}, _few{};  // when many last waited, and when few had for a while
+  void look(size_t waiting, Clock::time_point now) {
+    if (!behind(waiting)) _empty = now;
+    if (now - _empty > kFew) _filled = now;
+    if (_stands) {
+      if (now - _filled > kClear) _stands = false, _many = now;
+      return;
+    }
+    if (waiting >= kMostLate / 2) _many = now;
+    else if (now - _many > kFew) _few = now;
+    _stands = now >= _few + kPassing && _filled == now;
+  }
+
+  const size_t _most;
+  bool _stands = false;
+  Clock::time_point _many{}, _few{};      // when many last waited, and when few had for kFew
+  Clock::time_point _empty{}, _filled{};  // when it was last nearly empty, and when it had not been for kFew
 };
 
 // Buffers that go round: what a queue's reader is done with (give) is what its writer fills next (take), so that

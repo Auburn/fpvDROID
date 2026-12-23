@@ -20,7 +20,7 @@ AnalogWatch::AnalogWatch(const Setup &setup, const std::atomic<PictureOpts> &pic
                          std::atomic<uint64_t> &cores_back)
     : _setup(setup), _picture(picture), _gate(gate), _cores_back(cores_back),
       _fe(setup.fs, setup.shift_hz, gate.sink(), setup.opts, picture.load(), gate.keeper()),
-      _banks(_fe.outputs(BankHoles::kBank), AnalogQueue<DemodBank>::kPassing), _blocks(_fe.outputs(BankHoles::kBank)),
+      _banks(_fe.outputs(BankHoles::kBank), Backlog::kMostPassing), _blocks(_fe.outputs(BankHoles::kBank)),
       _demod([this] { demod_loop(); }), _decode([this] { decode_loop(); }) {}
 
 AnalogWatch::~AnalogWatch() {
@@ -44,7 +44,7 @@ void AnalogWatch::demod_loop() {
   CoreKeeper cores("demod", _setup.fast_cores);
   Load load(_load_demod);
   while (!_stop) {
-    if (load.second() > 0 && cores.look()) _cores_back++;
+    if (cores.look(load.second() > 0, _banks.behind())) _cores_back++;
     DemodBank bank;
     if (!_banks.pop(bank, kPopMs, _stop)) continue;
     const auto ta = Clock::now();
@@ -69,8 +69,9 @@ void AnalogWatch::decode_loop() {
   uint64_t frames = 0;  // at the last look
   auto told = Clock::now();
   while (!_stop) {
-    if (const double dt = load.second(); dt > 0) {
-      if (cores.look()) _cores_back++;
+    const double dt = load.second();
+    if (cores.look(dt > 0, _blocks.behind())) _cores_back++;
+    if (dt > 0) {
       const uint64_t now = _fe.stats().frames;
       std::lock_guard<std::mutex> l(_m);
       _fps = static_cast<float>(static_cast<double>(now - std::exchange(frames, now)) / dt);

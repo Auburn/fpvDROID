@@ -147,7 +147,7 @@ struct Session {
   // The picture into the encoder. It stays the queue's slot until release(): glTexSubImage2D has copied out what it
   // takes by the time it returns.
   bool draw(const kp::DvrQueue::Picture &p, const kp::DvrTextures::Slot *from) {
-    const bool layered = record_layer && layer.bind(p.layer, kp::DvrResample::kLayerUnit, width, height);
+    const bool layered = record_layer && layer.bind(p.layer, kp::DvrResample::kLayerUnit);
     textures.fill(from, p.rgbx->data());
     resample.draw(layered);
     if (first_ns < 0) first_ns = p.captured_ns;

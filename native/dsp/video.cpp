@@ -157,18 +157,26 @@ public:
     if (cnt == 0) return;
     stream_epoch++;  // (no line is combed with one on the other side of the hole)
     if (acquiring) return;
+    pulses_cut();
     const uint64_t end = n + cnt;
     const double settle = kSettleUs * 1e-6 * fs;
     if (static_cast<double>(n) - settle >= lost_to) lost_from = static_cast<double>(n) - settle;  // (else one with the last)
     lost_to = static_cast<double>(end) + settle;
     R.n = n;  // (the samples before the hole are all there for a line that ends before it, its hsync cut by the hole)
-    low = longrun = false;  // (a pulse under way is cut)
-    strays.cut();
-    pending_start.reset();  // (the line after it, which was to say whether the field begins there, is lost)
-    vert.reset();
     while (!acquiring && line_start >= 0 && line_start + T <= static_cast<double>(end)) end_line(line_start + T, false);
     filt.skip(end - R.w);
     n = R.n = R.w = end;
+  }
+
+  // fpvDROID: the stream goes on at some other place of the signal, nobody knows which. The samples are taken joined, and
+  // the grid runs on until the hsyncs have it move (rephase); but the fields go by the next start found, not by where the
+  // ones before were due. (Not told, the flywheel went on beginning fields where the old stream had them, wherever the new
+  // lines lay near enough to the old grid that nothing re-phased: until it had been wrong three times running, the
+  // pictures were out of place.)
+  void restarted() override {
+    if (acquiring) return;
+    pulses_cut();
+    place_lost();
   }
 
 private:
@@ -543,6 +551,22 @@ private:
     vert.reset();
   }
 
+  // ... and so its lines and fields may be anywhere: the count of lines is lost.
+  void place_lost() {
+    signal_moved();
+    if (faint()) rhythm.doubt();
+    else rhythm.forget();
+    clock.restart();
+  }
+
+  // The samples do not go on from the last one: whatever was under way in them is cut.
+  void pulses_cut() {
+    low = longrun = false;
+    strays.cut();
+    pending_start.reset();  // (the line after it, which was to say whether the field begins there, is lost)
+    vert.reset();
+  }
+
   // The lock is lost: the signal is acquired again.
   void restart_acquisition() {
     losses++;
@@ -858,9 +882,7 @@ private:
   // The signal has jumped, and its lines begin at `edge` now: the line grid goes there.
   void rephase(double edge) {
     rephases++;
-    signal_moved();
-    if (faint()) rhythm.doubt();
-    else rhythm.forget();
+    place_lost();
     // In the log every time, with how far the grid moved (the shorter way round), because that says why. A
     // block of samples lost on the way here (the decode queue drops 4096 at a time, the stream a bank, which
     // is as many) moves it by that many samples less whole lines: -14.1 us for each at 20 MS/s NTSC, -12.8 us
@@ -869,7 +891,6 @@ private:
     KP_LOGI("video: re-phased the line grid by %+.2f us at line %lld of the field, after %d lines without an hsync",
             std::remainder(edge - line_start, T) / fs * 1e6, line_in_field(), strays.lines_missed());
     line_start = edge;
-    clock.restart();
     line_low = 0;
     line_has_longrun = false;
     strays.clear();
