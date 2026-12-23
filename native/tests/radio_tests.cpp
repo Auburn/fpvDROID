@@ -1413,8 +1413,8 @@ static void a_stream_test_with_holes() {
   CHECK(std::fabs(s.test.lost() - 1221) < 4 && s.test.bad_seconds() == 1 && s.said("\"seq_gaps\":0,"));
 }
 
-// When Auto would have left 40 MS/s, by FallbackPolicy's numbers: its grace, then so many banks, or restarts, within its
-// window; not for what a port reset costs, after which the grace runs anew.
+// When Auto would have left 40 MS/s, by its own rules: past its grace, for a second spell of lost banks (LostBlocksRule) or
+// for so many restarts within its window; not for what a port reset costs, after which the grace runs anew.
 static void a_stream_test_says_when_auto_would_leave() {
   const auto lose_at = [](TestStream &s, int64_t ms, int64_t for_ms) {
     s.run(TestStream::kBegin + ms - s.t);
@@ -1429,12 +1429,18 @@ static void a_stream_test_says_when_auto_would_leave() {
     lose_at(s, 21000, 2);  // more than a window later
     s.run(1000);
     CHECK(s.test.auto_leaves_s() == -1);
-    lose_at(s, 24000, 3);  // with these it is ten within one
+    lose_at(s, 24000, 3);  // with these it is ten within one: a spell, and the second, as the grace had one
     s.run(1000);
-    CHECK(s.test.auto_leaves_s() >= 24 && s.test.auto_leaves_s() < 24.01);
-    lose_at(s, 30000, 20);
+    CHECK(s.test.auto_leaves_s() >= 24 && s.test.auto_leaves_s() < 24.3);
+    lose_at(s, 30000, 100);
     s.run(1000);
-    CHECK(s.test.auto_leaves_s() < 24.01);  // (the first time)
+    CHECK(s.test.auto_leaves_s() < 24.3);  // (the first time)
+  }
+  {
+    TestStream s(40);
+    lose_at(s, 15000, 20);  // one spell is let pass
+    s.run(24000);
+    CHECK(s.over == false && s.test.auto_leaves_s() == -1 && s.test.lost() > 40);
   }
   for (const bool reset : {false, true}) {
     TestStream s(40);
