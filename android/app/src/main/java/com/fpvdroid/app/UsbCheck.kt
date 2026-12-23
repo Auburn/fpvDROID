@@ -161,9 +161,13 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
 
     private fun now() = SystemClock.elapsedRealtime()
 
-    /** Begin. False: not while one is [running] or being saved. */
+    /** Begin. False: not while one is [running] or being saved, nor in the test app for USB 2. */
     fun start(): Boolean {
         if (running || state == UsbCheckState.Saving) return false
+        if (UsbLink.watchOnUsb2) {   // neither rate is to be had there
+            state = UsbCheckState.Failed(context.getString(R.string.usb_check_usb2_app))
+            return false
+        }
         engine.log("usbtest: ${RATES.joinToString(" and ") { "${it.second} MS/s" }}, $SECONDS s each")
         begin(RATES.map { (sel, msps) -> RateCheck(sel, msps) }, soak = false)
         state = UsbCheckState.Measuring(rate.msps, 0)

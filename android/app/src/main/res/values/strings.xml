@@ -65,6 +65,8 @@
     <!-- the channel's frequency ("5769"), and how far the VTX is from it, as measured: a signed number ("+0.3", "−1.2",
          "±0.0") -->
     <string name="info_mhz">%1$s MHz</string>
+    <!-- in the offset's place, in red, while the adapter is on a USB 2 link (which does not measure it) -->
+    <string name="info_usb2" translatable="false">USB 2.0</string>
     <!-- an antenna's signal over noise -->
     <string name="info_antenna_a">A %1$s dB</string>
     <string name="info_antenna_b">B %1$s dB</string>
@@ -241,6 +243,8 @@
     <!-- ... or, where there was no radio to check with ("2357:0116 802.11ac NIC") -->
     <string name="usb_check_unknown">fpvDROID doesn\'t know the USB device that is plugged in (%1$s). If it is an RTL8812BU adapter, please send this report.</string>
     <string name="usb_check_no_start">The adapter did not start within %1$d s.</string>
+    <!-- in the test app for video over a USB 2 link -->
+    <string name="usb_check_usb2_app">The USB check needs USB 3. Run it in the usual fpvDROID app.</string>
     <string name="usb_check_left">Stopped: fpvDROID has to stay on the screen until it is over</string>
     <string name="dev_capture_length">IQ capture length</string>
     <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
@@ -414,6 +418,9 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
+    <!-- the test app for video over a USB 2 link (UsbLink.watchOnUsb2) -->
+    <string name="usb2_test_usb3">Adapter is on USB 3</string>
+    <string name="usb2_test_usb3_detail">Unplug the adapter and plug it back in, and open it with this test app.</string>
     <string name="status_usb2">USB 2 link</string>
     <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
     <!-- on a USB 2 link that the adapter was already asked to leave -->
@@ -428,6 +435,8 @@
     <string name="status_starting">Starting…</string>
     <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
     <string name="status_black_and_white">black and white</string>
+    <!-- ... on a USB 2 link, which has no room for the colour -->
+    <string name="status_black_and_white_usb2">black and white (USB 2)</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
     <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>

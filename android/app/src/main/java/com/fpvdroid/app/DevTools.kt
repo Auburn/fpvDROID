@@ -348,7 +348,7 @@ internal class DevTools(
 
         /** The rate a capture's size and the room it needs are reckoned at, MS/s: the one set (a watch that has fallen
          * back to 20 takes half as much). */
-        fun captureMsps(s: Settings) = s.sampleRate.msps
+        fun captureMsps(s: Settings) = if (UsbLink.watchOnUsb2) 5 else s.sampleRate.msps
 
         /**
          * A capture's bytes before packing, the most its .pk48 can take: the adapter's 8-byte words (two antennas'

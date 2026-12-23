@@ -38,10 +38,10 @@ internal class StatusWords(private val ctx: Context) {
         (if (hdzero) str(R.string.system_hdzero) + " " else "") +
             listOfNotNull(name, ctx.getString(R.string.mhz, mhz.roundToInt())).joinToString(SEP)   // finite: RadioStatus
 
-    /** The picture on screen: "NTSC · black and white · 60 fps · 27 dB". */
-    fun picture(v: RadioStatus.Video, snrDb: Double?): String = listOfNotNull(
+    /** The picture on screen: "NTSC · black and white · 60 fps · 27 dB". [usb2]: on a USB 2 link, which is then why. */
+    fun picture(v: RadioStatus.Video, snrDb: Double?, usb2: Boolean): String = listOfNotNull(
         v.std,
-        if (v.colour) null else str(R.string.status_black_and_white),
+        if (v.colour) null else str(if (usb2) R.string.status_black_and_white_usb2 else R.string.status_black_and_white),
         ctx.getString(R.string.status_fps, v.fps),
         snrDb?.let { ctx.getString(R.string.status_db, it) },
     ).joinToString(SEP)

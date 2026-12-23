@@ -45,7 +45,9 @@ class StatusWordsTest {
         assertEquals("HDZero R4 · 5769 MHz", words.channel("R4", 5769.0, true))
         assertEquals("5772 MHz", words.channel(null, 5771.6, false))
         fun picture(video: String) = RadioStatus.parse("""{"video":{"locked":true,$video}}""").video!!
-        assertEquals("NTSC · 60 fps · 27 dB", words.picture(picture(""""std":"NTSC","colour":true,"fps":59.94"""), 27.3))
-        assertEquals("PAL · black and white · 50 fps", words.picture(picture(""""std":"PAL","colour":false,"fps":50"""), null))
+        assertEquals("NTSC · 60 fps · 27 dB", words.picture(picture(""""std":"NTSC","colour":true,"fps":59.94"""), 27.3, false))
+        val grey = picture(""""std":"PAL","colour":false,"fps":50""")
+        assertEquals("PAL · black and white · 50 fps", words.picture(grey, null, false))
+        assertEquals("the link is why", "PAL · black and white (USB 2) · 50 fps", words.picture(grey, null, true))
     }
 }

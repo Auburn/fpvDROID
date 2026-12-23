@@ -207,6 +207,22 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         assertTrue(said, said.endsWith(" The USB link carries 40 MS/s. The phone can't keep up with 20 MS/s. Set Diversity to Best."))
     }
 
+    // The test app for video over USB 2 has neither rate.
+    @Test
+    fun notInTheTestAppForUsb2() {
+        UsbLink.watchOnUsb2 = true
+        try {
+            running()
+            openDevOptions()
+            start()
+            assertEquals(str(R.string.usb_check_usb2_app), words)
+            assertEquals(0, fake.count("streamTest"))
+            assertEquals(str(R.string.usb_check_start), button.text.toString())
+        } finally {
+            UsbLink.watchOnUsb2 = false
+        }
+    }
+
     // A capture would load the phone that is being measured.
     @Test
     fun noCaptureBesideIt() {
