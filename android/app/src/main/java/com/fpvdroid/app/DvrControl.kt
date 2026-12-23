@@ -40,11 +40,10 @@ internal fun Settings.wideFor(std: VideoStd) = if (std.hdzero) hdzWide else wide
  * [Recorder]. The activity tells it at each status poll what the decoder has locked to (an analog standard or an
  * HDZero mode: [VideoStd]) and whether a channel is watched on screen ([update]), and when a channel is tuned
  * ([tuned]). The clip ends by itself when the radio sends the picture elsewhere (another channel, a scan, the radio
- * closed: [Engine]). Auto-record also ends it once the picture has been lost for [OUTAGE_MS], and at once when it is
- * back in another standard or mode; back sooner in the same one, the clip goes on. (Only pictures go into a clip, at
- * the times they came: a player holds the last one through a gap, and a clip that ends in a loss ends with its last
- * picture, not with the wait.) It also asks the [Recorder] for the DVR tab's figures, off the UI thread: the encoders
- * ([findEncoders]) and the clips ([keepAndCountClips]).
+ * closed: [Engine]). Auto-record makes one clip of a reception, which is over when the picture has been away for
+ * [OUTAGE_MS], or is back in another standard or mode: a shorter loss is part of it, and of its clip. It also asks the
+ * [Recorder] for the DVR tab's figures, off the UI thread: the encoders ([findEncoders]) and the clips
+ * ([keepAndCountClips]).
  */
 internal class DvrControl(
     private val engine: Engine,
@@ -66,16 +65,12 @@ internal class DvrControl(
     private class Counted(val clips: DvrClips, val free: Long?, val gone: DvrClips)
 
     private var std: VideoStd? = null         // what a clip would be recorded in now (null: Record is not offered)
-    private var making: Making? = null
     private var feed = PictureFeed.NONE       // at the last poll
-    private var feedSince = 0L                // when a poll first found it
-    private var lockSince = 0L
-    // One automatic attempt per feed and standard, including encoder failures. A channel switch re-arms it ([tuned])
-    // even when the new picture replaces the old between screen draws.
-    private var attempted: Pair<PictureFeed, VideoStd>? = null
-    // What a clip stopped by hand was of: Auto-record starts none of it until the picture has been away for as long as
-    // ends a clip, or another channel is tuned. A shorter loss, which a clip would have gone on through, is not enough.
-    private var stoppedByHand: VideoStd? = null
+    private var since = 0L                    // when a poll first found that standard, or none, in that feed
+    private var making: Making? = null
+    // What the clip of the reception under way is of, or was (null: it has had none). Auto-record starts no other until
+    // the reception is over, also when that clip was stopped by hand or failed.
+    private var recorded: VideoStd? = null
     private val offUi = OffUi(ui)
 
     val state: RecordState
@@ -88,7 +83,6 @@ internal class DvrControl(
     fun toggle(watching: Boolean) {
         val m = making
         if (m != null) {
-            stoppedByHand = std ?: m.std
             m.clip.stop()
         } else if (watching) {
             val s = std ?: return
@@ -101,30 +95,26 @@ internal class DvrControl(
         val feed = if (watching) PictureFeed(engine.pictureGeneration()) else PictureFeed.NONE
         val eligible = locked.takeIf { feed.live }
         val now = SystemClock.elapsedRealtime()
-        if (feed != this.feed) feedSince = now
-        if (feed != this.feed || eligible != std || !settings.autoRecord) lockSince = 0L
+        if (feed != this.feed || eligible != std) since = now
         this.feed = feed
         std = eligible
-        val gone = !feed.live && now - feedSince >= OUTAGE_MS
-        if (gone || !watching) stoppedByHand = null
-        if (!settings.autoRecord) return
-        val m = making
-        val another = m != null && eligible != null && eligible != m.std
-        if (m != null && watching && (gone || another)) m.clip.stop()
-        if (eligible == null) return
-        if (lockSince == 0L) lockSince = now
-        if (m == null && stoppedByHand != eligible && attempted != (feed to eligible) && now - lockSince >= 1000L)
-            start(eligible)
+        if (!settings.autoRecord) {
+            recorded = making?.std   // turned on, it takes over the clip under way, or starts one
+            return
+        }
+        if (recorded == null) {
+            if (making == null && eligible != null && now - since >= LOCK_MS) start(eligible)
+        } else if (!watching || eligible != null && eligible != recorded || !feed.live && now - since >= OUTAGE_MS) {
+            recorded = null
+            making?.clip?.stop()
+        }
     }
 
-    /** A tune: after a new channel Auto-record may start a clip on the new feed; after any tune, Record waits for the
-     * next poll to say what is there. (The radio has ended a clip of the old channel.) */
+    /** A tune: a new channel is a new reception, also when its picture replaces the old between two draws of the
+     * screen; after any tune, Record waits for the next poll to say what is there. (The radio ends a clip of the old
+     * channel.) */
     fun tuned(newFeed: Boolean) {
-        if (newFeed) {
-            attempted = null
-            stoppedByHand = null
-            lockSince = 0L
-        }
+        if (newFeed) recorded = null
         std = null
     }
 
@@ -158,8 +148,7 @@ internal class DvrControl(
     fun close() = offUi.close()
 
     private fun start(s: VideoStd) {
-        attempted = feed to s
-        stoppedByHand = null
+        recorded = s
         try {
             making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, settings.recordingBitrate) { result ->
                 making = null
@@ -175,7 +164,9 @@ internal class DvrControl(
     }
 
     private companion object {
-        /** How long Auto-record keeps a clip open with the picture lost (dvr_auto_record_detail and the README say it). */
+        /** How long a picture must have been locked for Auto-record to start a clip. */
+        const val LOCK_MS = 1000L
+        /** How long it may be lost before that clip ends (dvr_auto_record_detail, the README and the guide say it). */
         const val OUTAGE_MS = 10_000L
     }
 }

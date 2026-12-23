@@ -10,7 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Auto-record through a loss of the picture: the clip waits 10 seconds for it. Against the fake native side. */
+/** Auto-record: one clip of a reception, through each loss of the picture shorter than 10 s. Against the fake native side. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class AutoRecordScenariosTest : MenuScenarioSteps() {
@@ -35,6 +35,24 @@ class AutoRecordScenariosTest : MenuScenarioSteps() {
         advance(1500)
         assertFalse(fake.clipStopped)
         return checkNotNull(fake.clipDone) { "no clip was started" }
+    }
+
+    /** The Record button's, with Auto-record off. */
+    private fun recordingByHand(): (String) -> Unit {
+        running()
+        fake.locked = true
+        advance(300)
+        closeTheMenu()
+        tapOn(recordButton(R.string.record))
+        return checkNotNull(fake.clipDone)
+    }
+
+    private fun turnAutoRecordOn() {
+        activity.onBackPressed()
+        fades()
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_auto_record))
+        assertTrue(savedSettings().autoRecord)
     }
 
     /** The clip has ended and is saved. */
@@ -197,20 +215,91 @@ class AutoRecordScenariosTest : MenuScenarioSteps() {
         assertNotSame(clip, fake.clipDone)
     }
 
+    /** One found for a moment in the noise, say: the clip ends, and the picture's next one is not held back. */
+    @Test
+    fun aMomentOfAnotherStandardIsFollowedByAClipOfTheFirst() {
+        val clip = recording()
+        pictureGoes()
+        advance(3000)
+        fake.videoStd = FakeEngine.Std("PAL", 50.0)
+        pictureComes()
+        advance(500)
+        saved(clip)
+        fake.videoStd = FakeEngine.Std("NTSC", 59.94)
+        advance(1500)
+        assertNotSame(clip, fake.clipDone)
+        assertEquals(VideoStd.NTSC, fake.clipStd)
+    }
+
+    /** The encoder, say, or the storage: no other is tried at once, nor after a loss a clip goes on through. */
+    @Test
+    fun aClipThatFailsIsNotStartedAgainUntilThePictureHasBeenLostForLong() {
+        val clip = recording()
+        pictureGoes()
+        advance(2000)
+        pictureComes()
+        advance(1500)
+        assertGoesOn(clip)
+        clip("Recording failed")
+        settle()
+        advance(3000)
+        assertSame("failed", clip, fake.clipDone)
+        pictureGoes()
+        advance(2000)
+        pictureComes()
+        advance(1500)
+        assertSame("failed", clip, fake.clipDone)
+        pictureGoes()
+        advance(10_500)
+        pictureComes()
+        advance(1500)
+        assertNotSame(clip, fake.clipDone)
+    }
+
+    /** Nothing polls once the app has left the screen: the wait does not run on there. */
+    @Test
+    fun leavingTheAppDuringTheWaitEndsTheClip() {
+        val clip = recording()
+        pictureGoes()
+        advance(3000)
+        assertGoesOn(clip)
+        controller.pause().stop()
+        settle()
+        saved(clip)
+    }
+
     /** With Auto-record off a clip waits for as long as it takes. */
     @Test
     fun aClipFromTheRecordButtonHasNoWait() {
-        running()
-        fake.locked = true
-        advance(300)
-        closeTheMenu()
-        tapOn(recordButton(R.string.record))
-        val clip = checkNotNull(fake.clipDone)
+        val clip = recordingByHand()
         pictureGoes()
         advance(30_000, step = 250)
         assertGoesOn(clip)
         pictureComes()
         advance(1500)
         assertGoesOn(clip)
+    }
+
+    @Test
+    fun turnedOnAfterAClipByHandItStartsOne() {
+        val clip = recordingByHand()
+        tapOn(recordButton(R.string.record_stop))
+        saved(clip)
+        turnAutoRecordOn()
+        advance(1500)
+        assertNotSame(clip, fake.clipDone)
+    }
+
+    @Test
+    fun turnedOnDuringAClipByHandItTakesThatOneOver() {
+        val clip = recordingByHand()
+        turnAutoRecordOn()
+        advance(1500)
+        assertGoesOn(clip)
+        closeTheMenu()
+        tapOn(recordButton(R.string.record_stop))
+        saved(clip)
+        advance(3000)
+        assertSame("stopped by hand", clip, fake.clipDone)
     }
 }

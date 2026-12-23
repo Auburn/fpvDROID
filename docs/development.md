@@ -394,11 +394,13 @@ rasters for each are `DvrFormat.sizes`).
 The DVR tab's Auto-record (off by default) starts and stops clips on the signal (`DvrControl.kt`). The UI's status
 poll requires a second of continuous lock to auto-start. The renderer publishes a generation
 when a picture arrives or starts fading to its no-signal card (no frame for 1.2 s), so a loss between polls still
-restarts that second. A clip goes on through a loss: it is stopped once the picture has been away for 10 s, or at
-once when it is back in another standard or HDZero mode. Nothing goes into the encoder meanwhile, and the pictures
-have their capture times, so a player holds the last picture over the gap, and a clip stopped after the wait needs no
-trimming: its last sample is the last picture. An encoder failure suppresses another automatic attempt on the same
-generation, a manual stop until a channel change or a loss of those 10 s. With
+restarts that second. Auto-record makes one clip of a reception. Both are over once the picture has been away for 10 s,
+at once when it is back in another standard or HDZero mode, and when the radio sends it elsewhere (below; opening the
+adapter again after a USB fault is that too, though it takes only seconds). Until then the clip goes on through every
+loss, and one that was stopped by hand or failed is not followed by another. The 10 s count from when the picture
+leaves the screen. For analog that can be 5 s after the signal has gone, as the decoder coasts (`DecoderOpts::coast_s`),
+and the snow of those seconds is in the clip. After it nothing goes into the encoder, and the pictures have their
+capture times: a player holds the last one over a gap, and a clip stopped during a loss ends with its last picture. With
 Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
 Movies/fpvDROID (MediaStore; the app asks for no media permission, so only the clips this install made)
 when it opens, when the app comes back and after each save, and its Open shows the folder in the phone's

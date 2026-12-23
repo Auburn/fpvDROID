@@ -138,10 +138,11 @@ clip.
 | Keep recordings | The most space the clips may take: 1, 5 or 20 GB, or your own limit. After each clip is saved, the oldest are deleted until the rest fit. The newest is always kept | All |
 | Recordings | How many clips there are, their size and length, and the free space on the phone. Open shows the folder | |
 
-With Auto-record on, a dropout of up to 10 seconds stays in the same clip: played back, the last picture stands still
-until the signal returns. After a longer one the clip is saved, and the next stable video starts a new one. To keep one
-clip going through dropouts of any length, leave Auto-record off and use the record button. If you stop a clip by hand,
-Auto-record starts no other until you change channel or the picture has been lost for 10 seconds.
+With Auto-record on, a dropout of up to 10 seconds stays in the same clip. When you play it, the picture stands still
+there (on analog after a few seconds of snow). After a longer one the clip is saved, and the next stable video starts a
+new one. To keep one clip going through dropouts of any length, leave Auto-record off and use the record button. If you
+stop a clip by hand, Auto-record starts no other until the app tunes to a channel again or the picture has been lost for
+10 seconds.
 
 Choosing a limit below what the clips already take asks before deleting anything. Only clips made by this install of
 the app are counted or deleted.
