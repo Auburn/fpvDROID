@@ -36,6 +36,7 @@ struct WideRegion {
   float flat = 0;                         // the fraction of it within 3 dB of that median
   float duty = 0;                         // the fraction of ~0.1 ms slices it is there in (band_duty)
   double frame_s = 0;                     // its TDD frame (tdd_frame); 0: no regular gaps
+  bool bursts = false;                    // taken in bursts (DigitalScan::step): no frame was looked for
 };
 
 // The wide flat blocks of a step: sm its spectrum through smooth_db (Psd::db(): fftshifted, fs wide), edge_hz the span
@@ -77,8 +78,11 @@ public:
   // A new sweep: nothing to join with.
   void reset() { _prev.clear(); }
   // One step: its spectrum through smooth_db, its grid (StepGrid::build), the hardware centre on centre_hz, +-edge_hz
-  // of it used. The digital signals whole in it, or joined with the step below.
-  std::vector<DigitalSignal> step(const std::vector<float> &sm, const StepGrid &grid, double centre_hz, double edge_hz);
+  // of it used. The digital signals whole in it, or joined with the step below. in_a_row: the grid's samples follow on
+  // from each other. If not (a USB 2 link's bursts of 0.2 ms), no TDD frame shows in them and none is looked for: DJI is
+  // then not told, and what sends all the time still is (its duty is of slices shorter than a burst).
+  std::vector<DigitalSignal> step(const std::vector<float> &sm, const StepGrid &grid, double centre_hz, double edge_hz,
+                                  bool in_a_row = true);
 
 private:
   std::vector<WideRegion> _prev;  // the step before's blocks, on the band

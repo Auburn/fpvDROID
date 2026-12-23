@@ -332,14 +332,59 @@ fpvDROID's patches (patches/README.md, with what each saved on the LG G7).
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the
 background). On a cable or port without USB 3 lines it comes back at USB 2, and its chip remembers having been
-asked until it loses power: the status then says "USB 2 link" at once, without starting the radio (nothing can
-use it there, and the bring-up takes two to five seconds), and advises plugging the adapter in again before
-blaming the cable, since that is the one thing that makes the chip try again, and a link that fell back to USB 2
-on a good cable has come back that way. Where the switch cannot say what the link is, the radio is opened and
-says so itself, and the status offers "Try again".
+asked until it loses power. The radio then runs there ([below](#video-over-a-usb-2-link)). The Signal tab, and the status
+line where an HDZero channel is picked, advise plugging the adapter in again before blaming the cable, since that is the
+one thing that makes the chip try again, and a link that fell back to USB 2 on a good cable has come back that way.
 
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
+
+## Video over a USB 2 link
+
+What the app falls back to where the adapter was asked for USB 3 and the link is still USB 2 (`UsbLink.usb2`): analog in
+black and white, Scan and Spectrum, no HDZero.
+
+USB 2 carries 5 MS/s of the adapter's samples in a row (40 MB/s), or more of them in bursts, a bank of 8192 at a time:
+about 12 % of the time at 40 MS/s. `Receiver::open` measures the link, but 5 MS/s it stays however slow that reads
+(`need_continuous`, patches/README.md): under it there is no picture to be made, and with blocks lost on the way there is.
+
+**The picture** (`native/dsp/unfold.h`, behind `FrontEnd` where the stream is 5 MS/s). An analog signal swings over 7 to
+8 MHz. Through the chip's 5 MHz filter, wifi-sdr's own pick at this rate, most of that is lost and the picture falls to
+pieces. Through its 20 MHz filter (`RxSettings::narrow` off) all of it is there, but each sample's frequency is only known
+but for multiples of 5 MHz. The `Unfolder` finds the lines in that first (the sync and the porches are stretches of one
+angle a line apart), which leaves near black against near white to be told, 5 MHz apart, by the way the signal gets there
+and back. The subcarrier is past half the rate: black and white only.
+
+Measured against the same signal's own frequency at 40 MS/s (samples at the wrong multiple): 0.1 % on two camera
+recordings with noise added to 10 dB; 0.2 % on a clean PAL one with an OSD, 2.8 % on that with noise added to 10 dB; 6 % in a
+weak flight, the clicks of its own noise at 40 MS/s among them, and about 0.2 % of the picture in patches. An OSD's white
+strokes, 4 to 5.5 MHz over black, are the hard part: some 8 % of them come out dark on the clean recording and over 40 % in
+the weak flight. Two levels 5.0 MHz apart are one and the same in the stream, and no rule can tell them. The noise costs
+about 3 dB against USB 3.
+
+On an LG G7 (2026-12-23, an NTSC VTX close by, no OSD): 60 pictures a second, 96 to 97 % of the lines locked for a minute,
+no block lost after the start, the demod thread 56 % and the decode thread 37 % of a core. On a Lenovo TB336FU tablet the
+same day the link stays at USB 2: asked for USB 3 the adapter was back after 0.8 s, and the radio ran 3.2 s after opening
+it again. 60 pictures a second, 96 to 97 % of the lines locked, no block lost, demod 48 % and decode 28 % of a core. Not
+measured: a weak signal live, an OSD live, a flight.
+
+**The antennas** are combined as ever, but the stream has no room beside the carrier for noise by itself, which the weights
+and the readings go by on USB 3 (`antenna_weights.h`). Their noise is taken for equal and unrelated, and each antenna's signal
+to noise is read by its envelope, as Best has it (`Combiner::read_envelopes`). On real recordings, every eighth sample against
+all of them: within 0.5 dB of what Best reads at 40 MS/s, 6 to 16 dB.
+Combine reads higher there: by up to 2 dB on the weak ones, by 10 on the strong one.
+
+**The spectrum** sweeps in bursts at 40 MS/s, 30 of them a step (`kBurstSpan`). HDZero and Wi-Fi are told as ever, from
+slices shorter than a burst. DJI is told by its 2.5 ms frame, which does not show in bursts, so it is drawn and not named
+(`DigitalScan::step`, `in_a_row`). On the G7 a step takes 0.18 s: about 2 s for a pass of the 5.8 GHz band's 11.
+
+**The scan** takes the same steps in bursts, which show where signals are and not what they are, and then tunes to each
+at 5 MS/s for the unfolder and the usual sync check (`ScanCandidates`, `Radio::folded_scan_tries`). HDZero, 17 to 27 MHz
+wide, cannot be received over USB 2 and is not looked for. On the G7, with an NTSC VTX close by on R8, four scans of four
+found it from another channel in 8 to 10 s, 0.35 to 0.5 s of that to tell it is video; a packet radio at 5730 and 5734 MHz
+and up to four weaker signals were looked at and passed over.
+
+`kp_replay` takes a 5 MS/s capture as it is. `KP_SIM_USB2=1` gives `kp_sim` a USB 2 link, bursts and folding included.
 
 ## Android DVR
 

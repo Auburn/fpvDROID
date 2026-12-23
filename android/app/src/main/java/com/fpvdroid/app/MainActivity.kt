@@ -143,7 +143,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
         engine.log("start, fpvDROID ${BuildConfig.VERSION_NAME} ${BuildConfig.GIT_COMMIT}, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
-        dev = DevTools(this, engine, settings, ui, logFile)
+        dev = DevTools(this, engine, settings, ui, logFile) { if (link.usb2) UsbLink.USB2_MSPS else settings.sampleRate.msps }
         phone = PhoneState(this, engine::log)
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
@@ -720,7 +720,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val on = channelAt(watchHz / 1e6)
         val name = on?.name
         val where = words.channel(name, watchHz / 1e6, st.hdzero)
-        val stats = words.figures(st, if (mode == Mode.WATCH && locked) pictureDelay() else null)
+        // (on USB 2 with what that leaves out, and how to get USB 3)
+        val stats = listOfNotNull(if (st.usb3) null else getString(R.string.usb2_advice),
+            words.figures(st, if (mode == Mode.WATCH && locked) pictureDelay() else null)).joinToString("\n")
         // (only a watch has figures: what a scan or a sweep counts on its way is no measure of a channel)
         // its frequency: the channel's own, else the one chosen (the radio may be tuned to where a scan measured it)
         val mhz = on?.mhz ?: settings.channelMhz.takeIf { it > 0 } ?: (watchHz / 1e6).roundToInt()
@@ -743,18 +745,23 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 undecoded != null -> base.copy(tone = Tone.WARN, headline = where, detail = undecoded,
                     stats = "$undecoded\n$stats")
                 // again on the Signal tab (a small screen may cut the status line short), with analog's sample rate
-                // there too (HDZero is at 40 MS/s whatever, and Weak signal recovery takes as long at 20)
+                // there too (HDZero is at 40 MS/s whatever, USB 2 at 5, and Weak signal recovery takes as long at 20)
                 overloaded -> getString(overloadAdvice(st)).let { advice ->
-                    val rateHelps = !st.hdzero && !weakSignalFillsIt(st)
+                    val rateHelps = !st.hdzero && st.usb3 && !weakSignalFillsIt(st)
                     val signalTab = if (rateHelps) "$advice ${getString(R.string.overload_rate_advice)}" else advice
                     base.copy(tone = Tone.WARN, headline = where, detail = advice, stats = "$signalTab\n$stats")
                 }
-                v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb))
+                v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb, !st.usb3))
                 noVideoFound -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_still_looking))
                 else -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_looking))
             }
-            Mode.IDLE, null -> base.copy(tone = Tone.IDLE, headline = getString(R.string.status_ready),
-                detail = getString(if (noVideoFound) R.string.status_ready_nothing_found else R.string.status_ready_detail))
+            Mode.IDLE, null ->
+                // an HDZero channel on USB 2: the radio waits, with nothing to watch there
+                if (settings.hdzero && settings.channelMhz > 0 && !st.usb3) base.copy(tone = Tone.WARN,
+                    headline = settings.channelMhz.toDouble().let { words.channel(channelAt(it)?.name, it, true) },
+                    detail = getString(R.string.hdzero_needs_usb3))
+                else base.copy(tone = Tone.IDLE, headline = getString(R.string.status_ready),
+                    detail = getString(if (noVideoFound) R.string.status_ready_nothing_found else R.string.status_ready_detail))
         }
     }
 

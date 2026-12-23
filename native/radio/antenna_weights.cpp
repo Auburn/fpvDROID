@@ -229,13 +229,14 @@ std::optional<double> AntennaWeights::delay_left() const {
 
 AntennaWeights::Reading AntennaWeights::reading() const {
   Reading s;
-  if (_groups.empty()) return s;
   const cd wa(_w.a), wb(_w.b);
   const double sa = std::max(_signal.aa - _noise.aa, 0.), sb = std::max(_signal.bb - _noise.bb, 0.);
   // (over the whole of the stream there is as much more noise as it is wider than the band)
   const double wide = static_cast<double>(_band.size()) / kN;
-  s.snr_a = wide * sa / _noise.aa, s.snr_b = wide * sb / _noise.bb;
-  s.snr = wide * std::max(_signal.through(wa, wb) / _noise.through(wa, wb) - 1, 0.);
+  if (hears_noise()) {
+    s.snr_a = wide * sa / _noise.aa, s.snr_b = wide * sb / _noise.bb;
+    s.snr = wide * std::max(_signal.through(wa, wb) / _noise.through(wa, wb) - 1, 0.);
+  }
   const double a = std::abs(wa) * std::sqrt(sa), b = std::abs(wb) * std::sqrt(sb);
   if (a + b > 0) s.b_share = b / (a + b);
   if (_signal.aa * _signal.bb > 0) s.coherence = std::abs(_signal.ab) / std::sqrt(_signal.aa * _signal.bb);

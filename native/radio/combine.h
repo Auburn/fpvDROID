@@ -157,6 +157,7 @@ private:
   void follow_dc(const std::array<float, 4> &mean);
   template <class At>
   Ramp weigh(size_t n, At at);
+  void read_envelopes(const AntennaWeights::Look &x, AntennaWeights::Reading &r);
   void from_paths(Paths &paths, cf *out, size_t n);
   void from_paths(Paths &paths, uint16_t *r, uint16_t *i, size_t n);  // (combining alone, in 16-bit floats)
   void combine_block(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i);
@@ -175,6 +176,12 @@ private:
   std::complex<double> _c{};
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
   AntennaWeights _weights;  // combining
+  // ... a stream with no room for noise by itself beside the carrier (AntennaWeights::hears_noise): the signal to noise
+  // of A, of B and of the stream out by their envelopes, for the stats alone
+  struct Envelope {
+    double m2 = 0, m4 = 0, noise = 0;
+    size_t blocks = 0;
+  } _envelopes[3];
   // time offset between the paths
   double _fs;
   int _lag;                    // B leads A by this many samples
