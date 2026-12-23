@@ -334,19 +334,17 @@ fpvDROID's patches (patches/README.md, with what each saved on the LG G7).
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the
 background). On a cable or port without USB 3 lines it comes back at USB 2, and its chip remembers having been
-asked until it loses power: the status then says "USB 2 link" at once, without starting the radio (nothing can
-use it there, and the bring-up takes two to five seconds), and advises plugging the adapter in again before
-blaming the cable, since that is the one thing that makes the chip try again, and a link that fell back to USB 2
-on a good cable has come back that way. Where the switch cannot say what the link is, the radio is opened and
-says so itself, and the status offers "Try again".
+asked until it loses power. The radio then runs there ([below](#video-over-a-usb-2-link)). The Signal tab, and the status
+line where an HDZero channel is picked, advise plugging the adapter in again before blaming the cable, since that is the
+one thing that makes the chip try again, and a link that fell back to USB 2 on a good cable has come back that way.
 
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
 
 ## Video over a USB 2 link
 
-**State: in a test app only** (`gradle assembleDebug -Pusb2test`: `com.fpvdroid.app.usb2`, `UsbLink.watchOnUsb2`), which
-never asks the adapter for USB 3. The usual app still says "USB 2 link" and starts no radio there.
+What the app falls back to where the adapter was asked for USB 3 and the link is still USB 2 (`UsbLink.usb2`): analog in
+black and white, Scan and Spectrum, no HDZero.
 
 USB 2 carries 5 MS/s of the adapter's samples in a row (40 MB/s), or more of them in bursts, a bank of 8192 at a time:
 about 12 % of the time at 40 MS/s. `Receiver::open` measures the link, but 5 MS/s it stays however slow that reads
@@ -367,8 +365,10 @@ the weak flight. Two levels 5.0 MHz apart are one and the same in the stream, an
 about 3 dB against USB 3.
 
 On an LG G7 (2026-12-23, an NTSC VTX close by, no OSD): 60 pictures a second, 96 to 97 % of the lines locked for a minute,
-no block lost after the start, the demod thread 56 % and the decode thread 37 % of a core. Not measured: a weak signal live,
-a flight, other phones.
+no block lost after the start, the demod thread 56 % and the decode thread 37 % of a core. On a Lenovo TB336FU tablet the
+same day the link stays at USB 2: asked for USB 3 the adapter was back after 0.8 s, and the radio ran 3.2 s after opening
+it again. 60 pictures a second, 96 to 97 % of the lines locked, no block lost, demod 48 % and decode 28 % of a core. Not
+measured: a weak signal live, an OSD live, a flight.
 
 **The antennas** are combined as ever, but the stream has no room beside the carrier for noise by itself, which the weights
 and the readings go by on USB 3 (`antenna_weights.h`). Their noise is taken for equal and unrelated, and each antenna's signal

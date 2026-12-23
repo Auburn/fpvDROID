@@ -384,13 +384,10 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
-    <!-- the test app for video over a USB 2 link (UsbLink.watchOnUsb2) -->
-    <string name="usb2_test_usb3">Adapter is on USB 3</string>
-    <string name="usb2_test_usb3_detail">Unplug the adapter and plug it back in, and open it with this test app.</string>
-    <string name="status_usb2">USB 2 link</string>
-    <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
-    <!-- on a USB 2 link that the adapter was already asked to leave -->
-    <string name="status_usb2_replug">Video needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, use a USB 3 OTG adapter or cable, with no hub.</string>
+    <!-- the radio runs on a USB 2 link, having asked the adapter for USB 3 first. On the Signal tab, over the figures: -->
+    <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <!-- ... and on the status line, with an HDZero channel picked: -->
+    <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <string name="status_working">Working</string>
     <string name="status_scanning">Scanning</string>
     <string name="status_scanning_detail">Looking for video on every channel.</string>

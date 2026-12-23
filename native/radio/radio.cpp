@@ -263,8 +263,10 @@ void Radio::watch(double hz, Kind kind) {
 
 void Radio::set_watch(double hz, Kind kind) {
   _watch_hz = hz;
-  _watch_kind = _superspeed ? kind : Kind::Analog;  // (5 MS/s is no HDZero signal)
-  _mode = Mode::Watch;
+  _watch_kind = kind;
+  // HDZero on a USB 2 link: idle, the channel kept (5 MS/s is no HDZero signal, and looking for analog in its place
+  // would show a picture of what was not asked for)
+  _mode = kind == Kind::Hdz && !_superspeed ? Mode::Idle : Mode::Watch;
   _mode_epoch++;
 }
 

@@ -23,10 +23,6 @@ internal class StatusWords(private val ctx: Context) {
             said(Tone.BUSY, R.string.status_reopening, link.message.ifEmpty { str(R.string.status_reopening_detail) })
         UsbLink.State.WAITING -> said(Tone.WARN, R.string.status_waiting, link.message, R.string.status_waiting_action)
         UsbLink.State.FAILED -> said(Tone.ERROR, R.string.status_failed, link.message, R.string.status_try_again)
-        // (asked for USB 3 before and back without it: only plugging it in again makes the adapter try once more,
-        // which is what has brought a good cable's link back; trying again from here would change nothing)
-        UsbLink.State.USB2 -> if (link.switchSpent) said(Tone.WARN, R.string.status_usb2, str(R.string.status_usb2_replug))
-            else said(Tone.WARN, R.string.status_usb2, str(R.string.status_usb2_detail), R.string.status_try_again)
         UsbLink.State.RUNNING -> MenuState()
     }
 
