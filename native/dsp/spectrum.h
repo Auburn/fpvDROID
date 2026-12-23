@@ -198,7 +198,7 @@ struct VideoCheck {
   bool video = false;
   const char *std_name = "?";
   float lock = 0;  // locked fraction of lines at the end
-  float dev_mhz = 0;  // sync tip to white estimate
+  float depth_mhz = 0;  // the sync depth
 };
 VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats = true);
 

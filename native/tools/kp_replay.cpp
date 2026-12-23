@@ -332,9 +332,9 @@ int main(int argc, char **argv) {
       const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, dec.half_floats);
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
-      std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f dev %.1f MHz\n",
+      std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f sync %.2f MHz\n",
                    h.offset_hz / 1e6, mhz, ch ? ch->name : "--", h.width_hz / 1e6, h.snr_db,
-                   vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock, vc.dev_mhz);
+                   vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock, vc.depth_mhz);
       if (std::isnan(offset) && vc.video) offset = h.offset_hz;
     }
     f.seek(pos);

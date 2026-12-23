@@ -428,7 +428,7 @@ VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool 
   r.video = s.acquisitions > 0 && s.lines > 200 && s.lock_recent > 0.6f;
   r.std_name = s.std_name;
   r.lock = s.lock_recent;
-  r.dev_mhz = 3.5f * (s.blank - s.tip);
+  r.depth_mhz = s.blank - s.tip;
   return r;
 }
 
