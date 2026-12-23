@@ -345,7 +345,9 @@
     <string name="save">Save</string>
     <!-- said when a clip has been saved -->
     <string name="dvr_saved">Saved %1$s</string>
-    <!-- the same or dvr_failed (%1$s), where the recorder fell behind -->
+    <!-- the same, of a clip that ended by itself: %1$s says why, as in dvr_failed; %2$s is the file -->
+    <string name="dvr_cut_short">DVR: %1$s. Saved %2$s</string>
+    <!-- one of the three (%1$s), where the recorder fell behind -->
     <plurals name="dvr_frames_dropped">
         <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
         <item quantity="other">%1$s (%2$d DVR frames dropped)</item>
@@ -360,6 +362,7 @@
     <string name="dvr_encoder_refused">Cannot submit picture to encoder</string>
     <string name="dvr_encoder_stuck">Encoder timed out finishing the clip</string>
     <string name="dvr_no_pictures">No complete pictures to save</string>
+    <string name="dvr_storage_low">The phone\'s storage is almost full</string>
 
     <!-- ======================================================================== the status
          A headline over the small picture in the rail, the detail along the top of the menu (and over the picture

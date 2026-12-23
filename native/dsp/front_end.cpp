@@ -67,7 +67,8 @@ DecoderStats FrontEnd::stats() const {
 
 void FrontEnd::decode(const Demodulated &b) {
   assert(b.noisy.empty() || b.noisy.size() * Demodulated::kMark >= b.d.size());
-  if (!torn_by(b.cut)) _dec->lost(b.cut.lost);
+  if (torn_by(b.cut)) _dec->restarted();
+  else _dec->lost(b.cut.lost);
   size_t at = 0;  // decoded up to here
   const auto decode_to = [&](size_t to) {
     if (to <= at) return;

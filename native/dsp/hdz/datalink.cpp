@@ -4,22 +4,23 @@
 #include <cstring>
 
 #include "tables.h"
+#include "vec.h"
 
 namespace hdz {
 namespace {
 
-// state = the last 6 input bits, newest in bit 0. For a state reached with input b = s & 1 from p0 = s >> 1 or
-// p1 = p0 | 32: the two outputs as +-1 (u: delays 0, 2, 3, 5, 6; v: delays 0, 1, 2, 3, 6).
+// state = the last 6 input bits, newest in bit 0. States i and i + 32 (i < 32) both lead to 2i, with the input 0, and to
+// 2i + 1, with 1. eu, ev: the two outputs of the step from i to 2i, as +-1 (u: delays 0, 2, 3, 5, 6; v: delays 0, 1, 2,
+// 3, 6). Both codes take the newest input and the oldest, so the step from i + 32 to 2i and that from i to 2i + 1 put out
+// the opposite, and that from i + 32 to 2i + 1 the same.
 struct Code {
-  float eu[2][64], ev[2][64];
+  float eu[32], ev[32];
   uint8_t crc8[256];  // the firmware's crc8tab: polynomial 0xD5
   Code() {
-    for (int s = 0; s < 64; s++)
-      for (int hi = 0; hi < 2; hi++) {
-        const int reg = (((s >> 1) | (hi ? 32 : 0)) << 1) | (s & 1);  // bit i = the input i cells ago
-        const auto tap = [&](int mask) { return __builtin_parity(reg & mask) ? 1.0f : -1.0f; };
-        eu[hi][s] = tap(0b1101101), ev[hi][s] = tap(0b1001111);
-      }
+    for (int i = 0; i < 32; i++) {
+      const auto tap = [&](int mask) { return __builtin_parity(i << 1 & mask) ? 1.0f : -1.0f; };  // bit k: k cells ago
+      eu[i] = tap(0b1101101), ev[i] = tap(0b1001111);
+    }
     for (int i = 0; i < 256; i++) {
       int c = i;
       for (int k = 0; k < 8; k++) c = (c & 0x80) ? ((c << 1) ^ 0xD5) & 0xFF : (c << 1) & 0xFF;
@@ -29,6 +30,13 @@ struct Code {
 };
 const Code CODE;
 
+// Was state s reached from its upper predecessor? A cell's word for the even states and one for the odd (hist_), as cell()
+// leaves them: four states' answers a time, each four a bit under those before.
+inline bool upper(const uint32_t (&words)[2], int s) {
+  const int i = s >> 1;
+  return words[s & 1] >> (8 * (i & 3) + 7 - (i >> 2)) & 1;
+}
+
 const uint8_t SYNC[6] = {1, 0, 0, 1, 1, 1};  // bits 2..7 of a block; inverted in place 0 of the 8-block cycle
 
 }  // namespace
@@ -36,7 +44,7 @@ const uint8_t SYNC[6] = {1, 0, 0, 1, 1, 1};  // bits 2..7 of a block; inverted i
 DataLink::DataLink() { reset(); }
 
 void DataLink::reset() {
-  std::fill(std::begin(pm_), std::end(pm_), 0.0f);
+  std::fill(&pm_[0][0], &pm_[0][0] + 128, 0.0f);
   n_ = 0, synced_ = false, nb_ = 0, fill_ = 0, bad_sync_ = 0, nbuf_ = 0;
   osd_.status_repeats = 0;
 }
@@ -47,27 +55,31 @@ void DataLink::push(const std::complex<float> *c) {
 }
 
 void DataLink::cell(float su, float sv) {
-  float nm[64];
-  uint64_t dec = 0;
-  for (int s = 0; s < 64; s++) {
-    const float m0 = pm_[s >> 1] + su * CODE.eu[0][s] + sv * CODE.ev[0][s];
-    const float m1 = pm_[(s >> 1) | 32] + su * CODE.eu[1][s] + sv * CODE.ev[1][s];
-    nm[s] = std::max(m0, m1);
-    dec |= uint64_t(m1 > m0) << s;
+  const float *const was = pm_[n_ & 1];
+  float *const now = pm_[~n_ & 1];
+  i4 even{}, odd{};  // so far: bit 7 - g of each lane is the answer of the g-th four states
+  for (int i = 0; i < 32; i += 4) {
+    const f4 b = su * load4(CODE.eu + i) + sv * load4(CODE.ev + i), lo = load4(was + i), up = load4(was + 32 + i);
+    const f4 e0 = lo + b, e1 = up - b, o0 = lo - b, o1 = up + b;  // to 2i, and to 2i + 1
+    const i4 eu = e1 > e0, ou = o1 > o0;                           // (-1: from the upper)
+    const f4 e = eu ? e1 : e0, o = ou ? o1 : o0;
+    even = even + even - eu, odd = odd + odd - ou;
+    store4(now + 2 * i, __builtin_shufflevector(e, o, 0, 4, 1, 5));
+    store4(now + 2 * i + 4, __builtin_shufflevector(e, o, 2, 6, 3, 7));
   }
-  std::memcpy(pm_, nm, sizeof pm_);
-  hist_[n_ % HIST] = dec;
+  const auto word = [](i4 v) { return uint32_t(v[0]) | uint32_t(v[1]) << 8 | uint32_t(v[2]) << 16 | uint32_t(v[3]) << 24; };
+  hist_[n_ % HIST][0] = word(even), hist_[n_ % HIST][1] = word(odd);
   n_++;
   if (n_ < 128 + LAG || (n_ - LAG) % 128) return;
   // decide the 128 cells that are now LAG back, from the best state
-  const int best = int(std::max_element(pm_, pm_ + 64) - pm_);
-  const float top = pm_[best];
-  for (float &m : pm_) m -= top;  // keep the metrics small
+  const int best = int(std::max_element(now, now + 64) - now);
+  const float top = now[best];
+  for (int i = 0; i < 64; i++) now[i] -= top;  // keep the metrics small
   uint8_t out[128 + LAG];
   int s = best;
   for (int i = 0; i < 128 + LAG; i++) {
     out[128 + LAG - 1 - i] = uint8_t(s & 1);
-    s = (s >> 1) | ((hist_[(n_ - 1 - i) % HIST] >> s & 1) ? 32 : 0);
+    s = (s >> 1) | (upper(hist_[(n_ - 1 - i) % HIST], s) ? 32 : 0);
   }
   for (int i = 0; i < 128; i++) bit(out[i]);
 }

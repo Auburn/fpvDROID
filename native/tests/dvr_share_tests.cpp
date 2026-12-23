@@ -282,7 +282,7 @@ int main(int argc, char **) {
         Target t(out_w, H);
         kp::DvrResample r;
         CHECK(r.init(W, 0, out_w, H));
-        CHECK(in_clip.bind(layer, kp::DvrResample::kLayerUnit, W, H));
+        CHECK(in_clip.bind(layer, kp::DvrResample::kLayerUnit));
         GLuint tex;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
@@ -315,18 +315,53 @@ int main(int argc, char **) {
       CHECK(worst(got[0], flipped(own, W, H)) > 100 || zoom != 1);
     }
   }
-  // a layer of another size than the picture is not the picture's: left out
-  renderer.upload(noise(W, H / 2, 3).data(), W, H / 2);
+  // A layer of another size than the picture (HDZero's OSD: the goggles' 1280 x 720 screen) lies over all of it: a red
+  // quarter of the layer is that quarter of the picture, on the screen and in a resized clip.
+  const auto large = std::make_shared<kp::PictureLayer>(W * 5 / 3, H * 5 / 4);
+  large->draw(0, large->height / 2, [&](uint8_t *px, int y0, int y1) {
+    for (int y = y0; y < y1; y++)
+      for (int x = 0; x < large->width / 2; x++) {
+        uint8_t *q = px + (size_t(y) * large->width + x) * 4;
+        q[0] = q[3] = 255;
+      }
+  });
+  const Bytes grey(size_t(W) * H * 4, 128);
+  const auto quarter_red = [](const Bytes &b, int w, int h) {  // (as the framebuffer has it: the last line first)
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        const bool near = std::abs(x - w / 2) < 3 || std::abs(y - h / 2) < 3, red = x < w / 2 && y >= h / 2;
+        const uint8_t *q = &b[(size_t(y) * w + x) * 4];
+        if (!near && (q[0] != (red ? 255 : 128) || q[1] != (red ? 0 : 128))) return false;
+      }
+    return true;
+  };
+  renderer.upload(grey.data(), W, H);
+  renderer.set_layer(large);
   {
-    Target a(W, H / 2), b(W, H / 2);
-    renderer.set_layer(layer);
-    renderer.draw(a.fbo, W, H / 2, {}, {});
-    renderer.set_layer(nullptr);
-    renderer.draw(b.fbo, W, H / 2, {}, {});
-    CHECK(a.read() == b.read());
+    Target t(W, H);
+    renderer.draw(t.fbo, W, H, {}, {});
+    CHECK(quarter_red(t.read(), W, H));
   }
+  renderer.set_layer(nullptr);
   use(encoder);
-  CHECK(!in_clip.bind(layer, kp::DvrResample::kLayerUnit, W, H / 2) && !in_clip.bind(nullptr, 0, W, H));
+  for (const int out_w : {W, W * 4 / 3}) {
+    Target t(out_w, H);
+    kp::DvrResample r;
+    CHECK(r.init(W, 0, out_w, H));
+    CHECK(in_clip.bind(large, kp::DvrResample::kLayerUnit));
+    GLuint tex;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, W, H);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, grey.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    r.draw(true);
+    CHECK(quarter_red(t.read(), out_w, H));
+    r.destroy();
+    glDeleteTextures(1, &tex);
+  }
+  CHECK(!in_clip.bind(nullptr, 0));
   in_clip.destroy();
   use(screen);
   CHECK(glGetError() == GL_NO_ERROR);

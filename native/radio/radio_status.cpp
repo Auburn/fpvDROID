@@ -50,7 +50,7 @@ std::string Radio::status_json() {
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
-    << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
+    << ",\"dropped\":" << _q.dropped() << ",\"decode_dropped\":" << decode_dropped
     << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs) << ",\"holed\":" << rs.holed
     << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
@@ -132,7 +132,7 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
       std::to_string(_cores_back.load());
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
-            _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
+            _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_q.dropped(),
             (unsigned long long)rs.drops, stream.c_str(),
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
@@ -140,7 +140,7 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
   KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, dropped stream %llu usb %llu, %s, torn frames "
           "hidden %llu, cpu dsp %.0f%% %s",
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(), (unsigned long long)rs.drops,
-          (unsigned long long)_dropped.load(), stream.c_str(), (unsigned long long)_gate.hidden(), _load * 100,
+          (unsigned long long)_q.dropped(), stream.c_str(), (unsigned long long)_gate.hidden(), _load * 100,
           (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
 }
 

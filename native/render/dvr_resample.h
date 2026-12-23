@@ -49,7 +49,7 @@ inline std::vector<DvrResampleTaps> dvr_resample_taps(int in_w, int out_w) {
 
 // A GLES 3 context's draw of the picture bound to GL_TEXTURE_2D on unit 0 (in_w samples a row) into the current
 // draw framebuffer, out_w x out_h: the picture's rows first_row .. first_row + out_h - 1, its first at the top.
-// layered: with the layer of the picture's size that LayerTexture has bound on unit kLayerUnit laid on it.
+// layered: with the layer that LayerTexture has bound on unit kLayerUnit laid over the whole picture.
 class DvrResample {
 public:
   static constexpr int kLayerUnit = 2;
@@ -121,7 +121,7 @@ uniform int last_column;
 uniform int top_row;
 out vec4 colour;
 #ifdef LAYERED
-uniform highp sampler2D layer;  // of the picture's size, each pixel clear (0, 0, 0, 0) or opaque
+uniform highp sampler2D layer;  // over the whole picture, each pixel clear (0, 0, 0, 0) or opaque
 uniform float across;           // the picture's samples to one of the clip's pixels
 #endif
 void main() {
@@ -139,7 +139,7 @@ void main() {
   vec3 c = texelFetch(picture, ivec2(o.x, row), 0).rgb;
 #endif
 #ifdef LAYERED
-  vec4 l = texture(layer, vec2((float(o.x) + 0.5) * across, float(row) + 0.5) / vec2(textureSize(layer, 0)));
+  vec4 l = texture(layer, vec2((float(o.x) + 0.5) * across, float(row) + 0.5) / vec2(textureSize(picture, 0)));
   c = c * (1.0 - l.a) + l.rgb;
 #endif
   colour = vec4(c, 1.0);

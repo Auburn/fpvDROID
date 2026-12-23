@@ -197,6 +197,7 @@ private:
   static constexpr size_t kFrontEndQueue = 256;  // ~50 ms
   static constexpr size_t kEqQueue = 256;        // ~50 ms, about 5 symbols (43 kB) each
   static constexpr size_t kDecodeQueue = 4;      // frames (a strip joins the one of its frame still queued)
+  static constexpr size_t kBehind = 10;          // batches waiting, 2 ms: the equalizer has fallen behind
 
   bool two() const { return _setup.antennas == Diversity::Combine; }  // both antennas go through the decoder
   bool best() const { return _setup.antennas == Diversity::Best; }    // one at a time: _sel picks
@@ -244,6 +245,7 @@ private:
   std::atomic<bool> _fe_locked{false};  // the front-end thread, after every block: its lock, and the antenna in
   std::atomic<float> _fe_reading{0};    // use's signal over noise, dB (what Best's selector goes by)
   std::atomic<int> _active{-1};         // Status::active
+  std::atomic<float> _signal[2] = {};   // Best: each antenna's signal over its own noise (hdz::AntennaSelect::signal)
   std::atomic<uint64_t> _switches{0}, _repins{0};
   std::atomic<double> _load_b{0}, _load_fe{0}, _load_eq{0}, _load_decode{0};
   std::atomic<float> _fps{0};

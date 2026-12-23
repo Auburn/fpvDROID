@@ -258,7 +258,7 @@ public:
   // picture torn meanwhile.) So through the holes in the block itself. But not over what torn_by() says.
   void decode(const Demodulated &b);
   // Whether a cut tears the picture: a gap, or more lost than kLostMostS (six fields), which is no stutter of the
-  // stream but an outage. The stream is then joined over it.
+  // stream but an outage. The stream is then joined over it, and the decoder told that it may go on anywhere.
   static constexpr double kLostMostS = 0.1;
   bool torn_by(const StreamCut &c) const { return c.gap || static_cast<double>(c.lost) > kLostMostS * _fs_out; }
   // How many samples of discriminator output n samples of the stream make.

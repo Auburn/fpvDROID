@@ -7,35 +7,31 @@
 
 namespace kp {
 
-// Whether the blocks a 40 MS/s stream loses are kept up, or were one spell: the lost-blocks rule by itself, fed the
-// receiver's count at each poll. No clock of its own, no lock, nothing of the radio, so that a test can put a
-// phone's losses through it as its log has them (tests/fallback_tests.cpp).
+// Whether the blocks a 40 MS/s stream loses are kept up, or were one spell: FallbackPolicy's rule for lost blocks by
+// itself, fed the receiver's count at each poll. No clock of its own, no lock, nothing of the radio, so that a test can
+// put a phone's losses through it as its log has them (tests/fallback_tests.cpp).
 //
 // A spell is kDrops blocks lost within kWindowMs: a pause of the host with the banks the chip then skips, or a run
-// of broken packets, 0.01 to 0.4 s long. One spell is let pass. It costs the picture a re-phase and two hidden
-// frames; falling back costs ~0.3 s without a new picture and then 20 MS/s for the session, as much as about
-// seven spells. So 20 MS/s is the better rate only where spells keep coming, and it takes a second one, within
-// kAgainMs of the one before, to fall back.
-// MEASURED 2026-12-09, analog watches at 40 MS/s, 768 transfers posted, with the rule as it was (kDrops within the
-// window, however they came):
-//  - LG G7: five watches of five fell back, 11 to 37 s in, each on a spell of 11 to 16 blocks. Each had had a
-//    spell in its first 10 s, and its spells came 2 to 28 s apart. 20 MS/s loses nothing there. This rule falls
-//    back at the same spell in all five.
-//  - Pixel 8 Pro, cool: four one-minute watches of 26 fell back, on a spell of 13, 15, 23 and 29 blocks within
-//    0.3 s, 21 to 64 s in, with no other spell in the watch (and one on 137 blocks in 30 ms, its stream thread
-//    on a middle core). This rule lets each of the four pass, as far as their logs go.
+// of broken packets, 0.01 to 0.4 s long. One spell is let pass. It costs the picture the lines sent meanwhile, whose rows
+// keep the picture before; falling back costs ~0.3 s without a new picture and then 20 MS/s for the session. So 20 MS/s
+// is the better rate only where spells keep coming, and it takes a second one, within kAgainMs of the one before, to
+// fall back.
+// MEASURED on analog watches at 40 MS/s that fell back by the rule before this one, on any kDrops within the window:
+//  - LG G7, 2026-12-09: five watches of five, 11 to 37 s in, each on a spell of 11 to 16 blocks. Each had had a spell in
+//    its first 10 s, and its spells came 2 to 28 s apart. 20 MS/s loses nothing there. This rule falls back at the same
+//    spell in all five.
+//  - LG G7 in the field, 2026-12-20 and 22: seven of seven on one spell, 12 to 213 s in, of 14 to 61 blocks (the first
+//    after three and a half minutes without a block lost, for a pause of 12 ms). This rule lets each of them pass.
+//  - Pixel 8 Pro, cool, 2026-12-09: four one-minute watches of 26, on a spell of 13, 15, 23 and 29 blocks within 0.3 s, 21
+//    to 64 s in, with no other spell in the watch (and one on 137 blocks in 30 ms, its stream thread on a middle core).
+//    This rule lets each of the four pass, as far as their logs go.
 // kSpellMs: blocks lost within this of a spell's being noted are still that spell (the old rule fell back a poll
 // after the tenth block, so the logs do not show a spell's end; the broken-packet spells recorded raw lasted 0.1 to
 // 0.4 s).
 // kHeavy blocks within the window are no spell, and fall back at once: a throttled Pixel 8 Pro loses hundreds to
 // thousands in 5 s.
 // Spells are noted from the stream's first poll on, the grace of a watch included: the grace only keeps a spell
-// from falling back (`acting`), and what was lost in it does not make up the blocks of a spell that does. So this
-// rule falls back only at a poll where kDrops blocks were lost within the window past the grace, which is where
-// the rule as it was fell back: it can leave a fallback out or make it later, never make one.
-// FallbackPolicy feeds it beside its own rule and says in the log what it made of each fallback; it does not go
-// by it yet. That waits on watches of both phones with the two side by side (patches/c2h-wedge.md, "The app's
-// fallback from 40 to 20 MS/s").
+// from falling back (`acting`), and what was lost in it does not make up the blocks of a spell that does.
 class LostBlocksRule {
 public:
   static constexpr int kDrops = 10;
@@ -69,6 +65,8 @@ public:
     _spent = lost_total;
     return again && past_grace;
   }
+  // When the last spell was noted: at the latest poll, if that noted one (-1: none yet).
+  int64_t spell_ms() const { return _spell_ms; }
   // A new stream (a new watch, or the one a fallback retuned to): nothing noted.
   void reset() { *this = LostBlocksRule(); }
 
@@ -78,7 +76,7 @@ private:
     uint64_t lost;
   };
   std::deque<Poll> _polls;    // the last kWindowMs of them
-  int64_t _spell_ms = -1;     // when the last spell was noted (-1: none yet)
+  int64_t _spell_ms = -1;     // spell_ms()
   uint64_t _spent = 0;        // the count that spell took up: its own blocks do not make the next one
   bool _acting = false;
   uint64_t _grace_lost = 0;   // the count at the first poll past the grace
@@ -90,9 +88,9 @@ private:
 //    (Chrome's WebUSB: ~14k transfers/s against the 24.4k needed); a healthy one runs minutes without one.
 //  - lost blocks: banks the stream dropped without restarting (collected late or overrun: wifi-sdr
 //    RxStatus::drops, which also has the few a run may drop among its first banks, after a restart that counts
-//    above as well), kDrops of them within kWindowMs. At 40 MS/s a bank is 205 us, ~4900 of them a second,
-//    and each one lost takes 3 lines out of the picture. A host that stalls now and then loses one to three a
-//    minute, at most four at one go: left alone. kDrops in the window is two a second kept up.
+//    above as well), a second spell of them or a heavy one (LostBlocksRule). At 40 MS/s a bank is 205 us, ~4900 of
+//    them a second, and each one lost takes 3 lines out of the picture. A host that stalls now and then loses one to
+//    three a minute, at most four at one go: left alone.
 // Neither counts in the first kGraceMs of a watch. On some hosts a fresh stream starts badly for a while: a
 // Pixel 8 Pro loses the run at bank 51-55 for one to four seconds, a restart each time, before it keeps up for
 // good. A link that cannot carry 40 MS/s goes on restarting past the grace, and still falls back.
@@ -124,7 +122,6 @@ private:
 class FallbackPolicy {
 public:
   static constexpr int kFaults = 3;
-  static constexpr int kDrops = LostBlocksRule::kDrops;
   static constexpr int64_t kWindowMs = LostBlocksRule::kWindowMs;
   static constexpr int64_t kGraceMs = 10000;
   static constexpr int64_t kPollMs = 200;  // how often the receiver's count of lost blocks is wanted
@@ -201,7 +198,7 @@ private:
   int64_t _first_ms = -1;                             // the first poll of this watch's stream (-1: none yet)
   std::deque<int64_t> _restarts;                      // the restarts that count, the last kWindowMs of them
   std::deque<Mark> _marks;                            // each poll's, the last kWindowMs of them
-  LostBlocksRule _spells;                             // the same polls of a 40 MS/s stream that may fall back
+  LostBlocksRule _spells;                             // the lost blocks of a 40 MS/s stream that may fall back
 };
 
 }  // namespace kp

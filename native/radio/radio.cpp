@@ -127,7 +127,7 @@ void Radio::open(int fd) {
     _wedged = false;
   }
   _banks = 0;
-  _dropped = 0;
+  _q.reset_dropped();
   _cores_back = 0;
   _stream_account.restart();  // this open's stream thread is a new one
   _stop = false;
@@ -146,7 +146,7 @@ void Radio::open(int fd) {
 
 void Radio::close() {
   _stop = true;
-  _qcv.notify_all();
+  _q.wake();
   if (_rx) _rx->stop();
   if (_dsp.joinable()) _dsp.join();
   end_watch();
@@ -168,7 +168,6 @@ void Radio::close() {
     _open = false;
     _mode = Mode::Idle;
   }
-  std::lock_guard<std::mutex> q(_qm);
   _q.clear();
 }
 
@@ -176,33 +175,20 @@ void Radio::close() {
 static_assert(BankHoles::kBank == wsdr::Stream8822b::kBankSamples && 8 * BankHoles::kAt == wsdr::Stream8822b::kPrefix &&
               8 * BankHoles::kQuarter == wsdr::Stream8822b::kChunk);
 
-// Receiver stream thread: copy only.
+// Receiver stream thread: copy only. A DSP thread that falls behind loses the oldest, as the threads after it do (Backlog).
 void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
   const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   // when its last sample was taken: now, less the adapter's own shipping time (the USB transfer is not counted)
   const double t_sampled = now - m.end_us * 1e-6;
   thread_local StreamThread self;  // at this thread's first bank (every open's receiver has a thread of its own)
   if (ThreadCost cost; self.tick(now, &cost)) _stream_account.note(cost, now, _banks.load());
-  std::vector<uint8_t> v;
-  {
-    std::lock_guard<std::mutex> l(_qm);
-    if (!_pool.empty()) {
-      v = std::move(_pool.back());
-      _pool.pop_back();
-    }
-  }
+  std::vector<uint8_t> v = _pool.take();
   v.assign(b, b + n);
-  {
-    std::lock_guard<std::mutex> l(_qm);
-    if (_q.size() >= _qcap) {
-      _pool.push_back(std::move(_q.front().data));
-      _q.pop_front();
-      _dropped++;
-    }
-    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}});
-  }
+  const auto a_bank = static_cast<size_t>(static_cast<double>(n / 8) * 20e6 / m.fs);  // (Backlog's samples)
+  _q.push(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}},
+          [this](Bank &oldest, Bank &) { _pool.give(std::move(oldest.data)); },
+          _backlog.room(_q.size() * a_bank, Backlog::Clock::now()) / a_bank);
   _banks++;
-  _qcv.notify_one();
 }
 
 // The hardware centre on the 5 MHz grid (where the chip's 40 MHz channels put it). At 40 MS/s: the one whose
@@ -337,20 +323,11 @@ void Radio::dsp_loop() {
   Bank b;
   _load_t0_ms = now_ms();
   while (!_stop) {
-    bool none;
-    {
-      std::unique_lock<std::mutex> l(_qm);
-      _qcv.wait_for(l, std::chrono::milliseconds(200), [&] { return !_q.empty() || _stop; });
-      if (_stop) break;  // close(): stops the receiver too, which is not a death
-      none = _q.empty();
-      if (!none) {
-        b = std::move(_q.front());
-        _q.pop_front();
-      }
-    }
+    const bool none = !_q.pop(b, 200, _stop);
+    if (_stop) break;  // close(): stops the receiver too, which is not a death
     if (none) {
-      // Outside the queue's lock: _m is never taken while holding it. And only once open() has the receiver
-      // started: this thread runs before that call, and a receiver not yet running is not one that stopped.
+      // Only once open() has the receiver started: this thread runs before that call, and a receiver not yet running is
+      // not one that stopped.
       if (_started && _rx) {
         const wsdr::RxStatus st = _rx->status();
         if (_stop) break;  // close() got in between: it stopped the receiver itself
@@ -400,15 +377,13 @@ void Radio::dsp_loop() {
     case Mode::Test: handle_test(b); break;
     case Mode::Idle: break;
     }
-    {
-      std::lock_guard<std::mutex> l(_qm);
-      if (_pool.size() < _qcap) _pool.push_back(std::move(b.data));
-    }
+    _pool.give(std::move(b.data));
     _busy_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const int64_t t = now_ms();
-    if (t - _load_t0_ms >= 1000) {
-      // between two banks: has Android taken the thread's cores off it (a trip out of the app does)?
-      if (cores.look()) _cores_back++;
+    const bool second = t - _load_t0_ms >= 1000;
+    // between two banks: has Android taken the thread's cores off it (a trip out of the app does)?
+    if (cores.look(second, Backlog::behind(_q.size() * BankHoles::kBank / 2))) _cores_back++;
+    if (second) {
       // the receiver's status once a second, and once for all of this: each read takes its lock
       const wsdr::RxStatus rs = _rx ? _rx->status() : wsdr::RxStatus{};
       if (_rx) note_faults(rs);
@@ -439,10 +414,10 @@ void Radio::begin_watch() {
     _snr_db = -1;
     _carrier_hz = 0;
   }
+  _port_resets_seen = _rx->status().port_resets;
   if (kind == Kind::Hdz) return begin_watch_hdz(hz);
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
   _fb.watch_started(now_ms(), may_fall_back);
-  _port_resets_seen = _rx->status().port_resets;
   _gain.watch_started(hz);
   _snr_psd.reset();
   _snr_t_ms = 0;
@@ -809,7 +784,7 @@ void Radio::handle_test(Bank &b) {
   o << "{\"rate_msps\":" << b.fs / 1e6 << ",\"seconds\":" << el << ",\"banks\":" << _test_banks
     << ",\"expected\":" << static_cast<uint64_t>(expect) << ",\"seq_gaps\":" << _test_gaps
     << ",\"stream_runs\":" << _test_runs
-    << ",\"restarts\":" << _rx->status().restarts << ",\"queue_dropped\":" << _dropped.load()
+    << ",\"restarts\":" << _rx->status().restarts << ",\"queue_dropped\":" << _q.dropped()
     << ",\"done\":" << (el * 1000 >= _test_end_ms ? "true" : "false") << "}";
   std::lock_guard<std::mutex> l(_m);
   _test_result = o.str();
