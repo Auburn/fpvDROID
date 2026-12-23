@@ -13,6 +13,7 @@
 #include "discriminator.h"
 #include "half_demod.h"
 #include "sums.h"
+#include "unfold.h"
 #include "vec.h"
 #include "video.h"
 
@@ -108,6 +109,17 @@ void FrontEnd::demod(const IqBlock &x, Demodulated &out, const StreamCut &cut) {
 }
 
 void FrontEnd::demod(const cf *xs, size_t n, Demodulated &out, const StreamCut &cut) {
+  if (_unfold) {
+    // Samples lost are stood in for here: the unfolder is late, and where they were comes out some blocks on, a hole in
+    // its output. After a cut nothing runs on over, it starts anew.
+    out.d.clear(), out.noisy.clear(), out.holes.clear();
+    out.cut = {}, out.t_end = 0;
+    const bool torn = torn_by(cut);
+    if (torn) _unfold->restart(), out.cut = cut;
+    _unfold->push(xs, n, torn ? 0 : cut.lost / Unfolder::kUp, out.d, out.holes);
+    for (float &d : out.d) d -= static_cast<float>(_shift / 1e6);
+    return;
+  }
   const float centre = begin(n, out, cut), k = to_mhz();
   size_t done = 0;  // outputs so far
   // The channel filter wants room for its history in front of each chunk it is given: in front of the mixed samples,

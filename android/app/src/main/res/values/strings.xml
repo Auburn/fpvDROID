@@ -379,6 +379,9 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
+    <!-- the test app for video over a USB 2 link (UsbLink.watchOnUsb2) -->
+    <string name="usb2_test_usb3">Adapter is on USB 3</string>
+    <string name="usb2_test_usb3_detail">Unplug the adapter and plug it back in, and open it with this test app.</string>
     <string name="status_usb2">USB 2 link</string>
     <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
     <!-- on a USB 2 link that the adapter was already asked to leave -->
@@ -393,6 +396,8 @@
     <string name="status_starting">Starting…</string>
     <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
     <string name="status_black_and_white">black and white</string>
+    <!-- ... on a USB 2 link, which has no room for the colour -->
+    <string name="status_black_and_white_usb2">black and white (USB 2)</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
     <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>

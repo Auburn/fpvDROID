@@ -98,6 +98,9 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
      * no radio was started. Otherwise the switch could not say what the link is, and the radio, once open, said USB 2.
      */
     val switchSpent get() = spentDevice != null
+    /** The radio last opened is on USB 2 ([watchOnUsb2]): analog in black and white, no HDZero. */
+    var slow = false
+        private set
     /** The device [switchSpent] is about, by its name. */
     private var spentDevice: String? = null
     /** When the data path wedged, over the last [WEDGE_WINDOW_MS] (elapsedRealtime). */
@@ -251,7 +254,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             if (gen == generation && opening)
                 set(state, ctx.getString(R.string.link_too_long) + " " + ctx.getString(R.string.link_replug))
         }, SLOW_OPEN_MS)
-        val trySwitch = switchRequests < MAX_SWITCH_REQUESTS
+        val trySwitch = switchRequests < MAX_SWITCH_REQUESTS && !watchOnUsb2
         worker.execute {
             val sw = if (trySwitch) engine.usb3Switch(fd) else "skipped"
             if (sw.startsWith("requested")) {
@@ -287,13 +290,14 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                 if (gen != generation) return@post   // unplugged meanwhile: the close queued behind us tidies up
                 when {
                     err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
-                    !fast -> set(State.USB2)
+                    !fast && !watchOnUsb2 -> set(State.USB2)
                     else -> {
                         // failures is not forgotten yet: a radio that opens and then never streams is still failing
                         lastBanks = -1
                         banksMovedAt = SystemClock.elapsedRealtime()
                         runningSince = banksMovedAt
                         checkedAt = banksMovedAt
+                        slow = !fast
                         set(State.RUNNING)
                         if (state == State.RUNNING) events.onRadioUp()   // a listener may already have moved on
                     }
@@ -548,6 +552,13 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     }
 
     companion object {
+        /**
+         * The test app for USB 2 (built with -Pusb2test): the adapter is never asked for USB 3, which leaves it on the
+         * USB 2 link it starts on when plugged in, whatever the cable, and there the radio runs ([slow],
+         * native/radio/radio.h Usb2). A `var` for the tests.
+         */
+        internal var watchOnUsb2 = BuildConfig.USB2_TEST
+
         /**
          * One worker for the process, as the native radio is one for the process: every open and close runs in
          * the order it was asked for, whichever activity instance asked.

@@ -69,6 +69,13 @@ public:
   void close();
   bool is_open() const;
   bool superspeed() const;
+  // How an analog watch's stream comes on a USB 2 link, which carries 5 MS/s: Folded, 5 MS/s through the chip's 20 MHz
+  // filter, so that the signal's whole swing is in it, folded over: a picture in black and white is made of it
+  // (unfold.h). The others are only recorded (record()), to compare with: Narrow, 5 MS/s through the chip's 5 MHz
+  // filter; Bursts, 20 MS/s a bank at a time, about a fifth of the time.
+  // A watch that is on is begun again.
+  enum class Usb2 { Folded, Narrow, Bursts };
+  void set_usb2(Usb2 how);
   // The DSP thread has stopped because the receiver did (the adapter was lost, or its stream kept failing): the
   // Radio still reads as open, but nothing more will come until open() again (which clears this).
   bool dead() const;
@@ -224,6 +231,7 @@ private:
   void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
   double write_watch_gain();
   void record_bank(const Bank &b);
+  void record_only(const Bank &b, int64_t t_ms);  // ... of a USB 2 link's stream that no picture is made of (Usb2)
   bool snr_due(int64_t t_ms) const;
   void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
@@ -232,13 +240,18 @@ private:
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
   bool next_step();
-  bool capture_step(const Bank &b);
+  bool capture_step(const Bank &b, double fs = kFs);
   void handle_scan(Bank &b);
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
   void handle_test(Bank &b);
   void scan_step_done();
   void finish_scan();
+  // A scan on a USB 2 link, once its plan is done: what it saw whole tuned to one by one (ScanCandidates), each a step
+  bool start_folded_steps();
+  void handle_scan_folded(Bank &b);
+  bool scan_progress(const std::vector<Pilot> &found, size_t before);
+  static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
   void add_spectrum(const std::vector<float> &db, double centre_hz);
   static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
@@ -282,6 +295,8 @@ private:
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
   bool _superspeed = false, _open = false;
+  Usb2 _usb2 = Usb2::Folded;  // set_usb2()
+  int _slowest_sel = 4;       // on USB 2: the rate_sel streamed without gaps, 5 MS/s (RxCaps, need_continuous())
   std::string _chip;
 
   // bank queue
@@ -340,6 +355,9 @@ private:
   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
   // back to the start by scan() for the status to show until that thread takes the new scan up.
   std::atomic<size_t> _step{0}, _plan_n{0};
+  int _step_sel = 1;  // their rate_sel: 40 MS/s, on a USB 2 link in bursts; 4 for its folded steps
+  ScanCandidates _candidates;                          // on a USB 2 link: what the plan's steps saw ...
+  std::vector<ScanCandidates::Candidate> _folded_try;  // ... and what is being tuned to (empty: the plan is under way)
   std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
   StepAnalysers _analysers;  // what each sweep step's capture is measured for (sweep.h)
   double _resume_hz = 0;

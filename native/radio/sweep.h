@@ -75,8 +75,9 @@ class StepAnalysers {
 public:
   // A new sweep: no step before to join a signal with.
   void sweep_started() { _digital.reset(); }
-  // One step: its capture (fs, in a row), the hardware centre on centre_hz, +-edge_hz of it used.
-  StepFindings step(const std::vector<cf> &iq, double fs, double centre_hz, double edge_hz);
+  // One step: its capture (fs; in_a_row, or a USB 2 link's bursts, a bank each: DigitalScan::step), the hardware centre on
+  // centre_hz, +-edge_hz of it used.
+  StepFindings step(const std::vector<cf> &iq, double fs, double centre_hz, double edge_hz, bool in_a_row = true);
 
 private:
   Psd _psd{1024};

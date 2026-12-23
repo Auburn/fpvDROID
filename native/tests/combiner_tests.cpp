@@ -611,6 +611,32 @@ static void time_combiner() {
   }
 }
 
+// A USB 2 link's stream, 5 MS/s of the whole band folded, has no room beside the carrier for noise by itself: each antenna
+// still has a reading (it was nothing at all, -100 dB), and so has the stream they make. Strong, weak, and B with
+// nothing but noise.
+static void combiner_reads_a_usb2_links_stream() {
+  struct Case {
+    double a_db, b_db;
+  };
+  for (const Case &k : {Case{25, 15}, Case{15, 25}, Case{12, 12}, Case{8, 5}, Case{20, -40}}) {
+    // (every eighth sample of 40 MS/s, as the chip hands it on; two_paths' own noise is 30 on each part)
+    const auto size = [](double db) { return static_cast<float>(30 * std::sqrt(2.) * std::pow(10, db / 20)); };
+    const TwoPaths t = two_paths(8 * kVerdict, 0, false, 21, [&](size_t) { return size(k.a_db); }, [&](size_t) { return size(k.b_db); });
+    TwoPaths u;
+    for (size_t i = 0; i < t.a.size(); i += 8) u.a.push_back(t.a[i]), u.b.push_back(t.b[i]);
+    Combiner c({5e6, 1.9e6});
+    feed(c, u);
+    const Combiner::Stats s = c.take_stats();
+    const double both = 10 * std::log10(std::pow(10, k.a_db / 10) + std::pow(10, k.b_db / 10));
+    const auto near = [](double reads, double is) { return is < 0 ? reads < 0 : std::abs(reads - is) < 1.5; };
+    const bool ok = near(s.snr_a_db, k.a_db) && near(s.snr_b_db, k.b_db) && near(s.snr_c_db, both) && s.b_share >= 0 && s.b_share <= 1;
+    if (!ok || std::getenv("KP_TEST_VERBOSE"))
+      std::printf("A %.0f dB, B %.0f: reads %.1f, %.1f and together %.1f (%.1f), B's share %.2f, coherence %.2f\n", k.a_db, k.b_db,
+                  s.snr_a_db, s.snr_b_db, s.snr_c_db, both, s.b_share, s.coherence);
+    CHECK(ok);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::strcmp(argv[1], "--time") == 0) {
     time_combiner();
@@ -623,6 +649,7 @@ int main(int argc, char **argv) {
       KP_CASE(combiner_keeps_a_measured_offset_per_rate),
       KP_CASE(combiner_first_verdict_is_not_held_to_the_start),
       KP_CASE(combiner_on_a_weak_signal_uses_the_path_with_the_carrier),
+      KP_CASE(combiner_reads_a_usb2_links_stream),
       KP_CASE(combiner_select_takes_the_cleaner_path),
       KP_CASE(combiner_select_lines_the_paths_up),
       KP_CASE(combiner_select_is_kept_over_a_reset),

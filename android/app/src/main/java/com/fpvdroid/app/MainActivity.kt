@@ -706,6 +706,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
             videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)
+        if (UsbLink.watchOnUsb2 && !link.slow)
+            return base.copy(tone = Tone.WARN, headline = getString(R.string.usb2_test_usb3),
+                detail = getString(R.string.usb2_test_usb3_detail))
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),
                 detail = getString(R.string.status_scanning_detail))
@@ -725,7 +728,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     val signalTab = if (rateHelps) "$advice ${getString(R.string.overload_rate_advice)}" else advice
                     base.copy(tone = Tone.WARN, headline = where, detail = advice, stats = "$signalTab\n$stats")
                 }
-                v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb))
+                v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb, !st.usb3))
                 noVideoFound -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_still_looking))
                 else -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_looking))
             }

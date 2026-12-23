@@ -144,6 +144,13 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
+- **A USB 2 link is measured again when it reads slow** (`least_ship_us` in `receiver.h`, tested in
+  `stream_tests.cpp`). wifi-sdr streams 5 MS/s there only if the slowest of 64 banks shipped in time, with 1 % to
+  spare on a good link, and one slow moment of the host halved the rate until the next open: on an LG G7+ twice in
+  8 opens, as the app came to the front or went to the back. It is now measured up to three times, and the least
+  counts. `Receiver::need_continuous(fs)` keeps a rate however slow the link measures, for a host to whom slower
+  ones are of no use (the app: its picture needs 5 MS/s). `WSDR_SLOW_PROBES=N` (debug) makes the first N
+  measurements at each open read twice as slow.
 - **Debug switches** (the app's "env" extra): `WSDR_WEDGE_US` (the pulse's wait from the first run on, any host; 0:
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
   banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,

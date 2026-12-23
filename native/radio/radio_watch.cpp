@@ -14,6 +14,7 @@
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
+#include "unfold.h"
 
 namespace kp {
 
@@ -40,17 +41,33 @@ void Radio::watch_gain(const Bank &b, const LevelReading::Looked &a, const Level
             db < before ? "is at the receiver's ceiling" : "has room for more", _gain.size());
 }
 
+// One bank of a USB 2 link's stream that no picture is made of: to the recording, and read for the gain, both antennas
+// (they share it, and both are recorded).
+void Radio::record_only(const Bank &b, int64_t t_ms) {
+  record_bank(b);
+  if (b.holes) return;
+  LevelReading::Looked looked[2];
+  unpack(b, kPathA, _iq.as_floats(b.data.size() / 8), &looked[kPathA]);
+  const bool two = _paths == 2;  // (written by open(), before this thread runs)
+  if (two) unpack(b, kPathB, _iqb, &looked[kPathB]);
+  watch_gain(b, looked[kPathA], two ? &looked[kPathB] : nullptr, t_ms);
+}
+
 // One bank of a watch: both antennas' samples in, one stream of them on to the watch's decoder.
 void Radio::handle_watch(Bank &b) {
   double req;
   int req_rate;
+  bool usb3, folded;  // (folded: a USB 2 link's stream that a picture is made of)
   {
     std::lock_guard<std::mutex> l(_m);
     req = _req_hz;
     req_rate = _req_rate;
+    usb3 = _superspeed;
+    folded = !usb3 && _usb2 == Usb2::Folded && b.fs == Unfolder::kFs;
   }
   if (!b.tuned_to(req, wsdr::Receiver::rate_of(req_rate))) return;  // (the rate: a fallback's change of it)
   const int64_t t = now_ms();
+  if (!usb3 && !folded) return record_only(b, t);
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
   const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
@@ -71,8 +88,9 @@ void Radio::handle_watch(Bank &b) {
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair, the
   // noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's words itself.
-  const bool repair = _repair.wanted(b.shift_hz);
-  if (both_paths() && !repair && !snr_due(t) && !b.holes)
+  // (a USB 2 link's folded stream has no band to read the SNR in, and the repair would lift what is folded onto its DC)
+  const bool repair = usb3 && _repair.wanted(b.shift_hz);
+  if (both_paths() && !repair && !(usb3 && snr_due(t)) && !b.holes)
     watch_from_words(b, t);
   else
     watch_laid_out(b, repair, t);
@@ -118,7 +136,7 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
   if (both) unpack(b, kPathB, _iqb, &looked[kPathB]);
   if (!b.holes) {
     watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
-    measure_snr(iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
+    if (b.fs != Unfolder::kFs) measure_snr(iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
   }
   if (b.holes) {
     noise_in_holes(iq.data(), b.holes, _hole_seed);
