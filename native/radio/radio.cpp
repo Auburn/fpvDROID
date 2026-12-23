@@ -19,6 +19,10 @@ namespace {
 constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition + ~300 lines)
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
 constexpr int64_t kSnrEveryMs = 500;  // live SNR while watching (~2 % of a core at 20 MS/s)
+// A stream test counts from this long after it is asked for: the banks before are the old tuning's, then the break of the
+// retune, and a fresh stream's first ones, of which some hosts always lose a few.
+constexpr int64_t kTestSettleMs = 500;
+constexpr double kTestHz = 5769e6;    // where a stream test tunes with no channel watched before
 constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat (-3 dB at ~9.2 MHz)
 // Off-centre tuning at 40 MS/s: how far beside the pilot the hardware centre goes (Radio::offset_centre). The
 // video swings about +-2.5 MHz around its carrier; this keeps that clear of the DC point and inside the flat band.
@@ -142,6 +146,7 @@ void Radio::close() {
   _qcv.notify_all();
   if (_rx) _rx->stop();
   if (_dsp.joinable()) _dsp.join();
+  _usb_core.stop();  // (the DSP thread starts it)
   end_watch();
   _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
   // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
@@ -188,8 +193,10 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
   {
     std::lock_guard<std::mutex> l(_qm);
     if (_q.size() >= _qcap) {
+      const uint32_t passed_over = _q.front().passed_over + 1;
       _pool.push_back(std::move(_q.front().data));
       _q.pop_front();
+      _q.front().passed_over += passed_over;
       _dropped++;
     }
     _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}});
@@ -273,12 +280,18 @@ void Radio::watch(double hz, Kind kind) {
 }
 
 void Radio::stream_test(int rate_sel, double seconds) {
+  wsdr::RxStatus rs;
+  {
+    std::lock_guard<std::mutex> l(_rxm);
+    if (_rx) rs = _rx->status();
+  }
   std::lock_guard<std::mutex> l(_m);
   if (!_open) return;
   _mode = Mode::Test;
   _mode_epoch++;
-  _req_rate = rate_sel;
-  _test_end_ms = static_cast<int64_t>(seconds * 1000);
+  _test_rate = rate_sel;
+  _test.start(wsdr::Receiver::rate_of(rate_sel), seconds, test_counts(rs), now_ms());
+  _test_result.clear();
 }
 
 void Radio::sweep(double lo_hz, double hi_hz) {
@@ -355,6 +368,14 @@ void Radio::dsp_loop() {
           _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch, wsdr::Receiver::rate_of(_req_rate));
           break;
         }
+        Mode mode;
+        {
+          std::lock_guard<std::mutex> l(_m);
+          mode = _mode;
+          if (_mode_epoch == _epoch_seen || !leaves_the_rate()) continue;
+          _epoch_seen = _mode_epoch;
+        }
+        enter(mode);
       }
       continue;
     }
@@ -370,19 +391,7 @@ void Radio::dsp_loop() {
     }
     const bool fresh = epoch != _epoch_seen;
     _epoch_seen = epoch;
-    if (fresh) {
-      // a mode change: set the radio up for it (a new watch builds a new decoder)
-      end_watch();
-      _watch_order.reset();
-      if (mode != Mode::Watch) _fb.watch_ended();
-      switch (mode) {
-      case Mode::Watch: begin_watch(); break;
-      case Mode::Scan: begin_scan(); break;
-      case Mode::Sweep: begin_sweep(); break;
-      case Mode::Test: begin_test(); break;
-      case Mode::Idle: break;
-      }
-    }
+    if (fresh) enter(mode);
     switch (mode) {
     case Mode::Watch: kind == Kind::Hdz ? handle_watch_hdz(b) : handle_watch(b); break;
     case Mode::Scan: handle_scan(b); break;
@@ -406,12 +415,38 @@ void Radio::dsp_loop() {
       _load = _busy_s / ((t - _load_t0_ms) / 1000.0);
       _busy_s = 0;
       _load_t0_ms = t;
-      if (++_status_ticks % 5 == 0 && _mode == Mode::Watch) log_watch(rs);
+      if (++_status_ticks % 5 == 0) {
+        if (_mode == Mode::Watch) log_watch(rs);
+        if (_mode == Mode::Test) log_test(rs);
+      }
     }
   }
 }
 
-// The four ways into a mode, on the DSP thread, with the first bank after the mode call.
+// Under _m: the mode asked for goes to another sample rate than the stream's, or is a stream test. It is taken up without
+// a bank to begin with, as every other mode is with the next one: open() starts the stream at 40 MS/s, and there are phones
+// on which none comes at that rate. A watch at 20 MS/s would never begin there.
+bool Radio::leaves_the_rate() const {
+  if (_mode == Mode::Watch && _watch_kind == Kind::Analog)
+    return (_watch_may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate) != _req_rate;
+  return _mode == Mode::Test;
+}
+
+// A mode change, on the DSP thread: the radio set up for it (a new watch builds a new decoder).
+void Radio::enter(Mode mode) {
+  end_watch();
+  _watch_order.reset();
+  if (mode != Mode::Watch) _fb.watch_ended();
+  switch (mode) {
+  case Mode::Watch: begin_watch(); break;
+  case Mode::Scan: begin_scan(); break;
+  case Mode::Sweep: begin_sweep(); break;
+  case Mode::Test: begin_test(); break;
+  case Mode::Idle: break;
+  }
+}
+
+// The four ways into a mode, with the first bank after the mode call, or without one (leaves_the_rate).
 
 void Radio::begin_watch() {
   double hz;
@@ -431,6 +466,11 @@ void Radio::begin_watch() {
   }
   if (kind == Kind::Hdz) return begin_watch_hdz(hz);
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
+  begin_analog(hz, rate, may_fall_back);
+}
+
+// An analog watch's stream, or a stream test's.
+void Radio::begin_analog(double hz, int rate, bool may_fall_back) {
   _fb.watch_started(now_ms(), may_fall_back);
   _port_resets_seen = _rx->status().port_resets;
   _gain.watch_started(hz);
@@ -469,16 +509,18 @@ void Radio::begin_sweep() {
 
 void Radio::begin_test() {
   int rate;
+  double hz;
   {
     std::lock_guard<std::mutex> l(_m);
-    rate = _req_rate;
-    _test_result.clear();
+    rate = _test_rate;
+    hz = _watch_hz > 0 ? _watch_hz : kTestHz;
+    _test.tuned();
   }
-  _test_banks = _test_gaps = 0;
-  _test_t0_ms = 0;
-  _test_fs = wsdr::Receiver::rate_of(rate);
-  KP_LOGI("radio: stream test at %.1f MS/s", _test_fs / 1e6);
-  tune(5769e6, rate);
+  _test_port_resets = _rx->status().port_resets;
+  _test_from_ms = now_ms() + kTestSettleMs;
+  KP_LOGI("radio: stream test at %.1f MS/s", wsdr::Receiver::rate_of(rate) / 1e6);
+  _usb_core.start();  // (it says of the phone which core that is, for a test to tell)
+  begin_analog(hz, rate, false);
 }
 
 void Radio::note_faults(const wsdr::RxStatus &st) {
@@ -721,37 +763,39 @@ void Radio::finish_scan() {
   _mode_epoch++;
 }
 
+// A stream test is an analog watch whose stream is counted: a phone's USB is no better than the clocks it gives its
+// cores, and those follow the work. MEASURED on an LG G7 (2026-12-23), a minute at 20 MS/s: with the banks only counted
+// the thread that collects them ran at 1.2 to 2.1 GHz, and the RX-DMA stall took 17 to 34 % of the banks in four tests
+// of four; a watch, its thread at 2.2 to 2.6 GHz, lost none (patches/c2h-wedge.md).
 void Radio::handle_test(Bank &b) {
-  if (std::fabs(b.fs - _test_fs) > 1) return;
+  count_test(b);
+  handle_watch(b);
+}
+
+void Radio::count_test(const Bank &b) {
   const int64_t t = now_ms();
-  const BankOrder::Step step = _test_order.next(b.seq, b.gen);
-  if (_test_t0_ms == 0) {
-    _test_t0_ms = t;
-    _test_runs = 1;
-    KP_LOGI("test: first bank at %.1f MS/s (gen %u)", b.fs / 1e6, b.gen);
-  } else if (step.restarted) {  // (seq starts over: counted as a run, not as a gap)
-    _test_runs++;
-    KP_LOGW("test: stream restarted (gen %u): %s", b.gen, _rx->status().last_fault.c_str());
-  } else if (step.missing) {
-    _test_gaps++;
+  if (t < _test_from_ms) return;
+  bool reset = false, over;
+  if (b.gen != _test_gen) {
+    _test_gen = b.gen;
+    const uint64_t resets = _rx->status().port_resets;
+    reset = resets != _test_port_resets;
+    _test_port_resets = resets;
   }
-  _test_banks++;
-  const double el = (t - _test_t0_ms) / 1000.0;
-  const double expect = el * b.fs / wsdr::Stream8822b::kBankSamples;
-  std::ostringstream o;
-  o << "{\"rate_msps\":" << b.fs / 1e6 << ",\"seconds\":" << el << ",\"banks\":" << _test_banks
-    << ",\"expected\":" << static_cast<uint64_t>(expect) << ",\"seq_gaps\":" << _test_gaps
-    << ",\"stream_runs\":" << _test_runs
-    << ",\"restarts\":" << _rx->status().restarts << ",\"queue_dropped\":" << _dropped.load()
-    << ",\"done\":" << (el * 1000 >= _test_end_ms ? "true" : "false") << "}";
+  {
+    std::lock_guard<std::mutex> l(_m);
+    // (not over a mode call made since this bank's mode was read: as at the end of a scan)
+    if (_mode_epoch != _epoch_seen || std::fabs(b.fs - _test.fs()) > 1) return;
+    over = _test.bank(b.seq, b.gen, b.holes.quarters(), reset, t, b.passed_over);
+  }
+  if (!over) return;
+  const wsdr::RxStatus rs = _rx->status();
   std::lock_guard<std::mutex> l(_m);
-  _test_result = o.str();
-  // (not over a mode call made since this bank's mode was read: as at the end of a scan)
-  if (el * 1000 >= _test_end_ms && _mode_epoch == _epoch_seen) {
-    KP_LOGI("test: result %s", _test_result.c_str());
-    _mode = Mode::Idle;
-    _mode_epoch++;
-  }
+  if (_mode_epoch != _epoch_seen) return;
+  _test_result = _test.json(test_counts(rs), t, usb_core(), true);
+  KP_LOGI("test: result %s", _test_result.c_str());
+  _mode = Mode::Idle;
+  _mode_epoch++;
 }
 
 }  // namespace kp

@@ -339,13 +339,25 @@ class MenuScreenshotTest {
     }
 
     @Test @Config(qualifiers = PHONE)
+    fun signalUsbCheck() = shoot("signal_usb_check", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
+        devOptions(menu, 2400, 1080, live.copy(dev = DevState(usb = UsbCheckState.Saved("40 MS/s: drops in 7 of 60 s. " +
+            "20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), "fpvdroid-usb-check-20261223-134540.txt"))), foot = false)
+    }
+
+    @Test @Config(qualifiers = SMALL)
+    fun smallSignalUsbCheck() = shoot("small_signal_usb_check", Tab.SIGNAL, live, 1600, 720, tuned) { menu ->
+        devOptions(menu, 1600, 720, MenuState(tone = Tone.BUSY, headline = "USB check", dev = DevState(usb = UsbCheckState.Measuring(40, 23))),
+            foot = false)
+    }
+
+    @Test @Config(qualifiers = PHONE)
     fun signalDeveloperOptionsRepeating() = shoot("signal_dev_repeat", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
         devOptions(menu, 2400, 1080, live.copy(dev = DevState(CaptureState.Saved("rec-20261217-134602.zip", 590_000_000, true),
             series = Series(5.0, nth = 3))))
     }
 
-    /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its foot. */
-    private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState) {
+    /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its [foot], or the button at its top. */
+    private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState, foot: Boolean = true) {
         val button = viewsIn(menu).filterIsInstance<PillButton>().first { it.text.toString() == menu.context.getString(R.string.dev_options) }
         button.performClick()
         menu.render(state)
@@ -353,7 +365,7 @@ class MenuScreenshotTest {
         shadowOf(Looper.getMainLooper()).idle()
         val page = button.parent.parent as View   // the button is in a row with the version
         val scroller = page.parent as android.widget.ScrollView
-        scroller.scrollTo(0, page.height - scroller.height)
+        scroller.scrollTo(0, if (foot) page.height - scroller.height else (button.parent as View).top)
     }
 
     /** A band picture as the radio draws it: the floor at 0 dB with a little noise, a hump for each carrier. */

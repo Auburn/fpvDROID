@@ -21,6 +21,7 @@ struct BankHoles {
   uint8_t bits = 0;  // bit k: quarter k is a hole
 
   explicit operator bool() const { return bits != 0; }
+  int quarters() const { return __builtin_popcount(bits); }
   // The bank's runs of samples in turn, each one that came or a hole: f(from, to, hole). A bank without holes is one
   // run, all `samples` of it; one with holes has kBank samples.
   template <class F> void runs(size_t samples, F &&f) const {

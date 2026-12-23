@@ -58,7 +58,8 @@ add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radi
   ${ROOT}/native/radio/fallback_policy.cpp
   ${ROOT}/native/radio/frame_gate.cpp ${ROOT}/native/radio/gain_control.cpp ${ROOT}/native/radio/pilots.cpp
   ${ROOT}/native/radio/recording.cpp ${ROOT}/native/radio/scan.cpp
-  ${ROOT}/native/radio/steps.cpp ${ROOT}/native/radio/sweep.cpp ${ROOT}/native/radio/thread_placement.cpp
+  ${ROOT}/native/radio/steps.cpp ${ROOT}/native/radio/stream_test.cpp ${ROOT}/native/radio/sweep.cpp
+  ${ROOT}/native/radio/thread_placement.cpp ${ROOT}/native/radio/usb_core.cpp
   ${ROOT}/native/radio/hdz_scan.cpp ${ROOT}/native/radio/hdz_watch.cpp ${ROOT}/native/radio/osd_draw.cpp)
 target_include_directories(fpvdroid PRIVATE ${ROOT}/native/radio)
 target_compile_options(fpvdroid PRIVATE -O2 -Wall)

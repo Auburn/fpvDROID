@@ -74,8 +74,8 @@ if(FPVDROID_RADIO)
       radio/analog_gain.cpp radio/analog_watch.cpp radio/blind_spot_repair.cpp radio/antenna_weights.cpp
       radio/combine.cpp
       radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
-      radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp
-      radio/thread_placement.cpp)
+      radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/stream_test.cpp
+      radio/sweep.cpp radio/thread_placement.cpp radio/usb_core.cpp)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
@@ -135,7 +135,8 @@ if(NOT ANDROID)
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/fallback_policy.cpp
-                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
+                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp
+                 radio/stream_test.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
@@ -301,8 +302,9 @@ if(NOT ANDROID)
     # (there it begins them in this file's order, and all of them would wait on this one for 10 s more)
     set_tests_properties(hdz_watch PROPERTIES COST 30)
   endif()
-  # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h)
-  add_executable(kp_placement_tests tests/placement_tests.cpp radio/thread_placement.cpp)
+  # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h), and the core that
+  # serves the USB's interrupts (radio/usb_core.h)
+  add_executable(kp_placement_tests tests/placement_tests.cpp radio/thread_placement.cpp radio/usb_core.cpp)
   target_include_directories(kp_placement_tests PRIVATE radio)
   target_link_libraries(kp_placement_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_placement_tests PRIVATE -O2 -Wall -Wextra)

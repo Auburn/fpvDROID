@@ -15,7 +15,8 @@
 // stream does (wifi-sdr BankMeta::holes; counted in RxStatus::holed), the patterns of one and two holes in turn.
 // KP_SIM_RESTART_EVERY_MS=N ends each run of the stream after N ms the way a fault does: counted in
 // RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0. With KP_SIM_PORT_RESETS set, each is
-// one for a reset of the adapter's USB port (RxStatus::port_resets).
+// one for a reset of the adapter's USB port (RxStatus::port_resets). With KP_SIM_SILENT_40 set no bank ever comes at
+// 40 MS/s, as on a phone whose USB does not carry it.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -69,6 +70,7 @@ struct Sim {
   unsigned holes_every = 0;       // KP_SIM_HOLES_EVERY
   unsigned restart_every_ms = 0;  // KP_SIM_RESTART_EVERY_MS
   bool port_resets = false;       // KP_SIM_PORT_RESETS
+  bool silent_40 = false;         // KP_SIM_SILENT_40
   double lead_b = 0;              // KP_SIM_LEAD_NS: path B ahead of path A, seconds
 };
 Sim *g_sim = nullptr;
@@ -100,6 +102,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   if (const char *d = std::getenv("KP_SIM_RESTART_EVERY_MS"))
     g_sim->restart_every_ms = static_cast<unsigned>(std::atoi(d));
   g_sim->port_resets = std::getenv("KP_SIM_PORT_RESETS") != nullptr;
+  g_sim->silent_40 = std::getenv("KP_SIM_SILENT_40") != nullptr;
   if (const char *d = std::getenv("KP_SIM_LEAD_NS")) g_sim->lead_b = std::max(0.0, std::atof(d)) * 1e-9;
   _set = initial;
   _caps = {};
@@ -206,6 +209,10 @@ void Receiver::worker() {
       _st.fs = m.fs;
       _st.centre_hz = m.centre_hz;
       _st.gen = m.gen;
+    }
+    if (g_sim->silent_40 && m.fs == 40e6) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      continue;
     }
     // the recording at 40 MS/s, moved by (rec centre - hw centre); decimated naively for lower rates
     const int dec = static_cast<int>(std::lround(40e6 / m.fs));

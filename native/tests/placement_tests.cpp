@@ -16,6 +16,7 @@
 #endif
 
 #include "thread_placement.h"
+#include "usb_core.h"
 
 using namespace kp;
 
@@ -362,6 +363,20 @@ static void the_stream_threads_account() {
         ", usb thread 95% (kernel 70%) on cpu8 at 2.91 GHz, per block 0.64 sleeps 2.40 polls, taken off 20/s");
 }
 
+// The core that serves the USB's interrupts, by what looks at each core found (usb_core.h). MEASURED on an LG G7, whose
+// kernel counted them on core 1: at 40 and at 20 MS/s, and with no stream. A core the app may not run on is not looked at.
+static void the_usbs_core_by_what_it_loses() {
+  CHECK(most_interrupted({0.0009f, 0.646f, 0.001f, 0.0712f, -1, 0.006f, 0.0101f, 0.0198f}) == 1);
+  CHECK(most_interrupted({0.0503f, 0.6352f, 0.0011f, 0.0657f, 0.0059f, 0.0052f, 0.0141f, 0.0032f}) == 1);
+  CHECK(most_interrupted({0.007f, 0.2911f, 0.0057f, 0.0844f, 0.0073f, 0.0111f, 0.007f, 0.0649f}) == 1);  // 20 MS/s
+  CHECK(most_interrupted({0.0031f, 0.3975f, 0.0029f, 0.1995f, 0.0008f, 0.0037f, 0.0029f, 0.029f}) == 1);
+  CHECK(most_interrupted({0.0018f, 0.0015f, 0.0639f, 0.0009f, -1, -1, 0.001f, 0.0256f}) == -1);  // no stream
+  CHECK(most_interrupted({0.9f, 0.01f, 0.02f, 0.f}) == 0);
+  CHECK(most_interrupted({0.3f, 0.29f, 0.01f}) == -1);  // two as busy: neither
+  CHECK(most_interrupted({-1, -1, 0.5f, -1}) == 2);
+  CHECK(most_interrupted({-1, -1}) == -1 && most_interrupted({}) == -1);
+}
+
 #if defined(__linux__)
 static Cores mask_now() {
   cpu_set_t set;
@@ -442,6 +457,20 @@ static void a_calm_thread() {
     CHECK(mask_now() == after);
   }).join();
 }
+// Looked for, started and stopped at any moment: in the wait, in a look, twice over. (What it finds on this machine is this
+// machine's.)
+static void the_look_for_the_usbs_core_stops_at_once() {
+  for (const int ms : {0, 1, 305, 320, 520}) {
+    UsbCore usb;
+    usb.start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    if (ms == 1) usb.start();
+    const auto t0 = std::chrono::steady_clock::now();
+    usb.stop();
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+  }
+  CHECK(usb_core() >= -1 && usb_core() < static_cast<int>(sysconf(_SC_NPROCESSORS_CONF)));
+}
 #endif
 
 int main() {
@@ -455,9 +484,11 @@ int main() {
   left_to_the_os();
   the_stream_thread_beside();
   the_stream_threads_account();
+  the_usbs_core_by_what_it_loses();
 #if defined(__linux__)
   on_a_real_thread();
   a_calm_thread();
+  the_look_for_the_usbs_core_stops_at_once();
 #endif
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

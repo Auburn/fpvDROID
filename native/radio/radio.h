@@ -2,7 +2,7 @@
 //   scan   - sweep the analog FPV bands at 40 MS/s, list pilots (humps that pass a sync check); then try HDZero's
 //            channels where the sweep saw something wide (a lock of the decoder's front end), into the same list
 //   watch  - tune to one pilot and decode its video as analog or as HDZero (frames to the FrameSink)
-//   test   - stream at a given rate and only count banks (USB/controller soak, no DSP)
+//   test   - an analog watch at a given rate that counts what of the stream comes (the USB link's test: the USB check)
 //   sweep  - the spectrum page: step across a span over and over for its spectrum alone (no sync check, no picture)
 // The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread, but for
 // what a watch does after that, on threads of its own: an analog one's demodulator and decoder (analog_watch.h), an
@@ -41,8 +41,10 @@
 #include "scan.h"
 #include "spectrum.h"
 #include "steps.h"
+#include "stream_test.h"
 #include "sweep.h"
 #include "thread_placement.h"
+#include "usb_core.h"
 #include "video.h"
 
 namespace wsdr {
@@ -80,6 +82,8 @@ public:
   // at 40 MS/s, the hardware centre on the grid point nearest the channel). Needs no scan, and nothing has to be
   // there.
   void watch(double hz, Kind kind = Kind::Analog);
+  // For so many seconds, count what of the stream comes at that rate (stream_test.h; the status has it as "test"), in
+  // an analog watch of the channel watched last, which does not fall back from it.
   void stream_test(int rate_sel, double seconds);
   // Sweep lo..hi at 40 MS/s until the next mode call (sweep.h: a retune every 30 MHz), each step's spectrum into the
   // band picture (spectrum_json). One pass over 300 MHz is 11 or 12 retunes. Scans add their steps to it too. Each
@@ -194,6 +198,7 @@ private:
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     BankHoles holes;   // its quarters lost on the way, zeros in their place (wifi-sdr BankMeta::holes)
+    uint32_t passed_over = 0;  // banks just before it that came, and were dropped here with the queue full
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
     // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
@@ -207,10 +212,14 @@ private:
   // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
   // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
+  void enter(Mode mode);
+  bool leaves_the_rate() const;
   void begin_watch();
+  void begin_analog(double hz, int rate, bool may_fall_back);
   void begin_scan();
   void begin_sweep();
   void begin_test();
+  StreamTest::Counts test_counts(const wsdr::RxStatus &rs) const;
   // a watched bank of an analog watch, step by step (radio_watch.cpp)
   void handle_watch(Bank &b);
   void new_analog_watch(const Bank &b);
@@ -237,12 +246,14 @@ private:
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
   void handle_test(Bank &b);
+  void count_test(const Bank &b);
   void scan_step_done();
   void finish_scan();
   void add_spectrum(const std::vector<float> &db, double centre_hz);
   static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
+  void log_test(const wsdr::RxStatus &rs);     // under _m: the stream test, the same
 
   // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
   // and its gain. The scan's last part, after the analog plan: HDZero's channels worth trying (hdz_scan.h), each a
@@ -348,12 +359,13 @@ private:
   std::vector<HdzTry> _hdz_try;
   size_t _scan_analog_n = 0;
   // test
-  uint64_t _test_banks = 0, _test_gaps = 0, _test_runs = 0;
-  BankOrder _test_order;
-  int64_t _test_t0_ms = 0;
-  std::atomic<int64_t> _test_end_ms{0};  // set by stream_test() on the caller's thread
-  double _test_fs = 0;
-  std::string _test_result;
+  int _test_rate = 1;          // as stream_test() was asked (under _m)
+  StreamTest _test;            // its count so far (under _m) ...
+  std::string _test_result;    // ... and what the status says of it once it is over (under _m)
+  int64_t _test_from_ms = 0;   // banks are counted from here on
+  uint32_t _test_gen = 0;      // the run of its last bank ...
+  uint64_t _test_port_resets = 0;  // ... and the receiver's count of USB port resets at that run's first
+  UsbCore _usb_core;           // looks for the core that serves the USB's interrupts, from a test on until close()
   // load
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;

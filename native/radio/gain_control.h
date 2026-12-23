@@ -52,8 +52,8 @@
 //
 // Whose the gain is, is kept here too, so that the radio only asks (for_tune) and feeds (watch):
 //   by hand           the Gain setting holds it, for a watch and for a scan alike;
-//   left to the app   AnalogGain's pick for the carrier being watched (HDZero's for an HDZero watch); a scan, a sweep
-//                     and the stream test have kScan;
+//   left to the app   AnalogGain's pick for the carrier being watched (HDZero's for an HDZero watch); a scan and a
+//                     sweep have kScan;
 //   the chip's own    never, but for the debug switch KP_APP_GAIN=0 (to see its steps beside the app's gain).
 //
 // The clock is the caller's, in ms of one steady clock. The Gain setting, the debug switch, automatic() and
@@ -96,7 +96,7 @@ private:
 
 class GainControl {
 public:
-  // A scan, a sweep and the stream test, and the adapter as it is opened: the gain the chip idles at with its own
+  // A scan, a sweep, and the adapter as it is opened: the gain the chip idles at with its own
   // control on (IGI 0x40, what wifi-sdr's bring-up leaves). Weak carriers have been found with it all along.
   static constexpr double kScan = 15;
   // A stream of this rate or more with the carrier this far or further off its 0 Hz: AnalogGain::kTop, held
@@ -128,7 +128,7 @@ public:
   // stays.
   void hdz_watch_started(double max_db) { _hdz.emplace(max_db); }
   // What the receiver is to be given: at a tune, and after watch() has said true. watching: for the carrier being
-  // watched; otherwise for a scan, a sweep or the stream test.
+  // watched (a stream test's too); otherwise for a scan or a sweep.
   Setting for_tune(bool watching);
   // A bank of the watched stream as the chip gave it: its rate, the carrier's distance from its 0 Hz (shift_hz),
   // the chip's gain stamp (< 0: none) and the stream it is of (wifi-sdr's BankMeta).

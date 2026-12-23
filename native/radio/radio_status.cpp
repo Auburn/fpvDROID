@@ -82,7 +82,11 @@ std::string Radio::status_json() {
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
-  o << ",\"test\":" << (_test_result.empty() ? "null" : _test_result);
+  // the last stream test over, or the one under way as it is now: also while no bank comes, which is news itself
+  o << ",\"test\":";
+  if (!_test_result.empty()) o << _test_result;
+  else if (_mode == Mode::Test) o << _test.json(test_counts(rs), t, usb_core(), false);
+  else o << "null";
   o << ",\"pilots\":[";
   const auto &pilots = _pilots.list();
   for (size_t i = 0; i < pilots.size(); i++) {
@@ -123,6 +127,17 @@ static std::string stream_log(const wsdr::RxStatus &rs) {
                 (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)unwedged(rs),
                 (unsigned long long)rs.holed, rs.gain_retries);
   return s;
+}
+
+StreamTest::Counts Radio::test_counts(const wsdr::RxStatus &rs) const {
+  return {rs.stale, rs.holed, unwedged(rs), rs.restarts, rs.port_resets};
+}
+
+void Radio::log_test(const wsdr::RxStatus &rs) {
+  KP_LOGI("status: stream test %.0f MS/s, dropped usb %llu stream %llu, %s%s, cpu dsp %.0f%% %s", _test.fs() / 1e6,
+          (unsigned long long)_dropped.load(), (unsigned long long)rs.drops, stream_log(rs).c_str(),
+          _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}).c_str(), _load * 100,
+          (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
 }
 
 // Under _m, every few seconds of a watch.

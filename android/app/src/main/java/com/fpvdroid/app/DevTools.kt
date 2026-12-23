@@ -55,9 +55,14 @@ data class DevState(
     val logs: LogsState = LogsState.Idle,
     /** The series [capture] is of; null: it is on its own. */
     val series: Series? = null,
+    val usb: UsbCheckState = UsbCheckState.Idle,
 ) {
     /** Another capture follows [capture]. */
     val more get() = series?.goesOn == true
+    /** A capture is asked for, under way or being saved, or another follows. */
+    val capturing get() = more || capture.let {
+        it is CaptureState.Waiting || it is CaptureState.Capturing || it is CaptureState.WritingOut || it is CaptureState.Saving
+    }
 }
 
 /**

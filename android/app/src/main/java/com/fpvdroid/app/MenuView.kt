@@ -126,6 +126,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onStopCapture() {}
         /** ... save the logs to the phone. */
         fun onSaveLogs() {}
+        /** ... begin the USB check, or stop the one under way ([UsbCheck]). */
+        fun onUsbCheck() {}
         /** ... show the folder they are saved to. */
         fun onOpenDevFolder() {}
         /** A finger has come down somewhere on the menu. */

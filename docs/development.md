@@ -210,7 +210,34 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
   50 after 0.15 s (at once from 18).
 
-  Under the numbers, **Developer options** shows five more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
+  Under the numbers, **Developer options** shows six more rows (`DevOptions.kt`). **USB check** (`UsbCheck.kt`) streams
+  for 60 s at 40 MS/s and 60 s at 20 in an analog watch of the channel watched last (`Radio::stream_test`), and saves
+  `fpvdroid-usb-check-YYYYMMDD-HHMMSS.txt` to **Download/fpvDROID**: for the phones whose USB link gives trouble, in
+  their owners' hands. A rate's minute runs from its first block, whatever happens then: the adapter lost and opened
+  again (`UsbLink` does that) is time without data, and the check goes on for what is left. A rate is over after its
+  minute, or after 30 s if no block came; the check is over after both, or 10 s after the link gave up on the adapter,
+  or at once where it had given up before the check began. It saves a report in every case but when it is stopped or the
+  app is left. The file begins (`UsbReport.kt`) with the result, the phone and its chip, what is plugged in and the core
+  that serves the USB's interrupts (`native/radio/usb_core.h`: an app may not ask, so it is found by trying), then each
+  rate's figures side by side (`native/radio/stream_test.h`: the share of the data that came, the seconds something was
+  lost in, the longest wait for a block, what the receiver counted meanwhile), what happened when, with the phone's heat
+  and clocks as each rate began and at the end, and the logs.
+
+  40 MS/s is judged as Auto judges it: by the blocks lost, or the restarts, within any 5 s after its first 10
+  (`FallbackPolicy`'s own numbers). That is no rule for 20, which has no slower rate to go to. Either rate fails if the
+  stream ended for good though the adapter was there, if no block came, if more than 0.5 % of its blocks were lost (one
+  with holes counts by its missing quarters) or if more than 5 % had old samples in them. Those two limits are a choice,
+  not a measurement. What says nothing of the rate is kept out and said by itself: the adapter pulled or no longer
+  answering, its port reset by Android, and the blocks that came but found the app's own queue full, as it does where the
+  phone is too slow to decode (`Bank::passed_over`). A rate that streamed for less than 30 s has not shown that it holds,
+  and then no rate is advised. No capture runs beside the check: it would load the phone that is being measured.
+
+  The banks are decoded as in any watch, whether or not a transmitter is on, because the link depends on it: a phone
+  clocks its cores by their work, and the thread that collects the adapter's transfers is slower with them. With the banks
+  only counted, an LG G7 lost 17 to 34 % of them at 20 MS/s to the adapter's lock-up, in each of four tests, where a
+  watch at 20 MS/s lost none (`patches/c2h-wedge.md`).
+
+  The other rows' work is `DevTools.kt`'s. **IQ
   capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
   only its own files there), where the phone's file app shows it and it can be shared. The radio writes its debug
@@ -1679,7 +1706,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
-- `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
+- `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test (what it counts:
+  `stream_test.cpp`; the core that serves the USB's interrupts: `usb_core.cpp`); an analog
   watch's banks, both antennas made one stream (`radio_watch.cpp`), and that through the demod thread and the decode
   thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
@@ -1712,7 +1740,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu; `SpectrumPage`,
-  `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own),
+  `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own), `UsbCheck` + `UsbReport` (the USB
+  check and its file),
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
@@ -1802,7 +1831,7 @@ The adapter takes the USB-C port, so adb runs over Wi-Fi (Developer options → 
 scripts/phone.sh pair 192.168.1.23:37000 123456   # once ("Pair device with pairing code")
 scripts/phone.sh connect 192.168.1.23:41000       # the port on the Wireless debugging screen
 scripts/phone.sh install
-scripts/phone.sh usbtest    # 60 s at 40 MS/s + 60 s at 20 MS/s, then scan/watch; logs -> logs/
+scripts/phone.sh usbtest    # the USB check (60 s at 40 MS/s + 60 s at 20 MS/s), then scan/watch; logs -> logs/
 scripts/phone.sh run        # normal start
 scripts/phone.sh logs NAME  # pull fpvdroid.log + logcat
 ```
@@ -1813,7 +1842,8 @@ goggles before there is anything to watch.
 
 While a channel is watched `fpvdroid.log` has the radio's status every five seconds (`status: watch ...`, or
 `status: HDZero ...`), and beside it the phone's own state. That line is also written once when the app starts, and
-every five seconds through a USB stream test (`usbtest`, or the soak below), in each case while the app is in front:
+every five seconds through a USB stream test (the USB check, or the soak below; beside it `status: stream test ...`), in
+each case while the app is in front:
 
 ```
 app: phone: battery 34.3 C, thermal status 0, headroom 0.71, battery saver off, clocks allowed cpu0-3 1548 of 1704 MHz, cpu4-7 2245 of 2367 MHz, cpu8 2687 of 2914 MHz
@@ -1833,9 +1863,9 @@ watching; `fpvdroid.log` then has each stream fault as it happens (with what wif
 adapter's USB 3 power management at every open. `--es env WSDR_URB_DEPTH=512` passes a switch to wifi-sdr
 (several: comma-separated), in place from the next time the adapter is opened. That one is how many bulk-IN
 transfers every stream keeps posted (`RxSettings::depth`, at most 1024), in place of the radio's own number: 768
-for a watch at 40 MS/s on USB 3 (31 ms of the stream, as kepyur's on a loaded Quest 3S; `kWatchDepth40` in
+for a watch or a stream test at 40 MS/s on USB 3 (31 ms of the stream, as kepyur's on a loaded Quest 3S; `kWatchDepth40` in
 `native/radio/radio.cpp` says why, `patches/c2h-wedge.md` what it was measured against), 256 for the rest (10 ms
-at 40 MS/s, 21 at 20): a scan's and a sweep's steps, the stream test, a watch at 20 MS/s. More rides out longer
+at 40 MS/s, 21 at 20): a scan's and a sweep's steps, a watch at 20 MS/s. More rides out longer
 pauses of the phone, and a phone whose usbfs memory runs short posts what fits and says so in the log.
 `WSDR_WEDGE_US=0` is another: it turns off the chip's own
 recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status line counts that as
@@ -2018,6 +2048,8 @@ KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769 
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 KP_SIM_PORT_RESETS=1 build/desktop/kp_sim --watch 5769   # ... each for a reset of the USB port: it stays at 40 MS/s too
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_SILENT_40=1 build/desktop/kp_sim --test 2 10   # nothing comes at 40 MS/s: a stream test at 20 is begun all the same
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_SILENT_40=1 build/desktop/kp_sim --watch 5769 --msps 20   # ... and so is a watch
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height

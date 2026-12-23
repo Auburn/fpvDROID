@@ -146,6 +146,8 @@ app sorts out by itself: if the radio stops, it is started again on the channel 
   Pixel 8.
 - **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but
   another phone or adapter may do better.
+- **Any other trouble with the USB link.** Run **Signal → Developer options → USB check**. It says what to try, and saves a
+  report with the logs in it. Attach that when you ask for help.
 - **The phone can't keep up.** The app names the settings to turn off.
 
 If you are still stuck, ask on [Discord](https://discord.gg/3shCmk8Fq2) or
