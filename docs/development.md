@@ -313,7 +313,8 @@ out the advice to unplug it and plug it back in. A stream restart, which is what
 cannot get over in place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or
 two instead), leaves a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at
 most twice a second, and the decoder is told, so that it takes the next field where it finds it and not where the
-stream before had it due (`AnalogDecoder::restarted`). While watching it also says when the phone is not keeping up, and what to switch off: when
+stream before had it due (`AnalogDecoder::restarted`). While watching it also says when the phone is not keeping up, and
+what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
 the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
 four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
@@ -450,10 +451,10 @@ missing; `fill`: the missing lines sent; `release`), so `kp_dvr_share_tests` run
 context has the GPU's low priority, and a width that stays as it is is copied instead of resampled. The clip-end log
 counts the pictures of each kind and the MiB uploaded. A full ring drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
-pending MediaStore file in Movies/fpvDROID. Once a picture is written, nothing that goes wrong throws the clip away: it is
-finalized with what it has, and the message says why it ended (`DvrClip.drain`). The worker also looks at the free space
-once a second and ends the clip at 300 MB: a full disk can cost the whole file, as Android 10's muxer does not say that its
-writes fail. The radio's own calls that send the picture elsewhere (a scan,
+pending MediaStore file in Movies/fpvDROID. After the first picture an error only ends the clip: it is finalized with what
+it has, and the message says why it ended (`DvrClip.drain`); only one that cannot be finalized is deleted. Less than 300 MB
+free on the phone, looked at once a second, is such an error, and starts no clip: a full disk can cost the whole file, as
+Android 10's muxer does not say that its writes fail. The radio's own calls that send the picture elsewhere (a scan,
 another channel, a sweep, a stream test, idle, the radio closed: disconnecting, or leaving the app) end the clip
 natively before they act (`end_dvr_clip`), and so does a picture of another size (a change of standard, or of
 HDZero mode). The same channel tuned again for a setting (the sample rate, tuning beside the channel) keeps it, an
@@ -462,7 +463,8 @@ HDZero one too. The debug IQ recording for
 
 HDZero's OSD is the app's own drawing, and it is not in the pictures: the decode thread keeps it as a layer beside them,
 the goggles' own 1280 × 720 screen with their font's pixels as they are (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`,
-`osd_draw.h`), drawing again only the rows of characters that changed, and every frame names it (`Frame::layer`). The screen and the DVR's worker each keep
+`osd_draw.h`), drawing again only the rows of characters that changed, and every frame names it (`Frame::layer`). The
+screen and the DVR's worker each keep
 a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it over the whole picture
 in the shader that draws it: the screen always (`video_renderer.cpp`, a program of its own with one more sample a
 pixel; pictures without a layer, analog's among them, are drawn with the program they always were), the worker in a
@@ -477,7 +479,8 @@ lines, else with its next frame (`PictureLayer::draw`), and the two take theirs 
 `Options::osd_char`), whole frames and strips, the pictures kept are those of a watch that shows no OSD, and the
 frames have the layer. `kp_dvr_share_tests`: on a GPU, the layer laid on by the screen's shader and by the worker's
 is the characters written into the picture's own pixels (a layer of the picture's size, at that size, the same; enlarged or
-resized the same where no character is near), and one of another size lies over all of the picture. An analog OSD is in the signal itself.
+resized the same where no character is near), and one of another size lies over all of the picture. An analog OSD is in
+the signal itself.
 
 Seen on the G7 (Adreno 630, driver V@415; 2026-12-16, 720p60 with a flight controller's OSD): the picture whole and
 the OSD on it with front-buffer drawing, idle and recording, with Vsync on and in the menu's preview; in the clip
@@ -1663,7 +1666,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming; and HDZero's
   own `"aspect"`, the shape to show it at, under Modes) and
   `"antennas"` (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an
-  estimate, by how far each is over its own noise floor). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each
+  estimate, by how far each is over its own noise floor). Then the detail under `"hdz"` (lock, the mode, carrier, clock,
+  EVM, frames, each
   antenna's signal over noise, level, each thread's load and its queue's drops since the decoder was made) and
   `"link"` (packets, the flight controller's name, the OSD's size). What its queues lose is in the top-level
   `"decode_dropped"` too, which counts both systems' losses after the DSP thread since the adapter was opened: the

@@ -134,10 +134,21 @@ public:
   using Clock = std::chrono::steady_clock;
   static constexpr std::chrono::milliseconds kPassing{1000}, kFew{100}, kClear{500};
   static constexpr size_t kMostStanding = 80000, kMostLate = size_t{1} << 19, kMostPassing = size_t{1} << 21;
+  // n samples of a stream at fs, as what waits is said here.
+  static constexpr size_t samples(size_t n, double fs) { return static_cast<size_t>(static_cast<double>(n) * 20e6 / fs); }
   // So much waits for a reader that has fallen behind: 2 ms, where one that keeps up finds a block or two.
   static constexpr bool behind(size_t waiting) { return waiting > kMostStanding / 2; }
   // most: what may wait of a backlog that passes.
   explicit Backlog(size_t most = kMostPassing) : _most(most) {}
+  // The stream begins anew (another channel, a step of a scan, a fault): what waits is taken for passing for kPassing. A
+  // scan's or a sweep's step is over sooner, and so has all the room there is for the banks that come while the radio works
+  // on the step before. (Without this those were lost and taken again: with a transmitter in every step, and the times of
+  // an LG G7's slow core, kp_sim's scan of 6.1 s took 8.3.)
+  void restart(Clock::time_point now) {
+    _stands = false;
+    _few = _empty = now;
+    _many = _filled = {};
+  }
   // The writer is about to add to a queue in which `waiting` wait: how many may.
   size_t room(size_t waiting, Clock::time_point now) {
     look(waiting, now);

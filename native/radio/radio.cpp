@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 #include "log.h"
 #include "receiver.h"
@@ -130,6 +131,7 @@ void Radio::open(int fd) {
   _q.reset_dropped();
   _cores_back = 0;
   _stream_account.restart();  // this open's stream thread is a new one
+  _run = 0;
   _stop = false;
   {
     std::lock_guard<std::mutex> l(_rxm);
@@ -184,10 +186,12 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
   if (ThreadCost cost; self.tick(now, &cost)) _stream_account.note(cost, now, _banks.load());
   std::vector<uint8_t> v = _pool.take();
   v.assign(b, b + n);
-  const auto a_bank = static_cast<size_t>(static_cast<double>(n / 8) * 20e6 / m.fs);  // (Backlog's samples)
+  const Backlog::Clock::time_point t = Backlog::Clock::now();
+  if (std::exchange(_run, m.gen) != m.gen) _backlog.restart(t);
+  const size_t a_bank = Backlog::samples(n / 8, m.fs);
   _q.push(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}},
           [this](Bank &oldest, Bank &) { _pool.give(std::move(oldest.data)); },
-          _backlog.room(_q.size() * a_bank, Backlog::Clock::now()) / a_bank);
+          _backlog.room(_q.size() * a_bank, t) / a_bank);
   _banks++;
 }
 
@@ -384,7 +388,7 @@ void Radio::dsp_loop() {
     const int64_t t = now_ms();
     const bool second = t - _load_t0_ms >= 1000;
     // between two banks: has Android taken the thread's cores off it (a trip out of the app does)?
-    if (cores.look(second, Backlog::behind(_q.size() * BankHoles::kBank / 2))) _cores_back++;
+    if (cores.look(second, Backlog::behind(_q.size() * Backlog::samples(BankHoles::kBank, b.fs)))) _cores_back++;
     if (second) {
       // the receiver's status once a second, and once for all of this: each read takes its lock
       const wsdr::RxStatus rs = _rx ? _rx->status() : wsdr::RxStatus{};

@@ -11,13 +11,14 @@ namespace kp {
 class BankOrder {
 public:
   struct Step {
-    bool restarted;    // another run of the stream than the bank before, or no bank before
+    bool restarted;    // another run of the stream than the bank before
     uint64_t missing;  // banks of its run lost between the two (0 with restarted; a number that went back: very many)
     bool follows() const { return !restarted && missing == 0; }
   };
-  // The bank numbered seq of run gen is taken: what it is to the one before.
+  // The bank numbered seq of run gen is taken: what it is to the one before. (The first of all follows: there is nothing
+  // that it could be cut off from.)
   Step next(uint64_t seq, uint32_t gen) {
-    const Step s = !_any || gen != _gen ? Step{true, 0} : Step{false, seq - _seq - 1};
+    const Step s = !_any ? Step{false, 0} : gen != _gen ? Step{true, 0} : Step{false, seq - _seq - 1};
     _any = true, _seq = seq, _gen = gen;
     return s;
   }

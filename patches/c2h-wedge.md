@@ -713,8 +713,8 @@ and a half minutes, and went to 20 MS/s for a pause of 12 ms. `LostBlocksRule` l
 **What the logs cannot say.** Each of these logs ends at 40 MS/s where the rule before fell back, a poll after the tenth
 block: how long a spell goes on, and whether another follows within 40 s, is not in them. The 40 s is above the G7's
 longest gap at the desk (28 s); the 100 is between the single spells (13 to 61) and a stream falling apart. The app's log
-now has a line for each spell it lets pass ("one spell, let pass"): should most of them be followed by a fallback within
-the minute, the rule gains nothing there.
+now has a line for each spell past the first 10 s that it lets pass ("one spell, let pass"): should most of them be followed
+by a fallback within the minute, the rule gains nothing there. (A spell within the first 10 s says so instead.)
 
 ## A wedge the pulse does not bring back: the interface selected again
 

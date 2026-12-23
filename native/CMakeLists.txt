@@ -112,6 +112,12 @@ if(NOT ANDROID)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... and the queues between its threads
+  add_executable(kp_queue_tests tests/queue_tests.cpp)
+  target_include_directories(kp_queue_tests PRIVATE radio)
+  target_link_libraries(kp_queue_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_queue_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME queue COMMAND kp_queue_tests)
   # ... one analog watch's decoder as the radio runs it: banks in, pictures out of its threads
   add_executable(kp_analog_watch_tests tests/analog_watch_tests.cpp radio/analog_watch.cpp radio/frame_gate.cpp
                  radio/thread_placement.cpp)

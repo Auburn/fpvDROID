@@ -302,10 +302,11 @@ private:
   std::string _chip;
 
   // the banks on their way to the DSP thread (on_bank), and their buffers round again
-  static constexpr size_t kBankQueue = Backlog::kMostPassing / (BankHoles::kBank / 2);  // 105 ms at 40 MS/s
+  static constexpr size_t kBankQueue = Backlog::kMostPassing / Backlog::samples(BankHoles::kBank, 40e6);  // 105 ms there
   ThreadQueue<Bank> _q{kBankQueue};
   Pool<std::vector<uint8_t>> _pool{kBankQueue};
-  Backlog _backlog;  // the stream thread's
+  Backlog _backlog;   // the stream thread's ...
+  uint32_t _run = 0;  // ... and the run of the stream its last bank was of (BankMeta::gen; 0: none since open())
   std::atomic<uint64_t> _banks{0};
   StreamAccount _stream_account;  // the stream thread's cost, for the status line of the log (open() restarts it)
 
