@@ -1,5 +1,7 @@
 package com.fpvdroid.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
@@ -12,11 +14,14 @@ import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.time.Duration
 
 /** The menu's sliders, switches and choices, under a finger and a screen reader. Against the fake native side. */
@@ -406,6 +411,90 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         advance(1500)
         checkNotNull(fake.clipDone)
         assertEquals(VideoStd.HDZERO_540P90, fake.clipStd)
+    }
+
+    /** The permission request Android was given last (null: none), and the user's answer to it. */
+    private fun micRequest() = shadowOf(activity).lastRequestedPermission
+    private fun answerMic(allowed: Boolean) {
+        val request = micRequest()
+        assertEquals(listOf(Manifest.permission.RECORD_AUDIO), request.requestedPermissions.toList())
+        if (allowed) shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions,
+            intArrayOf(if (allowed) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED))
+        settle()
+    }
+
+    /** A clip from Record to its saving, from the open menu and back to it. */
+    private fun recordAClip() {
+        advance(300)
+        closeTheMenu()
+        tapOn(recordButton(R.string.record))
+        tapOn(recordButton(R.string.record_stop))
+        checkNotNull(fake.clipDone).invoke("Saved test clip")
+        activity.onBackPressed()
+        fades()
+    }
+
+    @Test
+    fun theMicrophoneIsOffAndNotAskedForUntilItsSwitchIsTurnedOn() {
+        running()
+        fake.locked = true
+        assertFalse(savedSettings().dvrMic)
+        recordAClip()
+        assertFalse(fake.clipMic)
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_auto_record))   // the tab's other switches ask for nothing either
+        click(control(R.string.dvr_auto_record))
+        assertNull(micRequest())
+
+        click(control(R.string.dvr_mic))
+        assertNotNull(micRequest())
+        assertFalse("on before Android allows it", savedSettings().dvrMic)
+        answerMic(allowed = true)
+        assertTrue(savedSettings().dvrMic)
+        assertTrue((control(R.string.dvr_mic) as Toggle).isOn)
+        recordAClip()
+        assertTrue(fake.clipMic)
+
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_mic))
+        assertFalse(savedSettings().dvrMic)
+        recordAClip()
+        assertFalse(fake.clipMic)
+    }
+
+    @Test
+    fun aMicrophoneRefusedLeavesItsSwitchOff() {
+        running()
+        fake.locked = true
+        showTab(R.string.tab_dvr)
+        click(control(R.string.dvr_mic))
+        answerMic(allowed = false)
+        assertFalse(savedSettings().dvrMic)
+        assertFalse((control(R.string.dvr_mic) as Toggle).isOn)
+        assertEquals(str(R.string.dvr_mic_not_allowed), ShadowToast.getTextOfLatestToast())
+        recordAClip()
+        assertFalse(fake.clipMic)
+    }
+
+    /** Allowed "only this time", or taken back in Android's settings: said when the app opens, and not asked for again. */
+    @Test
+    fun aMicrophoneTakenBackTurnsItsSwitchOffWhenTheAppOpens() {
+        savedSettings().dvrMic = true
+        running()
+        assertFalse(savedSettings().dvrMic)
+        assertFalse((control(R.string.dvr_mic) as Toggle).isOn)
+        assertEquals(str(R.string.dvr_mic_not_allowed), ShadowToast.getTextOfLatestToast())
+        assertNull(micRequest())
+    }
+
+    @Test
+    fun aMicrophoneStillAllowedStaysOnWithoutAsking() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        savedSettings().dvrMic = true
+        running()
+        assertTrue(savedSettings().dvrMic)
+        assertNull(micRequest())
     }
 
     /**

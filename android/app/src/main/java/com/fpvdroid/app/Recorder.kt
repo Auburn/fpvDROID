@@ -18,10 +18,11 @@ interface Recorder {
     fun free(): Long?
     /**
      * Start a clip of the picture, in [std], shown at 16:9 if [wide], with HDZero's OSD in it if [osd] (an analog
-     * OSD is part of the picture); [done] says on the UI thread what became of it (saved, or what failed). Throws when
-     * no clip could be started.
+     * OSD is part of the picture) and what the phone's microphone hears as its sound if [mic] (which Android must
+     * allow; a microphone that fails leaves the clip without sound). [done] says on the UI thread what became of it
+     * (saved, or what failed). Throws when no clip could be started.
      */
-    fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip
+    fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip
 
     companion object {
         @Volatile var standIn: Recorder? = null
@@ -42,6 +43,7 @@ private class PhoneRecorder(private val context: Context) : Recorder {
     override fun clips() = DvrFolder.clips(context)
     override fun delete(clip: SavedClip) = DvrFolder.delete(context, clip)
     override fun free() = DvrFolder.free(context)
-    override fun start(std: VideoStd, wide: Boolean, osd: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip =
-        DvrClip(context, std, wide, osd, bitrate).also { it.start(done) }
+    override fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate,
+                       done: (String) -> Unit): Clip =
+        DvrClip(context, std, wide, osd, mic, bitrate).also { it.start(done) }
 }

@@ -1,9 +1,11 @@
 package com.fpvdroid.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.hardware.display.DisplayManager
@@ -236,6 +238,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
         dvr.keepAndCountClips()
+        // Android can take the microphone back while the app is away (allowed "only this time", or in its settings).
+        // The switch then goes off and says so here, not in the middle of a flight; asking again waits for a tap on it.
+        if (settings.dvrMic && !micAllowed()) micAnswered(false)
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -467,6 +472,25 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onDvrCount() = dvr.keepAndCountClips()
+
+    // ---------------------------------------------------------------------------------------- the clips' sound
+    private fun micAllowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** The only place that asks for the microphone: its switch on the DVR tab. */
+    override fun onDvrMic() =
+        if (micAllowed()) micAnswered(true) else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), ASK_MIC)
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == ASK_MIC) micAnswered(micAllowed())
+    }
+
+    private fun micAnswered(allowed: Boolean) {
+        settings.dvrMic = allowed
+        menu.syncDvrMic()
+        engine.log("DVR: microphone ${if (allowed) "on" else "not allowed"}")
+        if (!allowed) toast(getString(R.string.dvr_mic_not_allowed))
+    }
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double, again: Boolean) {
@@ -969,6 +993,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     companion object {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
+        const val ASK_MIC = 1   // the permission request's number
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

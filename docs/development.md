@@ -343,7 +343,7 @@ change can be judged as it is made.
 
 ## Android DVR
 
-**Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC, PAL or an HDZero mode the
+**Record** at the top right of the full-screen picture starts an MP4 once NTSC, PAL or an HDZero mode the
 decoder takes has locked (`VideoStd`, `RadioStatus.kt`: the HDZero modes of one raster and rate are one; the clip's
 rasters for each are `DvrFormat.sizes`).
 The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
@@ -481,12 +481,38 @@ under way), the sample rate and Diversity during a
 clip left it whole (steps of 33 to 35 ms at the last two); a scan ended it. Not measured: the other modes, a 16:9
 camera, PAL, other phones.
 
+The DVR tab's Record microphone (off by default) gives a clip sound, as it stands when the clip starts: `MicSound`,
+`DvrSound.kt`, mono AAC at 48 kHz and 96 kb/s. Turning the switch on is the only thing that asks for `RECORD_AUDIO`
+(`MainActivity.onDvrMic`), and `Settings.dvrMic` is on only while Android allows it: checked in `onStart`, as a permission
+given for one time or taken back in Android's settings goes while the app is away. The microphone is open from the clip's
+start to its end. A thread of its own reads it into the encoder, and the output worker, the one thread that writes the
+file, takes the encoded sound between two pictures. Points to keep:
+
+- *One clock.* A clip's times count from its first picture's capture (`DvrInput.firstPictureNs`, `CLOCK_MONOTONIC`), and
+  `AudioRecord.getTimestamp` says on the same clock when each sample was heard. `SoundClock` lets blocks follow on from
+  one another and draws them to those readings by a thousandth at most, so sound neither clicks with their jitter nor
+  drifts from the pictures over a long clip; it jumps only where 40 ms or more were lost.
+- *The sound comes first.* `MediaMuxer` takes no track after its start, and fails a file with an empty one. So the clip
+  waits for the microphone's first encoded frame before it takes pictures (2 s at most, then it goes on without sound),
+  and `SoundFrames` keeps the newest frame from before the first picture, to have one to write however short the clip. It
+  is written with the first frame from within the clip, not before: the encoder is behind the microphone, and a newer one
+  from before the clip may still come (two of them at the clip's start put the sound after them late).
+- *It never costs the pictures.* A microphone that cannot be opened, or fails part-way, leaves the clip with the sound it
+  had, and the message at its saving says so.
+
+`DvrSoundTest` covers the clock and the frames, `MenuControlScenariosTest` the switch and the permission. On the G7
+(2026-12-23, Android 10, NTSC off the air): clips of 3 pictures to 40 s whole, their sound as long as their pictures; the
+phone's vibration motor heard 67 to 79 ms after it was turned on, its own spin-up and the encoder's delay (not taken off)
+among that, and at the two ends of the 40 s clip within 1 ms of the same; from Record to the first picture 0.25 to 0.35 s
+with the microphone, 0.55 s the first time, against 0.22 s in the one clip without it. Not tried: other phones, HDZero, a
+microphone that fails part-way.
+
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
 README's flashing-LED measurement after the phone warms up. The desktop tests exercise the ring (full, a change of
 standard, the input worker's sleep), the keeper after the sink with strips (`decoder_tests`) and the gate's
 hidden pictures (`radio_tests`); the JVM menu test covers the clip ending when a scan begins. The start and stop
-of clips is `DvrControl.kt`, made through `Recorder.kt` (`DvrClip.kt` on the phone), the DVR tab
+of clips is `DvrControl.kt`, made through `Recorder.kt` (`DvrClip.kt` on the phone, `DvrSound.kt` its sound), the DVR tab
 `DvrPage.kt`, the clips' folder `DvrFolder.kt`.
 
 #### Recording bitrate suggestions
@@ -1716,7 +1742,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
-  `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
+  `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` + `DvrSound` (the encoders and the MP4), `DvrPage` (its tab),
   `DvrFolder` (the clips' folder: counted, opened).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).

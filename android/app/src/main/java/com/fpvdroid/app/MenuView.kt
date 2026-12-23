@@ -119,6 +119,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** The DVR tab wants the clips kept within the space set for them and counted ([setDvrClips]): it was opened,
          * or that space ([Settings.dvrKeepGb]) was changed. */
         fun onDvrCount() {}
+        /** The DVR tab's Record microphone was turned on: [Settings.dvrMic] is to be set if Android allows it, which may
+         * mean asking the user, and [syncDvrMic] to show what came of it. */
+        fun onDvrMic() {}
         /** Developer options: capture the next [seconds] of the watched channel's IQ, and [again] and again until
          * [onStopCapture] ([DevTools.startCapture]). */
         fun onCapture(seconds: Double, again: Boolean) {}
@@ -240,7 +243,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> page().also { picturePage = PicturePage(it, s, on::onPicture) }
             Tab.SIGNAL -> buildSignalPage()
-            Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount) { state.record.std } }
+            Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount, on::onDvrMic) { state.record.std } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -621,6 +624,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     /** The clips in the DVR's folder, as the app last counted them, and the bytes [free] where they are (null: not
      * known). */
     fun setDvrClips(clips: DvrClips, free: Long?) = dvrPage.counted(clips, free)
+
+    /** The DVR tab's Record microphone follows [Settings.dvrMic]. */
+    fun syncDvrMic() = dvrPage.syncMic()
 
     /**
      * The pickers follow [Settings.band] / [Settings.channelMhz] / [Settings.hdzero] (after a tap here, or when a scan

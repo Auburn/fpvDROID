@@ -59,7 +59,8 @@ struct Session {
   kp::LayerTexture layer;               // what lies over the pictures, where it is recorded
   kp::DvrResample resample;
   kp::CoreKeeper cores;  // the input worker's: on the slow cores (kp::calm_thread)
-  int64_t first_ns = -1, pts_ns = -1000;
+  std::atomic<int64_t> first_ns{-1};  // when the clip's first picture was captured (the output worker reads it)
+  int64_t pts_ns = -1000;
 
   // On the input worker: its EGL context on the encoder's surface, out_w x out_h. A raster of fewer lines than the
   // decoder's (NTSC's 480 or HDZero 540's 528, for encoders that take only multiples of 16) leaves out as many at the
@@ -266,6 +267,9 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_open(JNIEnv *env, jobj
 }
 JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_run(JNIEnv *, jobject, jlong h) { return session(h)->run(); }
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_close(JNIEnv *, jobject, jlong h) { session(h)->close_surface(); }
+JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_DvrInput_firstPictureNs(JNIEnv *, jobject, jlong h) {
+  return session(h)->first_ns.load();
+}
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_calmThread(JNIEnv *env, jobject, jstring what) {
   // Asked once: what matters is what the threads this one starts (the codec's, the muxer's) take with them.
   const char *name = env->GetStringUTFChars(what, nullptr);

@@ -13,9 +13,9 @@ import android.provider.MediaStore.MediaColumns
 
 /**
  * A folder of the app's on the phone's shared storage ([path]: "Movies/fpvDROID"), through MediaStore's [collection]:
- * the phone's file app shows it, and what is saved there can be shared or copied off. The app asks for no permission,
- * so it sees only the files this install put there. MediaStore makes the folder with its first file; until then
- * [open] shows [parent]. [cannotCreate] and [cannotPublish]: what a failed [put] says. [put] and [query] may be slow
+ * the phone's file app shows it, and what is saved there can be shared or copied off. The app asks for no storage
+ * permission, so it sees only the files this install put there. MediaStore makes the folder with its first file; until
+ * then [open] shows [parent]. [cannotCreate] and [cannotPublish]: what a failed [put] says. [put] and [query] may be slow
  * (a file may be gigabytes): not on the UI thread.
  */
 internal class SharedFolder(

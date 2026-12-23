@@ -282,6 +282,9 @@
     <string name="dvr_auto_record_detail">Start recording when signal locks, save it when drops</string>
     <string name="dvr_record_osd">HDZero: Record OSD</string>
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
+    <string name="dvr_mic">Record microphone</string>
+    <string name="dvr_mic_detail">Adds phone microphone audio to recording</string>
+    <string name="dvr_mic_not_allowed">fpvDROID isn\'t allowed to use the microphone, so recordings have no sound. You can allow it in Android\'s app settings</string>
     <string name="dvr_quality">Quality</string>
     <string name="dvr_quality_detail">Recording bitrate</string>
     <string name="dvr_quality_low">Low</string>
@@ -343,7 +346,9 @@
     <string name="save">Save</string>
     <!-- said when a clip has been saved -->
     <string name="dvr_saved">Saved %1$s</string>
-    <!-- the same or dvr_failed (%1$s), where the recorder fell behind -->
+    <!-- the same (%1$s), where the microphone was to be recorded and could not be, or not all the way -->
+    <string name="dvr_mic_failed">%1$s. The microphone failed: sound is missing</string>
+    <!-- either of them or dvr_failed (%1$s), where the recorder fell behind -->
     <plurals name="dvr_frames_dropped">
         <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
         <item quantity="other">%1$s (%2$d DVR frames dropped)</item>

@@ -32,6 +32,8 @@ internal object DvrInput {
     /** The input worker: every picture into the encoder until the clip ends. 0: ended, -1: a graphics error. */
     external fun run(handle: Long): Int
     external fun close(handle: Long)
+    /** When the clip's first picture was captured, where its times count from (System.nanoTime's clock); -1: none yet. */
+    external fun firstPictureNs(handle: Long): Long
     /** After both workers: the clip's native side let go. Returns the pictures dropped (the queue full). */
     external fun dispose(handle: Long): Int
     /** The calling thread out of the way of the radio's: nice 10, on the slow cores (kp::calm_thread). */
@@ -75,9 +77,10 @@ internal fun <T : Any> startDvrCandidate(candidates: List<DvrCandidate>, start: 
 /** One foreground recording. The main thread starts and stops it, the input worker (native: [DvrInput.run]) puts
  * the pictures into the encoder, and a second worker drains the encoder to disk. A full codec surface can block
  * its submitter: draining on a separate thread lets the encoder keep returning output even during a slow swap.
+ * That second worker writes the sound too, where the clip has it ([mic]: [MicSound], listening only during the clip).
  */
 internal class DvrClip(private val context: Context, private val std: VideoStd, private val wide: Boolean,
-                       private val osd: Boolean, private val policy: DvrBitrate) : Clip {
+                       private val osd: Boolean, private val mic: Boolean, private val policy: DvrBitrate) : Clip {
     @Volatile private var abandoned = false   // the encoder failed or the file could not be written: no end of stream
     @Volatile private var inputError: Exception? = null
     @Volatile private var eosAt = 0L
@@ -118,10 +121,14 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     /** An empty clip or a failed codec, write or finalization leaves no broken gallery entry ([SharedFolder.put]). */
     private fun saveClip(): String {
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
-        DvrFolder.shared.put(context, name, "video/mp4") { uri ->
-            checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor) }
-        }
-        return context.getString(R.string.dvr_saved, "${DvrFolder.PATH}/$name")
+        val sound = if (mic) MicSound.start() else null   // (first: it takes a moment to be heard, as the file to be made)
+        try {
+            DvrFolder.shared.put(context, name, "video/mp4") { uri ->
+                checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor, sound) }
+            }
+        } finally { sound?.close() }
+        val saved = context.getString(R.string.dvr_saved, "${DvrFolder.PATH}/$name")
+        return if (mic && (sound == null || sound.failed != null)) context.getString(R.string.dvr_mic_failed, saved) else saved
     }
 
     private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
@@ -148,12 +155,13 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         } ?: error(str(R.string.dvr_no_encoder))
     }
 
-    private fun encode(fd: FileDescriptor) {
+    private fun encode(fd: FileDescriptor, mic: MicSound?) {
+        val sound = mic?.takeIf { it.ready() }
         val (codec, surface, output, input) = startEncoder()
         try {
             try {
                 val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                try { drain(codec, mux) } finally { mux.release() }
+                try { drain(codec, mux, sound) } finally { mux.release() }
             } finally {
                 // The clip ends here, saved or not: no end of stream into a codec about to stop. Stopping it frees a
                 // swap blocked on its surface, including on disk errors, before its worker is joined.
@@ -178,17 +186,28 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         }
     }
 
-    private fun drain(codec: MediaCodec, mux: MediaMuxer) {
+    private fun drain(codec: MediaCodec, mux: MediaMuxer, sound: MicSound?) {
         val info = MediaCodec.BufferInfo()
         var track = -1
+        var soundTrack = -1
+        // the sound so far: into the file once that has begun and a picture says where its times count from
+        fun hear(over: Boolean = false) {
+            if (sound == null) return
+            val startUs = DvrInput.firstPictureNs(handle).takeIf { it >= 0 }?.div(1000)
+            sound.pull(startUs)
+            if (soundTrack >= 0 && startUs != null)
+                sound.write(startUs, over) { data, frame -> mux.writeSampleData(soundTrack, data, frame) }
+        }
         var samples = 0
         var lastOutput = 0L
         var stopAt = 0L
         while (true) {
             inputError?.let { throw it }
+            hear()
             val index = codec.dequeueOutputBuffer(info, 20_000)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 track = mux.addTrack(codec.outputFormat)
+                if (sound != null) soundTrack = mux.addTrack(sound.format)
                 mux.start()
             } else if (index >= 0) {
                 lastOutput = SystemClock.elapsedRealtime()
@@ -209,6 +228,8 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
             }
         }
         check(samples > 0) { str(R.string.dvr_no_pictures) }
+        hear(over = true)   // (a sound track with nothing in it would fail the file: a frame is written if none has been)
+        sound?.close()   // the clip is over: the microphone is not kept while the file is finished
         mux.stop()  // finalizes the MP4 before the pending MediaStore entry is published
     }
 }
