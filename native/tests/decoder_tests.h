@@ -68,7 +68,7 @@ struct Tv {
   double burst0, burst1;  // ... its burst on the back porch ...
   bool v_switch;          // ... and PAL's way with it: V the other way round on every second line, and the burst 45
                           // degrees either side of the reference to say which
-  double white;           // white above blanking, in sync depths (not the decoder's: VideoStd::white is tested by it)
+  float white;            // white above blanking, in sync depths (not the decoder's: VideoStd::white is tested by it)
   // ... with so many half lines in a field (an even number: fields that are all alike)
   constexpr Tv fields_of(int half_lines) const {
     Tv t = *this;
@@ -79,8 +79,8 @@ struct Tv {
   constexpr double fields(double seconds) const { return seconds * 1e6 / (line_us * per_field / 2); }
 };
 inline constexpr Tv kNtscTv{kNtsc, 63.5556, kHalfLinesPerField, 6, 6, 9.4, 62.0, 3.579545e6, 5.3, 7.8, false,
-                             100.0 / 40};
-inline constexpr Tv kPalTv{kPal, 64.0, 625, 5, 5, 10.5, 62.5, 4433618.75, 5.6, 7.85, true, 700.0 / 300};
+                             100.f / 40};
+inline constexpr Tv kPalTv{kPal, 64.0, 625, 5, 5, 10.5, 62.5, 4433618.75, 5.6, 7.85, true, 700.f / 300};
 inline constexpr const Tv *kBothTv[] = {&kNtscTv, &kPalTv};
 // ... with lines of whole samples (NTSC's 1271, not 1271.11; PAL's are 1280): a still picture is then the same in every
 // frame, where on the other a line of it moves by up to a sample from one to the next, its sync and picture together

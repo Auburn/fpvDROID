@@ -62,13 +62,13 @@ struct Std {
   double a0_us, aw_us;  // active video start after hsync leading edge, width
   double fsc;         // colour subcarrier (Hz)
   double setup;       // black level (IRE)
-  double sync, burst;  // sync tip, and the colour burst's size each way (IRE)
+  double sync, burst;  // sync tip, and the colour burst's size each way (IRE; PAL's 300 and 150 mV, of 700)
   bool pal;
 };
 // NTSC: field = 262.5 lines. Broad pulses start at half-line 6 (line 3); fpvDROID's window, from 18 lines after
 // that (PictureWindow::first_line), has the first active line at line 21 (half-line 42). PAL: broad pulses at half-line 0, first active line 22+.
 const Std kNtsc{1e6 / (4.5e6 / 286), 1050, 6, 6, 42, 240, 9.4, 52.6, 315e6 / 88, 7.5, -40, 20, false};
-const Std kPal{64.0, 1250, 5, 5, 44, 288, 10.5, 52.0, 4433618.75, 0, -300 / 7.0, 150 / 7.0, true};  // (mV of 700)
+const Std kPal{64.0, 1250, 5, 5, 44, 288, 10.5, 52.0, 4433618.75, 0, -300 / 7.0, 150 / 7.0, true};
 
 // RGB (0..1) -> luma and colour-difference
 struct Yuv {

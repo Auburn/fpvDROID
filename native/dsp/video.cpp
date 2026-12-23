@@ -626,23 +626,24 @@ private:
     l.field = cur_field;
     const bool picture = in_picture(l.k);
     if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
-    l.levels = own.value_or(LevelPair{levels.tip, levels.blank});
-    if (picture) measure_line(l, locked);
+    if (picture) measure_line(l, own.value_or(LevelPair{levels.tip, levels.blank}), locked);
     if (comb) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
 
-  // ... a picture line, for the levels it is drawn against in a noisy signal, for Hold torn lines and for Auto levels.
-  void measure_line(LineInfo &l, bool locked) {
-    if (sync_read) drawn.line(*sync_read, levels.sign, l.levels, hold.holding(), snr_now);
-    if (drawn.in_use()) l.levels = drawn.levels();
+  // ... a picture line, for the levels it is drawn against (its sync's, lv, or a noisy signal's), for Hold torn lines
+  // and for Auto levels.
+  void measure_line(LineInfo &l, LevelPair lv, bool locked) {
+    if (sync_read) drawn.line(*sync_read, levels.sign, lv, hold.holding(), snr_now);
+    if (drawn.in_use()) lv = drawn.levels();
+    l.scale = {levels.sign, lv.blank, std_->white * (lv.blank - lv.tip)};
     // (torn by the sync levels, also where the line is drawn against others. Those are no better at it: the same by a
     // clean replay with fades and noise added, and in field fades more rows held in some frames and fewer in others,
     // where rows of noise and slipped pieces of the picture were shown that the shrunken sync levels had held.)
     if (pic.hold_torn) torn.line(l.k, l.ls, T, levels.sign, {levels.tip, levels.blank});
     // (without the hold the sync's snr is not measured: such a signal counts as clean while it is not held)
     const bool clean = !hold.holding() && (!o.hold || snr_now >= PictureLevels::kLearnSnr);
-    pic_levels.line(R, l.ls, levels.sign, l.levels, locked, clean);
+    pic_levels.line(R, l.ls, l.scale, locked, clean);
   }
 
   // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h). PAL-D
@@ -650,8 +651,7 @@ private:
   // be that line for the next, and its row keeps the picture before, as theirs do.
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
-    const DrawParams p{levels.sign, l.levels.tip, l.levels.blank, filt.cdel()};
-    drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, p, pic_levels.drawn());
+    drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, filt.cdel(), pic_levels.drawn());
     row_drawn(l.k);
   }
 
@@ -661,7 +661,7 @@ private:
   // lines after the picture's last bring its last rows.)
   void comb_line(const LineInfo &l, bool picture, bool locked) {
     const LineSeparator::Place at{l.field, l.k, stream_epoch, fields_seen};
-    if (picture) sep->refer(colour(sep->take(R, l.ls, at, levels.sign, l.levels), locked));
+    if (picture) sep->refer(colour(sep->take(R, l.ls, at, l.scale), locked));
     else sep->pass(at);
     const int64_t above = l.k - sep->lag();
     if (!in_picture(above)) return;

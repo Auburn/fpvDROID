@@ -72,9 +72,9 @@ public:
   virtual int lag() const = 0;
 
   // A line has ended, every one in its turn. One of the picture's: the line that starts at ls, off the ring of the
-  // discriminator's output (SampleRings::put_raw) onto the pixel grid, against these levels (sign: the polarity).
-  // Its burst comes back; nothing when the line is not in the ring.
-  virtual std::optional<Burst> take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv) = 0;
+  // discriminator's output (SampleRings::put_raw) onto the pixel grid, its brightness on this scale. Its burst comes
+  // back; nothing when the line is not in the ring.
+  virtual std::optional<Burst> take(const SampleRings &R, double ls, Place at, const BrightnessScale &scale) = 0;
   // ... what the burst lock made of that burst: whether the line is in colour, and the reference its colour is
   // drawn against.
   virtual void refer(const LineColour &c) = 0;

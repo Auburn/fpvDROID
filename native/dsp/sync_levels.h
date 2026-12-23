@@ -38,6 +38,15 @@ struct LevelPair {
   float tip, blank;  // sync tip and blanking, MHz of discriminator output (by the polarity)
 };
 
+// The scale a line's brightness is on, by its levels and the standard (VideoStd::white): 0 at blanking, 1 at the
+// standard's white.
+struct BrightnessScale {
+  float sign, blank, span;  // the polarity; blanking, and from there to white, MHz (by the polarity)
+  // Where the stream has the brightness y, MHz. (An upside-down signal, its sync at the high-frequency end, is there at
+  // minus the level.)
+  float at(float y) const { return sign * (blank + y * span); }
+};
+
 // What one line's sync says of the levels (SyncLevels::look).
 struct LineLevels {
   std::optional<LevelPair> own;  // it is at other levels than the kept ones: these, which the line is drawn against

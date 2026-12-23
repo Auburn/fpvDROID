@@ -16,7 +16,6 @@ void LineDrawer::set_std(const VideoStd &s) {
   _a0 = s.window.start_us * 1e-6 * _fs;
   _aw = s.window.width_us * 1e-6 * _fs;
   _pal = &s == &kPal;
-  _white = s.white;
   // The draw loops take four pixels at a time and may start anywhere (draw), so their last four can reach up
   // to kPad pixels past the row's end: everything they read per pixel has that many more entries, which are
   // worked out like the others and never stored.
@@ -206,9 +205,9 @@ void LineDrawer::draw_colour_calm(uint32_t *row, const SampleRings &R, double ba
 // a colour at blanking; of the stretch's colour, what it lets through at the stretch's brightness (the mean of
 // kSizedTaps samples across it: a noisy signal's brightness is steadier so). An entry for every four pixels, as
 // the draw loops take them.
-const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, int x0, int x1, const DrawParams &p) {
+const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, int x0, int x1, float blank) {
   constexpr int kStretch = FilterColour::kStretch;
-  const float k = 1 / _filter.gain(p.sign * p.blank);  // (the levels are the signal's the right way up: sync_levels.h)
+  const float k = 1 / _filter.gain(blank);
   const float *lr = R.luma.data();
   const double *xo = _px_off.data();
   for (int c = x0 / kStretch; c <= (x1 - 1) / kStretch; c++) {
@@ -221,10 +220,9 @@ const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, i
   return _sized.data();
 }
 
-void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, BlackWhite bw) {
-  // brightness from the picture's black point, scaled to 1 at its white point (span: the standard's black to white)
-  const float span = _white * (p.blank - p.tip);
-  const Brightness br{p.sign, p.sign * (p.blank + bw.black * span), bw.gain() / span};
+void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, double cdel, BlackWhite bw) {
+  // brightness from the picture's black point, scaled to 1 at its white point
+  const Brightness br{l.scale.sign, l.scale.at(bw.black), bw.gain() / l.scale.span};
   // chroma -> U/V in luma units: the burst is 0.15/0.7 (PAL; NTSC 20/92.5) of black-to-white, and demodulated
   // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite()). Not by the gain: the
   // colour stays as the signal has it (picture_levels.h)
@@ -238,15 +236,15 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
   int x0 = 0, x1 = _w;
   while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
   while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
-  const float *sized = c.on && _filter.on() && x1 > x0 ? size_by_brightness(R, base, x0, x1, p) : nullptr;
+  const float *sized = c.on && _filter.on() && x1 > x0 ? size_by_brightness(R, base, x0, x1, l.scale.at(0)) : nullptr;
   if (c.on && c.calm.share > 0) {
     // (the first such line of a field, or after others, has no lines above it to go by)
     const bool next = l.field == _calm_field && l.k == _calm_k + 1;
     _calm_field = l.field;
     _calm_k = l.k;
-    draw_colour_calm(row, R, base, br, rot, k_uv, sized, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, p.cdel);
+    draw_colour_calm(row, R, base, br, rot, k_uv, sized, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, cdel);
   } else if (c.on) {
-    draw_colour(row, R, base, br, rot, k_uv, sized, c.v_switched, x0, x1, p.cdel);
+    draw_colour(row, R, base, br, rot, k_uv, sized, c.v_switched, x0, x1, cdel);
   } else {
     draw_grey(row, R, base, br, x0, x1);
   }

@@ -142,8 +142,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
-  range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
-  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
+  range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
+  learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
   default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
   signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
   mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr

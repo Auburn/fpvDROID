@@ -92,7 +92,7 @@ public:
   void sync_snr(float snr) override { set_luma_mhz(roll_off(snr)); }
   void forget() override;
   int lag() const override { return _lag; }
-  std::optional<Burst> take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv) override;
+  std::optional<Burst> take(const SampleRings &R, double ls, Place at, const BrightnessScale &scale) override;
   void refer(const LineColour &c) override;
   void pass(Place at) override { next(at); }
   bool draw(uint32_t *row, BlackWhite bw) override;
@@ -111,8 +111,7 @@ private:
                                 // (a line that is not in colour: no yl, and of qr, qi the burst alone)
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
     float mhz = 0;              // its colour band in MHz as the signal had it, over what it is here
-    float span = 0;             // blanking to white as it was taken, MHz ...
-    float sign = 1, blank = 0;  // ... the polarity, and blanking where the stream has it (sign * the level)
+    BrightnessScale scale{};    // what it was taken against
     // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
     // (ri, rr), and the other way round on a PAL line whose V is switched: its colour band is mirrored back with
     // the turn, so that every line's colour is kept the same way round.
@@ -162,7 +161,6 @@ private:
   int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 8)
   const FilterColour &_filter;
   bool _pal = false;
-  float _white = kNtsc.white;  // blanking to white, in sync depths
   int _lag = 1;  // rows between a line and each of the two it is combed with
   double _a0 = 0, _step = 1, _wsc = 0;  // picture start after the line's (samples; less kLateUs), samples a pixel,
                                         // rad a sample
@@ -212,7 +210,6 @@ namespace {
 template <typename N> void Separator<N>::set_std(const VideoStd &s) {
   const double us = _fs * 1e-6;
   _pal = &s == &kPal;
-  _white = s.white;
   _lag = _pal ? 2 : 1;
   _a0 = (s.window.start_us - kLateUs) * us;
   _step = s.window.width_us * us / _w;
@@ -291,20 +288,15 @@ template <typename N> typename Separator<N>::Line &Separator<N>::next(Place at) 
 }
 
 template <typename N>
-std::optional<Burst> Separator<N>::take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv) {
+std::optional<Burst> Separator<N>::take(const SampleRings &R, double ls, Place at, const BrightnessScale &scale) {
   Line &l = next(at);
-  // (The levels are the signal's the right way up, sync_levels.h. In the stream an upside-down signal's blanking,
-  // its sync at the high-frequency end, is at minus the level: taken against the level itself its picture came out
-  // darker by twice that, most of it black.)
-  l.span = _white * (lv.blank - lv.tip);
-  l.mhz = l.span / _kept;
-  l.sign = sign;
-  l.blank = sign * lv.blank;
+  l.scale = scale;
+  l.mhz = scale.span / _kept;
   const int n = _n;
   const double base = ls + _a0 - kPre * _step;  // the line's first sample
   const int64_t first = static_cast<int64_t>(std::floor(base)) - (kTaps / 2 - 1);
   const int64_t last = static_cast<int64_t>(std::floor(base + (n - 1) * _step)) + kTaps / 2 + 1;
-  if (first < 0 || !R.has(first, last) || l.span <= 0) return std::nullopt;
+  if (first < 0 || !R.has(first, last) || scale.span <= 0) return std::nullopt;
   // the ring's stretch in one piece: as it lies in the ring, or a copy of it where it runs over the ring's end
   const size_t span = static_cast<size_t>(last - first + 1), from = static_cast<size_t>(first) & SampleRings::mask;
   const float *in = R.luma.data() + from;
@@ -386,7 +378,7 @@ template <typename N> void Separator<N>::bands(Line &l) {
 // The row's ends are held, for the filters that read it in place (bands, grey).
 template <typename N>
 void Separator<N>::onto_grid(Line &l, const float *ring, [[maybe_unused]] size_t span, double base, int64_t first) {
-  const float kn = l.sign / l.span, off = l.blank;
+  const float kn = l.scale.sign / l.scale.span, off = l.scale.at(0);
   // The samples are put against the levels as pixels in 32-bit floats, and in 16-bit ones on their way into those: a
   // 16-bit float then keeps a quarter of an 8-bit level at white, and finer the darker.
   const T *in;
@@ -472,7 +464,7 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
   l.vi = c.v_switched ? -l.rr : l.rr;
   // (the burst's size is the signal's, in MHz; the line is in black to white, and its colour, as the burst was, is
   // what the resampler kept)
-  l.k_uv = 0.215f * l.span / std::max(_kept * c.size, 1e-6f);
+  l.k_uv = 0.215f * l.scale.span / std::max(_kept * c.size, 1e-6f);
   const bool whole = _was_col;  // (as take() found it for this line)
   _was_col = l.col;
   if (!l.col) return;
@@ -615,8 +607,8 @@ template <typename N> void Separator<N>::mean_with_above(bool there) {
 // at white, the right way up). What _cells keeps for the rows below is the colour as the filter left it.
 template <typename N> void Separator<N>::size_by_brightness(const Line &l) {
   constexpr int kStretch = FilterColour::kStretch;
-  const float white = l.span * l.sign, blank = l.blank;
-  const float k = 1 / _filter.gain(blank);
+  const BrightnessScale scale = l.scale;
+  const float k = 1 / _filter.gain(scale.at(0));
   const T *yl = l.yl.data() + kPre;
   T *u = _u.data() + kPre, *v = _v.data() + kPre;
   const FilterColour *filter = &_filter;
@@ -626,7 +618,7 @@ template <typename N> void Separator<N>::size_by_brightness(const Line &l) {
       v4f sum = N::load_wide(yl + x);
       for (int i = 4; i < kStretch; i += 4) sum += N::load_wide(yl + x + i);
       const float y = ((sum[0] + sum[1]) + (sum[2] + sum[3])) * (1.f / kStretch);
-      const V size = N::all(k * filter->gain(blank + y * white));
+      const V size = N::all(k * filter->gain(scale.at(y)));
       for (int i = 0; i < kStretch; i += kN) {
         N::store(u + x + i, N::load(u + x + i) * size);
         N::store(v + x + i, N::load(v + x + i) * size);

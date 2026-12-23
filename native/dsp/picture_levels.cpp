@@ -16,7 +16,6 @@ void PictureLevels::set_on(bool on) {
 }
 
 void PictureLevels::set_std(const VideoStd &s) {
-  _white = s.white;
   const double period = _fs / s.fsc;  // samples
   _box = std::max(1, static_cast<int>(period));
   _part = static_cast<float>(period - _box);
@@ -34,7 +33,7 @@ void PictureLevels::restart_count() {
   _last.reset();
 }
 
-void PictureLevels::line(const SampleRings &R, double ls, float sign, const LevelPair &lv, bool locked, bool clean) {
+void PictureLevels::line(const SampleRings &R, double ls, const BrightnessScale &scale, bool locked, bool clean) {
   if (!_on) return;
   if (_learned) _use = std::min(1.f, _use + _in);  // (eased in once, as the range is first learned)
   if (!clean) {
@@ -45,13 +44,12 @@ void PictureLevels::line(const SampleRings &R, double ls, float sign, const Leve
   if (!locked) return;
   _odd = !_odd;
   if (_odd) return;
-  const float span = _white * (lv.blank - lv.tip);
-  if (!(span > 0)) return;
+  if (!(scale.span > 0)) return;
   const int64_t first = static_cast<int64_t>(ls + _from);
   const int64_t last = static_cast<int64_t>(ls + _from + _step * (kPoints - 1)) + _box + 1;
   if (!R.has(first, last)) return;
   // a point's mean to black-to-white units: (sign * sum / period - blank) / span
-  const float per = 1.f / (_box + _part), k = sign * per / span, off = lv.blank / span;
+  const float per = 1.f / (_box + _part), k = scale.sign * per / scale.span, off = scale.blank / scale.span;
   const float bins_per = kBins / (kHistHi - kHistLo);
   const float *lr = R.luma.data();
   for (int q = 0; q < kPoints; q++) {

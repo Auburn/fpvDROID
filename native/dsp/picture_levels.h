@@ -61,10 +61,10 @@ public:
   void set_on(bool on);
   // The standard: where in a line to measure, over how many samples a point is, and how many lines a second.
   void set_std(const VideoStd &s);
-  // A picture line that began at ls, drawn against lv with the polarity sign. locked: its hsync was found; clean:
-  // the signal is clean enough to learn from (the hold not carrying the lines, and the sync's snr kLearnSnr or
-  // more). Learns from it only when both; a line that is not clean lets go of what was counted.
-  void line(const SampleRings &R, double ls, float sign, const LevelPair &lv, bool locked, bool clean);
+  // A picture line that began at ls, its brightness on this scale. locked: its hsync was found; clean: the signal is
+  // clean enough to learn from (the hold not carrying the lines, and the sync's snr kLearnSnr or more). Learns from
+  // it only when both; a line that is not clean lets go of what was counted.
+  void line(const SampleRings &R, double ls, const BrightnessScale &scale, bool locked, bool clean);
 
   // What the picture is drawn with: the learned range, eased in as it is first learned.
   BlackWhite drawn() const { return {_use * _camera.black, 1 + _use * (_camera.white - 1)}; }
@@ -84,7 +84,6 @@ private:
 
   double _fs;
   bool _on = false;
-  float _white = kNtsc.white;   // blanking to white, in sync depths
   double _from = 0, _step = 0;  // the first point's offset from the line's start, and from one point to the next
   int _box = 1;                 // samples to a point: a subcarrier period's whole samples ...
   float _part = 0;              // ... and the share of the one after
