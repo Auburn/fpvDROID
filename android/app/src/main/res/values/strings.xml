@@ -396,6 +396,8 @@
     <string name="status_starting">Starting…</string>
     <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
     <string name="status_black_and_white">black and white</string>
+    <!-- ... on a USB 2 link, which has no room for the colour -->
+    <string name="status_black_and_white_usb2">black and white (USB 2)</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
     <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>

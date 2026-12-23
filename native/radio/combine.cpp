@@ -344,12 +344,17 @@ Combiner::Moments Combiner::moments(const float *x, const float *y, size_t n, co
   return m;
 }
 
-// Select: the block's moments into the running estimates, and each path's signal and noise from those: M2M4, as it is
-// known and as Play RX has it. An FM carrier has a constant envelope and noise has not, so a path's carrier power S and
+// A path's signal and noise by the moments of its samples: M2M4, as it is known and as Play RX has it. An FM carrier has a constant envelope and noise has not, so a path's carrier power S and
 // noise power N can be told apart by the 2nd and 4th moments of its samples (the means of |x|^2 and |x|^4, the DC taken
 // out first). On Gaussian noise
 //     M2 = S + N   and   M4 = S^2 + 4 S N + 2 N^2,   so   S = sqrt(2 M2^2 - M4),
 // none where M4 is twice M2^2 or more. (The noise floored at the 12-bit quantisation and 40 dB SNR.)
+static inline void split(double m2, double m4, double &s, double &nz) {
+  s = std::min(std::sqrt(std::max(0.0, 2 * m2 * m2 - m4)), m2);
+  nz = std::max({m2 - s, 1e-4 * m2, 0.5});
+}
+
+// Select: the block's moments into the running estimates, and each path's signal and noise from those (split()).
 // kn: how far each path's noise goes toward this block's. The receiver noise hardly changes at a fixed gain, while each
 // block's estimate of it is jumpy when the signal is strong (a small difference of two big numbers): it is averaged
 // slowly, while the signal itself is tracked fast.
@@ -360,10 +365,6 @@ __attribute__((always_inline)) inline Combiner::Power Combiner::estimate(const M
   _m2b += (m.m2b - _m2b) * k;
   _m4b += (m.m4b - _m4b) * k;
   _c += (std::complex<double>(m.cr, m.ci) - _c) * k;
-  const auto split = [](double m2, double m4, double &s, double &nz) {
-    s = std::min(std::sqrt(std::max(0.0, 2 * m2 * m2 - m4)), m2);
-    nz = std::max({m2 - s, 1e-4 * m2, 0.5});
-  };
   Power p;
   split(_m2a, _m4a, p.sa, p.na);
   split(_m2b, _m4b, p.sb, p.nb);
@@ -406,6 +407,31 @@ __attribute__((always_inline)) inline void Combiner::follow_dc(const std::array<
   }
 }
 
+// Combining a stream with no room for noise by itself beside the carrier: each path's signal to noise and the stream's,
+// by the envelopes of the samples looked at (split()), averaged as estimate() has them.
+void Combiner::read_envelopes(const AntennaWeights::Look &x, AntennaWeights::Reading &r) {
+  const AntennaWeights::Pair &w = _weights.now();
+  const cf dc_a(_dc[0], _dc[1]), dc_b(_dc[2], _dc[3]);
+  double m2[3] = {}, m4[3] = {};
+  for (const auto &stretch : x)
+    for (const v4f v : stretch) {
+      const cf a = cf(v[0], v[1]) - dc_a, b = cf(v[2], v[3]) - dc_b;
+      const double p[3] = {std::norm(a), std::norm(b), std::norm(w.a * a + w.b * b)};
+      for (int j = 0; j < 3; j++) m2[j] += p[j], m4[j] += p[j] * p[j];
+    }
+  double *const to[3] = {&r.snr_a, &r.snr_b, &r.snr};
+  for (int j = 0; j < 3; j++) {
+    Envelope &e = _envelopes[j];
+    const double k = e.blocks ? 0.3 : 1, kn = 1.0 / static_cast<double>(std::min<size_t>(++e.blocks, 100));
+    e.m2 += (m2[j] / AntennaWeights::kLeast - e.m2) * k;
+    e.m4 += (m4[j] / AntennaWeights::kLeast - e.m4) * k;
+    double signal, noise;
+    split(e.m2, e.m4, signal, noise);
+    e.noise += (noise - e.noise) * kn;
+    *to[j] = signal / e.noise;
+  }
+}
+
 // Combining: how the block's n samples are combined, by a look at them; the DC known. at(i): sample i of both paths, as
 // AntennaWeights::Look has them. Over the block the weights move in a line from the last block's to this one's; what the
 // DCs come to is such a line too, and goes in as one number a sample. (A block too short to look at keeps the last ones:
@@ -421,7 +447,8 @@ inline Combiner::Ramp Combiner::weigh(size_t n, At at) {
       for (size_t i = 0; i < AntennaWeights::kPoints; i++) look[s][i] = at(from + i);
     }
     _weights.next(look);
-    const AntennaWeights::Reading r = _weights.reading();
+    AntennaWeights::Reading r = _weights.reading();
+    if (!_weights.hears_noise()) read_envelopes(look, r);
     tally(r.snr_a, r.snr_b, r.snr, r.b_share, r.coherence);
   }
   const AntennaWeights::Pair &now = _weights.now();

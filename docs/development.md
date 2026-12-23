@@ -366,6 +366,12 @@ On an LG G7 (2026-12-23, an NTSC VTX close by, no OSD): 60 pictures a second, 96
 no block lost after the start, the demod thread 56 % and the decode thread 37 % of a core. Not measured: a weak signal live,
 a flight, other phones.
 
+**The antennas** are combined as ever, but the stream has no room beside the carrier for noise by itself, which the weights
+and the readings go by on USB 3 (`antenna_weights.h`). Their noise is taken for equal and unrelated, and each antenna's signal
+to noise is read by its envelope, as Best has it (`Combiner::read_envelopes`). On real recordings, every eighth sample against
+all of them: within 0.5 dB of what Best reads at 40 MS/s, 6 to 16 dB.
+Combine reads higher there: by up to 2 dB on the weak ones, by 10 on the strong one.
+
 **The spectrum** sweeps in bursts at 40 MS/s, 30 of them a step (`kBurstSpan`). HDZero and Wi-Fi are told as ever, from
 slices shorter than a burst. DJI is told by its 2.5 ms frame, which does not show in bursts, so it is drawn and not named
 (`DigitalScan::step`, `in_a_row`). On the G7 a step takes 0.18 s: about 2 s for a pass of the 5.8 GHz band's 11.
