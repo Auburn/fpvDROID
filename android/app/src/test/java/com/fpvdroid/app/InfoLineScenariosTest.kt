@@ -209,6 +209,20 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertFalse("no longer measured", "\u22122.4 MHz" in figures())
     }
 
+    /** A USB 2 link measures no offset: its place says what the link is, in red, and no other figure moves for it. */
+    @Test
+    fun onAUsb2LinkTheOffsetsPlaceSaysSoInRed() {
+        fake.carrierMhz = 5761.3
+        watchingFullScreen()
+        assertEquals(listOf("F2", "5760 MHz", "+1.3 MHz", "NTSC"), channelFigures())
+        val format = boxOf(info.format).toList()
+        fake.superspeed = false
+        advance(300)
+        assertEquals(listOf("F2", "5760 MHz", "USB 2.0", "NTSC"), channelFigures())
+        assertEquals(Skin.ERROR, info.offset.currentTextColor)
+        assertEquals(format, boxOf(info.format).toList())
+    }
+
     @Test
     fun twoAntennasEachHaveTheirFigureAndOnBestTheOneWaitingIsDimmed() {
         fake.diversity = "best"

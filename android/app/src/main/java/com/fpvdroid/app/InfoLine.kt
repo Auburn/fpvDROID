@@ -27,10 +27,10 @@ import kotlin.math.roundToInt
 /**
  * The info section of the picture while it fills the screen (the menu closed): what is watched and how well it
  * arrives, in a few figures ([WatchInfo]), in two groups, and the Record button ([RecordButton]) with, while a clip
- * runs, its time. The channel's: its name, frequency, the VTX's measured offset from it and the picture's format, then
- * the phone's battery and heat. The link's: each antenna's signal, how much of the picture and of the adapter's stream
- * arrives, the processing's load, the stream's sample rate, and the gain. A figure that is not as it should be
- * turns amber, or red ([Levels]).
+ * runs, its time. The channel's: its name, frequency, the VTX's measured offset from it (on a USB 2 link: that it is
+ * one) and the picture's format, then the phone's battery and heat. The link's: each antenna's signal, how much of the
+ * picture and of the adapter's stream arrives, the processing's load, the stream's sample rate, and the gain. A figure
+ * that is not as it should be turns amber, or red ([Levels]).
  *
  * It keeps to the screen's black ([InfoPlace]): the channel's column up from the foot of the left bar, the link's up
  * from the foot of the right bar against the screen's edge; all in one bar where a cutout leaves only one; or a line
@@ -273,7 +273,9 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         if (info != null) hdzero = info.hdzero
         channel.say(info?.channel?.let { Words(it) })
         mhz.say(info?.let { Words(whole(it.mhz), R.string.info_mhz) }, Skin.TEXT_2)
-        offset.say(info?.offsetMhz?.let { Words(signed(it), R.string.info_mhz) }, Skin.TEXT_2, info?.offsetMhz?.let(Levels::offset))
+        // (a USB 2 link has no offset to say: its place says why the picture is black and white)
+        if (info?.usb2 == true) offset.say(Words(context.getString(R.string.info_usb2)), level = Level.BAD)
+        else offset.say(info?.offsetMhz?.let { Words(signed(it), R.string.info_mhz) }, Skin.TEXT_2, info?.offsetMhz?.let(Levels::offset))
         format.say(info?.format?.let { Words(it) }, Skin.TEXT_2)
         // Best: the antenna in use stands out from the one waiting
         antennaA.say(info?.snrA?.let { Words(whole(it), R.string.info_antenna_a) }, if (info?.using == 1) Skin.TEXT_3 else Skin.TEXT)

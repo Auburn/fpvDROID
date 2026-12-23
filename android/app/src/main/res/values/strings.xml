@@ -65,6 +65,8 @@
     <!-- the channel's frequency ("5769"), and how far the VTX is from it, as measured: a signed number ("+0.3", "−1.2",
          "±0.0") -->
     <string name="info_mhz">%1$s MHz</string>
+    <!-- in the offset's place, in red, while the adapter is on a USB 2 link (which does not measure it) -->
+    <string name="info_usb2" translatable="false">USB 2.0</string>
     <!-- an antenna's signal over noise -->
     <string name="info_antenna_a">A %1$s dB</string>
     <string name="info_antenna_b">B %1$s dB</string>
