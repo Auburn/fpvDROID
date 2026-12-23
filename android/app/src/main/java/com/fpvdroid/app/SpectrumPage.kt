@@ -152,9 +152,9 @@ internal class SpectrumPage(
             else -> ctx.getString(R.string.spectrum_hint)
         }
         sweepButton.isEnabled = st.radioReady && !st.sweeping && !st.scanning
-        sweepButton.text = ctx.getString(if (st.sweeping) R.string.sweep_running else R.string.sweep)
+        sweepButton.say(ctx.getString(if (st.sweeping) R.string.sweep_running else R.string.sweep))
         val (lo, hi) = graph.plan.span
-        val words = when {
+        sweepText.sayOrGo(when {
             SystemClock.uptimeMillis() - analogOnlyAt < ANALOG_ONLY_MS -> ctx.getString(R.string.spectrum_analog_only)
             !st.radioReady -> ""
             !sp?.carriers.isNullOrEmpty() || graph.wifi.any { it.active } -> ctx.getString(R.string.spectrum_in_use)
@@ -163,9 +163,7 @@ internal class SpectrumPage(
             st.sweeping && (sp == null || sp.sweeps == 0) -> ctx.getString(R.string.spectrum_span, lo, hi)
             sp != null && !sp.empty -> ctx.getString(R.string.spectrum_no_signals)
             else -> ""
-        }
-        if (sweepText.text.toString() != words) sweepText.text = words
-        sweepText.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+        })
         showChips()
     }
 

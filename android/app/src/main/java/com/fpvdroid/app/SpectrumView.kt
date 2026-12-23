@@ -26,8 +26,9 @@ import kotlin.math.roundToInt
  * signal off [plan]'s channels is put on.
  */
 class SpectrumView(ctx: Context) : View(ctx) {
+    /** What the radio has seen: another at every poll while it is read, null while there is none. */
     var spectrum: Spectrum? = null
-        set(v) { field = v; place() }
+        set(v) { if (field != v) { field = v; place() } }
     var plan: Plan = Plans.analog('R')
         set(v) { if (field != v) { field = v; place() } }
     var band = 'R'
