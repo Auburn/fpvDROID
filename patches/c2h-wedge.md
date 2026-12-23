@@ -875,3 +875,20 @@ have no kernel lines.
   adapter: not told apart.
 - **Beside it,** 30 of the 64 opens failed in the bring-up, on a control transfer in all but two of them, as two did
   on the Fold8.
+
+MEASURED on the LG G7+ (2026-12-23, `0bda:b812`, analog R1, no transmitter there, PR 177 at e524565d) with a test copy that
+reset its own USB port as in the runs of 2026-12-22, and that could set the two bits in the chip itself each time before it
+was asked, which is this phone's fault made on another. 14 runs of 14 to 58 s:
+
+- **Real resets are still told:** all 43 under the stream counted, and none of the 14 stalls taken for one. 0.26 to 0.84 s
+  from the reset to the next bank, half of them within 0.47 s. Auto stayed at 40 MS/s.
+- **A reset inside a tune,** 5 times: 1b after it, the link set up again, tuned once more, 03 after that, and not counted.
+- **The mark set falsely:** at open it was given up there and then; from the second question on, after the second tune of the
+  watch's start. Either way it streamed, 6 port resets forced after that came back in 0.41 to 0.84 s, and none was counted.
+  With the bits held set this phone's link sleeps (it asks for U1; the S24 Ultra does not): 114 to 549 stale banks a run,
+  against 0 to 3.
+- **3 of the 49 resets under the stream have no next bank.** One run ended first. One, with the onboard pulse off
+  (`WSDR_WEDGE_US=0`), stalled twice and the app opened the adapter again, the rule for that. In one the start after the
+  reset stalled, and selecting the interface again took 8.1 s in place of ~0.02: the app gave up after 4 s without samples,
+  the adapter dropped off the bus and was back 0.4 s later, for Android to ask its permission again. The driver sends the
+  same there as before PR 177. None of the 15 stalls in the logs of 2026-12-22 took longer than 0.03 s; why is not known.
