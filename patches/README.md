@@ -124,7 +124,14 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   The Receiver then tunes again before the next run (devourer does not say when a register write of its tune was
   lost, and an open of the adapter used to put that right), and the app does not hold the restart against 40 MS/s
   (`FallbackPolicy::port_reset`). It asks after every tune too: one may wait a reset out and fail in nothing, and the
-  link's sleep would stay on. Not seen at USB 2, nor on the 8822C, where that register is not known.
+  link's sleep would stay on. That tune is done once more, in full, and the second one stands (`tune_over_reset`); it
+  is not counted, as no stream ended on it. Not seen at USB 2, nor on the 8822C, where that register is not known.
+- **A chip that sets those bits by itself is not gone by.** Where they are set again by the end of the second tune, or
+  already are when `Session::open` has just cleared them, the session no longer asks (`Session::no_reset_mark`; one
+  line in the log, with what the register reads). v1.2.0 took each for a tune that had failed and gave up after five,
+  so a Galaxy S24 Ultra with an Archer T4U v3 never got a stream ([c2h-wedge.md](c2h-wedge.md)). A stream that fails
+  before the first tune is still taken for a reset there, once an open. Bits that came back later than a tune takes
+  would not be found out: each tune done twice, each failed stream taken for a reset.
 - **That this host stalls is kept for the process** (`g_stall_seen` in `receiver.cpp`). An app makes a new
   Receiver at every open of the adapter, and each used to find out for itself: one stalled run, ~0.3 s of stream,
   a second or so into every open. Now only the first open of a process pays it, and a Receiver made after it has
@@ -144,6 +151,13 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
+- **A USB 2 link is measured again when it reads slow** (`least_ship_us` in `receiver.h`, tested in
+  `stream_tests.cpp`). wifi-sdr streams 5 MS/s there only if the slowest of 64 banks shipped in time, with 1 % to
+  spare on a good link, and one slow moment of the host halved the rate until the next open: on an LG G7+ twice in
+  8 opens, as the app came to the front or went to the back. It is now measured up to three times, and the least
+  counts. `Receiver::need_continuous(fs)` keeps a rate however slow the link measures, for a host to whom slower
+  ones are of no use (the app: its picture needs 5 MS/s). `WSDR_SLOW_PROBES=N` (debug) makes the first N
+  measurements at each open read twice as slow.
 - **Debug switches** (the app's "env" extra): `WSDR_WEDGE_US` (the pulse's wait from the first run on, any host; 0:
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
   banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,

@@ -14,6 +14,7 @@
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
+#include "unfold.h"
 
 namespace kp {
 
@@ -71,8 +72,9 @@ void Radio::handle_watch(Bank &b) {
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair, the
   // noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's words itself.
-  const bool repair = _repair.wanted(b.shift_hz);
-  if (both_paths() && !repair && !snr_due(t) && !b.holes)
+  // (not the repair on a USB 2 link's folded stream: it would lift what is folded onto the DC)
+  const bool repair = b.fs != Unfolder::kFs && _repair.wanted(b.shift_hz);
+  if (both_paths() && !repair && !snr_due(b.fs, t) && !b.holes)
     watch_from_words(b, t);
   else
     watch_laid_out(b, repair, t);

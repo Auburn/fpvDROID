@@ -170,6 +170,9 @@ void Receiver::worker() {
   RxSettings s;
   BankMeta m;
   bool first = true;
+  // (KP_SIM_USB2) a USB 2 link: faster than 5 MS/s it comes in bursts, a bank and then what shipping it takes, where those
+  // are asked for, and is not to be had where they are not
+  double burst_us = 0;  // from one to the next (wifi-sdr's 579 a second at 40 MS/s, 516 at 20); 0: in a row
   while (_active) {
     bool restart;
     {
@@ -188,7 +191,10 @@ void Receiver::worker() {
     if (restart) {
       if (!first) std::this_thread::sleep_for(std::chrono::milliseconds(150));  // retune + stream restart
       first = false;
+      if (!_caps.superspeed && !s.allow_gapped) s.rate_sel = std::max(s.rate_sel, _caps.min_rate_sel);
+      burst_us = _caps.superspeed || s.rate_sel >= _caps.min_rate_sel ? 0 : s.rate_sel == 1 ? 1727 : 1938;
       m = {};
+      m.gapped = burst_us > 0;
       m.gen = ++_gen;
       m.fs = rate_of(s.rate_sel);
       // the chip's 40 MHz channels put the centre on the 5 MHz grid, nearest RxSettings::centre if one is set
@@ -214,13 +220,15 @@ void Receiver::worker() {
     const std::complex<float> rot(static_cast<float>(std::cos(2 * M_PI * move / 40e6)),
                                   static_cast<float>(std::sin(2 * M_PI * move / 40e6)));
     std::complex<float> lo(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
+    // below 20 MS/s without the narrow channel the chip hands on every so many samples of its 20 MHz band: folded
+    const bool fold = !s.narrow && m.fs < 20e6;
     // one output sample, before noise
     const auto next = [&](size_t &pos, std::complex<float> &osc) {
       float re = 0, im = 0;
       for (int k = 0; k < dec; k++) {
         const size_t p = pos;
         pos = (pos + 2) % g_sim->rec.size();
-        if (visible) {
+        if (visible && (!fold || k == 0)) {
           const std::complex<float> x(g_sim->rec[p] / 16.f, g_sim->rec[p + 1] / 16.f);
           const auto y = x * osc;
           re += y.real();
@@ -228,7 +236,8 @@ void Receiver::worker() {
         }
         osc *= rot;
       }
-      return std::complex<float>(re / dec, im / dec);
+      const float n = fold ? 1 : dec;
+      return std::complex<float>(re / n, im / n);
     };
     for (size_t i = 0; i < N; i++) clean[i] = next(g_sim->pos, lo);
     ph = std::arg(lo);
@@ -278,7 +287,11 @@ void Receiver::worker() {
       _st.banks++;
       _st.holed += m.holes != 0;
     }
-    t_next += std::chrono::nanoseconds(static_cast<int64_t>(N / m.fs * 1e9));
+    if (burst_us > 0) {  // what goes by between two of them
+      const size_t gone = static_cast<size_t>((burst_us * 1e-6 - N / m.fs) * 40e6);
+      g_sim->pos = (g_sim->pos + 2 * gone) % g_sim->rec.size();
+    }
+    t_next += std::chrono::nanoseconds(static_cast<int64_t>(burst_us > 0 ? burst_us * 1e3 : N / m.fs * 1e9));
     std::this_thread::sleep_until(t_next);
   }
 }

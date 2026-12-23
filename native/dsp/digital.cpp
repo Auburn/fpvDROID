@@ -20,6 +20,8 @@ constexpr double kClipMargin = 0.3e6;  // this close to the edge of the span: cu
 constexpr float kMinFlat = 0.8f;       // OFDM ~0.95; FM with a picture, less
 constexpr float kMinFlatTdd = 0.3f;    // with DJI's frame (see judge)
 constexpr float kMinDuty = 0.9f;       // HDZero sends without a break; Wi-Fi comes in bursts
+// ... taken in bursts, where a TDD frame does not show to be told by: DJI with video sends 0.84 of the time
+constexpr float kMinDutyBursts = 0.95f;
 constexpr double kMinWidth = 12e6, kMaxWidth = 31e6;
 constexpr double kHdzWideMin = 22e6, kHdzNarrowMin = 14e6;  // 27 and 17 MHz as specified
 constexpr double kHdzMaxOffMhz = 2;    // measured centre against the channel (the transmitter's and adapter's crystals)
@@ -235,7 +237,7 @@ DigitalKind judge(const WideRegion &b) {
   if (is_dji_frame(b.frame_s)) return b.flat >= kMinFlatTdd ? DigitalKind::DJI : DigitalKind::None;
   if (b.flat < kMinFlat) return DigitalKind::None;
   if (b.frame_s > 0) return DigitalKind::Other;  // a frame of its own: HDZero has no gaps
-  if (b.duty < kMinDuty) return DigitalKind::None;
+  if (b.duty < (b.bursts ? kMinDutyBursts : kMinDuty)) return DigitalKind::None;
   if (!on_hdzero_channel((b.f0_hz + b.f1_hz) / 2)) return DigitalKind::Other;
   return w >= kHdzWideMin ? DigitalKind::HDZero : w >= kHdzNarrowMin ? DigitalKind::HDZeroNarrow : DigitalKind::Other;
 }
@@ -263,7 +265,7 @@ const char *digital_label(DigitalKind k) {
 }
 
 std::vector<DigitalSignal> DigitalScan::step(const std::vector<float> &sm, const StepGrid &grid, double centre_hz,
-                                             double edge_hz) {
+                                             double edge_hz, bool in_a_row) {
   std::vector<WideRegion> regions = find_wide_regions(sm, grid.fs(), edge_hz);
   std::vector<Bins> bands;
   std::vector<size_t> timed;  // the regions bands[k] is of
@@ -277,8 +279,10 @@ std::vector<DigitalSignal> DigitalScan::step(const std::vector<float> &sm, const
   if (!bands.empty()) {
     const auto power = frame_power(grid, bands);
     for (size_t k = 0; k < timed.size(); k++) {
-      regions[timed[k]].duty = duty_of(power[k]);
-      regions[timed[k]].frame_s = frame_of(power[k], grid.fs());
+      WideRegion &r = regions[timed[k]];
+      r.duty = duty_of(power[k]);
+      r.bursts = !in_a_row;
+      if (in_a_row) r.frame_s = frame_of(power[k], grid.fs());
     }
   }
 

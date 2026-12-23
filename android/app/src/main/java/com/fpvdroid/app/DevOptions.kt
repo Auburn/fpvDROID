@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
  * logs, and the folder both are saved to (Open). What they do is the listener's ([MenuView.Listener]: the activity's
  * [DevTools]); what has become of it comes back in [render].
  */
-internal class DevOptions(page: LinearLayout, private val s: Settings, private val on: MenuView.Listener) {
+internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener) {
     private val ctx = page.context
     private val res = ctx.resources
     private var open = false
@@ -19,6 +19,7 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
     private var again = false   // captures one after another, until stopped
 
     private val toggle = PillButton(ctx, res.getString(R.string.dev_options)).apply { setOnClickListener { flip() } }
+    private var shown = DevState()   // the last state given ([render]), drawn while the rows are open
     private val lengthRow = SettingRow(ctx, res.getString(R.string.dev_capture_length), lengthWords(),
         Segmented(ctx, LENGTHS_S.map { res.getString(R.string.length_s, it.roundToInt()) }, LENGTHS_S.indexOf(seconds)) { i ->
             seconds = LENGTHS_S[i]
@@ -39,7 +40,6 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
     private val rows: List<View> = listOf(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(-1, toggle.dpi(8f)) },
         divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx), logsRow, divider(ctx),
         folderRow)
-    private var shown = DevState()
 
     init {
         // the button, and at the row's other end which build this is, as the logs name it
@@ -57,13 +57,13 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
     private fun flip() {
         open = !open
         toggle.text = res.getString(if (open) R.string.dev_options_hide else R.string.dev_options)
-        if (open) showLength()
+        if (open) draw()
         showRows(open, rows)
     }
 
-    /** The capture's size, for the length and the sample rate set ([DevTools.captureBytes]). */
+    /** The capture's size, for the length set and the rate it will be at ([DevTools.captureBytes]). */
     private fun lengthWords(): String = res.getString(R.string.dev_capture_length_detail,
-        sizeWords(res, DevTools.captureBytes(seconds, s)), DevTools.captureMsps(s))
+        sizeWords(res, DevTools.captureBytes(seconds, shown.msps)), shown.msps)
 
     private fun showLength() {
         lengthRow.detailView.say(lengthWords())
@@ -102,9 +102,14 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
     }
 
     fun render(st: DevState) {
-        if (!open || st == shown) return
+        if (st == shown) return
         shown = st
-        showLength()   // the sample rate may have been changed above
+        if (open) draw()
+    }
+
+    private fun draw() {
+        val st = shown
+        showLength()
         // what a series goes by was settled as it began
         lengthRow.setAvailable(!st.more)
         againRow.setAvailable(!st.more)

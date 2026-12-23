@@ -40,6 +40,7 @@ static int g_checks = 0, g_failed = 0;
 // ---------------------------------------------------------------------------------------- the air
 constexpr double kFs = 40e6;
 constexpr double kEdge = 16.5e6;                                      // radio.cpp's: the span a step uses
+constexpr size_t kBank = 8192, kBursts = 30, kBurstEvery = 69080;  // (Swept::bursts)
 constexpr size_t kStepSamples = static_cast<size_t>(0.012 * kFs);    // radio.cpp's kPsdSpan
 constexpr double kNoiseSigma = 20;                                    // the chip's noise (12-bit counts)
 constexpr int64_t kStepMs = 180;                                      // a retune and its capture (~2 s a pass)
@@ -169,6 +170,7 @@ struct Swept {
   BandPicture picture;
   Sweep sweep;
   int64_t t = 1000;
+  bool bursts = false;  // as a USB 2 link has it: Radio's kBurstSpan of samples, a bank of 8192 every 1.727 ms
 
   Swept() {
     sweep.start(5635e6, 5955e6);
@@ -182,7 +184,14 @@ struct Swept {
       bool near = every_step;
       for (const auto &s : air) near = near || std::fabs(c - s.mhz * 1e6) < kEdge + s.width_mhz * 1e6 / 2 + 5e6;
       t += kStepMs;
-      if (near) picture.add(analysers.step(step_samples(c, air, dc_notch), kFs, c, kEdge), t);
+      if (!near) continue;
+      std::vector<cf> x = step_samples(c, air, dc_notch, bursts ? kBursts * kBurstEvery : kStepSamples);
+      if (bursts) {
+        for (size_t b = 1; b < kBursts; b++)
+          std::copy_n(x.begin() + static_cast<long>(b * kBurstEvery), kBank, x.begin() + static_cast<long>(b * kBank));
+        x.resize(kBursts * kBank);
+      }
+      picture.add(analysers.step(x, kFs, c, kEdge, !bursts), t);
     }
     sweep.pass_done();
   }
@@ -190,8 +199,9 @@ struct Swept {
 };
 
 // A pass on each grid: what the Spectrum tab says after its first two passes.
-static std::vector<DigitalSignal> judged(const std::vector<Air> &air, bool every_step = false) {
+static std::vector<DigitalSignal> judged(const std::vector<Air> &air, bool every_step = false, bool bursts = false) {
   Swept s;
+  s.bursts = bursts;
   s.pass(air, false, every_step);
   s.pass(air, false, every_step);
   return s.verdicts();
@@ -335,6 +345,23 @@ static void the_cases() {
   expect("analog FM, busy picture, R3, 35 dB: no", judged({fm(5732, true, 35)}), K::None);
   expect("analog FM, busy picture, R8 (cut by a step): no", judged({fm(5917, true, 35)}), K::None);
   expect("noise only: no", judged({}, true), K::None);
+}
+
+// The same out of a USB 2 link's bursts: what sends all the time is told as ever. DJI's frame does not show in them, and
+// a DJI is then nothing (its level is in the picture all the same): never another system's name.
+static void in_bursts() {
+  using K = DigitalKind;
+  expect("bursts: HDZero 27 MHz R4", judged({hdzero(5769)}, false, true), K::HDZero, 5769, 25, 29);
+  expect("bursts: HDZero 27 MHz R2, weak (9 dB)", judged({hdzero(5695, 9)}, false, true), K::HDZero, 5695);
+  expect("bursts: HDZero 17 MHz R7", judged({narrow(5880)}, false, true), K::HDZeroNarrow, 5880, 15, 19);
+  expect("bursts: DJI 20 MHz R2: no name", judged({dji(5695)}, false, true), K::None);
+  expect("bursts: DJI 20 MHz R2, no goggles: no name", judged({dji(5695, 15, 2)}, false, true), K::None);
+  expect("bursts: DJI 20 MHz at 5745, strong: no name", judged({dji(5745, 30)}, false, true), K::None);
+  expect("bursts: DJI 20 MHz R2, strong: no name", judged({dji(5695, 30)}, false, true), K::None);
+  expect("bursts: DJI 20 MHz R7, strong: no name", judged({dji(5880, 35)}, false, true), K::None);
+  expect("bursts: HDZero 17 MHz R3, strong", judged({{Sig::Ofdm, 5732, 17, 25}}, false, true), K::HDZeroNarrow, 5732, 15, 19);
+  expect("bursts: Wi-Fi 20 MHz (30 %) at 5745: no", judged({wifi(5745, 16.25, 0.3)}, false, true), K::None);
+  expect("bursts: analog FM, busy picture, R5: no", judged({fm(5806, true)}, false, true), K::None);
 }
 
 // A 27 MHz signal on R8 is judged on one of the sweep's grids only: the other cuts it 3 MHz from a step's lower edge,
@@ -559,6 +586,7 @@ int main(int argc, char **argv) {
   the_frame_and_the_duty();
   the_map_of_verdicts();
   the_cases();
+  in_bursts();
   a_verdict_holds_across_passes_that_cannot_judge_it();
   kinds_come_out_with_the_band_picture();
   the_grid();

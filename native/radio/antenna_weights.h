@@ -65,6 +65,10 @@ public:
   // samples: nothing where too little of it is shared, or is to be seen beside the signal.
   std::optional<double> delay_left() const;
 
+  // Is there room beside the carrier for noise by itself? Not in a USB 2 link's 5 MS/s: the paths' noise is then taken for
+  // equal and unrelated, and reading() knows no signal to noise (Combiner has it by the envelope).
+  bool hears_noise() const { return !_groups.empty(); }
+
   // As of the last block: each path's signal to noise and the stream's, as powers over the whole of the stream's band;
   // B's part of the stream's signal; how coherent the paths are in the carrier's band.
   struct Reading {

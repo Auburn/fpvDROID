@@ -9,7 +9,7 @@
 namespace kp {
 
 // 4 bytes per pixel, R G B X, top row first (like kp::Frame). `words`: what the box says ("" = NO SIGNAL); band
-// letters, the letters of NO SIGNAL, digits and spaces (anything else is left out). They keep their shape
+// letters, the letters of NO SIGNAL and HDZERO, digits and spaces (anything else is left out). They keep their shape
 // whatever w:h is; short words are drawn larger.
 void no_signal_card(std::vector<uint8_t> &px, int w, int h, const std::string &words = "");
 
