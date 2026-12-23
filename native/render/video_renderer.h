@@ -74,7 +74,7 @@ public:
   // the last upload (y1 < 0: to the bottom; low latency, PictureOpts::strips): only those go to the GPU, unless the
   // frame's size has changed too.
   void upload(const uint8_t *rgbx, int width, int height, int y0 = 0, int y1 = -1);
-  // What is shown over the picture from now on (HDZero's OSD), of the picture's size; null: nothing.
+  // What is shown over the picture from now on (HDZero's OSD), stretched over all of it; null: nothing.
   void set_layer(std::shared_ptr<const PictureLayer> layer) { _layer = std::move(layer); }
   // The picture's lines [lo, hi), without the layer, into the same lines of another texture of its size (of any
   // context of the share group), on the GPU. False: not that size, or no picture.

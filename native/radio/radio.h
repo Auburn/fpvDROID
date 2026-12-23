@@ -12,9 +12,7 @@
 #pragma once
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -46,6 +44,7 @@
 #include "stream_test.h"
 #include "sweep.h"
 #include "thread_placement.h"
+#include "thread_queue.h"
 #include "usb_core.h"
 #include "video.h"
 
@@ -314,13 +313,12 @@ private:
   bool _superspeed = false, _open = false;
   std::string _chip;
 
-  // bank queue
-  std::mutex _qm;
-  std::condition_variable _qcv;
-  std::deque<Bank> _q;
-  std::vector<std::vector<uint8_t>> _pool;
-  size_t _qcap = 512;  // 100 ms at 40 MS/s
-  std::atomic<uint64_t> _banks{0}, _dropped{0};
+  // the banks on their way to the DSP thread (on_bank), and their buffers round again
+  static constexpr size_t kBankQueue = Backlog::kMostPassing / (BankHoles::kBank / 2);  // 105 ms at 40 MS/s
+  ThreadQueue<Bank> _q{kBankQueue};
+  Pool<std::vector<uint8_t>> _pool{kBankQueue};
+  Backlog _backlog;  // the stream thread's
+  std::atomic<uint64_t> _banks{0};
   StreamAccount _stream_account;  // the stream thread's cost, for the status line of the log (open() restarts it)
 
   std::thread _dsp;

@@ -3,10 +3,10 @@
 #include <cstdint>
 #include <deque>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "bank_order.h"
+#include "fallback_policy.h"
 
 namespace kp {
 
@@ -57,8 +57,9 @@ class StreamTest {
   int64_t _longest_ms = 0;           // the longest time without a bank
   double _lost = 0, _reset_lost = 0;  // banks
   std::vector<float> _lost_in;       // ... in each second
-  std::deque<std::pair<int64_t, uint64_t>> _drops;  // when banks went missing, and how many: the last seconds'
-  std::deque<int64_t> _restarts;                    // and when the stream started over
+  LostBlocksRule _spells;            // Auto's rule on the banks missing, asked every FallbackPolicy::kPollMs ...
+  int64_t _poll_ms = 0;
+  std::deque<int64_t> _restarts;     // ... and when the stream started over, for its rule on that
   int64_t _grace_ms = 0;  // before this neither counts
   int64_t _leaves_ms = -1;
 };

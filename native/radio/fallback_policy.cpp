@@ -1,7 +1,5 @@
 #include "fallback_policy.h"
 
-#include <algorithm>
-
 #include "log.h"
 
 namespace kp {
@@ -111,21 +109,15 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   }
   _marks.push_back({now_ms, lost_total, lost_busy});
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
-  // the rule that lets one spell pass, on the same polls: only heard in the log line below
-  const bool kept_up = fs == 40e6 && _may_fall_back && !_disabled &&
-                       _spells.poll(now_ms, lost_total, now_ms - _t0_ms >= kGraceMs);
-  if (!counts(now_ms, fs)) return false;
-  // from the first poll after the grace: what the grace itself lost is not held against the stream
-  const auto from = std::find_if(_marks.begin(), _marks.end(),
-                                 [&](const Mark &m) { return m.ms - _t0_ms >= kGraceMs; });
-  const uint64_t lost = lost_total - from->lost;
-  if (lost < static_cast<uint64_t>(kDrops)) return false;
-  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: watching at 20 MS/s from now on (%s)",
-          static_cast<unsigned long long>(lost), (now_ms - from->ms) / 1000.0,
-          kept_up ? "kept up: a spell after another, or a heavy one"
-                  : "one spell, which LostBlocksRule would let pass");
-  fall_back(Fallback::Evidence);
-  return true;
+  if (fs != 40e6 || !_may_fall_back || _disabled) return false;
+  const bool fall = _spells.poll(now_ms, lost_total, now_ms - _t0_ms >= kGraceMs);
+  if (!fall && _spells.spell_ms() != now_ms) return false;
+  const Mark &from = _marks.front();
+  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", static_cast<unsigned long long>(lost_total - from.lost),
+          static_cast<double>(now_ms - from.ms) / 1000.0,
+          fall ? "watching at 20 MS/s from now on" : "one spell, let pass (another within 40 s goes to 20 MS/s)");
+  if (fall) fall_back(Fallback::Evidence);
+  return fall;
 }
 
 void FallbackPolicy::receiver_stopped(Stopped why, bool watching, double fs) {

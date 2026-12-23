@@ -17,6 +17,10 @@
 // RxStatus::restarts, and the next run starts with a new BankMeta::gen and seq 0. With KP_SIM_PORT_RESETS set, each is
 // one for a reset of the adapter's USB port (RxStatus::port_resets). With KP_SIM_SILENT_40 set no bank ever comes at
 // 40 MS/s, as on a phone whose USB does not carry it.
+// As with the adapter, a new gain alone takes effect while the stream runs, each bank stamped with it, and a setting that
+// changes nothing does nothing. The recording is played at its own level whatever the gain; with KP_SIM_GAIN_DB=G it was
+// taken at G dB, and its samples follow the gain from there, up to the 12 bits' ends: for the app's own gain
+// (gain_control.h) to be seen at work.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -27,6 +31,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "bank_holes.h"
@@ -72,6 +77,7 @@ struct Sim {
   bool port_resets = false;       // KP_SIM_PORT_RESETS
   bool silent_40 = false;         // KP_SIM_SILENT_40
   double lead_b = 0;              // KP_SIM_LEAD_NS: path B ahead of path A, seconds
+  double taken_db = -1;           // KP_SIM_GAIN_DB: the gain the recording was taken at (< 0: played as it is)
 };
 Sim *g_sim = nullptr;
 }  // namespace
@@ -104,6 +110,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   g_sim->port_resets = std::getenv("KP_SIM_PORT_RESETS") != nullptr;
   g_sim->silent_40 = std::getenv("KP_SIM_SILENT_40") != nullptr;
   if (const char *d = std::getenv("KP_SIM_LEAD_NS")) g_sim->lead_b = std::max(0.0, std::atof(d)) * 1e-9;
+  if (const char *d = std::getenv("KP_SIM_GAIN_DB")) g_sim->taken_db = std::atof(d);
   _set = initial;
   _caps = {};
   _caps.pid = pid;
@@ -136,8 +143,9 @@ void Receiver::stop() {
 
 void Receiver::set(const RxSettings &s) {
   std::lock_guard<std::mutex> l(_m);
+  const auto stream = [](const RxSettings &x) { return std::tuple(x.freq, x.centre, x.rate_sel, x.agc, x.depth); };
+  if (stream(s) != stream(_set)) _restart = true;  // (else: at most the gain, which the running stream takes up)
   _set = s;
-  _restart = true;
 }
 
 RxSettings Receiver::settings() const {
@@ -203,9 +211,6 @@ void Receiver::worker() {
       // the chip's 40 MHz channels put the centre on the 5 MHz grid, nearest RxSettings::centre if one is set
       m.centre_hz = std::lround((s.centre > 0 ? s.centre : s.freq) / 5e6) * 5e6;
       m.shift_hz = s.freq - m.centre_hz;
-      // each bank stamped with the gain it was taken at, as wifi-sdr does on its 0.95 dB steps (none with the chip's
-      // own gain control); a change of gain here restarts the stream, so a run has one
-      m.gain_db = s.agc ? -1 : std::lround(s.gain_db / 0.95) * 0.95;
       seq = 0;
       run_banks = 0;
       gap = 0;
@@ -220,6 +225,11 @@ void Receiver::worker() {
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
       continue;
     }
+    // each bank stamped with the gain it was taken at, as wifi-sdr does on its 0.95 dB steps (none with the chip's own
+    // gain control)
+    m.gain_db = s.agc ? -1 : std::lround(s.gain_db / 0.95) * 0.95;
+    const float scale =
+        g_sim->taken_db < 0 || s.agc ? 1.f : static_cast<float>(std::pow(10, (m.gain_db - g_sim->taken_db) / 20));
     // the recording at 40 MS/s, moved by (rec centre - hw centre); decimated naively for lower rates
     const int dec = static_cast<int>(std::lround(40e6 / m.fs));
     const double move = g_sim->rec_centre - m.centre_hz;
@@ -243,8 +253,9 @@ void Receiver::worker() {
         }
         osc *= rot;
       }
-      const float n = fold ? 1 : dec;
-      return std::complex<float>(re / n, im / n);
+      const float n = fold ? 1 : static_cast<float>(dec);
+      const auto bits = [&](float v) { return std::clamp(v / n * scale, -2030.f, 2030.f); };
+      return std::complex<float>(bits(re), bits(im));
     };
     for (size_t i = 0; i < N; i++) clean[i] = next(g_sim->pos, lo);
     ph = std::arg(lo);

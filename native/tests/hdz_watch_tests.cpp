@@ -56,13 +56,14 @@ using Banks = std::vector<std::vector<uint8_t>>;
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
 // link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
 // `seconds` of it, and of those `missing.pairs` samples after `missing.after_s` that are in no bank (they never reach
-// the watch). At snr_db over the noise.
+// the watch). At snr_db over the noise, and B's noise b_noise_db over A's.
 struct Missing {
   double after_s = 0;
   size_t pairs = 0;  // (fewer than a bank)
 };
 static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA,
-                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30, int osd_char = 0) {
+                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30, int osd_char = 0,
+                              double b_noise_db = 0) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
@@ -71,6 +72,7 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status =
   o.offset_hz = kOffsetHz;
   o.snr_db = snr_db;
   o.b_gain = 0.8;
+  o.b_noise_db = b_noise_db;
   o.dc_notch_hz = hdz::kDcCornerHz;  // through the adapter's DC filter, as its banks are (the watch takes it out)
   hdztx::Transmitter tx(o);
   std::vector<int16_t> a(2 * kBank), b(2 * kBank);
@@ -463,7 +465,7 @@ static void a_watch_keeps_pictures_for_the_dvr(const Banks &banks, const hdz::Mo
 // HDZero's OSD is a layer over the pictures (Frame::layer), not in them: from a VTX whose data link sends character 65
 // at the OSD's top left, whole frames and strips. The pictures the keeper takes (the DVR's) are those of a watch that
 // shows no OSD (the first time through the banks: play_twice). Once the data link's row has come (a matter of the
-// threads' timing) every frame has the layer, of the picture's size: the character as OsdPainter draws it, the rest
+// threads' timing) every frame has the layer, the goggles' screen: the character as OsdPainter draws it, the rest
 // clear. A watch that shows no OSD has none.
 static void the_osd_is_a_layer_over_the_pictures() {
   const hdz::Mode &m = hdz::k720p60;
@@ -476,14 +478,14 @@ static void the_osd_is_a_layer_over_the_pictures() {
       const uint32_t g = uint32_t((y / OsdPainter::kGlyphH) * 16 + x / OsdPainter::kGlyphW) & 0xff;
       font[size_t(y) * fw + x] = x % OsdPainter::kGlyphW == 0 ? 0xff7f7f7fu : 0xff000000u | g << 16 | (255 - g) << 8 | 7u;
     }
-  const size_t bytes = size_t(m.w) * m.h * 4;
-  std::vector<uint8_t> expected(bytes);  // the layer
+  const size_t bytes = size_t(m.w) * m.h * 4, line = size_t(OsdPainter::kScreenW) * 4;
+  std::vector<uint8_t> expected(line * OsdPainter::kScreenH);  // the layer
   {
     OsdPainter painter;
     CHECK(painter.set_font(font.data(), fw, fh));
     hdz::Osd osd;
     osd.cols = 50, osd.rows = 18, osd.cell[0][0] = 65;
-    painter.draw(osd, expected.data(), m.w, m.h);
+    painter.draw_row(osd, 0, expected.data());
   }
   const auto hash = [](const uint8_t *p, size_t n) {
     uint64_t h = 1469598103934665603ull;
@@ -509,12 +511,12 @@ static void the_osd_is_a_layer_over_the_pictures() {
             return;
           }
           layered++;
-          std::vector<uint8_t> got(bytes, 1);
+          std::vector<uint8_t> got(expected.size(), 1);
           uint64_t seen = 0;
           f.layer->changes(seen, [&](int lo, int hi, const uint8_t *px) {
-            std::copy_n(px, size_t(hi - lo) * m.w * 4, got.data() + size_t(lo) * m.w * 4);
+            std::copy_n(px, size_t(hi - lo) * line, got.data() + size_t(lo) * line);
           });
-          wrong += f.layer->width != f.width || f.layer->height != f.height || got != expected;
+          wrong += got != expected;
         }, [&](const Frame &, PictureBuffer &picture) {
           pictures.push_back(hash(picture->data(), bytes));
           finished++;
@@ -536,6 +538,32 @@ static void the_osd_is_a_layer_over_the_pictures() {
       CHECK(first >= static_cast<size_t>(kSeconds * m.fps() / 3) && unlike == 0 && wrong == 0 && after_none == 0);
       CHECK(shown ? 2 * layered > frames : layered == 0);
     }
+}
+
+// The stream stalls: once the front end has gone (0.2 s) and a new one takes the samples after it, the pictures still have
+// the OSD that was on them. Those samples' data link sends no row of it (a real VTX's sends each about once a second: a
+// screen begun empty by each front end was that long filling).
+static void the_osd_stays_through_a_stall() {
+  HdzWatch::Settings settings;
+  const std::vector<uint32_t> font(size_t(16 * OsdPainter::kGlyphW) * 32 * OsdPainter::kGlyphH, 0xffffffffu);
+  CHECK(settings.osd.set_font(font.data(), 16 * OsdPainter::kGlyphW, 32 * OsdPainter::kGlyphH));
+  std::atomic<int> frames{0}, layered{0};
+  HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &f) {
+    frames++;
+    if (f.layer) layered++;
+  });
+  play(watch, banks_of_the_vtx(hdz::k720p60, 0x99, 0xAA, kSeconds, {}, 30, 65), 1);
+  for (int i = 0; i < 300 && watch.status().fe.locked; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  const HdzWatch::Status stalled = watch.status();
+  CHECK(!stalled.fe.locked && stalled.osd_cols == 50 && layered > 0);
+  frames = 0, layered = 0;
+  play(watch, banks_of_the_vtx(hdz::k720p60, 0x99), 1);
+  const HdzWatch::Status after = watch.status();
+  if (g_verbose)
+    std::printf("after a stall: %d frames, %d with the OSD that was there, packets %llu then %llu\n", frames.load(),
+                layered.load(), (unsigned long long)stalled.link_packets, (unsigned long long)after.link_packets);
+  CHECK(frames > 0 && layered == frames);
+  CHECK(after.osd_cols == 50 && after.link_packets > stalled.link_packets);
 }
 
 // Samples that never reach the watch (as when the adapter loses a bank, or the front end's queue a block): here as many
@@ -718,6 +746,18 @@ static void a_watch_in_the_wrong_band() {
     play(watch, banks, 2);
     CHECK(watch.band() == hdz::Band::Narrow);
   }
+}
+
+// Best: the idle antenna's signal over noise is over its own noise, not the other's. B hears 10 dB more noise than A here and
+// the same VTX at 0.8 of A, 12 dB worse, while its level is A's within 2 dB.
+static void the_idle_antennas_signal_is_over_its_own_noise() {
+  HdzWatch::Settings settings;
+  HdzWatch watch({kOffsetHz, Diversity::Best, true}, settings, [](const Frame &) {});
+  play(watch, banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kSeconds, {}, 30, 0, 10), 1);
+  const HdzWatch::Status st = watch.status();
+  if (g_verbose) std::printf("Best: A %.1f dB, idle B %.1f dB\n", st.snr_db[0], st.snr_db[1]);
+  CHECK(st.fe.locked && st.active == 0);
+  CHECK(std::abs(st.snr_db[0] - st.snr_db[1] - 11.9f) < 1.5f);
 }
 
 // A watch whose pictures go nowhere (a screen that takes one and then no more): its decode queue fills and loses
@@ -998,6 +1038,8 @@ int main(int argc, char **argv) {
   a_watch_keeps_pictures_for_the_dvr(banks, hdz::k720p60);
   a_watch_keeps_pictures_for_the_dvr(banks_of_the_vtx(hdz::k1080p30), hdz::k1080p30);
   the_osd_is_a_layer_over_the_pictures();
+  the_osd_stays_through_a_stall();
+  the_idle_antennas_signal_is_over_its_own_noise();
   a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
   a_watch_whose_samples_stop(banks);

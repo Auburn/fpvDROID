@@ -58,7 +58,7 @@ uniform int u_bicubic;
 uniform vec4 u_clip;      // the window, in framebuffer pixels from the bottom left: x0 y0 x1 y1
 uniform float u_radius;   // its corners' radius, pixels
 #ifdef LAYERED
-uniform sampler2D u_layer;  // of the picture's size, each pixel clear (0, 0, 0, 0) or opaque
+uniform sampler2D u_layer;  // over the whole picture, each pixel clear (0, 0, 0, 0) or opaque
 #endif
 out vec4 o_col;
 vec3 bicubic(vec2 uv) {
@@ -279,7 +279,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   constexpr float kCardInPreview = 0.4f;
   const float card_level = 1 - (1 - kCardInPreview) * t;
   const float vw = static_cast<float>(view_w), vh = static_cast<float>(view_h);
-  const bool layered = _layered.id && _layer_tex.bind(_layer, kLayerUnit, _tex_w, _tex_h);  // what lies over the picture
+  const bool layered = _layered.id && _layer_tex.bind(_layer, kLayerUnit);  // what lies over the picture
   glActiveTexture(GL_TEXTURE0);
   glBindVertexArray(_vao);
   // A band (draw_band) is of the picture alone, whose alpha is 1: drawn without blending, the same pixels, but what

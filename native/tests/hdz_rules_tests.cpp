@@ -2,9 +2,9 @@
 // "hdz_rules"): the VTX's own word on its mode in its status packet, the mode a frame's symbols say and the vote on it,
 // where a mode's pictures are taken from (dsp/hdz/mode.h), how a symbol's kind is told and whether it brings picture
 // cells (dsp/hdz/symbol_kind.h), the frame's count of symbols passed over and what it puts right
-// (dsp/hdz/skip_count.h), the channel from the scattered pilots (dsp/hdz/channel.h), and what a block's bits stand for
-// (dsp/hdz/blocks.cpp). The decoder as a whole on
-// the synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
+// (dsp/hdz/skip_count.h), the channel from the scattered pilots (dsp/hdz/channel.h), what a block's bits stand for
+// (dsp/hdz/blocks.cpp), and the data link on cells with noise (dsp/hdz/datalink.h). The decoder as a whole on the
+// synthetic transmitter is kp_hdz_tests' (hdz_tests.cpp).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -17,6 +17,7 @@
 
 #include "blocks.h"
 #include "channel.h"
+#include "datalink.h"
 #include "doubt.h"
 #include "hdz_tx.h"
 #include "lost_runs.h"
@@ -886,6 +887,31 @@ static void the_runs_of_placeholders() {
   CHECK(first.among(0, 1) && first.among(63, 100) && !first.among(64, 100));
 }
 
+// The data link's code put right by its Viterbi: with one bit in twelve of its cells' wrong (noise half a cell's size) the
+// packets come as without noise, but for a few at the most, and the OSD's character is the one sent. In noise alone it says
+// nothing. After a reset it finds the packets again.
+static void the_data_link_through_noise() {
+  constexpr int kSymbols = 20000;
+  const auto packets = [](float noise, float signal) {
+    hdztx::StatusLink vtx(0x99, 0xAA, 65);
+    hdz::DataLink link;
+    std::mt19937 rng(5);
+    std::normal_distribution<float> n(0, 1);
+    for (int i = 0; i < kSymbols; i++) {
+      std::complex<float> cells[3];
+      for (auto &c : cells) c = signal * vtx.next() + noise * std::complex<float>(n(rng), n(rng));
+      link.push(cells);
+      if (i == kSymbols / 2) link.reset();
+    }
+    CHECK(link.osd().packets == 0 || (link.osd().status[0] == 0x99 && link.osd().cell[0][0] == 65));
+    return static_cast<int>(link.osd().packets);
+  };
+  const int clean = packets(0, 1), noisy = packets(0.5f, 1);
+  CHECK(clean > 200);
+  CHECK(noisy > clean * 95 / 100 && noisy <= clean);
+  CHECK(packets(1, 0) == 0);
+}
+
 int main() {
   the_channel_from_the_pilots();
   the_vtx_says_its_mode();
@@ -900,6 +926,7 @@ int main() {
   the_frames_count_of_symbols_passed_over();
   the_block_values();
   the_blocks_numbers();
+  the_data_link_through_noise();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

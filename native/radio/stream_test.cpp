@@ -5,8 +5,6 @@
 #include <cmath>
 #include <sstream>
 
-#include "fallback_policy.h"
-
 namespace kp {
 
 namespace {
@@ -43,7 +41,7 @@ bool StreamTest::bank(uint64_t seq, uint32_t gen, int quarters, bool reset, int6
     if (reset) {
       _reset_lost += banks;
       _grace_ms = t + Auto::kGraceMs;
-      _drops.clear(), _restarts.clear();
+      _spells.reset(), _restarts.clear();
     }
     if (t >= _grace_ms) _restarts.push_back(t);
     while (!_restarts.empty() && old(_restarts.front())) _restarts.pop_front();
@@ -53,11 +51,10 @@ bool StreamTest::bank(uint64_t seq, uint32_t gen, int quarters, bool reset, int6
     _gaps++;
     _missing += n;
     lose(static_cast<double>(n), before, t);
-    if (t >= _grace_ms) _drops.emplace_back(t, n);
-    while (!_drops.empty() && old(_drops.front().first)) _drops.pop_front();
-    uint64_t lately = 0;
-    for (const auto &d : _drops) lately += d.second;
-    if (_leaves_ms < 0 && lately >= static_cast<uint64_t>(Auto::kDrops)) _leaves_ms = t;
+  }
+  if (t >= _poll_ms) {
+    _poll_ms = t + Auto::kPollMs;
+    if (_spells.poll(t, _missing, t >= _grace_ms) && _leaves_ms < 0) _leaves_ms = t;
   }
   return t >= _for_ms;
 }

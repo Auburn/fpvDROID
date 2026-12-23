@@ -151,6 +151,27 @@ hdz::Band band_of_recording(const Args &a) {
   return shown;
 }
 
+// The OSD over a picture as the app's GPU lays it on: the goggles' screen stretched to the picture's size, each pixel from
+// the four of the screen around its place.
+void lay_osd(const kp::OsdPainter &painter, const hdz::Osd &osd, uint8_t *rgbx, int w, int h) {
+  constexpr int W = kp::OsdPainter::kScreenW, H = kp::OsdPainter::kScreenH;
+  std::vector<uint8_t> screen(size_t(W) * H * 4);
+  for (int r = 0; r < osd.rows; r++) painter.draw_row(osd, r, screen.data());
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const float u = std::clamp((x + 0.5f) * W / w - 0.5f, 0.f, W - 1.f), v = std::clamp((y + 0.5f) * H / h - 0.5f, 0.f, H - 1.f);
+      const int i = std::min(int(u), W - 2), j = std::min(int(v), H - 2);
+      const auto at = [&](int k) {
+        const auto px = [&](int n, int m) { return float(screen[(size_t(m) * W + n) * 4 + k]); };
+        const float fu = u - i, fv = v - j;
+        return (px(i, j) * (1 - fu) + px(i + 1, j) * fu) * (1 - fv) + (px(i, j + 1) * (1 - fu) + px(i + 1, j + 1) * fu) * fv;
+      };
+      uint8_t *to = rgbx + (size_t(y) * w + x) * 4;
+      const float clear = 1 - at(3) / 255;
+      for (int k = 0; k < 3; k++) to[k] = uint8_t(to[k] * clear + at(k) + 0.5f);
+    }
+}
+
 int replay(const Args &a) {
   kp::OsdPainter painter;
   if (a.osd_font) {
@@ -190,7 +211,7 @@ int replay(const Args &a) {
     if (!a.frames) return;
     const size_t bytes = size_t(mode.w) * mode.h * 4;
     last.assign(rgbx, rgbx + bytes);
-    if (a.osd_font) painter.draw(dec.osd(), last.data(), mode.w, mode.h);  // as the data link has it now
+    if (a.osd_font) lay_osd(painter, dec.osd(), last.data(), mode.w, mode.h);  // as the data link has it now
     out_frame(last.data(), bytes);
     last_mode = &mode, last_at = pairs, repeats = 0;
   };

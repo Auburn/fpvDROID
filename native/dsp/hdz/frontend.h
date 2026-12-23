@@ -140,8 +140,11 @@ class FrontEnd {
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
-  // The data link's state. Belongs to the equalizer's side (push, push_resampled or equalize's thread).
+  // The data link's state. Belongs to the equalizer's side (push, push_resampled or equalize's thread). set_osd: before
+  // the first samples, that of the front end before this one on the same VTX: each OSD row is sent about once a second, and
+  // a screen begun empty was that long filling.
   const Osd &osd() const { return dl_.osd(); }
+  void set_osd(const Osd &o) { dl_.set_osd(o); }
   const Profile &profile() const { return prof_; }
 
  private:

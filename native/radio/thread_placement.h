@@ -93,10 +93,19 @@ class CoreKeeper {
   // The same for cores of the caller's choosing (none: left to the OS, nothing logged); why: said in the log.
   CoreKeeper(const char *what, std::vector<int> cores, const char *why);
   bool look();
+  // A look when it is due, and at once when the thread has just fallen behind its queue: on the slow cores, where the OS
+  // has let it go, it soon does. (An LG G7's logs of 2026-12-22: each time the app's threads were given all the cores, 101
+  // to 806 blocks were lost in the up to a second until the look that was due.)
+  bool look(bool due, bool behind) {
+    const bool fell = behind && !_behind;
+    _behind = behind;
+    return (due || fell) && look();
+  }
 
  private:
   std::string _what, _why;
   KeepRule _rule;
+  bool _behind = false;
 };
 
 // The other way from boost_thread, for work that must keep out of the radio's threads' way (the DVR's threads): the

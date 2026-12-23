@@ -8,8 +8,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <optional>
@@ -103,10 +105,10 @@ static void fallback_lost_blocks() {
   CHECK(!poll(p, 0, 5000, k40, 7));
   CHECK(!poll(p, 5050, FP::kGraceMs + 1000, k40, 7 + 400));
   // one short of the threshold after it: still not
-  CHECK(!poll(p, FP::kGraceMs + 1050, FP::kGraceMs + 2000, k40, 407 + FP::kDrops - 1));
+  CHECK(!poll(p, FP::kGraceMs + 1050, FP::kGraceMs + 2000, k40, 407 + LostBlocksRule::kDrops - 1));
   CHECK(!p.active());
-  // the one more
-  CHECK(poll(p, FP::kGraceMs + 2050, FP::kGraceMs + 3000, k40, 407 + FP::kDrops));
+  // the one more: a spell, after the one that was in the grace
+  CHECK(poll(p, FP::kGraceMs + 2050, FP::kGraceMs + 3000, k40, 407 + LostBlocksRule::kDrops));
   CHECK(p.active());
 }
 
@@ -116,7 +118,7 @@ static void fallback_lost_blocks_slowly() {
   // the threshold less one in every window, kept up: a host that stalls now and then stays at 40 MS/s
   uint64_t total = 0;
   for (int64_t t = FP::kGraceMs; t < 90000; t += FP::kWindowMs + FP::kPollMs + 50) {
-    total += FP::kDrops - 1;
+    total += LostBlocksRule::kDrops - 1;
     CHECK(!poll(p, t, t + FP::kWindowMs + FP::kPollMs, k40, total));
   }
   CHECK(!p.active());
@@ -286,7 +288,7 @@ static void no_fallback_for_a_watch_that_may_not() {
   p.watch_rate_set();
   p.watch_started(200000);
   CHECK(!poll(p, 200000, 200000 + g + 500, k40, 500));
-  CHECK(poll(p, 200000 + g + 550, 200000 + g + 1500, k40, 500 + FP::kDrops));
+  CHECK(poll(p, 200000 + g + 550, 200000 + g + 1500, k40, 500 + LostBlocksRule::kHeavy));
   CHECK(p.active());
 }
 
@@ -372,14 +374,14 @@ static void late_busy_starts_over_at_a_fallback() {
   FP p;
   p.watch_started(0);
   CHECK(!poll(p, 0, FP::kGraceMs + 500, k40, 0));
-  CHECK(poll(p, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, FP::kDrops));
+  CHECK(poll(p, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, LostBlocksRule::kHeavy));
   CHECK(p.active());
   // the 20 MS/s stream is measured from its own first block
   const int64_t t = FP::kGraceMs + 2000;
   CHECK(p.late_busy(t) == 0);
-  CHECK(!poll(p, t, t + 1000, k20, FP::kDrops + 5));
+  CHECK(!poll(p, t, t + 1000, k20, LostBlocksRule::kHeavy + 5));
   CHECK(p.late_busy(t + 1000) == 0);
-  CHECK(!poll(p, t + 1050, t + 2000, k20, FP::kDrops + 7));
+  CHECK(!poll(p, t + 1050, t + 2000, k20, LostBlocksRule::kHeavy + 7));
   CHECK(p.late_busy(t + 2000) == 2);
 }
 
@@ -402,7 +404,7 @@ static void late_busy_leaves_out_what_the_link_lost_by_itself() {
   FP q;
   q.watch_started(0);
   CHECK(!poll(q, 0, FP::kGraceMs + 500, k40, 0, kIdle));
-  CHECK(poll(q, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, FP::kDrops, kIdle));
+  CHECK(poll(q, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, LostBlocksRule::kHeavy, kIdle));
 }
 
 // ---------------------------------------------------------------------------------------- FrameGate
@@ -506,7 +508,7 @@ static void gate_offers_the_keeper_only_pictures_shown() {
 // ---------------------------------------------------------------------------------------- AnalogQueue
 
 // The queue to the decoder, of blocks as a bank makes them at 40 MS/s: so many wait.
-constexpr size_t kBlock = 4096, kWait = AnalogQueue<Demodulated>::kLate / kBlock;
+constexpr size_t kBlock = 4096, kWait = Backlog::kMostLate / kBlock;
 using BlockQueue = AnalogQueue<Demodulated>;
 
 static Demodulated block(BlockQueue &q, float tag, bool gap = false) {
@@ -559,7 +561,7 @@ static void queue_waits_as_long_at_either_rate() {
     const std::atomic<bool> stop{false};
     size_t waiting = 0;
     for (Demodulated b; q.pop(b, 0, stop);) waiting += b.d.size();
-    CHECK(waiting == BlockQueue::kLate && q.dropped() == 2 * kWait - BlockQueue::kLate / a_block);
+    CHECK(waiting == Backlog::kMostLate && q.dropped() == 2 * kWait - Backlog::kMostLate / a_block);
   }
 }
 
@@ -633,21 +635,76 @@ static void queue_buffers_go_round() {
 }
 
 // The queue to the demod thread takes four times as much of a backlog that passes, and what a thread that is behind for
-// good has there is cut short to what waits as a rule (Backlog): what goes is told of as lost before the bank that is
-// then the first.
+// good has there is cut short (Backlog::kMostStanding): what goes is told of as lost before the bank that is then the first.
 static void queue_nobody_catches_up_with_is_cut_short() {
   const std::atomic<bool> stop{false};
-  AnalogQueue<DemodBank> q(kBlock, AnalogQueue<DemodBank>::kPassing);
+  AnalogQueue<DemodBank> q(kBlock, Backlog::kMostPassing);
   size_t n = 0;
   const auto push = [&] { q.push({.iq = {}, .outputs = 4, .cut = {}, .holes = {}, .t_sampled = double(n++)}); };
   while (n < 3 * kWait) push();
   CHECK(q.dropped() == 0);
   std::this_thread::sleep_for(Backlog::kPassing + std::chrono::milliseconds(50));
   push();
-  const size_t gone = 3 * kWait + 1 - kWait;
+  const size_t gone = 3 * kWait + 1 - Backlog::kMostStanding / kBlock;
   DemodBank got;
   CHECK(q.dropped() == gone && q.pop(got, 1, stop));
   CHECK(got.t_sampled == double(gone) && got.cut.lost == 4 * gone && !got.cut.gap);
+}
+
+// A queue under Backlog's rule in made-up time, a block of 40 MS/s at a time: its reader takes `load` of a block's time over
+// each, and is away while away(ms) says so. From `from_ms` on: how late the latest block was taken, ms, and the share lost.
+struct Backed {
+  double late_ms = 0, lost = 0;
+};
+static Backed backed_up(double ms, double from_ms, const std::function<double(double)> &load,
+                        const std::function<bool(double)> &away) {
+  constexpr double kBlockMs = kBlock / 20e3, kStep = kBlockMs / 20;
+  Backlog backlog;
+  std::deque<double> q;
+  Backed b;
+  double in_hand = -1, left = 0;  // the block the reader has, and what is left to do of it
+  size_t lost = 0, blocks = 0;
+  for (double t = 0, next = 0; t < ms; t += kStep) {
+    if (t >= next) {
+      const Backlog::Clock::time_point now{std::chrono::microseconds(static_cast<int64_t>((t + 1e4) * 1e3))};
+      for (const size_t most = backlog.room(q.size() * kBlock, now) / kBlock; q.size() >= most; q.pop_front()) lost += t > from_ms;
+      q.push_back(t);
+      next += kBlockMs, blocks += t > from_ms;
+    }
+    if (away(t)) continue;
+    if (in_hand < 0 && !q.empty()) in_hand = q.front(), left = load(t) * kBlockMs, q.pop_front();
+    if (in_hand >= 0 && (left -= kStep) < kStep / 2) {
+      if (t > from_ms) b.late_ms = std::max(b.late_ms, t - in_hand);
+      in_hand = -1;
+    }
+  }
+  b.lost = static_cast<double>(lost) / static_cast<double>(blocks);
+  return b;
+}
+
+// A reader too slow for good is 4 ms late, not 26: what waits is no help to it. It loses the blocks it has no time for and no
+// more. One with time to spare loses nothing, though it is away for a while again and again (a core shared, 8 ms in every
+// 24; a stall of 60 ms in every 700), or was too slow until a second ago.
+static void a_backlog_that_stands_is_kept_short() {
+  const auto here = [](double) { return false; };
+  const auto away = [](double ms, double every) { return [=](double t) { return std::fmod(t, every) < ms; }; };
+  struct Case {
+    const char *what;
+    std::function<double(double)> load;
+    std::function<bool(double)> away;
+    double late_ms, lost;  // at most, and about
+  };
+  const auto always = [](double load) { return [=](double) { return load; }; };
+  for (const Case &c : {Case{"1.15 times too slow", always(1.15), here, 4.5, 1 - 1 / 1.15},
+                        Case{"1.5 times too slow", always(1.5), here, 4.5, 1 - 1 / 1.5},
+                        Case{"away 8 ms in every 24", always(0.55), away(8, 24), 9, 0},
+                        Case{"away 60 ms in every 700", always(0.64), away(60, 700), 62, 0},
+                        Case{"too slow until 1 s before", [](double t) { return t < 3000 ? 1.3 : 0.55; }, away(8, 24), 9, 0}}) {
+    const Backed b = backed_up(8000, 4000, c.load, c.away);
+    const bool ok = b.late_ms < c.late_ms && std::fabs(b.lost - c.lost) < 0.01;
+    CHECK(ok);
+    if (!ok) std::fprintf(stderr, "  %s: %.1f ms late, %.1f %% lost\n", c.what, b.late_ms, b.lost * 100);
+  }
 }
 
 static void queue_pop_gives_up_when_told_to_stop() {
@@ -1655,6 +1712,7 @@ int main() {
   queue_waits_for_a_decoder_that_catches_up();
   queue_buffers_go_round();
   queue_nobody_catches_up_with_is_cut_short();
+  a_backlog_that_stands_is_kept_short();
   queue_pop_gives_up_when_told_to_stop();
   queue_try_push_leaves_the_newest_out();
   recording_packs_both_paths_then_its_json();

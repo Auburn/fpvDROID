@@ -1,7 +1,7 @@
 // kp_lost_samples_tests: samples lost on the way to the decoder, which it is told of (Demodulated::cut) (ctest:
 // "lost_samples.*"). What the decoder shows of a signal made here with banks lost from it as a phone's USB lost
-// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires. And
-// banks handed on short, with holes in them: the same, and how far the holes reach.
+// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires. Banks
+// handed on short, with holes in them: the same, and how far the holes reach. And a stream started again.
 // What it shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_lost_samples_tests              every case; exits 1 if any fails
@@ -283,6 +283,48 @@ static void holes_reach_no_further_than_told() {
       }
 }
 
+// The stream is started again (Demodulated::cut's gap), so many lines further on in a still picture: on the old grid's
+// lines, where nothing re-phases, and off them. From the third picture after it on, the first the app shows, all is in its
+// place. (Not told, the fields went on where the old stream had them until the vertical syncs had said otherwise three
+// times running: on the grid, that picture and mostly the next were out of place.)
+static void a_restarted_stream_begins_its_fields_anew() {
+  for (const Tv *tv : kBothStillTv) {
+    const Signal s = still_stripes(0.6, *tv);
+    const Watched whole = watched(s, PictureOpts{});
+    for (const double lines : {55.0, 130.0, 205.0, 130.4}) {
+      const size_t cut = 1000 * kBank, on = cut + static_cast<size_t>(lines * tv->line_us * kUs);
+      std::vector<Picture> after;
+      FrontEnd fe(kFs, 0, [&](const Frame &f) {
+        after.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
+      });
+      Demodulated block;
+      const auto decode = [&](size_t from, size_t to) {
+        for (size_t at = from; at < to; at += kBank) {
+          block.cut.gap = at == on;
+          block.d.assign(s.d.begin() + static_cast<ptrdiff_t>(at), s.d.begin() + static_cast<ptrdiff_t>(std::min(to, at + kBank)));
+          fe.decode(block);
+        }
+      };
+      decode(0, cut);
+      after.clear();
+      decode(on, s.d.size());
+      // pictures from the third on that are neither field's still one (but for a line or two of the frame)
+      int wrong = 0;
+      for (size_t i = 2; i < after.size(); i++) {
+        const auto off = [&](size_t back) {
+          return lines_of(whole.pics[whole.pics.size() - back], after, i, kPllJitter, false).neither;
+        };
+        wrong += std::min(off(1), off(2)) > 2;
+      }
+      const bool ok = after.size() > 6 && wrong == 0;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, on again %.1f lines further: %d of %zu pictures from the third on out of place, %llu "
+                     "re-phases\n", tv->std.name, lines, wrong, after.size() - 2, (unsigned long long)fe.stats().rephases);
+    }
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(lost_banks_keep_the_grid),
@@ -292,6 +334,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_banks_holes_keep_the_grid),
     KP_CASE(a_banks_holes_while_acquiring),
     KP_CASE(holes_reach_no_further_than_told),
+    KP_CASE(a_restarted_stream_begins_its_fields_anew),
 };
 
 int main(int argc, char **argv) {

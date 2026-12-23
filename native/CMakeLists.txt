@@ -69,13 +69,7 @@ if(FPVDROID_RADIO)
   if(ANDROID)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
-  # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/radio_watch.cpp
-      radio/analog_gain.cpp radio/analog_watch.cpp radio/blind_spot_repair.cpp radio/antenna_weights.cpp
-      radio/combine.cpp
-      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
-      radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/stream_test.cpp
-      radio/sweep.cpp radio/thread_placement.cpp radio/usb_core.cpp)
+  include(radio/sources.cmake)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
@@ -254,12 +248,10 @@ if(NOT ANDROID)
   target_compile_options(kp_spectrum_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME spectrum COMMAND kp_spectrum_tests)
   # the front end's demod() half and its channel filter, on carriers the test makes itself: what the discriminator
-  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length. Built whenever the decoder tests are, so
-  # that a build that names its targets (scripts/build-desktop.sh) has it for ctest to run
+  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length
   add_executable(kp_demod_tests tests/demod_tests.cpp)
   target_link_libraries(kp_demod_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_demod_tests PRIVATE -O2 -Wall -Wextra)
-  add_dependencies(kp_decoder_tests kp_demod_tests)
   add_test(NAME demod COMMAND kp_demod_tests)
   # the Spectrum tab telling DJI, HDZero and other digital signals apart, from sweep steps of synthetic IQ
   add_executable(kp_digital_tests tests/digital_tests.cpp radio/sweep.cpp)
@@ -329,8 +321,8 @@ if(NOT ANDROID)
     target_compile_options(kp_adapter_ids_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME adapter_ids COMMAND kp_adapter_ids_tests)
   endif()
-  # the lost-blocks rule of the fallback from 40 to 20 MS/s that lets one spell pass (radio/fallback_policy.h), on
-  # the losses of the phones' own watches, and FallbackPolicy itself on the same polls
+  # the fallback from 40 to 20 MS/s on lost blocks, which lets one spell pass (radio/fallback_policy.h), on the losses of
+  # the phones' own watches
   add_executable(kp_fallback_tests tests/fallback_tests.cpp radio/fallback_policy.cpp)
   target_include_directories(kp_fallback_tests PRIVATE radio)
   target_link_libraries(kp_fallback_tests PRIVATE fpvdroid_dsp Threads::Threads)
