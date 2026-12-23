@@ -844,3 +844,30 @@ the question after each tune on; the same adapter and channel, no transmitter), 
   40 to 200 blocks lost at one go, with this change as with its first form; the runs that opened the adapter again had
   none. Why is not known.
 - **A chip silent for 2.5 s** is lost as before, 3 of 3: 3.5 to 4.0 s to the next bank.
+
+### A phone where the chip's mark of a reset does not clear
+
+From the app log of a Galaxy S24 Ultra (SM-S928B, Android 17) with a TP-Link Archer T4U v3 (`2357:0115`), 2026-12-23,
+v1.2.0. A log alone: nothing was run here, and it has no kernel lines.
+
+- **No tune was let through.** 64 opens, 34 of them good, and no stream kept after any: `retune to channel N keeps
+  failing: the USB port was reset as it tuned`. 0xFF08 had its bits set at all 151 recoveries, never clear.
+- **They were not resets.** Five came 27 to 40 ms after the one before, whose recovery had cleared the bits, with no
+  transfer failing between; the kernel's reset of a port takes longer than that by itself, and took 0.16 s on the G7.
+  Most of the others came every 0.22 s, which is the Receiver's own pause after a failed tune and the next tune.
+- **v1.1.0, which does not ask, streams on the same phone and adapter** (its owner, the same day: "noisy lines", and
+  about 90 % on its USB reading, which is the share of the banks that arrive).
+- **The bits do not stay clear** (a second log the same day, a test build that tunes once more and then no longer goes by
+  them: `tune_over_reset`). 0xFF08 read 19, straight after the clear in 2 opens of 4, and within ~0.15 s of it in the
+  other 2, again 20 ms after the next clear. What sets them is not known, nor whether it is the phone or the adapter. 19
+  is what hosts that do not ask for the link's sleep leave there (1b on the G7, which does).
+- **With the check out of the way it streams** (its owner, the same evening, one build after another, the adapter plugged
+  in anew for each and other copies of the app closed, as asked): #158, v1.2.0, #169 and main at a20f82de, each with this change. So
+  do v1.1.0 and three commits between it and #158, which never asked.
+- **Two sessions before that lost over 99 % of the banks,** at 40 and at 20 MS/s alike, with 4400 to 6100 onboard pulses a
+  second, 4 of 8 and 4 of 10 opens failing. Not the code: the first was that of the last build above. Nor the recovery: the
+  second went by v1.1.0's (nothing sent but the pulse) for 60 s and then by `Session::relink`, 0.1 % of the banks with the
+  one, up to 0.7 % with the other. The adapter left the bus twice in each. The connection, or another copy of the app at the
+  adapter: not told apart.
+- **Beside it,** 30 of the 64 opens failed in the bring-up, on a control transfer in all but two of them, as two did
+  on the Fold8.

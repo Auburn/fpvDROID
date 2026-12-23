@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1644,6 +1645,61 @@ static void link_back() {
   }) && asked == 2);
 }
 
+// ------------------------------------------------------------------------- a tune, and a reset of the port under it
+
+// The chip's mark of a port reset (0xFF08) as the Session goes by it, and what a tune does to it.
+struct Link {
+  int resets_due = 0;       // tunes from now on that wait a reset out, each setting the mark
+  bool stuck = false;       // the mark is always set: the S24 Ultra with an Archer T4U v3
+  bool fails = false;       // a tune's transfers fail
+  bool mark = false, marked = true;
+  int tunes = 0, again = 0, relinks = 0;
+  bool port_reset() const { return marked && (mark || stuck); }
+  void no_reset_mark() { marked = false; }
+  bool relink() {
+    const bool was = port_reset();
+    relinks++;
+    mark = false;
+    return was;
+  }
+  int tune() {
+    return wsdr::tune_over_reset(*this, [&](bool second) {
+      tunes++;
+      again += second;
+      if (fails) throw std::runtime_error("rtw_read");
+      if (resets_due && resets_due--) mark = true;
+    });
+  }
+};
+
+static void tune_and_port_reset() {
+  Link calm;  // no reset: one tune, the link left alone
+  CHECK(calm.tune() == 0 && calm.tunes == 1 && calm.again == 0 && calm.relinks == 0 && calm.marked);
+
+  Link reset;  // one waited out: the link set up again, one more tune, counted; the next one is seen as well
+  for (int n = 1; n <= 2; n++) {
+    reset.resets_due = 1;
+    CHECK(reset.tune() == 1 && reset.tunes == 2 * n && reset.again == n && reset.relinks == n);
+    CHECK(reset.marked && !reset.port_reset());
+  }
+  CHECK(reset.tune() == 0 && reset.tunes == 5);
+
+  // the mark never clears: tuned all the same (v1.2.0 took each for a failed tune, and gave up after five), no reset
+  // counted (each would keep Auto at 40 MS/s), and from the next tune on nothing is done twice
+  Link stuck{.stuck = true};
+  CHECK(stuck.tune() == 0 && stuck.tunes == 2 && stuck.again == 1 && !stuck.marked);
+  CHECK(stuck.tune() == 0 && stuck.tunes == 3 && stuck.relinks == 1 && !stuck.relink());
+
+  Link broken{.fails = true};  // a tune that does fail is the Receiver's to deal with, as before
+  bool thrown = false;
+  try {
+    broken.tune();
+  } catch (const std::runtime_error &) {
+    thrown = true;
+  }
+  CHECK(thrown && broken.tunes == 1 && broken.marked);
+}
+
 int main() {
   if (!std::getenv("KP_STREAM_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   whole_stream();
@@ -1669,6 +1725,7 @@ int main() {
   still_ends_the_run();
   nearly_all_lost();
   link_back();
+  tune_and_port_reset();
   spells(20261210, 200, 13, false, Layout::Continuous);
   spells(1, 100, 17, true, Layout::Continuous);
   spells(2, 100, 17, true, Layout::Gapped);
