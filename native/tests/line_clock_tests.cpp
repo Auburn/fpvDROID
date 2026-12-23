@@ -10,10 +10,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "cases.h"
 #include "decoder_tests.h"
+#include "line_clock.h"
 #include "stray_run.h"
 #include "video.h"
 
@@ -87,6 +89,32 @@ static void a_step_is_followed_within_lines() {
     CHECK(ok);
     if (shown(ok)) std::fprintf(stderr, "  a step of %+.1f us: %d lines more than a pixel off\n", us, off);
   }
+}
+
+// The fewer of the lines find their hsync, the less of the way the grid goes to one (LineClock::count, by itself), and
+// the period with it; but for the first 64 after an acquisition, which have the grid to find.
+static void the_grid_goes_less_to_an_hsync_the_fewer_are_found() {
+  constexpr double kOff = 0.1 * kUs;  // (an hsync this late, samples: too little for a step)
+  // Lines of which `found` in every 4 find their hsync, on the grid, until `hsyncs` have: how far the grid and the
+  // period go to one kOff late then
+  const auto goes = [](int found, int hsyncs) {
+    LineClock clock(kFs);
+    for (int line = 0, n = 0; n < hsyncs; line++) {
+      const bool has = line % 4 < found;
+      if (has) clock.follow(0, 0, 4.7 * kUs, kT), n++;
+      clock.count(has);
+    }
+    const LineClock::Step s = clock.follow(kOff, 0, 4.7 * kUs, kT);
+    return std::pair{s.start / kOff, (s.T - kT) / kOff};
+  };
+  const auto [all, all_T] = goes(4, 300);
+  const auto [most, most_T] = goes(3, 300);
+  const auto [few, few_T] = goes(1, 300);
+  CHECK(std::fabs(all - 1.0 / 16) < 1e-6 && all_T > 0);
+  CHECK(most > 0.15 * all && most < 0.5 * all && most_T > 0 && most_T < 0.25 * all_T);
+  CHECK(few == 0 && few_T == 0);
+  // (the 41st: 4 / 41 of the way, however few are found)
+  CHECK(std::fabs(goes(4, 40).first - 4.0 / 41) < 1e-6 && goes(1, 40) == goes(4, 40));
 }
 
 // So weak a signal that the fold holds its lines (line_hold.h): a line's hsync moves nothing then, it is only counted,
@@ -265,6 +293,7 @@ static void a_run_of_strays_is_long_and_even_enough() {
 static const TestCase kCases[] = {
     KP_CASE(an_upright_edge_is_straight),
     KP_CASE(a_step_is_followed_within_lines),
+    KP_CASE(the_grid_goes_less_to_an_hsync_the_fewer_are_found),
     KP_CASE(held_lines_count_alike_with_the_comb_filter),
     KP_CASE(a_held_grid_follows_another_crystal),
     KP_CASE(a_held_grid_lies_still_where_the_lines_are),

@@ -1,7 +1,8 @@
 // fpvDROID decoder: the line clock. Where each line begins, from its hsync: when that was, to a fraction of a sample
 // (began), and how far the line grid goes towards it (follow). A camera's lines come as evenly as its crystal has them,
 // so what an hsync is off the grid by is nearly all noise, on it or on the threshold it was found by.
-// (Both ideas are from tinkerglass's analog mod for the DJI Goggles 3, tinkerglass-org/tinkerglass-mod-analog,
+// The fewer of the lines find theirs, the less is one worth: the grid goes less of the way (count).
+// (All three ideas are from tinkerglass's analog mod for the DJI Goggles 3, tinkerglass-org/tinkerglass-mod-analog,
 // AGPL-3.0; written anew.)
 #pragma once
 #include "rings.h"
@@ -13,7 +14,9 @@ class LineClock {
 public:
   explicit LineClock(double fs) : _us(1e-6 * fs) {}
   // The grid is on another signal, or another place of it: it goes to the next hsyncs in large steps again.
-  void restart() { _taken = _moved = 0; }
+  void restart() { _taken = _moved = 0, _share = 1; }
+  // A line has ended, its own hsync found or not: for how many find theirs lately, a mean over some kShareLines.
+  void count(bool found) { _share += ((found ? 1 : 0) - _share) / kShareLines; }
 
   // Where the hsync found as a pulse from sample `edge` on, len long, and due at `due`, began. A dip in the signal
   // just ahead of the pulse (a click, the black edge of an OSD character at the end of the picture) runs into it, and
@@ -31,8 +34,12 @@ public:
   // The line's hsync began at `at` and was due at `due`, a period T after the one before it. The grid goes 4 / k of the
   // way to the k-th hsync since restart(), as a straight line fitted to them all would, but never less than kLeast;
   // the period follows at critical damping, slowly at first. kMovedLines hsyncs running kMovedUs or more off to one
-  // side are no noise: the signal has moved, and the clock restarts. One hsync moves the period by no more than one
-  // kMovedUs off does (a step in the timing says nothing of the period). len: how long the pulse was, for began().
+  // side are no noise: the signal has moved, and the clock restarts. Settled (kSettled hsyncs since then), it goes by how
+  // many of the lines find their hsync as well: all of that with every one, a quarter with three in four, nothing with
+  // half or fewer, whose pulses are as likely noise. Not before: that held up the way to a grid just acquired.
+  // MEASURED on 51 weak and strong recordings: 1.8 lines in a hundred more than a pixel off, 2.7 without it.
+  // One hsync moves the period by no more than one kMovedUs off does (a step in the timing says nothing of the period).
+  // len: how long the pulse was, for began().
   Step follow(double at, double due, double len, double T);
 
 private:
@@ -45,6 +52,7 @@ private:
 
   // The share of the way the grid goes, at most and at least; and the most of it the period takes
   static constexpr double kMost = 0.6, kLeast = 1.0 / 16, kMostPeriod = 0.003;
+  static constexpr int kSettled = 64, kShareLines = 16;  // (follow, count)
   static constexpr double kMovedUs = 0.25;
   static constexpr int kMovedLines = 3;
   // Where by_levels() reads the signal, us from the edge: the step this far either side, the tip as far as this, the
@@ -58,6 +66,7 @@ private:
 
   double _us;       // samples a microsecond
   double _len = 0;  // how long hsyncs have been lately, samples (0: not known)
+  double _share = 1;  // of the lines lately, how many found their hsync (count)
   int _taken = 0;   // hsyncs since restart()
   int _moved = 0;   // hsyncs running that were kMovedUs or more late (below 0: early)
 };

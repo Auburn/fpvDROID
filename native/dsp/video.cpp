@@ -499,6 +499,7 @@ private:
     recent_locked += locked;
     recent_pos = (recent_pos + 1) % kRecent;
     hold.count(locked);
+    clock.count(locked);
   }
 
   // fpvDROID: lost when fewer than 40 % of the last ~2 fields' lines found their hsync (a healthy picture

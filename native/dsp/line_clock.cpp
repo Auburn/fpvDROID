@@ -35,7 +35,12 @@ LineClock::Step LineClock::follow(double at, double due, double len, double T) {
   const int side = err >= moved ? 1 : err <= -moved ? -1 : 0;
   _moved = side * _moved > 0 ? _moved + side : side;
   if (std::abs(_moved) == kMovedLines) _taken = 0;
-  const double a = std::clamp(4.0 / ++_taken, kLeast, kMost), b = std::min(a * a / 4, kMostPeriod);
+  double a = std::clamp(4.0 / ++_taken, kLeast, kMost), b = std::min(a * a / 4, kMostPeriod);
+  if (_taken > kSettled) {
+    // (this line has found its hsync, and is counted only when it has ended)
+    const double share = _share + (1 - _share) / kShareLines, worth = std::max(2 * share - 1, 0.0), w2 = worth * worth;
+    a *= w2, b *= w2 * w2;
+  }
   return {due + a * err, T + b * std::clamp(err, -moved, moved)};
 }
 
