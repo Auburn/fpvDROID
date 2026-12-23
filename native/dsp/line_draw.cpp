@@ -16,6 +16,7 @@ void LineDrawer::set_std(const VideoStd &s) {
   _a0 = s.window.start_us * 1e-6 * _fs;
   _aw = s.window.width_us * 1e-6 * _fs;
   _pal = &s == &kPal;
+  _white = s.white;
   // The draw loops take four pixels at a time and may start anywhere (draw), so their last four can reach up
   // to kPad pixels past the row's end: everything they read per pixel has that many more entries, which are
   // worked out like the others and never stored.
@@ -221,8 +222,8 @@ const float *LineDrawer::size_by_brightness(const SampleRings &R, double base, i
 }
 
 void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, const DrawParams &p, BlackWhite bw) {
-  // brightness from the picture's black point, scaled to 1 at its white point (2.5 sync depths: black to white)
-  const float span = 2.5f * (p.blank - p.tip);
+  // brightness from the picture's black point, scaled to 1 at its white point (span: the standard's black to white)
+  const float span = _white * (p.blank - p.tip);
   const Brightness br{p.sign, p.sign * (p.blank + bw.black * span), bw.gain() / span};
   // chroma -> U/V in luma units: the burst is 0.15/0.7 (PAL; NTSC 20/92.5) of black-to-white, and demodulated
   // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite()). Not by the gain: the

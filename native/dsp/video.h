@@ -90,7 +90,7 @@ struct PictureInHand {
 };
 
 // A picture's black and white points (PictureOpts::auto_levels; picture_levels.h), in black-to-white units of the
-// sync: 0 at blanking, 1 at 2.5 sync depths above it, as the standard has them. Brightness y is drawn as
+// sync: 0 at blanking, 1 at the standard's white (VideoStd::white sync depths above it). Brightness y is drawn as
 // (y - black) * gain(); the colour as it is.
 struct BlackWhite {
   float black = 0, white = 1;
@@ -209,7 +209,7 @@ struct PictureOpts {
   // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
   bool hold_torn : 1 = false;
   // Auto levels: the picture's black and white points at the camera's range, learned from the picture
-  // (picture_levels.h); off, black at blanking and white at 2.5 sync depths above, as the standard has them. Takes
+  // (picture_levels.h); off, black at blanking and white where the standard has it (VideoStd::white). Takes
   // effect at once: off, the standard's levels from the next line; on, the range as learned so far (learning goes on
   // only while on), eased in.
   bool auto_levels : 1 = false;

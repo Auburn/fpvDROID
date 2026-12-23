@@ -890,6 +890,37 @@ static void the_sync_path_four_samples_a_step() {
 
 // ---------------------------------------------------------------------------------------- black and white
 
+// Black at blanking and white where the standard has it (100 IRE over a sync of 40; PAL 700 mV over one of 300),
+// both ways of drawing, with the standard's levels: a ramp of greys comes out as sent, white as 255 and what is just
+// under it not. (PAL drawn by NTSC's 2.5 sync depths had its white at 238.)
+static void white_is_where_the_standard_has_it() {
+  constexpr float kSent[4] = {0, 0.5f, 0.95f, 1};
+  for (const Tv *tv : kBothTv) {
+    const double q = (tv->pic1 - tv->pic0) / 4, white = tv->white * (kBlank - kTip);
+    const Signal s = video(0.4, on_the_grid, [&](Signal &sg, int64_t, double start) {
+      for (int k = 0; k < 4; k++)
+        sg.put(start + (tv->pic0 + k * q) * kUs, start + (tv->pic0 + (k + 1) * q) * kUs,
+               kBlank + static_cast<float>(kSent[k] * white));
+    }, *tv);
+    for (const bool comb : {false, true}) {
+      const std::vector<Picture> f = frames_of(s, comb ? kComb : PictureOpts{});
+      CHECK(!f.empty());
+      if (f.empty()) continue;
+      double got[4], off = 0;
+      for (int k = 0; k < 4; k++) {
+        const double from = tv->pic0 + (k + 0.3) * q;
+        got[k] = stretch(f.back(), from, from + 0.4 * q, tv->std).g;
+        off = std::max(off, std::fabs(got[k] - 255 * kSent[k]));
+      }
+      const bool ok = off < 2;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, comb %d: black %.0f, half %.0f, 95 %% %.0f, white %.0f (at most %.1f off)\n",
+                     tv->std.name, comb, got[0], got[1], got[2], got[3], off);
+    }
+  }
+}
+
 // Through the decoder: a picture brighter than the standard's white (as a camera that overshoots it sends) keeps
 // its highlights apart, both ways of drawing, within a second; with the standard's levels they are one white.
 static void highlights_over_the_standard_white_are_kept() {
@@ -945,6 +976,7 @@ int main() {
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
   the_sync_path_four_samples_a_step();
+  white_is_where_the_standard_has_it();
   highlights_over_the_standard_white_are_kept();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

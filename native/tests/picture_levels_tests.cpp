@@ -14,27 +14,28 @@
 #include "rings.h"
 
 // The same line over and over in a ring, its picture two levels side by side (a and b, in black-to-white units: 0 at
-// blanking, 1 at 2.5 sync depths), with a subcarrier of size sub on top as the comb filter's ring has it, and the
+// blanking, 1 at the standard's white), with a subcarrier of size sub on top as the comb filter's ring has it, and the
 // polarity sign.
 struct LevelsBench {
   SampleRings R;
   PictureLevels pl;
   double ls;
   float sign = 1;
-  explicit LevelsBench(bool on = true) : pl(kFs) {
+  const Tv &tv;
+  explicit LevelsBench(bool on = true, const Tv &standard = kNtscTv) : pl(kFs), tv(standard) {
     pl.set_on(on);
-    pl.set_std(kNtsc);
+    pl.set_std(tv.std);
     R.n = SampleRings::kSize;
     ls = static_cast<double>(R.n - SampleRings::kLook + 16);
   }
   void paint(float a, float b, float sub = 0, float sgn = 1) {
     sign = sgn;
-    const double T = kNtscTv.line_us * kUs, w0 = kNtsc.window.start_us * kUs, w = kNtsc.window.width_us * kUs;
-    const float depth = kBlank - kTip, white = 2.5f * depth;
+    const double T = tv.line_us * kUs, w0 = tv.std.window.start_us * kUs, w = tv.std.window.width_us * kUs;
+    const float depth = kBlank - kTip, white = static_cast<float>(tv.white) * depth;
     for (size_t i = 0; i < R.luma.size(); i++) {
       const double x = std::fmod(static_cast<double>(i) - ls + 16 * T, T);
       const float y = x < w0 || x >= w0 + w ? 0.f : x < w0 + w / 2 ? a : b;
-      const double sc = std::sin(2 * M_PI * kNtsc.fsc * static_cast<double>(i) / kFs);
+      const double sc = std::sin(2 * M_PI * tv.std.fsc * static_cast<double>(i) / kFs);
       R.luma[i] = sgn * (kBlank + white * (y + sub * static_cast<float>(sc)));
     }
   }
@@ -56,24 +57,26 @@ static bool near(BlackWhite got, BlackWhite want, float within = 0.012f) {
 }
 
 // The picture's darkest and brightest go to black and white; a picture of a narrow range is stretched no more than
-// 1 / kMinSpan, and black is no higher than kBlackHi. Either polarity.
+// 1 / kMinSpan, and black is no higher than kBlackHi. Either polarity, and either standard: a picture from blanking to
+// the standard's own white is at black 0 and white 1.
 static void the_picture_gets_its_own_black_and_white() {
   struct Case {
     float a, b, sign, black, white;
+    const Tv &tv = kNtscTv;
   };
   constexpr float kTop = PictureLevels::kBlackHi, kSpan = PictureLevels::kMinSpan;
   for (const Case &c : {Case{0.1f, 0.85f, 1, 0.1f, 0.85f}, Case{0.1f, 0.85f, -1, 0.1f, 0.85f},
                         Case{-0.05f, 1.3f, 1, -0.05f, 1.3f}, Case{0.25f, 0.5f, 1, 0.25f, 0.25f + kSpan},
-                        Case{0.45f, 0.55f, 1, kTop, kTop + kSpan}}) {
-    LevelsBench b;
+                        Case{0.45f, 0.55f, 1, kTop, kTop + kSpan}, Case{0, 1, 1, 0, 1}, Case{0, 1, 1, 0, 1, kPalTv}}) {
+    LevelsBench b(true, c.tv);
     b.paint(c.a, c.b, 0, c.sign);
     b.run(100);
     const BlackWhite d = b.pl.drawn();
     const bool ok = near(d, {c.black, c.white}) && d.gain() <= 1 / kSpan + 1e-3f;
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  picture %.2f / %.2f (sign %+.0f): black %.3f white %.3f (want %.2f, %.2f)\n", c.a, c.b,
-                   c.sign, d.black, d.white, c.black, c.white);
+      std::fprintf(stderr, "  %s, picture %.2f / %.2f (sign %+.0f): black %.3f white %.3f (want %.2f, %.2f)\n",
+                   c.tv.std.name, c.a, c.b, c.sign, d.black, d.white, c.black, c.white);
   }
 }
 

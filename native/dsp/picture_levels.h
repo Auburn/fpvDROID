@@ -2,10 +2,10 @@
 // app's Auto levels).
 //
 // The sync gives the decoder blanking and the sync depth, and a standard signal has black at blanking and white
-// 2.5 sync depths above it. An FPV camera seldom keeps to that: some put their black above blanking (a washed-out,
-// grey picture), some their white well under the standard's (a dull one) or over it (whites cut off flat), and the
-// transmitter's video input moves both. So the camera's range is learned from the picture: the darkest and the
-// brightest it has sent, drawn black and white.
+// 2.5 sync depths above it (PAL: 2.33; VideoStd::white). An FPV camera seldom keeps to that: some put their black
+// above blanking (a washed-out, grey picture), some their white well under the standard's (a dull one) or over it
+// (whites cut off flat), and the transmitter's video input moves both. So the camera's range is learned from the
+// picture: the darkest and the brightest it has sent, drawn black and white.
 //
 // Only the brightness: the colour is drawn as the signal has it, not stretched with it. Stretched as well (1.7
 // times, on a flight's dull picture), its saturated green and the colour noise in the trees went out of range:
@@ -15,7 +15,7 @@
 // How it is measured: every other picture line, kPoints points across the middle of the line (the window's edges
 // may hold a porch), each the mean of one subcarrier period of the ring's samples (that takes the colour out where
 // the ring holds the discriminator's output as it is, with the comb filter, and some of the noise in any case),
-// into a histogram in black-to-white units of the sync (0 at blanking, 1 at 2.5 sync depths above). Every
+// into a histogram in black-to-white units of the sync (0 at blanking, 1 at the standard's white). Every
 // kUpdateLines measured lines (about a field: 35 to 40 a second on the recordings), its 1st and 99th percentiles are
 // the darkest and brightest of the picture, as far as two updates in a row agree on them (a field's flash or click
 // does not count). Only lines whose hsync was found, and only from a clean signal (the decoder's word: the hold not
@@ -84,6 +84,7 @@ private:
 
   double _fs;
   bool _on = false;
+  float _white = kNtsc.white;   // blanking to white, in sync depths
   double _from = 0, _step = 0;  // the first point's offset from the line's start, and from one point to the next
   int _box = 1;                 // samples to a point: a subcarrier period's whole samples ...
   float _part = 0;              // ... and the share of the one after

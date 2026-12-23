@@ -22,7 +22,8 @@
 //
 // Picture: 75 % colour bars (top two thirds), a grey ramp, and a white box that moves across the bottom band
 // once per loop, so a frozen picture is obvious; --label puts big text over the bars. Composite levels in IRE
-// (sync -40, blank 0, black 7.5 for NTSC, white 100), FM-modulated so that sync tip -> -dev/2, white -> +dev/2.
+// (sync -40, PAL -43; blank 0, black 7.5 for NTSC, white 100), FM-modulated so that sync tip -> -dev/2, white ->
+// +dev/2.
 //
 // --hdz: an HDZero VTX the decoder takes (tools/hdz_tx.h: built from what the decoder reads, not the VTX's firmware),
 // sending a test card (bars, a ramp, a box that moves a block a frame) at the level the radio's gain aims for, --snr
@@ -61,12 +62,13 @@ struct Std {
   double a0_us, aw_us;  // active video start after hsync leading edge, width
   double fsc;         // colour subcarrier (Hz)
   double setup;       // black level (IRE)
+  double sync, burst;  // sync tip, and the colour burst's size each way (IRE)
   bool pal;
 };
 // NTSC: field = 262.5 lines. Broad pulses start at half-line 6 (line 3); fpvDROID's window, from 18 lines after
 // that (PictureWindow::first_line), has the first active line at line 21 (half-line 42). PAL: broad pulses at half-line 0, first active line 22+.
-const Std kNtsc{1e6 / (4.5e6 / 286), 1050, 6, 6, 42, 240, 9.4, 52.6, 315e6 / 88, 7.5, false};
-const Std kPal{64.0, 1250, 5, 5, 44, 288, 10.5, 52.0, 4433618.75, 0, true};
+const Std kNtsc{1e6 / (4.5e6 / 286), 1050, 6, 6, 42, 240, 9.4, 52.6, 315e6 / 88, 7.5, -40, 20, false};
+const Std kPal{64.0, 1250, 5, 5, 44, 288, 10.5, 52.0, 4433618.75, 0, -300 / 7.0, 150 / 7.0, true};  // (mV of 700)
 
 // RGB (0..1) -> luma and colour-difference
 struct Yuv {
@@ -338,19 +340,19 @@ int main(int argc, char **argv) {
     double ire = 0;
     const bool is_line_start = ((h % 2) == 0);
     if (kb < S.eq || (kb >= S.eq + S.broad && kb < 2 * S.eq + S.broad)) {
-      ire = th < 2.3 ? -40 : 0;  // equalizing
+      ire = th < 2.3 ? S.sync : 0;  // equalizing
     } else if (kb < S.eq + S.broad) {
-      ire = th < S.H_us / 2 - 4.7 ? -40 : 0;  // broad (serrated)
+      ire = th < S.H_us / 2 - 4.7 ? S.sync : 0;  // broad (serrated)
     } else {
       // a normal line: hsync at each full-line boundary
       const double tl = is_line_start ? th : th + S.H_us / 2;  // us since the line's hsync
       const int line_h = is_line_start ? k : k - 1;           // half-line where this line started
       if (tl < 4.7) {
-        ire = -40;
+        ire = S.sync;
       } else if (tl >= 5.3 && tl < 5.3 + 2.25) {
-        // colour burst, 20 IRE along -U (NTSC); PAL swings +-135 deg line by line
+        // colour burst along -U (NTSC); PAL swings +-135 deg line by line
         const double ph = pal ? ((line_h / 2) % 2 ? 0.75 * M_PI : 1.25 * M_PI) : M_PI;
-        ire = 20 * std::sin(w_sc * t + ph);
+        ire = S.burst * std::sin(w_sc * t + ph);
       } else if (tl >= S.a0_us && tl < S.a0_us + S.aw_us && line_h >= S.first_active &&
                  line_h < S.first_active + 2 * S.active) {
         const int row = ((line_h - S.first_active) / 2) * 2 + field;  // 0 .. 2*active-1
@@ -387,8 +389,8 @@ int main(int argc, char **argv) {
         ire = 0;
       }
     }
-    // FM: -40 IRE (sync tip) -> -dev/2, 100 IRE (white) -> +dev/2
-    const double fi = offset_hz + dev_mhz * 1e6 * ((ire + 40) / 140.0 - 0.5);
+    // FM: the sync tip -> -dev/2, 100 IRE (white) -> +dev/2
+    const double fi = offset_hz + dev_mhz * 1e6 * ((ire - S.sync) / (100 - S.sync) - 0.5);
     phase += 2 * M_PI * fi / fs;
     if (phase > M_PI) phase -= 2 * M_PI * std::floor((phase + M_PI) / (2 * M_PI));
     const double cp = std::cos(phase), sp = std::sin(phase);
