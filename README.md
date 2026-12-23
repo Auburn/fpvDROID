@@ -35,7 +35,7 @@ can be upgraded fairly easily.
 
 Download [`fpvdroid.apk`](https://github.com/Auburn/fpvDROID/releases/latest/download/fpvdroid.apk) from the
 [latest release](https://github.com/Auburn/fpvDROID/releases/latest) and open it on the phone. Newer releases
-install over it and keep your settings.
+install over it and keep your settings; the app tells you when there is one.
 
 If Android refuses to install it, the phone probably has a version from before 0.1.0, or one you built yourself.
 Uninstall that first (its settings go with it).

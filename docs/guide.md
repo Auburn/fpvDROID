@@ -12,6 +12,7 @@ What the settings do, what the figures on the screen mean, and the finer points 
 - [DVR tab](#dvr-tab)
 - [HDZero in detail](#hdzero-in-detail)
 - [How the app looks after the adapter](#how-the-app-looks-after-the-adapter)
+- [New versions](#new-versions)
 
 ## Full screen figures
 
@@ -201,3 +202,14 @@ there is something to report.
 - The app lets go of the adapter as soon as the screen goes off, or after 30 seconds behind another app, and opens it
   again when you return. It powers the adapter's chip down as it lets go, so one left plugged in does not keep drawing
   from the battery.
+
+## New versions
+
+Each time the app starts it asks GitHub whether a newer release is out, and says so over the menu if there is one:
+
+- **Update** downloads it in the phone's browser. Open the download to install it; your settings are kept.
+- **Skip this version** says no more of that one. The next release is told of again.
+- The cross closes it until the next start.
+
+It never comes up over the full screen picture, and without a network nothing is said. The question to GitHub is the only
+thing the app uses the network for, and nothing about you or the phone is in it.

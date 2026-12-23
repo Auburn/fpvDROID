@@ -1717,7 +1717,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
   `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
-  `DvrFolder` (the clips' folder: counted, opened).
+  `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup` (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
@@ -1768,7 +1768,8 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK.
+gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
+published as the latest release.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,

@@ -55,6 +55,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private lateinit var dvr: DvrControl
     private lateinit var dev: DevTools
     private lateinit var link: UsbLink
+    private lateinit var updates: UpdatePopup
 
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
@@ -156,6 +157,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         link = UsbLink(this, engine, this)
         handleIntent(intent)
         link.start()
+        updates = UpdatePopup(this, settings, ui, engine::log)
+        updates.check { menu.isOpen && !menuAuto }   // never over the picture
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -295,6 +298,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onDestroy() {
         dvr.close()
         dev.close()
+        updates.close()
         ui.removeCallbacksAndMessages(null)
         link.stop()
         super.onDestroy()

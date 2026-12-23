@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
+    <!-- only to ask GitHub, at the start, whether there is a newer release (UpdatePopup) -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="fpvDROID"

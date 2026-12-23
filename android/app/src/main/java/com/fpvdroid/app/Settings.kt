@@ -135,6 +135,8 @@ class Settings(private val prefs: SharedPreferences) {
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
+    // the newest release not to be told of again (UpdatePopup), as a versionCode (0: none)
+    var updateSkipped by pref("update_skipped", 0)
 
     /** The channel picked is [ch]; on none, the frequency [mhz] itself (a transmitter off every channel); as HDZero or not. */
     fun choose(ch: Channel?, mhz: Double, hdz: Boolean) {

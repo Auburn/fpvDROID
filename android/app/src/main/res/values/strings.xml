@@ -29,6 +29,18 @@
     <!-- for a screen reader: the small picture at the foot of the rail, which closes the menu -->
     <string name="close_menu">Close menu</string>
 
+    <!-- ======================================================================== a newer release, at the app's start -->
+    <!-- %1$s: its version ("1.3.0") -->
+    <string name="update_title">fpvDROID %1$s is out</string>
+    <!-- %1$s: the version installed -->
+    <string name="update_detail">You have %1$s. Your settings are kept.\nUpdate downloads it in your browser: open it there to install.</string>
+    <string name="update">Update</string>
+    <string name="update_skip">Skip this version</string>
+    <!-- for a screen reader: the cross that closes it until the next start -->
+    <string name="close">Close</string>
+    <!-- %1$s: the web page the releases are on -->
+    <string name="update_no_browser">No app on this phone opens web pages. The new version is at %1$s.</string>
+
     <!-- ======================================================================== shared by several tabs -->
     <string name="choice_auto">Auto</string>
     <string name="system_analog">Analog</string>

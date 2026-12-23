@@ -98,6 +98,7 @@ abstract class AppHarness {
         Engine.standIn = fake
         Recorder.standIn = fake
         DevFolder.standIn = folder
+        LatestRelease.standIn = LatestRelease { throw java.io.IOException("a test has no network") }
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
         ShadowUsbManager.reset()
         RecordingUsbManager.requests.clear()
@@ -112,6 +113,7 @@ abstract class AppHarness {
         Engine.standIn = null
         Recorder.standIn = null
         DevFolder.standIn = null
+        LatestRelease.standIn = null
     }
 
     // ------------------------------------------------------------------------------------------ the app
