@@ -135,7 +135,7 @@ index d34e3a3..4c91d18 100644
          sw      $2, 20($6)
          lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index c6653b1..060b683 100644
+index c6653b1..5a24825 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,8 @@
@@ -290,7 +290,7 @@ index c6653b1..060b683 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -484,25 +576,36 @@ void Receiver::worker() {
+@@ -484,25 +576,29 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -306,16 +306,12 @@ index c6653b1..060b683 100644
 -        else
 -          _s->tune(p.channel, width, p.offset);
 +        // fpvDROID: devourer does not say when a register write is lost, nor that one waited a reset out
-+        const int resets = tune_over_reset(*_s, [&](bool again) {
-+          if (step >= 0 && !_caps.cu && !again) // a sweep step on the 8822B: FastRetune where it applies
++        tune_over_reset(*_s, [&] {
++          if (step >= 0 && !_caps.cu) // a sweep step on the 8822B: FastRetune where it applies
 +            _s->hop(p.channel, width, p.offset);
 +          else
 +            _s->tune(p.channel, width, p.offset);
 +        });
-+        if (resets) {
-+          std::lock_guard<std::mutex> l(_m);
-+          _st.port_resets += resets;
-+        }
          _hw_channel = ch;
          _hw_width = width;
        }
@@ -326,14 +322,11 @@ index c6653b1..060b683 100644
          set_state(RxState::Lost, std::string("adapter lost during retune: ") + e.what(), RxGaveUp::AdapterLost);
          break;
        }
-+      if (_s->relink()) {
-+        std::lock_guard<std::mutex> l(_m);
-+        _st.port_resets++;
-+      }
++      _s->relink();
        if (++consecutive_faults >= 5) { // a retune that never succeeds is fatal, like a stream that never runs
          set_state(RxState::Error, std::string("retune to channel ") + std::to_string(ch) + " keeps failing: " + e.what(),
                    RxGaveUp::RetuneFailing);
-@@ -526,6 +629,10 @@ void Receiver::worker() {
+@@ -526,6 +622,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -344,7 +337,7 @@ index c6653b1..060b683 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -547,10 +654,18 @@ void Receiver::worker() {
+@@ -547,10 +647,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
@@ -363,7 +356,7 @@ index c6653b1..060b683 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -588,6 +703,7 @@ void Receiver::worker() {
+@@ -588,6 +696,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -371,7 +364,7 @@ index c6653b1..060b683 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -608,16 +724,26 @@ void Receiver::worker() {
+@@ -608,16 +717,26 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
@@ -398,7 +391,7 @@ index c6653b1..060b683 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -643,6 +769,10 @@ void Receiver::worker() {
+@@ -643,6 +762,10 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -409,7 +402,7 @@ index c6653b1..060b683 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -652,12 +782,17 @@ void Receiver::worker() {
+@@ -652,12 +775,17 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -428,7 +421,7 @@ index c6653b1..060b683 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -667,10 +802,21 @@ void Receiver::worker() {
+@@ -667,10 +795,21 @@ void Receiver::worker() {
      RxState next = RxState::Starting;
      RxGaveUp gave_up = RxGaveUp::None;
      std::string why = "stream fault (restarting): " + ss.error;
@@ -452,7 +445,7 @@ index c6653b1..060b683 100644
        next = RxState::Error;
        gave_up = RxGaveUp::StreamFailing;
 diff --git a/src/receiver.h b/src/receiver.h
-index f8deb7f..67671fe 100644
+index f8deb7f..77c4067 100644
 --- a/src/receiver.h
 +++ b/src/receiver.h
 @@ -40,6 +40,9 @@ namespace wsdr {
@@ -495,7 +488,7 @@ index f8deb7f..67671fe 100644
  };
  
  // The system clock (s since the Unix epoch): what BankMeta::t_utc and SweepGrid are on.
-@@ -199,13 +210,22 @@ struct RxStatus {
+@@ -199,13 +210,23 @@ struct RxStatus {
    uint64_t late_steps = 0;
    uint64_t drops = 0;    // banks dropped within runs instead of a restart (BankMeta::gap), as they happen
    uint64_t stale = 0;    // banks delivered stale (BankMeta::stale; a run's first two are not checked), since open()
@@ -506,8 +499,9 @@ index f8deb7f..67671fe 100644
    uint64_t rxdma_pulses = 0; // RX DMA pulses the onboard program gave to free it, without a restart (StreamCfg::
 -                             // rxdma_pulse_us; added as each run ends)
 +                             // rxdma_pulse_us; fpvDROID: added as the trailers tell of them, StreamCfg::on_pulse)
-+  uint64_t port_resets = 0;  // fpvDROID: times the kernel reset the adapter's USB port under it and the Receiver went
-+                             // on with the adapter open (Session::relink). Not the stream's doing, nor its rate's.
++  uint64_t port_resets = 0;  // fpvDROID: runs that failed with the adapter's USB port reset by the kernel, the Receiver
++                             // going on with the adapter open (Session::relink). Not the stream's doing, nor its
++                             // rate's. A reset under a tune is not counted: no run ended on it.
    RxGaveUp gave_up = RxGaveUp::None; // why the worker ended for good (with state Lost / Error), else None
    int step = -1;         // sweep step of the current run (-1: not sweeping)
    uint32_t pass = 0;     // its sweep pass
@@ -519,7 +513,7 @@ index f8deb7f..67671fe 100644
  };
  
  class Receiver {
-@@ -270,8 +290,10 @@ public:
+@@ -270,8 +291,10 @@ public:
        return 20;
      // 8812BU at 20 MS/s: 40 MHz too, but not at the ends of 5 GHz, where the 40 MHz centres stop 10 MHz
      // short (18/231 against 16/233) and would leave the frequency at or past fs/2
@@ -531,7 +525,7 @@ index f8deb7f..67671fe 100644
    int lowest_rate_sel(const RxSettings &s) const {
      return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
    }
-@@ -282,7 +304,7 @@ public:
+@@ -282,7 +305,7 @@ public:
      return s;
    }
    // The hardware centre (Hz) for these settings; freq - centre_for is BankMeta::shift_hz.
@@ -541,7 +535,7 @@ index f8deb7f..67671fe 100644
    static bool in_reach(const RxSettings &s, bool cu) {
      return std::abs(s.freq - centre_for(s, cu)) <= rate_of(s.rate_sel) / 2 + 1;
 diff --git a/src/rtlreg.h b/src/rtlreg.h
-index f338067..28fcefa 100644
+index f338067..7cc591f 100644
 --- a/src/rtlreg.h
 +++ b/src/rtlreg.h
 @@ -13,10 +13,12 @@
@@ -557,7 +551,7 @@ index f338067..28fcefa 100644
  
  namespace wsdr {
  
-@@ -75,4 +77,41 @@ private:
+@@ -75,4 +77,40 @@ private:
  
  std::string hex32(uint32_t v);
  
@@ -582,25 +576,24 @@ index f338067..28fcefa 100644
 +  }
 +}
 +
-+// `tune` the chip, and once more where the port was reset meanwhile (`s`: the Session): a tune can wait a reset out and
-+// fail in nothing, with a register write lost. The second one stands. A reset takes the kernel longer than a tune, and
-+// what is asked of the chip meanwhile fails: a mark that is there again after it was not left by a reset, and is not
-+// gone by from then on. Returns the resets, for the count.
-+template <class S, class Tune> int tune_over_reset(S &s, const Tune &tune) {
-+  tune(false);
++// fpvDROID: `tune` the chip, and once more where the USB port was reset meanwhile (`s`: the Session): a tune can wait
++// a reset out and fail in nothing, with a register write lost and the link's sleep on again. The second one stands.
++// Where the mark is there again by the end of it, the session no longer goes by it: the resets of a phone that has them
++// come seconds apart or more, so hardly in two tunes running, and a chip that sets the mark by itself is known
++// (Session::no_reset_mark).
++template <class S, class Tune> void tune_over_reset(S &s, const Tune &tune) {
++  tune();
 +  if (!s.port_reset())
-+    return 0;
++    return;
 +  s.relink();
-+  tune(true);
-+  if (!s.port_reset())
-+    return 1;
-+  s.no_reset_mark();
-+  return 0;
++  tune();
++  if (s.port_reset())
++    s.no_reset_mark();
 +}
 +
  } // namespace wsdr
 diff --git a/src/session.cpp b/src/session.cpp
-index 81d8a5a..7eabba9 100644
+index 81d8a5a..330ba56 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
 @@ -1,7 +1,9 @@
@@ -679,7 +672,7 @@ index 81d8a5a..7eabba9 100644
  }
  
  void Session::tune(int channel, int bw, int offset) {
-@@ -182,4 +210,38 @@ void Session::hop(int channel, int bw, int offset) {
+@@ -182,4 +210,41 @@ void Session::hop(int channel, int bw, int offset) {
    _offset = offset;
  }
  
@@ -707,19 +700,22 @@ index 81d8a5a..7eabba9 100644
 +  int rc;
 +  try {
 +    reset = port_reset();
++    if (reset) {
++      _bw = _offset = -1;
++      std::fprintf(stderr, "session: 0xFF08 reads %02x, as after a reset of the USB port\n", _reg->r8(0xFF08));
++    }
 +    allow_link_sleep(false);
 +    rc = libusb_set_interface_alt_setting(handle(), _iface, 0);
 +  } catch (const UsbError &e) { // (it has failed again: the next start finds out)
 +    rc = e.code;
 +  }
-+  std::fprintf(stderr, "session: %sinterface selected again (libusb %d)\n",
-+               reset ? "the USB port was reset under the adapter; " : "", rc);
++  std::fprintf(stderr, "session: interface selected again (libusb %d)\n", rc);
 +  return reset;
 +}
 +
  } // namespace wsdr
 diff --git a/src/session.h b/src/session.h
-index 75c6874..d11679f 100644
+index 75c6874..cf54543 100644
 --- a/src/session.h
 +++ b/src/session.h
 @@ -34,6 +34,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
@@ -730,7 +726,7 @@ index 75c6874..d11679f 100644
  };
  
  // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
-@@ -100,10 +101,34 @@ public:
+@@ -100,10 +101,35 @@ public:
    // 3.8 dB once seen came from a live-hop replica, not from FastRetune); the level settles within about
    // 2 ms of a hop. The 8822C/E path is not measured: Receiver uses this on the 8822B only.
    void hop(int channel, int bw, int offset);
@@ -745,6 +741,7 @@ index 75c6874..d11679f 100644
 +  //   up its end of the pipes anew (Linux, and so Android, drops the interface's endpoints and makes them again): for
 +  //   a bulk IN halted by a failed transfer, or left silent by an RX-DMA stall (stream88xx.cpp, pulse_rxdma, says
 +  //   what was measured).
++  // - After a port reset the next hop() is a full tune: a register write may be lost with it.
 +  // Returns port_reset(), as it was before.
 +  bool relink();
 +  // fpvDROID: whether the kernel has reset the adapter's port since open() or the last relink(). The chip says so
@@ -765,7 +762,7 @@ index 75c6874..d11679f 100644
    std::unique_ptr<Reg> _reg;
    bool _ss = false;
    std::string _chip;
-@@ -111,6 +136,9 @@ private:
+@@ -111,6 +137,9 @@ private:
    int _bw = -1, _offset = -1; // as last tuned (-1: unknown, after a tune that failed part-way)
    bool _j3 = false; // 8822C / 8822E: no narrowband widths (Stream8822c keeps the full LA clock)
    bool _thermal = true;

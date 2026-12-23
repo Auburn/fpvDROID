@@ -794,8 +794,9 @@ first open to the save). Again a log alone: nothing was run here, and it has no 
 - **So a run that failed now waits for the chip,** up to 500 ms, and starts again on the open adapter
   ([README.md](README.md), "A USB link that fails under the stream"). It does nothing about the link's failing.
   Not run on the Fold8 yet. What to look for in its log: `session: bulk-IN status 1: the chip answers after N ms`
-  (only where it did not answer at once), `session: the USB port was reset under the adapter; interface selected again
-  (libusb 0)`, and whether banks come after them; `no answer from the chip in` is a loss as before.
+  (only where it did not answer at once), `session: 0xFF08 reads 1b, as after a reset of the USB port` (up to v1.2.0
+  `session: the USB port was reset under the adapter`), `session: interface selected again (libusb 0)`, and whether
+  banks come after them; `no answer from the chip in` is a loss as before.
 
 MEASURED on the LG G7+ (2026-12-22, `0bda:b812`, analog R1, no transmitter, runs of ~50 s; the change as it first
 stood, 2a2f3969, which told a failed link by the kind of error and not by the chip's register) with a test copy that reset
@@ -848,7 +849,8 @@ the question after each tune on; the same adapter and channel, no transmitter), 
 ### A phone where the chip's mark of a reset does not clear
 
 From the app log of a Galaxy S24 Ultra (SM-S928B, Android 17) with a TP-Link Archer T4U v3 (`2357:0115`), 2026-12-23,
-v1.2.0. A log alone: nothing was run here, and it has no kernel lines.
+v1.2.0, and from the logs and the word of its owner on the test builds that followed. Nothing was run here, and the logs
+have no kernel lines.
 
 - **No tune was let through.** 64 opens, 34 of them good, and no stream kept after any: `retune to channel N keeps
   failing: the USB port was reset as it tuned`. 0xFF08 had its bits set at all 151 recoveries, never clear.
@@ -861,6 +863,8 @@ v1.2.0. A log alone: nothing was run here, and it has no kernel lines.
   them: `tune_over_reset`). 0xFF08 read 19, straight after the clear in 2 opens of 4, and within ~0.15 s of it in the
   other 2, again 20 ms after the next clear. What sets them is not known, nor whether it is the phone or the adapter. 19
   is what hosts that do not ask for the link's sleep leave there (1b on the G7, which does).
+- **One is still taken for a reset** in an open whose stream fails before its first tune: 1 of those 4, on a stall 0.09 s
+  after the open. The tune that follows finds the bits out.
 - **With the check out of the way it streams** (its owner, the same evening, one build after another, the adapter plugged
   in anew for each and other copies of the app closed, as asked): #158, v1.2.0, #169 and main at a20f82de, each with this change. So
   do v1.1.0 and three commits between it and #158, which never asked.
