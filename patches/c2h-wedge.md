@@ -794,8 +794,9 @@ first open to the save). Again a log alone: nothing was run here, and it has no 
 - **So a run that failed now waits for the chip,** up to 500 ms, and starts again on the open adapter
   ([README.md](README.md), "A USB link that fails under the stream"). It does nothing about the link's failing.
   Not run on the Fold8 yet. What to look for in its log: `session: bulk-IN status 1: the chip answers after N ms`
-  (only where it did not answer at once), `session: the USB port was reset under the adapter; interface selected again
-  (libusb 0)`, and whether banks come after them; `no answer from the chip in` is a loss as before.
+  (only where it did not answer at once), `session: 0xFF08 reads 1b, as after a reset of the USB port` (up to v1.2.0
+  `session: the USB port was reset under the adapter`), `session: interface selected again (libusb 0)`, and whether
+  banks come after them; `no answer from the chip in` is a loss as before.
 
 MEASURED on the LG G7+ (2026-12-22, `0bda:b812`, analog R1, no transmitter, runs of ~50 s; the change as it first
 stood, 2a2f3969, which told a failed link by the kind of error and not by the chip's register) with a test copy that reset
@@ -844,3 +845,50 @@ the question after each tune on; the same adapter and channel, no transmitter), 
   40 to 200 blocks lost at one go, with this change as with its first form; the runs that opened the adapter again had
   none. Why is not known.
 - **A chip silent for 2.5 s** is lost as before, 3 of 3: 3.5 to 4.0 s to the next bank.
+
+### A phone where the chip's mark of a reset does not clear
+
+From the app log of a Galaxy S24 Ultra (SM-S928B, Android 17) with a TP-Link Archer T4U v3 (`2357:0115`), 2026-12-23,
+v1.2.0, and from the logs and the word of its owner on the test builds that followed. Nothing was run here, and the logs
+have no kernel lines.
+
+- **No tune was let through.** 64 opens, 34 of them good, and no stream kept after any: `retune to channel N keeps
+  failing: the USB port was reset as it tuned`. 0xFF08 had its bits set at all 151 recoveries, never clear.
+- **They were not resets.** Five came 27 to 40 ms after the one before, whose recovery had cleared the bits, with no
+  transfer failing between; the kernel's reset of a port takes longer than that by itself, and took 0.16 s on the G7.
+  Most of the others came every 0.22 s, which is the Receiver's own pause after a failed tune and the next tune.
+- **v1.1.0, which does not ask, streams on the same phone and adapter** (its owner, the same day: "noisy lines", and
+  about 90 % on its USB reading, which is the share of the banks that arrive).
+- **The bits do not stay clear** (a second log the same day, a test build that tunes once more and then no longer goes by
+  them: `tune_over_reset`). 0xFF08 read 19, straight after the clear in 2 opens of 4, and within ~0.15 s of it in the
+  other 2, again 20 ms after the next clear. What sets them is not known, nor whether it is the phone or the adapter. 19
+  is what hosts that do not ask for the link's sleep leave there (1b on the G7, which does).
+- **One is still taken for a reset** in an open whose stream fails before its first tune: 1 of those 4, on a stall 0.09 s
+  after the open. The tune that follows finds the bits out.
+- **With the check out of the way it streams** (its owner, the same evening, one build after another, the adapter plugged
+  in anew for each and other copies of the app closed, as asked): #158, v1.2.0, #169 and main at a20f82de, each with this change. So
+  do v1.1.0 and three commits between it and #158, which never asked.
+- **Two sessions before that lost over 99 % of the banks,** at 40 and at 20 MS/s alike, with 4400 to 6100 onboard pulses a
+  second, 4 of 8 and 4 of 10 opens failing. Not the code: the first was that of the last build above. Nor the recovery: the
+  second went by v1.1.0's (nothing sent but the pulse) for 60 s and then by `Session::relink`, 0.1 % of the banks with the
+  one, up to 0.7 % with the other. The adapter left the bus twice in each. The connection, or another copy of the app at the
+  adapter: not told apart.
+- **Beside it,** 30 of the 64 opens failed in the bring-up, on a control transfer in all but two of them, as two did
+  on the Fold8.
+
+MEASURED on the LG G7+ (2026-12-23, `0bda:b812`, analog R1, no transmitter there, PR 177 at e524565d) with a test copy that
+reset its own USB port as in the runs of 2026-12-22, and that could set the two bits in the chip itself each time before it
+was asked, which is this phone's fault made on another. 14 runs of 14 to 58 s:
+
+- **Real resets are still told:** all 43 under the stream counted, and none of the 14 stalls taken for one. 0.26 to 0.84 s
+  from the reset to the next bank, half of them within 0.47 s. Auto stayed at 40 MS/s.
+- **A reset inside a tune,** 5 times: 1b after it, the link set up again, tuned once more, 03 after that, and not counted.
+- **The mark set falsely:** at open it was given up there and then; from the second question on, after the second tune of the
+  watch's start. Either way it streamed, 6 port resets forced after that came back in 0.41 to 0.84 s, and none was counted.
+  With the bits held set this phone's link sleeps (it asks for U1; the S24 Ultra does not): 114 to 549 stale banks a run,
+  against 0 to 3.
+- **3 of the 49 resets under the stream have no next bank.** One run ended first. One, with the onboard pulse off
+  (`WSDR_WEDGE_US=0`), stalled twice and the app opened the adapter again, the rule for that. In one the start after the
+  reset stalled, and selecting the interface again took 8.1 s in place of ~0.02: the app gave up after 4 s without samples,
+  the adapter dropped off the bus and was back 0.4 s later, for Android to ask its permission again. The driver sends the
+  same there as before PR 177. None of the 15 stalls in the logs of 2026-12-22 took longer than 0.03 s; why is not known.
