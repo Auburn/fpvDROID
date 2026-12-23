@@ -77,4 +77,25 @@ private:
   std::vector<Part> _pending;                     // cut in the plan's step before, waiting for its next
 };
 
+// A scan on a USB 2 link. Its steps are seen in bursts (12 % of the time), which make a spectrum but no video to
+// check. So what they see whole is only noted here, and once the plan is done each is tuned to by itself, at 5 MS/s
+// folded (dsp/unfold.h), which comes in a row. The DSP thread's alone.
+class ScanCandidates {
+public:
+  static constexpr double kSameHz = 4e6;  // two sightings this close are one signal, the stronger one's (Pilots::kSameMhz)
+  static constexpr size_t kMost = 12;     // tuned to at most: a sixth of a second each, and a band full of Wi-Fi has many
+  struct Candidate {
+    double hz;
+    Hump hump;  // as the step saw it
+  };
+  void clear() { _all.clear(); }
+  // What a step on centre_hz saw whole.
+  void add(double centre_hz, const std::vector<Hump> &whole);
+  // Those to tune to, strongest first.
+  std::vector<Candidate> pick() const;
+
+private:
+  std::vector<Candidate> _all;
+};
+
 }  // namespace kp

@@ -73,6 +73,15 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         assertEquals(str(R.string.dev_options), button.text.toString())
     }
 
+    /** On USB 2 a capture is of the 5 MS/s that link carries, whatever the sample rate set. */
+    @Test
+    fun aCaptureOnUsb2IsReckonedAtItsOwnRate() {
+        fake.superspeed = false
+        running()
+        openDevOptions()
+        assertEquals("About 200 MB at 5 MS/s, both antennas, before packing", words(R.string.dev_capture_length))
+    }
+
     @Test
     fun aCaptureIsOneZipOfTheSamplesPackedWithTheirJsonSeqAndLogs() {
         File(app.getExternalFilesDir(null) ?: app.filesDir, "fpvdroid.log").writeText("12:00:00.000 I status: watch 5760.0 MHz\n")

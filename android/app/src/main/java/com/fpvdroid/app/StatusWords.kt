@@ -23,10 +23,6 @@ internal class StatusWords(private val ctx: Context) {
             said(Tone.BUSY, R.string.status_reopening, link.message.ifEmpty { str(R.string.status_reopening_detail) })
         UsbLink.State.WAITING -> said(Tone.WARN, R.string.status_waiting, link.message, R.string.status_waiting_action)
         UsbLink.State.FAILED -> said(Tone.ERROR, R.string.status_failed, link.message, R.string.status_try_again)
-        // (asked for USB 3 before and back without it: only plugging it in again makes the adapter try once more,
-        // which is what has brought a good cable's link back; trying again from here would change nothing)
-        UsbLink.State.USB2 -> if (link.switchSpent) said(Tone.WARN, R.string.status_usb2, str(R.string.status_usb2_replug))
-            else said(Tone.WARN, R.string.status_usb2, str(R.string.status_usb2_detail), R.string.status_try_again)
         UsbLink.State.RUNNING -> MenuState()
     }
 
@@ -38,10 +34,10 @@ internal class StatusWords(private val ctx: Context) {
         (if (hdzero) str(R.string.system_hdzero) + " " else "") +
             listOfNotNull(name, ctx.getString(R.string.mhz, mhz.roundToInt())).joinToString(SEP)   // finite: RadioStatus
 
-    /** The picture on screen: "NTSC · black and white · 60 fps · 27 dB". */
-    fun picture(v: RadioStatus.Video, snrDb: Double?): String = listOfNotNull(
+    /** The picture on screen: "NTSC · black and white · 60 fps · 27 dB". [usb2]: on a USB 2 link, which is then why. */
+    fun picture(v: RadioStatus.Video, snrDb: Double?, usb2: Boolean): String = listOfNotNull(
         v.std,
-        if (v.colour) null else str(R.string.status_black_and_white),
+        if (v.colour) null else str(if (usb2) R.string.status_black_and_white_usb2 else R.string.status_black_and_white),
         ctx.getString(R.string.status_fps, v.fps),
         snrDb?.let { ctx.getString(R.string.status_db, it) },
     ).joinToString(SEP)

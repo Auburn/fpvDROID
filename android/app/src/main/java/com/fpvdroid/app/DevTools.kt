@@ -55,6 +55,8 @@ data class DevState(
     val logs: LogsState = LogsState.Idle,
     /** The series [capture] is of; null: it is on its own. */
     val series: Series? = null,
+    /** The rate the next capture's size is reckoned at, MS/s. */
+    val msps: Int = 40,
 ) {
     /** Another capture follows [capture]. */
     val more get() = series?.goesOn == true
@@ -117,6 +119,9 @@ internal class DevTools(
     ui: Handler,
     /** The log file the engine writes ([Engine.init]). */
     private val logFile: File,
+    /** The rate a capture's size and the room it needs are reckoned at, MS/s: the one a watch is asked to run at (one
+     * that has fallen back to 20 takes half as much). */
+    private val msps: () -> Int,
 ) {
     private val shelf get() = DevFolder.get(context)
     private val res get() = context.resources
@@ -140,7 +145,7 @@ internal class DevTools(
     private var logs: LogsState = LogsState.Idle
 
     /** What the Developer options say of their work. */
-    val state get() = DevState(saving?.state ?: captureState, logs, series)
+    val state get() = DevState(saving?.state ?: captureState, logs, series, msps())
 
     /** A capture is asked for, under way or being saved, or its series goes on: nothing else is begun until it is over. */
     private val busy get() = asked != null || saving != null || state.more
@@ -156,7 +161,7 @@ internal class DevTools(
         val dir = context.dataDir()
         // written there, then copied into the shared folder on the same storage while it is still there: room for
         // it twice (pk48 is never bigger than the words, but for a few bytes a bank)
-        val need = captureBytes(seconds, settings) * 2 + ROOM_SPARE
+        val need = captureBytes(seconds, msps()) * 2 + ROOM_SPARE
         val free = dir.usableSpace
         if (free < need) {
             over(CaptureState.Failed(res.getString(R.string.dev_capture_no_room, sizeWords(res, need), sizeWords(res, free))))
@@ -341,15 +346,11 @@ internal class DevTools(
         /** Spare room left on the phone after a capture, besides what [capture] works out it needs. */
         const val ROOM_SPARE = 200_000_000L
 
-        /** The rate a capture's size and the room it needs are reckoned at, MS/s: the one set (a watch that has fallen
-         * back to 20 takes half as much). */
-        fun captureMsps(s: Settings) = s.sampleRate.msps
-
         /**
          * A capture's bytes before packing, the most its .pk48 can take: the adapter's 8-byte words (two antennas'
-         * I/Q), [captureMsps] million a second.
+         * I/Q), [msps] million a second.
          */
-        fun captureBytes(seconds: Double, s: Settings) = (seconds * captureMsps(s) * 1e6).toLong() * 8
+        fun captureBytes(seconds: Double, msps: Int) = (seconds * msps * 1e6).toLong() * 8
 
         /**
          * The share of a recording's banks the radio left out, in percent, from its .json ([meta]: recording.h's

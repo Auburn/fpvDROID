@@ -119,4 +119,22 @@ std::vector<ScanPlan::Extra> ScanPlan::step(double centre_hz, const std::vector<
   return out;
 }
 
+void ScanCandidates::add(double centre_hz, const std::vector<Hump> &whole) {
+  for (const Hump &h : whole) {
+    const Candidate c{centre_hz + h.offset_hz, h};
+    const auto same = std::find_if(_all.begin(), _all.end(),
+                                   [&](const Candidate &o) { return std::fabs(o.hz - c.hz) <= kSameHz; });
+    if (same == _all.end()) _all.push_back(c);
+    else if (h.snr_db > same->hump.snr_db) *same = c;
+  }
+}
+
+std::vector<ScanCandidates::Candidate> ScanCandidates::pick() const {
+  std::vector<Candidate> v = _all;
+  std::stable_sort(v.begin(), v.end(),
+                   [](const Candidate &a, const Candidate &b) { return a.hump.snr_db > b.hump.snr_db; });
+  if (v.size() > kMost) v.resize(kMost);
+  return v;
+}
+
 }  // namespace kp

@@ -792,6 +792,23 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     // ------------------------------------------------------------------------------------------ 11b. HDZero
+    /** On USB 2, HDZero picked on the channel of an analog VTX: no picture, and why; Analog picked again: its picture. */
+    @Test
+    fun onUsb2HdzeroSaysItNeedsUsb3AndAnalogOnTheSameChannelIsWatched() {
+        fake.superspeed = false
+        fake.locked = true
+        running()
+        advance(300)
+        val picture = detail
+        assertTrue(picture, picture.startsWith("NTSC"))
+        pick(systemPicker(), 1, 2)
+        advance(300)
+        assertEquals(listOf("idle", str(R.string.hdzero_needs_usb3)), listOf(fake.mode, detail))
+        pick(systemPicker(), 0, 2)
+        advance(300)
+        assertEquals(listOf("watch", picture), listOf(fake.mode, detail))
+    }
+
     // (what the status line says of the VTX's mode: HdzeroModeScenariosTest)
     private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == str(R.string.picker_system) }
 

@@ -35,7 +35,7 @@ public:
   // and some are noise. The period follows at critical damping, slowly at first. kMovedLines hsyncs running kMovedUs or
   // more off to one side are no noise: the signal has moved, and the clock restarts. One hsync moves the period by no
   // more than one kMovedUs off does (a step in the timing says nothing of the period). len: how long the pulse was, for
-  // began(). MEASURED on 51 weak and strong recordings: 1.8 lines in a hundred more than a pixel off, 2.7 with trust 1.
+  // began(). MEASURED on 51 weak and strong recordings: 1.9 lines in a hundred more than a pixel off, 2.6 with trust 1.
   Step follow(double at, double due, double len, double T, double trust);
 
 private:

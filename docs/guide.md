@@ -21,7 +21,7 @@ With the menu closed, the black beside the picture shows how the channel is arri
 | Where | Figure | What it is |
 |---|---|---|
 | Left | Channel and frequency | What you are watching |
-| Left | ± MHz | How far the VTX is from the channel's frequency, as the radio measures it |
+| Left | ± MHz | How far the VTX is from the channel's frequency, as the radio measures it. On a USB 2 link, **USB 2.0** in red instead |
 | Left | Format | NTSC, PAL or the HDZero mode |
 | Left | Battery and temperature | The phone's |
 | Right | **A** and **B** | Each antenna's signal in dB |
@@ -193,6 +193,10 @@ its low band unlocked).
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture when
 there is something to report.
 
+- The adapter is asked for USB 3 once each time it is plugged in. If the link stays at USB 2, the app uses that: analog
+  at the full frame rate but in black and white, Scan for analog only, and the Spectrum tab. HDZero does not fit through
+  USB 2. On-screen text can lose some of its white, more so on a weak signal. The adapter tries for USB 3 again when it
+  is unplugged and plugged back in.
 - If the radio does not start, or stops sending data, the app starts it again on the channel it was on.
 - Some phones lock up the adapter's USB 3 link every few seconds to minutes. The app frees it, and if it keeps
   happening says that another phone or adapter may do better.
