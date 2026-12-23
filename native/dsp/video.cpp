@@ -499,7 +499,6 @@ private:
     recent_locked += locked;
     recent_pos = (recent_pos + 1) % kRecent;
     hold.count(locked);
-    clock.count(locked);
   }
 
   // fpvDROID: lost when fewer than 40 % of the last ~2 fields' lines found their hsync (a healthy picture
@@ -844,7 +843,7 @@ private:
     if (std::fabs(at - pred) <= window) {
       double ns = pred;
       if (!held) {
-        const LineClock::Step step = clock.follow(at, pred, len, T);
+        const LineClock::Step step = clock.follow(at, pred, len, T, hold.trust());
         ns = step.start;
         T = step.T;
       }

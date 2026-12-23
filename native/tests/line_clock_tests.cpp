@@ -91,30 +91,21 @@ static void a_step_is_followed_within_lines() {
   }
 }
 
-// The fewer of the lines find their hsync, the less of the way the grid goes to one (LineClock::count, by itself), and
-// the period with it; but for the first 64 after an acquisition, which have the grid to find.
-static void the_grid_goes_less_to_an_hsync_the_fewer_are_found() {
+// The less an hsync is worth, the less of the way the grid goes to one, and the period with it (LineClock::follow, by
+// itself); but for the first ones after an acquisition, which have the grid to find.
+static void the_grid_goes_less_to_an_hsync_worth_less() {
   constexpr double kOff = 0.1 * kUs;  // (an hsync this late, samples: too little for a step)
-  // Lines of which `found` in every 4 find their hsync, on the grid, until `hsyncs` have: how far the grid and the
-  // period go to one kOff late then
-  const auto goes = [](int found, int hsyncs) {
+  const auto goes = [](double trust, int hsyncs) {  // ... how far, after so many on the grid
     LineClock clock(kFs);
-    for (int line = 0, n = 0; n < hsyncs; line++) {
-      const bool has = line % 4 < found;
-      if (has) clock.follow(0, 0, 4.7 * kUs, kT), n++;
-      clock.count(has);
-    }
-    const LineClock::Step s = clock.follow(kOff, 0, 4.7 * kUs, kT);
+    for (int n = 0; n < hsyncs; n++) clock.follow(0, 0, 4.7 * kUs, kT, trust);
+    const LineClock::Step s = clock.follow(kOff, 0, 4.7 * kUs, kT, trust);
     return std::pair{s.start / kOff, (s.T - kT) / kOff};
   };
-  const auto [all, all_T] = goes(4, 300);
-  const auto [most, most_T] = goes(3, 300);
-  const auto [few, few_T] = goes(1, 300);
-  CHECK(std::fabs(all - 1.0 / 16) < 1e-6 && all_T > 0);
-  CHECK(most > 0.15 * all && most < 0.5 * all && most_T > 0 && most_T < 0.25 * all_T);
-  CHECK(few == 0 && few_T == 0);
-  // (the 41st: 4 / 41 of the way, however few are found)
-  CHECK(std::fabs(goes(4, 40).first - 4.0 / 41) < 1e-6 && goes(1, 40) == goes(4, 40));
+  const auto near = [](std::pair<double, double> s, double a) {
+    return std::fabs(s.first - a) < 1e-6 && std::fabs(s.second - a * a / 4) < 1e-6;
+  };
+  CHECK(near(goes(1, 5000), 1.0 / 16) && near(goes(0.5, 5000), 1.0 / 64) && near(goes(0, 5000), 4.0 / 5001));
+  CHECK(near(goes(0, 40), 4.0 / 41) && near(goes(1, 40), 4.0 / 41));
 }
 
 // So weak a signal that the fold holds its lines (line_hold.h): a line's hsync moves nothing then, it is only counted,
@@ -228,6 +219,15 @@ static void a_held_grid_lies_still_where_the_lines_are() {
                  steady.rms, steady.most, faint.rms, faint.most);
 }
 
+// Not held, in noise in which one line in six misses its hsync, the grid keeps to the lines all the same, for what its
+// pulses are worth (LineHold::trust): within 0.11 us at the most (0.07; 0.16 with each worth as much as a clean one's).
+static void a_noisy_grid_keeps_to_the_lines() {
+  const Held h = held_grid(0, 1.0f, 1.6f);
+  const bool ok = h.most < 0.11 && h.rephases == 0;
+  CHECK(ok);
+  if (shown(ok)) std::fprintf(stderr, "  a noisy grid: %.4f us off the lines (rms), %.3f at the most\n", h.rms, h.most);
+}
+
 // Nor is a held grid moved by pulses that are no hsyncs (Decoder::on_hsync). Six of an hsync's length nearly a line
 // apart come up now and then, in noise or by something in the picture: a faint signal with nine such in a row, every
 // one a microsecond further along its line, in place of the lines' own hsyncs, ten times over: the grid stays. (By
@@ -293,10 +293,11 @@ static void a_run_of_strays_is_long_and_even_enough() {
 static const TestCase kCases[] = {
     KP_CASE(an_upright_edge_is_straight),
     KP_CASE(a_step_is_followed_within_lines),
-    KP_CASE(the_grid_goes_less_to_an_hsync_the_fewer_are_found),
+    KP_CASE(the_grid_goes_less_to_an_hsync_worth_less),
     KP_CASE(held_lines_count_alike_with_the_comb_filter),
     KP_CASE(a_held_grid_follows_another_crystal),
     KP_CASE(a_held_grid_lies_still_where_the_lines_are),
+    KP_CASE(a_noisy_grid_keeps_to_the_lines),
     KP_CASE(stray_pulses_move_no_held_grid),
     KP_CASE(a_run_of_strays_is_long_and_even_enough),
 };

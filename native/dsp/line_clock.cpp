@@ -28,19 +28,14 @@ double LineClock::by_levels(const SampleRings &R, const SyncLevels &levels, doub
   return std::fabs(e - at) > kClickUs * _us ? at : e;
 }
 
-LineClock::Step LineClock::follow(double at, double due, double len, double T) {
+LineClock::Step LineClock::follow(double at, double due, double len, double T, double trust) {
   // (a sixteenth of a sample at a time, whatever the pulse's length: one that something ran into does not move it)
   _len = _len > 0 ? _len + std::clamp(len - _len, -1.0, 1.0) / 16 : len;
   const double err = at - due, moved = kMovedUs * _us;
   const int side = err >= moved ? 1 : err <= -moved ? -1 : 0;
   _moved = side * _moved > 0 ? _moved + side : side;
   if (std::abs(_moved) == kMovedLines) _taken = 0;
-  double a = std::clamp(4.0 / ++_taken, kLeast, kMost), b = std::min(a * a / 4, kMostPeriod);
-  if (_taken > kSettled) {
-    // (this line has found its hsync, and is counted only when it has ended)
-    const double share = _share + (1 - _share) / kShareLines, worth = std::max(2 * share - 1, 0.0), w2 = worth * worth;
-    a *= w2, b *= w2 * w2;
-  }
+  const double a = std::clamp(4.0 / ++_taken, kLeast * trust * trust, kMost), b = std::min(a * a / 4, kMostPeriod);
   return {due + a * err, T + b * std::clamp(err, -moved, moved)};
 }
 
