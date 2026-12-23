@@ -421,10 +421,16 @@ and up to four weaker signals were looked at and passed over.
 **Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC, PAL or an HDZero mode the
 decoder takes has locked (`VideoStd`, `RadioStatus.kt`: the HDZero modes of one raster and rate are one; the clip's
 rasters for each are `DvrFormat.sizes`).
-The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
+The DVR tab's Auto-record (off by default) starts and stops clips on the signal (`DvrControl.kt`). The UI's status
 poll requires a second of continuous lock to auto-start. The renderer publishes a generation
-when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
-the clip. A manual stop or encoder failure suppresses another automatic attempt on the same feed. With
+when a picture arrives or starts fading to its no-signal card (no frame for 1.2 s), so a loss between polls still
+restarts that second. Auto-record makes one clip of a reception. Both are over once the picture has been away for 10 s,
+at once when it is back in another standard or HDZero mode, and when the radio sends it elsewhere (below; opening the
+adapter again after a USB fault is that too, though it takes only seconds). Until then the clip goes on through every
+loss, and one that was stopped by hand or failed is not followed by another. The 10 s count from when the picture
+leaves the screen. For analog that can be 5 s after the signal has gone, as the decoder coasts (`DecoderOpts::coast_s`),
+and the snow of those seconds is in the clip. After it nothing goes into the encoder, and the pictures have their
+capture times: a player holds the last one over a gap, and a clip stopped during a loss ends with its last picture. With
 Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
 Movies/fpvDROID (MediaStore; the app asks for no media permission, so only the clips this install made)
 when it opens, when the app comes back and after each save, and its Open shows the folder in the phone's
@@ -1802,7 +1808,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
   `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
-  `DvrFolder` (the clips' folder: counted, opened).
+  `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup` (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
@@ -1853,7 +1859,8 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK.
+gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
+published as the latest release. Only builds signed with the release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,

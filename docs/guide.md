@@ -12,6 +12,7 @@ What the settings do, what the figures on the screen mean, and the finer points 
 - [DVR tab](#dvr-tab)
 - [HDZero in detail](#hdzero-in-detail)
 - [How the app looks after the adapter](#how-the-app-looks-after-the-adapter)
+- [New versions](#new-versions)
 
 ## Full screen figures
 
@@ -137,14 +138,17 @@ clip. So does a nearly full phone: with less than 300 MB free a clip ends, and n
 
 | Setting | What it does | Default |
 |---|---|---|
-| Auto-record | Starts a clip after one second of stable video, and saves it when the picture is lost | Off |
+| Auto-record | Starts a clip after one second of stable video, and saves it when the picture has been lost for 10 seconds | Off |
 | HDZero: Record OSD | Records the flight controller's OSD in HDZero clips. Off, it is only on the screen. A clip under way keeps what it started with | On |
 | Quality | Low, Balanced, Best or a custom bitrate. The menu shows what each comes to in Mb/s for the feed you are watching | Balanced |
 | Keep recordings | The most space the clips may take: 1, 5 or 20 GB, or your own limit. After each clip is saved, the oldest are deleted until the rest fit. The newest is always kept | All |
 | Recordings | How many clips there are, their size and length, and the free space on the phone. Open shows the folder | |
 
-Auto-record starts a new clip each time the signal returns. To keep one clip going through short dropouts, leave it off
-and use the record button. If you stop a clip by hand, Auto-record waits for a new feed.
+With Auto-record on, a dropout of up to 10 seconds stays in the same clip. When you play it, the picture stands still
+there (on analog after a few seconds of snow). After a longer one the clip is saved, and the next stable video starts a
+new one. To keep one clip going through dropouts of any length, leave Auto-record off and use the record button. If you
+stop a clip by hand, Auto-record starts no other until the app tunes to a channel again or the picture has been lost for
+10 seconds.
 
 Choosing a limit below what the clips already take asks before deleting anything. Only clips made by this install of
 the app are counted or deleted.
@@ -210,3 +214,14 @@ there is something to report.
 - The app lets go of the adapter as soon as the screen goes off, or after 30 seconds behind another app, and opens it
   again when you return. It powers the adapter's chip down as it lets go, so one left plugged in does not keep drawing
   from the battery.
+
+## New versions
+
+Each time the app starts it asks GitHub whether a newer release is out, and says so over the menu if there is one:
+
+- **Update** downloads it in the phone's browser. Open the download to install it; your settings are kept.
+- **Skip this version** says no more of that one. The next release is told of again.
+- The cross closes it until the next start.
+
+It never comes up over the full screen picture, and without a network nothing is said. The question to GitHub is the only
+thing the app uses the network for, and nothing about you or the phone is in it.
