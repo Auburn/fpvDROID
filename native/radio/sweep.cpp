@@ -20,7 +20,8 @@ void Sweep::start(double lo_hz, double hi_hz) {
   _passes = 0;
 }
 
-StepFindings StepAnalysers::step(const std::vector<cf> &iq, double fs, double centre_hz, double edge_hz) {
+StepFindings StepAnalysers::step(const std::vector<cf> &iq, double fs, double centre_hz, double edge_hz,
+                                 bool in_a_row) {
   StepFindings f;
   f.centre_hz = centre_hz;
   f.fs = fs;
@@ -29,7 +30,7 @@ StepFindings StepAnalysers::step(const std::vector<cf> &iq, double fs, double ce
   _psd.add(iq.data(), iq.size());
   f.spectrum = smooth_db(_psd.db(), fs / _psd.size());
   _grid.build(iq.data(), iq.size(), fs, edge_hz);
-  f.digital = _digital.step(f.spectrum, _grid, centre_hz, edge_hz);
+  f.digital = _digital.step(f.spectrum, _grid, centre_hz, edge_hz, in_a_row);
   // the bins handed on reach half a step either side: a pass measures every frequency once
   f.bursts = measure_bursts(_grid, centre_hz, Sweep::kStep / 2);
   return f;

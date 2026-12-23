@@ -19,11 +19,13 @@ namespace kp {
 // The DSP thread's alone. The capture is kept as int16 pairs: a scan step's 90 ms at 40 MS/s is 3.6 M samples.
 class Steps {
 public:
-  static constexpr int kSettleBanks = 40;  // ~8 ms after a retune
+  static constexpr int kSettleBanks = 40;  // ~8 ms after a retune, at 40 MS/s in a row
+  static constexpr int kSettleSlow = 5;    // ... as long on a USB 2 link, in bursts or at 5 MS/s
   static constexpr int kRestarts = 8;
 
-  // A plan from its first step, each step's capture `need` samples to begin with (plan: at least one step).
-  void start(std::vector<double> plan, size_t need);
+  // A plan from its first step, each step's capture `need` samples to begin with (plan: at least one step), after
+  // `settle` banks let go by.
+  void start(std::vector<double> plan, size_t need, int settle = kSettleBanks);
   // On to the next step. False: that was the last. Either way the capture stays the last step's (iq(), centre_hz())
   // until the next step's first bank.
   bool next();
@@ -47,6 +49,7 @@ private:
   std::vector<double> _plan;
   size_t _at = 0;
   size_t _first_need = 0, _need = 0;
+  int _settle_banks = kSettleBanks;
   int _settle = -1;  // banks still to let go by; < 0: the step's first bank is still to come
   int _restarts = 0;
   BankOrder _order;  // the banks given to take()

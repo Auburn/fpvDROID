@@ -55,8 +55,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         REOPENING,    // the same, at once, because the USB data path wedged or the adapter stopped answering while
                       // still plugged in ([message] says which): a gap of a few seconds that fixes itself, not
                       // trouble to open the menu for unless it ends anywhere but in RUNNING
-        RUNNING,
-        USB2,         // on a link too slow for video ([switchSpent]: and no way to a faster one but to plug it in again)
+        RUNNING,      // on USB 3, or on USB 2 where that is all there is ([usb2])
         WAITING,      // something failed; trying again shortly ([message] says what)
         FAILED,       // something failed that trying again by itself will not fix ([message])
     }
@@ -93,13 +92,12 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     private var switchRequests = 0
     private var switchDeadline = 0L
     /**
-     * At [State.USB2]: the adapter has been asked for USB 3 since it got power, and is back without it. The chip
-     * remembers that until it is unplugged and will not try again, so nothing here can ([retryNow] included), and
-     * no radio was started. Otherwise the switch could not say what the link is, and the radio, once open, said USB 2.
+     * The radio last came up on a USB 2 link: analog in black and white, no HDZero (native/dsp/unfold.h). The adapter
+     * was asked for USB 3 first, and its chip remembers that until it is unplugged: only plugging it in again makes it
+     * try once more.
      */
-    val switchSpent get() = spentDevice != null
-    /** The device [switchSpent] is about, by its name. */
-    private var spentDevice: String? = null
+    var usb2 = false
+        private set
     /** When the data path wedged, over the last [WEDGE_WINDOW_MS] (elapsedRealtime). */
     private val wedges = ArrayDeque<Long>()
     /** When the adapter stopped answering and was opened again at once, over the same window. */
@@ -158,12 +156,8 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     /** The user asked for another go (a tap on the status). */
     fun retryNow() {
         when (state) {
-            State.DENIED, State.WAITING, State.FAILED, State.USB2, State.NO_ADAPTER -> {
+            State.DENIED, State.WAITING, State.FAILED, State.NO_ADAPTER -> {
                 ui.removeCallbacks(retry)
-                if (state == State.USB2) {   // on a slow link, the radio open or not: let go, and through the switch again
-                    giveUpAdapter()
-                    state = State.NO_ADAPTER
-                }
                 askedFor = null
                 switchRequests = 0
                 connect(force = true)
@@ -198,7 +192,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
 
     private fun connect(force: Boolean = false) {
         if (!started) return
-        if (opening || state == State.RUNNING || state == State.USB2) return
+        if (opening || state == State.RUNNING) return
         if (state == State.DENIED && !force) return
         open(State.OPENING)
     }
@@ -209,7 +203,6 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
      */
     private fun open(bringUp: State, note: String = "") {
         ui.removeCallbacks(retry)
-        spentDevice = null
         val d = plugged()
         if (d == null) {
             // gone because it is coming back as a USB 3 device? then keep saying so until the deadline
@@ -268,27 +261,15 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                 return@execute
             }
             linkReport(c)
-            if (sw.startsWith("already_tried")) {
-                // The chip only answers this on a link that is not USB 3, with its record of having been asked
-                // before: the link is USB 2 and stays so. Nothing can use a radio there (video needs USB 3), so
-                // none is started: the bring-up takes two to five seconds to say what is known already.
-                engine.log("link: USB 2, and the adapter was already asked for USB 3: the radio is not started")
-                ui.post {
-                    if (gen != generation) return@post
-                    spentDevice = d.deviceName
-                    set(State.USB2, why = "usb3 switch: $sw")
-                }
-                return@execute
-            }
             holder = me   // from here on the native radio is ours to close
             val err = engine.open(fd)
-            val fast = err.isEmpty() && engine.superspeed()
+            val slow = err.isEmpty() && !engine.superspeed()
             ui.post {
                 if (gen != generation) return@post   // unplugged meanwhile: the close queued behind us tidies up
                 when {
                     err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
-                    !fast -> set(State.USB2)
                     else -> {
+                        usb2 = slow
                         // failures is not forgotten yet: a radio that opens and then never streams is still failing
                         lastBanks = -1
                         banksMovedAt = SystemClock.elapsedRealtime()
@@ -526,13 +507,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                     engine.log("adapter attached")
-                    // At USB 2 with the switch spent, the advice was to plug the adapter in again, and a device
-                    // other than the one in hand is that: start over, whether or not the unplugging before it was
-                    // seen (a detach is not believed while Android still lists the device, and here no radio would
-                    // die to tell). The one in hand, announced late, changes nothing.
-                    if (switchSpent && state == State.USB2) {
-                        if (d.deviceName != spentDevice) retryNow()
-                    } else if (state != State.RUNNING && !opening) connect(force = true)
+                    if (state != State.RUNNING && !opening) connect(force = true)
                 }
             }
         }
@@ -566,6 +541,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         const val STALL_MS = 4000L
         const val SLOW_OPEN_MS = 25000L
         const val MAX_SWITCH_REQUESTS = 2   // a link without USB 3 lines would otherwise bounce for ever
+        const val USB2_MSPS = 5             // what a watch streams at on USB 2 (native/dsp/unfold.h's kFs)
         const val WEDGE_WINDOW_MS = 120000L
         const val WEDGE_ADVICE_COUNT = 3    // wedges within WEDGE_WINDOW_MS before the note says what to try
         const val LOSS_REOPENS = 3          // reopens at once within WEDGE_WINDOW_MS for an adapter that stopped answering

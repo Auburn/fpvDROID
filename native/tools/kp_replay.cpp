@@ -460,7 +460,7 @@ int main(int argc, char **argv) {
   // recording with whatever --cnr, --fade, --fades and --flash make of it (a weaker signal is a noisier stream, and
   // one too noisy is left as it came). Not on a recording moved by --mix: its DC point is no longer in the stream's
   // middle.
-  const bool undo_dc = undc_asked.value_or(meta.from_app && mix == 0 && std::fabs(offset) < DcRestore::kNearHz);
+  const bool undo_dc = undc_asked.value_or(meta.from_app && fs >= 20e6 && mix == 0 && std::fabs(offset) < DcRestore::kNearHz);
   DcRestore dc(fs);
   if (undc_us > 0) dc.set_tau(undc_us * 1e-6);
   dc.measure(!undc_fixed);

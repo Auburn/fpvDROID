@@ -476,6 +476,36 @@ static void steps_take_inserted_steps_next() {
   CHECK(s.size() == 1);
 }
 
+// A step lets as many banks go by as it is told to: on a USB 2 link they come nine times more slowly.
+static void steps_settle_as_told() {
+  const auto bank = std::vector<cf>(100, cf(1, 0));
+  Steps s;
+  s.start({5650e6}, 200, Steps::kSettleSlow);
+  int banks = 0;
+  for (uint64_t seq = 0; seq < 50 && !s.take(bank, seq, 1, 5650e6); seq++) banks++;
+  CHECK(banks == Steps::kSettleSlow + 1);  // (and the second of the two it is made of ends it)
+}
+
+// What a scan in bursts tunes to: each signal once, as the step that saw it strongest had it, the strongest first, and
+// no more than kMost of them.
+static void candidates_of_a_scan_in_bursts() {
+  const auto hump = [](double off, float snr) { return Hump{off, 12e6, snr - 80, snr}; };
+  ScanCandidates c;
+  CHECK(c.pick().empty());
+  c.add(5910e6, {hump(7e6, 30)});                    // R8 at 5917
+  c.add(5930e6, {hump(-12.5e6, 34), hump(9e6, 12)});  // again, stronger, and another at 5939
+  c.add(5770e6, {hump(-1e6, 20)});
+  auto v = c.pick();
+  CHECK(v.size() == 3 && v[0].hz == 5917.5e6 && v[0].hump.snr_db == 34 && v[1].hz == 5769e6 && v[2].hz == 5939e6);
+  c.add(5910e6, {hump(8e6, 25)});  // seen again weaker: as it was
+  CHECK(c.pick().size() == 3 && c.pick()[0].hz == 5917.5e6);
+  for (int i = 0; i < 20; i++) c.add(5400e6 + i * 10e6, {hump(0, 5 + static_cast<float>(i) / 10)});
+  v = c.pick();
+  CHECK(v.size() == ScanCandidates::kMost && v[0].hz == 5917.5e6 && v.back().hump.snr_db < v.front().hump.snr_db);
+  c.clear();
+  CHECK(c.pick().empty());
+}
+
 int main() {
   pilots_seen_again();
   pilots_a_scan_starts_empty();
@@ -500,6 +530,8 @@ int main() {
   no_extra_step_for_a_signal_too_wide();
   the_scan_sees_every_channel_whole();
   steps_take_inserted_steps_next();
+  steps_settle_as_told();
+  candidates_of_a_scan_in_bursts();
   std::fprintf(stderr, "kp_scan_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

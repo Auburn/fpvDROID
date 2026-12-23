@@ -200,7 +200,7 @@ class FakeEngine : Engine, Recorder {
         if (next > 0) {
             watchHz = next
             watchHdz = hdz
-            mode = "watch"
+            mode = if (hdz && !superspeed) "idle" else "watch"
         } else {
             mode = "idle"
         }
@@ -270,7 +270,7 @@ class FakeEngine : Engine, Recorder {
         if (!isOpen) return
         watchHz = hz
         watchHdz = hdzero
-        mode = "watch"
+        mode = if (hdzero && !superspeed) "idle" else "watch"   // (USB 2 carries no HDZero: the radio waits)
     }
 
     @Synchronized override fun idle() {

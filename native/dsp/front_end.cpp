@@ -9,13 +9,16 @@
 #include "half.h"
 #include "half_demod.h"
 #include "log.h"
+#include "unfold.h"
 #include "video.h"
 
 namespace kp {
 
 FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p,
                    PictureKeeper keep)
-    : _fs_in(fs_in), _fs_out(fs_in >= 40e6 ? fs_in / 2 : fs_in), _decimate(fs_in >= 40e6), _picture(p) {
+    : _fs_in(fs_in), _fs_out(fs_in == Unfolder::kFs ? fs_in * Unfolder::kUp : fs_in >= 40e6 ? fs_in / 2 : fs_in),
+      _decimate(fs_in >= 40e6), _picture(p) {
+  if (fs_in == Unfolder::kFs) _unfold = std::make_unique<Unfolder>(shift_hz / 1e6);
   for (int i = 0; i < kHb; i++) {
     const int k = i - kHb / 2;
     const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
@@ -30,7 +33,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   }
   _dec = AnalogDecoder::make(_fs_out, std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) {
+  if (o.channel_filter && o.hold && !_unfold) {
     _chan = std::make_unique<ChannelFilter>(_fs_out, fs_in, shift_hz, o.channel_filter_in, in16);
     _track = std::make_unique<CarrierTrack>(_fs_out, in16);
     static_assert(kTab <= CarrierTrack::kMost && kPast >= CarrierTrack::kKept);
@@ -41,7 +44,8 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
 #endif
   _half = _half_demod || (_chan && in16);
   KP_LOGI("video: the %s in %s floats",
-          !_half         ? "front end"
+          _unfold        ? "front end, unfolding a USB 2 link's stream,"
+          : !_half       ? "front end"
           : !_half_demod ? "front end's channel filter"
           : _chan        ? "front end's mixer, halfband, channel filter and discriminator"
                          : "front end's mixer, halfband and discriminator",
@@ -86,10 +90,11 @@ void FrontEnd::decode(const Demodulated &b) {
     _dec->lost(to - from);
     at = to;
   };
-  lose({0, std::exchange(_lost_ahead, 0)});
+  lose(std::exchange(_lost_ahead, {}));
   for (const Demodulated::Stretch &s : b.holes) {
     lose(s);
-    if (s.to > b.d.size()) _lost_ahead = s.to - b.d.size();
+    const size_t end = b.d.size();  // (an output that is late may have all of the stretch in the next block)
+    if (s.to > end) _lost_ahead = {std::max(s.from, end) - end, s.to - end};
   }
   decode_to(b.d.size());
 }
@@ -99,10 +104,15 @@ void FrontEnd::decode(const Demodulated &b) {
 // kHistory outputs before each and the output itself, the discriminator's the one before, and what follows a weak
 // signal's carrier between the two has a reach of its own (CarrierTrack::kReach).
 Demodulated::Stretch FrontEnd::reached(size_t from, size_t to) const {
+  if (_unfold) return Unfolder::reached(from, to);
   const size_t k = _decimate ? 2 : 1;
   return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1 +
                         (_track ? CarrierTrack::kReach : 0)};
 }
+
+size_t FrontEnd::outputs(size_t n) const { return _unfold ? n * Unfolder::kUp : _decimate ? (n + 1) / 2 : n; }
+
+double FrontEnd::late_s() const { return _unfold ? Unfolder::kLateS : 0; }
 
 void FrontEnd::feed(const cf *xs, size_t n) {
   demod(xs, n, _fed);

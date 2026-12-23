@@ -643,138 +643,116 @@ class UsbLinkScenariosTest : AppHarness() {
     }
 
     // ------------------------------------------------------------------------------------------ 7. USB 2
-    /** Plugged in at USB 2, asked for USB 3, and back at USB 2: the cable or the port has no USB 3 lines. */
-    private fun backAtUsb2AfterTheSwitch(): android.hardware.usb.UsbDevice {
-        saveChannel(5760, 'F')
+    /** Plugged in at USB 2, asked for USB 3, and back at USB 2: the phone, the cable or a hub has no USB 3 lines. */
+    private fun backAtUsb2AfterTheSwitch(channel: Int = 5760, hdzero: Boolean = false): android.hardware.usb.UsbDevice {
+        if (channel > 0) saveChannel(channel, 'F')
+        Settings(app).hdzero = hdzero
         fake.superspeed = false
-        fake.switchResults += listOf("requested", "already_tried")
+        fake.switchResults += "requested"
+        fake.switchResult = "already_tried"
         val d = adapter()
         plug(d, broadcast = false)
         launch()
-        assertEquals(State.SWITCHING, link.state)
+        assertEquals("USB 3 first", State.SWITCHING, link.state)
         unplug(d)   // re-enumeration
         settle()
         val back = adapter()
         plug(back)
-        assertEquals(State.USB2, link.state)
+        assertEquals(State.RUNNING, link.state)
+        assertTrue(link.usb2)
+        advance(300)
         return back
     }
 
     @Test
-    fun usb2AfterTheSwitchWasTriedStartsNoRadioAndSaysToPlugItInAgain() {
+    fun backAtUsb2TheRadioWatchesThereAndTheSignalTabSaysWhatThatLeavesOut() {
         backAtUsb2AfterTheSwitch()
-        advance(300)
-        assertEquals("USB 2 link", headline)
-        assertEquals(str(R.string.status_usb2_replug), detail)
-        assertEquals("nothing to try again: the chip does not switch twice", "", action)
-        assertEquals("usb3 switch: already_tried", link.cause)
-        assertTrue(statsText(), statsText().contains("usb3 switch: already_tried"))
-        assertEquals("no bring-up for a link nothing can use", 0, fake.count("open"))
-        assertEquals(0, fake.count("close"))
-        assertEquals(0, fake.count("watch"))
-        assertEquals(0, fake.count("scan"))
-        assertTrue(logged().toString(), logged().any { it.contains("the radio is not started") })
-        advance(10000)   // and nothing is tried by itself
-        assertEquals(State.USB2, link.state)
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+        assertEquals("F2 · 5760 MHz", headline)
+        assertTrue(statsText(), statsText().startsWith(str(R.string.usb2_advice) + "\nUSB 2"))
+        advance(10000)   // and it stays up, on what the chip will not try again
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(1, fake.count("open"))
         assertEquals(2, fake.count("usb3Switch"))
     }
 
     @Test
-    fun usb2AfterTheSwitchWasTriedIsNotStartedOverByItsOwnAttachBroadcastComingLate() {
+    fun backAtUsb2OnTheFirstRunItScansAsOnUsb3() {
+        backAtUsb2AfterTheSwitch(channel = 0)
+        assertEquals(1, fake.count("scan"))
+    }
+
+    /** An HDZero channel on USB 2 says what is missing, whatever else is on the air there. */
+    @Test
+    fun anHdzeroChannelOnUsb2SaysItNeedsUsb3AndShowsNoAnalogPicture() {
+        fake.locked = true   // an analog VTX on that very channel
+        backAtUsb2AfterTheSwitch(hdzero = true)
+        fun says() = assertEquals(listOf("HDZero F2 · 5760 MHz", str(R.string.hdzero_needs_usb3)), listOf(headline, detail))
+        says()
+        assertEquals("nothing is watched", "idle", fake.mode)
+        advance(3000)
+        says()
+    }
+
+    @Test
+    fun backAtUsb2ItsOwnAttachBroadcastComingLateChangesNothing() {
         // the switch watch can find the adapter back on the bus before Android's broadcast says so
         val back = backAtUsb2AfterTheSwitch()
         app.sendBroadcast(android.content.Intent(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED)
             .putExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE, back))
         settle()
-        assertEquals(State.USB2, link.state)
+        assertEquals(State.RUNNING, link.state)
         assertEquals("not asked again", 2, fake.count("usb3Switch"))
-        assertEquals(0, fake.count("open"))
+        assertEquals(1, fake.count("open"))
+    }
+
+    /** A new plug-in on lines that carry USB 3 is asked for it again, and comes back fast. */
+    private fun plugIntoAGoodCable() {
+        fake.superspeed = true
+        fake.switchResults += "requested"
+        fake.switchResult = "not_needed"
+        val e = adapter()
+        plug(e)
+        advance(300)   // (where the unplugging was not seen, the radio's end is what tells)
+        assertEquals(State.SWITCHING, link.state)
+        unplug(e)
+        settle()
+        plug(adapter())
+        advance(300)
+        assertEquals(State.RUNNING, link.state)
+        assertFalse(link.usb2)
+        assertFalse(statsText(), statsText().contains(str(R.string.usb2_advice)))
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
     }
 
     @Test
-    fun usb2AfterTheSwitchWasTriedThenAGoodCableSwitchesAndWatches() {
+    fun usb2ThenPluggedIntoAGoodCableSwitchesAndWatches() {
         val d = backAtUsb2AfterTheSwitch()
         unplug(d)
         settle()
         assertEquals(State.NO_ADAPTER, link.state)
-        assertEquals("no radio was open: none is closed", 0, fake.count("close"))
-        // a cable with USB 3 lines: a new plug-in is asked again, and comes back fast
-        fake.superspeed = true
-        fake.switchResults += "requested"
-        val e = adapter()
-        plug(e)
-        assertEquals(State.SWITCHING, link.state)
-        unplug(e)
-        settle()
-        plug(adapter())
-        assertEquals(State.RUNNING, link.state)
-        assertEquals(1, fake.count("open"))
-        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+        plugIntoAGoodCable()
     }
 
     @Test
-    fun usb2AfterTheSwitchWasTriedAndPluggedInAgainStartsOverEvenIfTheUnpluggingWasNeverSeen() {
+    fun usb2ThenPluggedIntoAGoodCableSwitchesEvenIfTheUnpluggingWasNeverSeen() {
         val d = backAtUsb2AfterTheSwitch()
-        unplug(d, broadcast = false)   // no detach broadcast comes
-        fake.superspeed = true
-        fake.switchResults += "requested"
-        val e = adapter()
-        plug(e)                        // the attach broadcast does
-        assertEquals(State.SWITCHING, link.state)
-        unplug(e)
-        settle()
-        plug(adapter())
-        assertEquals(State.RUNNING, link.state)
-        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+        unplug(d, broadcast = false)   // no detach broadcast comes: the radio dies
+        fake.rxState = "lost"
+        plugIntoAGoodCable()
     }
 
     @Test
-    fun usb2AfterTheSwitchWasTriedIsFoundAgainAfterTheBackgroundWithoutABringUp() {
+    fun usb2IsFoundAgainAfterTheBackgroundWithoutAnotherSwitch() {
         backAtUsb2AfterTheSwitch()
-        fake.switchResult = "already_tried"
         controller.pause().stop()
         advance(MainActivity.BACKGROUND_CLOSE_MS + 500)
         assertFalse(link.started)
-        assertEquals("no radio was open: none is closed", 0, fake.count("close"))
         controller.restart().resume()
         settle()
-        assertEquals(State.USB2, link.state)
-        advance(300)
-        assertEquals(str(R.string.status_usb2_replug), detail)
-        assertEquals(0, fake.count("open"))
-        assertEquals(0, fake.count("close"))
-    }
-
-    // Where the switch could not say what the link is, the radio is opened and says USB 2: these two.
-    @Test
-    fun usb2LinkSaysSoAndTunesNothing() {
-        saveChannel(5760, 'F')
-        fake.superspeed = false
-        plug(adapter(), broadcast = false)
-        launch()
-        assertEquals(State.USB2, link.state)
-        advance(300)
-        assertEquals("USB 2 link", headline)
-        assertTrue(detail, detail.contains("USB 3"))
-        assertEquals("Try again", action)
-        assertEquals(0, fake.count("watch"))
-        assertEquals(0, fake.count("scan"))
-    }
-
-    @Test
-    fun usb2TryAgainReopensTheAdapter() {
-        fake.superspeed = false
-        plug(adapter(), broadcast = false)
-        launch()
-        assertEquals(State.USB2, link.state)
-        advance(300)
-        assertEquals("Try again", action)
-        fake.superspeed = true
-        tapStatus()
-        advance(300)
-        assertEquals("the tap closes the adapter", 1, fake.count("close"))
-        assertEquals("... and opens it again; state ${link.state}, calls ${fake.radioCalls()}", 2, fake.count("open"))
         assertEquals(State.RUNNING, link.state)
+        assertTrue(link.usb2)
+        assertEquals("opened, closed in the background, opened again", listOf(2, 1), listOf(fake.count("open"), fake.count("close")))
     }
 
     // ------------------------------------------------------------------------------------------ 8. unplug

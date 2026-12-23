@@ -65,6 +65,8 @@
     <!-- the channel's frequency ("5769"), and how far the VTX is from it, as measured: a signed number ("+0.3", "−1.2",
          "±0.0") -->
     <string name="info_mhz">%1$s MHz</string>
+    <!-- in the offset's place, in red, while the adapter is on a USB 2 link (which does not measure it) -->
+    <string name="info_usb2" translatable="false">USB 2.0</string>
     <!-- an antenna's signal over noise -->
     <string name="info_antenna_a">A %1$s dB</string>
     <string name="info_antenna_b">B %1$s dB</string>
@@ -379,10 +381,10 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
-    <string name="status_usb2">USB 2 link</string>
-    <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
-    <!-- on a USB 2 link that the adapter was already asked to leave -->
-    <string name="status_usb2_replug">Video needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, use a USB 3 OTG adapter or cable, with no hub.</string>
+    <!-- the radio runs on a USB 2 link, having asked the adapter for USB 3 first. On the Signal tab, over the figures: -->
+    <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <!-- ... and on the status line, with an HDZero channel picked: -->
+    <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <string name="status_working">Working</string>
     <string name="status_scanning">Scanning</string>
     <string name="status_scanning_detail">Looking for video on every channel.</string>
@@ -393,6 +395,8 @@
     <string name="status_starting">Starting…</string>
     <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
     <string name="status_black_and_white">black and white</string>
+    <!-- ... on a USB 2 link, which has no room for the colour -->
+    <string name="status_black_and_white_usb2">black and white (USB 2)</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
     <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>
