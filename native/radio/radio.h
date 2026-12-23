@@ -296,7 +296,7 @@ private:
   Sweep _sweep;       // the span and the passes of the sweep asked for last
   bool _superspeed = false, _open = false;
   Usb2 _usb2 = Usb2::Folded;  // set_usb2()
-  int _slowest_sel = 4;       // on USB 2: the rate_sel the link was measured to carry without gaps (RxCaps)
+  int _slowest_sel = 4;       // on USB 2: the rate_sel streamed without gaps, 5 MS/s (RxCaps, need_continuous())
   std::string _chip;
 
   // bank queue

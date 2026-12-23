@@ -17,6 +17,7 @@
 
 #include <unistd.h>
 
+#include "receiver.h"
 #include "stream88xx.h"
 
 using wsdr::BankAssembler;
@@ -1644,6 +1645,24 @@ static void link_back() {
   }) && asked == 2);
 }
 
+// A USB 2 link's shipping time at open: a slow moment of the host does not count, a link that is slow does, and one that
+// reads well is measured once.
+static void link_measured_again() {
+  const auto measured = [](std::vector<double> runs, size_t used) {
+    size_t n = 0;
+    const double least = wsdr::least_ship_us(1498, [&] { return n < runs.size() ? runs[n++] : 1e9; });
+    CHECK(n == used);
+    return least;
+  };
+  CHECK(measured({1470, 9000}, 1) == 1470);
+  CHECK(measured({1498, 9000}, 1) == 1498);
+  CHECK(measured({2900, 1480, 9000}, 2) == 1480);
+  CHECK(measured({1500, 31000, 1475, 9000}, 3) == 1475);
+  CHECK(measured({1740, 1735, 1760, 1400}, 3) == 1735);  // (a slow link: no fourth)
+  CHECK(measured({0, 1470}, 1) == 0);                    // it did not run: not measured
+  CHECK(measured({2900, 0, 1470}, 2) == 2900);           // ... the second time: the first counts
+}
+
 int main() {
   if (!std::getenv("KP_STREAM_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   whole_stream();
@@ -1669,6 +1688,7 @@ int main() {
   still_ends_the_run();
   nearly_all_lost();
   link_back();
+  link_measured_again();
   spells(20261210, 200, 13, false, Layout::Continuous);
   spells(1, 100, 17, true, Layout::Continuous);
   spells(2, 100, 17, true, Layout::Gapped);

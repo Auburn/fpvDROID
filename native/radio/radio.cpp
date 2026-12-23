@@ -102,6 +102,8 @@ void Radio::open(int fd) {
   s.agc = false;  // never the chip's own gain control (gain_control.h)
   s.gain_db = GainControl::kScan;
   s.depth = posted_transfers(false);  // (no watch's stream yet)
+  // USB 2: however slow the link measures. What is under 5 MS/s makes no picture (unfold.h), blocks lost on the way do.
+  rx->need_continuous(Unfolder::kFs);
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
   rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
   const auto caps = rx->caps();
@@ -746,10 +748,6 @@ bool Radio::scan_progress(const std::vector<Pilot> &found, size_t before) {
 // The last part of a scan on a USB 2 link: each signal its plan saw whole tuned to, for its lines (ScanCandidates).
 bool Radio::start_folded_steps() {
   _folded_try = _candidates.pick();
-  if (wsdr::Receiver::rate_of(_slowest_sel) < Unfolder::kFs) {
-    KP_LOGW("scan: the link carries %.1f MS/s: too few to look for video in", wsdr::Receiver::rate_of(_slowest_sel) / 1e6);
-    _folded_try.clear();
-  }
   {
     std::lock_guard<std::mutex> l(_m);
     _scan_analog_n = _steps.size();

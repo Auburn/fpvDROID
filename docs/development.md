@@ -346,8 +346,9 @@ change can be judged as it is made.
 **State: in a test app only** (`gradle assembleDebug -Pusb2test`: `com.fpvdroid.app.usb2`, `UsbLink.watchOnUsb2`), which
 never asks the adapter for USB 3. The usual app still says "USB 2 link" and starts no radio there.
 
-USB 2 carries 5 MS/s of the adapter's samples in a row (40 MB/s; `Receiver::open` measures the link), or more of them in
-bursts, a bank of 8192 at a time: about 12 % of the time at 40 MS/s.
+USB 2 carries 5 MS/s of the adapter's samples in a row (40 MB/s), or more of them in bursts, a bank of 8192 at a time:
+about 12 % of the time at 40 MS/s. `Receiver::open` measures the link, but 5 MS/s it stays however slow that reads
+(`need_continuous`, patches/README.md): under it there is no picture to be made, and with blocks lost on the way there is.
 
 **The picture** (`native/dsp/unfold.h`, behind `FrontEnd` where the stream is 5 MS/s). An analog signal swings over 7 to
 8 MHz. Through the chip's 5 MHz filter, wifi-sdr's own pick at this rate, most of that is lost and the picture falls to
