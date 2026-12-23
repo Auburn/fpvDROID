@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.widget.ImageButton
 import android.widget.TextView
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,26 +16,53 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowToast
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The pop-up at the app's start that says a newer release is out ([UpdatePopup]), against stand-ins for GitHub's answer. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class UpdateScenariosTest : MenuScenarioSteps() {
-    private fun logged() = fake.calls("log").map { it.args[0] as String }.filter { it.startsWith("update: ") }
+    @After
+    fun noStandIn() {
+        LatestRelease.standIn = null
+    }
 
-    /** The app starts afresh while GitHub's answer is [json]; back once it has been dealt with. The pop-up, if it is up. */
-    private fun start(json: () -> String): AlertDialog? {
-        LatestRelease.standIn = LatestRelease(json)
-        ShadowAlertDialog.reset()
-        fake.clearCalls()
+    /** GitHub's answer to the app's next start: the page its link leads to, or what it throws. It comes with [give]. */
+    private inner class Answer(page: () -> String) {
+        private val asker = CompletableFuture<Thread>()
+        private val given = CountDownLatch(1)
+
+        init {
+            ShadowAlertDialog.reset()
+            LatestRelease.standIn = LatestRelease {
+                asker.complete(Thread.currentThread())
+                given.await()
+                page()
+            }
+        }
+
+        /** Back once it has been dealt with: the thread that asked is done, and the main looper with what came of it. */
+        fun give() {
+            given.countDown()
+            asker.get(5, TimeUnit.SECONDS).join()
+            settle()
+        }
+    }
+
+    private fun pageOf(tag: String) = "https://github.com/Auburn/fpvDROID/releases/tag/$tag"
+
+    /** The app starts afresh, and GitHub's link leads to [page]: the pop-up, if it is up. */
+    private fun start(page: () -> String): AlertDialog? {
+        val answer = Answer(page)
         launch()
-        waitUntil("GitHub's answer dealt with") { logged().isNotEmpty() }
-        settle()
+        answer.give()
         return popup()
     }
 
-    private fun startWith(tag: String) = start { """{"tag_name": "$tag", "draft": false, "prerelease": false, "body": "Notes"}""" }
+    private fun startWith(tag: String) = start { pageOf(tag) }
 
     private fun popup(): AlertDialog? = ShadowAlertDialog.getLatestAlertDialog()?.takeIf { it.isShowing }
 
@@ -103,29 +131,54 @@ class UpdateScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun nothingIsSaidWithoutAnAnswerThatCanBeRead() {
-        assertNull(start { throw java.io.IOException("no network") })
+        assertNull(start { throw IOException("no network") })
         leave()
-        assertNull(start { "<html>Sign in to this Wi-Fi</html>" })
+        assertNull(start { "https://hotel.example/sign-in" })
     }
 
-    /** As the rolling main build's: no version of the app, so none to compare. */
+    /** The rolling main build's tag is no version, and a project without a release has its link lead to the list of them. */
     @Test
-    fun aTagThatIsNoVersionIsNoRelease() {
-        assertNull(Release.parse("""{"tag_name": "main-latest"}"""))
-        assertNull(Release.parse("{}"))
-        assertEquals(Release("1.12.3", 11203), Release.parse("""{"tag_name": "v1.12.3"}"""))
+    fun aPageThatIsNoVersionsIsNoRelease() {
+        assertNull(Release.at(pageOf("main-latest")))
+        assertNull(Release.at("https://github.com/Auburn/fpvDROID/releases"))
+        assertEquals(Release("1.12.3", 11203), Release.at(pageOf("v1.12.3")))
+    }
+
+    /** The tests' own build, for one: Android would refuse the update, so GitHub is not even asked. */
+    @Test
+    fun aBuildNotSignedWithTheReleaseKeyDoesNotAsk() {
+        assertNull(LatestRelease.get())
+        launch()
+        assertNull(popup())
     }
 
     @Test
     fun itNeverComesUpOverThePicture() {
-        val answer = CountDownLatch(1)
-        LatestRelease.standIn = LatestRelease { answer.await(); """{"tag_name": "v$newer"}""" }
-        ShadowAlertDialog.reset()
+        val closed = Answer { pageOf("v$newer") }
         running()
         closeTheMenu()
-        answer.countDown()
-        waitUntil("GitHub's answer dealt with") { logged().isNotEmpty() }
+        closed.give()
         assertNull(popup())
+        leave()
+
+        // a View slider held shows the picture full size with the menu open
+        val held = Answer { pageOf("v$newer") }
+        launch()
+        viewTab()
+        val lift = hold(sizeSlider(), 100f, 80f)
+        assertTrue(menuShowing && menu.pictureFull)
+        held.give()
+        assertNull(popup())
+        lift()
+    }
+
+    @Test
+    fun itGoesWithTheMenu() {
+        val up = checkNotNull(startWith("v$newer"))
+        controller.newIntent(Intent().putExtra("menu", false))   // as adb closes it: a finger cannot reach it
+        settle()
+        assertFalse(menuShowing)
+        assertFalse(up.isShowing)
     }
 
     @Test
@@ -133,14 +186,10 @@ class UpdateScenariosTest : MenuScenarioSteps() {
         val up = checkNotNull(startWith("v$newer"))
         leave()
         assertFalse(up.isShowing)
-        val answer = CountDownLatch(1)
-        LatestRelease.standIn = LatestRelease { answer.await(); """{"tag_name": "v$newer"}""" }
-        ShadowAlertDialog.reset()
+        val late = Answer { pageOf("v$newer") }
         launch()
         leave()
-        answer.countDown()
-        Thread.sleep(50)
-        settle()
+        late.give()
         assertNull(popup())
     }
 
@@ -149,6 +198,6 @@ class UpdateScenariosTest : MenuScenarioSteps() {
         val up = checkNotNull(startWith("v$newer"))
         shadowOf(app).checkActivities(true)   // a start nothing on the phone answers now throws
         press(up, AlertDialog.BUTTON_POSITIVE)
-        assertEquals(str(R.string.update_no_browser, UpdatePopup.PAGE), ShadowToast.getTextOfLatestToast())
+        assertEquals(str(R.string.update_no_browser, LatestRelease.RELEASES), ShadowToast.getTextOfLatestToast())
     }
 }

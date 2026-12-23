@@ -1814,7 +1814,7 @@ To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI th
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
 gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
-published as the latest release.
+published as the latest release. Only builds signed with the release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,

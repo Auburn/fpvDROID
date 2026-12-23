@@ -38,6 +38,7 @@ android {
             ?.let { (major, minor, patch) -> major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt() }
             ?: error("versionName $versionName: must be X.Y.Z, with Y and Z under 100")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("boolean", "RELEASE_KEY", "false")   // signed with the project's release key (buildTypes)
         // phones are arm64; -Pabi=x86_64 builds for an emulator on a PC
         ndk { abiFilters += listOf((findProperty("abi") as String?) ?: "arm64-v8a") }
         externalNativeBuild {
@@ -71,6 +72,7 @@ android {
             // the project's release key, which CI signs every published APK with, so that each one installs over the
             // last (docs/development.md: Releases); without FPVDROID_KEYSTORE, the local debug key
             signingConfig = System.getenv("FPVDROID_KEYSTORE")?.let { keystore ->
+                buildConfigField("boolean", "RELEASE_KEY", "true")
                 signingConfigs.create("release") {
                     storeFile = file(keystore)
                     storePassword = System.getenv("FPVDROID_KEYSTORE_PASSWORD")

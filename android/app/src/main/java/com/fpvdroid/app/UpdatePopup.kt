@@ -12,44 +12,54 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
 /** A release of the app: its [version] ("1.3.0"), and that as a versionCode counts it (10300, as build.gradle.kts does). */
 data class Release(val version: String, val code: Int) {
     companion object {
-        private val TAG = Regex("""v((\d+)\.(\d\d?)\.(\d\d?))""")
+        private val PAGE = Regex(""".*/releases/tag/v((\d+)\.(\d\d?)\.(\d\d?))""")
 
-        /** The one GitHub's answer [json] is about; null: its tag names no version (vX.Y.Z). */
-        fun parse(json: String): Release? {
-            val tag = TAG.matchEntire(JSONObject(json).optString("tag_name")) ?: return null
-            val (version, major, minor, patch) = tag.destructured
+        /** The one whose page on GitHub is [url]; null: that is no release's, or its tag is no version (vX.Y.Z). */
+        fun at(url: String): Release? {
+            val (version, major, minor, patch) = PAGE.matchEntire(url)?.destructured ?: return null
             return Release(version, major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt())
         }
     }
 }
 
 /**
- * GitHub's word on the project's latest release, as JSON: the last one published, never a draft or a pre-release (so
- * not the rolling main build). A test, which must not go out to the network, sets [standIn]. Slow, and it throws
- * without a network: not on the UI thread.
+ * Where GitHub's link to the project's latest release leads: the page of the last one published, never a draft or a
+ * pre-release (so not the rolling main build). Slow, and it throws without a network: not on the UI thread.
  */
 fun interface LatestRelease {
-    fun json(): String
+    fun page(): String
 
     companion object {
-        private const val LATEST = "https://api.github.com/repos/Auburn/fpvDROID/releases/latest"
+        /** The project's releases, as a user would type it. */
+        const val RELEASES = "github.com/Auburn/fpvDROID/releases"
+        private const val LINK = "https://$RELEASES/latest"
+        /** The latest one's APK (the readme's link). */
+        const val APK = "$LINK/download/fpvdroid.apk"
         private const val TIMEOUT_MS = 10_000
+
+        /** A test's, which must not go out to the network. */
         @Volatile var standIn: LatestRelease? = null
-        fun get(): LatestRelease = standIn ?: LatestRelease {
-            val http = URL(LATEST).openConnection() as HttpURLConnection
+
+        /** null: this build is not signed with the release key, so Android would install no release over it. */
+        fun get(): LatestRelease? = standIn ?: if (BuildConfig.RELEASE_KEY) LatestRelease(::follow) else null
+
+        private fun follow(): String {
+            val http = URL(LINK).openConnection() as HttpURLConnection
             try {
+                http.requestMethod = "HEAD"   // the address says it all: the page itself is not fetched
                 http.connectTimeout = TIMEOUT_MS
                 http.readTimeout = TIMEOUT_MS
-                http.setRequestProperty("Accept", "application/vnd.github+json")
-                http.setRequestProperty("User-Agent", "fpvDROID")   // GitHub wants one; Android's own names the phone
-                http.inputStream.bufferedReader().use { it.readText() }
+                http.setRequestProperty("User-Agent", "fpvDROID")   // Android's own names the phone
+                val code = http.responseCode   // asks, and follows the link: http.url is where it led from here on
+                if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")
+                return http.url.toString()
             } finally {
                 http.disconnect()
             }
@@ -67,13 +77,15 @@ internal class UpdatePopup(private val activity: Activity, private val settings:
     private var dialog: AlertDialog? = null
 
     /** Look for a newer release, and tell of it if [welcome] says that a pop-up is by the time the answer is here. */
-    fun check(welcome: () -> Boolean) =
-        offUi.run("update check", { Release.parse(LatestRelease.get().json()) }, { log("update: no answer ($it)"); null }) {
+    fun check(welcome: () -> Boolean) {
+        val github = LatestRelease.get() ?: return
+        offUi.run("update check", { Release.at(github.page()) }, { log("update: no answer ($it)"); null }) {
             it?.let { latest ->
                 log("update: the latest release is ${latest.version}")
                 if (latest.code > maxOf(BuildConfig.VERSION_CODE, settings.updateSkipped) && welcome()) show(latest)
             }
         }
+    }
 
     private fun show(release: Release) {
         val title = activity.getString(R.string.update_title, release.version)
@@ -105,20 +117,14 @@ internal class UpdatePopup(private val activity: Activity, private val settings:
     }
 
     private fun download() = try {
-        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(APK)))
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(LatestRelease.APK)))
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(activity, activity.getString(R.string.update_no_browser, PAGE), Toast.LENGTH_LONG).show()
+        Toast.makeText(activity, activity.getString(R.string.update_no_browser, LatestRelease.RELEASES), Toast.LENGTH_LONG).show()
     }
 
-    /** The activity is going: the pop-up goes with it, and an answer still to come is dropped. */
+    /** The menu it is over has closed, or the activity is going: it goes too, and an answer still to come is dropped. */
     fun close() {
         offUi.close()
         dialog?.dismiss()
-    }
-
-    companion object {
-        /** The latest release's APK (the readme's link), and the page it is on. */
-        const val APK = "https://github.com/Auburn/fpvDROID/releases/latest/download/fpvdroid.apk"
-        const val PAGE = "github.com/Auburn/fpvDROID/releases"
     }
 }
