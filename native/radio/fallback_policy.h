@@ -8,8 +8,7 @@
 namespace kp {
 
 // Whether the blocks a 40 MS/s stream loses are kept up, or were one spell: FallbackPolicy's rule for lost blocks by
-// itself, fed the receiver's count at each poll. No clock of its own, no lock, nothing of the radio, so that a test can
-// put a phone's losses through it as its log has them (tests/fallback_tests.cpp).
+// itself, fed a count of them at each poll. No clock of its own, no lock, nothing of the radio.
 //
 // A spell is kDrops blocks lost within kWindowMs: a pause of the host with the banks the chip then skips, or a run
 // of broken packets, 0.01 to 0.4 s long. One spell is let pass. It costs the picture the lines sent meanwhile, whose rows
@@ -40,10 +39,17 @@ public:
   static constexpr int64_t kSpellMs = 1000;
   static constexpr int64_t kAgainMs = 40000;
 
+  // What a poll says of the blocks lost.
+  enum class Says {
+    Nothing,   // no spell but the last one noted
+    InGrace,   // a spell of the watch's grace (fewer than kDrops of its blocks are past it): noted
+    LetPass,   // one spell: noted, and let pass
+    FallBack,  // another within kAgainMs, or no spell but a heavy loss: fall back now
+  };
   // One poll: the receiver's count of lost blocks, which only ever rises, every 200 ms or so (FallbackPolicy's
   // kPollMs).
-  // acting: the watch is past its grace and may fall back. True: fall back now.
-  bool poll(int64_t now_ms, uint64_t lost_total, bool acting) {
+  // acting: the watch is past its grace and may fall back.
+  Says poll(int64_t now_ms, uint64_t lost_total, bool acting) {
     _polls.push_back({now_ms, lost_total});
     while (now_ms - _polls.front().ms > kWindowMs) _polls.pop_front();
     const uint64_t before = _polls.front().lost;  // the count as the window began
@@ -52,21 +58,19 @@ public:
       _grace_lost = lost_total;  // from the first poll past the grace: what the grace lost is its own
     }
     const auto lost_since = [&](uint64_t count) { return lost_total - (count > before ? count : before); };
-    if (acting && lost_since(_grace_lost) >= static_cast<uint64_t>(kHeavy)) return true;
+    if (acting && lost_since(_grace_lost) >= static_cast<uint64_t>(kHeavy)) return Says::FallBack;
     if (_spell_ms >= 0 && now_ms - _spell_ms <= kSpellMs) {
       _spent = lost_total;
-      return false;
+      return Says::Nothing;
     }
-    if (lost_since(_spent) < static_cast<uint64_t>(kDrops)) return false;
+    if (lost_since(_spent) < static_cast<uint64_t>(kDrops)) return Says::Nothing;
     const bool again = _spell_ms >= 0 && now_ms - _spell_ms <= kAgainMs;
     const bool past_grace = acting && lost_since(_spent > _grace_lost ? _spent : _grace_lost) >=
                                           static_cast<uint64_t>(kDrops);
     _spell_ms = now_ms;
     _spent = lost_total;
-    return again && past_grace;
+    return !past_grace ? Says::InGrace : again ? Says::FallBack : Says::LetPass;
   }
-  // When the last spell was noted: at the latest poll, if that noted one (-1: none yet).
-  int64_t spell_ms() const { return _spell_ms; }
   // A new stream (a new watch, or the one a fallback retuned to): nothing noted.
   void reset() { *this = LostBlocksRule(); }
 
@@ -76,7 +80,7 @@ private:
     uint64_t lost;
   };
   std::deque<Poll> _polls;    // the last kWindowMs of them
-  int64_t _spell_ms = -1;     // spell_ms()
+  int64_t _spell_ms = -1;     // when the last spell was noted (-1: none yet)
   uint64_t _spent = 0;        // the count that spell took up: its own blocks do not make the next one
   bool _acting = false;
   uint64_t _grace_lost = 0;   // the count at the first poll past the grace
@@ -186,7 +190,8 @@ private:
   };
 
   void forget();  // nothing counted yet: a new stream is measured from its own first block
-  bool counts(int64_t now_ms, double fs) const;
+  bool counts(double fs) const;
+  bool past_grace(int64_t now_ms) const { return now_ms - _t0_ms >= kGraceMs; }
   void fall_back(Fallback to);
 
   mutable std::mutex _m;

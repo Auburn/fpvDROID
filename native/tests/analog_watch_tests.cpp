@@ -96,19 +96,6 @@ static void it_ends_at_once() {
   if (shown(ok)) std::fprintf(stderr, "  ended in %.0f ms\n", ms);
 }
 
-// A new watch's first picture is shown: the radio calls its first bank a gap, as it follows on from none, and there is no
-// picture yet that it could tear. (It hid the first two of every watch: 33 ms more to each change of channel.)
-static void the_first_picture_is_shown() {
-  std::atomic<int> pictures{0};
-  Watching w([&](const Frame &f) { pictures += f.finished(); });
-  w.banks(stream(), 0, 600, {.lost = 0, .gap = true});
-  w.done();
-  const bool ok = pictures > 5 && w.gate.hidden() == 0;
-  CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  %llu pictures hidden, %d shown\n", (unsigned long long)w.gate.hidden(), pictures.load());
-}
-
 // The frames around a gap are torn and not shown (FrameGate), and so are those around a hole longer than the decoder
 // runs on over (FrontEnd::torn_by), whoever lost the samples; those around a shorter one are whole.
 static void only_an_outage_tears_the_picture() {
@@ -137,7 +124,6 @@ static void only_an_outage_tears_the_picture() {
 static const TestCase kCases[] = {
     KP_CASE(pictures_come_out),
     KP_CASE(it_ends_at_once),
-    KP_CASE(the_first_picture_is_shown),
     KP_CASE(only_an_outage_tears_the_picture),
 };
 

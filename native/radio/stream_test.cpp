@@ -54,7 +54,7 @@ bool StreamTest::bank(uint64_t seq, uint32_t gen, int quarters, bool reset, int6
   }
   if (t >= _poll_ms) {
     _poll_ms = t + Auto::kPollMs;
-    if (_spells.poll(t, _missing, t >= _grace_ms) && _leaves_ms < 0) _leaves_ms = t;
+    if (_spells.poll(t, _missing, t >= _grace_ms) == LostBlocksRule::Says::FallBack && _leaves_ms < 0) _leaves_ms = t;
   }
   return t >= _for_ms;
 }

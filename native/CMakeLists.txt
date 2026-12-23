@@ -8,29 +8,7 @@ endif()
 set(FPVDROID_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
-# ---- DSP: no hardware, shared by the app and the desktop tools ----
-add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_lines.cpp
-            dsp/carrier_span.cpp dsp/carrier_strength.cpp dsp/carrier_track.cpp dsp/colour_cells.cpp
-            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/discriminator.cpp
-            dsp/drawn_levels.cpp dsp/even_fir.cpp dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp
-            dsp/frame_comb.cpp dsp/front_end.cpp dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp
-            dsp/line_hold.cpp dsp/line_separator.cpp dsp/noise_filter.cpp dsp/ntsc_reference.cpp dsp/pal_reference.cpp
-            dsp/picture_filters.cpp dsp/picture_levels.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp
-            dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp dsp/unfold.cpp dsp/vert_sync.cpp dsp/log.cpp)
-target_include_directories(fpvdroid_dsp PUBLIC dsp)
-target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
-if(ANDROID)
-  target_link_libraries(fpvdroid_dsp PUBLIC log)
-endif()
-# HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
-# __mulsc3) and float sums vectorise
-set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
-    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp dsp/hdz/prefix.cpp dsp/hdz/doubt.cpp
-    dsp/hdz/frames.cpp dsp/hdz/skip_count.cpp)
-add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
-target_include_directories(hdz_dsp PUBLIC dsp/hdz)
-target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)  # (select.cpp: the noise floors' FFT, spectrum.h)
-target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
+add_subdirectory(dsp)  # the decoders: no hardware
 
 # ---- the picture on screen: an OpenGL ES 3 renderer (the app's Surface; off screen in kp_render) ----
 if(ANDROID)
@@ -135,6 +113,12 @@ if(NOT ANDROID)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... and the queues between its threads
+  add_executable(kp_queue_tests tests/queue_tests.cpp)
+  target_include_directories(kp_queue_tests PRIVATE radio)
+  target_link_libraries(kp_queue_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_queue_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME queue COMMAND kp_queue_tests)
   # ... one analog watch's decoder as the radio runs it: banks in, pictures out of its threads
   add_executable(kp_analog_watch_tests tests/analog_watch_tests.cpp radio/analog_watch.cpp radio/frame_gate.cpp
                  radio/thread_placement.cpp)

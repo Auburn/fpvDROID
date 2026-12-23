@@ -43,18 +43,22 @@ static uint64_t lost_by(const Losses &l, int64_t ms) {
 static std::string g_logged;  // FallbackPolicy's last log line
 
 // When FallbackPolicy falls back on these losses (-1: not by end_ms), fed as the radio feeds it in a watch at 40 MS/s that
-// may fall back. It says so in the log, and what it lets pass.
+// may fall back. Its log has a line for each spell, by which a phone's log is read: that it falls back, that the spell is of
+// the watch's first 10 s, or that it was let pass and another within 40 s will not be.
 static int64_t falls(const Losses &l, int64_t end_ms) {
   FP p;
   p.watch_started(0);
+  int64_t let_pass = -1;  // when the last one was
   for (int64_t t = 0; t <= end_ms + FP::kPollMs; t += FP::kPollMs) {
     g_logged.clear();
     const bool fell = p.poll_due(t) && p.blocks_lost(t, 40e6, lost_by(l, t), 0.0);
     CHECK(p.active() == fell);
-    CHECK(g_logged.empty() || (g_logged.find("radio: 40 MS/s lost ") == 0 &&
-                               (g_logged.find("watching at 20 MS/s") != std::string::npos) == fell &&
-                               (g_logged.find("let pass") != std::string::npos) == !fell));
-    CHECK(!fell || !g_logged.empty());
+    const auto says = [](const char *words) { return g_logged.find(words) != std::string::npos; };
+    const bool noted = says("first 10 s"), passed = says("let pass");
+    CHECK(g_logged.empty() || g_logged.find("radio: 40 MS/s lost ") == 0);
+    CHECK(says("watching at 20 MS/s") == fell && fell + noted + passed == !g_logged.empty());
+    CHECK(!passed || (t >= FP::kGraceMs && (let_pass < 0 || t - let_pass > Rule::kAgainMs)));
+    if (passed) let_pass = t;
     if (fell) return t;
   }
   return -1;

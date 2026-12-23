@@ -68,11 +68,9 @@ void FallbackPolicy::watch_ended() {
   forget();
 }
 
-// Evidence towards a fallback is only taken at 40 MS/s, after the grace, in a watch that may fall back, and while
-// falling back is still allowed.
-bool FallbackPolicy::counts(int64_t now_ms, double fs) const {
-  return fs == 40e6 && _may_fall_back && !_disabled && now_ms - _t0_ms >= kGraceMs;
-}
+// Evidence towards a fallback is only taken at 40 MS/s, in a watch that may fall back, and while falling back is still
+// allowed.
+bool FallbackPolicy::counts(double fs) const { return fs == 40e6 && _may_fall_back && !_disabled; }
 
 void FallbackPolicy::fall_back(Fallback to) {
   if (_fb != Fallback::Held) _fb = to;  // a held fallback stays held, whatever else is seen
@@ -81,7 +79,7 @@ void FallbackPolicy::fall_back(Fallback to) {
 
 bool FallbackPolicy::stream_restarted(int64_t now_ms, double fs) {
   std::lock_guard<std::mutex> l(_m);
-  if (!counts(now_ms, fs)) return false;
+  if (!counts(fs) || !past_grace(now_ms)) return false;
   _restarts.push_back(now_ms);
   while (now_ms - _restarts.front() > kWindowMs) _restarts.pop_front();
   if (static_cast<int>(_restarts.size()) < kFaults) return false;
@@ -109,13 +107,17 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   }
   _marks.push_back({now_ms, lost_total, lost_busy});
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
-  if (fs != 40e6 || !_may_fall_back || _disabled) return false;
-  const bool fall = _spells.poll(now_ms, lost_total, now_ms - _t0_ms >= kGraceMs);
-  if (!fall && _spells.spell_ms() != now_ms) return false;
+  if (!counts(fs)) return false;
+  using Says = LostBlocksRule::Says;
+  const Says says = _spells.poll(now_ms, lost_total, past_grace(now_ms));
+  if (says == Says::Nothing) return false;
+  const bool fall = says == Says::FallBack;
   const Mark &from = _marks.front();
   KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", static_cast<unsigned long long>(lost_total - from.lost),
           static_cast<double>(now_ms - from.ms) / 1000.0,
-          fall ? "watching at 20 MS/s from now on" : "one spell, let pass (another within 40 s goes to 20 MS/s)");
+          fall                    ? "watching at 20 MS/s from now on"
+          : says == Says::InGrace ? "a spell in the watch's first 10 s, noted"
+                                  : "one spell, let pass (another within 40 s goes to 20 MS/s)");
   if (fall) fall_back(Fallback::Evidence);
   return fall;
 }

@@ -20,37 +20,12 @@ add_subdirectory(${ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
 # proxied transfers missed the chip's deadline at 20 MS/s (90.8 % of banks, 11 restarts in 20 s; this: 100 %, 0)
 target_compile_definitions(wsdrcore PRIVATE WSDR_JS_BULKIN)
 
-add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/acquire.cpp
-            ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/carrier_lines.cpp ${ROOT}/native/dsp/carrier_span.cpp
-            ${ROOT}/native/dsp/carrier_strength.cpp ${ROOT}/native/dsp/carrier_track.cpp
-            ${ROOT}/native/dsp/channel_filter.cpp ${ROOT}/native/dsp/colour_cells.cpp
-            ${ROOT}/native/dsp/ntsc_reference.cpp ${ROOT}/native/dsp/pal_reference.cpp
-            ${ROOT}/native/dsp/dc_restore.cpp
-            ${ROOT}/native/dsp/deinterlace.cpp ${ROOT}/native/dsp/filter_colour.cpp
-            ${ROOT}/native/dsp/demod.cpp ${ROOT}/native/dsp/discriminator.cpp ${ROOT}/native/dsp/drawn_levels.cpp
-            ${ROOT}/native/dsp/even_fir.cpp ${ROOT}/native/dsp/front_end.cpp
-            ${ROOT}/native/dsp/field_rhythm.cpp ${ROOT}/native/dsp/fold.cpp ${ROOT}/native/dsp/frame_comb.cpp
-            ${ROOT}/native/dsp/line_clock.cpp
-            ${ROOT}/native/dsp/line_draw.cpp ${ROOT}/native/dsp/line_hold.cpp ${ROOT}/native/dsp/line_separator.cpp
-            ${ROOT}/native/dsp/noise_filter.cpp ${ROOT}/native/dsp/picture_filters.cpp ${ROOT}/native/dsp/picture_levels.cpp ${ROOT}/native/dsp/spectrum.cpp
-            ${ROOT}/native/dsp/step_grid.cpp ${ROOT}/native/dsp/digital.cpp ${ROOT}/native/dsp/wifi.cpp
-            ${ROOT}/native/dsp/sync_levels.cpp ${ROOT}/native/dsp/torn_lines.cpp ${ROOT}/native/dsp/unfold.cpp ${ROOT}/native/dsp/vert_sync.cpp
-            ${ROOT}/native/dsp/log.cpp)
-target_include_directories(fpvdroid_dsp PUBLIC ${ROOT}/native/dsp)
-target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math)
-# HDZero's decoder (native/dsp/hdz): built in, as the radio has it, though the page never asks for an HDZero watch
-# (it needs 40 MS/s, which WebUSB cannot carry)
-add_library(hdz_dsp STATIC ${ROOT}/native/dsp/hdz/tables.cpp ${ROOT}/native/dsp/hdz/blocks.cpp
-            ${ROOT}/native/dsp/hdz/resample.cpp ${ROOT}/native/dsp/hdz/fft.cpp ${ROOT}/native/dsp/hdz/frontend.cpp
-            ${ROOT}/native/dsp/hdz/channel.cpp ${ROOT}/native/dsp/hdz/datalink.cpp ${ROOT}/native/dsp/hdz/hdz.cpp
-            ${ROOT}/native/dsp/hdz/select.cpp ${ROOT}/native/dsp/hdz/prefix.cpp ${ROOT}/native/dsp/hdz/doubt.cpp
-            ${ROOT}/native/dsp/hdz/frames.cpp ${ROOT}/native/dsp/hdz/skip_count.cpp)
-target_include_directories(hdz_dsp PUBLIC ${ROOT}/native/dsp/hdz)
-target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)  # (select.cpp: the noise floors' FFT, spectrum.h)
-target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math)
+# HDZero's decoder is built in, as the radio has it, though the page never asks for an HDZero watch (it needs 40 MS/s,
+# which WebUSB cannot carry)
+add_subdirectory(${ROOT}/native/dsp dsp)
+include(${ROOT}/native/radio/sources.cmake)
 
 set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")
-include(${ROOT}/native/radio/sources.cmake)
 # usb_abort.cpp: WebUSB cannot cancel a transfer; a stopped stream's reads are aborted instead (--wrap)
 add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${FPVDROID_RADIO_SOURCES})
 target_include_directories(fpvdroid PRIVATE ${ROOT}/native/radio)
