@@ -98,9 +98,6 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
      * no radio was started. Otherwise the switch could not say what the link is, and the radio, once open, said USB 2.
      */
     val switchSpent get() = spentDevice != null
-    /** The radio last opened is on USB 2 ([watchOnUsb2]): analog in black and white, no HDZero. */
-    var slow = false
-        private set
     /** The device [switchSpent] is about, by its name. */
     private var spentDevice: String? = null
     /** When the data path wedged, over the last [WEDGE_WINDOW_MS] (elapsedRealtime). */
@@ -297,7 +294,6 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                         banksMovedAt = SystemClock.elapsedRealtime()
                         runningSince = banksMovedAt
                         checkedAt = banksMovedAt
-                        slow = !fast
                         set(State.RUNNING)
                         if (state == State.RUNNING) events.onRadioUp()   // a listener may already have moved on
                     }
@@ -554,8 +550,8 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     companion object {
         /**
          * The test app for USB 2 (built with -Pusb2test): the adapter is never asked for USB 3, which leaves it on the
-         * USB 2 link it starts on when plugged in, whatever the cable, and there the radio runs ([slow],
-         * native/radio/radio.h Usb2). A `var` for the tests.
+         * USB 2 link it starts on when plugged in, whatever the cable, and there the radio runs: analog in black and
+         * white, no HDZero (native/dsp/unfold.h). A `var` for the tests.
          */
         internal var watchOnUsb2 = BuildConfig.USB2_TEST
 

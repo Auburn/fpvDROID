@@ -210,6 +210,49 @@ static void lost_samples_are_a_hole() {
   CHECK(ok);
 }
 
+// Every sample of a line is written, the ones just ahead of a sync too, whose place moves a little as the lines are followed:
+// on NTSC, where a line is no whole number of samples, one was left at 0 MHz in one line of 60. (0 is 2 MHz from this
+// signal's black: under what `wrong` counts.)
+static void no_sample_is_left_out() {
+  for (const Tv *tv : kBothTv) {
+    const Folded f = folded(soft(video(0.3, on_the_grid, [](Signal &, int64_t, double) {}, *tv, Edges::exact)), -2, 99);
+    const Out o = unfold(f.x, -2);
+    size_t all = 0, off = 0;
+    for (size_t k = 200000; (k + Unfolder::kDelay) * kUp < o.d.size() && k + 2 < f.true_.size(); k++) {
+      const auto [lo, hi] = std::minmax_element(&f.true_[k - 2], &f.true_[k + 3]);
+      if (*hi - *lo > 0.01f) continue;  // (an edge)
+      all++, off += std::fabs(o.d[(k + Unfolder::kDelay) * kUp] - f.true_[k]) > 1;
+    }
+    const bool ok = all > 100000 && off == 0;
+    if (shown(ok)) std::printf("%s: %zu of %zu samples off\n", tv->std.name, off, all);
+    CHECK(ok);
+  }
+}
+
+// A quarter of a bank lost costs the lines it cuts into and no more, wherever in the bank it is: the output is late, and
+// what is lost at a bank's end comes out whole in the next block, some way into it.
+static void a_hole_costs_the_same_anywhere() {
+  const Folded f = folded(steps(0.5, kNtscTv), 1.9, 99);
+  double lines[4];  // a hole in each quarter
+  for (size_t quarter = 0; quarter < 4; quarter++) {
+    FrontEnd fe(Unfolder::kFs, 1.9e6, [](const Frame &) {});
+    Demodulated b;
+    uint64_t before = 0;
+    int holes = 0;
+    for (size_t k = 0; (k + 1) * 8192 <= f.x.size(); k++) {
+      fe.demod(&f.x[k * 8192], 8192, b);
+      if (k == 100) before = fe.stats().lines_lost;
+      if (k > 100 && k % 8 == 0) b.holes.push_back(fe.reached(quarter * 2048, (quarter + 1) * 2048)), holes++;
+      fe.decode(b);
+    }
+    lines[quarter] = static_cast<double>(fe.stats().lines_lost - before) / holes;
+  }
+  const auto [least, most] = std::minmax_element(lines, lines + 4);
+  const bool ok = *least > 6 && *most - *least < 0.7;  // (one is 6.4 lines long)
+  if (shown(ok)) std::printf("lines a hole costs, by its quarter: %.2f %.2f %.2f %.2f\n", lines[0], lines[1], lines[2], lines[3]);
+  CHECK(ok);
+}
+
 // Through a whole front end: a picture, locked, whole.
 static void a_front_end_makes_pictures_of_it() {
   for (const Tv *tv : kBothTv) {
@@ -228,7 +271,8 @@ static void a_front_end_makes_pictures_of_it() {
 static const TestCase kCases[] = {
     KP_CASE(every_level_comes_back),    KP_CASE(noise_costs_few),          KP_CASE(an_osds_strokes_stay_white),
     KP_CASE(under_black_stays_black),   KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
-    KP_CASE(lost_samples_are_a_hole),   KP_CASE(a_front_end_makes_pictures_of_it),
+    KP_CASE(lost_samples_are_a_hole),   KP_CASE(no_sample_is_left_out),    KP_CASE(a_hole_costs_the_same_anywhere),
+    KP_CASE(a_front_end_makes_pictures_of_it),
 };
 
 int main(int argc, char **argv) {

@@ -706,7 +706,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
             videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)
-        if (UsbLink.watchOnUsb2 && !link.slow)
+        if (UsbLink.watchOnUsb2 && st.usb3)
             return base.copy(tone = Tone.WARN, headline = getString(R.string.usb2_test_usb3),
                 detail = getString(R.string.usb2_test_usb3_detail))
         return when (mode) {

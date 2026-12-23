@@ -19,7 +19,7 @@ namespace kp {
 namespace {
 constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition + ~300 lines)
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
-constexpr double kBurstSpan = 0.006;  // ... on a USB 2 link, whose bursts take nine times as long to come (30 of them, 52 ms)
+constexpr double kBurstSpan = 0.006;  // ... in a USB 2 link's bursts, nine times as long in coming (30 of them, 52 ms)
 constexpr int64_t kSnrEveryMs = 500;  // live SNR while watching (~2 % of a core at 20 MS/s)
 constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat (-3 dB at ~9.2 MHz)
 // Off-centre tuning at 40 MS/s: how far beside the pilot the hardware centre goes (Radio::offset_centre). The
@@ -79,13 +79,6 @@ bool Radio::superspeed() const {
   return _superspeed;
 }
 
-void Radio::set_usb2(Usb2 how) {
-  std::lock_guard<std::mutex> l(_m);
-  if (_usb2 == how) return;
-  _usb2 = how;
-  if (_open && !_superspeed && _mode == Mode::Watch) _mode_epoch++;
-}
-
 bool Radio::dead() const {
   std::lock_guard<std::mutex> l(_m);
   return _dead;
@@ -110,14 +103,16 @@ void Radio::open(int fd) {
   KP_LOGI("radio: %s, USB %s, fastest continuous rate %.1f MS/s", caps.chip.c_str(), caps.superspeed ? "3" : "2",
           wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6);
   if (!caps.superspeed) {
-    // 40 MS/s does not stream on USB 2; open at a rate it can, so the stream still comes up for diagnostics
-    s.rate_sel = caps.min_rate_sel;
+    // 5 MS/s, the most that USB 2 carries in a row, through the 20 MHz filter: an analog signal's whole swing is in it,
+    // folded (unfold.h). What is asked for faster, a scan's and a sweep's steps, comes in bursts.
+    s.rate_sel = kFoldedSel;
+    s.narrow = false;
+    s.allow_gapped = true;
     rx->set(s);
   }
   {
     std::lock_guard<std::mutex> l(_m);
     _superspeed = caps.superspeed;
-    _slowest_sel = caps.min_rate_sel;
     _chip = caps.chip;
     _gain_max = caps.gain_max;
     _paths = caps.paths;
@@ -246,11 +241,6 @@ void Radio::tune(double hz, int rate_sel, bool watching, Kind kind) {
     // 23 MHz would reach past the stream's flat band
     s.centre = watching && kind == Kind::Analog && _offset ? offset_centre(hz, wsdr::Receiver::rate_of(rate_sel)) : 0;
     s.depth = posted_transfers(watching && rate_sel == 1 && _superspeed);
-    if (!_superspeed) {
-      s.narrow = watching && _usb2 == Usb2::Narrow;
-      // a scan's and a sweep's steps at 40 MS/s come in bursts, a bank each (the stream test's are to come in a row)
-      s.allow_gapped = watching ? _usb2 == Usb2::Bursts : rate_sel < _slowest_sel && _mode != Mode::Test;
-    }
   }
   if (s.centre > 0)
     KP_LOGI("radio: hardware centre %.0f MHz (pilot %+.1f MHz beside it)", s.centre / 1e6, (hz - s.centre) / 1e6);
@@ -282,7 +272,10 @@ void Radio::scan(double prefer_hz, Kind prefer_kind) {
 
 void Radio::watch(double hz, Kind kind) {
   std::lock_guard<std::mutex> l(_m);
-  if (!_open) return;
+  if (_open) set_watch(hz, kind);
+}
+
+void Radio::set_watch(double hz, Kind kind) {
   _watch_hz = hz;
   _watch_kind = _superspeed ? kind : Kind::Analog;  // (5 MS/s is no HDZero signal)
   _mode = Mode::Watch;
@@ -441,15 +434,8 @@ void Radio::begin_watch() {
     kind = _watch_kind;
     // the rate asked for, or 20 MS/s after a fallback where the watch may fall back. All on a 40 MHz channel
     // (wifi-sdr RxSettings::wide).
-    may_fall_back = _watch_may_fall_back;
-    rate = may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate;
-    if (!_superspeed) {
-      rate = _usb2 == Usb2::Bursts ? 2 : _slowest_sel;
-      may_fall_back = false;
-      KP_LOGI("radio: USB 2: %s", _usb2 == Usb2::Bursts  ? "in bursts, only recorded"
-                                  : _usb2 == Usb2::Narrow ? "through the 5 MHz filter, only recorded"
-                                                          : "folded, to a picture in black and white");
-    }
+    may_fall_back = _watch_may_fall_back && _superspeed;
+    rate = !_superspeed ? kFoldedSel : may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate;
     _snr_db = -1;
     _carrier_hz = 0;
   }
@@ -471,9 +457,9 @@ void Radio::begin_scan() {
     std::lock_guard<std::mutex> l(_m);
     _pilots.begin_scan();  // the status lists this scan's pilots from here on
   }
-  _hdz_try.clear();
+  _tries.clear();
+  _steps_before = 0;
   _candidates.clear();
-  _folded_try.clear();
   KP_LOGI("radio: scan, %zu steps%s", plan.size(), _superspeed ? "" : ", in bursts (USB 2)");
   start_steps(std::move(plan));
 }
@@ -585,11 +571,14 @@ double Radio::write_watch_gain() {
   return s.gain_db;
 }
 
-// The live SNR's spectrum is being taken, or is due: the bank in hand goes into it (measure_snr).
-bool Radio::snr_due(int64_t t_ms) const { return _snr_psd || t_ms - _snr_t_ms >= kSnrEveryMs; }
+// The live SNR's spectrum is being taken, or is due: the bank in hand goes into it (measure_snr). Never for a USB 2
+// link's folded stream: it has no band beside the carrier to read the noise in.
+bool Radio::snr_due(double fs, int64_t t_ms) const {
+  return fs != Unfolder::kFs && (_snr_psd || t_ms - _snr_t_ms >= kSnrEveryMs);
+}
 
 void Radio::measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms) {
-  if (!snr_due(t_ms)) return;
+  if (!snr_due(fs, t_ms)) return;
   if (!_snr_psd) {
     _snr_psd = std::make_unique<Psd>(1024);
     _snr_have = 0;
@@ -612,10 +601,15 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, 
 }
 
 // The steps of a scan or of a sweep's pass, from the first, each capture first just enough for the spectrum.
+// (_superspeed: open()'s, from before this thread ran)
 void Radio::start_steps(std::vector<double> plan) {
-  // (_superspeed: open()'s, from before this thread ran)
-  _step_sel = 1;
-  _steps.start(std::move(plan), static_cast<size_t>((_superspeed ? kPsdSpan : kBurstSpan) * kFs),
+  start_steps(std::move(plan), 1, _superspeed ? kPsdSpan : kBurstSpan);
+}
+
+// Steps at any rate, each capture first `seconds` of the stream.
+void Radio::start_steps(std::vector<double> plan, int rate_sel, double seconds) {
+  _step_sel = rate_sel;
+  _steps.start(std::move(plan), static_cast<size_t>(seconds * wsdr::Receiver::rate_of(rate_sel)),
                _superspeed ? Steps::kSettleBanks : Steps::kSettleSlow);
   tune(_steps.hz(), _step_sel);
 }
@@ -627,19 +621,18 @@ bool Radio::next_step() {
   return true;
 }
 
-// A bank for the step under way: only those of its own retune, at 40 MS/s. True once its capture is whole.
-bool Radio::capture_step(const Bank &b, double fs) {
+// A bank for the step under way: only those of its own retune, at its rate. True once its capture is whole.
+bool Radio::capture_step(const Bank &b) {
   // (a bank with holes is none of a capture's: its spectrum would read the zeros as a quiet band. Left out, it is a
   // bank lost to the step, which the next one's number shows: Steps::take)
-  if (b.holes || !b.tuned_to(_steps.hz(), fs)) return false;
+  if (b.holes || !b.tuned_to(_steps.hz(), wsdr::Receiver::rate_of(_step_sel))) return false;
   std::vector<cf> &iq = _iq.as_floats(b.data.size() / 8);
   unpack(b, kPathA, iq);
   return _steps.take(iq, b.seq, b.gen, b.centre_hz);
 }
 
 void Radio::handle_scan(Bank &b) {
-  if (!_hdz_try.empty()) return handle_scan_hdz(b);        // its last part
-  if (!_folded_try.empty()) return handle_scan_folded(b);  // ... on a USB 2 link
+  if (!_tries.empty()) return handle_scan_try(b);  // its last part
   if (_steps.done() || !capture_step(b)) return;
   if (_steps.need() < static_cast<size_t>(kCapture * kFs)) {
     // spectrum first: a step with no candidate is done now; otherwise keep capturing for the sync check
@@ -647,11 +640,9 @@ void Radio::handle_scan(Bank &b) {
     add_spectrum(db, _steps.centre_hz());
     StepSignals s = find_step_signals(db, kFs, ScanPlan::kEdge);
     add_extra_steps(_scan.step(_steps.centre_hz(), s.whole, s.cut));  // now, while the next retune is still to come
-    _humps = std::move(s.whole);
-    if (!_superspeed) {  // bursts have no lines to check: once the plan is done
-      _candidates.add(_steps.centre_hz(), _humps);
-      _humps.clear();
-    }
+    _humps.clear();
+    if (_superspeed) _humps = std::move(s.whole);
+    else _candidates.add(_steps.centre_hz(), s.whole);  // (bursts have no lines to check: once the plan is done)
     if (!_humps.empty()) {
       _steps.want(static_cast<size_t>(kCapture * kFs));
       return;
@@ -703,16 +694,16 @@ void Radio::scan_step_done() {
   std::vector<Pilot> found;
   for (const auto &h : humps) {
     const auto vc = check_video(x.data(), x.size(), kFs, h.offset_hz);
-    const double mhz = (centre + h.offset_hz) / 1e6;
     KP_LOGI("scan: %.1f MHz hump %+.2f MHz (%.1f MHz wide, %.1f dB) -> %s %s lock %.2f", centre / 1e6,
             h.offset_hz / 1e6, h.width_hz / 1e6, h.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
-    if (vc.video) found.push_back(pilot_of(mhz * 1e6, h, vc));
+    if (vc.video) found.push_back(pilot_of(centre + h.offset_hz, h, vc));
   }
   const bool done = _steps.done();
-  const bool current = scan_progress(found, 0);
-  // the analog plan done: HDZero's channels where it saw something wide (on a USB 2 link, which has no HDZero, the
-  // signals it saw), then the end
-  if (done && current && !(_superspeed ? start_hdz_steps() : start_folded_steps())) finish_scan();
+  if (!scan_progress(found) || !done) return;
+  // the plan done: its last part, then the end
+  const bool more = _superspeed ? start_tries(hdz_scan_tries(), 1, kHdzCapture)
+                                : start_tries(folded_scan_tries(), kFoldedSel, kCapture);
+  if (!more) finish_scan();
 }
 
 Pilot Radio::pilot_of(double hz, const Hump &h, const VideoCheck &vc) {
@@ -727,17 +718,17 @@ Pilot Radio::pilot_of(double hz, const Hump &h, const VideoCheck &vc) {
   return pl;
 }
 
-// A step's pilots into the list, and the scan's progress into the status (`before`: the steps of the scan's parts before
-// this one). False: the scan is not the radio's mode any more.
-bool Radio::scan_progress(const std::vector<Pilot> &found, size_t before) {
+// A step's pilots into the list, and the scan's progress into the status. False: the scan is not the radio's mode any
+// more.
+bool Radio::scan_progress(const std::vector<Pilot> &found) {
   std::lock_guard<std::mutex> l(_m);
   // A mode call made since this bank's mode was read (from another thread, while this step was analysed)
   // has the last word: the status shows its progress (a scan called again starts at 0), and the end of
   // this scan does not put a watch of its own choosing over it. The next bank takes that call up.
   const bool current = _mode_epoch == _epoch_seen;
   if (current) {
-    _step = before + _steps.at();
-    _plan_n = before + _steps.size();  // with the extra steps given so far
+    _step = _steps_before + _steps.at();
+    _plan_n = _steps_before + _steps.size();  // with the extra steps given so far
   }
   // this step's pilots into the list, less any that is only a strong VTX's copy (pilots.h)
   for (const auto &c : _pilots.add(found, _resume_hz / 1e6))
@@ -745,40 +736,43 @@ bool Radio::scan_progress(const std::vector<Pilot> &found, size_t before) {
   return current;
 }
 
-// The last part of a scan on a USB 2 link: each signal its plan saw whole tuned to, for its lines (ScanCandidates).
-bool Radio::start_folded_steps() {
-  _folded_try = _candidates.pick();
-  {
-    std::lock_guard<std::mutex> l(_m);
-    _scan_analog_n = _steps.size();
-    if (_mode_epoch == _epoch_seen) {
-      _step = _scan_analog_n;
-      _plan_n = _scan_analog_n + _folded_try.size();
-    }
-  }
-  KP_LOGI("scan: USB 2, %zu signal(s) to look at one by one", _folded_try.size());
-  if (_folded_try.empty()) return false;
+// The scan's last part begins. False: nothing to try.
+bool Radio::start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds) {
+  _tries = std::move(tries);
+  if (_tries.empty()) return false;
+  _steps_before = _steps.size();
   std::vector<double> plan;
-  for (const auto &c : _folded_try) plan.push_back(c.hz);
-  _step_sel = _slowest_sel;
-  _steps.start(std::move(plan), static_cast<size_t>(kCapture * Unfolder::kFs), Steps::kSettleSlow);
-  tune(_steps.hz(), _step_sel);
+  for (const ScanTry &t : _tries) plan.push_back(t.hz);
+  start_steps(std::move(plan), rate_sel, seconds);
+  scan_progress({});
   return true;
 }
 
-void Radio::handle_scan_folded(Bank &b) {
-  if (_steps.done() || !capture_step(b, Unfolder::kFs)) return;
-  const ScanCandidates::Candidate c = _folded_try[_steps.at()];
+// A bank for the try under way: once its capture is whole, the next one's retune, and this one looked at.
+void Radio::handle_scan_try(Bank &b) {
+  if (_steps.done() || !capture_step(b)) return;
+  const ScanTry &tried = _tries[_steps.at()];
   const double centre = _steps.centre_hz();
   const std::vector<cf> x = _steps.iq();
   next_step();  // the chip settles on the next one while this one is looked at
-  const VideoCheck vc = check_video(x.data(), x.size(), Unfolder::kFs, c.hz - centre);
-  KP_LOGI("scan: %.1f MHz (%.1f MHz wide, %.1f dB), folded -> %s %s lock %.2f", c.hz / 1e6, c.hump.width_hz / 1e6,
-          c.hump.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
   std::vector<Pilot> found;
-  if (vc.video) found.push_back(pilot_of(c.hz, c.hump, vc));
-  const bool done = _steps.done();
-  if (scan_progress(found, _scan_analog_n) && done) finish_scan();
+  if (const std::optional<Pilot> p = tried.look(x, centre)) found.push_back(*p);
+  if (scan_progress(found) && _steps.done()) finish_scan();
+}
+
+// On a USB 2 link: the signals the plan saw whole, each looked at for its lines at 5 MS/s, folded.
+std::vector<Radio::ScanTry> Radio::folded_scan_tries() {
+  std::vector<ScanTry> out;
+  for (const auto &c : _candidates.pick())
+    out.push_back({c.hz, [c](const std::vector<cf> &x, double centre_hz) -> std::optional<Pilot> {
+      const VideoCheck vc = check_video(x.data(), x.size(), Unfolder::kFs, c.hz - centre_hz);
+      KP_LOGI("scan: %.1f MHz (%.1f MHz wide, %.1f dB), folded -> %s %s lock %.2f", c.hz / 1e6, c.hump.width_hz / 1e6,
+              c.hump.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
+      if (!vc.video) return std::nullopt;
+      return pilot_of(c.hz, c.hump, vc);
+    }});
+  KP_LOGI("scan: USB 2, %zu signal(s) to look at one by one", out.size());
+  return out;
 }
 
 // After a scan: the pilot watched before, if this scan saw it, else the strongest it saw; nothing seen, the one asked
@@ -787,15 +781,10 @@ void Radio::finish_scan() {
   std::lock_guard<std::mutex> l(_m);
   if (_mode_epoch != _epoch_seen) return;
   const WatchPick w = _pilots.watch_after_scan(_resume_hz / 1e6, _resume_kind);
-  KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s), %zu HDZero channel(s) tried%s", _pilots.list().size(),
-          _scan.given(), _hdz_try.size(), w.mhz > 0 ? (w.kind == Kind::Hdz ? ", watching HDZero" : ", watching") : "");
-  if (w.mhz > 0) {
-    _watch_hz = w.mhz * 1e6;
-    _watch_kind = _superspeed ? w.kind : Kind::Analog;  // (as watch() has it)
-    _mode = Mode::Watch;
-  } else {
-    _mode = Mode::Idle;
-  }
+  KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s), %zu place(s) tried by themselves%s", _pilots.list().size(),
+          _scan.given(), _tries.size(), w.mhz > 0 ? (w.kind == Kind::Hdz ? ", watching HDZero" : ", watching") : "");
+  if (w.mhz > 0) return set_watch(w.mhz * 1e6, w.kind);
+  _mode = Mode::Idle;
   _mode_epoch++;
 }
 

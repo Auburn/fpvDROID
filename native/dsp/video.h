@@ -262,7 +262,7 @@ public:
   static constexpr double kLostMostS = 0.1;
   bool torn_by(const StreamCut &c) const { return c.gap || static_cast<double>(c.lost) > kLostMostS * _fs_out; }
   // How many samples of discriminator output n samples of the stream make.
-  size_t outputs(size_t n) const { return _unfold ? n * 4 /* Unfolder::kUp */ : _decimate ? (n + 1) / 2 : n; }
+  size_t outputs(size_t n) const;
   // How much later than the stream its output is, s, where that is worth counting (the unfolder's half a millisecond).
   double late_s() const;
   // The discriminator output of a demod() that its input's samples [from, to) reach: from their own place up to as
@@ -322,7 +322,7 @@ private:
   // block, the period the carrier is followed by (0: it is not)
   std::atomic<float> _period{0};
   float _follow = 0;
-  size_t _lost_ahead = 0;  // the decode half: the start of the next block a stretch lost in the last one reached
+  Demodulated::Stretch _lost_ahead;  // the decode half: what a stretch lost in the last block had of the next one
 };
 
 }  // namespace kp

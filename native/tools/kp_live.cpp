@@ -8,8 +8,6 @@
 //   instead of 40), --no-fallback (a 40 MS/s watch stays at 40 however it holds: the app's 40, not its Auto),
 //   --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference), --auto-levels (auto levels),
 //   --noise-filter (noise filter), --follow (weak signal recovery),
-//   --usb2 folded|narrow|bursts (how the stream comes on a USB 2 link; a picture is made of folded, the rest is only
-//   recorded: Radio::Usb2)
 //   --record SECONDS PREFIX (the watched stream as the app's IQ capture has it: PREFIX.pk48, .json and .seq)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
@@ -36,7 +34,7 @@ int main(int argc, char **argv) {
   int rate = 1, watch_rate = 1;
   bool frames = false, offset = false, may_fall_back = true;
   double record_s = 0;
-  std::string record_to, usb2;
+  std::string record_to;
   Kind kind = Kind::Analog;
   Diversity diversity = Diversity::Off;
   PictureOpts pic;
@@ -53,7 +51,6 @@ int main(int argc, char **argv) {
     else if (k == "--best") diversity = Diversity::Best;
     else if (k == "--msps" && i + 1 < argc) watch_rate = std::atoi(argv[++i]) == 20 ? 2 : 1;
     else if (k == "--no-fallback") may_fall_back = false;
-    else if (k == "--usb2" && i + 1 < argc) usb2 = argv[++i];
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
     else if (k == "--hold-torn") pic.hold_torn = true;
@@ -102,7 +99,6 @@ int main(int argc, char **argv) {
   radio.set_diversity(diversity);
   radio.set_picture(pic);
   radio.set_watch_rate(watch_rate, may_fall_back);
-  radio.set_usb2(usb2 == "narrow" ? Radio::Usb2::Narrow : usb2 == "bursts" ? Radio::Usb2::Bursts : Radio::Usb2::Folded);
   if (mode == "scan") radio.scan();
   else if (mode == "watch") radio.watch(mhz * 1e6, kind);
   else if (mode == "sweep") radio.sweep(lo * 1e6, hi * 1e6);

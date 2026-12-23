@@ -358,10 +358,11 @@ angle a line apart), which leaves near black against near white to be told, 5 MH
 and back. The subcarrier is past half the rate: black and white only.
 
 Measured against the same signal's own frequency at 40 MS/s (samples at the wrong multiple): 0.1 % on two camera
-recordings with noise added to 10 dB, 0.2 % on a clean PAL one with an OSD; in a weak flight about 0.2 % of the picture is
-in patches that are. An OSD's white strokes, 4 to 5.5 MHz over black, are the hard part: some 8 % of them come out dark on
-the clean recording and over 40 % in the weak flight. Two levels 5.0 MHz apart are one and the same in the stream, and no
-rule can tell them. The noise costs about 3 dB against USB 3.
+recordings with noise added to 10 dB; 0.2 % on a clean PAL one with an OSD, 2.8 % on that with noise added to 10 dB; 6 % in a
+weak flight, the clicks of its own noise at 40 MS/s among them, and about 0.2 % of the picture in patches. An OSD's white
+strokes, 4 to 5.5 MHz over black, are the hard part: some 8 % of them come out dark on the clean recording and over 40 % in
+the weak flight. Two levels 5.0 MHz apart are one and the same in the stream, and no rule can tell them. The noise costs
+about 3 dB against USB 3.
 
 On an LG G7 (2026-12-23, an NTSC VTX close by, no OSD): 60 pictures a second, 96 to 97 % of the lines locked for a minute,
 no block lost after the start, the demod thread 56 % and the decode thread 37 % of a core. Not measured: a weak signal live,
@@ -378,14 +379,12 @@ slices shorter than a burst. DJI is told by its 2.5 ms frame, which does not sho
 (`DigitalScan::step`, `in_a_row`). On the G7 a step takes 0.18 s: about 2 s for a pass of the 5.8 GHz band's 11.
 
 **The scan** takes the same steps in bursts, which show where signals are and not what they are, and then tunes to each
-at 5 MS/s for the unfolder and the usual sync check (`ScanCandidates`, `Radio::start_folded_steps`). HDZero, 17 to 27 MHz
+at 5 MS/s for the unfolder and the usual sync check (`ScanCandidates`, `Radio::folded_scan_tries`). HDZero, 17 to 27 MHz
 wide, cannot be received over USB 2 and is not looked for. On the G7, with an NTSC VTX close by on R8, four scans of four
 found it from another channel in 8 to 10 s, 0.35 to 0.5 s of that to tell it is video; a packet radio at 5730 and 5734 MHz
 and up to four weaker signals were looked at and passed over.
 
-`kp_replay` takes a 5 MS/s capture as it is. `KP_SIM_USB2=1` gives `kp_sim` a USB 2 link, bursts and folding included. How
-the stream of a watch comes can be switched for comparing (`--es env KP_USB2=narrow` or `bursts`, `Radio::Usb2`): those two
-are only recorded.
+`kp_replay` takes a 5 MS/s capture as it is. `KP_SIM_USB2=1` gives `kp_sim` a USB 2 link, bursts and folding included.
 
 ## Android DVR
 

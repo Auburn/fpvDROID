@@ -36,6 +36,7 @@ struct WideRegion {
   float flat = 0;                         // the fraction of it within 3 dB of that median
   float duty = 0;                         // the fraction of ~0.1 ms slices it is there in (band_duty)
   double frame_s = 0;                     // its TDD frame (tdd_frame); 0: no regular gaps
+  bool bursts = false;                    // taken in bursts (DigitalScan::step): no frame was looked for
 };
 
 // The wide flat blocks of a step: sm its spectrum through smooth_db (Psd::db(): fftshifted, fs wide), edge_hz the span

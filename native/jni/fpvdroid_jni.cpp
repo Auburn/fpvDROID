@@ -393,9 +393,6 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setDebugEnv(JNIEnv *env, jcl
     if (g_radio) g_radio->set_fast_cores(on);
   } else if (k == "KP_APP_GAIN") {  // "0": Gain on Auto is the chip's own gain control (Radio::set_app_gain)
     if (g_radio) g_radio->set_app_gain(on);
-  } else if (k == "KP_USB2") {  // how a watch's stream comes on a USB 2 link: "narrow", "bursts", else folded (Radio::Usb2)
-    using Usb2 = Radio::Usb2;
-    if (g_radio) g_radio->set_usb2(v == "narrow" ? Usb2::Narrow : v == "bursts" ? Usb2::Bursts : Usb2::Folded);
   } else if (DecoderHelps::known(k)) {  // the decoder's helps (kDecoderHelps): taken here even with no radio
     if (g_radio) g_radio->set_decoder_help(k, on);
   } else if (k == "KP_HDZ_PIN") {  // HDZero's front-end thread on the fastest core: 1 always, 0 never, -1 when one is

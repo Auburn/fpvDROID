@@ -4,7 +4,7 @@
 // the Lowband too).
 //
 // Plain values in and out, so that it is tested without an adapter. The steps themselves are the radio's
-// (Radio::start_hdz_steps).
+// (Radio::start_tries).
 #pragma once
 #include <complex>
 #include <cstdint>

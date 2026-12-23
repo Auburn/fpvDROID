@@ -90,10 +90,11 @@ void FrontEnd::decode(const Demodulated &b) {
     _dec->lost(to - from);
     at = to;
   };
-  lose({0, std::exchange(_lost_ahead, 0)});
+  lose(std::exchange(_lost_ahead, {}));
   for (const Demodulated::Stretch &s : b.holes) {
     lose(s);
-    if (s.to > b.d.size()) _lost_ahead = s.to - b.d.size();
+    const size_t end = b.d.size();  // (an output that is late may have all of the stretch in the next block)
+    if (s.to > end) _lost_ahead = {std::max(s.from, end) - end, s.to - end};
   }
   decode_to(b.d.size());
 }
@@ -103,13 +104,15 @@ void FrontEnd::decode(const Demodulated &b) {
 // kHistory outputs before each and the output itself, the discriminator's the one before, and what follows a weak
 // signal's carrier between the two has a reach of its own (CarrierTrack::kReach).
 Demodulated::Stretch FrontEnd::reached(size_t from, size_t to) const {
-  if (_unfold) return {(from + Unfolder::kDelay) * Unfolder::kUp, (to + Unfolder::kDelay + 9) * Unfolder::kUp};
+  if (_unfold) return Unfolder::reached(from, to);
   const size_t k = _decimate ? 2 : 1;
   return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1 +
                         (_track ? CarrierTrack::kReach : 0)};
 }
 
-double FrontEnd::late_s() const { return _unfold ? static_cast<double>(Unfolder::kDelay) / Unfolder::kFs : 0; }
+size_t FrontEnd::outputs(size_t n) const { return _unfold ? n * Unfolder::kUp : _decimate ? (n + 1) / 2 : n; }
+
+double FrontEnd::late_s() const { return _unfold ? Unfolder::kLateS : 0; }
 
 void FrontEnd::feed(const cf *xs, size_t n) {
   demod(xs, n, _fed);

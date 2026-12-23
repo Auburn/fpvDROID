@@ -344,9 +344,9 @@ Combiner::Moments Combiner::moments(const float *x, const float *y, size_t n, co
   return m;
 }
 
-// A path's signal and noise by the moments of its samples: M2M4, as it is known and as Play RX has it. An FM carrier has a constant envelope and noise has not, so a path's carrier power S and
-// noise power N can be told apart by the 2nd and 4th moments of its samples (the means of |x|^2 and |x|^4, the DC taken
-// out first). On Gaussian noise
+// A path's signal and noise by the moments of its samples: M2M4, as it is known and as Play RX has it. An FM carrier has a
+// constant envelope and noise has not, so a path's carrier power S and noise power N can be told apart by the 2nd and 4th
+// moments of its samples (the means of |x|^2 and |x|^4, the DC taken out first). On Gaussian noise
 //     M2 = S + N   and   M4 = S^2 + 4 S N + 2 N^2,   so   S = sqrt(2 M2^2 - M4),
 // none where M4 is twice M2^2 or more. (The noise floored at the 12-bit quantisation and 40 dB SNR.)
 static inline void split(double m2, double m4, double &s, double &nz) {

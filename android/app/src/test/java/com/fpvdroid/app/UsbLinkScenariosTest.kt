@@ -765,7 +765,6 @@ class UsbLinkScenariosTest : AppHarness() {
     fun theUsb2TestAppNeverAsksForUsb3AndWatchesTheChannel() = watchingOnUsb2(5760) {
         assertEquals("the adapter stays where it is", 0, fake.count("usb3Switch"))
         assertEquals(State.RUNNING, link.state)
-        assertTrue(link.slow)
         assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
         assertFalse("the channel, as on USB 3: $headline", headline.startsWith("USB 2"))
         advance(10000)   // and it stays up
@@ -781,7 +780,6 @@ class UsbLinkScenariosTest : AppHarness() {
 
     @Test
     fun theUsb2TestAppSaysSoWhenTheAdapterIsOnUsb3() = watchingOnUsb2(5760, usb3 = true) {
-        assertFalse(link.slow)
         assertEquals(str(R.string.usb2_test_usb3), headline)
         assertEquals(str(R.string.usb2_test_usb3_detail), detail)
     }

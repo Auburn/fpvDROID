@@ -15,8 +15,10 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -69,13 +71,6 @@ public:
   void close();
   bool is_open() const;
   bool superspeed() const;
-  // How an analog watch's stream comes on a USB 2 link, which carries 5 MS/s: Folded, 5 MS/s through the chip's 20 MHz
-  // filter, so that the signal's whole swing is in it, folded over: a picture in black and white is made of it
-  // (unfold.h). The others are only recorded (record()), to compare with: Narrow, 5 MS/s through the chip's 5 MHz
-  // filter; Bursts, 20 MS/s a bank at a time, about a fifth of the time.
-  // A watch that is on is begun again.
-  enum class Usb2 { Folded, Narrow, Bursts };
-  void set_usb2(Usb2 how);
   // The DSP thread has stopped because the receiver did (the adapter was lost, or its stream kept failing): the
   // Radio still reads as open, but nothing more will come until open() again (which clears this).
   bool dead() const;
@@ -85,7 +80,8 @@ public:
   void scan(double prefer_hz = 0, Kind prefer_kind = Kind::Analog);
   // Tune to hz and decode it as `kind`: analog (the settings below that say "watch" are analog's) or HDZero (always
   // at 40 MS/s, the hardware centre on the grid point nearest the channel). Needs no scan, and nothing has to be
-  // there.
+  // there. On a USB 2 link it is analog whatever `kind` says, in black and white (dsp/unfold.h): what that carries is no
+  // HDZero signal.
   void watch(double hz, Kind kind = Kind::Analog);
   void stream_test(int rate_sel, double seconds);
   // Sweep lo..hi at 40 MS/s until the next mode call (sweep.h: a retune every 30 MHz), each step's spectrum into the
@@ -208,12 +204,16 @@ private:
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
+  // A USB 2 link: the rate_sel of what it carries in a row, 5 MS/s, folded (dsp/unfold.h). Anything faster comes in
+  // bursts there, a bank each.
+  static constexpr int kFoldedSel = 4;
   void dsp_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
   // watching: for the carrier being watched (its gain: gain_control.h); as analog, off-centre tuning applies (the
   // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
   // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
+  void set_watch(double hz, Kind kind);  // under _m: a watch, from the next bank on
   void begin_watch();
   void begin_scan();
   void begin_sweep();
@@ -231,40 +231,45 @@ private:
   void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
   double write_watch_gain();
   void record_bank(const Bank &b);
-  void record_only(const Bank &b, int64_t t_ms);  // ... of a USB 2 link's stream that no picture is made of (Usb2)
-  bool snr_due(int64_t t_ms) const;
+  bool snr_due(double fs, int64_t t_ms) const;
   void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   uint64_t lost_samples(uint64_t missing, const Bank &b) const;
 
   // the steps of a scan or a sweep (_steps), each a retune
-  void start_steps(std::vector<double> plan);
+  void start_steps(std::vector<double> plan);  // for their spectrum
+  void start_steps(std::vector<double> plan, int rate_sel, double seconds);
   bool next_step();
-  bool capture_step(const Bank &b, double fs = kFs);
+  bool capture_step(const Bank &b);
   void handle_scan(Bank &b);
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
   void handle_test(Bank &b);
   void scan_step_done();
   void finish_scan();
-  // A scan on a USB 2 link, once its plan is done: what it saw whole tuned to one by one (ScanCandidates), each a step
-  bool start_folded_steps();
-  void handle_scan_folded(Bank &b);
-  bool scan_progress(const std::vector<Pilot> &found, size_t before);
+  bool scan_progress(const std::vector<Pilot> &found);
   static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
+  // The scan's last part, once its plan is done: places tuned to one by one, each a step, and each looked at by itself.
+  // HDZero's channels (hdz_scan.h), or on a USB 2 link, which has no HDZero, the signals the plan saw (ScanCandidates).
+  struct ScanTry {
+    double hz;
+    // the pilot there, if there is one: x the step's capture, the hardware centre on centre_hz
+    std::function<std::optional<Pilot>(const std::vector<cf> &x, double centre_hz)> look;
+  };
+  std::vector<ScanTry> hdz_scan_tries();
+  std::vector<ScanTry> folded_scan_tries();
+  bool start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds);
+  void handle_scan_try(Bank &b);
   void add_spectrum(const std::vector<float> &db, double centre_hz);
   static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
 
   // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
-  // and its gain. The scan's last part, after the analog plan: HDZero's channels worth trying (hdz_scan.h), each a
-  // step; then the scan ends (finish_scan).
+  // and its gain.
   void begin_watch_hdz(double hz);
   void handle_watch_hdz(Bank &b);
   void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
-  bool start_hdz_steps();
-  void handle_scan_hdz(Bank &b);
 
   std::unique_ptr<wsdr::Receiver> _rx;
   std::mutex _rxm;  // _rx itself (open and close replace it; status_json reads it from another thread)
@@ -295,8 +300,6 @@ private:
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
   bool _superspeed = false, _open = false;
-  Usb2 _usb2 = Usb2::Folded;  // set_usb2()
-  int _slowest_sel = 4;       // on USB 2: the rate_sel streamed without gaps, 5 MS/s (RxCaps, need_continuous())
   std::string _chip;
 
   // bank queue
@@ -355,16 +358,15 @@ private:
   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
   // back to the start by scan() for the status to show until that thread takes the new scan up.
   std::atomic<size_t> _step{0}, _plan_n{0};
-  int _step_sel = 1;  // their rate_sel: 40 MS/s, on a USB 2 link in bursts; 4 for its folded steps
-  ScanCandidates _candidates;                          // on a USB 2 link: what the plan's steps saw ...
-  std::vector<ScanCandidates::Candidate> _folded_try;  // ... and what is being tuned to (empty: the plan is under way)
+  int _step_sel = 1;  // the steps' rate_sel
   std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
   StepAnalysers _analysers;  // what each sweep step's capture is measured for (sweep.h)
   double _resume_hz = 0;
-  // The scan's last part: the HDZero channels it tries, one a step (empty until its analog part is done, and when
-  // none is worth a try), and the steps the analog part took (the progress counts on from there).
-  std::vector<HdzTry> _hdz_try;
-  size_t _scan_analog_n = 0;
+  ScanCandidates _candidates;  // on a USB 2 link: what the plan's steps saw, for the scan's last part
+  // The scan's last part: what it tries, one a step (empty until the plan is done, and when nothing is worth a try), and
+  // the steps the plan took (the progress counts on from there; 0 until then).
+  std::vector<ScanTry> _tries;
+  size_t _steps_before = 0;
   // test
   uint64_t _test_banks = 0, _test_gaps = 0, _test_runs = 0;
   BankOrder _test_order;
