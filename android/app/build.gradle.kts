@@ -31,15 +31,13 @@ android {
         targetSdk = 35
         // a push to main that changes the version gets a draft release from CI (.github/workflows/android.yml), which
         // reads the version back from the APK
-        versionName = "1.2.0"
+        versionName = "1.2.2"
         // 1.2.3 -> 10203: each version's code is above the last one's, as Android needs to update the app in place.
         // A version of any other shape fails the build here (CI takes whatever the APK says).
         versionCode = Regex("""(\d+)\.(\d\d?)\.(\d\d?)""").matchEntire(versionName!!)?.destructured
             ?.let { (major, minor, patch) -> major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt() }
             ?: error("versionName $versionName: must be X.Y.Z, with Y and Z under 100")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
-        // -Pusb2test: the test app for video over a USB 2 link (UsbLink.watchOnUsb2), beside the usual one
-        buildConfigField("boolean", "USB2_TEST", "${findProperty("usb2test") != null}")
         // phones are arm64; -Pabi=x86_64 builds for an emulator on a PC
         ndk { abiFilters += listOf((findProperty("abi") as String?) ?: "arm64-v8a") }
         externalNativeBuild {
@@ -65,7 +63,6 @@ android {
     }
     buildTypes {
         debug {
-            if (findProperty("usb2test") != null) applicationIdSuffix = ".usb2"
             // the DSP must run optimised even in debug builds
             externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
         }

@@ -20,9 +20,12 @@ Glass to glass latency, measured with a 240fps camera:
 
 ## What you need
 
-- A phone with Android 10 or later and a USB-C port that does USB 3.
+- A phone with Android 10 or later and a USB-C port, best one that does USB 3.
 - A USB 3 Wi-Fi adapter with the Realtek RTL8812BU chip.
-- A USB 3 OTG adapter or cable between the two. Video needs USB 3, and the app tells you when the link is only USB 2.
+- A USB 3 OTG adapter or cable between the two.
+
+Colour and HDZero need USB 3 all the way. Where the phone, adapter or cable only does USB 2, the app shows analog in
+black and white, and says "USB 2.0" in red beside the full-screen picture.
 
 The app accepts any wifi adapter that reports Realtek's own USB ID for the chip (`0bda:b812`), as most generic
 adapters do, or one of TP-Link's Archer T4U v3, T3U, T3U Plus and T5U Plus. The T5U Plus is untested so far, reports
@@ -140,8 +143,8 @@ screen.
 The line at the top of the menu says what the adapter is doing, and what to do if it needs your help. Most hiccups the
 app sorts out by itself: if the radio stops, it is started again on the channel it was on.
 
-- **It says USB 2 link.** Unplug the adapter and plug it back in. If that doesn't help, try another USB 3 OTG adapter
-  or cable, with no hub.
+- **It says USB 2.0, or that HDZero needs USB 3.** Unplug the adapter and plug it back in. If that doesn't help, try
+  another USB 3 OTG adapter or cable, with no hub. Some phones only have USB 2.
 - **The adapter disappears after the switch to USB 3.** Install the phone's latest system update. That fixed it on a
   Pixel 8.
 - **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but

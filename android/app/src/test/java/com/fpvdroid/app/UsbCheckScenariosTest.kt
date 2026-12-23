@@ -207,22 +207,6 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         assertTrue(said, said.endsWith(" The USB link carries 40 MS/s. The phone can't keep up with 20 MS/s. Set Diversity to Best."))
     }
 
-    // The test app for video over USB 2 has neither rate.
-    @Test
-    fun notInTheTestAppForUsb2() {
-        UsbLink.watchOnUsb2 = true
-        try {
-            running()
-            openDevOptions()
-            start()
-            assertEquals(str(R.string.usb_check_usb2_app), words)
-            assertEquals(0, fake.count("streamTest"))
-            assertEquals(str(R.string.usb_check_start), button.text.toString())
-        } finally {
-            UsbLink.watchOnUsb2 = false
-        }
-    }
-
     // A capture would load the phone that is being measured.
     @Test
     fun noCaptureBesideIt() {
@@ -544,10 +528,10 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         fake.superspeed = false
         plug(adapter())
         settle()
-        assertEquals(State.USB2, link.state)
-        advance(UsbCheck.GONE_MS + 500)
+        assertTrue(link.usb2)
+        advance(300)
         report()
-        assertTrue(said, said.endsWith(" USB 2 link. " + str(R.string.status_usb2_detail)))
+        assertTrue(said, said.endsWith(" " + str(R.string.usb_check_usb2)))
     }
 
     @Test
@@ -573,13 +557,13 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         launch()
         plug(d)
         settle()
-        assertEquals(State.USB2, link.state)
+        assertTrue(link.usb2)
         openDevOptions()
         start()
         val text = report()
         assertEquals(0, fake.count("streamTest"))
-        assertEquals("USB 2 link. " + str(R.string.status_usb2_detail), said)
-        assertTrue(text, text.contains("\nPlugged in: 2357:0115") && text.contains("  the adapter: usb2\n"))
+        assertEquals(str(R.string.usb_check_usb2), said)
+        assertTrue(text, text.contains("\nPlugged in: 2357:0115") && text.contains("  the adapter: on USB 2\n"))
         assertFalse(text, text.contains("Data received"))
         unplug(d)
         settle()

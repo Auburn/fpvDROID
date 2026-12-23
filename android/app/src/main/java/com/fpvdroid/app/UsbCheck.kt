@@ -117,8 +117,8 @@ internal class RateCheck(val sel: Int, val msps: Int) {
  * It is for the phones with which that goes wrong. So it goes on when the adapter is lost and opened again ([UsbLink]
  * does that), counts what that cost, and always ends: a rate is over [SECONDS] after its first block, or [NO_DATA_MS]
  * after it was begun if none came (a little later where one may be near), and all of it is over once the adapter is away
- * and the link has given up on it for [GONE_MS]. With no radio to begin with and none coming (no adapter, a USB 2 link)
- * the report says that at once.
+ * and the link has given up on it for [GONE_MS]. With no radio to begin with and none coming, or the adapter on a USB 2
+ * link, which has room for neither rate, the report says that at once.
  *
  * The activity tells it of the link ([linkChanged], [radioUp]) and of every status ([note], [poll]). All on the UI thread.
  */
@@ -160,14 +160,12 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
     val soaks get() = running && soaking
 
     private fun now() = SystemClock.elapsedRealtime()
+    /** The radio is up on a USB 2 link, which has room for neither rate. */
+    private val onUsb2 get() = link().let { it.state == UsbLink.State.RUNNING && it.usb2 }
 
-    /** Begin. False: not while one is [running] or being saved, nor in the test app for USB 2. */
+    /** Begin. False: not while one is [running] or being saved. */
     fun start(): Boolean {
         if (running || state == UsbCheckState.Saving) return false
-        if (UsbLink.watchOnUsb2) {   // neither rate is to be had there
-            state = UsbCheckState.Failed(context.getString(R.string.usb_check_usb2_app))
-            return false
-        }
         engine.log("usbtest: ${RATES.joinToString(" and ") { "${it.second} MS/s" }}, $SECONDS s each")
         begin(RATES.map { (sel, msps) -> RateCheck(sel, msps) }, soak = false)
         state = UsbCheckState.Measuring(rate.msps, 0)
@@ -234,6 +232,12 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
     /** The radio is up, at the start or again: on with the rate, for what is left of its time. */
     fun radioUp() {
         if (!running || soaking) return
+        if (onUsb2) {
+            say("the adapter: on USB 2")
+            trouble = context.getString(R.string.usb_check_usb2)
+            endRate()
+            return finish()
+        }
         if (wasUp) {
             rate.reopens++
             say("the adapter is open again")
@@ -259,7 +263,7 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
             .filter { it.isNotEmpty() }.joinToString("; "))
         if (l.state in TROUBLE) {
             trouble = StatusWords(context).link(l).let {
-                if (l.state == UsbLink.State.USB2 || l.state == UsbLink.State.DENIED) "${it.headline}. ${it.detail}" else it.detail
+                if (l.state == UsbLink.State.DENIED) "${it.headline}. ${it.detail}" else it.detail
             }
             troubleOf = l.state
         } else if (troubleOf == UsbLink.State.PERMISSION) trouble = ""   // (answered)
@@ -296,7 +300,7 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         when {
             // (measured until then: what follows is a wait)
             goneAt > 0 -> if (goneBefore || t - goneAt >= GONE_MS) {
-                rate.over(if (firstAt == 0L) 0.0 else ((goneAt - firstAt) / 1000.0).coerceIn(0.0, SECONDS.toDouble()))
+                endRate(goneAt)
                 finish()
             }
             // (the first part ends by the radio's own clock; the stream may have stood still for good, though)
@@ -315,8 +319,12 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         else -> link().state.let { it == UsbLink.State.OPENING || it == UsbLink.State.REOPENING } && t - begunAt < NO_DATA_MS + OPEN_MS
     }
 
+    /** The rate was measured [until] then. */
+    private fun endRate(until: Long = now()) =
+        rate.over(if (firstAt == 0L) 0.0 else ((until - firstAt) / 1000.0).coerceIn(0.0, SECONDS.toDouble()))
+
     private fun rateOver() {
-        rate.over(if (firstAt == 0L) 0.0 else ((now() - firstAt) / 1000.0).coerceAtMost(SECONDS.toDouble()))
+        endRate()
         if (at == plan.size - 1) return finish()
         streaming = false
         at++
@@ -416,9 +424,9 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
     }
 
     /** What is wrong with the link as the check ends, if anything is. */
-    private fun linkNow(): String? = when (link().state) {
-        UsbLink.State.NO_ADAPTER -> context.getString(R.string.usb_check_gone)
-        in TROUBLE -> trouble
+    private fun linkNow(): String? = when {
+        link().state == UsbLink.State.NO_ADAPTER -> context.getString(R.string.usb_check_gone)
+        link().state in TROUBLE || onUsb2 -> trouble
         else -> null
     }
 
@@ -450,7 +458,7 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         /** How much longer than [SECONDS] the radio's own clock is waited for (s). */
         const val LATE_S = 5
         /** The link's states that nothing but the user ends, or Android giving the adapter back. */
-        private val GIVEN_UP = setOf(UsbLink.State.NO_ADAPTER, UsbLink.State.DENIED, UsbLink.State.USB2, UsbLink.State.FAILED)
+        private val GIVEN_UP = setOf(UsbLink.State.NO_ADAPTER, UsbLink.State.DENIED, UsbLink.State.FAILED)
         /** ... and those whose words on the status line say what is wrong. */
         private val TROUBLE = GIVEN_UP + setOf(UsbLink.State.PERMISSION, UsbLink.State.WAITING)
     }

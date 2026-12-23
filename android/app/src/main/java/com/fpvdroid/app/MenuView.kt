@@ -803,7 +803,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })
-        devOptions = DevOptions(p, s, on)
+        devOptions = DevOptions(p, on)
         return p
     }
 
