@@ -379,6 +379,9 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
+    <!-- the test app for video over a USB 2 link (UsbLink.watchOnUsb2) -->
+    <string name="usb2_test_usb3">Adapter is on USB 3</string>
+    <string name="usb2_test_usb3_detail">Unplug the adapter and plug it back in, and open it with this test app.</string>
     <string name="status_usb2">USB 2 link</string>
     <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
     <!-- on a USB 2 link that the adapter was already asked to leave -->

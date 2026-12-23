@@ -51,7 +51,7 @@ void AnalogWatch::demod_loop() {
     _fe.set_picture(_picture.load(std::memory_order_relaxed));  // whatever it is now, bank by bank
     Demodulated b = _blocks.blank();
     _fe.demod(bank.iq, b, bank.cut);
-    b.t_end = bank.t_sampled;
+    b.t_end = bank.t_sampled > 0 ? bank.t_sampled - _fe.late_s() : 0;
     bank.holes.runs(bank.iq.size(), [&](size_t from, size_t to, bool hole) {
       if (hole) b.holes.push_back(_fe.reached(from, to));
     });

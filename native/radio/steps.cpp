@@ -6,10 +6,11 @@
 
 namespace kp {
 
-void Steps::start(std::vector<double> plan, size_t need) {
+void Steps::start(std::vector<double> plan, size_t need, int settle) {
   _plan = std::move(plan);
   _at = 0;
   _first_need = need;
+  _settle_banks = settle;
   _settle = -1;
 }
 
@@ -25,7 +26,7 @@ bool Steps::next() {
 
 bool Steps::take(const std::vector<cf> &bank, uint64_t seq, uint32_t gen, double centre_hz) {
   if (_settle < 0) {
-    _settle = kSettleBanks;
+    _settle = _settle_banks;
     _restarts = 0;
     _cap.clear();
     _need = _first_need;

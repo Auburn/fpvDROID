@@ -745,6 +745,47 @@ class UsbLinkScenariosTest : AppHarness() {
         assertEquals(0, fake.count("close"))
     }
 
+    /** [body] as the test app for USB 2 (UsbLink.watchOnUsb2), the adapter at USB 2 or [usb3]. */
+    private fun watchingOnUsb2(channel: Int, usb3: Boolean = false, body: () -> Unit) {
+        val was = UsbLink.watchOnUsb2
+        UsbLink.watchOnUsb2 = true
+        try {
+            if (channel > 0) saveChannel(channel, 'F')
+            fake.superspeed = usb3
+            plug(adapter(), broadcast = false)
+            launch()
+            advance(300)
+            body()
+        } finally {
+            UsbLink.watchOnUsb2 = was
+        }
+    }
+
+    @Test
+    fun theUsb2TestAppNeverAsksForUsb3AndWatchesTheChannel() = watchingOnUsb2(5760) {
+        assertEquals("the adapter stays where it is", 0, fake.count("usb3Switch"))
+        assertEquals(State.RUNNING, link.state)
+        assertTrue(link.slow)
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+        assertFalse("the channel, as on USB 3: $headline", headline.startsWith("USB 2"))
+        advance(10000)   // and it stays up
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(1, fake.count("open"))
+    }
+
+    @Test
+    fun theUsb2TestAppScansOnItsFirstRunAsOnUsb3() = watchingOnUsb2(0) {
+        assertEquals(State.RUNNING, link.state)
+        assertEquals("no channel yet", 1, fake.count("scan"))
+    }
+
+    @Test
+    fun theUsb2TestAppSaysSoWhenTheAdapterIsOnUsb3() = watchingOnUsb2(5760, usb3 = true) {
+        assertFalse(link.slow)
+        assertEquals(str(R.string.usb2_test_usb3), headline)
+        assertEquals(str(R.string.usb2_test_usb3_detail), detail)
+    }
+
     // Where the switch could not say what the link is, the radio is opened and says USB 2: these two.
     @Test
     fun usb2LinkSaysSoAndTunesNothing() {
