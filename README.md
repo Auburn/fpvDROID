@@ -3,13 +3,20 @@
 
 # fpvDROID
 
-fpvDROID turns an Android phone into an FPV VRX. Plug a cheap USB Wi-Fi adapter with the RTL8812BU chip into the phone, and watch 5.8Ghz analog or HDZero video feeds.
+fpvDROID turns an Android phone into an FPV VRX. Plug a cheap USB Wi-Fi adapter with the RTL8812BU chip into the phone, and watch 5.8GHz analog or HDZero video feeds.
 
 Glass to glass latency, measured with a 240fps camera:
 - 9ms first pixel
 - 17ms average
 
-![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/12f6ec39-aa7e-4cf1-b296-7af7aaf47928)
+![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/a175d529-f10b-40aa-983b-96862a584aec)
+
+- **[Analog](#analog)** in colour, NTSC and PAL, with a decoder that hangs on to weak signals
+- **[HDZero](#hdzero)** with the OSD, up to 90fps or 1080p
+- **[Spectrum analyser](#spectrum)** that names the DJI, HDZero and Wi-Fi signals around you
+- **[Diversity](#diversity)** using both of the adapter's antennas
+- **[Recording](#recording)** to the phone's gallery
+- **[Goggles mode](#goggles-mode)** for goggles that hold a phone
 
 ## What you need
 
@@ -17,276 +24,150 @@ Glass to glass latency, measured with a 240fps camera:
 - A USB 3 Wi-Fi adapter with the Realtek RTL8812BU chip.
 - A USB 3 OTG adapter or cable between the two. Video needs USB 3, and the app tells you when the link is only USB 2.
 
-The app accepts any wifi adapter that reports Realtek's own USB ID for the chip (`0bda:b812`), as most generic adapters do, or
-one of TP-Link's Archer T4U v3, T3U, T3U Plus and T5U Plus. The two T3U models and the T5U Plus are untested so far.
-Reports are welcome.
+The app accepts any wifi adapter that reports Realtek's own USB ID for the chip (`0bda:b812`), as most generic
+adapters do, or one of TP-Link's Archer T4U v3, T3U, T3U Plus and T5U Plus. The T5U Plus is untested so far, reports
+are welcome.
 
-I'd recommend the TP-Link Archer T4U if possible since it's antennas are connected via ufl connectors so the antennas
+I'd recommend the TP-Link Archer T4U if possible since its antennas are connected via ufl connectors so the antennas
 can be upgraded fairly easily.
 
 ## Install
 
 Download [`fpvdroid.apk`](https://github.com/Auburn/fpvDROID/releases/latest/download/fpvdroid.apk) from the
-[latest release](https://github.com/Auburn/fpvDROID/releases/latest) and open it on the phone. A newer release
-installs over it and keeps your settings.
+[latest release](https://github.com/Auburn/fpvDROID/releases/latest) and open it on the phone. Newer releases
+install over it and keep your settings.
 
-For changes that are not in a release yet, the [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest)
-has `fpvdroid-main.apk`, rebuilt on every change to `main`. It is signed with the same key as the releases, so you
-can move between the two and keep your settings.
+If Android refuses to install it, the phone probably has a version from before 0.1.0, or one you built yourself.
+Uninstall that first (its settings go with it).
 
-APKs from before version 0.1.0 were each signed with a different key. If one of those is on the phone, or a
-fpvDROID you built yourself, uninstall it first (its settings go with it). An older kepyur build is a separate app
-and stays installed until you remove it.
+To try changes before they are released, get `fpvdroid-main.apk` from the
+[main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest). You can swap between it and the
+releases without losing your settings.
 
 ## Watching
 
 1. Plug the adapter into the phone and open fpvDROID. When Android asks whether the app may use the adapter,
    allow it.
-2. Give it a few seconds: the adapter switches to USB 3 and the radio starts. The line at the top of the menu
-   says what is going on.
+2. Give it a few seconds to switch the adapter to USB 3 and start the radio. The line at the top of the menu says
+   what is going on.
 3. On the Channel tab, pick a band and a channel, or press Scan to look for video on every channel. For an HDZero
-   VTX, set System to HDZero first (a scan finds HDZero by itself, and switches to it).
-4. Tap the small picture at the bottom left. The menu closes and the picture fills the screen.
+   VTX, switch from Analog to HDZero first (a scan finds HDZero by itself).
+4. Tap the small picture at the bottom left to fill the screen with it.
 
-To get the menu back, press Back, or tap the picture and then the MENU button that shows for three seconds.
-The app remembers your channel for next time.
+To get the menu back, press Back, or tap the picture and then the MENU button. The app remembers your channel for
+next time.
 
-With the menu closed, figures in the black beside the picture say how the channel is arriving. On the left: the
-channel, its frequency, how far the VTX is from it as the radio measures it, the picture's format, and the phone's
-battery and temperature. At the top right, the record button (with the clip's time under it while it records). Lower
-on the right: each antenna's signal in dB; for analog, **Lock**, the share of the picture's lines in sync, and for HDZero, **Corrupt**, the share of the
-picture's blocks that came in corrupt (with HDZero's **Hide bad blocks** on, which judges them); how much of the
-adapter's stream arrives over **USB**; those three over the past two seconds; the sample rate if 40 MS/s kept
-dropping out; **CPU**, how much of its time the app's busiest processing thread is at work
-(at 100 % it falls behind and the picture breaks up); and the gain while it is automatic. A figure that is low turns
-amber, or red when it is bad.
+![The picture full screen, with the signal figures beside it and the record button at the top right](https://github.com/user-attachments/assets/2966efba-6584-4dce-9a11-4247a0cebcf2)
 
-Each figure keeps its place while the menu is closed, so nothing moves as the numbers change. Where the picture
-leaves no black bars at its sides, the figures go in the bar under it, in a line (the record button stays at the top
-right); only a picture that fills the screen (Stretch, Crop, or enlarged) has them over its bottom edge. Where there is not
-room for them all, the least important give way. With goggles on they are not shown.
-
-![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/99bc9308-f722-4517-8e93-835b44e3eaa4)
+In full screen, the black bars beside the picture show the channel, each antenna's signal, how much of the picture is
+getting through, and the phone's battery and temperature. A figure turns amber when it is low and red when it is bad.
+The [guide](docs/guide.md#full-screen-figures) explains each one.
 
 ## Features
 
-### Spectrum
+This is the short tour. The [guide](docs/guide.md) goes through the settings in detail.
 
-![The Spectrum tab during a sweep, with a DJI signal, an analog one and two Wi-Fi networks](https://github.com/user-attachments/assets/75744b8d-fa79-4152-b092-8f783b886e94)
+### Low latency
 
-- A spectrum analyser that sweeps 5635 to 5955 MHz (5340 to 5640 MHz for Lowband) about every two seconds.
-- The channels of the chosen band sit under the graph. Those with a signal are lit and listed, and tapping an
-  analog or HDZero one watches it.
-- The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero (its Raceband or
-  Lowband). Walksnail Avatar uses the DJI V1/V2 channels.
-- The sweep recognises DJI, HDZero and other digital signals and names them, whichever channels are marked.
-- It marks 5 GHz Wi-Fi networks, the most common thing in the way at 5.8 GHz, and says whether each is in use
-  or idle.
+The picture is drawn in strips as it is decoded, straight to the screen where the phone allows it, and the screen is
+held at its fastest refresh rate. None of the analog picture filters below adds any delay.
+
+### Analog
+
+All the usual bands are there: Raceband, Fatshark, Boscam A, B and E, and Lowband. The decoder keeps hold of the
+picture when the signal is too weak for its sync pulses to be found, and cleans it up as it goes:
+
+- **Weak signal recovery** brings shapes back out of the static.
+- **Hide static rows** covers rows destroyed by interference with the previous frame.
+- **Noise filter** reduces colour speckle and grain.
+- **Comb filter** gives a sharper picture, with no rainbow fringes on the OSD and fine detail.
+- **Smooth lines** gives clean diagonals instead of stair steps.
+- **Auto levels** adjusts the black and white points to the camera, for more contrast without clipping.
+
+All of it is on by default. Each one has a switch on the Picture tab.
 
 ### HDZero
 
-- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then shows HDZero's own two bands, as
-  its goggles do: Raceband (R1-R8, E1, F1, F2 and F4) and Lowband (L1-L8, for a VTX with its low band unlocked).
-  Scan finds HDZero on those channels by itself, and its chips say "HDZ".
-- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 or its crop, 720 × 536
-  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30. The app tells which by itself and
-  says it on the status line. 960x720p60, 540p90 and 540p60 (a Nano 90's settings) are kepyur's work and have not
-  been tried here on a real VTX. The VTX's other modes (720p30 and 50, 1080p24) are not decoded yet: the app shows
-  no picture then, and the status line says which mode the VTX is in.
-- The picture is shown at the aspect ratio the VTX says its camera has, as the goggles show it: 4:3, or 16:9 for a
-  widescreen camera (1080p30 always is). The View tab's aspect ratio is for analog cameras.
-- The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (Show OSD, in the
-  Picture tab's HDZero section, turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw
-  it across their whole 16:9 screen.
-- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone. Before
-  kepyur's weak-signal fix the decoder froze about 8 dB earlier. Parts that are noise alone are left out, so the
-  last good picture stays there. Blocks received too weakly to trust keep the picture before for a frame or two
-  instead of flashing, which takes more than half the one-frame flashes out of a weak picture (Hide bad blocks, in
-  the Picture tab's HDZero section, turns it off).
-- With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
-  picture about 10 ms sooner (not measured with this app yet).
-- Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
-  while the one in use is weak.
-- Gain on automatic follows the signal's level, as the HDZero decoder wants.
-- The decoder is kepyur's, which runs on five threads and needs a fast phone: the app says so if it cannot keep up.
-- On the Spectrum tab, tapping a signal recognised as HDZero, or an HDZero channel with HDZero's channels marked,
-  watches it.
+- Works on Raceband, and on Lowband for a VTX that has it unlocked.
+- Shows 720p60, 960x720p60, 540p90, 540p60 and 1080p30. The app works out which one the VTX is using.
+- The flight controller's OSD is drawn over the picture, laid out as it is in the HDZero goggles.
+- On a weak signal the picture gets more and more speckled instead of freezing, and corrupted blocks keep the previous
+  frame's picture instead of flashing.
 
-### View
+The HDZero decoder needs a fast phone. The app says so if yours can't keep up.
 
-![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/271eca40-abcb-48d1-b227-01e407a1060c)
+### Spectrum
 
-- Aspect ratio: an analog camera's, 4:3 or 16:9 for a widescreen one. HDZero takes the VTX's.
-- Scaling: fit the whole picture with black bars, stretch it to the screen, or crop it to fill the screen.
-- Goggles: two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye
-  spacing and horizontal and vertical offset line the two pictures up with the lenses.
+![The Spectrum tab during a sweep, with a DJI signal, an analog one and two Wi-Fi networks](https://github.com/user-attachments/assets/1b2b7eec-6d0b-49d4-98ee-98bcafeaccd2)
 
-While you drag a slider on the View tab, the menu steps aside so you can judge the change on the picture.
+See what is in the air before you pick a channel. The Spectrum tab sweeps the whole band about every two seconds,
+lights up the channels in use, and names the DJI, HDZero and other digital signals it finds. Tap an analog or HDZero
+signal to watch it.
 
-### Picture
+It also marks 5 GHz Wi-Fi networks, the most common thing in the way at 5.8 GHz, and says whether each is in use or
+idle. You can switch the channel marks to DJI's (V1/V2, O3, O4) or HDZero's. Walksnail Avatar uses the DJI V1/V2
+channels.
 
-![The Picture tab](https://github.com/user-attachments/assets/26a2fcf5-d05a-4bcb-aae9-d4200a8b6b19)
+### Diversity
 
-| Setting | What it does | Default |
-|---|---|---|
-| Max screen Hz | Holds the screen at its fastest refresh rate | On |
-| Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
-
-Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
-straight into the buffer the screen is showing.
-
-The settings that are for one kind of video only are in two sections under these, **Analog** and **HDZero**: a tap on
-the heading opens or closes one.
-
-**Analog**
-
-| Setting | What it does | Default |
-|---|---|---|
-| Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
-| Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
-| Hide static rows | Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing | On |
-| Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
-| Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
-| Weak signal recovery | Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing | On |
-
-None of them adds delay.
-
-The decoder shows NTSC and PAL in colour, and drops to black and white when the colour signal is too weak. It
-holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
-jump when a light flashes in the picture. It learns the camera's black and white from the picture itself, since
-few cameras keep to the standard's levels: the darkest and the brightest the camera has sent are drawn black and
-white. The range only widens (a brighter sky is let in within a tenth of a second, and a dull scene after it is
-not stretched). Only a clean signal teaches it, so noise cannot widen it; on a weak signal the range stays in use.
-The Picture tab's Auto levels turns it off.
-
-**HDZero**
-
-| Setting | What it does | Default |
-|---|---|---|
-| Show OSD | The flight controller's OSD over an HDZero picture | On |
-| Hide bad blocks | Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing | On |
-
-#### Measured latency
-
-On a Pixel 8 Pro with its screen at 120 Hz and the default settings (Max screen Hz on, Vsync off)
-Tested using a 240fps recording, glass to screen latency using a flashing LED
-
-| Measured | Result |
-|---|---|
-| The picture starts to change | 13 ms |
-| Half the picture has changed | 22 ms |
-
-### Signal
-
-![The Signal tab, with Diversity on Combine](https://github.com/user-attachments/assets/0b162e6a-8b9e-4702-8bb0-486e0bf9b335)
-
-- SDR sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. Auto, the default, runs at
-  40 and switches to 20 by itself when 40 keeps dropping out; 40 stays at 40 whatever happens.
-- Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
-  other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
-  them without a jump in the picture.
-- Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
-  left edge and ghost outlines. It needs 40 MS/s.
-- Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the
-  channel.
-- Gain is automatic (high for a weak signal; at 20 MS/s, or not tuned beside the channel, turned down while a close
-  transmitter overloads the adapter), or set by hand.
-- A line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the
-  picture's delay.
-- **Developer options**, under the numbers, saves things worth sending with a bug report to **Download/fpvDROID**:
-  an IQ capture (2, 5 or 10 seconds of the channel as the adapter sends it, both antennas, with the app's logs, in
-  one .zip: about 100 to 200 MB a second at 40 MS/s, losslessly packed) and the app's logs alone, as one text file.
-  **Repeat captures** takes one capture after another until you press Stop, each starting 2 seconds after the last
-  one is saved.
+The app uses both of the adapter's antennas. **Combine**, the default, adds them together, so a fade on one is covered
+by the other. **Best** switches to whichever antenna is cleaner at the moment, for less processing.
 
 ### Recording
 
-You can record NTSC or PAL on any analog band, including Raceband and Lowband, and HDZero in every mode the app
-shows (720p60, 960x720p60, 540p90, 540p90 crop, 540p60 and 1080p30).
+Tap the red dot at the top right of the full screen picture to start recording, and tap it again to save the clip. It
+works for analog and HDZero, and the clips are MP4s in **Movies/fpvDROID**, so they show up in the phone's gallery.
 
-1. Open the channel's picture full screen. Once the picture locks, tap the record button: the red dot at the top
-   right. (With goggles on there is no button: use **Auto-record**, below.)
-2. Tap it again, now a red square, to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or
-   open the folder from **Menu → DVR**.
+On the DVR tab you can:
 
-Each clip is a video-only MP4 of the received picture, including the on-screen display. An analog OSD is part of
-the received picture and is always recorded; HDZero's can be left out (**HDZero: Record OSD**, below).
-Changing channels or starting a scan saves the current clip.
+- Turn on **Auto-record**, which starts a clip when the signal locks and saves it when the signal drops.
+- Pick the quality, or set your own bitrate.
+- Leave the OSD out of HDZero clips.
+- Limit how much space the clips take. The oldest are deleted to make room for new ones.
 
-#### DVR settings
+### Goggles mode
 
-Open **Menu → DVR** to change how clips start and stop or how much storage they use, and to find them.
+![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/693b3f95-74e2-46d6-b0f8-97b0ee442be6)
 
-| Setting | What it does | Default |
-|---|---|---|
-| Auto-record | Starts a clip after one second of stable video, and saves it when the picture starts fading to colour bars. | Off |
-| HDZero: Record OSD | Records the flight controller's characters in HDZero clips. Off, they are still shown on screen but the clips have the picture alone. A clip under way keeps what it started with. | On |
-| Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the feed it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**, **Balanced · HDZero 720p60 10 Mb/s**); before that NTSC's and PAL's on an analog channel, the range of HDZero's modes on an HDZero channel (**Balanced · HDZero 8–12 Mb/s**). **Custom bitrate...** lets you enter an exact target. | Balanced |
-| Keep recordings | The most space the clips may take: **1**, **5** or **20 GB**, or **Custom...**. After each clip is saved, the oldest are deleted until the rest fit (the newest is always kept). Choosing a limit below what the clips already take asks before deleting. Only clips this install of the app made are counted or deleted. | All |
-| Recordings | How many clips the app has made, their total size and length, and how much space is free on the phone. **Open** shows the folder in the phone's file app. | |
+Two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye spacing and
+horizontal and vertical offset line the two pictures up with the lenses.
 
-With **Auto-record** on, each time the signal returns starts a new clip. To keep one clip open through brief
-dropouts, leave it off and use **Record**. If you stop a clip by hand, **Auto-record** waits for a new feed.
+Without goggles, the View tab has 4:3 and 16:9 for analog cameras, and can fit, stretch or crop the picture to the
+screen.
 
-Recording uses the device's hardware HEVC (H.265) encoder first, with hardware H.264 as a fallback.
-Clips have square pixels, so every player and editor shows them at the **View → Aspect ratio** setting in
-effect when recording starts. PAL clips are 768 × 576 (4:3) or 1024 × 576 (16:9), every line of the picture.
-For NTSC, the app first tries 646 × 484 (4:3) or 860 × 484 (16:9) at 60 fps and the selected bitrate with each
-codec. If that size fails, it tries 640 × 480 or 864 × 480 at the same rate, which omits two rows from the top
-and two from the bottom of the received picture.
+## When something goes wrong
 
-HDZero clips take the shape the goggles would show, which the VTX reports, and the mode's frame rate:
+The line at the top of the menu says what the adapter is doing, and what to do if it needs your help. Most hiccups the
+app sorts out by itself: if the radio stops, it is started again on the channel it was on.
 
-| Mode | Clip |
-|---|---|
-| 720p60, 960x720p60 | 960 × 720 (4:3 camera) or 1280 × 720 (16:9 camera), 60 fps |
-| 540p90, 540p90 crop | 720 × 536, 90 fps |
-| 540p60 | 720 × 536, 60 fps |
-| 1080p30 | 1920 × 1080, 30 fps |
+- **It says USB 2 link.** Unplug the adapter and plug it back in. If that doesn't help, try another USB 3 OTG adapter
+  or cable, with no hub.
+- **The adapter disappears after the switch to USB 3.** Install the phone's latest system update. That fixed it on a
+  Pixel 8.
+- **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but
+  another phone or adapter may do better.
+- **The phone can't keep up.** The app names the settings to turn off.
 
-If an encoder refuses 536 lines, the app tries 528, which omits four rows from the top and four from the bottom.
-A change of mode with a different picture size saves the clip.
-The [DVR technical notes](docs/development.md#android-dvr) describe how the app selects an encoder.
-
-### When something goes wrong
-
-The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture
-when there is something to report. Nothing in it needs your attention unless it says so.
-
-- If the radio does not start, or stops sending data, the app starts it again on the channel it was on.
-- Some phones lock up the adapter's USB 3 link every few seconds to minutes. The adapter frees itself, and if
-  it keeps happening the app says that another phone or adapter may do better.
-- A frame torn by a stream restart is not shown. The one before it stays up.
-- When the phone cannot keep up, the app says so and names the settings to turn off.
-- If the picture goes away while the menu is closed (the adapter unplugged, for one), the menu opens to say
-  why, and closes again when the picture is back.
-- When the screen goes off the app lets go of the adapter at once, and after 30 seconds behind another app; it
-  opens it again when you return. It holds the screen on only while it is on it, and powers the RTL8812BU's
-  chip down as it lets go, so an adapter left plugged in does not keep drawing from the battery.
+If you are still stuck, ask on [Discord](https://discord.gg/3shCmk8Fq2) or
+[open an issue](https://github.com/Auburn/fpvDROID/issues). It helps to attach the app's logs: **Signal → Developer
+options → Logs** saves them to **Download/fpvDROID**.
 
 ## What changed since kepyur
 
-When fpvDROID forked from it, kepyur's Android app scanned the band, listed the transmitters it found and showed
-the one you tapped. fpvDROID builds on its radio and decoder and adds:
+fpvDROID is a fork of [kepyur](https://github.com/gilankpam/kepyur). At the time of the fork, kepyur's Android app
+scanned the band, listed the transmitters it found and showed the one you tapped. fpvDROID builds on its radio and
+decoder and adds:
 
-- Handles errors in the USB 3 link on some phones, which lock-ups the feed. Certain phones go from unusable to working.
+- Handles errors in the USB 3 link on some phones, which locks up the feed. Certain phones go from unusable to working.
 - Improved decoder: vastly improved image quality and sync lock through low signal strength.
 - A faster decoder: its filters were reworked for about 40 % less processor time on a phone, helps slower
   phones keep up with decoding.
+- Lower latency.
 - A tabbed menu in place of the transmitter list. Any band and channel can be picked directly, scanning
   is optional, and the channel is remembered.
-- [Recording](#recording) saves the received picture to the device's gallery.
-- The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
-- Picture processing: a comb filter over whole lines, for NTSC and PAL, smooth lines, and lines torn by
-  interference held from the frame before.
-- Two-antenna diversity and tuning beside the channel
-- Blind spot repair, for the stripes the adapter leaves at the left edge.
-- At 20 MS/s the adapter's own 20 MHz filter is on, for about 2 dB less noise.
-- HDZero, with the OSD, ported back from kepyur, which added it after the fork. fpvDROID also decodes its 1080p30
-  mode and 540p90 crop, has its Lowband, shows the picture at the VTX's aspect ratio and draws the bottom row whole.
-- View settings: aspect ratio, scaling and goggles mode.
-- Lower latency ([measured](#measured-latency)). The picture is drawn in strips as it is decoded, straight to
-  the screen where the phone allows, with the screen held at its fastest refresh rate.
+- Recording, the Spectrum tab, two-antenna diversity and goggles mode.
+- For HDZero, which kepyur added after the fork and fpvDROID ported back: the 1080p30 and 540p90 crop modes, Lowband,
+  and the aspect ratio of the VTX's camera.
 
 kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so both apps now have those.
 
@@ -303,9 +184,9 @@ kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so
 - [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver) is the source of the digital
   signal detector and of the idea for the Wi-Fi marks.
 
-## Building and details
+## Building
 
-[docs/development.md](docs/development.md) has the build steps, the phone and desktop test tools, and the exact
-rules behind the scan and the Spectrum tab.
+[docs/development.md](docs/development.md) has the build steps, the phone and desktop test tools, and how everything
+works inside.
 
 License: GPL-2.0 (wifi-sdr is GPL-2.0-only).

@@ -8,7 +8,7 @@ import android.widget.Toast
 
 /**
  * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD in the clips, the bitrate, the space kept for the clips and
- * their folder, with the space free on the phone (README's DVR settings). It changes [Settings] itself (a clip takes
+ * their folder, with the space free on the phone (docs/guide.md's DVR tab). It changes [Settings] itself (a clip takes
  * them as they stand when it starts); the clips are [DvrControl]'s, and [countAgain] has it keep them within a new
  * limit and count them. [standard]: the analog standard or HDZero mode the menu's status last said a clip would be, or
  * is, recorded in (null: none), for the bitrates the encoder can do for it.

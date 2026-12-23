@@ -1,7 +1,8 @@
 # fpvDROID: details and development
 
 The exact behaviour behind each tab, the web version, the source layout, and how to build and test. The
-[readme](../README.md) is the short version for people who use the app.
+[readme](../README.md) is the short version for people who use the app, and the [guide](guide.md) goes through its
+settings.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
 streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
