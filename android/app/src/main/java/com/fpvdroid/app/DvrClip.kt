@@ -81,11 +81,10 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     @Volatile private var abandoned = false   // the encoder failed or the file could not be written: no end of stream
     @Volatile private var inputError: Exception? = null
     @Volatile private var eosAt = 0L
-    internal var handle = 0L
+    private var handle = DvrInput.begin(std.width, std.height, osd)   // 0: none could be made
 
     /** On the main thread, as is [done]. The handle stays valid until both workers have returned. */
     fun start(done: (String) -> Unit) {
-        handle = DvrInput.begin(std.width, std.height, osd)
         check(handle != 0L) { str(R.string.dvr_no_input) }
         val main = Handler(Looper.getMainLooper())
         thread(name = "DVR output") {
@@ -118,7 +117,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
 
     /** An empty clip or one that cannot be finalized leaves no broken gallery entry ([SharedFolder.put]). */
     private fun saveClip(): String {
-        check(!storageLow()) { str(R.string.dvr_storage_low) }
+        checkRoom()
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
         val cut = DvrFolder.shared.put(context, name, "video/mp4") { uri ->
             checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor) }
@@ -128,11 +127,12 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
             else context.getString(R.string.dvr_cut_short, cut, path)
     }
 
-    /** Too little room left to go on: a clip must end, and be finalized, while there is still some. Android 10's muxer
-     * does not even say that a write failed. */
-    private fun storageLow() = (DvrFolder.free(context) ?: Long.MAX_VALUE) < LEAST_FREE
+    /** Throws where there is too little room left to go on: a clip must end, and be finalized, while there is still some.
+     * Android 10's muxer does not even say that a write failed. */
+    private fun checkRoom() =
+        check((DvrFolder.free(context) ?: Long.MAX_VALUE) >= LEAST_FREE) { str(R.string.dvr_storage_low) }
 
-    private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
+    private data class Started(val codec: MediaCodec, val surface: Surface, val input: Thread)
 
     private fun startEncoder(): Started {
         val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, std, wide, policy)
@@ -147,7 +147,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
                 codec.start()
                 val input = startDvrInput({ DvrInput.open(handle, surface, output.width, output.height) },
                     { feed(codec) }, { DvrInput.close(handle) })
-                Started(codec, surface, output, input)
+                Started(codec, surface, input)
             } catch (e: Exception) {
                 // Release this vendor instance before trying another. No samples have entered the MP4.
                 try { surface?.release() } finally { codec?.release() }
@@ -158,15 +158,11 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
 
     /** The clip into [fd]; [drain]'s answer. */
     private fun encode(fd: FileDescriptor): String? {
-        val (codec, surface, output, input) = startEncoder()
+        val (codec, surface, input) = startEncoder()
         try {
-            try {
-                val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                return try { drain(codec, mux) } finally { mux.release() }
-            } finally { end(codec, input) }
-        } finally {
-            try { surface.release() } finally { codec.release() }
-        }
+            val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            return try { drain(codec, mux) } finally { mux.release() }
+        } finally { end(codec, surface, input) }
     }
 
     /**
@@ -174,10 +170,13 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
      * its surface, including on disk errors, before its worker is joined. A codec that has failed (its process killed)
      * refuses to be stopped, with an exception that would cost the clip its file: that one is let go of at once.
      */
-    internal fun end(codec: MediaCodec, input: Thread) {
+    internal fun end(codec: MediaCodec, surface: Surface, input: Thread) {
         abandoned = true
         stop()
-        try { codec.stop() } catch (_: IllegalStateException) { codec.release() } finally { input.join() }
+        try { codec.stop() } catch (_: IllegalStateException) { codec.release() }
+        input.join()
+        surface.release()
+        codec.release()   // (again: nothing more)
     }
 
     internal fun feed(codec: MediaCodec) {
@@ -202,18 +201,14 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         var samples = 0
         var lastOutput = 0L
         var stopAt = 0L
-        var cut: String? = null
         var looked = SystemClock.elapsedRealtime()
-        try {
+        val cut = try {
             while (true) {
                 inputError?.let { throw it }
                 val now = SystemClock.elapsedRealtime()
                 if (now - looked >= 1000) {
                     looked = now
-                    if (storageLow()) {
-                        cut = str(R.string.dvr_storage_low)
-                        stop()  // (what the encoder still has is written yet)
-                    }
+                    checkRoom()
                 }
                 val index = codec.dequeueOutputBuffer(info, 20_000)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -237,9 +232,10 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
                         error(str(R.string.dvr_encoder_stuck))
                 }
             }
+            null
         } catch (e: Exception) {
             if (samples == 0) throw e
-            cut = cut ?: words(e)
+            words(e)
         }
         check(samples > 0) { str(R.string.dvr_no_pictures) }
         mux.stop()  // finalizes the MP4 before the pending MediaStore entry is published
@@ -247,7 +243,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     }
 
     private companion object {
-        /** The bytes left free on the phone when a clip ends by itself ([storageLow]): half a minute's even at 80 Mb/s, so
+        /** The bytes left free on the phone when a clip ends by itself ([checkRoom]): half a minute's even at 80 Mb/s, so
          * a look a second comes in time, and room for the MP4's index. */
         const val LEAST_FREE = 300_000_000L
     }

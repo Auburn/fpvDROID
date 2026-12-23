@@ -1,8 +1,10 @@
 package com.fpvdroid.app
 
+import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.view.Surface
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -26,10 +28,12 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The clip's native side (jni/dvr.cpp), which the JVM has not: how [run] ends, and what [detach] does. */
 @Implements(DvrInput::class)
 class ShadowDvrInput {
+    @Implementation fun begin(width: Int, height: Int, osd: Boolean) = 1L
     @Implementation fun detach(handle: Long) { if (!detached) { detached = true; onDetach() } }
     @Implementation fun stopped(handle: Long) = detached
     @Implementation fun run(handle: Long) = answer
@@ -55,7 +59,6 @@ class DvrClipTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val clip by lazy {
         DvrClip(app, VideoStd.NTSC, wide = false, osd = false, DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE))
-            .apply { handle = 1 }
     }
     private val codec = MediaCodec.createByCodecName("test")   // (Robolectric's: what goes in comes out)
     private lateinit var file: File
@@ -122,7 +125,7 @@ class DvrClipTest {
     fun anEncoderThatWasKilledCostsNoClip() {
         assertThrows(IllegalStateException::class.java) { codec.stop() }
         val worker = Thread { while (!ShadowDvrInput.detached) Thread.sleep(1) }.apply { start() }
-        clip.end(codec, worker)
+        clip.end(codec, Surface(SurfaceTexture(0)), worker)
         assertFalse(worker.isAlive)
     }
 
@@ -134,24 +137,37 @@ class DvrClipTest {
             assertThrows(IllegalStateException::class.java) { clip.drain(codec, mux) }.message)
     }
 
-    /** The clip ends by itself before the phone is full, with what the encoder still had. */
+    /** The clip goes on while there is room, and ends by itself before the phone is full. */
     @Test
     fun aClipEndsWhileThereIsStillRoom() {
         put(1)
-        ShadowDvrInput.onDetach = { put(2); put(end = true) }
+        var wentOn = false
         val filling = Thread {
             while (file.length() < 1) Thread.sleep(1)
-            ShadowSystemClock.advanceBy(Duration.ofSeconds(5))   // (room enough: the clip goes on)
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
             Thread.sleep(50)
-            assertFalse(ShadowDvrInput.detached)
+            put(2)
+            for (i in 1..500) if (file.length() < 2) Thread.sleep(10)
+            wentOn = file.length() == 2L
             free(299)
             ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
-            for (i in 1..500) if (!ShadowDvrInput.detached) Thread.sleep(10)
-            if (!ShadowDvrInput.detached) put(end = true)   // (it went on: the test fails, and ends)
         }.apply { start() }
         assertEquals(str(R.string.dvr_storage_low), clip.drain(codec, mux))
         filling.join()
-        assertTrue(ShadowDvrInput.detached)
+        assertTrue(wentOn)
         assertFinishedWith(1, 2)
+    }
+
+    /** ... also before its first picture: what is said is that, not that there were no pictures. */
+    @Test
+    fun aFullPhoneIsNoClip() {
+        free(299)
+        val over = AtomicBoolean()
+        val time = Thread { while (!over.get()) { ShadowSystemClock.advanceBy(Duration.ofMillis(100)); Thread.sleep(1) } }
+            .apply { start() }
+        val said = assertThrows(IllegalStateException::class.java) { clip.drain(codec, mux) }.message
+        over.set(true)
+        time.join()
+        assertEquals(str(R.string.dvr_storage_low), said)
     }
 }

@@ -128,7 +128,7 @@ You can record NTSC and PAL on any analog band, and HDZero in every mode the app
 
 Once the picture locks, tap the red dot at the top right of the full screen picture to start, and tap it again to
 save. In goggles mode there is no button, so use Auto-record. Changing channels or starting a scan saves the current
-clip.
+clip. So does a nearly full phone: with less than 300 MB free a clip ends, and no new one starts.
 
 | Setting | What it does | Default |
 |---|---|---|
