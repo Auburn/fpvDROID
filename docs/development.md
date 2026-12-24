@@ -163,10 +163,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   through a narrower filter. Shapes and lines come out of the static, down to about 0 dB. Between 6 and 9 dB fine
   detail goes with the noise: OSD letters keep two thirds of their contrast. It leaves off where there is no carrier at
   all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
-  for Hide static rows. MEASURED (2026-12-22, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75,
-  switch off and on by turns): 200 -> 525 in a deep fade, 182 -> 418 at 5 dB, 143 on a strong signal either way, where
-  it is not at work. So demodulating has a thread of its own (`native/radio/analog_watch.h`): in a deep fade without
-  end, as the app runs it, that thread is 71 % busy, decoding 64 % and combining 29 %, and nothing is dropped. Two more are about the delay itself. **Max screen Hz**
+  for Hide static rows. MEASURED (2026-12-23, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75):
+  311 in a deep fade, 240 at 5 dB, 103 on a strong signal, where it is not at work. Demodulating has a thread of its own
+  (`native/radio/analog_watch.h`). Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
@@ -1750,7 +1749,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 ## Layout
 
 - `native/dsp/` — video decoder: a front end of two halves (`front_end.cpp`), from the stream to the discriminator's
-  output (`demod.cpp`, `discriminator.cpp`), with a weak signal's carrier followed ahead of that (`carrier_track.cpp`,
+  output (`demodulator.cpp`), with a weak signal's carrier followed ahead of the discriminator (`carrier_track.cpp`,
   by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
   (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
   hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
@@ -2024,56 +2023,61 @@ time constant measures as (it is measured on the signal, differs from adapter to
 gain: what was measured at each gain is kept for it), when the gain is stepping, and when a signal is too strong for
 the adapter (its samples are clipped then: they are made up, but a transmitter that close wants the gain set by hand).
 
-**The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
-`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and
-`frame_comb.cpp` and the noise filter's in `noise_filter.cpp`, which are written once for both arithmetics,
-`native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
-LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
-A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
-32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the
-discriminator (at 20 MS/s the channel filter alone, from the mixer's 32-bit samples to a 32-bit discriminator).
-The mixer makes the samples 32 times smaller, so that the discriminator's products of two of them fit, and the
+**The analog front end and the comb in 16-bit floats** (`native/dsp/lanes.h`, `native/dsp/half.h`): on a core with
+ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the LG G7 and the Pixel 8 Pro both have it; not a
+Cortex-A53, A57, A72 or A73) `demod()` and the comb's passes over a line count in IEEE 16-bit floats, eight to a NEON
+register where 32-bit floats are four. Each pass is written once, over `Lanes16` or `Lanes32`: `demodulator.cpp` (the
+mixer, the 40 MS/s halfband), `even_fir.cpp` (the channel filter), `carrier_track.cpp` and what it goes by, and
+`discriminator.h` for `demod()`; `line_separator.cpp`, `frame_comb.cpp` and `noise_filter.cpp` for the comb.
+The mixer (at either rate and in either arithmetic) turns the stream by a table of 4096 entries that goes round for
+good: it takes the nearest frequency that turns a whole number of times in those, 4.9 kHz off at the most, and the
+difference goes back onto the output with the channel filter's middle.
+In 16 bits it makes the samples 64 times smaller, so that the products of two of them fit, and the
 discriminator divides by an estimate of the reciprocal and one step. Its output (MHz) is 32-bit, and so are the
-sync, the levels and the notch chain (the comb filter off). With the comb filter on, a line is 16-bit from the
-pixel grid to its pixels (0 at blanking, 1 at white: an eighth of an 8-bit level at white, finer the darker),
-but for a noisy signal's colour cells (`colour_cells.h`), 32-bit. Every other machine (the PC, the browser) is
-32-bit throughout: nothing builds for 16-bit there, so the desktop tests run the 32-bit path, and the 16-bit
-one is tested on arm64: `kp_demod_tests` (each test in both arithmetics, and the two against each other),
-`kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one or two levels apart at the most) and
-`kp_weak_signal_tests`, the static arm64 programs on a phone (a minute; under `qemu-aarch64-static` the last
-takes the better part of an hour). The log says which a watch has (`video: the front end's mixer, halfband,
-channel filter and discriminator in 16-bit floats`); `kp_replay --demod-float` (`half_floats` off) runs the
-32-bit one on a core that has both.
+line sums a weak signal's carrier is followed by, the sync, the levels and the notch chain (the comb filter off). With
+the comb filter on, a line is 16-bit from the pixel grid to its pixels (0 at blanking, 1 at white: an eighth of an 8-bit
+level at white, finer the darker), but for a noisy signal's colour cells (`colour_cells.h`), 32-bit. Every other machine
+(the PC, the browser) is 32-bit throughout: nothing builds for 16-bit there, so the desktop tests run the 32-bit path, and
+the 16-bit one is tested on arm64: `kp_demod_tests` (each test in both arithmetics, and the two against each other),
+`kp_carrier_track_tests`, `kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one or two levels apart at
+the most) and `kp_weak_signal_tests`, the static arm64 programs on a phone (a minute or three; under
+`qemu-aarch64-static` the last takes the better part of an hour). The log says which a watch has (`video: the front end
+in 16-bit floats`); `kp_replay --demod-float` (`half_floats` off) runs the 32-bit one on a core that has both.
+What a pass costs on the LG G7's cores was not to be had from instruction counts or llvm-mca (up to twice off). MEASURED
+there, of a vector of eight: a multiply-add, an addition or a compare 1 cycle on the Cortex-A75, two vectors put together
+(`ext`) 0.7, but a conversion to or from 32-bit floats 4, the reciprocal's estimate 4, and a pairwise addition 1.5; a load
+across an 8-byte boundary 0.7 more, a store across one twice its time (`Lanes16::Windows`). And a pass whose
+steps hang on one another wants four vectors side by side: the discriminator is 92 cycles for eight outputs with one, 40
+with four. MEASURED (2026-12-23, LG G7, both antennas combined, five rounds by turns against main 59d6bd09, two on the
+A55, ms of demod() per second of 40 MS/s signal), after the passes were written so: on a strong signal, one of 5 dB with
+the carrier followed and in a deep fade, Cortex-A75 143 -> 103, 385 -> 240 and 513 -> 311, Cortex-A55 461 -> 292,
+1250 -> 618 and 1680 -> 784. In 32-bit floats, demod() alone, 244 -> 214 strong and 743 -> 610 in the fade (A75).
 A 16-bit float keeps 1 part in 2048 of each sample, about what the ADC's 12 bits give, at any size; the sums
-stay more than four times inside its range at the ADC's full scale. MEASURED, the mixer, halfband and channel
-filter (2026-12-20/21, LG G7, `kp_replay` pinned to a core, by turns with the 32-bit path, ms of a core per
-second of 40 MS/s signal for demod()): Cortex-A75, filter out 215 -> 194 (-10 %), filter in 330 -> 257 (-22 %: a
-weak flight recording, and a clean one with `--filter-in`); Cortex-A55 with the filter in 1170-1190 -> 890-900
-(-24 %). The 32-bit path times and decodes as before (the same bits).
-What it changes: the discriminator's output is 0.0014 to 0.0015 MHz RMS (0.0012 to 0.0013 with the discriminator
-in 32-bit) from the 32-bit one's (`sixteen_bits_read_as_thirty_two`, any carrier size: a tenth of an 8-bit level
-of a picture whose black to white is 3 to 5 MHz); arm64 pictures under qemu are 50 to 63 dB PSNR from the 32-bit
-path's on clean synthetic and live recordings, filter in or out, with the same frames and lock, and no further
-from the still picture than the 32-bit ones (to 0.006 of a level). The few pixels that move by more than a few
-levels (0.03 to 0.06 % on a clean signal, more on a noisy one) are the comb's and the line smoothing's choices
-tipping the other way where a pixel sits on their threshold; with both off 0.001 % do. Weak signals (both
-2026-12-20 G7 flight captures whole, kp_gen NTSC and PAL with noise added to 3 to 8 dB, fades): the same frames,
-locks and holds (of the captures' some 380 coasted fields, two fewer). On a clean PAL signal the first picture's
-colour may come on some 26 rows sooner or later than the 32-bit path's, by chance: either way as often, over
+stay more than three times inside its range at the ADC's full scale.
+What it changes: the discriminator's output is 0.0014 to 0.0015 MHz RMS from the 32-bit one's at 40 MS/s, 0.0009 to
+0.0010 at 20 (`sixteen_bits_read_as_thirty_two`, any carrier size: a tenth of an 8-bit level of a picture whose black
+to white is 3 to 5 MHz); arm64 pictures under qemu are 50 to 63 dB PSNR from the 32-bit path's on clean synthetic and
+live recordings, filter in or out, with the same frames and lock, and no further from the still picture than the
+32-bit ones (to 0.006 of a level). The few pixels that move by more than a few levels (0.03 to 0.06 % on a clean
+signal, more on a noisy one) are the comb's and the line smoothing's choices tipping the other way where a pixel sits
+on their threshold; with both off 0.001 % do. Weak signals (known scenes behind recorded weak links, as in
+`carrier_track.h`, one still and one moving; 2026-12-23): likeness to the scene (SSIM x 100) 72.21 and 65.08 in 16
+bits, 72.23 and 65.06 in 32, with 95.8 and 95.2 % of the lines locked in either. On a clean PAL signal the first
+picture's colour may come on some 26 rows sooner or later than the 32-bit path's, by chance: either way as often, over
 eight starts.
-MEASURED, the discriminator and the comb's lines on top (2026-12-21, LG G7 against main a485d769, `--comb
---smooth`, six rounds (A55: four) by turns, ms per second of 40 MS/s signal, demod() and decode()): Cortex-A75,
-clean NTSC colour 194 -> 163 and 467 -> 346 (both together -23 %), a live PAL recording 194 -> 163 and 292 ->
-254 (-14 %), the weak flight recording 258 -> 224 and 376 -> 329 (-13 %); Cortex-A55 684 -> 474 and 1582 -> 1130
-(-29 %), 678 -> 468 and 954 -> 830 (-20 %), 903 -> 694 and 1312 -> 1130 (-18 %). These two are not timed on the
-Pixel 8 Pro.
-
+MEASURED, the comb's lines in 16-bit floats for 32-bit ones (2026-12-21, LG G7, `--comb --smooth`, six rounds
+(A55: four) by turns, ms of decode() per second of signal): Cortex-A75, clean NTSC colour 467 -> 346, a live PAL
+recording 292 -> 254, the weak flight recording 376 -> 329; Cortex-A55 1582 -> 1130, 954 -> 830 and 1312 ->
+1130. Not timed on the Pixel 8 Pro.
 **Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
-`native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined at 40 MS/s on such a
-core, Blind spot repair not at work (it counts in 32 bits) and nothing that wants the paths laid out (a bank with
-holes, the live SNR's reading now and then), the samples go from the bank's words into a 16-bit combiner and on into
-the mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
-Best, 20 MS/s and every other machine combine in 32-bit, by the same rules: the test
+`native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined on such a core, and nothing
+that wants the paths laid out (a bank with holes, the live SNR's reading now and then) or the sum in 32 bits (Blind
+spot repair at work, so nearly always at 20 MS/s), the samples go from the bank's words into a 16-bit combiner and on
+into the mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says
+which. It says too whether the adapter's DC line is in the samples still: the combiner has taken each antenna's off,
+in either kind, and `demod()` looks for it in one antenna's samples alone (`IqBlock::dc`; both take it for the mean of
+32768 samples).
+Best and every other machine combine in 32-bit, by the same rules: the test
 `combining_in_16_bit_floats_makes_the_32_bit_stream` holds the one to 60 dB under the other (on an arm64 core only, where
 the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples
 has one look at the paths (`antenna_look.cpp`: 256 samples of each, as four spectra a path, all eight taken side by side)

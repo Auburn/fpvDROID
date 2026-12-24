@@ -38,9 +38,6 @@ constexpr double kLagClear = 0.8;
 // The offset in use stays while it is nearer than kLagStay to where the correlation is centred. kLagBeside: one of the
 // noise's this near to that is believed.
 constexpr double kLagStay = 0.75, kLagBeside = 1.75;
-// Combining: each path's DC, the adapter's line, is the mean of this many samples (0.8 ms at 40 MS/s, 13 lines of video):
-// it stays put, and a mean over less has the picture in it wherever the carrier comes near 0 Hz (at 20 MS/s).
-constexpr size_t kDcOver = 32768;
 // Sums over a block are kept as this many partial sums side by side, one per position in a group of samples: the
 // compiler can then do a group at a time without being allowed to reorder float additions (-ffast-math).
 constexpr size_t kLanes = 8;
@@ -170,7 +167,7 @@ void Combiner::process(const uint8_t *words, size_t n, bool halves, IqBlock &out
     measure_lag(a, b);
   }
   if (halves && !_kept.select && n % 8 == 0) out.as_halves(n);
-  else out.as_floats(n);
+  else out.as_floats(n), out.dc = false;
   from_words(words, n, out);
   keep_tails(words, n);
 }

@@ -21,6 +21,7 @@
 #include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
+#include "even_fir.h"
 #include "filter_colour.h"
 #include "fold.h"
 #include "log.h"
@@ -734,8 +735,9 @@ static void a_weak_signal_under_its_tuning_is_acquired() {
 static void the_filter_takes_of_a_colour_by_its_brightness() {
   // how much of the wobble is left: level and centre in MHz above the tuned carrier, fsc in Hz
   const auto left_of = [](ChannelFilter &f, float centre, double level, double fsc) {
-    constexpr int n = 4096, H = ChannelFilter::kHistory;
-    std::vector<float> r(n + H), q(n + H);  // (mixed as demod() mixes: the filter's middle at 0)
+    constexpr int n = 4096, H = EvenFir<Lanes32>::kFront;
+    // (mixed as demod() mixes: the filter's middle at 0)
+    std::vector<float> r(H + n + EvenFir<Lanes32>::kOver), q(r.size()), fr(r.size()), fq(r.size());
     const double w = 2 * M_PI * fsc / kFs;
     double ph = 0;
     for (int i = 0; i < n; i++) {
@@ -757,8 +759,11 @@ static void the_filter_takes_of_a_colour_by_its_brightness() {
       return std::abs(acc);
     };
     const double plain = size(r.data() + H, q.data() + H);
-    const ChannelFilter::Stream s = f.run(r.data(), q.data(), n);
-    return size(s.r, s.q) / plain;
+    EvenFir<Lanes32> fir;
+    fir.set(f.taps());
+    fir.run(r.data() + H, n, fr.data());
+    fir.run(q.data() + H, n, fq.data());
+    return size(fr.data(), fq.data()) / plain;
   };
   for (const VideoStd *std_ : {&kNtsc, &kPal})
     for (const float depth : {1.3f, 2.0f}) {
@@ -860,7 +865,9 @@ static void the_colour_is_evened_out_behind_the_filter() {
 //    held (torn_lines.h), which are told by samples beyond what the video reaches: of bursts of interference, 45 us
 //    each, the same rows are torn and held either way up, with the carrier followed (carrier_track.h) as well. Read
 //    against the levels the upright way, an upside-down signal's bright parts were the ones out of reach, and its
-//    noisy lines with a bright picture were held as lost.
+//    noisy lines with a bright picture were held as lost. (In 32-bit floats on any core: in 16-bit ones one noisy sample
+//    in a million lies exactly half a turn from the one before it, which is 10 MHz either way up. demod()'s own part in
+//    those: kp_demod_tests, a_stream_upside_down.)
 // (The levels are kept the signal's right way up, sync_levels.h: what works in the stream has to turn them back.)
 static void a_signal_upside_down_is_the_same_picture() {
   const auto over = [](std::vector<cf> x) {
@@ -897,7 +904,9 @@ static void a_signal_upside_down_is_the_same_picture() {
       PictureOpts pic;
       pic.hold_torn = hold_torn;
       pic.follow_carrier = follow;
-      const Watched u = watch(up, tuned, {}, pic), d = watch(down, -tuned, {}, pic);
+      DecoderOpts in32;
+      in32.half_floats = false;
+      const Watched u = watch(up, tuned, in32, pic), d = watch(down, -tuned, in32, pic);
       const bool ok = u.st.sign > 0 && d.st.sign < 0 && u.st.filter_mhz >= 7 && d.st.filter_mhz == u.st.filter_mhz &&
                       d.st.lines_locked == u.st.lines_locked && d.st.losses == u.st.losses &&
                       (hold_torn ? u.st.rows_torn > 15 && u.st.rows_held > 15 : u.st.rows_torn == 0) &&

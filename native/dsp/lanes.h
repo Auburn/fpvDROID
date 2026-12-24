@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 #include "half.h"
 #include "pixels.h"
@@ -30,6 +31,13 @@ template <typename V> KP_LANE_FN inline bool any_over(V a, V b) {
   return (h[0] | h[1]) != 0;
 }
 
+// f(0), f(1) ... f(n - 1), each number a constant of its own type: for loops whose steps want it at compile time
+template <int n, typename F> KP_LANE_FN inline void each_of(F f) {
+  [&]<int... I>(std::integer_sequence<int, I...>) KP_LANE_FN {
+    (f(std::integral_constant<int, I>()), ...);
+  }(std::make_integer_sequence<int, n>());
+}
+
 // p[0 .. n) with its ends held for k entries either side: p has that much room before and after it
 template <typename T> inline void hold_ends(T *p, int n, int k) {
   const T first = p[0], last = p[n - 1];
@@ -38,6 +46,7 @@ template <typename T> inline void hold_ends(T *p, int n, int k) {
 
 struct Lanes32 {
   using T = float;  // a value as an array keeps it
+  using Whole = uint32_t;  // a whole number as large
   using V = v4f;
   using Px = v4u;
   static constexpr int kN = 4;
@@ -59,10 +68,25 @@ struct Lanes32 {
   KP_LANE_FN static V sums(const V *a) { return fours(a); }
   // of 4 vectors, each four entries added up, one four after the other
   KP_LANE_FN static V fours(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
-  // every second entry from p on; and a's and b's entries by turns, the first kN of them and the rest
-  KP_LANE_FN static V every_second(const T *p) { return __builtin_shufflevector(load(p), load(p + kN), 0, 2, 4, 6); }
+  // every second entry of a and then of b, from the first or the second on; the same from p on; and a's and b's entries
+  // by turns, the first kN of them and the rest
+  KP_LANE_FN static V evens(V a, V b) { return __builtin_shufflevector(a, b, 0, 2, 4, 6); }
+  KP_LANE_FN static V odds(V a, V b) { return __builtin_shufflevector(a, b, 1, 3, 5, 7); }
+  KP_LANE_FN static V every_second(const T *p) { return evens(load(p), load(p + kN)); }
   KP_LANE_FN static V turns(V a, V b) { return __builtin_shufflevector(a, b, 0, 4, 1, 5); }
   KP_LANE_FN static V turns_on(V a, V b) { return __builtin_shufflevector(a, b, 2, 6, 3, 7); }
+  // the entries one before now's, prev being the kN before those; and entry I of v, kN times
+  KP_LANE_FN static V before(V prev, V now) { return __builtin_shufflevector(prev, now, 3, 4, 5, 6); }
+  template <int I> KP_LANE_FN static V splat(V v) { return __builtin_shufflevector(v, v, I, I, I, I); }
+  // kN 32-bit floats at p; and v's entries as such, four at a time: f(where in v they are, the four)
+  KP_LANE_FN static V from_floats(const float *p) { return load4(p); }
+  template <typename F> KP_LANE_FN static void wide(V v, F f) { f(0, v); }
+  // A row's entries from p on, K vectors of them, for a filter's windows: from<At>(v) is the kN from entry At + kN v on
+  template <int K> struct Windows {
+    const T *p;
+    KP_LANE_FN explicit Windows(const T *at) : p(at) {}
+    template <int At> KP_LANE_FN V from(int v) const { return load(p + At + kN * v); }
+  };
   // kN pixels, 0 to kFull
   KP_LANE_FN static Px rgb(V r, V g, V b) { return rgb_px(r, g, b); }
   KP_LANE_FN static Px grey(V y) { return grey_px(y); }
@@ -100,6 +124,7 @@ private:
 #if defined(__aarch64__)
 struct Lanes16 {
   using T = uint16_t;  // (its bits: half.h)
+  using Whole = uint16_t;
   typedef _Float16 V __attribute__((vector_size(16)));
   using Px = uint8x8x4_t;
   static constexpr int kN = 8;
@@ -140,11 +165,35 @@ struct Lanes16 {
     return pairs(fours(a), fours(a + 4));
   }
   KP_LANE_FN static V fours(const V *a) { return pairs(pairs(a[0], a[1]), pairs(a[2], a[3])); }
-  KP_LANE_FN static V every_second(const T *p) {
-    return __builtin_shufflevector(load(p), load(p + kN), 0, 2, 4, 6, 8, 10, 12, 14);
-  }
+  KP_LANE_FN static V evens(V a, V b) { return __builtin_shufflevector(a, b, 0, 2, 4, 6, 8, 10, 12, 14); }
+  KP_LANE_FN static V odds(V a, V b) { return __builtin_shufflevector(a, b, 1, 3, 5, 7, 9, 11, 13, 15); }
+  KP_LANE_FN static V every_second(const T *p) { return evens(load(p), load(p + kN)); }
   KP_LANE_FN static V turns(V a, V b) { return __builtin_shufflevector(a, b, 0, 8, 1, 9, 2, 10, 3, 11); }
   KP_LANE_FN static V turns_on(V a, V b) { return __builtin_shufflevector(a, b, 4, 12, 5, 13, 6, 14, 7, 15); }
+  KP_LANE_FN static V before(V prev, V now) {
+    return __builtin_shufflevector(prev, now, 7, 8, 9, 10, 11, 12, 13, 14);
+  }
+  template <int I> KP_LANE_FN static V splat(V v) { return __builtin_shufflevector(v, v, I, I, I, I, I, I, I, I); }
+  KP_HALF_CODE static inline V from_floats(const float *p) { return reinterpret_cast<V>(half::load8f(p)); }
+  template <typename F> KP_LANE_FN static void wide(V v, F f) {
+    f(0, __builtin_convertvector(__builtin_shufflevector(v, v, 0, 1, 2, 3), v4f));
+    f(4, __builtin_convertvector(__builtin_shufflevector(v, v, 4, 5, 6, 7), v4f));
+  }
+  // (Read as whole vectors, and a window put together from two of those: from memory three windows in four would cross
+  // an 8-byte boundary. MEASURED (LG G7, the front end's filters): a Cortex-A55 takes 1.9 times as long over them read
+  // so, an A75 as long to a third longer. Where p itself is on a 16-byte boundary, that is.)
+  template <int K> struct Windows {
+    V w[K];
+    KP_LANE_FN explicit Windows(const T *p) {
+      for (int i = 0; i < K; i++) w[i] = load(p + kN * i);
+    }
+    template <int At> KP_LANE_FN V from(int v) const {
+      constexpr int I = At % kN;
+      const V a = w[v + At / kN];
+      if constexpr (I == 0) return a;
+      else return __builtin_shufflevector(a, w[v + At / kN + 1], I, I + 1, I + 2, I + 3, I + 4, I + 5, I + 6, I + 7);
+    }
+  };
   KP_LANE_FN static Px rgb(V r, V g, V b) { return {{bytes(r), bytes(g), bytes(b), vdup_n_u8(255)}}; }
   KP_LANE_FN static Px grey(V y) {
     const uint8x8_t q = bytes(y);

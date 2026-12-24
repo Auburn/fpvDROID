@@ -97,7 +97,7 @@ static void it_ends_at_once() {
 }
 
 // The frames around a gap are torn and not shown (FrameGate), and so are those around a hole longer than the decoder
-// runs on over (FrontEnd::torn_by), whoever lost the samples; those around a shorter one are whole.
+// runs on over (StreamCut::torn), whoever lost the samples; those around a shorter one are whole.
 static void only_an_outage_tears_the_picture() {
   struct Case {
     StreamCut cut;

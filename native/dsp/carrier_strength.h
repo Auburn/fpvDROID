@@ -8,6 +8,7 @@
 
 #include "even_fir.h"
 #include "history.h"
+#include "iq_block.h"
 
 namespace kp {
 
@@ -19,10 +20,10 @@ public:
   // more than kKept
   CarrierStrength(double fs, int late) : _fs(fs), _late(late), _marks(kMost) {}
   void begin();  // nothing is known of what came before
-  // A chunk of n samples as the channel filter left it (yr, yq) and as it was before it (xr, xq; as late as y). taps:
-  // that filter's.
-  void measure(const float *yr, const float *yq, const float *xr, const float *xq, int n,
-               const float taps[EvenFir::kTaps]);
+  // A chunk of n samples in N's arithmetic (lanes.h), as the channel filter left it (y) and as it was before it (x; as
+  // late as y). taps: that filter's.
+  template <class N>
+  void measure(IqAt<typename N::T> y, IqAt<typename N::T> x, int n, const float taps[kFirTaps]);
 
   // Of the last chunk: the carrier over the noise in 10 MHz, dB; its power; and the noise's part of a sample times the
   // conjugate of the one two before it (the channel filter makes neighbours alike).

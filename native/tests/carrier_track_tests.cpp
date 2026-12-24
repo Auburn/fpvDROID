@@ -2,7 +2,7 @@
 // PictureOpts::follow_carrier; ctest: "carrier_track.*"), through a whole front end: what it takes out of the noise,
 // that the picture stays where it is, that no place in a chunk is worse off than another, and what it does with a
 // signal that goes, samples lost and bursts of interference. Its checks and its signals are decoder_tests.h's. On an
-// arm64 core with 16-bit floats it is given those at 40 MS/s (FrontEnd::HalfDemod), and here is the only test of
+// arm64 core with 16-bit floats it counts in those (lanes.h), and here is the only test of
 // that: it_is_the_same_all_along_a_chunk and the_same_at_40_in_either_arithmetic, which have 32-bit ones alone on any
 // other. So run the arm64 build of it (qemu-aarch64 does) as well, as of demod_tests.cpp.
 //
@@ -22,7 +22,10 @@
 #include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
+#include "even_fir.h"
 #include "half.h"
+#include "history.h"
+#include "lanes.h"
 
 constexpr double kAbove = 1.5;  // the carrier over the stream's middle, MHz
 constexpr PictureOpts kPlain{.comb = true}, kFollowed{.comb = true, .follow_carrier = true};
@@ -258,7 +261,7 @@ static Output demodulated(double fs, double cnr, size_t lose_every, bool in16 = 
   FrontEnd fe(fs, kAbove * 1e6, [](const Frame &) {}, 
               DecoderOpts{.channel_filter_in = true, .half_floats = in16}, kFollowed);
   // so late is what comes out: by the halfband, the channel filter and the follower
-  const size_t late = (k == 2 ? 6 : 0) + ChannelFilter::kHistory / 2 + CarrierTrack::kDelay;
+  const size_t late = (k == 2 ? 5 : 0) + ChannelFilter::kHistory / 2 + kTrackDelay;
   std::vector<double> at(chunk, 0.0);  // (squares, by the place in the chunk)
   double sum = 0, all = 0, n = 0, second = 0, seconds = 0;
   Demodulated block;
@@ -440,7 +443,60 @@ static void a_burst_is_known_by_the_block_it_is_in() {
         (unsigned long long)held[0], (unsigned long long)torn[1], (unsigned long long)held[1]);
 }
 
-// The same at 40 MS/s, where a phone's core counts in 16-bit floats as far as the filter (FrontEnd::HalfDemod): the
+// The channel filter moves while it is followed, and the mixer with it, 1.5 MHz to one side and back, every eight blocks:
+// the line after that is followed by the lines before it as any other (CarrierTrack::moved), but for its first 2 us,
+// where the filter has samples of either side. (Not told of it: 0.93 MHz off for 0.50.)
+template <class N> static void moves(const char *in) {
+  const Signal sent = shapes(0.12);
+  constexpr int kBlock = 2048, kFront = 64, kBlocks = 1000;
+  float taps[kFirTaps];
+  ChannelFilter::taps(9, kFs, taps);
+  EvenFir<N> fir;
+  fir.set(taps);
+  double off[2] = {};
+  for (const bool move : {false, true}) {
+    CarrierTrack<N> track(kFs);
+    using Row = WithHistory<typename N::T, kFront>;
+    Row x[2] = {Row(kBlock + 64), Row(kBlock + 64)}, y[2] = {x[0], x[1]};
+    Noise noise{83};
+    double ph = 0, sum = 0, n = 0, at = 0;  // (at: where the mixer is, MHz)
+    std::vector<float> out(kBlock);
+    for (int b = 0; b < kBlocks; b++) {
+      const bool here = b > 100 && b % 8 == 0;
+      if (move && here) {
+        const double to = at > 0 ? 0 : 1.5;
+        track.moved((to - at) * 1e6 / kFs);
+        at = to;
+      }
+      typename N::T *r = x[0].next(kBlock), *q = x[1].next(kBlock), *fr = y[0].next(kBlock), *fq = y[1].next(kBlock);
+      for (int i = 0; i < kBlock; i++) {
+        ph = std::remainder(ph + 2 * M_PI * (sent.d[static_cast<size_t>(b * kBlock + i)] - at) * 1e6 / kFs, 2 * M_PI);
+        const auto [nr, nq] = noise.normal2(6 * std::sqrt(0.5 * std::pow(10, -0.3)));  // (6 dB over it in 10 MHz)
+        r[i] = N::from(6 * std::cos(ph) + nr), q[i] = N::from(6 * std::sin(ph) + nq);
+      }
+      fir.run(r, kBlock, fr), fir.run(q, kBlock, fq);
+      track.demod({fr, fq}, {r - kFirHistory / 2, q - kFirHistory / 2}, kBlock, kT, taps, static_cast<float>(at),
+                  out.data());
+      constexpr int kLate = kFirHistory / 2 + kTrackDelay;
+      for (int i = 64; here && i < 1271; i++, n++)
+        sum += std::pow(out[static_cast<size_t>(i)] - sent.d[static_cast<size_t>(b * kBlock + i - kLate)], 2);
+    }
+    off[move] = std::sqrt(sum / n);
+  }
+  const bool ok = off[1] < 1.1 * off[0];
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  the filter moved by 1.5 MHz%s: %.2f MHz off in the line after it, %.2f where it stays\n", in,
+                 off[1], off[0]);
+}
+static void the_filter_moves_while_it_is_followed() {
+  moves<Lanes32>("");
+#if defined(__aarch64__)
+  if (half::cpu_has_fp16()) moves<Lanes16>(", in 16-bit floats");
+#endif
+}
+
+// The same at 40 MS/s, and there in 16-bit floats, where the core has them: the
 // picture of a weak signal is as near to the one sent as at 20, and in 16-bit floats what it is in 32-bit ones, to a
 // level or so.
 static void the_same_at_40_in_either_arithmetic() {
@@ -495,6 +551,7 @@ static const TestCase kCases[] = {
     KP_CASE(it_stops_without_a_click),
     KP_CASE(a_burst_spoils_no_lines_after_it),
     KP_CASE(samples_lost_while_it_is_followed),
+    KP_CASE(the_filter_moves_while_it_is_followed),
     KP_CASE(a_burst_is_known_by_the_block_it_is_in),
     KP_CASE(the_same_at_40_in_either_arithmetic),
 };

@@ -1,34 +1,35 @@
 // fpvDROID front end: a filter of 23 taps that are the same from either end, over the stream's I or its Q: the channel
 // filter's (channel_filter.h), and the narrower one a weak signal gets with its carrier followed (carrier_track.h).
+// Written once, for either arithmetic (lanes.h).
 #pragma once
-#include <cstdint>
-#include <vector>
+#include "lanes.h"
 
 namespace kp {
 
-class EvenFir {
-public:
-  static constexpr int kTaps = 23;
-  static constexpr int kHistory = kTaps - 1;  // samples it reads ahead of a chunk's
-  static constexpr int kGroups16 = 3;         // in 16-bit floats: outputs a pass, in eights
-  static constexpr int kOver = 8 * kGroups16;  // ... and so how far past a chunk it writes, and run16() reads
+constexpr int kFirTaps = 23, kFirHistory = kFirTaps - 1;  // (kFirHistory: the samples it reads before an output's own)
 
-  // half: run() counts in 16-bit floats (half.h; only on a core that has them)
-  explicit EvenFir(bool half = false) : _half(half) {}
-  void set(const float taps[kTaps]);
-  const float *taps() const { return _h; }
-  // out[i], for i < n, is the sum of the taps times s[i] to s[i + kHistory]. out has room for kOver more.
-  void run(const float *s, int n, float *out);
-  // The same of 16-bit floats, in and out (arm64 only). s has kOver more after its n + kHistory, too; what comes of
-  // those lies past the n outputs.
-  void run16(const uint16_t *s, int n, uint16_t *out) const;
+template <class N> class EvenFir {
+public:
+  using T = typename N::T;
+  static constexpr int kVectors = 3;                // of outputs, side by side in a pass
+  static constexpr int kOver = kVectors * N::kN;    // so far past a chunk it writes, and reads
+  static constexpr int kFront = 24;                 // samples in front of a chunk it reads: the history, in whole vectors
+  static_assert(kFront >= kFirHistory && kFront % N::kN == 0);
+
+  void set(const float taps[kFirTaps]) {
+    for (int t = 0; t <= kFirHistory / 2; t++) _h[t] = N::from(taps[t]);
+  }
+  // out[i], for i < n, is the sum of the taps times s[i - kFirHistory] to s[i]. (On 16-byte boundaries, s and out, it
+  // goes fastest.)
+  void run(const T *s, int n, T *out) const;
 
 private:
-  [[maybe_unused]] bool _half;
-  float _h[kTaps] = {};
-  // 16-bit floats: the taps from the end to the middle (_h[0 .. kHistory / 2]) as their bits, and a chunk of samples
-  uint16_t _h16[kTaps / 2 + 1] = {};
-  std::vector<uint16_t> _s16;
+  T _h[16] = {};  // from the end to the middle
 };
+
+extern template class EvenFir<Lanes32>;
+#if defined(__aarch64__)
+extern template class EvenFir<Lanes16>;
+#endif
 
 }  // namespace kp

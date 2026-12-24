@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "demodulated.h"
-#include "history.h"
 #include "iq_block.h"
 #include "picture_layer.h"
 #include "video_std.h"
@@ -167,11 +166,10 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
-  // In 16-bit floats where the core has the arithmetic (half.h): at 40 MS/s the mixer, the halfband and the
-  // discriminator, the channel filter at either rate, and the comb's passes over a line (line_separator.h). The
-  // discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and so does every core
-  // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
-  // compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
+  // In 16-bit floats where the core has the arithmetic (half.h): demod() (demodulator.h) and the comb's passes over a
+  // line (line_separator.h). The discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and
+  // so does every core without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit
+  // throughout, to compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
   bool half_floats = true;
 };
 
@@ -230,8 +228,7 @@ constexpr int kStripRows = 32;
 
 class AnalogDecoder;
 class ChannelFilter;
-class CarrierTrack;
-class Unfolder;
+class Demodulator;
 
 // A stream of 5 MS/s is a USB 2 link's, folded: unfold.h, in place of all of this up to the decoder.
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
@@ -250,17 +247,15 @@ public:
   // cut: how the block follows on from the one before it. out is filled anew, but for what only the caller knows of the
   // input, which is his to add: its holes and when its last sample was taken.
   void demod(const cf *x, size_t n, Demodulated &out, const StreamCut &cut = {});
-  // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so.
+  // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so. The adapter's DC line
+  // is taken off where the block says that it is in it still.
   void demod(const IqBlock &x, Demodulated &out, const StreamCut &cut = {});
   // After a cut (Demodulated::cut) the line grid runs on over the samples lost at its period and the fields at their
   // rhythm, and the lines they cut into are not drawn: their rows keep the picture before. (The stream joined over them
   // instead, the grid moves by their length less whole lines, and the decoder finds it again a few lines later, the
-  // picture torn meanwhile.) So through the holes in the block itself. But not over what torn_by() says.
+  // picture torn meanwhile.) So through the holes in the block itself. But not over a cut that tears the picture
+  // (StreamCut::torn).
   void decode(const Demodulated &b);
-  // Whether a cut tears the picture: a gap, or more lost than kLostMostS (six fields), which is no stutter of the
-  // stream but an outage. The stream is then joined over it, and the decoder told that it may go on anywhere.
-  static constexpr double kLostMostS = 0.1;
-  bool torn_by(const StreamCut &c) const { return c.gap || static_cast<double>(c.lost) > kLostMostS * _fs_out; }
   // How many samples of discriminator output n samples of the stream make.
   size_t outputs(size_t n) const;
   // How much later than the stream its output is, s, where that is worth counting (the unfolder's half a millisecond).
@@ -272,56 +267,20 @@ public:
   Demodulated::Stretch reached(size_t from, size_t to) const;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
-  // Whether any of it counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them): the mixer, the
-  // halfband and the discriminator at 40 MS/s, the channel filter where there is one. (The comb's lines go by the
-  // same option: LineSeparator.)
-  bool half() const { return _half; }
-  // Whether demod() takes samples that are 16-bit floats already: where its mixer counts in them.
-  bool takes_halves() const { return _half_demod != nullptr; }
+  // Whether demod() counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them), and so takes samples
+  // that are such already. (The comb's lines go by the same option: LineSeparator.)
+  bool takes_halves() const;
 
 private:
-  class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
-  double _fs_in, _fs_out, _shift = 0;
-  bool _decimate;
-  static constexpr int kHb = 23;   // halfband taps
-  static constexpr int kTab = 4096;  // mixer table / chunk length
-  static constexpr int kHbGroups = 4;  // the halfband takes so many groups of four outputs a pass (demod)
-  float _h[kHb];
-  std::vector<float> _tr, _ti;     // step^i, i < kTab
-  cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0};
-  std::vector<float> _wr, _wi;     // at 20 MS/s: mixed samples, with room in front for the channel filter's history
-  // At 40 MS/s: the mixed samples at the even places of the halfband's windows (_er, _ei) and half of those at the
-  // odd (_cr, _ci), each with kHb / 2 places of history in front, and the halfband's output with room in front for
-  // the channel filter's history (_yr, _yi)
-  std::vector<float> _er, _ei, _cr, _ci;
-  std::vector<float> _yr, _yi;
-  int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
-  Demodulated _fed;  // feed()'s block
-  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): demod() in them. Null: in 32-bit floats.
-  std::unique_ptr<HalfDemod> _half_demod;
-  bool _half = false;  // half()
+  float follow() const;
+  const double _fs_out, _shift;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
-  // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
-  // channel filter knows by it where the adapter's DC lies).
-  void set_shift(double shift_hz);
-  void tune(double hz);
-  // the steps of a demod() whatever the samples are in: as it begins, and as each chunk of them does and ends (demod.cpp)
-  float begin(size_t n, Demodulated &out, const StreamCut &cut);
-  cf next_chunk(int m, cf mean);
-  void mark(size_t at, int ny, Demodulated &out) const;
-  float to_mhz() const;
-  std::unique_ptr<Unfolder> _unfold;  // a stream of 5 MS/s: demod(). Null: any other
   std::unique_ptr<AnalogDecoder> _dec;
   std::unique_ptr<ChannelFilter> _chan;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
-  std::unique_ptr<CarrierTrack> _track;  // the carrier followed, behind that filter; null: no filter
-  // What reaches _track, with so many samples before each chunk as it wants (CarrierTrack::kKept): that reads it, or
-  // where the carrier is not followed the discriminator does, as late (I and Q; HalfDemod has its own)
-  static constexpr int kPast = 64;
-  WithHistory<float, kPast> _past_r, _past_q;
-  // The line period, samples of discriminator output, as decode() last had it (0: no lock), for demod(); and, for one
-  // block, the period the carrier is followed by (0: it is not)
+  std::unique_ptr<Demodulator> _demod;   // demod()'s half
+  // The line period, samples of discriminator output, as decode() last had it (0: no lock), for demod()
   std::atomic<float> _period{0};
-  float _follow = 0;
+  Demodulated _fed;  // feed()'s block
   Demodulated::Stretch _lost_ahead;  // the decode half: what a stretch lost in the last block had of the next one
 };
 

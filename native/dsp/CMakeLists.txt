@@ -2,10 +2,10 @@
 # version (../../web/CMakeLists.txt): the one list there is.
 add_library(fpvdroid_dsp STATIC video.cpp acquire.cpp burst_lock.cpp carrier_lines.cpp carrier_span.cpp
             carrier_strength.cpp carrier_track.cpp colour_cells.cpp channel_filter.cpp dc_restore.cpp deinterlace.cpp
-            demod.cpp discriminator.cpp drawn_levels.cpp even_fir.cpp field_rhythm.cpp filter_colour.cpp fold.cpp
-            frame_comb.cpp front_end.cpp half_demod.cpp line_clock.cpp line_draw.cpp line_hold.cpp line_separator.cpp
-            noise_filter.cpp ntsc_reference.cpp pal_reference.cpp picture_filters.cpp picture_levels.cpp spectrum.cpp
-            step_grid.cpp digital.cpp wifi.cpp sync_levels.cpp torn_lines.cpp unfold.cpp vert_sync.cpp log.cpp)
+            drawn_levels.cpp even_fir.cpp field_rhythm.cpp filter_colour.cpp fold.cpp frame_comb.cpp front_end.cpp
+            line_clock.cpp line_draw.cpp line_hold.cpp line_separator.cpp noise_filter.cpp ntsc_reference.cpp
+            pal_reference.cpp picture_filters.cpp picture_levels.cpp spectrum.cpp step_grid.cpp digital.cpp wifi.cpp
+            sync_levels.cpp torn_lines.cpp unfold.cpp vert_sync.cpp demodulator.cpp log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC .)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)

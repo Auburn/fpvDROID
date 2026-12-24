@@ -42,7 +42,7 @@
 //   Where they step over banks, the stream lost those while the recording was made, and their samples are not in
 //   it. --start from a whole bank (8192 samples).
 //   What goes missing (--drop, --seq) the decoder is told of, as the app's watch tells it of lost banks and its decode
-//   thread of a block it drops (Demodulated::cut; a hole of up to FrontEnd::kLostMostS, as the app): it runs its grid
+//   thread of a block it drops (Demodulated::cut; a hole of up to StreamCut::kLostMostS, as the app): it runs its grid
 //   on over them. --joined: not told, the stream joined over them, as the app was before (a hole moves the grid, the
 //   decoder finds it again a few lines later).
 //   --fades N: deep fades at random times, as when the quad flies through a multipath null or behind something: N a
@@ -270,7 +270,7 @@ int main(int argc, char **argv) {
   }
   // --seq: where the recording's banks step over others, the holes (the recording's sample, from --start, before
   // which so many samples are missing), each told to the decoder; one longer than the decoder is told of
-  // (FrontEnd::kLostMostS) is joined, as the app does
+  // (StreamCut::kLostMostS) is joined, as the app does
   constexpr size_t kBank = kRadioBank;
   const size_t start_at = seq_file.empty() ? static_cast<size_t>(start * fs)
                                            : static_cast<size_t>(start * fs) / kBank * kBank;
@@ -289,11 +289,11 @@ int main(int argc, char **argv) {
     for (size_t i = start_at / kBank; i < banks.seq.size(); i++) {
       const uint32_t missing = banks.missing_before(i);
       if (missing == 0) continue;
-      if (missing * static_cast<double>(kBank) > FrontEnd::kLostMostS * fs) too_long++;
+      if (missing * static_cast<double>(kBank) > StreamCut::kLostMostS * fs) too_long++;
       else holes.emplace_back(i * kBank - start_at, missing * kBank);
     }
     std::fprintf(stderr, "--seq: %zu banks, %zu holes of up to %.0f ms%s\n", banks.seq.size(), holes.size(),
-                 FrontEnd::kLostMostS * 1e3,
+                 StreamCut::kLostMostS * 1e3,
                  too_long ? (", and " + std::to_string(too_long) + " longer (joined)").c_str() : "");
   }
   f.seek(start_at);
@@ -554,7 +554,7 @@ int main(int argc, char **argv) {
                  100.0 * r.faded / std::max<size_t>(done, 1), fades.depth_db);
   }
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
-               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.half() ? "16-bit" : "32-bit");
+               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.takes_halves() ? "16-bit" : "32-bit");
   if (pic.hold_torn)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);

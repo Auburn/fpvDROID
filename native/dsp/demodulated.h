@@ -10,7 +10,7 @@ namespace kp {
 // How a block of the stream follows on from the one before it.
 struct StreamCut {
   // Samples of discriminator output lost in between: banks the adapter dropped, blocks a thread had no time for. The
-  // decoder runs its grid on over them, unless they are too many (FrontEnd::torn_by).
+  // decoder runs its grid on over them, unless they are too many (torn).
   uint64_t lost = 0;
   bool gap = false;  // a hole of no known length: the stream was started again
   // The block this one followed is lost as well: n samples of output, `before` being how it followed on itself.
@@ -18,6 +18,10 @@ struct StreamCut {
     lost += before.lost + n;
     gap |= before.gap;
   }
+  // Whether it tears the picture: a gap, or more lost than kLostMostS (six fields), which is no stutter of the stream but
+  // an outage. The stream is then joined over it, and the decoder told that it may go on anywhere. fs: of the output.
+  static constexpr double kLostMostS = 0.1;
+  bool torn(double fs) const { return gap || static_cast<double>(lost) > kLostMostS * fs; }
 };
 
 struct Demodulated {

@@ -23,7 +23,7 @@ public:
   virtual void push_block(const Demodulated &b, size_t from, size_t to) = 0;
   // cnt samples of the stream were lost before the next ones.
   virtual void lost(uint64_t cnt) = 0;
-  // The stream was started again before the next ones, or more was lost than the grid runs on over (FrontEnd::torn_by).
+  // The stream was started again before the next ones, or more was lost than the grid runs on over (StreamCut::torn).
   virtual void restarted() = 0;
   // There is a line grid to run on over samples lost (lost()): not while acquiring.
   virtual bool has_grid() const = 0;

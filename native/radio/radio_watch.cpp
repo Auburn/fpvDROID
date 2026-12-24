@@ -130,7 +130,10 @@ void Radio::watch_laid_out(const Bank &b, BlindSpotRepair::At repair, int64_t t_
     if (both) noise_in_holes(_iqb.data(), b.holes, _hole_seed);
   }
   if (repair == BlindSpotRepair::At::Paths) _repair.run(iq, both ? &_iqb : nullptr, b.holes);
-  if (both) _combiner.process(iq.data(), _iqb.data(), std::min(iq.size(), _iqb.size()), b.holes);
+  if (both) {
+    _combiner.process(iq.data(), _iqb.data(), std::min(iq.size(), _iqb.size()), b.holes);
+    _iq.dc = false;
+  }
 }
 
 // A watched bank of both antennas where nothing wants its paths laid out: the combiner has each block of them from

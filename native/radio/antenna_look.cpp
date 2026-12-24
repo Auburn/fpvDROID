@@ -127,7 +127,7 @@ KP_HALF_CODE void look(const uint8_t *a, const uint8_t *b, size_t n, const Bins 
     }
     columns(re, r), columns(im, i);
     for (size_t j = 0; j < 8; j++) {
-      const float16x8_t w = half::dup8h_bits(t.window[k + j]);
+      const float16x8_t w = vreinterpretq_f16_u16(vdupq_n_u16(t.window[k + j]));
       half::store8h(x.re[k + j], vmulq_f16(vcvtq_n_f16_s16(r[j], kDown), w));
       half::store8h(x.im[k + j], vmulq_f16(vcvtq_n_f16_s16(i[j], kDown), w));
     }

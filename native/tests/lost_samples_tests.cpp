@@ -243,7 +243,7 @@ static void a_banks_holes_while_acquiring() {
 // output outside the stretches reached() gives (to a rounding), and differ through each nearly to its ends: the
 // halfband's taps at its ends are a ten-thousandth, which the rounding allowed takes in at 40 MS/s, and so are the
 // channel filter's ends, which in or out delays the stream by half its length, and what follows the carrier behind
-// it, by CarrierTrack::kDelay more. (While that is at work a sample does tell on all that is told: kReach.) Holes at
+// it, by kTrackDelay more. (While that is at work a sample does tell on all that is told: kTrackReach.) Holes at
 // a bank's start, at its end (reaching into the next bank's output), and two.
 static void holes_reach_no_further_than_told() {
   constexpr size_t kBanks = 4, kHit = 2;  // the bank with the holes
@@ -280,7 +280,7 @@ static void holes_reach_no_further_than_told() {
         }
         const size_t at = kHit * (dx.size() / kBanks);  // the output of the bank with the holes
         const size_t ends =
-            (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 + CarrierTrack::kDelay : 0);
+            (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 + kTrackDelay : 0);
         bool ok = dx.size() == dy.size();
         for (const Demodulated::Stretch s : told) {
           size_t first = SIZE_MAX, last = 0;

@@ -4,7 +4,41 @@
 #include <algorithm>
 #include <cmath>
 
+#include "lanes.h"
+
 namespace kp {
+
+namespace {
+// The power of a block of n samples as the channel filter left them (y), and of what it took of them (x less y).
+struct Power {
+  float in = 0, out = 0;
+};
+template <class N> KP_LANE_FN inline Power power(IqAt<typename N::T> y, IqAt<typename N::T> x, int n) {
+  using V = typename N::V;
+  constexpr int kN = N::kN, kSide = 4;
+  // (four vectors' in N's floats, all of it in 32-bit ones. A stream far over the ADC's full scale is no reason for an
+  // infinity)
+  const V most = N::all(N::kHalf ? 6e4f : 1e30f);
+  v4f in = {}, out = {};
+  int i = 0;
+  for (; i + kSide * kN <= n; i += kSide * kN) {
+    V a[kSide], b[kSide];
+    for (int v = 0; v < kSide; v++) {
+      const int at = i + kN * v;
+      const V r = N::load(y.r + at), q = N::load(y.q + at), dr = N::load(x.r + at) - r, dq = N::load(x.q + at) - q;
+      a[v] = r * r + q * q, b[v] = dr * dr + dq * dq;
+    }
+    N::wide(vmin((a[0] + a[1]) + (a[2] + a[3]), most), [&](int, v4f v) KP_LANE_FN { in += v; });
+    N::wide(vmin((b[0] + b[1]) + (b[2] + b[3]), most), [&](int, v4f v) KP_LANE_FN { out += v; });
+  }
+  Power p = {in[0] + in[1] + in[2] + in[3], out[0] + out[1] + out[2] + out[3]};
+  for (; i < n; i++) {
+    const float r = N::value(y.r[i]), q = N::value(y.q[i]), dr = N::value(x.r[i]) - r, dq = N::value(x.q[i]) - q;
+    p.in += r * r + q * q, p.out += dr * dr + dq * dq;
+  }
+  return p;
+}
+}  // namespace
 
 void CarrierStrength::begin() {
   _lately = 0;
@@ -12,9 +46,13 @@ void CarrierStrength::begin() {
   std::fill_n(_marks.anew() - kKept, kKept, uint8_t{0});
 }
 
-void CarrierStrength::measure(const float *yr, const float *yq, const float *xr, const float *xq, int n,
-                              const float h[EvenFir::kTaps]) {
-  constexpr int kTaps = EvenFir::kTaps;
+template <class N>
+void CarrierStrength::measure(IqAt<typename N::T> y, IqAt<typename N::T> x, int n, const float h[kFirTaps]) {
+  Power each[kMost / kBlock];
+  N::run([=, to = each]() KP_LANE_FN {
+    for (int b = 0; b < n; b += kBlock) to[b / kBlock] = power<N>({y.r + b, y.q + b}, {x.r + b, x.q + b}, std::min(kBlock, n - b));
+  });
+  constexpr int kTaps = kFirTaps;
   float h0 = 0, h2 = 0;
   for (int i = 0; i < kTaps; i++) h0 += h[i] * h[i], h2 += i >= 2 ? h[i] * h[i - 2] : 0;
   const float taken = 1 - 2 * h[kTaps / 2] + h0;  // (of white noise of power 1 h0 goes through, and so much does not)
@@ -25,12 +63,7 @@ void CarrierStrength::measure(const float *yr, const float *yq, const float *xr,
   _marked = marks;
   for (int b = 0; b < n; b += kBlock) {
     const int m = std::min(kBlock, n - b);
-    float in = 0, out = 0;
-    for (int i = b; i < b + m; i++) {
-      const float dr = xr[i] - yr[i], dq = xq[i] - yq[i];
-      in += yr[i] * yr[i] + yq[i] * yq[i];
-      out += dr * dr + dq * dq;
-    }
+    const auto [in, out] = each[b / kBlock];
     const float noise = (out + _out) / taken;  // (of this block and the last one)
     const bool noisy = in + _in - h0 * noise < least * noise;
     _in = in, _out = out;
@@ -52,5 +85,10 @@ void CarrierStrength::measure(const float *yr, const float *yq, const float *xr,
   _lately += std::min(1., n / (kNoneS * _fs)) * (std::min(over, 1.) - _lately);
   _none = 10 * std::log10(_lately + 1e-9) < kNoneDb;
 }
+
+template void CarrierStrength::measure<Lanes32>(IqAt<float>, IqAt<float>, int, const float *);
+#if defined(__aarch64__)
+template void CarrierStrength::measure<Lanes16>(IqAt<uint16_t>, IqAt<uint16_t>, int, const float *);
+#endif
 
 }  // namespace kp

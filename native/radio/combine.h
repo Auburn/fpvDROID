@@ -99,7 +99,8 @@ public:
   // Radio::watch_from_words).
   // halves: whoever takes the stream takes it in 16-bit floats too (FrontEnd::takes_halves(): only ever on an arm64 core
   // that has them). Combining a multiple of 8 samples is then done in those as well (combine_half.h), and the stream is
-  // the same but for their rounding. out says which kind it holds; the kinds may take turns from one call to the next.
+  // the same but for their rounding. out says which kind it holds, and that no DC line is in it; the kinds may take turns
+  // from one call to the next.
   void process(const uint8_t *words, size_t n, bool halves, IqBlock &out);
 
   // How a block's samples are combined: by the weights a and b, with k added, which takes the paths' DCs out. The three
