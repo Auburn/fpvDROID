@@ -306,6 +306,8 @@ private:
   bool _offset = false;      // off-centre tuning
   bool _dead = false;        // the DSP thread exited because the receiver stopped (cleared by open())
   bool _wedged = false;      // ... because the chip's C2H path wedged: only open() again recovers (RxGaveUp::Wedged)
+  double _ship_us = 0;       // a USB 2 link: how long it takes to ship a bank, as open() measured it (0: USB 3, or not measured)
+  double _usb2_mb_s = 0;     // the receiver stopped because the USB 2 link is too slow for video: what it carries (0: it did not)
   Recording _rec;  // record(): the DSP thread hands it the banks, the request is for any thread
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)

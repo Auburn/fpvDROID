@@ -55,7 +55,7 @@ std::string Radio::status_json() {
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
     << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"dead\":" << (_dead ? "true" : "false")
-    << ",\"wedged\":" << (_wedged ? "true" : "false")
+    << ",\"wedged\":" << (_wedged ? "true" : "false") << ",\"usb2_mb_s\":" << num(_usb2_mb_s)
     << ",\"offset_tuning\":" << (_offset ? "true" : "false") << ",\"centre_hz\":" << num(rs.centre_hz)
     << ",\"gain_db\":" << num(_gain.asked_db()) << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
   if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step.load() << ",\"scan_steps\":" << _plan_n.load();

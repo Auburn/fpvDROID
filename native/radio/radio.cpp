@@ -50,6 +50,12 @@ std::vector<float> spectrum_db(const std::vector<cf> &x) {
   return psd.db();
 }
 
+// The longest a USB 2 link may take to ship a bank for any to come whole at 5 MS/s: two banks' time, when the ADC is back
+// at the bank's end (wifi-sdr's BankAssembler::in_time). Slower than that every bank is late, start after start, and none
+// of the chip's rates is slow enough to help. Seen on a Motorola moto g56 5G (2026-12-25): 8.5 ms a bank, 7.7 MB/s of the
+// 40 it takes, 14 opens of 14 without one bank.
+constexpr double kUsb2ShipMostUs = 2 * wsdr::Stream8822b::kBankSamples / Unfolder::kFs * 1e6;
+
 // The receiver's reason for stopping, as the fallback rules know it (they build without wifi-sdr).
 FallbackPolicy::Stopped stopped_of(wsdr::RxGaveUp g) {
   switch (g) {
@@ -124,6 +130,8 @@ void Radio::open(int fd) {
     _fb.adapter_opened();
     _dead = false;
     _wedged = false;
+    _ship_us = caps.superspeed ? 0 : caps.ship_us;
+    _usb2_mb_s = 0;
   }
   _banks = 0;
   _q.reset_dropped();
@@ -357,6 +365,13 @@ void Radio::dsp_loop() {
         std::lock_guard<std::mutex> m(_m);
         _dead = true;
         _wedged = wedged;
+        // Start after start without a bank (StreamFailing), on a link measured too slow for one: opening again is no help.
+        // The measure alone does not say so: it is the slowest bank of a few, and a link with a slow one now and then
+        // makes a picture.
+        if (st.gave_up == wsdr::RxGaveUp::StreamFailing && _ship_us > kUsb2ShipMostUs) {
+          _usb2_mb_s = wsdr::Stream8822b::kBankBytes / _ship_us;
+          KP_LOGE("radio: the USB 2 link is too slow for video: about %.1f MB/s, and it takes 40", _usb2_mb_s);
+        }
         _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch, wsdr::Receiver::rate_of(_req_rate));
         break;
       }

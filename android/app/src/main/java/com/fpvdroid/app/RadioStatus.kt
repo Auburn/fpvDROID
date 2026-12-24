@@ -135,6 +135,8 @@ class RadioStatus private constructor(s: JSONObject) {
     val dead = s.optBoolean("dead")
     /** ... because the chip's USB data path wedged. */
     val wedged = s.optBoolean("wedged")
+    /** ... because the USB 2 link is too slow for video: the MB/s it carries, of the 40 that takes. 0: not for that. */
+    val usb2TooSlowMBs = s.num("usb2_mb_s")
     val rxState: String = s.optString("rx_state")
     val rxError: String = s.optString("rx_error")
     val lastFault: String = s.optString("last_fault")

@@ -17,6 +17,7 @@ import android.os.SystemClock
 import org.xmlpull.v1.XmlPullParser
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /** The adapters Android starts the app for, as res/xml/device_filter.xml lists them: the ids the app opens. */
 internal fun usbFilterIds(res: Resources): Set<Pair<Int, Int>> = buildSet {
@@ -401,6 +402,16 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         }
         if (status.wedged) {
             reopenAfterWedge(status)
+            return
+        }
+        if (status.usb2TooSlowMBs > 0) {
+            // it would be the same after every reopen: said once, and left until the adapter is plugged in again or the
+            // user asks for another go
+            val why = status.rxError.ifEmpty { status.lastFault }
+            engine.log("link: the USB 2 link is too slow for video, not opened again ($why)")
+            giveUpAdapter()
+            set(State.FAILED, ctx.getString(R.string.link_usb2_too_slow,
+                status.usb2TooSlowMBs.roundToInt().coerceAtLeast(1)), why)
             return
         }
         if (status.rxState == "lost" && reopenAfterLoss(status)) return

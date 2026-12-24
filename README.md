@@ -147,6 +147,8 @@ app sorts out by itself: if the radio stops, it is started again on the channel 
 
 - **It says USB 2.0, or that HDZero needs USB 3.** Unplug the adapter and plug it back in. If that doesn't help, try
   another USB 3 OTG adapter or cable, with no hub. Some phones only have USB 2.
+- **It says the USB 2 link is too slow for video.** The phone, OTG adapter, cable or hub can't carry the adapter's data. Try
+  another OTG adapter or cable, with no hub. If it says so again, you need a phone with USB 3.
 - **The adapter disappears after the switch to USB 3.** Install the phone's latest system update. That fixed it on a
   Pixel 8.
 - **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but

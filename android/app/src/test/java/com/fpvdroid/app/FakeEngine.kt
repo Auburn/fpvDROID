@@ -127,6 +127,8 @@ class FakeEngine : Engine, Recorder {
     var dead = false
     /** The radio stopped because the USB data path wedged ("wedged" in the status, with "dead"). Cleared by [open]. */
     var wedged = false
+    /** The radio stopped because the USB 2 link is too slow: the MB/s it carries ("usb2_mb_s", with "dead"). Cleared by [open]. */
+    var usb2TooSlowMBs = 0.0
     /** null: "streaming" while open, else "closed". */
     var rxState: String? = null
     var rxError = ""
@@ -247,6 +249,7 @@ class FakeEngine : Engine, Recorder {
                 banks = 0
                 dead = false
                 wedged = false
+                usb2TooSlowMBs = 0.0
                 rxState = null
             }
             return err
@@ -506,7 +509,8 @@ class FakeEngine : Engine, Recorder {
         o.put("gain_auto", gainAuto)
         o.put("gain_db", gainDb)
         if (mode == "watch") carrierMhz?.let { o.put("carrier_mhz", it) }
-        o.put("dead", dead || wedged)
+        o.put("dead", dead || wedged || usb2TooSlowMBs > 0)
+        o.put("usb2_mb_s", usb2TooSlowMBs)
         o.put("wedged", wedged)
         o.put("offset_tuning", offset)
         o.put("centre_hz", 0)

@@ -38,6 +38,7 @@ static int g_checks = 0, g_failed = 0;
 namespace {
 struct Fake {
   std::mutex m;
+  double usb2_ship_us = 0;  // the next open() is on a USB 2 link that takes so long to ship a bank (0: on USB 3)
   wsdr::RxSettings set;
   wsdr::RxStatus st;
   wsdr::BankSink sink;
@@ -57,7 +58,8 @@ Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
 Receiver::~Receiver() = default;
 void Receiver::open(uint16_t, const RxSettings &initial, int, const std::string &, int) {
   _caps = {};
-  _caps.superspeed = true;
+  _caps.superspeed = g_rx.usb2_ship_us == 0;
+  _caps.ship_us = g_rx.usb2_ship_us;
   _caps.paths = 2;
   _caps.gain_max = 49;
   _caps.min_rate_sel = 1;
@@ -280,7 +282,39 @@ static void the_usbs_core_is_looked_for_while_open() {
 }
 #endif
 
+// ------------------------------------------------------------------------- a USB 2 link too slow for video
+// The receiver gives up on a stream of which no bank came. On a USB 2 link that cannot have shipped one in time the status
+// says so, with what it carries (a moto g56 5G's figure), so that the app does not open it again for ever; for any other
+// reason, or on a link that could have, it does not.
+static void a_usb2_link_too_slow_is_told() {
+  Radio r([](const Frame &) {});
+  const auto told = [&](double ship_us, wsdr::RxGaveUp why) {
+    g_rx.usb2_ship_us = ship_us;
+    r.open(-1);
+    g_rx.usb2_ship_us = 0;
+    r.watch(5880e6);
+    const auto mb_s = [&] {
+      const std::string st = r.status_json(), key = "\"usb2_mb_s\":";
+      const size_t at = st.find(key);
+      return at == std::string::npos ? NAN : std::atof(st.c_str() + at + key.size());
+    };
+    CHECK(mb_s() == 0);  // (nor is the last open's still there)
+    {
+      std::lock_guard<std::mutex> l(g_rx.m);
+      g_rx.st.running = false;
+      g_rx.st.gave_up = why;
+    }
+    CHECK(within(3000, [&] { return r.dead(); }));
+    return mb_s();
+  };
+  CHECK(std::fabs(told(8826, wsdr::RxGaveUp::StreamFailing) - 7.4) < 0.1);
+  CHECK(told(8826, wsdr::RxGaveUp::AdapterLost) == 0);
+  CHECK(told(3200, wsdr::RxGaveUp::StreamFailing) == 0);  // (slow, but some banks would come in time)
+  CHECK(told(0, wsdr::RxGaveUp::StreamFailing) == 0);     // USB 3
+}
+
 static const TestCase kCases[] = {
+    KP_CASE(a_usb2_link_too_slow_is_told),
     KP_CASE(a_mode_begins_without_a_bank),
     KP_CASE(a_wait_in_the_app_is_not_the_links),
     KP_CASE(a_wait_on_the_link_is_told),
