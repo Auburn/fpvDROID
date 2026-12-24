@@ -393,9 +393,9 @@ about 12 % of the time at 40 MS/s. `Receiver::open` measures the link, but 5 MS/
 A link can be too slow for even one. A bank counts only if it has shipped before the ADC is back at its end, two banks' time
 (3.3 ms) after it is due. A Motorola moto g56 5G (USB 2 only; a user's log of v1.2.2, 2026-12-25) takes 8.5 ms, 7.7 MB/s: 14
 opens, five starts each, and no bank. The chip's slowest rate would allow 6.6 ms, so no setting helps. The app used to open
-the adapter again and again there. Now the radio says so once the receiver has given up on such a link (`kUsb2ShipMostUs`,
-`usb2_mb_s` in the status), and `UsbLink` stops with the reason on the status line until the adapter is plugged in again or
-Try again is tapped.
+the adapter again and again there. Now the radio says so once the receiver has given up on such a link (`kUsb2ShipMostUs`;
+`stopped` is `usb2_too_slow` in the status, `usb2_mb_s` what the link carries), and `UsbLink` stops with the reason on the
+status line until the adapter is plugged in again or Try again is tapped (`failForGood`).
 
 **The picture** (`native/dsp/unfold.h`, behind `FrontEnd` where the stream is 5 MS/s). An analog signal swings over 7 to
 8 MHz. Through the chip's 5 MHz filter, wifi-sdr's own pick at this rate, most of that is lost and the picture falls to
