@@ -162,14 +162,17 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `native/dsp/carrier_track.h`) works while the channel filter is in, on a signal under some 15 dB. An FM discriminator
   loses a carrier that is less than 10 dB over the noise in its band; this follows the carrier by what the line in hand
   and the lines before say of it, turns the signal back by that, and gives the discriminator only what is left,
-  through a narrower filter. Shapes and lines come out of the static, down to about 0 dB. Between 6 and 9 dB fine
-  detail goes with the noise: OSD letters keep two thirds of their contrast. It leaves off where there is no carrier at
-  all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
-  for Hide static rows. How strong the carrier is it reads off the noise beside the channel or, where a strong
-  transmitter is there, off the signal's own envelope (`native/dsp/carrier_strength.h`). MEASURED (2026-12-24, LG G7,
-  40 MS/s, ms of demod() per second of signal on a Cortex-A75): 320 in a deep fade, 246 at 5 dB, 104 on a strong
-  signal, where it is not at work. Demodulating has a thread of its own (`native/radio/analog_watch.h`). Two more are
-  about the delay itself. **Max screen Hz**
+  through a narrower filter. Shapes and lines come out of the static, down to about 0 dB. Between 6 and 9 dB some fine
+  detail goes with the noise, but not the OSD's thin strokes: where that filter takes more off than the noise there
+  would have, the signal goes on as it was (at 8 dB its letters keep 80 of 100 of their contrast, as with the switch
+  off; 64 without that). The price is some grain, the most of it beside a transmitter 35 dB stronger, whose leaks look
+  like strokes: the letters keep 88 for 81 there, and the picture as a whole is further off (SSIM 72 for 73, moving 73
+  for 76). It leaves off where there is no carrier at all, so that a signal that went is seen to be gone, and says
+  which stretches of a line are noise more than signal, for Hide static rows. How strong the carrier is it reads off
+  the noise beside the channel or, where a strong transmitter is there, off the signal's own envelope
+  (`native/dsp/carrier_strength.h`). MEASURED (2026-12-24, LG G7, 40 MS/s, ms of demod() per second of signal on a
+  Cortex-A75): 334 in a deep fade, 258 at 5 dB, 103 on a strong signal, where it is not at work. Demodulating has a
+  thread of its own (`native/radio/analog_watch.h`). Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a

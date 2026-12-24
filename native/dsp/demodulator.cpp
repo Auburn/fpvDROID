@@ -72,9 +72,9 @@ public:
     tune();
   }
 
-  void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, float period) override {
+  void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, SignalLines lines) override {
     assert(!x.half || N::kHalf);  // (takes_halves())
-    begin(x.n, out, cut, period);
+    begin(x.n, out, cut, lines);
     size_t done = 0;  // outputs so far
     for (size_t from = 0; from < x.n; from += kTab) {
       const int m = static_cast<int>(std::min<size_t>(x.n - from, kTab));
@@ -129,8 +129,10 @@ private:
         _table[o][1][p] = _table[o][1][p + n] = N::from(v.imag());
       }
     }
-    if (_chan) _fir.set(_chan->taps());
-    _track.moved((turns - _turns) * places / kTab);
+    if (_chan) {
+      _fir.set(_chan->taps());
+      _track.tuned((turns - _turns) * places / kTab, _chan->taps());
+    }
     _turns = turns;
   }
 
@@ -138,7 +140,7 @@ private:
   // The output is sized once, and not emptied first: a vector that comes in this long, as the radio's blocks do (their
   // buffers go round, analog_queue.h), is then not filled with zeros ahead of the discriminator's own writes. (Grown
   // chunk by chunk from nothing, it would be 16 KiB of zeros a bank.)
-  void begin(size_t n, Demodulated &out, const StreamCut &cut, float period) {
+  void begin(size_t n, Demodulated &out, const StreamCut &cut, SignalLines lines) {
     if (_chan && _chan->retune()) tune();
     // One output a sample, or at 40 MS/s one for each at an even place of the mixer's table
     const size_t made = _decimate ? (n + 1 - static_cast<size_t>(_at % 2)) / 2 : n;
@@ -147,10 +149,10 @@ private:
     out.holes.clear();
     out.cut = cut;
     out.t_end = 0;
-    _follow = _chan && _chan->in() ? period : 0;
-    if (_follow > 0) {
+    _follow = _chan && _chan->in() ? lines : SignalLines{};
+    if (_follow.period > 0) {
       out.noisy.assign((made + Demodulated::kMark - 1) / Demodulated::kMark, 0);
-      _track.lost(cut.lost, _follow);
+      _track.lost(cut.lost, _follow.period);
     } else {
       _track.stop();
     }
@@ -159,7 +161,7 @@ private:
   // The marks of the n outputs from `at` on, by the one in the middle of each kMark.
   void mark(size_t at, int n, Demodulated &out) const {
     constexpr size_t kMark = Demodulated::kMark;
-    if (_follow <= 0) return;
+    if (_follow.period <= 0) return;
     const uint8_t *noisy = _track.noisy();
     const size_t end = at + static_cast<size_t>(n);
     for (size_t m = at / kMark; m < out.noisy.size() && m * kMark + kMark / 2 < end; m++)
@@ -294,7 +296,7 @@ private:
     _fir.run(y.r, n, fr);
     _fir.run(y.q, n, fq);
     const IqAt<T> f = {fr, fq};
-    if (_follow > 0) _track.demod(f, late, n, _follow, _chan->taps(), zero_mhz, out);
+    if (_follow.period > 0) _track.demod(f, late, n, _follow, zero_mhz, out);
     else plain(f.back(kTrackDelay));
   }
 
@@ -309,7 +311,7 @@ private:
   int _at = 0;          // the next sample's place in it
   float _zero_mhz = 0;  // the frequency that it brings to 0, MHz over the carrier
   DcMean _dc;           // of one antenna's samples
-  float _follow = 0;    // for one block, the line period by which the carrier is followed (0: it is not)
+  SignalLines _follow;  // for one block, those by which the carrier is followed (without a period: it is not)
   WithHistory<T, kFront> _x[2][2];  // at 40 MS/s: the mixed samples at the even and at the odd places, I and Q
   T _h[16] = {};                    // kHbEven
   WithHistory<T, kBefore> _y[2];    // the mixed stream at 20 MS/s
@@ -326,7 +328,7 @@ public:
 
   // Samples lost are stood in for here: the unfolder is late, and where they were comes out some blocks on, a hole in
   // its output. After a cut nothing runs on over, it starts anew.
-  void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, float) override {
+  void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, SignalLines) override {
     out.d.clear(), out.noisy.clear(), out.holes.clear();
     out.cut = {}, out.t_end = 0;
     const bool torn = cut.torn();

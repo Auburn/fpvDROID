@@ -93,11 +93,12 @@ void CarrierStrength::measure(IqAt<typename N::T> y, IqAt<typename N::T> x, int 
   for (int b = 0; b < n; b += kBlock) {
     const Power &now = each[b / kBlock];
     const Power two = {now.n + _last.n, now.in + _last.in, now.out + _last.out, now.squares + _last.squares};
-    const bool noisy =
-        two.in < least * part * two.out ||
-        (two.in > kBurst * _carrier * two.n && two.in < least * noise_in(two.in, two.out, two.uneven()));
+    double around = part * two.out;
+    if (two.in > kBurst * _carrier * two.n) around = std::max(around, noise_in(two.in, two.out, two.uneven()));
+    const bool noisy = two.in < least * around;
     _last = now;
     // (from the two blocks' middle on, as far as the output has got)
+    _noise[b / kBlock] = _noise[b / kBlock + 1] = static_cast<float>(std::max(noise, around / two.n));
     for (int i = b - _late; i < std::min(b + kBlock, n); i++) marks[i] = noisy;
   }
 }

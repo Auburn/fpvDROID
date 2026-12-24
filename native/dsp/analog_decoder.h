@@ -26,7 +26,7 @@ public:
   virtual void restarted() = 0;
   // There is a line grid to run on over samples lost (lost()): not while acquiring.
   virtual bool has_grid() const = 0;
-  virtual double period() const = 0;  // the line period, samples; 0: no lock
+  virtual SignalLines signal_lines() const = 0;
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   virtual ChannelFilter::Sync sync() const = 0;
   // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block): what

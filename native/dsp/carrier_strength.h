@@ -25,6 +25,7 @@ namespace kp {
 class CarrierStrength {
 public:
   static constexpr int kMost = 4096;  // a chunk, at most
+  static constexpr int kBlock = 64;   // how strong the signal is is said for so many samples at a time
 
   // fs: the stream's sample rate; late: so many samples after the stream measured the marks are wanted (noisy()), no
   // more than kKept
@@ -44,9 +45,11 @@ public:
   bool none() const { return _none; }
   // Of each of the last chunk's samples, `late` later: is it noise more than signal (1) or not (0)?
   const uint8_t *noisy() const { return _marked - _late; }
+  // And the noise's power there, ahead of the channel filter, a figure for every kBlock of those samples and one for
+  // the few after them: the chunk's or, in a burst of interference, which that leaves out, the burst's.
+  const float *noise() const { return _noise; }
 
 private:
-  static constexpr int kBlock = 64;  // how strong the signal is is said for so many samples at a time
   static constexpr int kKept = 64;
   // A block is noise more than signal where the signal is under this much of the noise in 10 MHz (2 dB). Over it an
   // envelope counts, in a chunk of so many samples and more: noise by itself never read as more than 0.7 dB there (of
@@ -80,6 +83,7 @@ private:
   double _lately = 0;  // the carrier's power over the noise's in 10 MHz (1 at most), over kNoneS
   bool _none = false;
   Power _last;  // the last block's
+  float _noise[kMost / kBlock + 1] = {};
   WithHistory<uint8_t, kKept> _marks;
   const uint8_t *_marked = _marks.anew();  // the last chunk's
 };

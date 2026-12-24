@@ -52,7 +52,7 @@ void FrontEnd::decode(const Demodulated &b) {
     if (_chan) _dec->filtered_by(_chan->in_use());
     _dec->push_block(b, at, to);
     if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / kDecoderFs);
-    _period.store(static_cast<float>(_dec->period()), std::memory_order_relaxed);
+    _lines.store(_dec->signal_lines(), std::memory_order_relaxed);
     at = to;
   };
   // (While it acquires, the decoder has no grid to run on over a stretch and would join over it: taken as it comes,
@@ -75,9 +75,9 @@ void FrontEnd::decode(const Demodulated &b) {
   decode_to(b.d.size());
 }
 
-// The line period a weak signal's carrier is to be followed by (0: it is not, or there is no lock).
-float FrontEnd::follow() const {
-  return _picture.load(std::memory_order_relaxed).follow_carrier ? _period.load(std::memory_order_relaxed) : 0;
+// The lines a weak signal's carrier is to be followed by (without a period: it is not, or there is no lock).
+SignalLines FrontEnd::follow() const {
+  return _picture.load(std::memory_order_relaxed).follow_carrier ? _lines.load(std::memory_order_relaxed) : SignalLines{};
 }
 
 void FrontEnd::demod(const cf *x, size_t n, Demodulated &out, const StreamCut &cut) {

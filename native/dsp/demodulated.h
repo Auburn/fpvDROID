@@ -26,6 +26,12 @@ struct StreamCut {
   bool torn() const { return gap || static_cast<double>(lost) > kLostMostS * kDecoderFs; }
 };
 
+// What the decoder knows of the signal's lines, for demod(): a weak one's carrier is followed by it (carrier_track.h).
+struct SignalLines {
+  float period = 0;  // samples of discriminator output (0: no lock)
+  float sync = 0;    // half way from the sync tip to blanking, MHz of it: beyond that is nothing but sync pulses
+};
+
 struct Demodulated {
   // Samples [from, to) of a block of output, or of the input demod() made it of (FrontEnd::reached).
   struct Stretch {

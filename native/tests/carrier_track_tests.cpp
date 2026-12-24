@@ -445,7 +445,7 @@ static void a_burst_is_known_by_the_block_it_is_in() {
 }
 
 // The channel filter moves while it is followed, and the mixer with it, 1.5 MHz to one side and back, every eight blocks:
-// the line after that is followed by the lines before it as any other (CarrierTrack::moved), but for its first 2 us,
+// the line after that is followed by the lines before it as any other (CarrierTrack::tuned), but for its first 2 us,
 // where the filter has samples of either side. (Not told of it: 0.93 MHz off for 0.50.)
 template <class N> static void moves(const char *in) {
   const Signal sent = shapes(0.12);
@@ -457,6 +457,7 @@ template <class N> static void moves(const char *in) {
   double off[2] = {};
   for (const bool move : {false, true}) {
     CarrierTrack<N> track(kFs);
+    track.tuned(0, taps);
     using Row = WithHistory<typename N::T, kFront>;
     Row x[2] = {Row(kBlock + 64), Row(kBlock + 64)}, y[2] = {x[0], x[1]};
     Noise noise{83};
@@ -466,7 +467,7 @@ template <class N> static void moves(const char *in) {
       const bool here = b > 100 && b % 8 == 0;
       if (move && here) {
         const double to = at > 0 ? 0 : 1.5;
-        track.moved((to - at) * 1e6 / kFs);
+        track.tuned((to - at) * 1e6 / kFs, taps);
         at = to;
       }
       typename N::T *r = x[0].next(kBlock), *q = x[1].next(kBlock), *fr = y[0].next(kBlock), *fq = y[1].next(kBlock);
@@ -476,8 +477,8 @@ template <class N> static void moves(const char *in) {
         r[i] = N::from(6 * std::cos(ph) + nr), q[i] = N::from(6 * std::sin(ph) + nq);
       }
       fir.run(r, kBlock, fr), fir.run(q, kBlock, fq);
-      track.demod({fr, fq}, {r - kFirHistory / 2, q - kFirHistory / 2}, kBlock, kT, taps, static_cast<float>(at),
-                  out.data());
+      track.demod({fr, fq}, {r - kFirHistory / 2, q - kFirHistory / 2}, kBlock, {.period = kT},
+                  static_cast<float>(at), out.data());
       constexpr int kLate = kFirHistory / 2 + kTrackDelay;
       for (int i = 64; here && i < 1271; i++, n++)
         sum += std::pow(out[static_cast<size_t>(i)] - sent.d[static_cast<size_t>(b * kBlock + i - kLate)], 2);
@@ -575,6 +576,90 @@ static void it_knows_how_strong_the_carrier_is() {
 #endif
 }
 
+// What a front end that has the channel filter in and follows the carrier makes of a signal 400 counts large and noise,
+// noise_at(i) counts of it on I and on Q at sample i: out[i] is the output for sent.d[i].
+template <class F> static std::vector<float> followed(const Signal &sent, bool half, F noise_at) {
+  constexpr size_t kBlock = 4096;
+  FrontEnd fe(kFs, kAbove * 1e6, [](const Frame &) {}, DecoderOpts{.channel_filter_in = true, .half_floats = half},
+              kFollowed);
+  Noise noise{86};
+  std::vector<cf> x(kBlock);
+  std::vector<float> out;
+  Demodulated d;
+  double ph = 0;
+  for (size_t at = 0; at + kBlock <= sent.d.size(); at += kBlock) {
+    for (size_t i = 0; i < kBlock; i++) {
+      ph = std::remainder(ph + 2 * M_PI * (sent.d[at + i] + kAbove) * 1e6 / kFs, 2 * M_PI);
+      const auto [r, q] = noise.normal2(noise_at(at + i));
+      x[i] = cf(static_cast<float>(400 * std::cos(ph) + r), static_cast<float>(400 * std::sin(ph) + q));
+    }
+    fe.demod(x.data(), kBlock, d);
+    out.insert(out.end(), d.d.begin(), d.d.end());
+    fe.decode(d);
+  }
+  out.erase(out.begin(), out.begin() + ChannelFilter::kHistory / 2 + kTrackDelay);
+  return out;
+}
+// The noise, counts on I and on Q, that such a signal is `db` over in 10 MHz
+static double noise_under(double db) { return 400 * std::pow(10, -db / 20); }
+
+// Thin white strokes with black either side, as the OSD's letters are made of, 9 dB over the noise: they keep 0.90 of
+// their contrast (0.65 with all of them through the narrower filter). And the sync pulses are let through that all the
+// same: the output there is 0.44 MHz off (0.60 with the noise that their edges let in). A signal that is upside down in
+// the stream is no other.
+static void thin_strokes_stay() {
+  std::vector<double> strokes, pulses;  // (where they begin)
+  const Signal sent = video(0.5, on_the_grid, [&](Signal &s, int64_t, double start) {
+    pulses.push_back(std::round(start));
+    for (double at = std::round(start + 16 * kUs); at < start + 58 * kUs; at += 40) {
+      s.put(at - 3, at + 7, 0.f), s.put(at, at + 4, 4.f);
+      strokes.push_back(at);
+    }
+  });
+  Signal turned = sent;
+  for (float &v : turned.d) v = -v;
+  for (const bool half : {false, true})
+    for (const bool upside_down : {false, true}) {
+      if (half && !half::cpu_has_fp16()) continue;
+      const std::vector<float> out =
+          followed(upside_down ? turned : sent, half, [](size_t) { return noise_under(9); });
+      const auto got = [&](double at) { return (upside_down ? -1 : 1) * out[static_cast<size_t>(at)]; };
+      const auto counts = [&](double at) { return at > 0.25 * kFs && at + 100 < static_cast<double>(out.size()); };
+      double contrast = 0, off = 0, n = 0, m = 0;
+      for (const double at : strokes)
+        if (counts(at)) contrast += (got(at + 1) + got(at + 2)) / 2 - (got(at - 12) + got(at + 16)) / 2, n++;
+      for (const double at : pulses)
+        for (int i = 12; i < 90 && counts(at); i++) off += std::pow(got(at + i) - kTip, 2), m++;
+      contrast /= n * 2.5, off = std::sqrt(off / m);
+      const bool ok = contrast > 0.8 && off < 0.52;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  thin strokes%s%s: %.2f of their contrast; in the sync pulses %.3f MHz off\n",
+                     half ? ", in 16-bit floats" : "", upside_down ? ", upside down" : "", contrast, off);
+    }
+}
+
+// A burst of interference is no stroke, though the narrower filter takes more off it than off the noise around it. Of a
+// signal 8 dB over its noise, with 40 us of 6 dB more in every ms, the output is 1.11 MHz off in those (1.85 with the
+// noise of the whole chunk they are in to go by: they went through as they were).
+static void a_burst_is_no_stroke() {
+  const Signal sent = shapes(0.5);
+  const auto burst = [](size_t i) { return i % 20777 < 800; };
+  for (const bool half : {false, true}) {
+    if (half && !half::cpu_has_fp16()) continue;
+    const std::vector<float> out = followed(sent, half, [&](size_t i) { return noise_under(burst(i) ? 2 : 8); });
+    double off[2] = {}, n[2] = {};
+    for (size_t i = static_cast<size_t>(0.25 * kFs); i < out.size(); i++)
+      off[burst(i)] += std::pow(out[i] - sent.d[i], 2), n[burst(i)]++;
+    const double in = std::sqrt(off[1] / n[1]), out_of = std::sqrt(off[0] / n[0]);
+    const bool ok = in < 1.4;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  bursts of interference%s: %.2f MHz off in them, %.2f elsewhere\n",
+                   half ? ", in 16-bit floats" : "", in, out_of);
+  }
+}
+
 // The same at 40 MS/s, and there in 16-bit floats, where the core has them: the
 // picture of a weak signal is as near to the one sent as at 20, and in 16-bit floats what it is in 32-bit ones, to a
 // level or so.
@@ -632,6 +717,8 @@ static const TestCase kCases[] = {
     KP_CASE(samples_lost_while_it_is_followed),
     KP_CASE(the_filter_moves_while_it_is_followed),
     KP_CASE(it_knows_how_strong_the_carrier_is),
+    KP_CASE(thin_strokes_stay),
+    KP_CASE(a_burst_is_no_stroke),
     KP_CASE(a_burst_is_known_by_the_block_it_is_in),
     KP_CASE(the_same_at_40_in_either_arithmetic),
 };

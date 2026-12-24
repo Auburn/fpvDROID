@@ -12,10 +12,9 @@ namespace kp {
 
 namespace {
 // Adds `by` times a low-pass cut at mhz to the taps h.
-void add_lowpass(std::vector<float> &h, double mhz, double by, double fs) {
-  const int n = static_cast<int>(h.size());
-  std::vector<double> v(h.size());
-  double sum = 0;
+void add_lowpass(float h[kFirTaps], double mhz, double by, double fs) {
+  constexpr int n = kFirTaps;
+  double v[n], sum = 0;
   const double fc = mhz * 1e6 / fs;
   for (int i = 0; i < n; i++) {
     const double k = i - n / 2, a = 2 * M_PI * (i + 1) / (n + 1);
@@ -29,15 +28,26 @@ void add_lowpass(std::vector<float> &h, double mhz, double by, double fs) {
 template <class N>
 CarrierTrack<N>::CarrierTrack(double fs)
     : _fs(fs), _strength(fs, kTrackDelay), _zr(kMost + kOver), _zq(kMost + kOver), _steps(kMost + kOver),
-      _fr(kMost + kOver), _fq(kMost + kOver) {
+      _fr(kMost + 2 * kOver), _fq(kMost + 2 * kOver), _taken(kMost / 4 + kOver) {
   for (int k = 0; k < kFilters; k++) {
     const float db = static_cast<float>(kFromDb + k) + 0.5f, open = ramp(db, kOpenDb, kOpenAllDb);
     const float colour = std::max(kLeastColour + (1 - kLeastColour) * ramp(db, kColourDb[0], kColourDb[1]), open);
-    std::vector<float> h(kFirTaps, 0.f);
+    float *const h = _bank[k].taps;
     add_lowpass(h, 0.7 + 0.5 * ramp(db, 0, 6), 1 - open, fs);
     add_lowpass(h, 2.8, open - colour, fs);
     add_lowpass(h, 4.5 + 2.5 * ramp(db, 8, 12), colour, fs);
-    _bank.push_back(std::move(h));
+  }
+}
+
+template <class N> void CarrierTrack<N>::tuned(double by, const float taps[kFirTaps]) {
+  _lines.moved(by);
+  std::copy_n(taps, kFirTaps, _channel);
+  for (Narrower &f : _bank) {
+    float both[2 * kFirTaps - 1] = {};  // (what it takes off, behind the channel filter)
+    for (int i = 0; i < kFirTaps; i++)
+      for (int j = 0; j < kFirTaps; j++) both[i + j] += taps[i] * ((j == kFirTaps / 2 ? 1 : 0) - f.taps[j]);
+    f.takes = 0;
+    for (const float t : both) f.takes += t * t;
   }
 }
 
@@ -89,37 +99,104 @@ template <class N> void CarrierTrack<N>::begin(IqAt<T> y) {
   _phase = 0;
   _strength.begin();
   _lines.begin();
-  constexpr int kSeen = EvenFir<N>::kFront + N::kN;  // (what the narrower filter reads)
+  constexpr int kSeen = EvenFir<N>::kFront + kEdge;  // (what the narrower filter reads)
   static_assert(kSeen + CarrierLines::kAhead <= kKept);
   std::copy_n(y.r - CarrierLines::kAhead - kSeen, kSeen, _zr.anew() - kSeen);
   std::copy_n(y.q - CarrierLines::kAhead - kSeen, kSeen, _zq.anew() - kSeen);
   std::fill_n(_steps.anew() - kKept, kKept, typename N::Whole{0});
 }
 
+// The n samples in _fr and _fq are what the narrower filter has made of those at z (from kInto on: z is on a vector's
+// boundary). Where it took more off than noise they become the signal as it was: four samples at a time, by what was
+// taken of those and of the four either side. takes: that filter's; steps: what the first sample was turned back by;
+// sync: SignalLines's, as such a step.
+//
+// The noise is that of the place: held against the whole chunk's, a burst of interference is all strokes. (MEASURED on
+// a signal 8 dB over the noise, in bursts of 6 dB more: 1.85 MHz off by the chunk's, 1.11 so, 1.10 without strokes().)
+//
+// Not in the sync pulses. Nothing thin is there, but their edges are more than noise as well, and with what those let in
+// one line in 200 was not found.
+// MEASURED (the ten clips of carrier_track.h, a still scene / a moving one): of 100 of their contrast the OSD's
+// letters keep, under 2 dB, from 2 to 6 and from 6 to 10, 27 59 77 / 27 55 74, for 23 46 69 / 24 47 67 without;
+// likeness to the scene 72.6 / 64.6, for 72.1 / 64.6. Beside a transmitter 35 dB stronger, whose leaks come in
+// bursts, 12 dB over the noise: letters 88 / 86, for 81 / 81; likeness 71.7 / 73.3, for 73.3 / 75.7. (All of the
+// signal from 4.5 times the noise on: a few more of the letters' contrast, and so much more grain in the moving scene
+// that it is further off.)
 template <class N>
-void CarrierTrack<N>::demod(IqAt<T> y, IqAt<T> x, int n, double period, const float taps[kFirTaps], float centre,
-                            float *out) {
-  constexpr int kN = N::kN;
+void CarrierTrack<N>::strokes(IqAt<T> z, int n, float takes, const typename N::Whole *steps, float sync) {
+  using V = typename N::V;
+  using W = typename Turns<N>::W;
+  using S = typename Turns<N>::S;
+  constexpr int kN = N::kN, kSide = 4, kPass = kSide * kN;
+  using Row = typename N::template Windows<kSide + kInto / kN + 1>;
+  // (a signal that is upside down has them at the high end: both sides of the comparison turned over)
+  const W over_end = W{} - static_cast<typename N::Whole>(sync < 0 ? 0 : 1);
+  const S pulses = S{} + static_cast<std::make_signed_t<typename N::Whole>>(sync);
+  static_assert(kPass / 2 == kEdge - kStrokeAhead);  // (the middle of a pass from i on is output i: its noise is taken)
+  N::run([=, noise = _strength.noise(), taken = _taken.data(), fr = _fr.data(), fq = _fq.data()]() KP_LANE_FN {
+    for (int i = 0; i < n; i += kPass) {
+      const Row r(z.r + i), q(z.q + i);
+      V power[kSide];
+      for (int v = 0; v < kSide; v++) {
+        const V dr = r.template from<kInto>(v) - N::load(fr + i + kN * v);
+        const V dq = q.template from<kInto>(v) - N::load(fq + i + kN * v);
+        power[v] = dr * dr + dq * dq;
+      }
+      N::store(taken + i / 4, N::fours(power));
+    }
+    for (int i = kN; i < n; i += kPass) {
+      // (what noise alone would have, and something where the stream is all zeros)
+      const float alone = std::max(kStroke * takes * noise[i / CarrierStrength::kBlock], 1e-4f);
+      const T *t = taken + i / 4;
+      const V over = N::load(t - 1) + N::load(t) + N::load(t + 1) - N::all(kSignal[0] * alone);
+      if (!any_over(over, V{})) continue;
+      const V share = over * N::all(1 / ((kSignal[1] - kSignal[0]) * alone));
+      V s[kSide];
+      std::memcpy(s, steps + i + 2, sizeof s);
+      const W step = reinterpret_cast<W>(N::evens(N::evens(s[0], s[1]), N::evens(s[2], s[3])));
+      const S in_pulse = reinterpret_cast<S>(step ^ over_end) < (pulses ^ reinterpret_cast<S>(over_end));
+      const W by = reinterpret_cast<W>(vmax(vmin(share, N::all(1)), V{})) & ~reinterpret_cast<W>(in_pulse);
+      const Row r(z.r + i), q(z.q + i);
+      each_of<kSide>([&](auto four) KP_LANE_FN {
+        constexpr int v = decltype(four)::value;
+        const V w = reinterpret_cast<V>(Turns<N>::template each_four_times<v>(by));
+        const V a = N::load(fr + i + kN * v), b = N::load(fq + i + kN * v);
+        N::store(fr + i + kN * v, a + w * (r.template from<kInto>(v) - a));
+        N::store(fq + i + kN * v, b + w * (q.template from<kInto>(v) - b));
+      });
+    }
+  });
+}
+
+template <class N>
+void CarrierTrack<N>::demod(IqAt<T> y, IqAt<T> x, int n, SignalLines lines, float centre, float *out) {
   if (!_following) begin(y);
-  _strength.measure<N>(y, x, n, taps);
+  _strength.measure<N>(y, x, n, _channel);
   typename N::Whole *steps = _steps.next(n);
   T *zr = _zr.next(n), *zq = _zq.next(n);
-  _lines.take<N>(y, n, period, _strength, steps);
+  _lines.take<N>(y, n, lines.period, _strength, steps);
   turn_back(y.back(CarrierLines::kAhead), n, steps, zr, zq);
   const float k = static_cast<float>(_fs / (2 * M_PI) / 1e6);
   if (_strength.none()) {
     const IqAt<T> late = y.back(kTrackDelay);
     return discriminate<N>(late.r, late.q, n, k, [=](int) KP_LANE_FN { return all4(centre); }, out);
   }
-  _narrow.set(_bank[static_cast<size_t>(std::clamp(_strength.db() - kFromDb, 0.f, kFilters - 1.f))].data());
-  // (a vector more, ahead of the chunk's: the discriminator wants the sample before, given out as these are now)
-  _narrow.run(zr - kN, n + kN, _fr.data());
-  _narrow.run(zq - kN, n + kN, _fq.data());
-  // what was taken off goes back on, each step to where the filter has put its sample
-  typedef std::make_signed_t<typename N::Whole> Four __attribute__((vector_size(4 * sizeof(typename N::Whole))));
-  const typename N::Whole *back = steps - kFirHistory / 2;
+  const Narrower &f = _bank[static_cast<size_t>(std::clamp(_strength.db() - kFromDb, 0.f, kFilters - 1.f))];
+  _narrow.set(f.taps);
+  // (those of kEdge as this chunk's filter makes them, as well)
+  _narrow.run(zr - kEdge, n + kEdge, _fr.data());
+  _narrow.run(zq - kEdge, n + kEdge, _fq.data());
   const float mhz = static_cast<float>(_fs / 1e6 / Turns<N>::kTurn);
-  discriminate<N>(_fr.data() + kN, _fq.data() + kN, n, k, [=](int i) KP_LANE_FN {
+  const typename N::Whole *back = steps - kFirHistory / 2 - kEdge;  // (each to where the filter has put its sample)
+  constexpr int kFirst = kEdge - kStrokeAhead;                      // (the first of those that are given out now)
+  if (_strength.db() < kOpenAllDb) {
+    const float sync = std::clamp((lines.sync - centre) / mhz, -0.4f * Turns<N>::kTurn, 0.4f * Turns<N>::kTurn);
+    strokes({zr - kEdge - 16, zq - kEdge - 16}, n + kEdge, f.takes, back, sync);
+  }
+  // what was taken off goes back on
+  typedef std::make_signed_t<typename N::Whole> Four __attribute__((vector_size(4 * sizeof(typename N::Whole))));
+  back += kFirst;
+  discriminate<N>(_fr.data() + kFirst, _fq.data() + kFirst, n, k, [=](int i) KP_LANE_FN {
     Four by;
     std::memcpy(&by, back + i, sizeof by);
     return __builtin_convertvector(by, v4f) * all4(mhz) + all4(centre);

@@ -272,14 +272,14 @@ public:
   bool takes_halves() const;
 
 private:
-  float follow() const;
+  SignalLines follow() const;
   const double _shift;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   std::unique_ptr<AnalogDecoder> _dec;
   std::unique_ptr<ChannelFilter> _chan;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
   std::unique_ptr<Demodulator> _demod;   // demod()'s half
-  // The line period, samples of discriminator output, as decode() last had it (0: no lock), for demod()
-  std::atomic<float> _period{0};
+  // The signal's lines as decode() last had them, for demod()
+  std::atomic<SignalLines> _lines{};
   Demodulated _fed;  // feed()'s block
   Demodulated::Stretch _lost_ahead;  // the decode half: what a stretch lost in the last block had of the next one
 };

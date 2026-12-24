@@ -23,9 +23,8 @@ public:
   static std::unique_ptr<Demodulator> make(double fs_in, double shift_hz, bool half, ChannelFilter *chan);
   virtual ~Demodulator() = default;
 
-  // FrontEnd::demod(). period: of the lines by which a weak signal's carrier is to be followed, samples of the output
-  // (0: it is not).
-  virtual void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, float period) = 0;
+  // FrontEnd::demod(). lines: those by which a weak signal's carrier is to be followed (without a period: it is not).
+  virtual void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, SignalLines lines) = 0;
   // FrontEnd's of the same names
   virtual bool takes_halves() const = 0;
   virtual size_t outputs(size_t n) const = 0;

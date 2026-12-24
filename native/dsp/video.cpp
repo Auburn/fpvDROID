@@ -98,7 +98,9 @@ public:
   }
 
   bool has_grid() const override { return !acquiring; }
-  double period() const override { return acquiring ? 0 : T; }
+  SignalLines signal_lines() const override {
+    return {acquiring ? 0 : static_cast<float>(T), levels.sign * levels.thr};
+  }
   ChannelFilter::Sync sync() const override {
     return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign, acq_missed, acq_mean};
   }
