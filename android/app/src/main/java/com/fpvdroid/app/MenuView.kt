@@ -68,6 +68,8 @@ data class MenuState(
     val info: WatchInfo? = null,
     /** The Signal tab's Developer options (DevTools): an IQ capture and the logs, saved to the phone. */
     val dev: DevState = DevState(),
+    /** ... and the USB check there ([UsbCheck]). */
+    val usbCheck: UsbCheckState = UsbCheckState.Idle,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -919,7 +921,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
         }
         stats.say(st.stats)
-        devOptions.render(st.dev)
+        devOptions.render(st.dev, st.usbCheck)
         spectrumPage.render(st)
     }
 }

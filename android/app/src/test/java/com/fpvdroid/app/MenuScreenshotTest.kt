@@ -340,13 +340,13 @@ class MenuScreenshotTest {
 
     @Test @Config(qualifiers = PHONE)
     fun signalUsbCheck() = shoot("signal_usb_check", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
-        devOptions(menu, 2400, 1080, live.copy(dev = DevState(usb = UsbCheckState.Saved("40 MS/s: drops in 7 of 60 s. " +
-            "20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), "fpvdroid-usb-check-20261223-134540.txt"))), foot = false)
+        devOptions(menu, 2400, 1080, live.copy(usbCheck = UsbCheckState.Saved("40 MS/s: drops in 7 of 60 s. " +
+            "20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), "fpvdroid-usb-check-20261223-134540.txt")), foot = false)
     }
 
     @Test @Config(qualifiers = SMALL)
     fun smallSignalUsbCheck() = shoot("small_signal_usb_check", Tab.SIGNAL, live, 1600, 720, tuned) { menu ->
-        devOptions(menu, 1600, 720, MenuState(tone = Tone.BUSY, headline = "USB check", dev = DevState(usb = UsbCheckState.Measuring(40, 23))),
+        devOptions(menu, 1600, 720, MenuState(tone = Tone.BUSY, headline = "USB check", usbCheck = UsbCheckState.Measuring(40, 23)),
             foot = false)
     }
 

@@ -114,6 +114,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var sweepOn = false
 
     private lateinit var usbCheck: UsbCheck
+    /** Debug: the [soak] test is under way, which goes on with the app away. */
+    private var soaking = false
+    /** The radio is on a stream test, or would be if it were there: no channel meanwhile. */
+    private val testing get() = usbCheck.running || soaking
     /** Debug ("mode" extra: "usbtest"): the check is to begin as soon as the radio is up. */
     private var testRequested = false
 
@@ -143,10 +147,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.log("start, fpvDROID ${BuildConfig.VERSION_NAME} ${BuildConfig.GIT_COMMIT}, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
         dev = DevTools(this, engine, settings, ui, logFile) { if (link.usb2) UsbLink.USB2_MSPS else settings.sampleRate.msps }
         phone = PhoneState(this, engine::log)
-        usbCheck = UsbCheck(this, engine, settings, phone, { link }, ui, logFile) {
-            applySignal()
-            resume(firstRun = true)
-        }
+        usbCheck = UsbCheck(this, engine, settings, phone, { link }, ui, logFile, ::testOver)
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
         applySignal()
@@ -275,7 +276,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         usbCheck.left()
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
-        if (link.state == UsbLink.State.RUNNING && !usbCheck.soaks) {
+        if (link.state == UsbLink.State.RUNNING && !soaking) {
             if (mode == Mode.SCAN) scanOnReturn = true   // cut short: start it over when the app is back
             engine.idle()
             mode = Mode.IDLE
@@ -283,7 +284,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         // ... nor to keep the adapter streaming and warm: it is opened again on return. With the screen off at once,
         // since nobody comes back to it in a moment; from another app after a while, so that a quick look elsewhere
         // comes back to the picture without the adapter's few seconds of bring-up.
-        if (!usbCheck.soaks) {
+        if (!soaking) {
             if (getSystemService(PowerManager::class.java)?.isInteractive == false) closeAdapter("the screen is off")
             else ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
         }
@@ -407,7 +408,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     private fun tune(fresh: Boolean) {
-        if (link.state != UsbLink.State.RUNNING || usbCheck.running) return
+        if (link.state != UsbLink.State.RUNNING || testing) return
         val hz = channelHz()
         if (hz <= 0) return
         dvr.tuned(newFeed = fresh)
@@ -415,6 +416,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
         engine.watch(hz, fresh, settings.hdzero)
         mode = Mode.WATCH
+    }
+
+    /** A stream test is over: the radio is the app's again. */
+    private fun testOver() {
+        applySignal()
+        resume(firstRun = true)
     }
 
     /** The same channel again, for a setting that only takes effect on a tune. */
@@ -426,7 +433,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** The Spectrum tab's sweep, over the span of the channels it shows. */
     private fun startSweep() {
-        if (link.state != UsbLink.State.RUNNING || usbCheck.running) return
+        if (link.state != UsbLink.State.RUNNING || testing) return
         val (lo, hi) = Plans.of(settings).span
         engine.sweep(lo * 1e6, hi * 1e6)
         mode = Mode.SWEEP
@@ -437,7 +444,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * chosen channel; with none chosen, a scan to find one when [firstRun] (the radio has just come up), else nothing.
      */
     private fun resume(firstRun: Boolean = false) {
-        if (link.state != UsbLink.State.RUNNING || usbCheck.running) return
+        if (link.state != UsbLink.State.RUNNING || testing) return
         when {
             scanOnReturn -> onScan()
             sweepWanted() -> startSweep()
@@ -479,7 +486,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double, again: Boolean) {
-        if (!usbCheck.running) dev.startCapture(seconds, again)
+        if (!testing) dev.startCapture(seconds, again)
         refresh()
     }
 
@@ -500,6 +507,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun startUsbCheck(): Boolean {
         testRequested = false
+        soaking = false   // (the check takes the radio)
         return usbCheck.start()
     }
 
@@ -510,7 +518,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onScan() {
-        if (link.state != UsbLink.State.RUNNING || usbCheck.running) return
+        if (link.state != UsbLink.State.RUNNING || testing) return
         scanOnReturn = false
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -563,6 +571,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val reopening = link.state == UsbLink.State.REOPENING
         if (!running) {
             mode = null
+            soaking = false
             usbCheck.linkChanged()
             // the picture has just gone, with nothing on screen to say why: the menu does (and steps aside
             // again by itself once the radio is back, see onRadioUp). Not for the few seconds of a reopen after the
@@ -586,9 +595,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         keepingUp.radioUp()
         if (menuAuto) closeMenu()   // it only came up to say the picture was away
         when {
-            usbCheck.running && !usbCheck.soaks -> usbCheck.radioUp()
+            usbCheck.running -> usbCheck.radioUp()
             testRequested && startUsbCheck() -> {}
-            soak -> usbCheck.soak(SOAK_S)
+            soak -> {
+                engine.streamTest(1, SOAK_S)
+                soaking = true
+            }
             !foreground -> {   // it came up with nobody watching: wait, and on return tune, or scan if this is the first run
                 engine.idle()
                 mode = Mode.IDLE
@@ -616,7 +628,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val base = if (running) radioState() else linkState()
         dvr.update(base.videoStd, watchingOnScreen())
         dev.poll()   // whatever the adapter is doing: a capture is cut short by its closing
-        val st = base.copy(record = dvr.state, dev = dev.state.copy(usb = usbCheck.state))
+        val st = base.copy(record = dvr.state, dev = dev.state, usbCheck = usbCheck.state)
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
@@ -643,7 +655,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         } catch (e: org.json.JSONException) {
             if (!statusBroken) engine.log("status: unreadable ($e)")
             statusBroken = true
-            return MenuState(Tone.BUSY, getString(R.string.status_working), radioReady = !usbCheck.running, found = found)
+            return MenuState(Tone.BUSY, getString(R.string.status_working), radioReady = !testing, found = found)
         }
         statusBroken = false
         usbCheck.note(st)
@@ -671,7 +683,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             if (sweepWanted()) startSweep()
         }
         usbCheck.poll()
-        if (usbCheck.running) mode = Mode.TEST   // (the next rate's may have begun just now)
+        if (soaking && st.mode == Mode.IDLE) {   // (its result is in the log)
+            soaking = false
+            testOver()
+        }
+        if (testing) mode = Mode.TEST   // (the next rate's may have begun just now)
         if (mode == Mode.WATCH && locked) {
             displayFor = v
             matchDisplay()
@@ -682,8 +698,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
         val now = android.os.SystemClock.elapsedRealtime()
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, now)
-        // in the log beside the radio's own status line of a watch, and through a stream test, which has none
-        if (mode == Mode.WATCH || usbCheck.running) phone.watching(now)
+        // in the log beside the radio's own status line of a watch or a stream test
+        if (mode == Mode.WATCH || testing) phone.watching(now)
 
         val undecoded = st.undecodedMode?.let { getString(R.string.undecoded_mode_advice, it) }
         val on = channelAt(watchHz / 1e6)
@@ -697,7 +713,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val mhz = on?.mhz ?: settings.channelMhz.takeIf { it > 0 } ?: (watchHz / 1e6).roundToInt()
         val info = if (mode == Mode.WATCH) figures.update(st, name, mhz, phone.reading(now), now) else null
         if (info == null) figures.clear()
-        val base = MenuState(radioReady = !usbCheck.running, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
+        val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
             videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)

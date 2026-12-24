@@ -218,17 +218,8 @@ class FakeEngine : Engine, Recorder {
     @Synchronized
     fun streamTestRuns(rateMsps: Double, seconds: Double, badSeconds: Int = 0, lost: Int = 0, also: JSONObject.() -> Unit = {}) {
         check(mode == "test") { "a stream test: the fake is not testing (mode $mode)" }
-        val expected = (seconds * rateMsps * 1e6 / 8192).toLong()
-        testResult = JSONObject().put("rate_msps", rateMsps).put("tuned", testTuned).put("seconds", seconds)
-            .put("banks", expected - lost).put("expected", expected).put("lost", lost).put("reset_lost", 0)
-            .put("bad_seconds", badSeconds).put("auto_leaves_s", -1).put("seq_gaps", badSeconds).put("missing", lost)
-            .put("stream_runs", 1).put("longest_ms", if (lost > 0) 34 else 2).put("stale", 0).put("holed", 0)
-            .put("unwedged", 0).put("restarts", 0).put("port_resets", 0).put("queue_dropped", 0).put("usb_core", 1)
-            .put("done", false).apply(also)
+        testResult = testFigures(rateMsps, seconds, badSeconds, lost, also)
     }
-
-    /** Whether a stream test gets to the rate it is asked for (the real one's radio may die before that). */
-    @Volatile var testTuned = true
 
     // ------------------------------------------------------------------------------------- Engine
     override fun init(logPath: String) = rec("init", logPath)
@@ -548,5 +539,18 @@ class FakeEngine : Engine, Recorder {
             })
         })
         return o.toString()
+    }
+
+    companion object {
+        /** A stream test's figures as the status has them, [seconds] in, [lost] blocks lost in [badSeconds] of them, and what [also] puts. */
+        fun testFigures(rateMsps: Double, seconds: Double, badSeconds: Int = 0, lost: Int = 0, also: JSONObject.() -> Unit = {}): JSONObject {
+            val expected = (seconds * rateMsps * 1e6 / 8192).toLong()
+            return JSONObject().put("rate_msps", rateMsps).put("tuned", true).put("seconds", seconds)
+                .put("banks", expected - lost).put("expected", expected).put("lost", lost).put("reset_lost", 0)
+                .put("bad_seconds", badSeconds).put("auto_leaves_s", -1).put("seq_gaps", badSeconds).put("missing", lost)
+                .put("stream_runs", 1).put("longest_ms", if (lost > 0) 34 else 2).put("stale", 0).put("holed", 0)
+                .put("unwedged", 0).put("restarts", 0).put("port_resets", 0).put("queue_dropped", 0).put("decode_dropped", 0)
+                .put("usb_core", 1).put("done", false).apply(also)
+        }
     }
 }

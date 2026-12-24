@@ -14,7 +14,7 @@ import java.time.Duration
 /**
  * The USB check of the Signal tab's Developer options ([UsbCheck]): what it says and saves of a phone that keeps up, and
  * of those that do not, whatever the adapter does meanwhile. Against the fake native side (the radio's own count:
- * kp_radio_tests).
+ * kp_stream_test_tests; the words for any figures: UsbVerdictTest).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
@@ -128,85 +128,6 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         assertEquals(3, fake.count("streamTest"))
     }
 
-    // A second with a loss is said, but the rate is judged as Auto judges it: a few blocks now and then are no reason to
-    // leave 40 MS/s, and one spell that Auto leaves it for is.
-    @Test
-    fun aRateIsJudgedAsAutoDoes() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 5, lost = 6)
-        advance(300)
-        fake.finishStreamTest(20.0)
-        report()
-        assertEquals("40 MS/s: drops in 5 of 60 s. 20 MS/s: no drops in 60 s. The USB link carries 40 MS/s.", said)
-
-        folder.files.clear()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 1, lost = 14) { put("auto_leaves_s", 21.3) }
-        advance(300)
-        fake.finishStreamTest(20.0, badSeconds = 1, lost = 3)
-        val text = report()
-        assertEquals("40 MS/s: drops in 1 of 60 s. 20 MS/s: drops in 1 of 60 s. " + str(R.string.usb_check_use_20), said)
-        assertEquals(listOf("after 21 s", "-"), figures(text, "Auto would have gone to 20 MS/s"))
-        assertEquals(listOf("99.99%", "99.99%"), figures(text, "Data received"))
-        assertEquals(listOf("14 of 292968", "3 of 146484"), figures(text, "Blocks lost"))
-        assertEquals(listOf("34 ms", "34 ms"), figures(text, "Longest wait for a block"))
-    }
-
-    // From 20 there is no slower rate to go to, so what Auto leaves 40 for does not count against it. An LG G7's minute at
-    // 20 MS/s, which paused twice, for 28 and 16 ms.
-    @Test
-    fun aPauseOrTwoAt20IsNoReasonAgainstIt() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 60, lost = 9000) { put("auto_leaves_s", 10.0) }
-        advance(300)
-        fake.finishStreamTest(20.0, badSeconds = 2, lost = 110) { put("auto_leaves_s", 28.45) }
-        val text = report()
-        assertEquals("40 MS/s: drops in 60 of 60 s. 20 MS/s: drops in 2 of 60 s. " + str(R.string.usb_check_use_20), said)
-        assertEquals(listOf("after 10 s", "-"), figures(text, "Auto would have gone to 20 MS/s"))
-        assertEquals(listOf("96.92%", "99.92%"), figures(text, "Data received"))
-    }
-
-    // ... but where 40 did better for all that, it is not told to go to 20.
-    @Test
-    fun aSpellAt40AndWorseAt20() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 1, lost = 14) { put("auto_leaves_s", 21.0) }
-        advance(300)
-        fake.finishStreamTest(20.0, badSeconds = 45, lost = 700) { put("auto_leaves_s", 10.0) }
-        report()
-        assertEquals("40 MS/s: drops in 1 of 60 s. 20 MS/s: drops in 45 of 60 s. " + str(R.string.usb_check_better_at_40), said)
-    }
-
-    // The link brings every block, and the phone has no room for them: that is not the cable's doing.
-    @Test
-    fun aPhoneTooSlow() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, lost = 30_000) { put("lost", 0).put("missing", 0).put("queue_dropped", 30_000) }
-        advance(300)
-        fake.finishStreamTest(20.0)
-        val text = report()
-        assertEquals("40 MS/s: no drops in 60 s. 20 MS/s: no drops in 60 s. The USB link carries 40 MS/s. " +
-            "The phone can't keep up with 40 MS/s. Set SDR sample rate to 20.", said)
-        assertEquals(listOf("30000", "0"), figures(text, "Blocks the app had no room for"))
-        assertEquals(listOf("100%", "100%"), figures(text, "Data received"))
-
-        folder.files.clear()
-        start()
-        fake.finishStreamTest(40.0, lost = 90_000) { put("lost", 0).put("missing", 0).put("queue_dropped", 90_000) }
-        advance(300)
-        fake.finishStreamTest(20.0, lost = 9_000) { put("lost", 0).put("missing", 0).put("queue_dropped", 9_000) }
-        report()
-        assertTrue(said, said.endsWith(" The USB link carries 40 MS/s. The phone can't keep up with 20 MS/s. Set Diversity to Best."))
-    }
-
     // A capture would load the phone that is being measured.
     @Test
     fun noCaptureBesideIt() {
@@ -223,99 +144,6 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         advance(300)
         assertFalse(button.isEnabled)
         assertEquals(str(R.string.usb_check_start), button.text.toString())
-    }
-
-    // Blocks that come short are lost too, though none is missing in the stream's numbers.
-    @Test
-    fun aLinkThatLosesPackets() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 60) { put("lost", 3600).put("holed", 14400) }
-        advance(300)
-        fake.finishStreamTest(20.0)
-        val text = report()
-        assertEquals("40 MS/s: drops in 60 of 60 s. 20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), said)
-        assertEquals(listOf("98.77%", "100%"), figures(text, "Data received"))
-        assertEquals(listOf("14400", "0"), figures(text, "Blocks with holes"))
-    }
-
-    // Too slow at both, and nothing lost at either: neither is the better one.
-    @Test
-    fun aLinkTooSlowForBoth() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0) { put("stale", 100_000) }
-        advance(300)
-        fake.finishStreamTest(20.0) { put("stale", 10_000) }
-        report()
-        assertEquals("40 MS/s: too slow, 34% of the blocks had old data. 20 MS/s: too slow, 7% of the blocks had old data. " +
-            str(R.string.usb_check_neither), said)
-    }
-
-    // One that sends too slowly delivers old samples in the new ones' place.
-    @Test
-    fun aLinkTooSlowFor40() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0) { put("stale", 36_000) }
-        advance(300)
-        fake.finishStreamTest(20.0) { put("stale", 40) }
-        val text = report()
-        assertEquals("40 MS/s: too slow, 12% of the blocks had old data. 20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), said)
-        assertEquals(listOf("36000", "40"), figures(text, "Blocks with old samples"))
-    }
-
-    // Data that never came shows by the clock, too, where the stream itself told of no loss.
-    @Test
-    fun aStreamThatComesTooSlowly() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, lost = 60_000) { put("lost", 0) }
-        advance(300)
-        fake.finishStreamTest(20.0, lost = 140) { put("lost", 0) }   // the clocks' difference, and the last ones late
-        val text = report()
-        assertEquals("40 MS/s: drops in 13 of 60 s. 20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), said)
-        assertEquals(listOf("60000 of 292968", "0 of 146484"), figures(text, "Blocks lost"))
-        assertEquals(listOf("79.51%", "100%"), figures(text, "Data received"))
-    }
-
-    @Test
-    fun aLinkThatHoldsUpAtNeither() {
-        running()
-        openDevOptions()
-        val auto: org.json.JSONObject.() -> Unit = { put("auto_leaves_s", 10.0) }
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 60, lost = 100000, also = auto)
-        advance(300)
-        fake.finishStreamTest(20.0, badSeconds = 5, lost = 10000, also = auto)
-        report()
-        assertEquals("40 MS/s: drops in 60 of 60 s. 20 MS/s: drops in 5 of 60 s. " + str(R.string.usb_check_less, 20), said)
-        folder.files.clear()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 40, lost = 100000, also = auto)
-        advance(300)
-        fake.finishStreamTest(20.0, badSeconds = 30, lost = 50000, also = auto)
-        report()
-        assertTrue(said, said.endsWith("drops in 30 of 60 s. " + str(R.string.usb_check_neither)))
-    }
-
-    // Android resets the port under the stream, which goes on: nothing against the rate, and said for itself.
-    @Test
-    fun aPortThatAndroidResets() {
-        running()
-        openDevOptions()
-        start()
-        fake.finishStreamTest(40.0, badSeconds = 4, lost = 9000) { put("reset_lost", 9000).put("port_resets", 3) }
-        advance(300)
-        fake.finishStreamTest(20.0)
-        val text = report()
-        assertEquals("40 MS/s: drops in 4 of 60 s. 20 MS/s: no drops in 60 s. " +
-            app.resources.getQuantityString(R.plurals.usb_check_breaks, 3, 3), said)
-        assertEquals(listOf("3", "0"), figures(text, "USB port reset by Android"))
     }
 
     // ------------------------------------------------------------------------------------------ it goes, and comes back
@@ -405,7 +233,7 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         assertEquals(State.PERMISSION, link.state)
         openDevOptions()
         start()
-        advance(UsbCheck.NO_DATA_MS - 1000)
+        advance(RateRun.NO_DATA_MS - 1000)
         answerPermission(true)
         settle()
         assertEquals(State.RUNNING, link.state)
@@ -466,7 +294,7 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
             fake.wedged = true
             advanceUntil("the reopen", 1000) { fake.count("streamTest") == n + 1 }
         }
-        advanceUntil("the next rate", UsbCheck.NO_DATA_MS) { rates().last() == 2 }
+        advanceUntil("the next rate", RateRun.NO_DATA_MS) { rates().last() == 2 }
         fake.finishStreamTest(20.0)
         val text = report()
         assertEquals("40 MS/s: no data. 20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), said)
@@ -480,10 +308,10 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         running()
         openDevOptions()
         start()
-        advance(UsbCheck.NO_DATA_MS)
+        advance(RateRun.NO_DATA_MS)
         assertEquals(listOf(1, 2), rates())
         fake.streamTestRuns(20.0, 0.0) { put("tuned", false) }
-        advance(UsbCheck.NO_DATA_MS)
+        advance(RateRun.NO_DATA_MS)
         report()
         assertEquals("40 MS/s: no data. 20 MS/s: not tried.", said)
     }
@@ -542,7 +370,7 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         plug(adapter(), permission = false)
         settle()
         assertEquals(State.PERMISSION, link.state)
-        advance(48_000 + UsbCheck.NO_DATA_MS)
+        advance(48_000 + RateRun.NO_DATA_MS)
         report()
         assertTrue(said, said.endsWith(" 20 MS/s: not tried. " + app.resources.getQuantityString(R.plurals.usb_check_breaks, 1, 1) + " " +
             str(R.string.status_permission_detail)))
@@ -597,12 +425,12 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         openDevOptions()
         start()
         assertEquals("40 MS/s: waiting for the adapter", words)
-        advance(UsbCheck.NO_DATA_MS - 6000)
+        advance(RateRun.NO_DATA_MS - 6000)
         fake.hold()
         advanceHeld(12_000)
         assertEquals(State.OPENING, link.state)
         assertFalse("that try is waited for", words.contains("\nSaved "))
-        advanceHeld(UsbCheck.OPEN_MS)
+        advanceHeld(RateRun.OPEN_MS)
         waitUntil("the report saved") { looper.idleFor(Duration.ofMillis(50)); words.contains("\nSaved ") }
         assertTrue(said, said.startsWith(str(R.string.link_no_start)))
         fake.release()
@@ -680,6 +508,30 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         }
         assertEquals(listOf(1, 1), rates())
         assertTrue((fake.last("streamTest")!!.args[1] as Double) < 40)
+    }
+
+    // The "soak" debug extra's test is none of the check's: it goes on with the app away, and then the radio is the app's.
+    @Test
+    fun aSoakGoesOnWithTheAppAway() {
+        saveChannel(5760, 'F')
+        val soak = android.content.Intent(app, MainActivity::class.java)
+        launch(soak.putExtra("soak", true))
+        try {
+            plug(adapter())
+            settle()
+            assertEquals(listOf(1), rates())
+            controller.pause().stop()
+            assertEquals("test", fake.mode)
+            controller.start().resume()
+            openDevOptions()
+            assertEquals(str(R.string.usb_check_detail), words)
+            assertEquals(0, fake.count("watch"))
+            fake.finishStreamTest(40.0, MainActivity.SOAK_S)
+            advance(300)
+            assertEquals(1, fake.count("watch"))
+        } finally {
+            controller.newIntent(soak.putExtra("soak", false))   // (the switch is the process's)
+        }
     }
 
     @Test

@@ -48,7 +48,8 @@ internal class UsbReport(private val words: String, private val rates: List<Rate
         out.write(lines.joinToString("\n", postfix = "\n").toByteArray())
     }
 
-    private fun table(): List<String> {
+    /** The rates' figures, a line for each and a column a rate. */
+    fun table(): List<String> {
         fun row(what: String, of: (RateCheck) -> String) = what.padEnd(LABEL) + rates.joinToString("") { of(it).padStart(COLUMN) }
         fun sum(what: String, of: (RadioStatus.Test) -> Long) = row(what) { r -> r.parts.sumOf(of).toString() }
         return listOf(
@@ -70,7 +71,7 @@ internal class UsbReport(private val words: String, private val rates: List<Rate
             sum("Stream started again") { it.restarts },
             sum("Blocks with holes") { it.holed },
             sum("Blocks with old samples") { it.stale },
-            sum("Blocks the app had no room for") { it.queueDropped },
+            sum("Blocks the app had no room for") { it.appDropped },
         )
     }
 

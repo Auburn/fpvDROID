@@ -214,24 +214,25 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   Under the numbers, **Developer options** shows six more rows (`DevOptions.kt`). **USB check** (`UsbCheck.kt`) streams
   for 60 s at 40 MS/s and 60 s at 20 in an analog watch of the channel watched last (`Radio::stream_test`), and saves
   `fpvdroid-usb-check-YYYYMMDD-HHMMSS.txt` to **Download/fpvDROID**: for the phones whose USB link gives trouble, in
-  their owners' hands. A rate's minute runs from its first block, whatever happens then: the adapter lost and opened
-  again (`UsbLink` does that) is time without data, and the check goes on for what is left. A rate is over after its
-  minute, or after 30 s if no block came; the check is over after both, or 10 s after the link gave up on the adapter,
-  or at once where it had given up before the check began. It saves a report in every case but when it is stopped or the
-  app is left. The file begins (`UsbReport.kt`) with the result, the phone and its chip, what is plugged in and the core
-  that serves the USB's interrupts (`native/radio/usb_core.h`: an app may not ask, so it is found by trying), then each
-  rate's figures side by side (`native/radio/stream_test.h`: the share of the data that came, the seconds something was
-  lost in, the longest wait for a block, what the receiver counted meanwhile), what happened when, with the phone's heat
-  and clocks as each rate began and at the end, and the logs.
+  their owners' hands. A rate's minute (`RateCheck.kt`) runs from its first block, whatever happens then: the adapter
+  lost and opened again (`UsbLink` does that) is time without data, and the check goes on for what is left. A rate is
+  over after its minute, or after 30 s if no block came; the check is over after both, or 10 s after the link gave up on
+  the adapter, or at once where it had given up before the check began. It saves a report in every case but when it is
+  stopped or the app is left. The file begins (`UsbReport.kt`) with the result, the phone and its chip, what is plugged
+  in and the core that serves the USB's interrupts (`native/radio/usb_core.h`: an app may not ask, so it is found by
+  trying), then each rate's figures side by side (`native/radio/stream_test.h`: the share of the data that came, the
+  seconds something was lost in, the longest wait for a block, what the receiver counted meanwhile), what happened when,
+  with the phone's heat and clocks as each rate began and at the end, and the logs.
 
-  40 MS/s is judged as Auto judges it (`FallbackPolicy`'s own rules): by a second spell of lost blocks, or by restarts,
-  after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the
-  stream ended for good though the adapter was there, if no block came, if more than 0.5 % of its blocks were lost (one
-  with holes counts by its missing quarters) or if more than 5 % had old samples in them. Those two limits are a choice,
-  not a measurement. What says nothing of the rate is kept out and said by itself: the adapter pulled or no longer
-  answering, its port reset by Android, and the blocks that came but found the app's own queue full, as it does where the
-  phone is too slow to decode (`Bank::passed_over`). A rate that streamed for less than 30 s has not shown that it holds,
-  and then no rate is advised. No capture runs beside the check: it would load the phone that is being measured.
+  40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks, or by restarts,
+  after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
+  for good though the adapter was there, if no block came, if more than 0.5 % of its blocks were lost (one with holes
+  counts by its missing quarters; where the stream tells of no loss but fewer came than the time had, those are lost
+  too) or if more than 5 % had old samples in them. Those two limits are a choice, not a measurement. What says nothing
+  of the rate is kept out and said by itself: the adapter pulled or no longer answering, its port reset by Android, and
+  the blocks that came but that one of the app's threads was too slow for, the DSP thread (`Bank::passed_over`) or those
+  after it (`decode_dropped`). A rate that streamed for less than 30 s has not shown that it holds, and then no rate is
+  advised. No capture runs beside the check: it would load the phone that is being measured.
 
   The banks are decoded as in any watch, whether or not a transmitter is on, because the link depends on it: a phone
   clocks its cores by their work, and the thread that collects the adapter's transfers is slower with them. With the banks
@@ -1802,8 +1803,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu; `SpectrumPage`,
-  `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own), `UsbCheck` + `UsbReport` (the USB
-  check and its file),
+  `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own), `UsbCheck` (the USB
+  check; how each rate did: `RateCheck`, that in words: `UsbVerdict`, its file: `UsbReport`),
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
