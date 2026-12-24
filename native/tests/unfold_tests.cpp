@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -254,11 +255,21 @@ static void a_hole_costs_the_same_anywhere() {
 }
 
 // The front end brings a stream to the decoder's 20 MS/s, at which the comb filter's pixel grid is: folded, as it is, or
-// two samples to one. Another rate it does not take. (It did, as it was: at 25 MS/s, with the comb filter on, the
-// picture was the left four fifths of each line, drawn over its whole width.)
+// two samples to one. Another rate it does not take, and says so. (It did, as it was: at 25 MS/s, with the comb filter
+// on, the picture was the left four fifths of each line, drawn over its whole width.) Nor samples of a size its 16-bit
+// floats would not hold.
 static void a_front_end_takes_three_rates() {
-  CHECK(FrontEnd::takes(5e6) && FrontEnd::takes(20e6) && FrontEnd::takes(40e6));
-  for (const double fs : {2.5e6, 10e6, 25e6, 30e6, 80e6}) CHECK(!FrontEnd::takes(fs));
+  const auto made = [](double fs, float full_scale) {
+    try {
+      FrontEnd fe(fs, 0, [](const Frame &) {}, {.full_scale = full_scale});
+      return true;
+    } catch (const std::invalid_argument &) {
+      return false;
+    }
+  };
+  for (const double fs : {5e6, 20e6, 40e6}) CHECK(FrontEnd::takes(fs) && made(fs, 2048));
+  for (const double fs : {2.5e6, 10e6, 25e6, 30e6, 80e6}) CHECK(!FrontEnd::takes(fs) && !made(fs, 2048));
+  CHECK(made(40e6, 1) && made(40e6, 32768) && !made(40e6, 0) && !made(40e6, 2147483648.f));
 }
 
 // Through a whole front end: a picture, locked, whole.

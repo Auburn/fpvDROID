@@ -58,7 +58,7 @@
 //   anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time constant to start
 //   from (5.6), --undc-fixed: and to stay with (not measured).
 //   --holes N: every Nth of the adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the
-//   way (radio/bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
+//   way (bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
 //   puts there, as strong as the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the
 //   stream hands on instead. The decoder is told of the output they reach, as the radio's watch tells it
 //   (FrontEnd::reached; --joined: not, it takes what is in them for samples). --lose-banks N: the same banks lost
@@ -335,7 +335,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
                  meta.centre / 1e6);
     for (const auto &h : humps) {
-      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, dec.half_floats);
+      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, {.half_floats = dec.half_floats});
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f sync %.2f MHz\n",

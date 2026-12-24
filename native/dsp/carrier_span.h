@@ -83,7 +83,7 @@ private:
   std::array<double, kN> _pow{};
   int _windows = 0, _fill = 0, _skip = 0;
   std::array<std::complex<float>, kN> _buf, _bins;
-  std::atomic<Span> _span{};
+  std::atomic<Span> _span{Span{}};
 };
 
 }  // namespace kp

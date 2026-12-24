@@ -98,7 +98,7 @@ class FrontEnd {
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
   // dc_corner_hz: the corner of the DC filter the samples came through, which its resamplers undo (resample.h: the
   // adapter's is kDcCornerHz); 0: none to undo (samples that never went through the adapter).
-  explicit FrontEnd(double offset_hz = -1.98e6, int antennas = 1, Band band = Band::Wide, double dc_corner_hz = 0);
+  explicit FrontEnd(double offset_hz, int antennas = 1, Band band = Band::Wide, double dc_corner_hz = 0);
   // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
   // and above them which of those are to be doubted (doubt.h; set_doubt), only for frames whose preamble and whole
   // picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a

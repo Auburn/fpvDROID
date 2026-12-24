@@ -1,4 +1,4 @@
-// fpvDROID radio: the quarters of a bank lost on the way (wsdr::BankMeta::holes), for whoever takes such a bank: where
+// fpvDROID: the quarters of a bank lost on the way (wsdr::BankMeta::holes), for whoever takes such a bank: where
 // they lie in it, and the noise the analog watch puts in them.
 #pragma once
 #include <cassert>

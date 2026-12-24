@@ -1,4 +1,5 @@
 // fpvDROID JNI: the Kotlin app's view of the radio and the screen (com.fpvdroid.app.Native).
+#include <android/log.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <unistd.h>
@@ -34,6 +35,8 @@ namespace {
 std::mutex g_log_m;
 FILE *g_log = nullptr;
 void file_sink(LogLevel l, const char *line) {
+  static const int prio[] = {ANDROID_LOG_DEBUG, ANDROID_LOG_INFO, ANDROID_LOG_WARN, ANDROID_LOG_ERROR};
+  __android_log_write(prio[static_cast<int>(l)], "fpvdroid", line);
   std::lock_guard<std::mutex> lk(g_log_m);
   if (!g_log) return;
   timespec ts;
@@ -326,7 +329,7 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_recording(JNIEnv *env, jc
 }
 
 // HDZero's OSD font (the goggles' BTFL_000.bmp, as Bitmap.getPixels gives it: 0xAARRGGBB, w x h), drawn over its pictures
-// (radio/osd_draw.h). False: no radio, or too small a font.
+// (dsp/hdz/osd_draw.h). False: no radio, or too small a font.
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOsdFont(JNIEnv *env, jclass, jintArray argb, jint w, jint h) {
   if (!g_radio || !argb || env->GetArrayLength(argb) < jsize(w) * h) return false;
   std::vector<uint32_t> px(size_t(w) * h);

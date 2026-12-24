@@ -1,4 +1,4 @@
-# Read by ctest itself, each time it runs (CMakeLists.txt, kp_case_tests: each test program whose cases have names,
+# Read by ctest itself, each time it runs (tests/dsp.cmake, kp_test: each test program whose cases have names,
 # tests/cases.h, calls this). It asks the program for its cases (--list) and gives each an entry, NAME.CASE, the
 # program run with that case alone: the program's own table is the only list there is.
 function(kp_case_entries name program)

@@ -29,7 +29,7 @@ void Radio::unpack(const Bank &b, Path path, std::vector<cf> &out) {
 // (they share the gain); and the repair told the gain the bank was taken at.
 void Radio::watch_gain(const Bank &b, int64_t t_ms) {
   const size_t ns = b.data.size() / 8;
-  const LevelReading::Looked la = look_at(kPathA, b.data.data(), ns), lb = look_at(kPathB, b.data.data(), ns);
+  const auto la = LevelReading::look_at(kPathA, b.data.data(), ns), lb = LevelReading::look_at(kPathB, b.data.data(), ns);
   const bool changed = _gain.watch(b.seen(), la, both_paths() ? &lb : nullptr, t_ms);
   _repair.at_gain(_gain.bank_db());
   if (!changed) return;

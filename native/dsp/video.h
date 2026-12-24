@@ -137,6 +137,10 @@ struct DecoderStats {
 };
 
 struct DecoderOpts {
+  // What a sample's I or Q is at the receiver's full scale: the adapter's 12-bit counts, unless told otherwise. 32768
+  // for an int16 as a float, 1 for samples of -1 to 1, and a std::invalid_argument beyond those two. (Wrong, a PC shows
+  // the picture all the same, and a core that counts in 16-bit floats (half_floats) may have none.)
+  float full_scale = 2048;
   bool fields = true;          // true: every field, line-doubled (60/50 Hz, no combing); false: woven frames
   int std_force = 0;           // 0 auto, 1 NTSC, 2 PAL
   bool force_invert = false;   // only try sync at the high-frequency end
@@ -234,7 +238,7 @@ class Demodulator;
 class FrontEnd {
 public:
   // Can a stream of so many samples a second be brought to the decoder's kDecoderFs? 40, 20 and 5 MS/s can, and fs_in
-  // below is one of these.
+  // below is one of these: another one is a std::invalid_argument.
   static bool takes(double fs_in);
   FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {},
            PictureKeeper keep = {});

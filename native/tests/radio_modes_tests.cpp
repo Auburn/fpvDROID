@@ -293,6 +293,7 @@ static const TestCase kCases[] = {
 int main(int argc, char **argv) {
   if (!std::getenv("KP_RADIO_MODES_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   set_log_sink([](LogLevel, const char *line) {
+    std::fprintf(stderr, "%s\n", line);
     std::lock_guard<std::mutex> l(g_log_m);
     g_log.push_back(line);
   });

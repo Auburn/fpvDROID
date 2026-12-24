@@ -35,11 +35,11 @@
 #include <utility>
 #include <vector>
 
+#include "bank_paths.h"
 #include "cases.h"
 #include "gain_control.h"
 
 using namespace kp;
-using cf = std::complex<float>;
 using GC = GainControl;
 using AG = AnalogGain;
 using LR = LevelReading;
@@ -54,6 +54,23 @@ static bool g_show = false;
       std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
     }                                                                             \
   } while (0)
+
+// What the watch reads of a bank's words: every kStride-th sample of either path.
+static void gain_looks_at_a_bank() {
+  constexpr size_t kBank = 8192;
+  std::mt19937_64 rng(5);
+  std::vector<uint64_t> words(kBank);
+  for (uint64_t &w : words) w = rng();
+  const auto *bytes = reinterpret_cast<const uint8_t *>(words.data());
+  for (const int path : {0, 1}) {
+    std::vector<cf> x(kBank);
+    unpack_path(path, bytes, kBank, x.data());
+    LR::Looked want;
+    for (size_t i = 0; i < kBank; i += LR::kStride) want.add(x[i]);
+    const LR::Looked l = LR::look_at(path, bytes, kBank);
+    CHECK(l.n == kBank / LR::kStride && l.s1r == want.s1r && l.s1i == want.s1i && l.s2 == want.s2);
+  }
+}
 
 // A bank of n samples of each path in use (b: null for path A alone) given to the watch as the radio gives it: every
 // kStride-th sample of a path looked at, the bank as s says, at t.
@@ -790,6 +807,7 @@ static void gain_is_the_apps_the_hands_or_the_chips() {
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) g_show = g_show || std::strcmp(argv[i], "--show") == 0;
   static const TestCase cases[] = {
+      KP_CASE(gain_looks_at_a_bank),
       KP_CASE(gain_reads_the_level),
       KP_CASE(gain_on_steady_signals),
       KP_CASE(gain_on_a_fly_by),

@@ -131,7 +131,7 @@ private:
   double _fs;
   bool _always_in;
   // What steer() wants and retune() takes, and what retune() took: each one value, stored and read whole.
-  std::atomic<Shape> _want{}, _used{};
+  std::atomic<Shape> _want{Shape{}}, _used{Shape{}};  // (clang with GCC 15's library makes none without a value)
   std::atomic<uint64_t> _changes{0};
   // steer(): is the sync noisy (noisy: the filter is in); how long the lock has been gone; where the levels put
   // the filter's middle and the sync depth, both smoothed (_at_n: times measured); and the deepest sync depth seen

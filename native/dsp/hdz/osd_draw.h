@@ -1,5 +1,5 @@
-// fpvDROID radio: HDZero's OSD (the flight controller's characters, from the VTX's data link: dsp/hdz/datalink.h)
-// drawn as a layer over the picture (dsp/picture_layer.h), so that it is wherever the picture is on screen: fitted,
+// fpvDROID: HDZero's OSD (the flight controller's characters, from the VTX's data link: datalink.h)
+// drawn as a layer over the picture (../picture_layer.h), so that it is wherever the picture is on screen: fitted,
 // cropped, side by side for goggles, in the menu's preview. It is not in the picture: the DVR records it or leaves it
 // out.
 //
@@ -13,7 +13,8 @@
 // lines, and the strokes came out broken.)
 //
 // The font is the goggles' Betaflight font (BTFL_000.bmp: 16 x 32 glyphs of 24 x 36, the second 256 the font's second
-// page; grey 7f7f7f is transparent), handed over by the app (Engine.setOsdFont). With no font nothing is drawn.
+// page; grey 7f7f7f is transparent; android/app/src/main/assets/osd has it), handed over by the app (Engine.setOsdFont).
+// With no font nothing is drawn.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -21,8 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "../picture_layer.h"
 #include "datalink.h"
-#include "picture_layer.h"
 
 namespace kp {
 

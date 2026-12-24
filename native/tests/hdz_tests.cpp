@@ -951,7 +951,7 @@ static void a_lost_bank_costs_no_frame() {
   }
 }
 
-// A bank the stream hands on with holes (radio/bank_holes.h: a quarter or two of it lost on the way) reaches the front
+// A bank the stream hands on with holes (bank_holes.h: a quarter or two of it lost on the way) reaches the front
 // end as the watch gives it: what came of it pushed, placeholders for each hole (push_lost). A bank in 37 so, every
 // pattern of one and two holes in turn. And runs of placeholders 16 samples apart: a bank's last quarter and the next
 // bank's first, and every other time a bank lost whole and the next one's first quarter. There a symbol can lie nearly

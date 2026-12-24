@@ -1,7 +1,7 @@
-// fpvDROID: a stretch of the stream as FrontEnd::demod() takes it, in the adapter's counts (2048 at full scale): in
-// 32-bit floats, or in 16-bit ones (half.h) where whoever fills it and the front end both count in those
-// (FrontEnd::takes_halves()). It says itself which of the two it holds, so that nobody in between has to know, and
-// whether the adapter's DC line is in it still.
+// fpvDROID: a stretch of the stream as FrontEnd::demod() takes it, its samples as large as DecoderOpts::full_scale says
+// (a Combiner's: the adapter's counts, 2048): in 32-bit floats, or in 16-bit ones (half.h) where whoever fills it and
+// the front end both count in those (FrontEnd::takes_halves()). It says itself which of the two it holds, so that nobody
+// in between has to know, and whether the adapter's DC line is in it still.
 #pragma once
 
 #include <algorithm>

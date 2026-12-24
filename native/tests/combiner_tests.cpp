@@ -1,4 +1,4 @@
-// kp_combiner_tests: the two-antenna combiner (radio/combine.h) and what it takes a bank's words by (bank_paths.h), on
+// kp_combiner_tests: the two-antenna combiner (dsp/combine.h) and what it takes a bank's words by (bank_paths.h), on
 // two antennas' worth of one transmitter that the tests make (ctest: "combiner", an entry a case). Its weights where the
 // antennas share noise are antenna_weights_tests.cpp's; what the two programs share is in combiner_tests.h.
 // KP_TEST_VERBOSE: every case's numbers. Combining in 16-bit floats is tested on an arm64 core that has them, and nowhere
@@ -19,7 +19,6 @@
 #include <vector>
 
 #include "bank_paths.h"
-#include "capture_pack.h"
 #include "cases.h"
 #include "combiner_tests.h"
 #include "half.h"
@@ -349,28 +348,20 @@ static void combiner_from_a_banks_words_makes_the_same_stream() {
     }
 }
 
-// A bank's words as its two paths: each path's samples as la_iq reads them, whatever is in the words' top 16 bits, and
-// a word made of two samples reads as those; and what the gain's watch reads of them, every kStride-th sample.
+// A bank's words as its two paths: path A's I and Q in the lowest 24 bits, path B's in the next, 12 bits each in two's
+// complement, whatever is in the top 16; and a word made of two samples reads as those.
 static void a_banks_words_as_its_two_paths() {
   std::mt19937_64 rng(5);
   std::vector<uint64_t> w(kBank);
   for (uint64_t &x : w) x = rng();
-  const int16_t least[2] = {-32768, -32768}, most[2] = {32752, 32752};  // (12 bits, << 4)
-  w[64] = la_word(least, most), w[17] = la_word(most, least), w[128] = 0, w[192] = ~uint64_t(0);
+  w[64] = 0x7FF7FF800800, w[17] = 0x8008007FF7FF, w[128] = 0, w[192] = ~uint64_t(0);  // (the least and the most there are)
+  const auto number = [](uint64_t bits) { return static_cast<float>(static_cast<int>((bits & 0xFFF) ^ 0x800) - 0x800); };
   std::vector<cf> path[2];
   for (int p = 0; p < 2; p++) {
-    for (const uint64_t x : w) {
-      int16_t iq[2];
-      la_iq(x, p, iq);
-      path[p].push_back(cf(iq[0] / 16, iq[1] / 16));
-    }
+    for (const uint64_t x : w) path[p].push_back(cf(number(x >> 24 * p), number(x >> (24 * p + 12))));
     std::vector<cf> out(kBank);
     unpack_path(p, bytes(w.data()), kBank, out.data());
     CHECK(out == path[p]);
-    LevelReading::Looked want;
-    for (size_t i = 0; i < kBank; i += LevelReading::kStride) want.add(path[p][i]);
-    const LevelReading::Looked l = look_at(p, bytes(w.data()), kBank);
-    CHECK(l.n == kBank / LevelReading::kStride && l.s1r == want.s1r && l.s1i == want.s1i && l.s2 == want.s2);
   }
   bool same = true;
   for (size_t i = 0; i < kBank; i++) same = same && word_of(path[0][i], path[1][i]) == (w[i] & 0xFFFFFFFFFFFF);

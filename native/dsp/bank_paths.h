@@ -1,4 +1,4 @@
-// fpvDROID radio: a watched bank's 64-bit words as the samples of its two antenna paths.
+// fpvDROID: a watched bank's 64-bit words as the samples of its two antenna paths.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstring>
 
-#include "analog_gain.h"
 #include "iq_block.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -59,16 +58,5 @@ __attribute__((always_inline)) inline int16x8x4_t eight_words(const uint8_t *a, 
           vreinterpretq_s16_u16(vandq_u16(v.val[2], top))};                                               // [47:36]
 }
 #endif
-
-// What the gain's watch reads of a path of a bank of ns samples: every kStride-th of them.
-inline LevelReading::Looked look_at(int path, const uint8_t *words, size_t ns) {
-  LevelReading::Looked l;
-  for (size_t i = 0; i < ns; i += LevelReading::kStride) {
-    cf x;
-    unpack_path(path, words + 8 * i, 1, &x);
-    l.add(x);
-  }
-  return l;
-}
 
 }  // namespace kp

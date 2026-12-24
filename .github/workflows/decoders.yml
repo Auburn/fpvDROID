@@ -1,0 +1,35 @@
+# The decoders by themselves (native/dsp: no submodule, no Nix, no Android) and their tests, on every pull request and push
+# to main: on x86-64, and on arm64, the only machine that builds and runs the code in 16-bit floats (native/dsp/half.h).
+name: decoders
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  decoders:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S native/dsp -B build
+          cmake --build build -j "$(nproc)"
+      - name: Test
+        run: ctest --test-dir build -j "$(nproc)" --output-on-failure
+      - name: As another project uses them
+        run: |
+          cmake -S native/dsp/examples -B examples
+          cmake --build examples -j "$(nproc)"
+          build/kp_gen analog --mhz 5769 --frames 30
+          examples/decode_analog 0 < analog.cs16 > /dev/null
+          build/kp_gen hdzero --hdz --mhz 5770 --seconds 0.5
+          examples/decode_hdzero 0 < hdzero.cs16 > /dev/null

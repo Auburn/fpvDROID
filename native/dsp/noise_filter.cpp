@@ -53,8 +53,8 @@ template <typename N> KP_LANE_FN inline typename N::V drawn_out(const typename N
     const V own = {0.625f, 0.875f, 0.875f, 0.625f}, beside = {0.375f, 0.125f, 0.125f, 0.375f};
     return own * __builtin_shufflevector(v, v, 1, 1, 1, 1) + beside * __builtin_shufflevector(v, v, 0, 0, 2, 2);
   } else {
-    const V own = {0.625f, 0.875f, 0.875f, 0.625f, 0.625f, 0.875f, 0.875f, 0.625f};
-    const V beside = {0.375f, 0.125f, 0.125f, 0.375f, 0.375f, 0.125f, 0.125f, 0.375f};
+    // (in eighths: GCC warns of a 32-bit float made a 16-bit one)
+    const V own = V{5, 7, 7, 5, 5, 7, 7, 5} * N::all(0.125f), beside = V{3, 1, 1, 3, 3, 1, 1, 3} * N::all(0.125f);
     return own * __builtin_shufflevector(v, v, 1, 1, 1, 1, 2, 2, 2, 2) +
            beside * __builtin_shufflevector(v, v, 0, 0, 2, 2, 1, 1, 3, 3);
   }

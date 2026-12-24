@@ -114,7 +114,7 @@ void AntennaWeights::looked(const Sums &s) {
 AntennaWeights::Best AntennaWeights::best(const Cov &t, const Cov &n) {
   // (t - most * n) v = 0, the larger of its two roots; the weights are v's conjugates
   const double dn = n.det(), dt = std::max(t.det(), 0.);
-  const double middle = 0.5 * (t.aa * n.bb + t.bb * n.aa) - mul(t.ab, std::conj(n.ab)).real();
+  const double middle = 0.5 * (t.aa * n.bb + t.bb * n.aa) - (t.ab * std::conj(n.ab)).real();
   const double most = middle + std::sqrt(std::max(middle * middle - dt * dn, 0.));
   const double least_a = most / dn * n.aa - t.aa, least_b = most / dn * n.bb - t.bb;
   const cd off = t.ab - most / dn * n.ab;
@@ -178,16 +178,16 @@ void AntennaWeights::noise_at_carrier() {
   const double width = _fs / kN * static_cast<double>(_bins.a_group);
   cd step{}, lined_up{};
   for (size_t i = 0; i + 1 < _groups.size(); i++)
-    if (_groups[i + 1].mhz - _groups[i].mhz < 1.5 * width) step += w[i] * w[i + 1] * mul(c[i + 1], std::conj(c[i]));
+    if (_groups[i + 1].mhz - _groups[i].mhz < 1.5 * width) step += w[i] * w[i + 1] * c[i + 1] * std::conj(c[i]);
   const double delay = std::arg(step) / width;
-  for (size_t i = 0; i < _groups.size(); i++) lined_up += w[i] * mul(c[i], std::polar(1., -delay * _groups[i].mhz));
+  for (size_t i = 0; i < _groups.size(); i++) lined_up += w[i] * c[i] * std::polar(1., -delay * _groups[i].mhz);
   _delay = quiet && std::abs(lined_up) > kDelayKnown * sum ? std::optional(delay) : std::nullopt;
   double s1 = 0, s2 = 0, r0 = 0, r1 = 0;
   cd c0{}, c1{};
   for (size_t i = 0; i < _groups.size(); i++) {
     const Cov &n = _groups[i].noise;
     const double x = _groups[i].mhz / 10, r = std::log(n.aa / n.bb);
-    const cd u = mul(c[i], std::polar(1., -_delay.value_or(0) * _groups[i].mhz));
+    const cd u = c[i] * std::polar(1., -_delay.value_or(0) * _groups[i].mhz);
     s1 += w[i] * x, s2 += w[i] * x * x, r0 += w[i] * r, r1 += w[i] * x * r, c0 += w[i] * u, c1 += w[i] * x * u;
   }
   s2 += kLevelled * sum;
@@ -214,18 +214,18 @@ void AntennaWeights::solve() {
   _over = w.over;
   const double size = std::abs(w.a) + std::abs(w.b);
   if (!(size > 0)) return;  // (none is better than another: they stay)
-  const cd o = mul(std::conj(w.a), cd(_w.a)) + mul(std::conj(w.b), cd(_w.b));
+  const cd o = std::conj(w.a) * cd(_w.a) + std::conj(w.b) * cd(_w.b);
   const double along = std::abs(o);
   const cd turn = along > 1e-9 * size ? o / (along * size) : cd(1 / size);
-  _w.a = cf(mul(w.a, turn)), _w.b = cf(mul(w.b, turn));
+  _w.a = cf(w.a * turn), _w.b = cf(w.b * turn);
 }
 
 void AntennaWeights::delayed_by(int samples) {
   const double turn = 2 * M_PI * samples / _fs;  // (radians a MHz)
-  for (Group &g : _groups) g.noise.ab = mul(g.noise.ab, std::polar(1., turn * (g.mhz + _carrier)));
+  for (Group &g : _groups) g.noise.ab *= std::polar(1., turn * (g.mhz + _carrier));
   const cd at_carrier = std::polar(1., turn * _carrier);
-  _signal.ab = mul(_signal.ab, at_carrier);
-  _w.b = cf(mul(cd(_w.b), at_carrier));
+  _signal.ab *= at_carrier;
+  _w.b = cf(cd(_w.b) * at_carrier);
   if (_learned > 0) noise_at_carrier();
 }
 

@@ -1,4 +1,4 @@
-// fpvDROID radio: what each antenna's samples are multiplied by before the two are added (combine.h, combining), where
+// fpvDROID: what each antenna's samples are multiplied by before the two are added (combine.h, combining), where
 // part of the two antennas' noise is one and the same noise.
 //
 // It is on an RTL8812BU: the USB 3 link radiates into both receive paths (its clock's sweep is in the noise of both, with
@@ -83,8 +83,6 @@ public:
 private:
   static constexpr size_t kMostGroups = 16;
 
-  // a * b. (std::complex's looks for a NaN in every product, by a call.)
-  static cd mul(cd a, cd b) { return {a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real()}; }
   // How two paths lie together: the power of each, and A times the conjugate of B.
   struct Cov {
     double aa = 0, bb = 0;
@@ -94,7 +92,7 @@ private:
     double det() const { return aa * bb - std::norm(ab); }
     // Its power through weights a and b.
     double through(cd wa, cd wb) const {
-      return std::norm(wa) * aa + std::norm(wb) * bb + 2 * mul(mul(wa, ab), std::conj(wb)).real();
+      return std::norm(wa) * aa + std::norm(wb) * bb + 2 * (wa * ab * std::conj(wb)).real();
     }
   };
   // The pair of weights (of no size in particular; none, 0 and 0, where t is n's like) through which t has the most power

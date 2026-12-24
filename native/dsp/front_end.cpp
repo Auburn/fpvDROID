@@ -1,6 +1,7 @@
 // fpvDROID front end: its two halves (video.h): demod()'s is a Demodulator (demodulator.h), decode()'s is here.
 #include <algorithm>
 #include <cassert>
+#include <stdexcept>
 #include <utility>
 
 #include "analog_decoder.h"
@@ -14,13 +15,15 @@ namespace kp {
 FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p,
                    PictureKeeper keep)
     : _shift(shift_hz), _picture(p) {
-  assert(takes(fs_in));
+  if (!takes(fs_in)) throw std::invalid_argument("FrontEnd: takes 40, 20 or 5 MS/s: resample another stream to 20");
+  if (!(o.full_scale >= 1 && o.full_scale <= 32768))
+    throw std::invalid_argument("FrontEnd: takes samples of 1 to 32768 at full scale");
   _dec = AnalogDecoder::make(std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none. Nor is there for a
   // folded stream)
   if (o.channel_filter && o.hold && fs_in != Unfolder::kFs)
     _chan = std::make_unique<ChannelFilter>(kDecoderFs, fs_in, shift_hz, o.channel_filter_in);
-  _demod = Demodulator::make(fs_in, shift_hz, o.half_floats, _chan.get());
+  _demod = Demodulator::make(fs_in, shift_hz, o.full_scale, o.half_floats, _chan.get());
 }
 
 FrontEnd::~FrontEnd() = default;

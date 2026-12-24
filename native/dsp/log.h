@@ -1,10 +1,11 @@
-// fpvDROID: tiny logging shim. Android: logcat (tag "fpvdroid") + the app's log file sink; desktop: stderr.
+// fpvDROID: tiny logging shim: to stderr, or to the sink that takes its place.
 #pragma once
 #include <cstdarg>
 
 namespace kp {
 enum class LogLevel { Debug, Info, Warn, Error };
-// Optional extra sink (the app's log file). Called with a formatted line, no trailing newline.
+// The sink (the app's writes to logcat and to its log file) is called with a formatted line, no trailing newline, on
+// whichever thread logs it.
 using LogSink = void (*)(LogLevel, const char *line);
 void set_log_sink(LogSink s);
 void set_log_debug(bool on);

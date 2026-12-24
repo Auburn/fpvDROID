@@ -15,7 +15,7 @@ namespace hdz {
 // Samples in, RGBX frames out. Single-threaded; nothing is allocated in push after the first. While unlocked nothing is
 // delivered (the caller keeps showing its last frame).
 struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested struct with member initializers
-  double offset_hz = -1.98e6;  // where the carrier sits in the input
+  double offset_hz = 0;        // where the carrier sits in the input
   int antennas = 1;            // 2: push takes the second antenna's samples too (FrontEnd)
   Band band = Band::Wide;      // the band (FrontEnd): the narrow is 540p60's
   bool hide = false;           // blocks received badly are hidden (blocks.h Hide)

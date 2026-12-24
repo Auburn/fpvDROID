@@ -58,8 +58,8 @@ template <class N> class Stages final : public Demodulator {
   static constexpr int kN = N::kN;
 
 public:
-  Stages(double fs_in, double shift_hz, ChannelFilter *chan)
-      : _fs_in(fs_in), _shift(shift_hz), _decimate(fs_in > kDecoderFs),
+  Stages(double fs_in, double shift_hz, double full_scale, ChannelFilter *chan)
+      : _fs_in(fs_in), _shift(shift_hz), _scale(kFullScale / full_scale), _decimate(fs_in > kDecoderFs),
         _k(static_cast<float>(kDecoderFs / (2 * M_PI) / 1e6)), _chan(chan), _track(kDecoderFs) {
     const int outputs = _decimate ? kTab / 2 : kTab;
     for (int t = 0; t <= kHb / 2; t++) _h[t] = N::from(kHbEven[t]);
@@ -98,11 +98,12 @@ public:
   double late_s() const override { return 0; }
 
 private:
-  // In 16-bit floats the mixer makes the samples this much smaller (in its table), so that the products of two of them,
-  // and nine of those added up (carrier_lines.cpp), are 16-bit floats as well: a product of a carrier at the ADC's full
-  // scale (2048 on I and on Q) is 2048, and of one half an ADC step large still 2^-14, the smallest a 16-bit float holds
-  // with all its bits. (A power of two: no bit of a sample changes.)
-  static constexpr double kScale = N::kHalf ? 1. / 64 : 1;
+  // The mixer brings the samples to a size of its own (in its table): the ADC's full scale (2048 on I and on Q) to this.
+  // In 16-bit floats that is 64 times smaller, so that the products of two of them, and nine of those added up
+  // (carrier_lines.cpp), are 16-bit floats as well: a product of a carrier at full scale is 2048, and of one half an ADC
+  // step large still 2^-14, the smallest a 16-bit float holds with all its bits. (A power of two: no bit of a sample
+  // changes, nor in 32-bit floats, where the ADC's counts are left as they are.)
+  static constexpr double kFullScale = N::kHalf ? 32 : 2048;
   // Vectors of outputs side by side in the halfband's pass, and so how far past a chunk it writes
   static constexpr int kVectors = 3, kPass = kVectors * kN;
   // Samples kept in front of a chunk, in whole vectors, so that a chunk's own lie on 16-byte boundaries (a Cortex-A75
@@ -124,7 +125,7 @@ private:
       for (auto &v : _table[o]) v.resize(static_cast<size_t>(2 * n));
       for (int p = 0; p < n; p++) {
         const double a = -2 * M_PI * std::remainder(turns * (places * p + o), kTab) / kTab;
-        const std::complex<double> v = std::polar(o ? 0.5 * kScale : kScale, a);
+        const std::complex<double> v = std::polar(o ? 0.5 * _scale : _scale, a);
         _table[o][0][p] = _table[o][0][p + n] = N::from(v.real());
         _table[o][1][p] = _table[o][1][p + n] = N::from(v.imag());
       }
@@ -301,6 +302,7 @@ private:
   }
 
   const double _fs_in, _shift;
+  const double _scale;  // of the mixer's table
   const bool _decimate;
   const float _k;  // the discriminator's output, rad a sample, in MHz
   ChannelFilter *const _chan;
@@ -348,7 +350,8 @@ private:
 };
 }  // namespace
 
-std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, bool half, ChannelFilter *chan) {
+std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, double full_scale, bool half,
+                                               ChannelFilter *chan) {
   if (fs_in == Unfolder::kFs) {
     KP_LOGI("video: the front end unfolds a USB 2 link's stream");
     return std::make_unique<Unfolding>(shift_hz);
@@ -356,9 +359,9 @@ std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, bo
   half = half && half::cpu_has_fp16();
   KP_LOGI("video: the front end in %s floats", half ? "16-bit" : "32-bit");
 #if defined(__aarch64__)
-  if (half) return std::make_unique<Stages<Lanes16>>(fs_in, shift_hz, chan);
+  if (half) return std::make_unique<Stages<Lanes16>>(fs_in, shift_hz, full_scale, chan);
 #endif
-  return std::make_unique<Stages<Lanes32>>(fs_in, shift_hz, chan);
+  return std::make_unique<Stages<Lanes32>>(fs_in, shift_hz, full_scale, chan);
 }
 
 }  // namespace kp

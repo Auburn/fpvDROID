@@ -197,7 +197,7 @@ static void many_lost_banks_while_acquiring() {
   }
 }
 
-// The banks above handed on short instead (radio/bank_holes.h: a quarter or two of each lost on the way), every
+// The banks above handed on short instead (bank_holes.h: a quarter or two of each lost on the way), every
 // pattern of one and two holes in turn, with what the discriminator makes of the noise the radio puts in them (here
 // uniform over +-8 MHz). told: the decoder is told of them as the radio's decode thread tells it (Demodulated::holes; this signal is the discriminator's output, so a hole reaches no further than itself); else it takes them
 // for samples.

@@ -17,10 +17,11 @@ class ChannelFilter;
 
 class Demodulator {
 public:
-  // For a stream of the rate fs_in, one that FrontEnd::takes(). shift_hz: the carrier, from the stream's centre. half: in
-  // 16-bit floats, where the core has them. chan: the channel filter (null: none, and no carrier is followed; a folded
-  // stream has none).
-  static std::unique_ptr<Demodulator> make(double fs_in, double shift_hz, bool half, ChannelFilter *chan);
+  // For a stream of the rate fs_in, one that FrontEnd::takes(). shift_hz: the carrier, from the stream's centre.
+  // full_scale: DecoderOpts::full_scale (a folded stream's does not matter). half: in 16-bit floats, where the core has
+  // them. chan: the channel filter (null: none, and no carrier is followed; a folded stream has none).
+  static std::unique_ptr<Demodulator> make(double fs_in, double shift_hz, double full_scale, bool half,
+                                           ChannelFilter *chan);
   virtual ~Demodulator() = default;
 
   // FrontEnd::demod(). lines: those by which a weak signal's carrier is to be followed (without a period: it is not).

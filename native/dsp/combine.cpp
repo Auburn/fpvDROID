@@ -38,34 +38,14 @@ constexpr double kLagClear = 0.8;
 // The offset in use stays while it is nearer than kLagStay to where the correlation is centred. kLagBeside: one of the
 // noise's this near to that is believed.
 constexpr double kLagStay = 0.75, kLagBeside = 1.75;
-// Sums over a block are kept as this many partial sums side by side, one per position in a group of samples: the
-// compiler can then do a group at a time without being allowed to reorder float additions (-ffast-math).
-constexpr size_t kLanes = 8;
 
-float sum(const float *s) {
-  float t = 0;
-  for (size_t j = 0; j < kLanes; j++) t += s[j];
-  return t;
-}
-
-// Each path's samples summed over the first n, for its DC: A's real and imaginary parts, then B's. (Each group of
-// kLanes samples is added to the partial sums as it lies, real and imaginary parts in turn: taken apart first, a
-// phone's compiler spent more on that than on the adding.)
+// Each path's samples summed over the first n, for its DC: A's real and imaginary parts, then B's.
 // This and the other steps taken once a block (tally() in either mode, follow() and phase() in select mode) are
 // always_inline: left to the compiler, which calls them, the combiner took up to 4 % longer on the PC (g++).
 __attribute__((always_inline)) inline std::array<float, 4> sums(const float *x, const float *y, size_t n) {
-  const size_t whole = n - n % kLanes;
-  float sa[2 * kLanes] = {}, sb[2 * kLanes] = {};
-  for (size_t i = 0; i < whole; i += kLanes)
-    for (size_t j = 0; j < 2 * kLanes; j++) {
-      sa[j] += x[2 * i + j];
-      sb[j] += y[2 * i + j];
-    }
-  float sar[kLanes], sai[kLanes], sbr[kLanes], sbi[kLanes];
-  for (size_t j = 0; j < kLanes; j++) sar[j] = sa[2 * j], sai[j] = sa[2 * j + 1], sbr[j] = sb[2 * j], sbi[j] = sb[2 * j + 1];
-  for (size_t i = whole; i < n; i++)
-    sar[0] += x[2 * i], sai[0] += x[2 * i + 1], sbr[0] += y[2 * i], sbi[0] += y[2 * i + 1];
-  return {sum(sar), sum(sai), sum(sbr), sum(sbi)};
+  float ar = 0, ai = 0, br = 0, bi = 0;
+  for (size_t i = 0; i < n; i++) ar += x[2 * i], ai += x[2 * i + 1], br += y[2 * i], bi += y[2 * i + 1];
+  return {ar, ai, br, bi};
 }
 }  // namespace
 
@@ -330,24 +310,20 @@ void Combiner::block(cf *a, const cf *b, size_t n, bool hole) {
 
 // Select: the moments of n samples, each path without its DC (dc: as _dc).
 Combiner::Moments Combiner::moments(const float *x, const float *y, size_t n, const float *dc) {
-  const size_t whole = n - n % kLanes;
   const float dcar = dc[0], dcai = dc[1], dcbr = dc[2], dcbi = dc[3];
-  float s2a[kLanes] = {}, s4a[kLanes] = {}, s2b[kLanes] = {}, s4b[kLanes] = {}, scr[kLanes] = {}, sci[kLanes] = {};
-  const auto add = [&](size_t i, size_t j) {
+  float s2a = 0, s4a = 0, s2b = 0, s4b = 0, scr = 0, sci = 0;
+  for (size_t i = 0; i < n; i++) {
     const float xr = x[2 * i] - dcar, xi = x[2 * i + 1] - dcai;
     const float yr = y[2 * i] - dcbr, yi = y[2 * i + 1] - dcbi;
     const float pa = xr * xr + xi * xi, pb = yr * yr + yi * yi;
-    s2a[j] += pa;
-    s4a[j] += pa * pa;
-    s2b[j] += pb;
-    s4b[j] += pb * pb;
-    scr[j] += xr * yr + xi * yi;  // a * conj(b)
-    sci[j] += xi * yr - xr * yi;
-  };
-  for (size_t i = 0; i < whole; i += kLanes)
-    for (size_t j = 0; j < kLanes; j++) add(i + j, j);
-  for (size_t i = whole; i < n; i++) add(i, 0);
-  Moments m = {sum(s2a), sum(s4a), sum(s2b), sum(s4b), sum(scr), sum(sci)};
+    s2a += pa;
+    s4a += pa * pa;
+    s2b += pb;
+    s4b += pb * pb;
+    scr += xr * yr + xi * yi;  // a * conj(b)
+    sci += xi * yr - xr * yi;
+  }
+  Moments m = {s2a, s4a, s2b, s4b, scr, sci};
   m.m2a /= n, m.m4a /= n, m.m2b /= n, m.m4b /= n, m.cr /= n, m.ci /= n;
   return m;
 }

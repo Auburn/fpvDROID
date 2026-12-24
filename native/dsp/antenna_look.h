@@ -1,4 +1,4 @@
-// fpvDROID radio: the look at a block of both antennas' samples that their weights go by (antenna_weights.h): stretches of
+// fpvDROID: the look at a block of both antennas' samples that their weights go by (antenna_weights.h): stretches of
 // it, spread over the block, as spectra, and over some of the bins how the two paths lie together. All of a block's spectra
 // are taken at once, a signal to a lane of the vectors, in 32-bit floats or, from the bank's words, in 16-bit ones (lanes.h).
 // MEASURED on an LG G7, a block of 2048 samples: Cortex-A75 1.5 us in 16-bit floats and 1.9 in 32-bit, where one stretch

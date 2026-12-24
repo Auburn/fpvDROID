@@ -5,7 +5,7 @@
 #include <cmath>
 #include <vector>
 
-#include "spectrum.h"  // kp::Fft, kp::hann
+#include "../fourier.h"
 
 namespace hdz {
 

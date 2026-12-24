@@ -1,4 +1,4 @@
-// fpvDROID radio: combining in 16-bit floats (half.h; Combiner::combine_block has the block this is the loop of). Eight
+// fpvDROID: combining in 16-bit floats (half.h; Combiner::combine_block has the block this is the loop of). Eight
 // samples to a NEON register where 32-bit floats are four. arm64 only.
 #pragma once
 #if defined(__aarch64__)

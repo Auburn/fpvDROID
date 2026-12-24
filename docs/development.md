@@ -201,7 +201,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
   the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
-  (`native/radio/antenna_weights.h`); on an LG G7's fast core it takes 12 % of the core at 40 MS/s, on a thread of
+  (`native/dsp/antenna_weights.h`); on an LG G7's fast core it takes 12 % of the core at 40 MS/s, on a thread of
   its own beside the demodulator's and the decoder's. Best: the cleaner antenna alone at a time, judged on an
   eighth of each 2048 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB,
   the carrier's phase carried through the change; there it takes 11 %, and on a phone whose cores have no 16-bit
@@ -1552,7 +1552,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `patches/README.md`): a bank that lost one or two of its four data packets on the way, or had them cut short (the
   same to it), used to be dropped whole. The onboard program now numbers its packets, and the stream hands such a
   bank on with zeros where they are missing and `holes` saying which quarters (`RxStatus::holed` and the status's
-  `holed` count them). `BankHoles` (`native/radio/bank_holes.h`) is where the quarters lie, 2044 samples each from
+  `holed` count them). `BankHoles` (`native/dsp/bank_holes.h`) is where the quarters lie, 2044 samples each from
   16 + 2044 k, for the radio, the tools and the tests: a bank's runs of samples that came and holes, in turn. What
   each side makes of the holes:
   - The HDZero watch takes the bank run by run (`HdzWatch::bank`): what came goes on to the front end as a bank
@@ -1805,7 +1805,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback. The blocks its stream loses
   while the phone is busy are counted as an analog watch's are (`"late_busy"`), for the "can't keep up" advice.
 - **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
-  (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen with the goggles' font, which
+  (`datalink.cpp`), and `native/dsp/hdz/osd_draw.cpp` draws the screen with the goggles' font, which
   the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)), as a
   layer that the GPU stretches over the picture ([Android DVR](#android-dvr)): it is wherever the picture is
   (fitted, cropped, goggles, the preview). It stays through a lost lock and a stalled stream (the VTX sends each row
@@ -1870,8 +1870,10 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 
 ## Layout
 
-- `native/dsp/` — video decoder: a front end of two halves (`front_end.cpp`), from the stream to the discriminator's
-  output (`demodulator.cpp`), with a weak signal's carrier followed ahead of the discriminator (`carrier_track.cpp`,
+- `native/dsp/` — the decoders, which build by themselves too ([The decoders in another
+  project](#the-decoders-in-another-project)). Analog video: a front end of two halves (`front_end.cpp`), from the
+  stream to the discriminator's output (`demodulator.cpp`), with a weak signal's carrier followed ahead of the
+  discriminator (`carrier_track.cpp`,
   by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
   (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
   hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
@@ -1887,11 +1889,15 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   colour filters, line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames
   (`frame_comb.cpp`), the noise filter (`noise_filter.cpp`) and a noisy signal's colour in cells followed from row to
   row and from field to field (`colour_cells.cpp`), and
-  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
+  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), two antennas made
+  one stream (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
+  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the spectra
+  `antenna_look.cpp` takes of both), spectrum +
   pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
   once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
-  hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
+  hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)), and its OSD, a layer over the picture
+  (`osd_draw.cpp`, `picture_layer.h`).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test (what it counts:
   `stream_test.cpp`); when a bank was sampled (`bank_clock.h`); where the threads run (`thread_placement.cpp`), and the
   core that serves the USB's interrupts (`usb_core.cpp`); an analog
@@ -1899,10 +1905,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`; how much waits in them, and for the DSP thread,
   when a thread falls behind: `Backlog`, `thread_queue.h`), and its live SNR, whose FFTs are spread over the banks so that
   none is late for them (`live_snr.cpp`); the gain, whose it is and how a change
-  reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
-  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
-  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the spectra
-  `antenna_look.cpp` takes of both); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off
+  reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`);
+  when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off
   the screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, on two combined antennas' sum or
   each one's samples, and what the log says of it (`blind_spot_repair.cpp`);
@@ -1910,8 +1914,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
-  has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`), its gain (`hdz_gain.h`) and its OSD, a
-  layer over the picture (`osd_draw.cpp`, `dsp/picture_layer.h`); the scan's HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
+  has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`) and its gain (`hdz_gain.h`); the scan's
+  HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
   drives them (`radio_hdz.cpp`). The queues between the radio's threads are `thread_queue.h`; what the radio says of
   itself is `radio_status.cpp`.
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
@@ -1981,6 +1985,23 @@ to PNG files, with a transparent background where the picture shows through.
 cd android && gradle testDebugUnitTest                                                               # everything
 cd android && gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTest -Pshots=/tmp/menu   # /tmp/menu/*.png
 ```
+
+## The decoders in another project
+
+`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang) and
+nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every pull request, on
+x86-64 and on arm64.
+
+```sh
+cmake -S native/dsp -B build && cmake --build build -j "$(nproc)" && ctest --test-dir build -j "$(nproc)"
+```
+
+Another project adds that folder or fetches it (`native/dsp/CMakeLists.txt` says how) and links `fpvdroid::dsp`, the
+analog decoder, or `fpvdroid::hdz`, HDZero's, which needs nothing of the other. It includes `<fpvdroid/analog.h>` or
+`<fpvdroid/hdzero.h>`, which say what the samples have to be: their rate, and how large they are.
+`native/dsp/examples/` has a program for each. The decoders' other headers are not on its include path. All of it
+changes from one release to the next, so pin a release's tag. It is GPL-2.0, as the rest of this repository
+([LICENSE](../LICENSE)), and so is what links it.
 
 ## Releases
 
@@ -2220,7 +2241,7 @@ switches on, ms of decode() per second of signal; strong, at 5 dB, in a deep fad
 | comb filter, in 32-bit floats | 427 | 455 | 487 |
 
 **Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
-`native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined on such a core, and nothing
+`native/dsp/combine_half.h`, `native/dsp/bank_paths.h`): with both antennas combined on such a core, and nothing
 that wants the paths laid out (a bank with holes) or the sum in 32 bits (Blind spot repair at work, so nearly always at
 20 MS/s), the samples go from the bank's words into a 16-bit combiner and on into the mixer, with no 32-bit stream
 between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which. It says too whether the adapter's DC
@@ -2231,7 +2252,7 @@ Best and every other machine combine in 32-bit, by the same rules: the test
 the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples
 has one look at the paths (`antenna_look.cpp`: 256 samples of each, as four spectra a path, all eight taken side by side)
 and one set of weights, which move in a line from block to block, in steps of 32 samples. The gain's reading looks at
-every 64th sample of each path, picked out of the words once the combiner is done with them (`look_at`, `bank_paths.h`).
+every 64th sample of each path, picked out of the words once the combiner is done with them (`LevelReading::look_at`).
 MEASURED (2026-12-23, LG G7, five rounds by turns against main 59d6bd09, ms of a core per second of 40 MS/s signal, a bank's
 words in the cache as the USB thread leaves them; streamed from memory, as a bench has them, they take 30 to 40 more):
 

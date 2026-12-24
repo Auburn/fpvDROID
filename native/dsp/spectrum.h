@@ -9,32 +9,10 @@
 #include <optional>
 #include <vector>
 
+#include "fourier.h"
 #include "video.h"
 
 namespace kp {
-
-// A forward radix-2 FFT of one size (a power of two), its bit-reversed order and its twiddles worked out once: for
-// the many FFTs of one size a sweep step takes (Psd's ~940 of 1024 points, StepGrid's 1875 of 256).
-class Fft {
-public:
-  explicit Fft(int n);
-  int size() const { return _n; }
-  void run(cf *x) const;  // in place
-  // out = the FFT of in[i] * win[i] (n of each), the window put on as the samples are put in bit-reversed order
-  void run(const cf *in, const float *win, cf *out) const;
-
-private:
-  void butterflies(cf *x) const;
-  int _n;
-  std::vector<int> _rev;
-  std::vector<cf> _tw;  // stage by stage: a stage of span 2h has its h twiddles exp(-2 pi i k / 2h) from _tw[h - 1]
-};
-
-// An FFT now and then (the tools' transmitters): Fft(n).run(x), its plan made for the one call.
-void fft_inplace(cf *x, int n);
-
-// The Hann window of n points (periodic: 0.5 - 0.5 cos(2 pi i / n)), as every spectrum here takes it.
-std::vector<float> hann(int n);
 
 // Averaged power spectrum, fftshifted (bin 0 = -fs/2), in dB. Hann window, 50 % overlap.
 class Psd {
@@ -195,15 +173,14 @@ struct Carrier {
 };
 std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz, double bin_hz);
 
-// Sync check: is there analog video at this offset? Runs a FrontEnd over the samples (half_floats: its
-// DecoderOpts::half_floats, which kp_replay --demod-float turns off).
+// Sync check: is there analog video at this offset? Runs a FrontEnd, with these options, over the samples.
 struct VideoCheck {
   bool video = false;
   const char *std_name = "?";
   float lock = 0;  // locked fraction of lines at the end
   float depth_mhz = 0;  // the sync depth
 };
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats = true);
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const DecoderOpts &o = {});
 
 // Standard analog 5.8 GHz FPV channel names.
 struct FpvChannel {

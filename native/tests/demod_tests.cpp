@@ -434,6 +434,29 @@ static void sixteen_bits_read_as_thirty_two() {
   }
 }
 
+// Samples of another size than the adapter's counts, which DecoderOpts::full_scale says: of a strong carrier and a faint
+// one the same comes out, in 16-bit floats too, which without it have no room for an int16's full scale.
+static void samples_of_another_size() {
+  const auto swing = [](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / 40e6); };
+  const auto of = [&](double size, float full_scale) {
+    auto x = carrier(40e6, 8 * 8192, 10, swing, cf(3, -2));
+    for (cf &v : x) v *= static_cast<float>(size / kSize) * full_scale / 2048;
+    DecoderOpts o;
+    o.half_floats = g_half;
+    o.full_scale = full_scale;
+    FrontEnd fe(40e6, 10e6, [](const Frame &) {}, o);
+    return demod(fe, x, [] { return size_t(8192); });
+  };
+  for (const double size : {2047.0, 20.0})
+    for (const float full_scale : {1.f, 32768.f}) {
+      const double most = apart(of(size, 2048), of(size, full_scale), 100);
+      const bool ok = most < 0.015;
+      CHECK(ok);
+      if (shown(ok))
+        std::printf("a carrier of %.0f/2048, full scale %g: %.6f MHz apart at the most\n", size, double(full_scale), most);
+    }
+}
+
 #if defined(__aarch64__)
 // Samples that are 16-bit floats already (the combiner's) give what the same samples as 32-bit floats give, but for
 // what the DC's mean makes of those: a tenth of an 8-bit level at the most. At either rate, with the channel filter to
@@ -542,6 +565,7 @@ int main() {
     else the_channel_filter_cut_anywhere<Lanes16>();
 #endif
     the_channel_filter_reaches_a_deep_sync_tip();
+    samples_of_another_size();
   }
   g_half = false;
   if (half::cpu_has_fp16()) {
