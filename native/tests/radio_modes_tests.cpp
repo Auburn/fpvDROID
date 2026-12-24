@@ -1,0 +1,280 @@
+// kp_radio_modes_tests: how the Radio takes up a mode, and what its stream test makes of the stream, with a receiver in
+// wifi-sdr's place whose every bank, new run and count is the test's to give (ctest: "radio_modes"). The test's own thread
+// is the stream thread. Plain checks, as in radio_tests.cpp; the radio's log is shown with KP_RADIO_MODES_TESTS_LOG set.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "cases.h"
+#include "log.h"
+#include "radio.h"
+#include "radio_clock.h"
+#include "receiver.h"
+#include "stream88xx.h"
+
+using namespace kp;
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(c)                                                         \
+  do {                                                                   \
+    g_checks++;                                                          \
+    if (!(c)) {                                                          \
+      g_failed++;                                                        \
+      std::printf("%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
+    }                                                                    \
+  } while (0)
+
+// ------------------------------------------------------------------------- the receiver
+namespace {
+struct Fake {
+  std::mutex m;
+  wsdr::RxSettings set;
+  wsdr::RxStatus st;
+  wsdr::BankSink sink;
+  uint32_t gen = 0;  // the stream's run, and the number of the next bank in it
+  uint64_t seq = 0;
+  int64_t last_ms = 0, longest_ms = 0;  // when the last bank was given, and the longest from one to the next
+  std::mutex away;                      // held: whoever asks for the status waits, and so the DSP thread ...
+  std::atomic<bool> asked{false};       // ... which has asked
+};
+Fake g_rx;
+}  // namespace
+
+namespace wsdr {
+const char *rx_state_name(RxState) { return "streaming"; }
+const char *rx_gave_up_name(RxGaveUp) { return "none"; }
+Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
+Receiver::~Receiver() = default;
+void Receiver::open(uint16_t, const RxSettings &initial, int, const std::string &, int) {
+  _caps = {};
+  _caps.superspeed = true;
+  _caps.paths = 2;
+  _caps.gain_max = 49;
+  _caps.min_rate_sel = 1;
+  std::lock_guard<std::mutex> l(g_rx.m);
+  g_rx.set = initial;
+  g_rx.st = {};
+  g_rx.st.running = true;
+  g_rx.gen = 1;
+  g_rx.seq = 0;
+  g_rx.last_ms = g_rx.longest_ms = 0;
+}
+void Receiver::close() {}
+void Receiver::start(BankSink sink) { g_rx.sink = std::move(sink); }
+void Receiver::stop() {}
+void Receiver::set(const RxSettings &s) {
+  std::lock_guard<std::mutex> l(g_rx.m);
+  if (s.freq != g_rx.set.freq || s.centre != g_rx.set.centre || s.rate_sel != g_rx.set.rate_sel)
+    g_rx.gen++, g_rx.seq = 0;
+  g_rx.set = s;
+}
+RxSettings Receiver::settings() const {
+  std::lock_guard<std::mutex> l(g_rx.m);
+  return g_rx.set;
+}
+RxStatus Receiver::status() const {
+  g_rx.asked = true;
+  std::lock_guard<std::mutex> a(g_rx.away);
+  std::lock_guard<std::mutex> l(g_rx.m);
+  return g_rx.st;
+}
+}  // namespace wsdr
+
+namespace {
+// The next bank of the stream, tuned as the radio has it.
+void bank() {
+  static const std::vector<uint8_t> zeros(8 * wsdr::Stream8822b::kBankSamples);
+  wsdr::BankMeta m;
+  {
+    std::lock_guard<std::mutex> l(g_rx.m);
+    m.gen = g_rx.gen;
+    m.seq = g_rx.seq++;
+    m.fs = wsdr::Receiver::rate_of(g_rx.set.rate_sel);
+    m.centre_hz = std::round((g_rx.set.centre > 0 ? g_rx.set.centre : g_rx.set.freq) / 5e6) * 5e6;
+    m.shift_hz = g_rx.set.freq - m.centre_hz;
+    g_rx.st.banks++;
+    const int64_t t = now_ms();
+    if (g_rx.last_ms) g_rx.longest_ms = std::max(g_rx.longest_ms, t - g_rx.last_ms);
+    g_rx.last_ms = t;
+  }
+  g_rx.sink(zeros.data(), zeros.size(), m);
+}
+
+// A bank each ms for so long.
+void stream(int64_t ms) {
+  for (const int64_t end = now_ms() + ms; now_ms() < end; std::this_thread::sleep_for(std::chrono::milliseconds(1))) bank();
+}
+
+// The stream fails and starts over, as the receiver counts it.
+void restart(bool by_port_reset = false) {
+  std::lock_guard<std::mutex> l(g_rx.m);
+  g_rx.gen++, g_rx.seq = 0;
+  g_rx.st.restarts++;
+  g_rx.st.port_resets += by_port_reset;
+  g_rx.st.last_fault = "the test's";
+}
+
+template <class Condition> bool within(int64_t ms, Condition &&condition) {
+  for (const int64_t end = now_ms() + ms; !condition();) {
+    if (now_ms() > end) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return true;
+}
+
+double tuned_to() {
+  std::lock_guard<std::mutex> l(g_rx.m);
+  return g_rx.set.freq;
+}
+int rate_sel() {
+  std::lock_guard<std::mutex> l(g_rx.m);
+  return g_rx.set.rate_sel;
+}
+
+// A figure of the status's "test".
+double said(const std::string &status, const std::string &key) {
+  const size_t test = status.find("\"test\":{"), at = status.find("\"" + key + "\":", test);
+  if (test == std::string::npos || at == std::string::npos) return NAN;
+  return std::atof(status.c_str() + at + key.size() + 3);
+}
+// The stream goes on until the test is over; its result.
+std::string to_the_end(Radio &r) {
+  for (int i = 0; i < 100; i++) {
+    stream(50);
+    const std::string st = r.status_json();
+    if (st.find("\"done\":true") != std::string::npos) return st;
+  }
+  return {};
+}
+
+std::mutex g_log_m;
+std::vector<std::string> g_log;
+int logged(const std::string &what) {
+  std::lock_guard<std::mutex> l(g_log_m);
+  return static_cast<int>(std::count_if(g_log.begin(), g_log.end(),
+                                        [&](const std::string &s) { return s.find(what) != std::string::npos; }));
+}
+}  // namespace
+
+// ------------------------------------------------------------------------- a mode begins
+// Not one bank comes, as from a phone whose USB carries nothing at 40 MS/s, the rate that the radio is opened at: whatever
+// is asked for begins all the same.
+static void a_mode_begins_without_a_bank() {
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  r.set_watch_rate(2);
+  r.watch(5865e6);
+  CHECK(within(2000, [] { return rate_sel() == 2 && tuned_to() == 5865e6; }));
+  r.scan();
+  CHECK(within(2000, [] { return rate_sel() == 1 && tuned_to() != 5865e6; }));
+  r.stream_test(2, 5);
+  CHECK(within(2000, [] { return rate_sel() == 2 && tuned_to() == 5865e6; }));
+  CHECK(said(r.status_json(), "banks") == 0 && r.status_json().find("\"tuned\":true") != std::string::npos);
+  r.sweep(5700e6, 5900e6);
+  CHECK(within(2000, [] { return rate_sel() == 1; }));
+  r.watch(5800e6);
+  CHECK(within(2000, [] { return tuned_to() == 5800e6; }));
+}
+
+// ------------------------------------------------------------------------- the stream test
+// A thread of the app's that is kept waiting is no wait for the USB, which brought its banks meanwhile.
+static void a_wait_in_the_app_is_not_the_links() {
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  r.stream_test(2, 2);
+  CHECK(within(2000, [] { return rate_sel() == 2; }));
+  stream(StreamTest::kSettleMs + 100);
+  {
+    // the DSP thread asks for the receiver's status each second, and there is held for 100 ms
+    const std::lock_guard<std::mutex> hold(g_rx.away);
+    g_rx.asked = false;
+    for (const int64_t end = now_ms() + 1500; !g_rx.asked && now_ms() < end;) stream(5);
+    CHECK(g_rx.asked);
+    stream(100);
+  }
+  const double said_ms = said(to_the_end(r), "longest_ms");
+  CHECK(said_ms <= static_cast<double>(g_rx.longest_ms) + 20);
+}
+
+// What the receiver counts before the test's first bank is the retune's, and none of the result; and the stream is said to
+// have restarted for a reset of the USB port where it did, not where one came before the test, as the radio scanned.
+static void a_test_counts_its_own_faults() {
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  r.watch(5865e6);
+  CHECK(within(2000, [] { return tuned_to() == 5865e6; }));
+  stream(50);
+  r.sweep(5700e6, 5900e6);
+  CHECK(within(2000, [] { return tuned_to() != 5865e6; }));
+  restart(true);
+  stream(50);
+  r.stream_test(2, 3);
+  CHECK(within(2000, [] { return rate_sel() == 2; }));
+  stream(100);
+  restart();  // the stall in the retune
+  stream(StreamTest::kSettleMs + 100);
+  restart();
+  stream(200);
+  CHECK(within(2000, [] { return logged("stream restarted") == 2; }) && logged("USB port was reset") == 0);
+  restart(true);
+  stream(200);
+  CHECK(within(2000, [] { return logged("stream restarted") == 3; }) && logged("USB port was reset") == 1);
+  const std::string st = to_the_end(r);
+  CHECK(said(st, "stream_runs") == 3 && said(st, "restarts") == 2 && said(st, "port_resets") == 1);
+  CHECK(said(st, "reset_lost") < said(st, "lost"));
+}
+
+#if defined(__linux__)
+static int threads_named(const std::string &name) {
+  int n = 0;
+  for (const auto &t : std::filesystem::directory_iterator("/proc/self/task")) {
+    std::string is;
+    std::getline(std::ifstream(t.path() / "comm") >> std::ws, is);
+    n += is == name;
+  }
+  return n;
+}
+
+// The core that serves the USB is looked for while a test runs, and no longer.
+static void the_usbs_core_is_looked_for_in_a_test_only() {
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  r.watch(5865e6);
+  stream(300);
+  CHECK(threads_named("usb core") == 0);
+  r.stream_test(2, 0.5);
+  stream(300);
+  CHECK(threads_named("usb core") == 1);
+  CHECK(!to_the_end(r).empty() && within(2000, [] { return threads_named("usb core") == 0; }));
+}
+#endif
+
+static const TestCase kCases[] = {
+    KP_CASE(a_mode_begins_without_a_bank),
+    KP_CASE(a_wait_in_the_app_is_not_the_links),
+    KP_CASE(a_test_counts_its_own_faults),
+#if defined(__linux__)
+    KP_CASE(the_usbs_core_is_looked_for_in_a_test_only),
+#endif
+};
+
+int main(int argc, char **argv) {
+  if (!std::getenv("KP_RADIO_MODES_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
+  set_log_sink([](LogLevel, const char *line) {
+    std::lock_guard<std::mutex> l(g_log_m);
+    g_log.push_back(line);
+  });
+  run_cases(kCases, argc, argv);
+  std::printf("%d checks, %d failed\n", g_checks, g_failed);
+  return g_failed ? 1 : 0;
+}

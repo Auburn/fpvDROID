@@ -71,8 +71,6 @@ public:
     _spent = lost_total;
     return !past_grace ? Says::InGrace : again ? Says::FallBack : Says::LetPass;
   }
-  // A new stream (a new watch, or the one a fallback retuned to): nothing noted.
-  void reset() { *this = LostBlocksRule(); }
 
 private:
   struct Poll {
@@ -84,6 +82,33 @@ private:
   uint64_t _spent = 0;        // the count that spell took up: its own blocks do not make the next one
   bool _acting = false;
   uint64_t _grace_lost = 0;   // the count at the first poll past the grace
+};
+
+// The evidence that one stream at 40 MS/s does not hold up, by FallbackPolicy's rules (below): its restarts and its lost
+// blocks, from the end of its grace on. The stream test has one of its own, to say when a watch would have gone to
+// 20 MS/s. A stream that begins anew has a new one. No clock of its own, no lock, no log.
+class RateEvidence {
+public:
+  static constexpr double kFs = 40e6;  // the one rate that is ever left for a slower one
+  static constexpr int kFaults = 3;
+  static constexpr int64_t kWindowMs = LostBlocksRule::kWindowMs;
+  static constexpr int64_t kGraceMs = 10000;
+  static constexpr int64_t kPollMs = 200;  // how often the count of lost blocks is wanted
+
+  // The stream begins now, and its grace.
+  explicit RateEvidence(int64_t now_ms = 0) : _t0_ms(now_ms), _next_poll_ms(now_ms) {}
+  // It restarted. True: once too often.
+  bool restarted(int64_t now_ms);
+  // The count of lost blocks is due (at once, then every kPollMs): lost() is to be called with it.
+  bool poll_due(int64_t now_ms);
+  LostBlocksRule::Says lost(int64_t now_ms, uint64_t lost_total);
+
+private:
+  bool past_grace(int64_t now_ms) const { return now_ms - _t0_ms >= kGraceMs; }
+
+  int64_t _t0_ms, _next_poll_ms;
+  std::deque<int64_t> _restarts;  // those that count, the last kWindowMs of them
+  LostBlocksRule _spells;
 };
 
 // A watch at 40 MS/s whose stream does not hold up goes on at 20 MS/s (the same picture: the BW20 RX filter is
@@ -125,10 +150,10 @@ private:
 // Thread-safe: the DSP thread feeds it, the status and the setters read and clear it from other threads.
 class FallbackPolicy {
 public:
-  static constexpr int kFaults = 3;
-  static constexpr int64_t kWindowMs = LostBlocksRule::kWindowMs;
-  static constexpr int64_t kGraceMs = 10000;
-  static constexpr int64_t kPollMs = 200;  // how often the receiver's count of lost blocks is wanted
+  static constexpr int kFaults = RateEvidence::kFaults;
+  static constexpr int64_t kWindowMs = RateEvidence::kWindowMs;
+  static constexpr int64_t kGraceMs = RateEvidence::kGraceMs;
+  static constexpr int64_t kPollMs = RateEvidence::kPollMs;
   static constexpr int64_t kSettleMs = 250;
   static constexpr double kBusyLoad = 0.8;  // a processing thread busier than this: blocks lost count in late_busy()
 
@@ -189,21 +214,18 @@ private:
     uint64_t lost_busy;  // the blocks lost while the host was busy, since this stream's first poll
   };
 
-  void forget();  // nothing counted yet: a new stream is measured from its own first block
+  void new_stream(int64_t now_ms);  // nothing counted yet
+  void forget_marks();              // ... for late_busy(): it is measured from the stream's own first block
   bool counts(double fs) const;
-  bool past_grace(int64_t now_ms) const { return now_ms - _t0_ms >= kGraceMs; }
   void fall_back(Fallback to);
 
   mutable std::mutex _m;
   Fallback _fb = Fallback::None;
   bool _disabled = false, _watching = false;
   bool _may_fall_back = true;                         // the current watch's (watch_started)
-  int64_t _t0_ms = 0;                                 // when the watch began
-  int64_t _next_poll_ms = 0;
+  RateEvidence _evidence;                             // against its stream (fed where that counts())
   int64_t _first_ms = -1;                             // the first poll of this watch's stream (-1: none yet)
-  std::deque<int64_t> _restarts;                      // the restarts that count, the last kWindowMs of them
   std::deque<Mark> _marks;                            // each poll's, the last kWindowMs of them
-  LostBlocksRule _spells;                             // the lost blocks of a 40 MS/s stream that may fall back
 };
 
 }  // namespace kp

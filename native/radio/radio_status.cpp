@@ -42,15 +42,12 @@ std::string Radio::status_json() {
   // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
   // host is not keeping up when they add up
   const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
-  // decode_dropped: lost since open() in the queues after the DSP thread, as the processing falls behind: an analog
-  // watch's blocks before its demodulator and before its decoder, and an HDZero watch's blocks, symbol batches and frames
-  const uint64_t decode_dropped = _watch_lost + (_analog ? _analog->lost() : 0) + (_hdz ? _hdz->lost() : 0);
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
-    << ",\"dropped\":" << _q.dropped() << ",\"decode_dropped\":" << decode_dropped
+    << ",\"dropped\":" << _q.dropped() << ",\"decode_dropped\":" << decode_dropped()
     << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs) << ",\"holed\":" << rs.holed
     << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
@@ -85,7 +82,7 @@ std::string Radio::status_json() {
   // the last stream test over, or the one under way as it is now: also while no bank comes, which is news itself
   o << ",\"test\":";
   if (!_test_result.empty()) o << _test_result;
-  else if (_mode == Mode::Test) o << _test.json(test_counts(rs), t, usb_core(), false);
+  else if (_mode == Mode::Test) o << _test.json(test_counts(rs), t, _usb_core.core(), false);
   else o << "null";
   o << ",\"pilots\":[";
   const auto &pilots = _pilots.list();
@@ -129,14 +126,20 @@ static std::string stream_log(const wsdr::RxStatus &rs) {
   return s;
 }
 
+// Lost since open() in the queues after the DSP thread, as the processing falls behind: an analog watch's blocks before
+// its demodulator and before its decoder, and an HDZero watch's blocks, symbol batches and frames.
+uint64_t Radio::decode_dropped() const {
+  return _watch_lost + (_analog ? _analog->lost() : 0) + (_hdz ? _hdz->lost() : 0);
+}
+
 StreamTest::Counts Radio::test_counts(const wsdr::RxStatus &rs) const {
-  return {rs.stale, rs.holed, unwedged(rs), rs.restarts, rs.port_resets};
+  return {rs.stale, rs.holed, unwedged(rs), rs.restarts, rs.port_resets, decode_dropped()};
 }
 
 void Radio::log_test(const wsdr::RxStatus &rs) {
-  KP_LOGI("status: stream test %.0f MS/s, dropped usb %llu stream %llu, %s%s, cpu dsp %.0f%% %s", _test.fs() / 1e6,
-          (unsigned long long)_q.dropped(), (unsigned long long)rs.drops, stream_log(rs).c_str(),
-          _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}).c_str(), _load * 100,
+  KP_LOGI("status: stream test %.0f MS/s, dropped usb %llu stream %llu, %s%s, cpu dsp %.0f%% %s",
+          wsdr::Receiver::rate_of(_test_rate) / 1e6, (unsigned long long)_q.dropped(), (unsigned long long)rs.drops,
+          stream_log(rs).c_str(), _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}).c_str(), _load * 100,
           (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
 }
 

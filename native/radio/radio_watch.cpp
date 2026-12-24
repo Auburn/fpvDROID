@@ -42,7 +42,7 @@ void Radio::watch_gain(const Bank &b, const LevelReading::Looked &a, const Level
 }
 
 // One bank of a watch: both antennas' samples in, one stream of them on to the watch's decoder.
-void Radio::handle_watch(Bank &b) {
+void Radio::handle_watch(Bank &b, bool counted) {
   double req;
   int req_rate;
   {
@@ -52,12 +52,13 @@ void Radio::handle_watch(Bank &b) {
   }
   if (!b.tuned_to(req, wsdr::Receiver::rate_of(req_rate))) return;  // (the rate: a fallback's change of it)
   const int64_t t = now_ms();
+  const BankOrder::Step step = watch_step(b);
+  if (counted) count_test(b, step);
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
-  const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
   StreamCut cut;
   if (!_analog || b.fs != _analog->setup().fs || b.shift_hz != _analog->setup().shift_hz) new_analog_watch(b);
-  else if (step.restarted) give_up = stream_restarted(b, t);
+  else if (step.restarted) give_up = stream_restarted(step, b.fs, t);
   else cut.lost = lost_samples(step.missing, b);
   if (give_up || blocks_lost(b, t)) {
     fall_back(req);

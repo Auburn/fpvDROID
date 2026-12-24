@@ -32,7 +32,6 @@
 #include "log.h"
 #include "recording.h"
 #include "steps.h"
-#include "stream_test.h"
 
 using namespace kp;
 
@@ -1094,172 +1093,6 @@ static void banks_in_their_order() {
   CHECK(o.next(5, 3).follows());
 }
 
-// ----------------------------------------------------------------------------------------- StreamTest
-// The stream test's count (stream_test.h), at 20 MS/s: 2441 banks a second, given to it 1 ms apart as they come.
-namespace {
-struct TestStream {
-  static constexpr int64_t kBegin = 5000;
-  StreamTest test;
-  int64_t t = kBegin;
-  uint64_t seq = 0;
-  uint32_t gen = 3;
-  bool over = false, reset = false;  // reset: the next bank is of a run after a port reset
-  int holes = 0;                     // quarters of each bank that are holes
-  explicit TestStream(double seconds, const StreamTest::Counts &so_far = {}) {
-    test.start(20e6, seconds, so_far, kBegin - 700);
-  }
-  // ms of the stream as it should be; lost: with nothing of it coming.
-  void run(int64_t ms, bool lost = false) {
-    for (const int64_t end = t + ms; t < end && !over; t++) {
-      const auto due = [&](int64_t at) { return static_cast<uint64_t>(static_cast<double>(at - kBegin) * 20e3 / 8192); };
-      for (uint64_t n = due(t + 1) - due(t); n > 0 && !over; n--, seq++)
-        if (!lost) over = test.bank(seq, gen, holes, std::exchange(reset, false), t);
-    }
-  }
-  // The stream stands still for ms and starts over.
-  void restart(int64_t ms, bool by_reset = false) {
-    t += ms, seq = 0, gen++, reset = by_reset;
-  }
-  bool said(const std::string &what, const StreamTest::Counts &now = {}) const {
-    const std::string j = test.json(now, t, 1, over);
-    if (j.find(what) != std::string::npos) return true;
-    std::fprintf(stderr, "no %s in %s\n", what.c_str(), j.c_str());
-    return false;
-  }
-};
-}  // namespace
-
-static void a_stream_test_with_nothing_lost() {
-  TestStream s(2);
-  // before the first bank: how long it has been waited for
-  CHECK(s.test.expected() == 0 && s.test.banks() == 0 && s.said("\"tuned\":false,\"seconds\":0,") && s.said("\"longest_ms\":700,"));
-  s.test.tuned();
-  s.run(1000);
-  CHECK(!s.over && s.said("\"done\":false") && s.said("\"tuned\":true,"));
-  s.run(5000);
-  CHECK(s.over && s.t == TestStream::kBegin + 2001);  // its time, from its first bank on
-  CHECK(std::fabs(s.test.seconds() - 2) < 1e-9);
-  CHECK(s.test.expected() == 4883 && s.test.expected() - s.test.banks() <= 3 && s.test.lost() == 0);
-  CHECK(s.said("\"rate_msps\":20,") && s.said("\"lost\":0,\"reset_lost\":0,\"bad_seconds\":0,\"auto_leaves_s\":-1,"));
-  CHECK(s.said("\"seq_gaps\":0,\"missing\":0,\"stream_runs\":1,\"longest_ms\":1,") && s.said("\"usb_core\":1,\"done\":true}"));
-  // the next one begins anew
-  s.test.start(40e6, 1, {}, s.t);
-  CHECK(s.test.banks() == 0 && s.test.fs() == 40e6);
-}
-
-// Banks lost on the way, and a stream that starts over: each is in the banks lost and in the seconds that were not whole.
-static void a_stream_test_with_losses() {
-  TestStream s(20);
-  s.run(500);
-  s.run(4, true);  // second 0: 9 or 10 banks
-  s.run(1200);
-  CHECK(s.said("\"seq_gaps\":1,") && s.said("\"stream_runs\":1,") && s.test.bad_seconds() == 1);
-  CHECK(s.test.lost() >= 9 && s.test.lost() <= 10);
-  s.run(100);
-  s.restart(1500);  // from 1.8 to 3.3 s
-  s.run(700);
-  CHECK(s.said("\"stream_runs\":2,") && s.said("\"longest_ms\":1501,") && s.test.bad_seconds() == 4);
-  CHECK(std::fabs(s.test.lost() - 9.5 - 1.501 * 2441.4) < 2);
-  s.run(1000);
-  // it stands still: the wait shows as it goes on, though no bank tells of it
-  s.t += 800;
-  CHECK(s.said("\"longest_ms\":1501,"));
-  s.t += 1000;
-  CHECK(s.said("\"longest_ms\":1801,") && s.said("\"seconds\":5.003,"));
-}
-
-// A bank that comes with holes is lost by so many quarters, and a second counts as bad from a whole bank on: a hole now
-// and then is none.
-static void a_stream_test_with_holes() {
-  TestStream s(10);
-  s.run(1000);
-  s.holes = 1;
-  s.run(1);  // 2 or 3 banks
-  s.holes = 0;
-  s.run(999);
-  CHECK(s.test.lost() >= 0.5 && s.test.lost() <= 0.75 && s.test.bad_seconds() == 0 && s.said("\"lost\":1,"));
-  s.holes = 2;
-  s.run(1000);
-  s.holes = 0;
-  s.run(1000);
-  CHECK(std::fabs(s.test.lost() - 1221) < 4 && s.test.bad_seconds() == 1 && s.said("\"seq_gaps\":0,"));
-}
-
-// When Auto would have left 40 MS/s, by its own rules: past its grace, for a second spell of lost banks (LostBlocksRule) or
-// for so many restarts within its window; not for what a port reset costs, after which the grace runs anew.
-static void a_stream_test_says_when_auto_would_leave() {
-  const auto lose_at = [](TestStream &s, int64_t ms, int64_t for_ms) {
-    s.run(TestStream::kBegin + ms - s.t);
-    s.run(for_ms, true);
-  };
-  {
-    TestStream s(40);
-    lose_at(s, 9000, 20);  // in the grace: 49 banks
-    s.run(3000);
-    CHECK(s.test.auto_leaves_s() == -1);
-    lose_at(s, 15000, 2);  // 4 or 5
-    lose_at(s, 21000, 2);  // more than a window later
-    s.run(1000);
-    CHECK(s.test.auto_leaves_s() == -1);
-    lose_at(s, 24000, 3);  // with these it is ten within one: a spell, and the second, as the grace had one
-    s.run(1000);
-    CHECK(s.test.auto_leaves_s() >= 24 && s.test.auto_leaves_s() < 24.3);
-    lose_at(s, 30000, 100);
-    s.run(1000);
-    CHECK(s.test.auto_leaves_s() < 24.3);  // (the first time)
-  }
-  {
-    TestStream s(40);
-    lose_at(s, 15000, 20);  // one spell is let pass
-    s.run(24000);
-    CHECK(s.over == false && s.test.auto_leaves_s() == -1 && s.test.lost() > 40);
-  }
-  for (const bool reset : {false, true}) {
-    TestStream s(40);
-    for (int i = 0; i < 4; i++) {
-      s.run(11000 * (i == 0) + 1000);
-      s.restart(150, reset);
-    }
-    s.run(2000);
-    CHECK(s.said("\"stream_runs\":5,") && s.test.bad_seconds() >= 4);
-    CHECK((s.test.auto_leaves_s() > 0) == !reset);
-    CHECK(s.test.lost() > 4 * 0.15 * 2441 && s.test.reset_lost() == (reset ? s.test.lost() : 0));
-  }
-}
-
-// The receiver's counts are since the adapter was opened; the test's own are what came on top.
-static void a_stream_test_counts_from_its_start() {
-  StreamTest::Counts c;
-  c.stale = 100, c.holed = 7, c.unwedged = 3, c.restarts = 2, c.port_resets = 1;
-  TestStream s(1, c);
-  CHECK(s.said("\"stale\":0,\"holed\":0,\"unwedged\":0,\"restarts\":0,\"port_resets\":0,", c));
-  c.stale += 4, c.holed += 1, c.unwedged += 2, c.restarts += 3, c.port_resets += 1;
-  CHECK(s.said("\"stale\":4,\"holed\":1,\"unwedged\":2,\"restarts\":3,\"port_resets\":1,", c));
-  CHECK(s.said("\"stale\":0,\"holed\":0,\"unwedged\":0,\"restarts\":0,\"port_resets\":0,"));  // closed
-}
-
-// Banks that came, but that the app had no room for: none of them is the link's loss, nor a reason to leave the rate.
-static void a_stream_test_on_a_slow_phone() {
-  TestStream s(30);
-  s.run(12000);
-  for (int i = 0; i < 40; i++) {  // 20 of each 40 dropped with the queue full
-    s.run(8);
-    s.seq += 20;
-    s.over = s.test.bank(s.seq++, s.gen, 0, false, s.t, 20);
-  }
-  CHECK(s.said("\"queue_dropped\":800,") && s.said("\"seq_gaps\":0,\"missing\":0,"));
-  CHECK(s.test.lost() == 0 && s.test.bad_seconds() == 0 && s.test.auto_leaves_s() < 0);
-  // and where the link lost some beside them, those are
-  s.seq += 32;
-  s.test.bank(s.seq++, s.gen, 0, false, ++s.t, 20);
-  CHECK(s.said("\"queue_dropped\":820,") && s.said("\"seq_gaps\":1,\"missing\":12,") && s.test.lost() == 12);
-  CHECK(s.test.bad_seconds() == 1);
-  // a stream that starts over while the app is behind: the time without it, less what came
-  s.restart(100);
-  s.test.bank(s.seq++, s.gen, 0, false, s.t, 44);
-  CHECK(std::fabs(s.test.lost() - 12 - (0.1 * 2441.4 - 44)) < 1);
-}
-
 // ----------------------------------------------------------------------------------------- BankHoles
 // The quarters of a bank lost on the way (bank_holes.h). Its runs, the samples that came and the holes by turns, are
 // the bank from end to end, each sample in a run of its own kind, whichever quarters are holes; a bank without holes
@@ -1452,12 +1285,6 @@ int main() {
   decoder_helps_by_name();
   decoder_helps_not_by_other_names();
   banks_in_their_order();
-  a_stream_test_with_nothing_lost();
-  a_stream_test_with_losses();
-  a_stream_test_with_holes();
-  a_stream_test_says_when_auto_would_leave();
-  a_stream_test_counts_from_its_start();
-  a_stream_test_on_a_slow_phone();
   a_banks_holes_in_runs();
   noise_in_a_banks_holes_is_as_strong_as_the_rest();
   steps_settle_then_capture();

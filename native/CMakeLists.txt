@@ -107,12 +107,17 @@ if(NOT ANDROID)
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/fallback_policy.cpp
-                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp
-                 radio/stream_test.cpp)
+                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... what the USB check counts of a stream
+  add_executable(kp_stream_test_tests tests/stream_test_tests.cpp radio/stream_test.cpp radio/fallback_policy.cpp)
+  target_include_directories(kp_stream_test_tests PRIVATE radio)
+  target_link_libraries(kp_stream_test_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_stream_test_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(stream_test kp_stream_test_tests)
   # ... and the queues between its threads
   add_executable(kp_queue_tests tests/queue_tests.cpp)
   target_include_directories(kp_queue_tests PRIVATE radio)
@@ -291,6 +296,12 @@ if(NOT ANDROID)
   target_compile_options(kp_placement_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME placement COMMAND kp_placement_tests)
   if(FPVDROID_RADIO)
+    # the Radio taking up its modes, and its stream test, with a receiver of the test's own (its object supplies every
+    # wsdr::Receiver symbol, as kp_sim's does)
+    add_executable(kp_radio_modes_tests tests/radio_modes_tests.cpp)
+    target_link_libraries(kp_radio_modes_tests PRIVATE fpvdroid_radio Threads::Threads)
+    target_compile_options(kp_radio_modes_tests PRIVATE -O2 -Wall -Wextra)
+    kp_case_tests(radio_modes kp_radio_modes_tests)
     # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
     # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out
     add_executable(kp_stream_tests tests/stream_tests.cpp)

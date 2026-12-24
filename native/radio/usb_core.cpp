@@ -17,13 +17,9 @@
 namespace kp {
 
 namespace {
-std::atomic<int> g_core{-1};
-
 constexpr float kLeast = 0.15f;  // of its time a core has to lose ...
 constexpr float kClear = 1.5f;   // ... and so many times what the next one does
 }  // namespace
-
-int usb_core() { return g_core.load(std::memory_order_relaxed); }
 
 int most_interrupted(const std::vector<float> &taken) {
   if (taken.empty()) return -1;
@@ -103,6 +99,7 @@ bool may_come_back() {
 void UsbCore::start() {
   stop();
   _stop = false;
+  _core = -1;
   _thread = std::thread([this] { loop(); });
   _tid.wait(0);
   const sched_param lowest{};
@@ -143,12 +140,12 @@ void UsbCore::loop() {
   _tid = static_cast<int>(gettid());
   _tid.notify_one();
   for (int ms = kFirstMs; wait(ms); ms = kEveryMs) {
-    const int was = usb_core();
+    const int was = _core;
     if (was >= 0 && taken_of(was) >= kStill) continue;
     const std::vector<float> taken = taken_of_all();
     const int core = most_interrupted(taken);
     if (core < 0 || !wait(kAgainMs) || most_interrupted(taken_of_all()) != core || core == was) continue;
-    g_core = core;
+    _core = core;
     float next = 0;
     for (size_t c = 0; c < taken.size(); c++)
       if (static_cast<int>(c) != core) next = std::max(next, taken[c]);

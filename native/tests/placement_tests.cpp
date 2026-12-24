@@ -469,14 +469,15 @@ static void a_calm_thread() {
 static void the_look_for_the_usbs_core_stops_at_once() {
   for (const int ms : {0, 1, 305, 320, 520}) {
     UsbCore usb;
+    CHECK(usb.core() == -1);
     usb.start();
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     if (ms == 1) usb.start();
     const auto t0 = std::chrono::steady_clock::now();
     usb.stop();
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1));
+    CHECK(usb.core() >= -1 && usb.core() < static_cast<int>(sysconf(_SC_NPROCESSORS_CONF)));
   }
-  CHECK(usb_core() >= -1 && usb_core() < static_cast<int>(sysconf(_SC_NPROCESSORS_CONF)));
 }
 #endif
 

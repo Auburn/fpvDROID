@@ -218,20 +218,19 @@ private:
   // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
   void enter(Mode mode);
-  bool leaves_the_rate() const;
-  int watch_rate() const;  // under _m: an analog watch's rate_sel, were it to begin now
   void set_watch(double hz, Kind kind);  // under _m: a watch, from the next bank on
   void begin_watch();
   void begin_analog(double hz, int rate, bool may_fall_back);
   void begin_scan();
   void begin_sweep();
   void begin_test();
-  StreamTest::Counts test_counts(const wsdr::RxStatus &rs) const;
-  // a watched bank of an analog watch, step by step (radio_watch.cpp)
-  void handle_watch(Bank &b);
+  // a watched bank of an analog watch, step by step (radio_watch.cpp); counted: for the stream test, whose watch it is
+  void handle_watch(Bank &b, bool counted = false);
+  BankOrder::Step watch_step(const Bank &b);
+  void count_test(const Bank &b, const BankOrder::Step &step);
   void new_analog_watch(const Bank &b);
   void end_watch();  // the watch that is on, of either system: its decoder goes, and its threads with it
-  bool stream_restarted(const Bank &b, int64_t t_ms);
+  bool stream_restarted(const BankOrder::Step &step, double fs, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void take_diversity(const Bank &b);
@@ -253,8 +252,6 @@ private:
   void handle_scan(Bank &b);
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
-  void handle_test(Bank &b);
-  void count_test(const Bank &b);
   void scan_step_done();
   void finish_scan();
   bool scan_progress(const std::vector<Pilot> &found);
@@ -275,6 +272,8 @@ private:
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
   void log_test(const wsdr::RxStatus &rs);     // under _m: the stream test, the same
+  uint64_t decode_dropped() const;             // under _m: the status's
+  StreamTest::Counts test_counts(const wsdr::RxStatus &rs) const;  // under _m: the receiver's and the app's by now
 
   // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
   // and its gain.
@@ -337,8 +336,11 @@ private:
   // DSP-thread state
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
-  uint64_t _port_resets_seen = 0;  // its count of USB port resets, as the watch's last restart (or its start) had it
-  BankOrder _watch_order;  // the watch's banks (either system's): does each follow on from the one before?
+  // the watch's banks, either system's or a stream test's (watch_step): does each follow on from the one before? The run
+  // of the last one (0: none since open()), and the receiver's count of USB port resets at that run's first
+  BankOrder _watch_order;
+  uint32_t _run_seen = 0;
+  uint64_t _port_resets_seen = 0;
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
   size_t _snr_have = 0, _snr_need = 0;
@@ -382,10 +384,7 @@ private:
   int _test_rate = 1;          // as stream_test() was asked (under _m)
   StreamTest _test;            // its count so far (under _m) ...
   std::string _test_result;    // ... and what the status says of it once it is over (under _m)
-  int64_t _test_from_ms = 0;   // banks are counted from here on
-  uint32_t _test_gen = 0;      // the run of its last bank ...
-  uint64_t _test_port_resets = 0;  // ... and the receiver's count of USB port resets at that run's first
-  UsbCore _usb_core;           // looks for the core that serves the USB's interrupts, from a test on until close()
+  UsbCore _usb_core;           // looks for the core that serves the USB's interrupts, for as long as a test runs
   // load
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;

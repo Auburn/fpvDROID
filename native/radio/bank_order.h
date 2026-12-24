@@ -13,6 +13,8 @@ public:
   struct Step {
     bool restarted;    // another run of the stream than the bank before
     uint64_t missing;  // banks of its run lost between the two (0 with restarted; a number that went back: very many)
+    // ... restarted because Android reset the adapter's USB port: which the numbers do not say (Radio::watch_step does)
+    bool port_reset = false;
     bool follows() const { return !restarted && missing == 0; }
   };
   // The bank numbered seq of run gen is taken: what it is to the one before. (The first of all follows: there is nothing

@@ -9,89 +9,102 @@ namespace kp {
 
 namespace {
 constexpr double kBankSamples = 8192;  // (wsdr::Stream8822b::kBankSamples)
-}
+// Fewer banks than the time had, though the stream told of no loss: that much is only the clocks' difference (200 ppm,
+// some times what their crystals are good for), and the banks still on their way as the time ends, more than the
+// transfers posted hold (s).
+constexpr double kClocks = 2e-4, kOnTheWay = 0.05;
+}  // namespace
 
-void StreamTest::start(double fs, double seconds, const Counts &so_far, int64_t t_ms) {
+void StreamTest::start(double fs, double seconds, const Counts &now, int64_t t_ms) {
   *this = StreamTest();
   _fs = fs;
   _for_ms = static_cast<int64_t>(seconds * 1000);
-  _before = so_far;
+  _before = now;
   _asked_ms = t_ms;
-  _grace_ms = FallbackPolicy::kGraceMs;
 }
 
-bool StreamTest::bank(uint64_t seq, uint32_t gen, int quarters, bool reset, int64_t t_ms, uint32_t passed_over) {
-  const BankOrder::Step step = _order.next(seq, gen);
+void StreamTest::tuned(int64_t t_ms) {
+  _tuned = true;
+  _from_ms = t_ms + kSettleMs;
+}
+
+StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms) {
+  if (t_ms < _from_ms) return Says::Nothing;
   if (_banks++ == 0) {
     _t0_ms = _last_ms = t_ms;
     _runs = 1;
-    return _for_ms <= 0;
+    return Says::First;
   }
-  const int64_t t = t_ms - _t0_ms, before = _last_ms - _t0_ms;
-  _last_ms = t_ms;
+  // (a bank's time may be a fraction of a ms before the last one's: the adapter's own share of it is taken off)
+  const int64_t before = _last_ms - _t0_ms, t = std::max(t_ms - _t0_ms, before);
+  _last_ms = _t0_ms + t;
   _longest_ms = std::max(_longest_ms, t - before);
   if (quarters > 0) lose(quarters / 4.0, t, t);
   _passed_over += passed_over;
-  using Auto = FallbackPolicy;
-  const auto old = [&](int64_t at) { return t - at > Auto::kWindowMs; };
+  bool leaves = false;
   if (step.restarted) {
     _runs++;
-    const double banks = std::max(0.0, static_cast<double>(t - before) / 1000 * _fs / kBankSamples - passed_over);
+    const double banks = std::max(0.0, static_cast<double>(t - before) / 1000 * a_second() - passed_over);
     lose(banks, before, t);
-    if (reset) {
+    if (step.port_reset) {
       _reset_lost += banks;
-      _grace_ms = t + Auto::kGraceMs;
-      _spells.reset(), _restarts.clear();
+      _auto = RateEvidence(t);
     }
-    if (t >= _grace_ms) _restarts.push_back(t);
-    while (!_restarts.empty() && old(_restarts.front())) _restarts.pop_front();
-    if (_leaves_ms < 0 && _restarts.size() >= static_cast<size_t>(Auto::kFaults)) _leaves_ms = t;
+    leaves = _auto.restarted(t);
   } else if (step.missing > passed_over) {
     const uint64_t n = std::min<uint64_t>(step.missing - passed_over, 1000000);  // (a number that went back is very many)
     _gaps++;
     _missing += n;
     lose(static_cast<double>(n), before, t);
   }
-  if (t >= _poll_ms) {
-    _poll_ms = t + Auto::kPollMs;
-    if (_spells.poll(t, _missing, t >= _grace_ms) == LostBlocksRule::Says::FallBack && _leaves_ms < 0) _leaves_ms = t;
-  }
-  return t >= _for_ms;
+  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing) == LostBlocksRule::Says::FallBack;
+  if (leaves && _leaves_ms < 0 && _fs == RateEvidence::kFs) _leaves_ms = t;
+  return t >= _for_ms ? Says::Over : Says::Nothing;
 }
 
 void StreamTest::lose(double banks, int64_t from_ms, int64_t to_ms) {
-  _lost += banks;
+  _told += banks;
   const int64_t first = from_ms / 1000, last = to_ms / 1000;
-  _lost_in.resize(std::max(_lost_in.size(), static_cast<size_t>(last) + 1));
+  _told_in.resize(std::max(_told_in.size(), static_cast<size_t>(last) + 1));
   for (int64_t s = first; s <= last; s++) {  // each second its share of the time
     const double share = first == last ? 1
                                        : static_cast<double>(std::min(to_ms, (s + 1) * 1000) - std::max(from_ms, s * 1000)) /
                                              static_cast<double>(to_ms - from_ms);
-    _lost_in[static_cast<size_t>(s)] += static_cast<float>(banks * share);
+    _told_in[static_cast<size_t>(s)] += static_cast<float>(banks * share);
   }
 }
 
-int StreamTest::bad_seconds() const {
-  return static_cast<int>(std::count_if(_lost_in.begin(), _lost_in.end(), [](float l) { return l >= 1; }));
+double StreamTest::a_second() const { return _fs / kBankSamples; }
+
+uint64_t StreamTest::expected() const { return _banks ? 1 + static_cast<uint64_t>(seconds() * a_second()) : 0; }
+
+double StreamTest::lost() const {
+  const double due = static_cast<double>(expected()), short_by = due - static_cast<double>(_banks + _passed_over);
+  return short_by > _told + due * kClocks + kOnTheWay * a_second() ? short_by : _told;
 }
 
-uint64_t StreamTest::expected() const { return _banks ? 1 + static_cast<uint64_t>(seconds() * _fs / kBankSamples) : 0; }
+int StreamTest::bad_seconds() const {
+  const auto told = static_cast<int>(std::count_if(_told_in.begin(), _told_in.end(), [](float l) { return l >= 1; }));
+  // (when the banks were lost that the stream did not tell of is not known: as many seconds as they fill, at the least)
+  return lost() > _told ? std::max(told, static_cast<int>(std::ceil(lost() / a_second()))) : told;
+}
 
 std::string StreamTest::json(const Counts &now, int64_t t_ms, int usb_core, bool done) const {
   // (the counts are all 0 once the adapter is closed)
   const auto since = [&](uint64_t Counts::*n) { return now.*n > _before.*n ? now.*n - _before.*n : 0; };
   const int64_t waiting = done ? 0 : t_ms - (_banks ? _last_ms : _asked_ms);
   std::ostringstream o;
-  o << "{\"rate_msps\":" << _fs / 1e6 << ",\"tuned\":" << (_tuned ? "true" : "false") << ",\"seconds\":" << seconds() << ",\"banks\":" << _banks
-    << ",\"expected\":" << expected() << ",\"lost\":" << static_cast<uint64_t>(std::ceil(_lost))
+  o << "{\"rate_msps\":" << _fs / 1e6 << ",\"tuned\":" << (_tuned ? "true" : "false")
+    << ",\"seconds\":" << seconds() << ",\"banks\":" << _banks
+    << ",\"expected\":" << expected() << ",\"lost\":" << static_cast<uint64_t>(std::ceil(lost()))
     << ",\"reset_lost\":" << static_cast<uint64_t>(std::ceil(_reset_lost))
     << ",\"bad_seconds\":" << bad_seconds() << ",\"auto_leaves_s\":" << auto_leaves_s() << ",\"seq_gaps\":" << _gaps
     << ",\"missing\":" << _missing << ",\"stream_runs\":" << _runs << ",\"longest_ms\":" << std::max(_longest_ms, waiting)
     << ",\"stale\":" << since(&Counts::stale) << ",\"holed\":" << since(&Counts::holed)
     << ",\"unwedged\":" << since(&Counts::unwedged) << ",\"restarts\":" << since(&Counts::restarts)
     << ",\"port_resets\":" << since(&Counts::port_resets)
-    << ",\"queue_dropped\":" << _passed_over << ",\"usb_core\":" << usb_core
-    << ",\"done\":" << (done ? "true" : "false") << "}";
+    << ",\"queue_dropped\":" << _passed_over << ",\"decode_dropped\":" << since(&Counts::decode_dropped)
+    << ",\"usb_core\":" << usb_core << ",\"done\":" << (done ? "true" : "false") << "}";
   return o.str();
 }
 

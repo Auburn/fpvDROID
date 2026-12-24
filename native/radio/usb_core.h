@@ -30,8 +30,9 @@ class UsbCore {
  public:
   UsbCore() = default;
   ~UsbCore() { stop(); }
-  void start();  // the adapter streams
-  void stop();   // ... no more
+  void start();  // the adapter streams: look for it, from nothing
+  void stop();   // no more looks; what was found stays
+  int core() const { return _core; }  // the core found last (-1: none since start()). For any thread.
 
  private:
   void loop();
@@ -41,11 +42,9 @@ class UsbCore {
   std::mutex _m;
   std::condition_variable _cv;
   bool _stop = false;       // under _m
+  std::atomic<int> _core{-1};
   std::atomic<int> _tid{0};  // the thread's number, once it runs
   std::thread _thread;
 };
-
-// The core found last (-1: none yet). For any thread.
-int usb_core();
 
 }  // namespace kp
