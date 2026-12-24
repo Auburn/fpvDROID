@@ -578,10 +578,10 @@ static void flat_colours_come_out_as_sent() {
 // Behind the front end's channel filter a weak signal's burst comes out smaller, and its colours with it. The filter
 // is 6 sync depths wide round the middle of the signal's swing, and of PAL's subcarrier on the burst it cuts most of
 // the side below blanking: at 8 MHz (a sync 1.31 MHz deep, as shallow as a PAL transmitter's comes) a third of the
-// burst is left. The colour killer still takes that for a burst (more than 0.08 of the sync depth; a whole one is a
+// burst is left. That still counts as a burst (more than 0.08 of the sync depth; a whole one is a
 // quarter), and the comb filter keeps the colour on as the notch chain does, at the colours sent. (The comb filter's
 // way to the burst has the resampler onto the pixel grid in it, whose edge is not far above PAL's subcarrier: it
-// keeps 0.92 of the burst, and of the picture's colour as much. The killer goes by the burst's size in the signal,
+// keeps 0.92 of the burst, and of the picture's colour as much. What counts is the burst's size in the signal,
 // which the separator gives back: LineSeparator::burst_of.)
 static void a_third_of_the_burst_keeps_the_colour() {
   for (const Tv *tv : kBothTv) {

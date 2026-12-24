@@ -3,6 +3,7 @@
 // between them hand each other (burst_lock.h).
 #pragma once
 #include <complex>
+#include <cstdint>
 
 namespace kp {
 
@@ -22,7 +23,7 @@ struct Burst {
 constexpr float kSmallBurst = 0.08f;
 constexpr double kDriftMost = 0.3;
 
-// How calm a noisy signal's colour is drawn (NTSC). By the notch chain (LineDrawer::draw_colour_calm): U and V smoothed
+// How calm a noisy signal's colour is drawn. By the notch chain (LineDrawer::draw_colour_calm): U and V smoothed
 // down the field and along the line, by this much. By the whole-line separator, which goes by LineNoise::power for how
 // much: over the cells of colour_cells.h (any share over 0).
 struct Calm {
@@ -46,6 +47,23 @@ struct LineColour {
   float size = 0;           // ... and the burst amplitude its colour is drawn against, MHz
   Calm calm;                // how calm that is drawn (share 0: as it comes)
   LineNoise noise;          // how noisy, and how far that is filtered away (filter 0: not at all)
+};
+
+// The row a drawer (LineDrawer, LineSeparator) drew last, for what of its colour runs on into the row below it.
+struct DrawnRow {
+  int field = -1;
+  int64_t k = -1;       // its row in the field's picture
+  bool colour = false;  // it was drawn in colour ...
+  bool calm = false;    // ... and that calm (Calm)
+  // Is it the row right above row `row` of the field?
+  bool above(int of_field, int64_t row) const { return of_field == field && row == k + 1; }
+  // Row `row` of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it
+  // from the row above, as though it had been drawn so: started afresh after every hole, the first rows had their own
+  // noise's colour, which took a dozen rows to smooth away (a stream losing a third of its banks was striped with it).
+  // PAL's mean of two rows' colours does not: it wants the line right above.
+  void lost(int of_field, int64_t row) {
+    if (above(of_field, row)) k = row, colour = false;
+  }
 };
 
 }  // namespace kp

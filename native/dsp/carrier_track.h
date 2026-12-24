@@ -22,7 +22,7 @@
 //
 // What is left of the noise is alike over the length of a burst: in a burst's mean it is 0.23 of the colour path's at
 // 12 dB and 0.36 at 5 and under, for the 0.2 of a stream nobody follows, which is what the colour's reference counts
-// with (ntsc_reference.h: kNoise). It trusts a burst that much too much then; no harm of it was found.
+// with (colour_reference.h: kNoise). It trusts a burst that much too much then; no harm of it was found.
 //
 // How strong the carrier is over the noise is read off the stream as well (carrier_strength.h). Without one the stream
 // goes on as it came, only as late.

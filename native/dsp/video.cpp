@@ -260,7 +260,7 @@ private:
   bool in_hole(double a, double b) const { return a < lost_to && b > lost_from; }  // samples [a, b) reach into it
   uint64_t lines_lost = 0;
   // Which of the lines before the one in hand were lost ones: bit 0 the line before it, bit 1 the one before that
-  // (next_line), for the rows that are drawn after them
+  // (next_line), for the whole-line separator, which draws a line that late
   uint32_t lost_before = 0;
   bool was_lost(int back) const { return lost_before >> (back - 1) & 1; }  // the line so many before the one in hand
   // fpvDROID: lock quality over a sliding window of lines (the spike counted since acquisition)
@@ -663,8 +663,11 @@ private:
     l.field = cur_field;
     const bool picture = in_picture(l.k);
     if (picture) measure_line(l, own.value_or(LevelPair{levels.tip, levels.blank}), locked);
-    if (comb) comb_line(l, picture, locked);
-    else if (picture) notch_line(l, locked);
+    // A clean signal's line that ends without an hsync is one that interference has torn. (Not where the levels have jumped,
+    // the line's own being known; nor the picture's last, which may end at an equalising pulse.)
+    const bool torn_line = !locked && !own && clean() && l.k < std_->window.lines - 1;
+    if (comb) comb_line(l, picture, torn_line);
+    else if (picture) notch_line(l, torn_line);
   }
 
   // ... a picture line, for the levels it is drawn against (its sync's, lv, or a noisy signal's), for Hold torn lines
@@ -677,18 +680,14 @@ private:
     // clean replay with fades and noise added, and in field fades more rows held in some frames and fewer in others,
     // where rows of noise and slipped pieces of the picture were shown that the shrunken sync levels had held.)
     if (pic.hold_torn) torn.line(l.k, R, l.ls, T, levels.sign, {levels.tip, levels.blank});
-    // (without the hold the sync's snr is not measured: such a signal counts as clean while it is not held)
-    const bool clean = !hold.holding() && (!o.hold || snr_now >= PictureLevels::kLearnSnr);
-    pic_levels.line(R, l.ls, l.scale, locked, clean);
+    pic_levels.line(R, l.ls, l.scale, locked, clean());
   }
 
-  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h). PAL-D
-  // means each line's colour with the line drawn before it: the first after lost ones is drawn beside the picture, to
-  // be that line for the next, and its row keeps the picture before, as theirs do.
-  void notch_line(LineInfo &l, bool locked) {
-    l.colour = colour(filt.burst(R, l.ls), locked);
+  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
+  void notch_line(LineInfo &l, bool torn_line) {
+    l.colour = colour(filt.burst(R, l.ls), torn_line);
     if (!to_draw(l.k)) return;
-    drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, filt.cdel(), pic_levels.drawn());
+    drawer.draw(row_to_draw(l.k), R, l, filt.cdel(), pic_levels.drawn());
     row_drawn(l.k);
   }
 
@@ -696,9 +695,9 @@ private:
   // there. Then the line it is combed with above it is drawn (the line before it, NTSC; two before it, PAL), now
   // that this one is in. (picture: the line is one of the picture's. The separator is told of the others too: the
   // lines after the picture's last bring its last rows.)
-  void comb_line(const LineInfo &l, bool picture, bool locked) {
+  void comb_line(const LineInfo &l, bool picture, bool torn_line) {
     const LineSeparator::Place at{l.field, l.k, stream_epoch, fields_seen};
-    if (picture) sep->refer(colour(sep->take(R, l.ls, at, l.scale), locked));
+    if (picture) sep->refer(colour(sep->take(R, l.ls, at, l.scale), torn_line));
     else sep->pass(at);
     const int64_t above = l.k - sep->lag();
     if (!to_draw(above)) return;
@@ -706,21 +705,26 @@ private:
     else if (sep->draw(row_to_draw(above), pic_levels.drawn())) row_drawn(above);
   }
 
+  // Is the signal a clean one, by the last lines' sync? (Without the hold its snr is not measured: it counts as clean.)
+  bool clean() const { return !hold.holding() && (!o.hold || snr_now >= PictureLevels::kLearnSnr); }
+
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
   // colour, and the reference its colour is drawn against.
-  LineColour colour(const std::optional<Burst> &b, bool locked) {
-    // (in colour: a line whose hsync was found, or one the hold has the start of all the same)
-    if (!b || !o.colour || !(locked || (o.hold && burst.every_line()))) return {};
+  // A torn line is grey: its noise stays out of the reference, and no line is combed with it. (In colour, with a line in
+  // 30 torn, it left the other rows of a clean picture 3.7 levels off, for 2.4 in NTSC and 1.9 in PAL:
+  // torn_lines_tests.cpp.) A noisy signal's line has its colour whether its hsync was found or not: the grid has its
+  // start all the same.
+  LineColour colour(const std::optional<Burst> &b, bool torn_line) {
+    if (!b || !o.colour || torn_line) return {};
     LineColour c = burst.line(*b, line_idx, levels.blank - levels.tip);
     if (!pic.noise_filter) c.noise.filter = 0;
     return c;
   }
 
-  // Row k of the field being drawn, as pixels. Held (beside, or Hold torn lines has it so: torn_lines.h), the line is
-  // drawn beside the picture all the same, for what the drawers carry on from one row into the next (PAL's mean with
-  // the line before, a noisy signal's calm colour).
-  uint32_t *row_to_draw(int64_t k, bool beside = false) {
-    return out.row(k, beside || (pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep->lag() : 0)));
+  // Row k of the field being drawn, as pixels. Held (Hold torn lines has it so: torn_lines.h), the line is drawn beside
+  // the picture all the same, for what the drawers carry on from one row into the next (DrawnRow).
+  uint32_t *row_to_draw(int64_t k) {
+    return out.row(k, pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep->lag() : 0));
   }
 
   // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the

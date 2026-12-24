@@ -106,7 +106,7 @@ static void lost_rows_keep_the_picture_before() {
       held += l.before + l.neither;
       wrong += l.neither;
     }
-    // (lines cut into: about a tenth after the losses begin, PAL a little more, the line after them held as well)
+    // (lines cut into: about a tenth after the losses begin)
     ok &= wrong == 0 && held > rows / 40 && held < rows / 5;
     CHECK(ok);
     if (shown(ok))
@@ -135,6 +135,33 @@ static void lost_banks_keep_the_colours() {
         std::fprintf(stderr, "  %s, colour bars through lost banks, comb filter %s: colour %s, %llu lines lost, the "
                      "worst row %.1f off the colours sent\n", tv->std.name, on ? "on" : "off", w.st.colour ? "on" : "off",
                      (unsigned long long)w.st.lines_lost, worst);
+    }
+}
+
+// A noisy signal's colour runs on over the lost rows (LineSeparator::lost_row, LineDrawer::lost_row): with every third
+// bank lost, two rows running of a bar of colour are at most 1.4 times as far from each other as with none (rms). (With
+// PAL's colour starting afresh behind each hole, 1.6 times.)
+static void a_noisy_signals_colour_runs_on_over_lost_rows() {
+  const auto third = [](size_t bank, size_t from) { return bank >= from && bank % 3 == 0; };
+  for (const Tv *tv : kBothTv)
+    for (const bool comb : {false, true}) {
+      const PictureOpts pic{.comb = comb, .noise_filter = comb};
+      const Signal s = faded(bar_video(*tv, 0.8), 0, 0.8, 0.5f, 1.5f);
+      const auto apart = [&](const std::vector<Picture> &pics) {
+        double sum = 0, n = 0;
+        for (size_t i = 16; i < pics.size(); i++)
+          for (int y = 100; y < 380; y += 2) {  // (rows of one field)
+            const Stretch a = bar_drawn(pics[i], *tv, 2, y, y + 1).m, b = bar_drawn(pics[i], *tv, 2, y + 2, y + 3).m;
+            sum += std::pow(a.r - a.g - b.r + b.g, 2), n++;
+          }
+        return n ? std::sqrt(sum / n) : 1e9;
+      };
+      const double whole = apart(frames_of(s, pic)), holes = apart(banks_lost(s, pic, true, kLostFrom, third).pics);
+      const bool ok = holes < 1.5 * whole;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a noisy bar of colour with every third bank lost, comb filter %s: %.1f levels from "
+                     "row to row, %.1f with none\n", tv->std.name, comb ? "on" : "off", holes, whole);
     }
 }
 
@@ -351,6 +378,7 @@ static const TestCase kCases[] = {
     KP_CASE(lost_banks_keep_the_grid),
     KP_CASE(lost_rows_keep_the_picture_before),
     KP_CASE(lost_banks_keep_the_colours),
+    KP_CASE(a_noisy_signals_colour_runs_on_over_lost_rows),
     KP_CASE(lost_banks_while_acquiring),
     KP_CASE(many_lost_banks_while_acquiring),
     KP_CASE(a_banks_holes_keep_the_grid),

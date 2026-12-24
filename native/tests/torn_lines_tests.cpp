@@ -390,6 +390,43 @@ static void many_torn_rows_are_a_weak_signals() {
                  (unsigned long long)torn_later, with_lost);
 }
 
+// A line torn by interference, on a signal that is clean but for it, is grey (Decoder::colour): so its noise stays out of
+// what the others' colour is made with, the reference and the lines they are combed with. Bars of colour with every 60th
+// line or so torn, two at a time, the hsync after them gone too, and Hold torn lines off, so that all of it is drawn: how
+// far the colours of the rows clear of a torn one are off the clean signal's, rms: 2.4 levels in NTSC and 1.9 in PAL. (In
+// colour, as a noisy signal's lines are whose hsync is not found, 3.7 in both.)
+static void a_torn_line_leaves_the_others_colours() {
+  for (const Tv *tv : kBothTv) {
+    const Signal s = bar_video(*tv, 0.7);
+    Signal hit = s;
+    Noise nz{0x9e3779b97f4a7c15ull};
+    const double line = tv->line_us * kUs;
+    for (double at = 0.3 * kFs; at < static_cast<double>(s.d.size()) - 4 * line; at += (40 + 40 * nz.uniform()) * line)
+      for (size_t i = static_cast<size_t>(at); i < static_cast<size_t>(at + 2.1 * line); i++)
+        hit.d[i] = static_cast<float>(std::clamp(nz.normal2(6).first, -10.0, 10.0));
+    const std::vector<Picture> want = frames_of(s, kComb), got = frames_of(hit, kComb);
+    double sum = 0, n = 0;
+    for (size_t p = 24; p < std::min(want.size(), got.size()); p++) {
+      const int rows = tv->std.window.frame_lines();
+      std::vector<double> colour(rows), bright(rows);
+      for (int i = 0; i < rows * 720; i++) {
+        const uint8_t *a = &want[p].px[4 * i], *b = &got[p].px[4 * i];
+        colour[i / 720] += std::pow(a[0] - a[1] - b[0] + b[1], 2) + std::pow(a[2] - a[1] - b[2] + b[1], 2);
+        bright[i / 720] += std::abs(a[1] - b[1]);
+      }
+      for (int y = 2; y < rows - 2; y++) {
+        const auto here = bright.begin() + y;
+        const bool clear = std::all_of(here - 2, here + 3, [](double d) { return d < 30 * 720; });
+        if (clear) sum += colour[y], n += 720;
+      }
+    }
+    const double off = n ? std::sqrt(sum / n) : 1e9;
+    const bool ok = want.size() == got.size() && off < 3;
+    CHECK(ok);
+    if (shown(ok)) std::fprintf(stderr, "  %s, lines torn by twos: the colours %.1f levels off\n", tv->std.name, off);
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(a_burst_shows_the_rows_before),
@@ -401,6 +438,7 @@ static const TestCase kCases[] = {
     KP_CASE(either_ring_says_the_same),
     KP_CASE(a_line_known_to_be_noise_is_torn),
     KP_CASE(many_torn_rows_are_a_weak_signals),
+    KP_CASE(a_torn_line_leaves_the_others_colours),
 };
 
 int main(int argc, char **argv) {

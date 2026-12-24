@@ -347,11 +347,13 @@ int main(int argc, char **argv) {
       // a normal line: hsync at each full-line boundary
       const double tl = is_line_start ? th : th + S.H_us / 2;  // us since the line's hsync
       const int line_h = is_line_start ? k : k - 1;           // half-line where this line started
+      // PAL: V and the burst change sides from line to line, on over the fields and the frames (625 lines, odd)
+      const bool v_as_is = (static_cast<int64_t>(frame_no) * S.half_lines + h) / 2 % 2;
       if (tl < 4.7) {
         ire = S.sync;
       } else if (tl >= 5.3 && tl < 5.3 + 2.25) {
         // colour burst along -U (NTSC); PAL swings +-135 deg line by line
-        const double ph = pal ? ((line_h / 2) % 2 ? 0.75 * M_PI : 1.25 * M_PI) : M_PI;
+        const double ph = pal ? (v_as_is ? 0.75 * M_PI : 1.25 * M_PI) : M_PI;
         ire = S.burst * std::sin(w_sc * t + ph);
       } else if (tl >= S.a0_us && tl < S.a0_us + S.aw_us && line_h >= S.first_active &&
                  line_h < S.first_active + 2 * S.active) {
@@ -379,7 +381,7 @@ int main(int argc, char **argv) {
         if (pal) {
           // V switch: the lines whose burst is at 135 degrees (-U + V, above) carry V as it is, the others
           // (225 degrees) carry it inverted
-          const double vs = ((line_h / 2) % 2) ? 1 : -1;
+          const double vs = v_as_is ? 1 : -1;
           chroma = c.u * std::sin(w_sc * t) + vs * c.v * std::cos(w_sc * t);
         } else {
           chroma = c.u * std::sin(w_sc * t) + c.v * std::cos(w_sc * t);

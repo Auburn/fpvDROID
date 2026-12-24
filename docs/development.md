@@ -127,7 +127,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   that a tap opens (`SectionArrow`; both closed to begin with): Analog, and HDZero. Analog's first two are the comb
   filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
-  lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
+  lines next to each line, PAL with the lines two away, and each first with the same line a frame ago, PAL's two ago
   (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
   turns; off, a 3 MHz low-pass and a notch, which saves processing only on a core without 16-bit floats) and smooth
   lines (no stair steps, no shimmer: `Deinterlacer`, `native/dsp/deinterlace.h`: the lines between a field's are
@@ -152,7 +152,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr
   110 to 140). How far it goes is set by the colour path's noise over the bursts (`BurstLock::noise`): next to nothing
   on a clean signal. The colour (`NoiseFilter::colour`) is smoothed along the line and down the field over neighbours
-  of the same brightness and colour (not a noisy NTSC signal's, which `native/dsp/colour_cells.cpp` follows with the
+  of the same brightness and colour (not a noisy signal's, which `native/dsp/colour_cells.cpp` follows with the
   switch off as well). Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
   a half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
   differ by no more than noise. So edges, grass and OSD text stay. MEASURED (2026-12-22, LG G7, `kp_replay --comb
@@ -1762,11 +1762,11 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
   lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
   in bands of wrong brightness), what the bursts say of a line's colour (`burst_lock.cpp`: how noisy it is; and the
-  subcarrier it is drawn against, by NTSC's reference, `ntsc_reference.cpp`, which takes each burst for what its noise
-  leaves it worth, or by PAL's, `pal_reference.cpp`, which follows clean ones), the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames (`frame_comb.cpp`), the
-  noise filter (`noise_filter.cpp`) and a noisy signal's colour in cells followed from row to row and from field to
-  field (`colour_cells.cpp`), and
+  subcarrier it is drawn against, by a reference that takes each burst for what its noise leaves it worth,
+  `colour_reference.cpp`, NTSC's or PAL's; which of PAL's lines have their V switched, `v_switch.h`), the luma and
+  colour filters, line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames
+  (`frame_comb.cpp`), the noise filter (`noise_filter.cpp`) and a noisy signal's colour in cells followed from row to
+  row and from field to field (`colour_cells.cpp`), and
   deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
   pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
   once for every measure that reads it (`step_grid.cpp`),

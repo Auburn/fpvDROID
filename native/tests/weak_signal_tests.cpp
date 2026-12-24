@@ -421,7 +421,7 @@ static void a_clean_signal_reads_clean() {
                  b.sync_snr, c.sync_snr, d.sync_snr);
 }
 
-// A noisy signal keeps its colour, though one line's burst is mostly noise then (ntsc_reference.h): the same hue as
+// A noisy signal keeps its colour, though one line's burst is mostly noise then (colour_reference.h): the same hue as
 // the clean signal's, and the paler the larger the noise: three quarters of its strength (0.76 and more) and half of
 // it (0.52) where the noise through the colour path is some three times the burst. With the comb filter (and the noise
 // filter, as the app has them) it is paler, 0.62 and 0.39 and more, and the coloured snow is out of it as well
@@ -566,7 +566,7 @@ static void a_second_weak_spell_has_its_own_colours() {
 
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
 
-// PAL's colour reference is not held half a turn off the subcarrier (pal_reference.h; the reference by itself:
+// PAL's colour reference is not held half a turn off the subcarrier (colour_reference.h; the reference by itself:
 // burst_lock_tests.cpp), here in the whole decoder: PAL's colour bars, 0.2 s of nothing but noise, then the bars of
 // a camera switched on (its lines and its subcarrier begin anew, at full strength; the decoder keeps its colour
 // reference through an acquisition of the same standard), with the new subcarrier at each of eight phases against

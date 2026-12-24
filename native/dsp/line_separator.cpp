@@ -94,9 +94,7 @@ public:
   void refer(const LineColour &c) override;
   void pass(Place at) override { next(at); }
   bool draw(uint32_t *row, BlackWhite bw) override;
-  void lost_row(int field, int64_t k) override {
-    if (!_pal && field == _drawn.field && k == _drawn.k + 1) _drawn.k = k;
-  }
+  void lost_row(int field, int64_t k) override { _drawn.lost(field, k); }
 
 private:
   // A line on the pixel grid, as take() and refer() leave it. What is low-passed of it, to a megahertz and a bit, is
@@ -137,6 +135,11 @@ private:
   static constexpr int kPad = 16;  // room either side of a line for the widest of those, and for a vector
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
+  // A line is scaled by no less from blanking to white than this (MHz; transmitters have 3.5 and more), and is no noisier
+  // than that. A signal that is all but gone has next to no levels: by them its lines were hundreds of times white, and
+  // ran over in 16-bit floats, in the comb and in the noise filter. What comes of that is no number, and goes from row to
+  // row and from field to field with a noisy signal's colour and the noise filter, for good.
+  static constexpr float kLeastSpan = 0.5f, kMostNoise = 1;
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
   static constexpr int kKept = 5;
 
@@ -174,6 +177,7 @@ private:
   const FilterColour &_filter;
   bool _pal = false;
   int _lag = 1;  // rows between a line and each of the two it is combed with
+  int _rows = 0;  // a field's
   double _a0 = 0, _wsc = 0;             // picture start after the line's (samples; less kLateUs), rad a sample
   struct Entries {
     int begin = 0, end = 0;
@@ -200,15 +204,11 @@ private:
   std::vector<T> _yr, _yw;                // ... its brightness rolled off (rolled_off), and that below the colour band
                                           // (at_every_pixel)
   std::vector<T> _pu, _pv;                // ... PAL: the row above's colour (mean_with_above)
-  // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
-  // mean), whether that colour was drawn calm, and whether its noise was filtered.
-  struct Drawn {
-    int field = -1;
-    int64_t k = -1;
-    bool col = false, calm = false, filtered = false;
+  struct Drawn : DrawnRow {
+    bool filtered = false;  // ... and its noise was filtered
   };
-  Drawn _drawn;
-  FrameComb<N> _frame_comb;  // NTSC: refer()
+  Drawn _drawn;  // the row drawn last
+  FrameComb<N> _frame_comb;  // refer()
   NoiseFilter<N> _noise_filter;
   ColourCells<N> _cells;
 };
@@ -281,7 +281,8 @@ template <typename N> void Separator<N>::set_std(const VideoStd &s) {
   for (auto &a : _thirds) a.assign(static_cast<size_t>(kThreesRead + kPad), 0);
   _noise_filter.set_std(2 * kEntries, static_cast<float>(s.fsc * 1e-6));
   _cells.set_width(kPictureWidth);
-  _frame_comb.set(_pal ? 0 : s.window.lines, kPictureWidth);
+  _rows = s.window.lines;
+  _frame_comb.set((_pal ? 4 : 2) * _rows, kPictureWidth);
   for (Line &l : _line) {
     for (auto &a : l.s) a.assign(padded, 0);
     for (auto *a : {&l.qr, &l.qi}) a->assign(kEntries, 0);
@@ -322,8 +323,8 @@ template <typename N> typename Separator<N>::Line &Separator<N>::next(Place at) 
 template <typename N>
 std::optional<Burst> Separator<N>::take(const SampleRings &R, double ls, Place at, const BrightnessScale &scale) {
   Line &l = next(at);
-  l.scale = scale;
-  l.mhz = scale.span / _kept;
+  l.scale = {scale.sign, scale.blank, std::max(scale.span, kLeastSpan)};
+  l.mhz = l.scale.span / _kept;
   const double base = ls + _a0 - kPre * kStep;  // the line's first pixel, in samples
   const int64_t before = static_cast<int64_t>(std::floor(base)), first = before - (kTaps / 2 - 1);
   const size_t span = 3 * kThreesRead, from = static_cast<size_t>(first) & SampleRings::mask;
@@ -484,7 +485,7 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
   Line &l = _line[_last];
   l.col = c.on && l.have;
   l.calm = c.calm.share > 0;
-  l.noise = {c.noise.filter, c.noise.power / (l.mhz * l.mhz)};
+  l.noise = {c.noise.filter, std::min(c.noise.power / (l.mhz * l.mhz), kMostNoise)};
   const double a = -(l.ph0 + c.phase);
   l.rr = static_cast<float>(std::cos(a));
   l.ri = static_cast<float>(std::sin(a));
@@ -511,7 +512,11 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
         N::store(qr + x, q[0]);
         N::store(qi + x, q[1]);
       });
-  if (!_pal) _frame_comb.line(l.at.field, static_cast<int>(l.at.k), qr + kPre / 2, qi + kPre / 2, l.noise.power);
+  // Against the last line on that row of that field, or in PAL, whose detail takes two frames to turn over, the last but
+  // one: every other frame's lines are kept apart.
+  const int field = l.at.field + (_pal ? 2 * static_cast<int>(l.at.nth / 2 % 2) : 0);
+  const int at = field * _rows + static_cast<int>(l.at.k);
+  _frame_comb.line(at, qr + kPre / 2, qi + kPre / 2, l.yl.data() + kPre / 2, l.noise.power);
 }
 
 template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
@@ -521,10 +526,10 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
   // colour if its colour was calm too, the noise filter if it was filtered too, and for its colour if that was not
   // drawn calm instead)
   const bool calm = mid.col && mid.calm, filter = mid.col && mid.noise.filter > 0;
-  const bool below = mid.at.field == _drawn.field && mid.at.k == _drawn.k + 1;
-  const bool above_col = below && mid.col && _drawn.col, runs_on = below && calm && _drawn.calm;
-  const bool filter_on = below && _drawn.filtered, colour_on = filter_on && !_drawn.calm;
-  _drawn = {mid.at.field, mid.at.k, mid.col, calm, filter};
+  const bool above = _drawn.above(mid.at.field, mid.at.k);
+  const bool colour_above = above && _drawn.colour, runs_on = above && _drawn.calm;
+  const bool filter_on = above && _drawn.filtered, colour_on = filter_on && !_drawn.calm;
+  _drawn = {{mid.at.field, mid.at.k, mid.col, calm}, filter};
   if (!mid.have) {
     std::fill(row, row + kPictureWidth, 0xff000000u);
   } else if (!mid.col) {
@@ -536,7 +541,7 @@ template <typename N> bool Separator<N>::draw(uint32_t *row, BlackWhite bw) {
       return x.col && x.at.field == mid.at.field && x.at.k == k && x.at.epoch == mid.at.epoch ? &x : nullptr;
     };
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
-    if (_pal) mean_with_above(above_col);
+    if (_pal) mean_with_above(colour_above);
     // (One or the other. With the noise filter's pass ahead of the cells a weak signal's colours were a tenth of a level
     // nearer to the scene's, of 8 to 9, and a little noisier, for 4 to 6 % more of the decoder's time on a PC.)
     if (calm)

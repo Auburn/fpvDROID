@@ -9,8 +9,8 @@
 //  - the line against the subcarrier and low-passed: colour at baseband, with whatever brightness detail lies in
 //    the colour band. Turned onto the burst's reference (burst_lock.h), neighbouring lines' colour agrees, and that
 //    brightness detail has opposite signs on them (NTSC: the subcarrier makes 227.5 cycles a line);
-//  - NTSC: that against the same line a frame ago (frame_comb.h), for the detail that neighbouring lines have the same
-//    way round, as a colour is: an OSD's leaning edges;
+//  - that against the same line a frame ago (PAL: two; frame_comb.h), for the detail that neighbouring lines have the
+//    same way round, as a colour is: an OSD's leaning edges;
 //  - a 3-line comb there: the line with the line above, the line below or both, each as far as its brightness below
 //    the colour band matches this line's, and of the two more of the one whose colour band is this line's (the same
 //    way round or the other) than of one whose is neither. Where neither matches, the colour drawn is faded (what
@@ -86,9 +86,8 @@ public:
   // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last. The brightness
   // between the picture's black and white points bw (picture_levels.h); the colour as it is.
   virtual bool draw(uint32_t *row, BlackWhite bw) = 0;
-  // Row k of the field is not drawn: its line was lost on the way (Decoder::lost). A calm colour runs on over it from
-  // the row above, as LineDrawer::lost_row says, and so does the noise filter. Not in PAL, whose mean wants the line
-  // right above: there the noise filter starts over (and the colour is never drawn calm).
+  // Row k of the field is not drawn: its line was lost (DrawnRow::lost). The noise filter runs on over it as a calm
+  // colour does.
   virtual void lost_row(int field, int64_t k) = 0;
 
   // From where the brightness is rolled off (MHz; 0: not at all) for a signal whose sync reads this clean. An FM

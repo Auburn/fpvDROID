@@ -1,5 +1,6 @@
 // kp_colour_cells_tests: a noisy signal's colour in cells of the picture, by themselves (colour_cells.h; ctest:
-// "colour_cells.*"), on rows made here. (In the whole decoder: weak_signal_tests.cpp, a_noisy_signal_keeps_its_colour.)
+// "colour_cells.*"), on rows made here; as the notch chain draws it, calm (line_draw.h); and PAL's in the whole decoder.
+// (NTSC's there: weak_signal_tests.cpp, a_noisy_signal_keeps_its_colour.)
 //
 //   kp_colour_cells_tests              every case; exits 1 if any fails
 //   kp_colour_cells_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -13,6 +14,8 @@
 #include "cases.h"
 #include "colour_cells.h"
 #include "decoder_tests.h"
+#include "filter_colour.h"
+#include "line_draw.h"
 
 constexpr int kWidth = 720, kRows = 240, kBefore = 56, kAfter = 24;  // (the separator's margins)
 constexpr float kScale = 0.8f;  // the row's units to U and V's
@@ -162,12 +165,83 @@ static void little_noise_leaves_the_detail_and_noise_alone_is_pale() {
                  off, left / 0.566);
 }
 
+// Rows drawn by the notch chain (line_draw.h), PAL's: what is drawn takes of the colour of the row right above alone, and
+// only if that was drawn the same way. Two red rows as they come, then calm ones that turn blue half way: the first as it
+// comes after them is as blue as they are (and not half red, of the last one drawn so, 188 rows up); and so is one after a
+// row whose line was lost, whatever was drawn above that.
+static void a_row_takes_colour_from_the_one_above_alone() {
+  const FilterColour none(kFs);
+  LineDrawer drawer(kWidth, kFs, none);
+  drawer.set_std(kPal);
+  std::vector<uint32_t> pixels(kWidth);
+  const cf red{0.05f, -0.25f}, blue{-0.3f, 0.05f};  // (the colour ring's, on the reference)
+  const auto drawn = [&](int64_t k, cf colour, bool calm) {
+    SampleRings R;
+    R.n = R.w = 2000;
+    std::fill(R.luma.begin(), R.luma.end(), 1.5f);
+    std::fill(R.chroma.begin(), R.chroma.end(), colour);
+    LineInfo l;
+    l.ls = 100, l.k = k, l.field = 0, l.scale = {+1, kBlank, kPal.white * (kBlank - kTip)};
+    l.colour.on = true, l.colour.size = 0.5f;
+    if (calm) l.colour.calm = {0.1f, 3};
+    drawer.draw(pixels.data(), R, l, 0, BlackWhite{});
+    return pixels[kWidth / 2];
+  };
+  drawn(10, red, false);
+  drawn(11, red, false);
+  uint32_t calm = 0;
+  for (int64_t k = 12; k < 200; k++) calm = drawn(k, k < 100 ? red : blue, true);
+  const uint32_t after = drawn(200, blue, false), next = drawn(201, blue, false);
+  drawn(202, red, false);
+  drawer.lost_row(0, 203);
+  const uint32_t after_lost = drawn(204, blue, false);
+  const bool ok = calm == next && after == next && after_lost == next;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  blue rows: calm %06x, the first as it comes %06x, the next %06x, one after a lost row %06x\n",
+                 calm & 0xffffff, after & 0xffffff, next & 0xffffff, after_lost & 0xffffff);
+}
+
+// A noisy PAL signal keeps its colours through the notch chain and the comb filter: four bars of colour as they are sent,
+// each within 0.06 rad of its hue, at 63 to 86 and 36 to 52 hundredths of its strength. (One is of V alone: with V not
+// turned back on the lines that have it switched, there is nothing left of it.)
+static void a_noisy_pal_signal_keeps_its_colours() {
+  constexpr double kSeconds = 1.0;
+  const Signal s = bar_video(kPalTv, kSeconds);
+  for (const float sd : {1.5f, 3.f})
+    for (const bool comb : {false, true}) {
+      const Watched w = watched(faded(s, 0, kSeconds, 0.5f, sd), {.comb = comb, .noise_filter = comb}, nullptr,
+                                DecoderOpts{}, 18);
+      double turned = 0, least = 9, most = 0;
+      for (int bar = 0; bar < 4; bar++) {  // (the fifth is white)
+        std::complex<double> drawn{}, sent{};  // red and blue over green, added up over the pictures
+        for (const Picture &p : w.pics) {
+          const BarDrawn d = bar_drawn(p, kPalTv, bar);
+          drawn += std::complex<double>(d.m.r - d.m.g, d.m.b - d.m.g);
+          sent += std::complex<double>(d.r - d.g, d.b - d.g);
+        }
+        turned = std::max(turned, std::fabs(std::arg(drawn * std::conj(sent))));
+        const double left = std::abs(drawn) / std::abs(sent);
+        least = std::min(least, left);
+        most = std::max(most, left);
+      }
+      const bool ok = w.st.colour && !w.pics.empty() && turned < 0.3 && least > 0.3 && most < 1.2;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  PAL's bars in noise %.1f MHz, comb filter %s: colour %s, at most %.2f rad off, %.0f to "
+                     "%.0f %% of their strength (%zu pictures)\n", sd, comb ? "on" : "off",
+                     w.st.colour ? "on" : "OFF", turned, 100 * least, 100 * most, w.pics.size());
+    }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(a_noisy_picture_keeps_its_colours),
     KP_CASE(a_change_of_the_light_is_followed),
     KP_CASE(what_a_row_had_long_ago_is_forgotten),
     KP_CASE(little_noise_leaves_the_detail_and_noise_alone_is_pale),
+    KP_CASE(a_row_takes_colour_from_the_one_above_alone),
+    KP_CASE(a_noisy_pal_signal_keeps_its_colours),
 };
 
 int main(int argc, char **argv) {

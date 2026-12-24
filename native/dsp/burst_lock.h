@@ -2,17 +2,15 @@
 // transmitter's subcarrier it is drawn against (measured, as the bursts are, against a free-running oscillator: Burst),
 // and how noisy it is, by which it is drawn calm and its noise filtered (Calm, LineNoise).
 //
-// The first two are the standard's own reference's: NTSC's takes each burst for what its noise leaves it worth, whatever
-// the signal's strength (ntsc_reference.h); PAL's follows the bursts line by line, and has no colour for a signal whose
-// sync is noisy (pal_reference.h).
+// The first two are the reference's (colour_reference.h), which takes each burst for what its noise leaves it worth,
+// whatever the signal's strength.
 #pragma once
 #include <algorithm>
 #include <complex>
 #include <cstdint>
 
+#include "colour_reference.h"
 #include "line_colour.h"
-#include "ntsc_reference.h"
-#include "pal_reference.h"
 #include "sync_noise.h"
 
 namespace kp {
@@ -25,28 +23,25 @@ public:
     const NoisyLatch noise = _noise;
     *this = BurstLock();
     _noise = noise;
-    _pal = pal;
+    _ref = ColourReference(pal);
   }
   // How noisy the sync is now (SyncNoise::snr, as often as it has a new one). A signal whose sync is noisier than
-  // kSnrOff has no colour in PAL (its bursts' phase is mostly the noise's), and in NTSC its colour is a noisy one's
-  // (calm). Judged over a tenth of a second or so, as the front end's channel filter is.
+  // kSnrOff has a noisy one's colour (calm). Judged over a tenth of a second or so, as the front end's channel filter
+  // is.
   void sync_snr(float snr) {
     _noise.update(snr, 0.02f);
     _snr = _snr > 0 ? _snr + 0.1f * (snr - _snr) : snr;
   }
-  // The signal has jumped, or has been acquired again: its subcarrier may be anywhere now. (PAL's is found within ten
-  // lines as it is.)
-  void moved() { _ntsc_ref.moved(); }
-  // A line whose hsync was not found has colour too, if the decoder has its start.
-  bool every_line() const { return !_pal; }
+  // The signal has jumped, or has been acquired again: its subcarrier may be anywhere now.
+  void moved() { _ref.moved(); }
   // The burst of line `line`: the reference follows it. depth: the sync depth, which a burst's size is judged by. The
   // colour the line is drawn in.
   LineColour line(const Burst &b, int64_t line, float depth);
 
   bool on() const { return _on; }  // colour is being decoded
-  float err() const { return _pal ? _pal_ref.err() : _ntsc_ref.err(); }  // the bursts' mean |phase| against it (rad)
-  Calm calm() const;                                                     // how calm a line's colour is drawn now ...
-  LineNoise noise() const;                                               // ... and how noisy it is
+  float err() const { return _ref.err(); }  // the bursts' mean |phase| against it (rad)
+  Calm calm() const;                        // how calm a line's colour is drawn now ...
+  LineNoise noise() const;                  // ... and how noisy it is
 
 private:
   static constexpr float kSnrOff = 12, kSnrOn = 16;
@@ -87,11 +82,9 @@ private:
   // close signal reads 0.043, 0.032 to 0.060 as it goes), whole from kNoiseHi (0.07 at a sync snr of 140).
   static constexpr float kNoiseLo = 0.043f, kNoiseHi = 0.055f;
 
-  bool _pal = false;
-  NtscReference _ntsc_ref;
-  PalReference _pal_ref;
+  ColourReference _ref;
   bool _on = false;
-  NoisyLatch _noise{kSnrOff, kSnrOn};  // the sync is too noisy for a line's burst
+  NoisyLatch _noise{kSnrOff, kSnrOn};  // the sync is a noisy signal's, and so its colour is drawn calm
   float _snr = 0;                      // the sync's snr lately (0: not known)
   BurstsOverNoise _bursts;
 };

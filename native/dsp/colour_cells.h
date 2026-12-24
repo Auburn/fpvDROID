@@ -1,4 +1,4 @@
-// fpvDROID decoder: a noisy signal's colour, in cells of the picture (NTSC, with the comb filter: LineSeparator::draw
+// fpvDROID decoder: a noisy signal's colour, in cells of the picture (with the comb filter: LineSeparator::draw
 // has it done to each row BurstLock::calm says is noisy).
 //
 // Coloured snow is as fine as the colour filter lets it be, a megahertz and more across, and another on every line
@@ -11,7 +11,7 @@
 //    them.
 //  - The picture moves, and its light changes. Where a row's colour over a few cells is off what the last field had
 //    there by more than their noise, the last field counts for less.
-// MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (ntsc_reference.h): the
+// MEASURED on ten clips of a scene behind recorded weak links, on top of the reference (colour_reference.h): the
 // colour's error against the scene 11.1 to 9.4 and 12.1 to 10.7 levels. A coloured box moving 9 and 14 pixels a field
 // leaves none of its colour behind after four fields with noise a fifth of that, and 6 and 2 % with noise nearly as
 // large.
