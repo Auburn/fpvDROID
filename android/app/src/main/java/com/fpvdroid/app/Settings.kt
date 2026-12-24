@@ -89,7 +89,7 @@ class Settings(private val prefs: SharedPreferences) {
     // dvr: Auto-record starts a clip when a picture locks and saves it when the picture stays away
     var autoRecord by pref("auto_record", false)
     var dvrOsd by pref("dvr_osd", true)                      // HDZero's OSD in the clips (else on screen only)
-    // the phone's microphone in the clips: on only while Android allows it (MainActivity sees to that)
+    // the phone's microphone in the clips: on only while Android allows it (MicSwitch)
     var dvrMic by pref("dvr_mic", false)
     var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
     var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)

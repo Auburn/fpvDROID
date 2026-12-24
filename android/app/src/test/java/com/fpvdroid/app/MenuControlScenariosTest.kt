@@ -449,8 +449,8 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         recordAClip()
         assertFalse(fake.clipMic)
         showTab(R.string.tab_dvr)
-        click(control(R.string.dvr_auto_record))   // the tab's other switches ask for nothing either
-        click(control(R.string.dvr_auto_record))
+        click(control(R.string.dvr_record_osd))   // the tab's other switches ask for nothing either
+        click(control(R.string.dvr_record_osd))
         assertNull(micRequest())
 
         click(control(R.string.dvr_mic))

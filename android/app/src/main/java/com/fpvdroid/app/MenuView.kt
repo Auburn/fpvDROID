@@ -120,7 +120,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
          * or that space ([Settings.dvrKeepGb]) was changed. */
         fun onDvrCount() {}
         /** The DVR tab's Record microphone was turned on: [Settings.dvrMic] is to be set if Android allows it, which may
-         * mean asking the user, and [syncDvrMic] to show what came of it. */
+         * mean asking the user, and [syncDvr] to show what came of it. */
         fun onDvrMic() {}
         /** Developer options: capture the next [seconds] of the watched channel's IQ, and [again] and again until
          * [onStopCapture] ([DevTools.startCapture]). */
@@ -625,8 +625,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * known). */
     fun setDvrClips(clips: DvrClips, free: Long?) = dvrPage.counted(clips, free)
 
-    /** The DVR tab's Record microphone follows [Settings.dvrMic]. */
-    fun syncDvrMic() = dvrPage.syncMic()
+    /** The DVR tab shows [Settings.dvrMic] as it is now. */
+    fun syncDvr() = dvrPage.sync()
 
     /**
      * The pickers follow [Settings.band] / [Settings.channelMhz] / [Settings.hdzero] (after a tap here, or when a scan
