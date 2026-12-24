@@ -1725,7 +1725,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   output (`demod.cpp`, `discriminator.cpp`), with a weak signal's carrier followed ahead of that (`carrier_track.cpp`,
   by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
   (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
-  hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), the
+  hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
+  vertical sync by what its half lines are, its own or a field's folded over the fields before (`vert_sync.cpp`), the
   hold for a weak signal (`line_hold.cpp`: its lines carried by a fold of them, at their own steady period,
   `held_clock.h`) and its
   channel filter (and the colour evened out behind that filter), the levels a noisy

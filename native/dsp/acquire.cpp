@@ -68,6 +68,26 @@ void fold_part(float *v, int *n, int K, const float *buf, size_t from, size_t to
   }
 }
 
+// The line period by pulses some 32 lines apart, where it is about T: the middle one of those distances, each over
+// the lines it is long. (From one pulse to the next it comes in whole samples, 0.05 us, and in noise the middle one was
+// often the next sample's: half a microsecond off after ten lines.) Only of those that say T to kNear samples, as far
+// off as whole samples have it at the most: the others are of a pulse that is no hsync, or have a hole between them, for
+// what was lost is joined over here (Decoder::lost). With a bank in ten lost most of them had, and PAL was taken for NTSC.
+double period_far_apart(const std::vector<double> &pulses, double T) {
+  constexpr double kNear = 2.5;
+  std::vector<double> by;
+  size_t b = 0;
+  for (const double from : pulses) {
+    while (b < pulses.size() && pulses[b] - from < 31.5 * T) b++;
+    if (b == pulses.size()) break;
+    const double one = (pulses[b] - from) / std::round((pulses[b] - from) / T);
+    if (std::fabs(one - T) < kNear) by.push_back(one);
+  }
+  if (by.empty()) return T;
+  std::nth_element(by.begin(), by.begin() + static_cast<std::ptrdiff_t>(by.size() / 2), by.end());
+  return by[by.size() / 2];
+}
+
 }  // namespace
 
 std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn) {
@@ -113,7 +133,8 @@ std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt
   PulseScore s{*lv, edges.size(), static_cast<float>(good.size()) / (edges.size() - 1), 0};
   if (!good.empty()) {
     std::sort(good.begin(), good.end());
-    s.T_us = good[good.size() / 2];
+    const double us = 1e-6 * fs;
+    s.T_us = period_far_apart(edges, good[good.size() / 2] * us) / us;
   }
   return s;
 }

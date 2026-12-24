@@ -172,6 +172,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(weak_signal kp_weak_signal_tests)
+  # ... and how soon such a one has a picture, in its place
+  add_executable(kp_first_lock_tests tests/first_lock_tests.cpp)
+  target_link_libraries(kp_first_lock_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_first_lock_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(first_lock kp_first_lock_tests)
   # ... and its colour reference by itself, on bursts the test makes
   add_executable(kp_burst_lock_tests tests/burst_lock_tests.cpp)
   target_link_libraries(kp_burst_lock_tests PRIVATE fpvdroid_dsp)

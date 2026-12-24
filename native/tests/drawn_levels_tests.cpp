@@ -27,15 +27,16 @@ struct LinesBench {
   // to 0, the middle of the band, as noise as large as that does). kept: what the sync levels say; snr: the sync's.
   void line(LevelPair lv, float sd, float tip_sd, LevelPair kept, float snr) {
     const int n = static_cast<int>(12 * kUs);
-    std::vector<float> v(static_cast<size_t>(n));
+    const uint64_t from = static_cast<uint64_t>(std::llround(ls));
+    float *v = ring.piece(from);
     float held = 0;
     for (int i = 0; i < n; i++) {
       if (i % 10 == 0) held = static_cast<float>(noise.normal2(1).first);  // (1 MHz wide, as the sync path is)
       const bool tip = i < 4.7 * kUs;
-      v[static_cast<size_t>(i)] = tip ? (tip_sd > 0.5f ? 0.f : lv.tip) + tip_sd * held : lv.blank + sd * held;
+      v[i] = tip ? (tip_sd > 0.5f ? 0.f : lv.tip) + tip_sd * held : lv.blank + sd * held;
     }
-    ring.put(static_cast<uint64_t>(std::llround(ls)), v.data(), v.size());
-    const SyncSamples got{ring, static_cast<uint64_t>(std::llround(ls)) + v.size()};
+    ring.written(from, static_cast<size_t>(n));
+    const SyncSamples got{ring, from + static_cast<uint64_t>(n)};
     if (const auto sync = SyncReading::of(got, ls, kFs, kNtsc.fsc)) dl.line(*sync, 1, kept, false, snr);
     ls += std::round(kT);
   }

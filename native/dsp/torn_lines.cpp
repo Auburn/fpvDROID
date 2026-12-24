@@ -28,16 +28,17 @@ void TornLines::forget() {
 
 void TornLines::begin_field() { std::fill(_noise.begin(), _noise.end(), LineNoise{}); }
 
-void TornLines::line(int64_t k, double ls, double T, float sign, LevelPair lv) {
+void TornLines::line(int64_t k, const SampleRings &R, double ls, double T, float sign, LevelPair lv) {
   LineNoise &n = _noise[static_cast<size_t>(k)];
-  n.run = run_of(ls, T, sign, lv);
+  n.run = run_of(R, ls, T, sign, lv);
   n.whole = n.run >= static_cast<int>(T) / _block - 1;  // (every block of the line but one, at most)
 }
 
-void TornLines::keep(uint64_t at, const Demodulated &b, size_t from, size_t cnt) {
-  if (!_keeping) _from = at;
+void TornLines::keep(uint64_t at, const Demodulated &b, size_t from, size_t cnt, bool in_rings) {
+  if (!_keeping || in_rings != _in_rings) _from = at;
   _keeping = true;
-  ring_put(_raw.data(), kMask, at, b.d.data() + from, cnt);
+  _in_rings = in_rings;
+  if (!in_rings) ring_put(_raw.data(), kMask, at, b.d.data() + from, cnt);
   _w = at + cnt;
   // Which of them are known to be noise: as a rule none, on a weak signal too, and then there is nothing to do once the
   // ring has none either.
@@ -68,24 +69,22 @@ const T *stretch(const std::vector<T> &ring, std::vector<T> &wrap, int64_t i0, i
 
 // The noise of the line that began at ls: its longest run of noisy blocks (0: the line is not in the ring, or
 // there are no levels to measure it against).
-uint8_t TornLines::run_of(double ls, double T, float sign, LevelPair lv) {
+uint8_t TornLines::run_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv) {
   const int64_t i0 = static_cast<int64_t>(std::ceil(ls)), i1 = static_cast<int64_t>(ls + T);
   if (!_keeping || i0 < static_cast<int64_t>(_from) || i1 > static_cast<int64_t>(_w) ||
       static_cast<int64_t>(_w) - i0 > static_cast<int64_t>(kMask))
     return 0;
   const float span = lv.blank - lv.tip;
   if (span < 0.2f) return 0;
-  const float *x = stretch(_raw, _wrap, i0, i1);  // x[i]: sample i0 + i
+  const float *x = stretch(_in_rings ? R.luma : _raw, _wrap, i0, i1);  // x[i]: sample i0 + i
   // (null: none of the line is known to be noise, as of any signal but a weak one)
   const uint8_t *noisy = static_cast<uint64_t>(i0) < _noisy_to ? stretch(_noisy, _noisy_wrap, i0, i1) : nullptr;
-  const float inv = 1.f / span;
+  // (out of range: over a sync depth under the tip, or 3.5 over blanking, where white is ~2.5 over it)
+  const float middle = sign * (lv.tip + 1.75f * span), reach = 2.75f * span;
   int run = 0, longest = 0;
   for (int64_t b = 0; b + _block <= i1 - i0; b += _block) {
     int out = 0;
-    for (int i = 0; i < _block; i++) {
-      const float u = (sign * x[b + i] - lv.tip) * inv;  // 0 at the tip, 1 at blanking, ~3.5 at white
-      out += u < -1.f || u > 4.5f;
-    }
+    for (int i = 0; i < _block; i++) out += std::fabs(x[b + i] - middle) > reach;
     if (noisy) out = std::max(out, static_cast<int>(std::count(noisy + b, noisy + b + _block, uint8_t{1})));
     run = out >= _need ? run + 1 : 0;
     longest = std::max(longest, run);

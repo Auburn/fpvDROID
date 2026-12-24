@@ -82,7 +82,8 @@ public:
   // The sync-gated measurement has settled. Until it has, every sample of the sync path goes to track().
   bool settled() const { return _gated >= kSettle; }
   void track(float m);
-  // A locked picture line began at ls, with its sync at the kept levels: they follow it, fast while they slide.
+  // A locked line began at ls, one of the picture's or, while no field is known, any, with its sync at the kept levels:
+  // they follow it, fast while they slide.
   // (The vertical interval's lines with an hsync were measured too for a while, for the slide to go on through
   // it: the lit recordings came out no different without, and a weak recording lost half a percent of its lines.)
   void measure(const SampleRings &R, double ls);

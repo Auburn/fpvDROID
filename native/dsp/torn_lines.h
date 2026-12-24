@@ -34,12 +34,14 @@ public:
   void forget();
   // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds): those of b from
   // `from` on, the first being sample `at` of the stream. Every one while the switch is on, for line() to measure.
-  void keep(uint64_t at, const Demodulated &b, size_t from, size_t cnt);
+  // in_rings: they go into the decoder's own rings as they are (SampleRings::put_raw), and are read there.
+  void keep(uint64_t at, const Demodulated &b, size_t from, size_t cnt, bool in_rings);
   // A field begins: none of its lines is measured yet.
   void begin_field();
   // The picture line of row k has ended: it began at sample ls and is T samples long, in a signal at these levels
-  // (sign: its polarity; the levels are the signal's the right way up, sync_levels.h). Its noise is measured.
-  void line(int64_t k, double ls, double T, float sign, LevelPair lv);
+  // (sign: its polarity; the levels are the signal's the right way up, sync_levels.h). Its noise is measured, off R
+  // where that has the output as it is (keep).
+  void line(int64_t k, const SampleRings &R, double ls, double T, float sign, LevelPair lv);
   // Row k of a field (0 or 1) is about to be drawn; lag: how many rows away the lines it is combed with are (the
   // comb filter; 0: with none). True: it is held, and is to keep what it has. False: it is drawn, and counts as
   // shown. (Once for each row that is drawn: the rule goes by the rows before it.)
@@ -68,17 +70,18 @@ private:
     bool shown = false;
   };
 
-  uint8_t run_of(double ls, double T, float sign, LevelPair lv);
+  uint8_t run_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
 
   double _fs;
   int _block, _need;  // a block, in samples, and how many of them out of range make it a noisy one
   // The discriminator's output by sample index: samples [_from, _w) of it, the last kMask + 1 at most, while
-  // _keeping. (_wrap: a line of it in one piece, where it runs over the ring's end.)
+  // _keeping: here, or with _in_rings in the decoder's rings. (_wrap: a line of it in one piece, where it runs over the
+  // ring's end.)
   std::vector<float> _raw, _wrap;
   std::vector<uint8_t> _noisy, _noisy_wrap;  // ... and of each sample, whether it is known to be noise ...
   uint64_t _noisy_to = 0;                    // ... which none is from this one on
   uint64_t _from = 0, _w = 0;
-  bool _keeping = false;
+  bool _keeping = false, _in_rings = false;
   std::vector<LineNoise> _noise;  // of each row's line, in the field in hand
   std::vector<Row> _rows[2];      // each field's rows
   bool _torn_before = false;      // the row judged before this one was torn

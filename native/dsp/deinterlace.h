@@ -50,6 +50,8 @@ public:
   void set_std(const VideoStd &s);
   // No field in hand, and none kept towards a woven frame: the lock is lost.
   void restart();
+  // The field in hand has had no row yet, and will have none: it is no picture, and nothing of it goes out.
+  void discard() { _field = -1; }
   // A field begins (0: A, the lower one; 1: B, whose row k is drawn above A's row k): the one in hand is done, and
   // what is not out yet of its frame goes out. All of it, or with strips the last one. pic: the switches as they
   // stand (strips or not is the field's from its beginning to its end).
