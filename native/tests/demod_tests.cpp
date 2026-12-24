@@ -83,7 +83,8 @@ static std::vector<float> demod(FrontEnd &fe, const std::vector<cf> &x, const st
 }
 
 // A front end for demod() alone: no pictures wanted, and no channel filter unless asked for (with one the stream
-// comes 34 samples later, filter in or out: by half its length and by what follows a weak signal's carrier behind it).
+// comes kFirHistory / 2 + kTrackDelay samples later, filter in or out: by half its length and by what follows a weak
+// signal's carrier behind it).
 static FrontEnd front_end(double fs, double centre_mhz, bool with_filter = false, bool in16 = g_half) {
   DecoderOpts o;
   o.channel_filter = with_filter;

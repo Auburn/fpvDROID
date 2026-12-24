@@ -605,9 +605,9 @@ static void pal_colour_comes_back_when_a_camera_restarts() {
 // ---------------------------------------------------------------------------------------- the channel filter
 
 // A clean signal never has the filter in, and its pictures are the ones a front end without the filter draws (the
-// stream only comes 11 samples later). A noisy one has it in within a tenth of a second, as wide as six of the
-// transmitter's sync depths, not retuned over and over, with the decoder's levels where they were, and more of
-// the lines find their hsync than without it. From the first sample too, when the signal has never been better:
+// stream only comes kFirHistory / 2 + kTrackDelay samples later). A noisy one has it in within a tenth of a second, as
+// wide as six of the transmitter's sync depths, not retuned over and over, with the decoder's levels where they were, and
+// more of the lines find their hsync than without it. From the first sample too, when the signal has never been better:
 // the filter is put by a weak signal's own shrunken levels, and does not run off with them.
 static void a_noisy_signal_gets_a_channel_filter() {
   DecoderOpts none;

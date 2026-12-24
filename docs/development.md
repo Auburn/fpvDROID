@@ -1569,9 +1569,10 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   - The analog watch lays such a bank out whole and puts noise in the holes of each path, as strong as the rest of
     it (`noise_in_holes` in `bank_holes.h`; `Radio::watch_laid_out`), once the debug recording has had the bank as it
     came (the combiner and Blind spot repair learn nothing from them: the antennas' weights were up to a dB worse for
-    the next banks), and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
-    the channel filter's and the discriminator's history after each, 34 samples at most, into the next block's
-    output where a hole ends the bank; `DemodBlock::holes`). With its line grid, the decoder runs on over them as
+    the next banks), and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the
+    history of the halfband, the channel filter, what follows a weak signal's carrier and the discriminator after each,
+    94 samples at most at 40 MS/s, into the next block's output where a hole ends the bank; `Demodulated::holes`).
+    With its line grid, the decoder runs on over them as
     over banks lost on the way (`FrontEnd::decode`'s stretches, `FrontEnd::lost`), the lines they cut into keeping
     the picture before. While it acquires, it takes the noise as it comes: joined over, as it joins over lost banks
     then, the holes broke up the stretch it reads the line period from, and a weak recording with a bank in 37
