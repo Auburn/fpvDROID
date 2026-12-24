@@ -41,10 +41,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 
 - **Channel** — the band (Raceband, Fatshark, Boscam A / B / E, Lowband) and its eight channels. **Scan** is
   optional: it sweeps every band, marks the channels with video on them and tunes the strongest it found (or the
-  one you were on, if it found that one again). It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
-  close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes, E8 past the
-  highest. Such a transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan,
-  each one more in the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
+  one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder shows it, by
+  the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
+  close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes. Such a
+  transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan, each one more in
+  the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
   F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
   (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
   ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
