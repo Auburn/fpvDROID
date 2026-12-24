@@ -214,6 +214,8 @@
     <string name="picture_delay">Picture delay %1$.0f ms at the top, %2$.0f at the bottom</string>
     <string name="picture_delay_front">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, drawn straight to the screen</string>
     <string name="picture_delay_queued">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, before the display</string>
+    <!-- (the slowest twentieth of the picture's parts) -->
+    <string name="picture_delay_slow">5%% over %1$.0f ms</string>
     <string name="picture_delay_display">%1$.0f Hz display</string>
 
     <!-- the button at the foot of the Signal tab, and the rows it shows under it -->

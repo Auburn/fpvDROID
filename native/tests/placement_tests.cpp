@@ -2,6 +2,8 @@
 // what it costs (ctest: "placement"). Plain checks, as in radio_tests.cpp. A thread kept on its cores is tested
 // twice: its rule against a phone made of masks, and the keeper itself on a thread of the machine the test runs on.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
@@ -10,6 +12,7 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <pthread.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -378,15 +381,16 @@ static void the_usbs_core_by_what_it_loses() {
 }
 
 #if defined(__linux__)
-static Cores mask_now() {
+static Cores mask_of(int tid) {
   cpu_set_t set;
   CPU_ZERO(&set);
   Cores out;
-  if (sched_getaffinity(0, sizeof set, &set) != 0) return out;
+  if (sched_getaffinity(tid, sizeof set, &set) != 0) return out;
   for (int c = 0; c < CPU_SETSIZE; c++)
     if (CPU_ISSET(c, &set)) out.push_back(c);
   return out;
 }
+static Cores mask_now() { return mask_of(0); }
 static bool set_mask(int tid, const Cores &cores) {
   cpu_set_t set;
   CPU_ZERO(&set);
@@ -464,6 +468,63 @@ static void a_calm_thread() {
     CHECK(mask_now() == after);
   }).join();
 }
+
+// The screen's thread and its GPU driver's, by their names, off the USB's core and on every other one; another thread is
+// left alone. Again after Android has given all of them every core back, and a driver's thread made later once told of it;
+// off the new one when that core changes; and nothing asked while it is not known.
+static void the_threads_that_draw_keep_off_the_usbs_core() {
+  std::thread([] {
+    const Cores all = mask_now();
+    if (all.size() < 3) {
+      std::printf("the_threads_that_draw_keep_off_the_usbs_core: skipped, too few cores to run on\n");
+      return;
+    }
+    const int core = all[0];
+    const Cores rest(all.begin() + 1, all.end());
+    // a thread of that name, asleep until the end
+    struct Sleeper {
+      explicit Sleeper(const char *name) : thread([this, name] {
+        pthread_setname_np(pthread_self(), name);
+        tid = static_cast<int>(gettid());
+        tid.notify_one();
+        end.wait(false);
+      }) { tid.wait(0); }
+      ~Sleeper() {
+        end = true;
+        end.notify_one();
+        thread.join();
+      }
+      Cores mask() const { return mask_of(tid); }
+      std::atomic<int> tid{0};
+      std::atomic<bool> end{false};
+      std::thread thread;
+    };
+    Sleeper driver("mali-event-hand"), other("RenderThread");
+    DrawingThreads threads;
+    threads.look(-1);
+    CHECK(mask_now() == all && driver.mask() == all);
+    threads.look(core);
+    CHECK(mask_now() == rest && driver.mask() == rest && other.mask() == all);
+    CHECK(set_mask(0, all) && set_mask(driver.tid, all));  // the app moved to another group of cores
+    threads.look(core);
+    CHECK(mask_now() == rest && driver.mask() == rest);
+    CHECK(set_mask(0, {rest[0]}));  // on some core already: left there
+    threads.look(core);
+    CHECK(mask_now() == Cores({rest[0]}));
+    CHECK(set_mask(0, all));
+    Sleeper later("mali-cpu-comman");
+    threads.look(core);
+    CHECK(later.mask() == all);
+    threads.driver_changed();
+    threads.look(core);
+    CHECK(later.mask() == rest && driver.mask() == rest && other.mask() == all);
+    Cores without = all;  // the phone serves them on another core now
+    without.erase(without.begin() + 1);
+    threads.look(all[1]);
+    CHECK(mask_now() == without && driver.mask() == without && other.mask() == all);
+  }).join();
+}
+
 // Looked for, started and stopped at any moment: in the wait, in a look, twice over. (What it finds on this machine is this
 // machine's.)
 static void the_look_for_the_usbs_core_stops_at_once() {
@@ -496,6 +557,7 @@ int main() {
 #if defined(__linux__)
   on_a_real_thread();
   a_calm_thread();
+  the_threads_that_draw_keep_off_the_usbs_core();
   the_look_for_the_usbs_core_stops_at_once();
 #endif
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

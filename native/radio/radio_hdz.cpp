@@ -45,12 +45,7 @@ void Radio::begin_watch_hdz(double hz) {
 // One bank of an HDZero watch, to its decoder (hdz_watch.h): made here for the watch's first bank, and again when
 // the antennas asked for change (another front end: it locks within a frame or two).
 void Radio::handle_watch_hdz(Bank &b) {
-  double req;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    req = _req_hz;
-  }
-  if (!b.tuned_to(req, kFs)) return;
+  if (!b.tuned_to(_req_hz, kFs)) return;
   const Diversity asked = _diversity.load(), div = _paths >= 2 ? asked : Diversity::Off;
   // what this bank is to the watch's last: banks lost between the two are stood in for (HdzWatch::bank)
   const BankOrder::Step step = watch_step(b);

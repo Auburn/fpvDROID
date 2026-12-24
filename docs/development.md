@@ -183,7 +183,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
   still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
   the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
-  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. HDZero's **Show OSD** (on by
+  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and
+  say when the picture is drawn straight to the screen. Those two are medians; `5% over 21 ms` is what one strip in twenty
+  takes longer than (with Vsync, one picture in twenty). The log's `screen` line, one every 10 s, has it of every strip in
+  them: the median, 95 %, 99 % and the worst (`native/render/latency.h`). HDZero's **Show OSD** (on by
   default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). HDZero's **Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
@@ -199,8 +202,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   eighth of each 2048 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB,
   the carrier's phase carried through the change; there it takes 11 %, and on a phone whose cores have no 16-bit
   floats half of what Combine does. With Blind spot repair at work Best has both paths read and repaired whole;
-  without it, of the path not in use only the eighth that is judged is read (but for the live SNR's 12 ms every
-  half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A phone that
+  without it, of the path not in use only the eighth that is judged is read. There is no Off, antenna A alone: Best
+  costs little more and rides out a fade on A. A phone that
   had Off saved, or the old switch off, gets Best; the switch on, Combine), tune beside the channel (keeps
   the picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
@@ -223,10 +226,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   over after its minute, or after 30 s if no block came; the check is over after both, or 10 s after the link gave up on
   the adapter, or at once where it had given up before the check began. It saves a report in every case but when it is
   stopped or the app is left. The file begins (`UsbReport.kt`) with the result, the phone and its chip, what is plugged
-  in and the core that serves the USB's interrupts (`native/radio/usb_core.h`: an app may not ask, so it is found by
-  trying), then each rate's figures side by side (`native/radio/stream_test.h`: the share of the data that came, the
-  seconds something was lost in, the longest wait for a block, what the receiver counted meanwhile), what happened when,
-  with the phone's heat and clocks as each rate began and at the end, and the logs.
+  in and the core that serves the USB's interrupts (`native/radio/usb_core.h`), then each rate's figures side by side
+  (`native/radio/stream_test.h`: the share of the data that came, the seconds something was lost in, the longest wait for
+  a block, what the receiver counted meanwhile), what happened when, with the phone's heat and clocks as each rate began
+  and at the end, and the logs.
 
   40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks, or by restarts,
   after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
@@ -525,7 +528,10 @@ the OSD on it with front-buffer drawing, idle and recording, with Vsync on and i
 only where it is recorded. An earlier form drew the live picture in tiles in the wrong places there with front-buffer
 drawing, as blending a strip did before v0.1.1: that form gated the layer by a second, small texture and chose
 between two bicubic filters in the shader. Which part set it off is not known, so after a change to the screen's
-shaders look at that phone's screen with Vsync off, not only at the clips. That driver also loses a shader macro's
+shaders look at that phone's screen with Vsync off, not only at the clips. (Owed since 2026-12-23, when the bicubic
+filter lost its four corner samples: off screen the G7's GPU draws the same pictures as before to 3 levels, whole, strip
+by strip and with the OSD on them; into the buffer the display shows it has not been seen.) That driver also loses a
+shader macro's
 argument that has a comma in it, and has no GL_QCOM_binning_control.
 
 The pictures go to a clip from when its encoder's surface has opened, not from the tap on **Record**: the
@@ -1909,10 +1915,12 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test (what it counts:
-  `stream_test.cpp`; the core that serves the USB's interrupts: `usb_core.cpp`); an analog
+  `stream_test.cpp`); when a bank was sampled (`bank_clock.h`); where the threads run (`thread_placement.cpp`), and the
+  core that serves the USB's interrupts (`usb_core.cpp`); an analog
   watch's banks, both antennas made one stream (`radio_watch.cpp`), and that through the demod thread and the decode
   thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`; how much waits in them, and for the DSP thread,
-  when a thread falls behind: `Backlog`, `thread_queue.h`); the gain, whose it is and how a change
+  when a thread falls behind: `Backlog`, `thread_queue.h`), and its live SNR, whose FFTs are spread over the banks so that
+  none is late for them (`live_snr.cpp`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
   combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
   weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the spectra
@@ -1933,8 +1941,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
   synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
-  the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the resize of its pictures to square
-  pixels (`dvr_resample.h`).
+  the NO SIGNAL card; the screen's thread (`screen.h`) and what it takes from the decoder at each look
+  (`handover.h`: only the rows that came, the end of one picture and the start of the next apart); the DVR's queue of
+  pictures (`dvr_queue.h`) and the resize of its pictures to square pixels (`dvr_resample.h`).
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
   The DVR's input to its encoder is `dvr.cpp` ([Android DVR](#android-dvr)).
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live
@@ -2078,7 +2087,10 @@ recovery from the adapter's USB 3 lock-up (it frees itself within the block, and
 after the adapter's ADC has left a block the chip starts sending it (4 us at 40 MS/s, 20 us below). A phone whose
 USB sends too slowly for 40 MS/s is still sending a block when the ADC comes back to it, and the samples taken
 meanwhile are lost: the status line counts the blocks that came with old samples in their place as `stale`
-(a few in a run are normal; a steady share of the ~4900 blocks a second is not). Three more are about the thread
+(a few in a run are normal; a steady share of the ~4900 blocks a second is not). It says how late they came from the
+adapter, too, `blocks up to 9.4 ms late (12 waits over 4 ms)`, held against the least delayed block of the stream so
+far (`native/radio/bank_clock.h`; the picture's delay counts from when a block was sampled, not from when it came).
+Three more are about the thread
 that collects the adapter's transfers. The status line says what it costs: `usb thread 73% (kernel 68%) on cpu8 at
 2.68 GHz, per block 0.64 sleeps 2.37 polls, taken off 22/s` is its share of a core since the line before and the
 kernel's part of it (the USB calls), the core it was last on and the clock its cores ran at (the same work is a
@@ -2113,7 +2125,14 @@ demod and decode threads got their cores back as `cores put back` (`"cores_back"
 the app and back within the 30 s the adapter stays open, one a thread (more where Android brings the app back in two
 moves and a look falls between them; fewer on a kernel that gives the cores back itself, Linux from 6.2 on, when
 a thread did not look while they were gone). An HDZero watch's own threads do the same and count theirs in that
-watch's `re-pins`, with the times its pinned front end was put back on its core.
+watch's `re-pins`, with the times its pinned front end was put back on its core. The threads that draw the picture, the
+screen's own and the GPU driver's, are kept off the one core that serves the USB's interrupts: on a Pixel 8 Pro a strip
+waited 12 to 18 ms at 40 MS/s when Android had put the screen's thread beside them, 4 to 6 on any other core
+(`DrawingThreads`, `thread_placement.h`; the log's `threads that draw taken off core 0`). Which core that is an app may
+not ask, and it is not the same on every phone, or for good. The app finds it by trying, for as long as the adapter is
+open (`usb_core.h`): a thread of the lowest priority reads the clock on each core for 3 ms, and where it stands still
+without having been taken off the core, that was an interrupt. The log says what it found: `the phone serves the USB's
+interrupts on core 1: they take 64 % of it, of any other 7 % at most`.
 `KP_STREAM_CPUS=fast`, `fastest`, `others` or `slow` keeps the USB stream thread on the
 phone's fast cores, on its one fastest core, on the fast cores but that one, or on its slow cores, which leaves
 the fast ones to the processing threads (from the next open; by default
@@ -2224,12 +2243,11 @@ switches on, ms of decode() per second of signal; strong, at 5 dB, in a deep fad
 
 **Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
 `native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined on such a core, and nothing
-that wants the paths laid out (a bank with holes, the live SNR's reading now and then) or the sum in 32 bits (Blind
-spot repair at work, so nearly always at 20 MS/s), the samples go from the bank's words into a 16-bit combiner and on
-into the mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says
-which. It says too whether the adapter's DC line is in the samples still: the combiner has taken each antenna's off,
-in either kind, and `demod()` looks for it in one antenna's samples alone (`IqBlock::dc`; both take it for the mean of
-32768 samples).
+that wants the paths laid out (a bank with holes) or the sum in 32 bits (Blind spot repair at work, so nearly always at
+20 MS/s), the samples go from the bank's words into a 16-bit combiner and on into the mixer, with no 32-bit stream
+between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which. It says too whether the adapter's DC
+line is in the samples still: the combiner has taken each antenna's off, in either kind, and `demod()` looks for it in one
+antenna's samples alone (`IqBlock::dc`; both take it for the mean of 32768 samples).
 Best and every other machine combine in 32-bit, by the same rules: the test
 `combining_in_16_bit_floats_makes_the_32_bit_stream` holds the one to 60 dB under the other (on an arm64 core only, where
 the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples

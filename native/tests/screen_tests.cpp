@@ -1,17 +1,21 @@
 // kp_screen_tests: the screen's rules that need no GL (ctest: "screen"). Plain checks, as in radio_tests.cpp.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "latency.h"
 #include "dvr_queue.h"
+#include "handover.h"
 #include "shown_picture.h"
 
 using namespace kp;
@@ -41,8 +45,8 @@ static void whole_fields() {
   for (int i = 1; i <= 60; i++) {
     const double t = 100 + i * field, bottom = t - 0.001, top = bottom - 0.015;
     // the compositor expects it up when it is
-    m.presented({.t = t, .top_t = top, .bottom_t = bottom, .id = static_cast<uint64_t>(i), .expected = t + 0.010,
-                 .posted = t - 0.002});
+    m.presented({.t = t, .id = static_cast<uint64_t>(i), .expected = t + 0.010, .posted = t - 0.002},
+                {top, bottom, {{top, 1.0f}}});
     m.poll(t, query);  // not shown yet
     shown[i] = static_cast<int64_t>(std::llround((t + 0.010) * 1e9));
   }
@@ -50,8 +54,9 @@ static void whole_fields() {
   const LatencyStats s = m.take(102);
   CHECK(s.presents == 60 && s.shown == 60 && s.dropped == 0 && s.unknown == 0);
   CHECK(near(s.handed.top, 16.0) && near(s.handed.bottom, 1.0));
-  CHECK(near(s.displayed.top, 26.0) && near(s.displayed.bottom, 11.0) && near(s.displayed_top_p95, 26.0));
+  CHECK(near(s.displayed.top, 26.0) && near(s.displayed.bottom, 11.0) && near(s.displayed.slow, 26.0));
   CHECK(near(s.expected.top, 26.0) && near(s.expected.bottom, 11.0) && near(s.render, 2.0));
+  CHECK(near(s.handed.slow, 16.0) && near(s.expected.slow, 26.0) && near(s.to_screen, 1.0));
   // a new window
   const LatencyStats e = m.take(103);
   CHECK(e.presents == 0 && e.displayed.top == 0 && near(e.seconds, 1.0));
@@ -63,9 +68,9 @@ static void replaced_presents_go_up_with_the_next() {
   LatencyMeter m;
   std::map<uint64_t, int64_t> shown;
   const auto query = [&](uint64_t id) { return shown.count(id) ? shown[id] : LatencyMeter::kPending; };
-  m.presented({.t = 10.000, .top_t = 9.998, .id = 1});  // the top strip, its top line taken 2 ms before
-  m.presented({.t = 10.002, .id = 2});
-  m.presented({.t = 10.004, .bottom_t = 9.0035, .id = 3});  // ... and the bottom of an older picture
+  m.presented({.t = 10.000, .id = 1}, {.top_t = 9.998});  // the top strip, its top line taken 2 ms before
+  m.presented({.t = 10.002, .id = 2}, {});
+  m.presented({.t = 10.004, .id = 3}, {.bottom_t = 9.0035});  // ... and the bottom of an older picture
   shown[1] = LatencyMeter::kDropped;
   shown[2] = LatencyMeter::kDropped;
   m.poll(10.005, query);  // 3 still pending: 1 and 2 are counted as replaced, their lines wait for a present shown
@@ -79,8 +84,8 @@ static void replaced_presents_go_up_with_the_next() {
   CHECK(near(s.displayed.bottom, 1008.5));  // the bottom in present 3 itself
   // a present the display never says anything of is given up after a while, and the next one does not take its
   // lines
-  m.presented({.t = 11.000, .top_t = 10.990, .id = 4});
-  m.presented({.t = 11.002, .id = 5});
+  m.presented({.t = 11.000, .id = 4}, {.top_t = 10.990});
+  m.presented({.t = 11.002, .id = 5}, {});
   shown[5] = static_cast<int64_t>(11.010e9);
   m.poll(11.003, query);
   CHECK(m.take(11.003).shown == 0);
@@ -88,10 +93,45 @@ static void replaced_presents_go_up_with_the_next() {
   const LatencyStats g = m.take(12);
   CHECK(g.unknown == 1 && g.shown == 1 && g.displayed.top == 0);
   // a present with no id (the display gives no times) is counted, and never waited for
-  m.presented({.t = 12.5, .top_t = 12.49, .bottom_t = 12.495});
+  m.presented({.t = 12.5}, {.top_t = 12.49, .bottom_t = 12.495});
   m.poll(12.5, query);
   const LatencyStats n = m.take(13);
   CHECK(n.presents == 1 && n.shown == 0 && near(n.handed.top, 10.0));
+}
+
+// Strips drawn 4 ms after their oldest line was taken, but for one in ten, 20 ms, and one in two hundred, 60 ms; the
+// top strip is never one of them. The picture's ends know nothing of it. The parts do: what the slowest twentieth
+// took longer than, in the window, and over the log's windows the hundredth and the worst too. The same where the display
+// says itself when each present went up, 10 ms on, every third replaced by the next: its strips go up with that one.
+static void strips_that_come_late_are_seen() {
+  LatencyMeter m;
+  std::vector<double> at;  // when each present was handed over: its number is its place here, from 1
+  const auto window = [&](double t0) {
+    for (int i = 0; i < 600; i++) {
+      const double t = t0 + i / 600.0, late = i % 200 == 57 ? 0.060 : i % 10 == 7 ? 0.020 : 0.004;
+      at.push_back(t);
+      NewLines lines{.parts = {{t - late, 2.5f}, {0, 9.0f}}};  // (and a part whose lines have no time)
+      if (i % 10 == 0) lines.top_t = t - 0.004;
+      if (i % 10 == 9) lines.bottom_t = t - 0.003;
+      m.presented({.t = t, .id = at.size(), .expected = t + 0.004}, lines);
+    }
+    m.poll(t0 + 1, [&](uint64_t id) {
+      return id % 3 == 2 ? LatencyMeter::kDropped : std::llround((at[id - 1] + 0.010) * 1e9);
+    });
+    return m.take(t0 + 1, 120, true);
+  };
+  for (int second = 0; second < 3; second++) {
+    const LatencyStats s = window(100 + second);
+    CHECK(near(s.handed.top, 4) && near(s.handed.bottom, 3) && near(s.expected.top, 8) && near(s.to_screen, 2.5));
+    CHECK(near(s.handed.slow, 20) && near(s.expected.slow, 24));
+    CHECK(s.shown == 400 && s.dropped == 200 && s.displayed.top >= 14 && s.displayed.top < 16);
+    CHECK(s.displayed.slow >= 30 && s.displayed.slow < 32);
+  }
+  const LatencyTail t = m.take_tail();
+  CHECK(t.parts == 1800 && near(t.median, 4) && near(t.p95, 20) && near(t.p99, 20) && near(t.worst, 60));
+  CHECK(m.take_tail().parts == 0 && m.take_tail().worst == 0);
+  CHECK(latency_log({}, t).find("all 1800 parts since the last such line handed over: 4.0 ms (95% 20.0, 99% 20.0, "
+                                "worst 60.0)") != std::string::npos);
 }
 
 // The window as the app reads it (the keys are RadioStatus.kt's PictureDelay), and as the log has it. Front-buffer
@@ -99,16 +139,17 @@ static void replaced_presents_go_up_with_the_next() {
 // expected on the display 4 ms on; the display gives no times.
 static void the_window_for_the_app_and_the_log() {
   LatencyMeter m;
-  m.presented({.t = 5.010, .top_t = 5.000, .bottom_t = 5.004, .expected = 5.014});
-  m.presented({.t = 5.510, .top_t = 5.500, .bottom_t = 5.504, .expected = 5.514});
+  m.presented({.t = 5.010, .expected = 5.014}, {5.000, 5.004, {{5.000, 6.0f}}});
+  m.presented({.t = 5.510, .expected = 5.514}, {5.500, 5.504, {{5.500, 6.0f}}});
   const LatencyStats s = m.take(6.010, 120, true);
   CHECK(s.refresh_hz == 120 && s.front && near(s.seconds, 1.0));
   const std::string json = latency_json(s);
-  CHECK(json == "{\"presents_s\":2,\"shown_s\":0,\"queued_top_ms\":10.0,\"queued_bottom_ms\":6.0,\"shown_top_ms\":0.0,"
-                "\"shown_bottom_ms\":0.0,\"shown_top_p95_ms\":0.0,\"expected_top_ms\":14.0,\"expected_bottom_ms\":10.0,"
+  CHECK(json == "{\"presents_s\":2,\"shown_s\":0,\"queued_top_ms\":10.0,\"queued_bottom_ms\":6.0,"
+                "\"queued_slow_ms\":10.0,\"shown_top_ms\":0.0,\"shown_bottom_ms\":0.0,\"shown_slow_ms\":0.0,"
+                "\"expected_top_ms\":14.0,\"expected_bottom_ms\":10.0,\"expected_slow_ms\":14.0,"
                 "\"refresh_hz\":120.0,\"front\":true}");
   if (g_failed) std::fprintf(stderr, "  %s\n", json.c_str());
-  const std::string log = latency_log(s);
+  const std::string log = latency_log(s, {});
   CHECK(log.find("screen (front buffer: handed over = drawn on screen): 2 presents in 1.0 s") == 0);
   CHECK(log.find("display 120 Hz") != std::string::npos);
   CHECK(log.find("expected shown: top 14.0 ms, bottom 10.0 ms") != std::string::npos);
@@ -263,13 +304,119 @@ static void the_screen_knows_whose_lines_it_holds() {
     }
 }
 
+// A decoder's pictures, one pixel wide: row y of picture n is n * 1000 + y, the rows below a strip the picture
+// before's (in the same storage, or with `kept` in that picture's own, as when the DVR keeps it: Frame::rest).
+struct RowSource {
+  RowSource(int height, bool kept_) : h(height), kept(kept_), now(static_cast<size_t>(height)), before(now) {}
+  Frame strip(int lo, int hi) {
+    if (lo == 0) {
+      n++;
+      if (kept) std::swap(now, before);
+    }
+    for (int y = lo; y < hi; y++) now[static_cast<size_t>(y)] = n * 1000 + y;
+    const auto bytes = [](const std::vector<int32_t> &v) { return reinterpret_cast<const uint8_t *>(v.data()); };
+    return {bytes(now), 1, h, lo, hi, {}, kept && hi < h ? bytes(before) : nullptr};
+  }
+  int h, n = 0;
+  bool kept;
+  std::vector<int32_t> now, before;
+};
+static std::vector<int32_t> rows_of(const TakenPicture &t) {
+  std::vector<int32_t> v(t.rgbx.size() / 4);
+  if (!v.empty()) std::memcpy(v.data(), t.rgbx.data(), t.rgbx.size());
+  return v;
+}
+static int count(const ChangedRows &c) {
+  return std::max(0, c.part[0].hi - c.part[0].lo) + std::max(0, c.part[1].hi - c.part[1].lo);
+}
+
+// A look that finds the last strip of one picture and the first of the next takes those two strips, not all that lies
+// between them; one that comes after every strip takes the strip.
+static void a_look_across_two_pictures_takes_two_strips() {
+  constexpr int kH = 64, kStrip = 8;
+  PictureHandover from;
+  TakenPicture t;
+  RowSource d(kH, false);
+  const auto post = [&](int lo, double top = 0, double bottom = 0) {
+    Frame f = d.strip(lo, lo + kStrip);
+    f.times = {top, bottom};
+    return from.post(f, 5.0);
+  };
+  post(0);
+  from.take(t);
+  CHECK(t.came.rows.all(kH) && t.height == kH && rows_of(t)[7] == 1007 && rows_of(t)[8] == 0);  // black below it
+  for (int lo = kStrip; lo < kH - kStrip; lo += kStrip) {
+    CHECK(!post(lo) && !from.came().whole);
+    from.take(t);
+    CHECK(count(t.came.rows) == kStrip && rows_of(t)[static_cast<size_t>(lo)] == 1000 + lo);
+  }
+  CHECK(post(kH - kStrip, 4.990, 4.991) == 1);
+  CHECK(!post(0, 4.995, 4.996));
+  from.take(t);
+  CHECK(count(t.came.rows) == 2 * kStrip && t.copies.count == 2);
+  CHECK(rows_of(t)[0] == 2000 && rows_of(t)[kStrip] == 1000 + kStrip && rows_of(t)[kH - 1] == 1000 + kH - 1);
+  CHECK(t.came.lines.top_t == 4.995 && t.came.lines.bottom_t == 4.991 && t.came.posted_t == 5.0);
+  const auto &parts = t.came.lines.parts;
+  CHECK(parts.size() == 2 && parts[0].first_t == 4.990 && near(parts[0].to_screen_ms, 9) &&
+        parts[1].first_t == 4.995 && near(parts[1].to_screen_ms, 4));
+  from.take(t);
+  CHECK(!t.came.rows.any() && t.came.lines.parts.empty() && rows_of(t)[0] == 2000);  // nothing came: the picture stays
+  // strips that did not get here leave three stretches: all of it, as the decoder has it
+  post(16), post(32), post(48);
+  from.take(t);
+  CHECK(t.came.rows.all(kH) && rows_of(t) == d.now);
+}
+
+// Strips of any height and whole pictures, looks at any moment, another shape, another channel: the picture taken is
+// the one the decoder has sent, and the rows said to be new are those that came, no more.
+static void the_picture_taken_is_the_one_sent() {
+  std::mt19937 rng(7);
+  const auto one_in = [&](unsigned n) { return rng() % n == 0; };
+  const auto shape = [&] { return 16 + 8 * static_cast<int>(rng() % 4); };
+  for (int run = 0; run < 200; run++) {
+    PictureHandover from;
+    TakenPicture t;
+    RowSource d(shape(), run % 2 == 1);
+    std::vector<int32_t> sent;  // what a screen shown every frame would have
+    std::vector<char> came;     // its rows since the last look
+    for (int step = 0, at = 0; step < 300; step++) {
+      if (at == 0 && one_in(20)) d = RowSource(shape(), d.kept);
+      if (one_in(60)) {  // another channel: the render thread lets the picture go at its next look
+        from.clear();
+        from.take(t);
+        CHECK(!t.came.rows.any());
+        t.rgbx.clear();
+        sent.clear();
+      }
+      const int hi = at == 0 && one_in(12) ? d.h : std::min(d.h, at + 1 + static_cast<int>(rng() % 6));
+      from.post(d.strip(at, hi), 1);
+      if (static_cast<int>(sent.size()) != d.h) {
+        sent.assign(d.now.size(), 0);
+        came.assign(d.now.size(), 1);
+      }
+      std::copy(d.now.begin() + at, d.now.begin() + hi, sent.begin() + at);
+      std::fill(came.begin() + at, came.begin() + hi, 1);
+      at = hi % d.h;
+      if (!one_in(3)) continue;
+      from.take(t);
+      CHECK(rows_of(t) == sent && t.height == d.h);
+      CHECK(count(t.came.rows) == static_cast<int>(std::count(came.begin(), came.end(), 1)));
+      for (const Rows &r : t.came.rows.part) CHECK(std::count(came.begin() + r.lo, came.begin() + r.hi, 0) == 0);
+      std::fill(came.begin(), came.end(), 0);
+    }
+  }
+}
+
 int main() {
+  a_look_across_two_pictures_takes_two_strips();
+  the_picture_taken_is_the_one_sent();
   the_screen_knows_whose_lines_it_holds();
   dvr_queue_moves_pictures_and_drops_when_full();
   frame_rows_come_from_rest_below_the_strip();
   dvr_reader_sleeps_until_offered();
   whole_fields();
   replaced_presents_go_up_with_the_next();
+  strips_that_come_late_are_seen();
   the_window_for_the_app_and_the_log();
   std::fprintf(stderr, "kp_screen_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

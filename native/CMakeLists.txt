@@ -248,10 +248,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_dc_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME dc COMMAND kp_dc_tests)
-  # the Spectrum tab's band picture, from sweep steps the test makes itself (on the radio's own plan)
-  add_executable(kp_spectrum_tests tests/spectrum_tests.cpp radio/sweep.cpp)
+  # the Spectrum tab's band picture, from sweep steps the test makes itself (on the radio's own plan); and a watch's
+  # live SNR
+  add_executable(kp_spectrum_tests tests/spectrum_tests.cpp radio/live_snr.cpp radio/sweep.cpp)
   target_include_directories(kp_spectrum_tests PRIVATE radio)
-  target_link_libraries(kp_spectrum_tests PRIVATE fpvdroid_dsp)
+  target_link_libraries(kp_spectrum_tests PRIVATE fpvdroid_dsp hdz_dsp)  # (hdz_dsp: its FFT)
   target_compile_options(kp_spectrum_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME spectrum COMMAND kp_spectrum_tests)
   # the front end's demod() half and its channel filter, on carriers the test makes itself: what the discriminator
@@ -335,8 +336,10 @@ if(NOT ANDROID)
     target_compile_options(kp_radio_modes_tests PRIVATE -O2 -Wall -Wextra)
     kp_case_tests(radio_modes kp_radio_modes_tests)
     # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
-    # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out
+    # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out; and when the
+    # banks were sampled (radio/bank_clock.h)
     add_executable(kp_stream_tests tests/stream_tests.cpp)
+    target_include_directories(kp_stream_tests PRIVATE radio)
     target_link_libraries(kp_stream_tests PRIVATE wsdrcore)
     target_compile_options(kp_stream_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME stream COMMAND kp_stream_tests)
@@ -355,7 +358,8 @@ if(NOT ANDROID)
   target_link_libraries(kp_fallback_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_fallback_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME fallback COMMAND kp_fallback_tests)
-  # the screen's picture delay (render/latency.h: no GL in it)
+  # the screen's rules that need no GL: the rows it takes of the picture (render/handover.h), and the picture's delay
+  # (render/latency.h)
   add_executable(kp_screen_tests tests/screen_tests.cpp render/latency.cpp)
   target_include_directories(kp_screen_tests PRIVATE render dsp)
   target_link_libraries(kp_screen_tests PRIVATE Threads::Threads)

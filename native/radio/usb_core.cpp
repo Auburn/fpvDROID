@@ -13,6 +13,7 @@
 #endif
 
 #include "log.h"
+#include "thread_placement.h"
 
 namespace kp {
 
@@ -51,21 +52,10 @@ long times_taken_off() {
   return getrusage(RUSAGE_THREAD, &ru) == 0 ? ru.ru_nivcsw + ru.ru_nvcsw : -1;
 }
 
-// The calling thread on any core.
-void on_any_core() {
-  cpu_set_t all;
-  CPU_ZERO(&all);
-  for (int c = 0; c < CPU_SETSIZE; c++) CPU_SET(c, &all);
-  sched_setaffinity(0, sizeof all, &all);
-}
-
 // The calling thread put on that core for a look: the share of it that interrupts took. Below 0: the OS keeps the app
 // off that core (asleep, or not in the app's group of cores), or other threads left no time to look.
 float taken_of(int cpu) {
-  cpu_set_t set;
-  CPU_ZERO(&set);
-  CPU_SET(cpu, &set);
-  if (sched_setaffinity(0, sizeof set, &set) != 0) return -1;
+  if (!pin_to_core(cpu)) return -1;
   double own = 0, taken = 0;
   long off = times_taken_off();
   const double begin = now_s();
@@ -82,7 +72,7 @@ float taken_of(int cpu) {
     off = n;
     last = now_s();
   }
-  on_any_core();
+  any_core();
   return own + taken < kEnoughS ? -1 : static_cast<float>(taken / (own + taken));
 }
 

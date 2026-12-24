@@ -111,7 +111,7 @@ after a bright one is not stretched. It learns from a clean signal only, so nois
 | Gain | Automatic keeps it high for a weak signal, and turns it down when a close transmitter overloads the adapter (for analog, only at 20 MS/s or when not tuned beside the channel). Manual holds the gain you set | Auto |
 
 The line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the picture's
-delay.
+delay. `5% over 21 ms` there means that one part of the picture in twenty took longer than 21 ms.
 
 ### Developer options
 

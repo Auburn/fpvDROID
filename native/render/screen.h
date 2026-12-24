@@ -20,18 +20,20 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
-#include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "display_timing.h"
 #include "dvr_share.h"
 #include "front_buffer.h"
+#include "handover.h"
 #include "latency.h"
-#include "shown_picture.h"
 #include "log.h"
+#include "thread_placement.h"
 #include "video.h"
 #include "video_renderer.h"
 
@@ -48,7 +50,8 @@ public:
   // while there is a picture. Counted, so that the app sees a loss even when a picture is back by its next look.
   int64_t picture_generation() const { return _picture_generation.load(std::memory_order_relaxed); }
 
-  Screen() : _th([this] { loop(); }) {}
+  // usb_core: the core that serves the USB's interrupts (Radio::usb_core), asked for on the render thread.
+  explicit Screen(std::function<int()> usb_core) : _usb_core(std::move(usb_core)), _th([this] { loop(); }) {}
   ~Screen() {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -81,43 +84,17 @@ public:
     _cv.notify_one();
   }
 
-  // Decode thread: copy and go. The frame's new lines into the picture in hand: all of them, or with low latency a
-  // strip of it (Frame::y0, y1), the rest as it was. Up with the next present. When the lines finish a picture, its
-  // number (ShownRows: the DVR finds the copy made of it on the GPU by that); else 0.
+  // Decode thread: copy and go. The frame's new lines, up with the next present: all of them, or with low latency a
+  // strip of the picture (Frame::y0, y1). When they finish a picture, its number (PictureHandover::post); else 0.
   uint64_t post(const Frame &f) {
     if (f.width <= 0 || f.height <= 0 || f.y0 < 0 || f.y1 <= f.y0 || f.y1 > f.height) return 0;
     uint64_t id = 0;
-    const bool strip = f.y0 > 0 || f.y1 < f.height;
     const double now = now_s();
     {
       std::lock_guard<std::mutex> l(_m);
       if (Clock::now() < _quiet_until) return 0;
-      if (f.times.t_last > 0 && _ages.size() < 4096) _ages.push_back(static_cast<float>((now - f.times.t_last) * 1e3));
-      _pending_strips = strip && (!_have || _pending_strips);  // a whole picture among them goes up at once
-      if (!_have || _posted_t <= 0) _posted_t = now;
       _hold_until = {};
-      const size_t rowb = static_cast<size_t>(f.width) * 4;
-      if (f.width != _w || f.height != _h || _pending.size() != rowb * f.height) {
-        // a new shape: black until its lines come
-        _shown_rows.clear();
-        _w = f.width;
-        _h = f.height;
-        _pending.assign(rowb * f.height, 0);
-        _pending_behind = false;
-        _dirty_lo = 0;
-        _dirty_hi = f.height;
-      }
-      // the new lines; where the render thread took the buffer that had the rest (take_picture), all of them
-      const int y0 = _pending_behind ? 0 : f.y0, y1 = _pending_behind ? f.height : f.y1;
-      f.copy_rows(_pending.data(), y0, y1);
-      _pending_behind = false;
-      _dirty_lo = std::min(_dirty_lo, f.y0);
-      _dirty_hi = std::max(_dirty_hi, f.y1);
-      if (f.y0 == 0 && f.times.t_first > 0) _top_t = f.times.t_first;
-      if (f.finished() && f.times.t_last > 0) _bottom_t = f.times.t_last;
-      id = _shown_rows.post(f.y0, f.y1, f.height);
-      _layer = f.layer;
-      _have = true;
+      id = _handover.post(f, now);
     }
     _cv.notify_one();
     return id;
@@ -175,11 +152,7 @@ public:
     {
       std::lock_guard<std::mutex> l(_m);
       if (Clock::now() < _hold_until) return;
-      _have = false;
-      _shown_rows.clear();
-      _layer.reset();
-      _pending.clear();  // the next picture's strips do not land on this one
-      _w = _h = 0;
+      _handover.clear();
       _clear = true;
       _quiet_until = Clock::now() + std::chrono::milliseconds(120);
     }
@@ -260,56 +233,13 @@ private:
     return v < to ? std::min(to, v + up) : std::max(to, v - down);
   }
 
-  // What the render thread takes of the picture each time round (take_picture).
-  struct Taken {
-    bool got = false;                // lines of the picture came: rows [lo, hi) of _last are new
-    int lo = 0, hi = 0;
-    double top_t = 0, bottom_t = 0;  // when the picture's top / bottom line that came now was taken (0: none came)
-    double posted_t = 0;             // when the first of it was handed to the screen
-    ShownCopies copies;              // which of the lines in the texture after this are the DVR's to copy now
-  };
-
-  // Under _m: the picture's lines that came since the last time, into the render thread's own copy of it (_last).
-  Taken take_picture() {
-    Taken t;
-    if (!_have) return t;
-    const size_t rowb = static_cast<size_t>(_w) * 4;
-    if (_lw != _w || _lh != _h || _last.size() != _pending.size()) {
-      _last.assign(_pending.size(), 0);
-      _lw = _w;
-      _lh = _h;
-      _dirty_lo = 0;
-      _dirty_hi = _h;
-    }
-    t.lo = std::clamp(_dirty_lo, 0, _h);
-    t.hi = std::clamp(_dirty_hi, t.lo, _h);
-    if (t.lo == 0 && t.hi == _h) {
-      // all of it: the two buffers change places, and the next frame fills _pending whole (post)
-      _last.swap(_pending);
-      _pending_behind = true;
-    } else {
-      std::memcpy(_last.data() + t.lo * rowb, _pending.data() + t.lo * rowb, (t.hi - t.lo) * rowb);
-    }
-    _dirty_lo = _h;
-    _dirty_hi = 0;
-    t.top_t = _top_t;
-    t.bottom_t = _bottom_t;
-    t.posted_t = _posted_t;
-    _top_t = _bottom_t = _posted_t = 0;
-    _taken_ages.swap(_ages);
-    _ages.clear();
-    _have = false;
-    t.copies = _shown_rows.take();
-    t.got = true;
-    return t;
-  }
-
   // Under _m, on the render thread. Strips that are waiting go up together, just before the compositor's next
   // composition (set_present_align): when that is (steady clock, s). 0: what is in hand goes up now. A composition
   // nearer than the margin would most likely be missed anyway: the one after it is taken, and the strips that come
   // until then go up with it.
   double present_due() const {
-    if (!_have || !_pending_strips || !_align || _front.on() || _stop || _win_next_set || _rebuild) return 0;
+    const NewRows &came = _handover.came();
+    if (!came.rows.any() || came.whole || !_align || _front.on() || _stop || _win_next_set || _rebuild) return 0;
     const double margin = _margin_us * 1e-6;
     double deadline, to_display;
     return _timing.composition_after(now_s() + margin, deadline, to_display) ? deadline - margin : 0;
@@ -324,16 +254,18 @@ private:
     return _refresh_hz;
   }
 
-  // Once a second: the window's numbers for the app, every kLogEvery of them into the log too.
+  // Once a second: the window's numbers for the app, every kLogEvery of them into the log too; and the threads that
+  // draw looked at (DrawingThreads).
   void latency_window(double now) {
     if (now - _lat_t0 < 1.0) return;
     _lat_t0 = now;
+    _threads.look(_usb_core());
     const LatencyStats s = _lat.take(now, refresh_hz(), _front.on());
     {
       std::lock_guard<std::mutex> l(_m);
       _lat_shown = s;
     }
-    if (s.presents > 0 && ++_lat_logged % kLogEvery == 0) KP_LOGI("%s", latency_log(s).c_str());
+    if (s.presents > 0 && ++_lat_logged % kLogEvery == 0) KP_LOGI("%s", latency_log(s, _lat.take_tail()).c_str());
   }
 
   // EGL sorts the configs that match by colour depth, deepest first, so the first one is 10-bit wherever the
@@ -441,6 +373,7 @@ private:
     // nothing of the picture is on the new surface: all of it goes up, and is drawn whole
     _tex_stale = true;
     _gl.forget_drawn();
+    _threads.driver_changed();
     // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
     if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _timing)) _timing.stop_frame_times();
   }
@@ -464,16 +397,19 @@ private:
   }
 
   // The scene onto the sw x sh surface and handed over, and the picture's delay noted. With front-buffer drawing,
-  // only the part of the screen that shows the picture's new rows, where nothing else has changed (not `all`).
-  void present(const Taken &in, const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all) {
-    const bool front = _front.on();
-    const bool band = front && in.got && !all && _gl.draw_band(0, sw, sh, view, scene, in.lo, in.hi);
-    if (!band) _gl.draw(0, sw, sh, view, scene);
-    LatencyMeter::Present p{.top_t = in.top_t, .bottom_t = in.bottom_t, .posted = in.posted_t};
+  // only the parts of the screen that show the picture's new rows, where nothing else has changed (not `all`).
+  void present(const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all) {
+    const NewRows &came = _picture.came;
+    const bool front = _front.on(), got = came.rows.any();
+    bool bands = front && got && !all;
+    for (const Rows &r : came.rows.part)
+      if (bands && !r.empty()) bands = _gl.draw_band(0, sw, sh, view, scene, r.lo, r.hi);
+    if (!bands) _gl.draw(0, sw, sh, view, scene);
+    LatencyMeter::Present p{.posted = came.posted_t};
     if (front) {
       FrontBuffer::wait_drawn(20);  // then it is in the buffer the display shows
       p.t = now_s();
-    } else if (in.got) {
+    } else if (got) {
       p.id = _timing.next_frame_id();
     }
     const double t_pre = now_s();
@@ -488,9 +424,9 @@ private:
       p.t = t_swap;
       p.expected = _timing.expected_shown(t_swap);
     }
-    if (swapped && in.got) _lat.presented(p);
-    if (swapped && in.copies.count) dvr_presented(_gl, in.copies);  // (after the swap: the screen goes first)
-    if (in.got) _lat.handed(_taken_ages);
+    if (swapped && got) _lat.presented(p, came.lines);
+    // (after the swap: the screen goes first)
+    if (swapped && _picture.copies.count) dvr_presented(_gl, _picture.copies);
     if (_timing.frame_times()) _lat.poll(t_swap, [this](uint64_t id) { return _timing.shown_at(id); });
     latency_window(t_swap);
     if (!swapped) {
@@ -517,15 +453,15 @@ private:
     const auto gain_to = [&] { return live ? 1.f : held ? gain : 0.f; };
     const auto bright_to = [&] { return live ? 1.f : std::min(bright, kStaleBright); };
     for (;;) {
-      Taken in;
       bool cleared = false, dirtied = false, animating;
       ViewOpts view;
       Scene scene;
       float inset_to;
-      std::shared_ptr<const PictureLayer> layer;
       {
         std::unique_lock<std::mutex> l(_m);
-        const auto ready = [&] { return _stop || _win_next_set || _have || _clear || _dirty || _rebuild; };
+        const auto ready = [&] {
+          return _stop || _win_next_set || _handover.came().rows.any() || _clear || _dirty || _rebuild;
+        };
         held = Clock::now() < _hold_until;
         animating = inset != _inset_to || gain != gain_to() || bright != bright_to();
         if (animating) _cv.wait_for(l, std::chrono::milliseconds(8), ready);
@@ -557,8 +493,7 @@ private:
             l.lock();
           }
         }
-        in = take_picture();
-        layer = _layer;
+        _handover.take(_picture);
         cleared = _clear;
         _clear = false;
         dirtied = _dirty;
@@ -574,12 +509,14 @@ private:
       // time since the last step of a fade in progress; a fade that starts now starts from here
       const float dt = animating ? std::min(std::chrono::duration<float>(now - t_prev).count(), 0.05f) : 0.f;
       t_prev = now;
-      if (cleared && !in.got) {
+      const bool got = _picture.came.rows.any();
+      const bool gone = cleared && !got;
+      if (gone) {
         live = false;
         gain = 0;
-        _last.clear();
+        _picture.rgbx.clear();
       }
-      if (in.got) {
+      if (got) {
         t_frame = now;
         live = true;
       } else if (live && std::chrono::duration<double>(now - t_frame).count() >= kStaleSeconds) {
@@ -597,23 +534,25 @@ private:
       gain = approach(gain, gain_to(), 4 * gstep, gstep);
       bright = approach(bright, bright_to(), 4 * gstep, gstep);
       if (_surf == EGL_NO_SURFACE || !_gl_ready) {
-        if (in.got) _tex_stale = true;  // rows that changed meanwhile: all of it goes up when there is a surface
+        if (got) _tex_stale = true;  // rows that changed meanwhile: all of it goes up when there is a surface
         continue;
       }
-      if ((in.got || _tex_stale) && !_last.empty()) {
-        if (_tex_stale) in.lo = 0, in.hi = _lh;
-        _gl.upload(_last.data(), _lw, _lh, in.lo, in.hi);
+      if (_tex_stale && !_picture.rgbx.empty()) {
+        _gl.upload(_picture.rgbx.data(), _picture.width, _picture.height);
         _tex_stale = false;
+      } else {
+        for (const Rows &r : _picture.came.rows.part)
+          if (!r.empty()) _gl.upload(_picture.rgbx.data(), _picture.width, _picture.height, r.lo, r.hi);
       }
-      _gl.set_layer(std::move(layer));
-      if (cleared && !in.got) _gl.clear();
+      _gl.set_layer(_picture.layer);
+      if (gone) _gl.clear();
       EGLint sw = 0, sh = 0;
       eglQuerySurface(_dpy, _surf, EGL_WIDTH, &sw);
       eglQuerySurface(_dpy, _surf, EGL_HEIGHT, &sh);
       scene.inset = inset * inset * (3 - 2 * inset);  // smoothstep
       scene.gain = gain;
       scene.bright = bright;
-      present(in, view, scene, sw, sh, cleared || dirtied);
+      present(view, scene, sw, sh, cleared || dirtied);
     }
     dvr_screen_context(EGL_NO_CONTEXT);
     if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
@@ -629,6 +568,7 @@ private:
     _done.notify_all();
   }
 
+  const std::function<int()> _usb_core;
   std::mutex _m;
   std::atomic<int64_t> _picture_generation{0};
   std::condition_variable _cv, _done;
@@ -636,20 +576,11 @@ private:
   ANativeWindow *_win_next = nullptr;
   bool _win_next_set = false;
   uint64_t _win_seq = 0, _win_done = 0;
-  std::vector<uint8_t> _pending;     // the newest picture, whole: frames and strips go into it
-  int _w = 0, _h = 0;
-  ShownRows _shown_rows;             // ... and whose lines those are, picture by picture
-  std::shared_ptr<const PictureLayer> _layer;  // what lies over it (Frame::layer)
-  int _dirty_lo = 0, _dirty_hi = 0;  // its rows that changed since the render thread last took them
-  bool _pending_behind = false;      // ... which took all of it, buffer and all: _pending is an older picture
-  double _top_t = 0, _bottom_t = 0;  // when the top / bottom line that came since was taken (0: none came)
-  double _posted_t = 0;              // when the first of what came since was handed over
-  std::vector<float> _ages;          // the newest line in each frame since: taken -> handed over (ms)
+  PictureHandover _handover;         // what the decoder has sent since the render thread's last look
   LatencyStats _lat_shown;           // the last window's (latency_json)
-  bool _pending_strips = false;      // all that came since the last present were strips
   std::atomic<bool> _align{true};    // set_present_align
   std::atomic<int> _margin_us{2500};  // set_present_margin_us
-  bool _have = false, _clear = false, _dirty = false, _stop = false;
+  bool _clear = false, _dirty = false, _stop = false;
   bool _front_wanted = false, _front_allowed = true;  // set_strips, allow_front_buffer
   // Front-buffer drawing as EGL was last started for it, and whether this EGL has the way to it (true until EGL
   // says no). Written by the render thread alone (egl_up), which reads them without the lock.
@@ -671,13 +602,12 @@ private:
   ANativeWindow *_win = nullptr;
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
-  std::vector<uint8_t> _last;  // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
-  int _lw = 0, _lh = 0;
+  TakenPicture _picture;       // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
   FrontBuffer _front;          // front-buffer drawing, where it is on
   DisplayTiming _timing;       // the display's own timing, where it gives any
+  DrawingThreads _threads;     // this one and the GPU driver's, off the USB's core
   // the picture's delay (latency.h)
   LatencyMeter _lat;
-  std::vector<float> _taken_ages;  // LatencyMeter::handed: what take_picture took of _ages
   double _lat_t0 = 0;
   uint64_t _lat_logged = 0;
   float _refresh_hz = 0;  // the display's, as last known (refresh_hz)

@@ -151,11 +151,12 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
   static std::once_flag made;
   std::call_once(made, [] {
     forward_stderr();
-    g_screen = std::make_unique<Screen>();
     // the screen's number for the picture it was last given, for the DVR, which is offered it next on the same thread
     static std::atomic<uint64_t> posted{0};
     g_radio = std::make_unique<Radio>([](const Frame &f) { posted = g_screen->post(f); },
                                       [](const Frame &f, PictureBuffer &p) { keep_dvr_picture(f, p, posted); });
+    // (after the radio, which its thread asks; no picture comes before the radio is opened)
+    g_screen = std::make_unique<Screen>([] { return g_radio->usb_core(); });
   });
   KP_LOGI("fpvDROID native ready");
 }

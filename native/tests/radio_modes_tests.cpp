@@ -65,7 +65,7 @@ void Receiver::open(uint16_t, const RxSettings &initial, int, const std::string 
   g_rx.set = initial;
   g_rx.st = {};
   g_rx.st.running = true;
-  g_rx.gen = 1;
+  g_rx.gen++;  // (wifi-sdr numbers no run as an earlier adapter's)
   g_rx.seq = 0;
   g_rx.last_ms = g_rx.longest_ms = 0;
 }
@@ -206,6 +206,18 @@ static void a_wait_in_the_app_is_not_the_links() {
   CHECK(said_ms <= static_cast<double>(g_rx.longest_ms) + 20);
 }
 
+// ... and one on the way is, though the banks that waited come all at once then and say themselves when they were sampled.
+static void a_wait_on_the_link_is_told() {
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  r.stream_test(2, 2);
+  CHECK(within(2000, [] { return rate_sel() == 2; }));
+  stream(StreamTest::kSettleMs + 100);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  for (int i = 0; i < 200; i++) bank();
+  CHECK(said(to_the_end(r), "longest_ms") >= 100);
+}
+
 // What the receiver counts before the test's first bank is the retune's, and none of the result; and the stream is said to
 // have restarted for a reset of the USB port where it did, not where one came before the test, as the radio scanned.
 static void a_test_counts_its_own_faults() {
@@ -245,26 +257,30 @@ static int threads_named(const std::string &name) {
   return n;
 }
 
-// The core that serves the USB is looked for while a test runs, and no longer.
-static void the_usbs_core_is_looked_for_in_a_test_only() {
+// The core that serves the USB is looked for while the adapter is open, by one thread whatever the mode.
+static void the_usbs_core_is_looked_for_while_open() {
   Radio r([](const Frame &) {});
-  r.open(-1);
-  r.watch(5865e6);
-  stream(300);
   CHECK(threads_named("usb core") == 0);
-  r.stream_test(2, 0.5);
-  stream(300);
-  CHECK(threads_named("usb core") == 1);
-  CHECK(!to_the_end(r).empty() && within(2000, [] { return threads_named("usb core") == 0; }));
+  for (int opened = 0; opened < 2; opened++) {
+    r.open(-1);
+    r.watch(5865e6);
+    stream(100);
+    CHECK(threads_named("usb core") == 1);
+    r.stream_test(2, 0.2);
+    CHECK(!to_the_end(r).empty() && threads_named("usb core") == 1);
+    r.close();
+    CHECK(threads_named("usb core") == 0);
+  }
 }
 #endif
 
 static const TestCase kCases[] = {
     KP_CASE(a_mode_begins_without_a_bank),
     KP_CASE(a_wait_in_the_app_is_not_the_links),
+    KP_CASE(a_wait_on_the_link_is_told),
     KP_CASE(a_test_counts_its_own_faults),
 #if defined(__linux__)
-    KP_CASE(the_usbs_core_is_looked_for_in_a_test_only),
+    KP_CASE(the_usbs_core_is_looked_for_while_open),
 #endif
 };
 

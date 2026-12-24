@@ -117,6 +117,33 @@ class CoreKeeper {
 // nothing.
 CoreKeeper calm_thread(const char *what);
 
+// The calling thread pinned to that core alone (true: the OS agreed, which it does not for a core that is asleep or not
+// in the app's group), and let go again, to run on any.
+bool pin_to_core(int cpu);
+void any_core();
+
+// The threads that draw the picture, kept off the core that serves the USB's interrupts (usb_core.h), where a thread
+// stands still for milliseconds: the screen's own and those its GPU driver makes (Mali's, "mali-..."; the names of other
+// drivers' are not known). MEASURED on a Pixel 8 Pro, whose USB is on core 0, from scheduler traces of 2026-12-16 (HDZero
+// at 40 MS/s): Android had the screen's thread there for 28 to 40 % of the strips, and those were drawn after 12 to 18 ms,
+// the others after 4 to 6. An LG G7 draws on its fast cores and has the USB on a slow one: nothing to gain or lose.
+// Every other core will do, the slow ones too, so no fast core is taken from the decoders.
+class DrawingThreads {
+ public:
+  // core: the one to keep off (below 0: not known yet, and nothing is asked). On the screen's thread, about once a
+  // second, since that core changes, and since Android gives every thread all the cores back when it moves the app
+  // between its groups of cores (KeepRule).
+  // The log says how many threads had to be moved. MEASURED on an LG G7 among 70 threads, 7 of them the driver's: 15
+  // to 19 us, and once 1.4 to 4 ms for finding them.
+  void look(int core);
+  // EGL was started, or the app has come back with a new window: the next look finds the driver's threads afresh.
+  void driver_changed() { _driver_known = false; }
+
+ private:
+  std::vector<int> _driver;  // their numbers
+  bool _driver_known = false;
+};
+
 // Whether an HDZero watch's front-end thread is pinned to the fastest core: decided again at every look its CorePin
 // (below) takes, ten a second, from the debug switch and from the clock that core may run at.
 //
