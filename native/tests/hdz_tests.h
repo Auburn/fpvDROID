@@ -1,4 +1,4 @@
-// What HDZero's test programs share (hdz_tests.cpp, hdz_hide_tests.cpp, hdz_samples_tests.cpp and others): plain checks,
+// What HDZero's test programs share (hdz_tests.cpp, hdz_blocks_tests.cpp, hdz_samples_tests.cpp and others): plain checks,
 // as in radio_tests.cpp, and what a transmitter has sent, to hold the decoder's frames against.
 #pragma once
 #include <algorithm>

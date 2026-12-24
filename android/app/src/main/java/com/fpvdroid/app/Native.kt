@@ -54,8 +54,8 @@ interface Engine {
     /** HDZero's OSD drawn over the picture (on by default, once there is a font). At once. */
     fun setOsd(on: Boolean)
     /**
-     * HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
-     * native/dsp/hdz/blocks.h Hide). At once.
+     * HDZero: blocks received badly are read again to fit the picture around them, or keep the picture before, instead
+     * of flashing (on by default: native/dsp/hdz/blocks.h Hide). At once.
      */
     fun setHdzHide(on: Boolean)
     /** Hardware centre beside the channel (off the chip's DC point). */

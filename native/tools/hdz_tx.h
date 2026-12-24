@@ -28,7 +28,7 @@
 //   frame's symbols before its header, as the VTX sends them: symbol 2 (720p60, 1080p30 and 540p90: their symbols 0
 //   and 1 are of the header's kind), 540p90 crop symbols 0 to 2 (mode.h TAIL_END; 540p60 as it); their carriers past
 //   those cells random 16QAM. (carries_cells.)
-// - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
+// - The picture's blocks (dsp/hdz/block_code.h): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
 // - The data link (carriers -9..-11), when Options::status asks for it: the VTX's status packet over and over, whose
@@ -149,7 +149,7 @@ inline void put_block(const uint8_t *bits, int n, uint8_t *to) {
 
 // The picture as its frame's stream of cells (m.stream(), 4 bits each), as the decoder's block parse reads them:
 // units of m.unit.cells() cells, two luma blocks of m.unit.luma then the colour's two halves of m.unit.chroma (720p60:
-// 62, 22, 9), each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits).
+// 62, 22, 9), each block's cells its sign bits then its inner/outer bits, two a cell (block_code.h block_bits).
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
   cells.assign(m.stream(), 0);
   uint8_t lb[92], cb[40];

@@ -17,7 +17,7 @@ struct VU { uint8_t v, u; }; // zigzag index -> (row, column) frequency
 extern const std::array<Lw, 64> LUMA_TAB;
 extern const std::array<Ab, 16> CFIELD;
 // (here, not in tables.cpp: a constant the compiler sees, so that the inverse DCT's sums are written out over it,
-// blocks.cpp idct. spike/gen_tables.py writes it into tables.cpp: from a tables.cpp made anew it is to be taken out.)
+// block_pixels.h idct. spike/gen_tables.py writes it into tables.cpp: from a tables.cpp made anew it is to be taken out.)
 inline constexpr std::array<VU, 64> ZIGZAG = {{
     {0, 0}, {0, 1}, {1, 0}, {2, 0}, {1, 1}, {0, 2}, {0, 3}, {1, 2},
     {2, 1}, {3, 0}, {4, 0}, {3, 1}, {2, 2}, {1, 3}, {0, 4}, {0, 5},
@@ -48,6 +48,6 @@ inline uint8_t always_a_cell(int j) { return DATA_CELL[0][j] & DATA_CELL[1][j] &
 extern const uint8_t DL_IDLE[8][16];
 extern const uint8_t DL_PERM[120];
 
-constexpr int32_t DC_STEP = 128, CDC_STEP = 32;  // the means' steps (the other values': blocks.cpp)
+constexpr int32_t DC_STEP = 128, CDC_STEP = 32;  // the means' steps (the other values': block_code.h)
 
 }  // namespace hdz

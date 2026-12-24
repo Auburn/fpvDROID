@@ -18,8 +18,7 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
   double offset_hz = -1.98e6;  // where the carrier sits in the input
   int antennas = 1;            // 2: push takes the second antenna's samples too (FrontEnd)
   Band band = Band::Wide;      // the band (FrontEnd): the narrow is 540p60's
-  float hide = 0;              // blocks received badly are shown as they were before (blocks.h Hide: its limit); 0: none
-  float hide_colour = kHideColour;  // ... and a colour block by itself (Hide::colour)
+  bool hide = false;           // blocks received badly are hidden (blocks.h Hide)
   double dc_corner_hz = 0;     // the adapter's DC filter, undone (resample.h kDcCornerHz); 0: left in
 };
 
@@ -42,8 +41,7 @@ class Decoder {
  private:
   FrontEnd fe_;
   std::vector<uint8_t> rgbx_;
-  std::optional<HideState> hidden_;  // Options::hide (none: 0): blocks.h Hide's memory, of the picture in rgbx_
-  float hide_, hide_colour_;
+  std::optional<HideState> hidden_;  // Options::hide: blocks.h Hide's memory, of the picture in rgbx_
   const FrameFn *on_frame_ = nullptr;
   FrontEnd::FrameFn on_cells_;
   Profile prof_;  // blocks and colour

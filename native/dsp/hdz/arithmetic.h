@@ -1,5 +1,5 @@
 // fpvDROID HDZero: what the work on the samples counts in, the resampler (resample.h) and the front end's symbols
-// (symbol.h). Between them the samples are 16-bit floats either way.
+// (symbol.h), between which the samples are 16-bit floats either way; and the picture's (block_pixels.h).
 #pragma once
 #include <atomic>
 
@@ -23,8 +23,9 @@ inline bool has_half() {  // whether this machine can run Half (an arm64 core: b
 #endif
 }
 
-// What a FrontEnd is made with, and a Resampler unless it is told: Half on an arm64 core that has it and Float elsewhere,
-// until set_default_arithmetic (the tools and the tests: either on any machine; a core without FP16 stays with Float).
+// What a FrontEnd is made with, a Resampler unless it is told, and what decode_rows counts in: Half on an arm64 core that
+// has it and Float elsewhere, until set_default_arithmetic (the tools and the tests: either on any machine; a core
+// without FP16 stays with Float).
 inline std::atomic<bool> g_half{
 #if defined(__aarch64__)
     has_half()

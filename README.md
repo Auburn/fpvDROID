@@ -94,8 +94,8 @@ All of it is on by default. Each one has a switch on the Picture tab.
 - Works on Raceband, and on Lowband for a VTX that has it unlocked.
 - Shows 720p60, 960x720p60, 540p90, 540p60 and 1080p30. The app works out which one the VTX is using.
 - The flight controller's OSD is drawn over the picture, laid out as it is in the HDZero goggles.
-- On a weak signal the picture gets more and more speckled instead of freezing, and corrupted blocks keep the previous
-  frame's picture instead of flashing.
+- On a weak signal the picture gets more and more speckled instead of freezing, and corrupted blocks are repaired, or
+  keep the previous frame's picture, instead of flashing.
 
 The HDZero decoder needs a fast phone. The app says so if yours can't keep up.
 

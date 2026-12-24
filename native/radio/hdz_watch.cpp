@@ -59,9 +59,9 @@ void unpack16(const uint8_t *p, size_t ns, std::vector<int16_t> &a, std::vector<
   }
 }
 
-// A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
-// split follows whichever core is faster at the moment and a helper that wakes late costs nothing. A strip of a few
-// rows is done by the caller alone (waking the helper is not worth it).
+// A frame's picture rows decoded by two threads: the caller and a helper each take the next rows not yet taken,
+// blocks.h kHideRows at a time, so the split follows whichever core is faster at the moment and a helper that wakes late
+// costs nothing. A strip of a few rows is done by the caller alone (waking the helper is not worth it).
 class RowPair {
 public:
   // put_back: counts the times the helper was given its cores back (CoreKeeper)
@@ -76,8 +76,7 @@ public:
     _helper.join();
   }
   // `count` picture rows of a frame, from their own cells (cells[0]: the first row's first) into the picture from the
-  // first row's first line (rows do not depend on each other: blocks.h decode_rows). hide: null, or the blocks' ages
-  // from the first row's. Back when every row is done.
+  // first row's first line. hide: null, or what is kept of the blocks from the first row's. Back when every row is done.
   void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int count, const hdz::Hide *hide) {
     _next = 0;
     _end = count;
@@ -98,8 +97,8 @@ public:
 
 private:
   void rows(const std::vector<uint8_t> &cells) {
-    for (int r; (r = _next.fetch_add(1)) < _end;)
-      hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1, nullptr, _hide);
+    for (int r; (r = _next.fetch_add(hdz::kHideRows)) < _end;)
+      hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, std::min(r + hdz::kHideRows, _end), nullptr, _hide);
   }
   void help(bool fast_cores, std::atomic<uint64_t> &put_back) {
     boost_thread("hdz decode helper");
@@ -136,6 +135,8 @@ private:
   int _end = 0;         // the rows under way: _next up to _end (set before _job)
   std::thread _helper;  // last: it starts with the rest in place
 };
+
+static_assert(kHdzStripRows % hdz::kHideRows == 0, "a picture in strips is the one its whole frame gives (blocks.h)");
 
 // The decode thread's picture as its rows come: a strip's rows into it, the rest as the frames before left them.
 // The keeper (the DVR) may take a finished picture and give other storage for the next (PictureInHand), which holds
@@ -444,8 +445,8 @@ void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
   CoreKeeper cores("hdz decode", _setup.fast_cores);
   Picture picture;
-  // Settings::hide: what each block of the picture was last shown from and how long it has been kept (blocks.h
-  // Hide), while hiding is on
+  // Settings::hide: what each block of the picture was last shown from and how long it has been kept (blocks.h Hide),
+  // while hiding is on
   hdz::HideState hidden;
   bool hiding = false;
   RowPair rows(_setup.fast_cores, _repins);

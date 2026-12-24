@@ -249,10 +249,8 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
 }
 
 // Blocks received badly hidden (Settings::hide, on by default; dsp/hdz/blocks.h Hide): on a weak signal (12 dB) a
-// watch with it on gives pictures that one with it off does not (blocks kept from the picture before), its equalizer
-// giving the cells' doubts and its decoder taking the Hide. (How many it keeps is the decoder's: the test card's flat
-// blocks have few bits that matter, a doubted cell's seldom coming to the limit, so it keeps few; the rule's own tests
-// are kp_hdz_hide_tests'.)
+// watch with it on gives pictures that one with it off does not, its equalizer giving the cells' doubts and its decoder
+// taking the Hide. (The rule's own tests are kp_hdz_hide_tests'.)
 static void a_watch_hides_blocks_received_badly() {
   const hdz::Mode &m = hdz::k720p60;
   const Banks banks = banks_of_the_vtx(m, -1, 0xAA, kSeconds, {}, 12);
@@ -284,45 +282,38 @@ static void a_watch_hides_blocks_received_badly() {
 }
 
 // Hiding turned off and on again in a watch (Settings::hide): what it kept before is of pictures long gone, and a
-// block kept is shown from the cells it was last shown from, so the first picture after it is on again keeps nothing:
-// it is one a watch without hiding gives. Each watch takes the same weak signal (12 dB) three times over, with its
-// setting changed between them, when the watch has finished the pictures before: half a second, so that the stream
-// has stalled (over 200 ms) and each time takes a front end of its own, in both watches alike however busy the
-// computer is (a stall of about 200 ms kept the front end in one and not in the other: other pictures).
+// block kept is shown from the cells it was last shown from, so nothing is before the first picture after it is on
+// again: it is the one a watch gives that never had it on before. Each watch takes the same weak signal (12 dB) three
+// times over, its setting changed in between, when it has finished the pictures before: half a second, so that the
+// stream has stalled (over 200 ms) and each time takes a front end of its own, in both watches alike.
 static void a_watch_turns_hiding_off_and_on() {
   const Banks banks = banks_of_the_vtx(hdz::k720p60, -1, 0xAA, kSeconds, {}, 12);
-  const auto hash = [](const uint8_t *p, size_t n) {
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
-    return h;
-  };
-  std::vector<uint64_t> without, after;  // the watch without hiding's pictures; the other's once it is on again
-  for (int k = 0; k < 2; k++) {
+  std::vector<uint64_t> pictures[2][3];  // each watch's, each time's
+  for (int w = 0; w < 2; w++) {
+    std::atomic<int> time{0};
     HdzWatch::Settings settings;
-    settings.hide = k == 1;
-    std::atomic<bool> again{false};
-    {
-      HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &f) {
-        if (!f.finished() || f.y0 != 0) return;
-        const uint64_t h = hash(f.data, size_t(f.width) * f.height * 4);
-        if (k == 0) without.push_back(h);
-        else if (again) after.push_back(h);
-      });
-      for (int round = 0; round < 3; round++) {
-        if (k == 1) settings.hide = round != 1, again = round == 2;
-        play(watch, banks, 1);
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-      }
+    HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &f) {
+      if (!f.finished() || f.y0 != 0) return;
+      uint64_t h = 1469598103934665603ull;
+      for (size_t i = 0; i < size_t(f.width) * f.height * 4; i++) h = (h ^ f.data[i]) * 1099511628211ull;
+      pictures[w][time].push_back(h);
+    });
+    for (int k = 0; k < 3; k++) {
+      time = k, settings.hide = k == 2 || (k == 0 && w == 0);  // on, off, on; and off, off, on
+      play(watch, banks, 1);
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
   }
-  const auto off = [&](uint64_t h) { return std::count(without.begin(), without.end(), h) > 0; };
-  const bool first_plain = !after.empty() && off(after[0]);
-  const int kept = static_cast<int>(std::count_if(after.begin(), after.end(), [&](uint64_t h) { return !off(h); }));
+  bool enough = true;
+  for (const auto &w : pictures)
+    for (const auto &t : w) enough &= t.size() >= 5;
   if (g_verbose)
-    std::printf("hiding off and on again: %zu pictures after, the first %s without hiding's, %d not\n", after.size(),
-                first_plain ? "one of" : "NOT one of", kept);
-  CHECK(after.size() >= 5 && first_plain);
-  CHECK(kept >= static_cast<int>(after.size()) / 2);  // (and after it, blocks are kept again)
+    for (const auto &w : pictures) std::printf("hiding off and on: %zu, %zu and %zu pictures\n", w[0].size(), w[1].size(), w[2].size());
+  CHECK(enough);
+  if (enough) {
+    CHECK(pictures[0][2][0] == pictures[1][2][0]);  // (nothing kept from the first time)
+    CHECK(pictures[0][0][0] != pictures[1][0][0] && pictures[0][1][0] == pictures[1][1][0]);  // (and it does something)
+  }
 }
 
 // A watch in strips (low latency, Settings::strips): each frame comes as strips of kHdzStripRows rows (80 lines) down

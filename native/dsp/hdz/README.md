@@ -4,7 +4,7 @@
 > `FrontEnd::FrameFn`, `decode_frame` and `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
 > frame's symbols before its header (720p60 and 1080p30 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
 > stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
-> units grey; each frame comes 3 symbols (0.12 ms) later. And the block decoder (`blocks.cpp`) gives a block's bits
+> units grey; each frame comes 3 symbols (0.12 ms) later. And the block decoder (`block_code.h`, `block_pixels.h`) gives a block's bits
 > the values the goggles give them, found against a goggles' H.264 DVR of the same frames (docs/development.md
 > "HDZero block format"): a group's step goes by how many of the block's bits come before it (2048 or 4096 for the
 > luma's 8 to 15, 768 to 3072 for 16 to 23, 768 for 24 to 31; 160, 80 and 40 for the colour), where kepyur's has 4096
@@ -65,14 +65,17 @@
 > described below; what is said below of these loops and their speed is of the form before. `docs/development.md`, HDZero,
 > "The resampler, eight groups side by side" and "The samples and the FFT in 16-bit floats".
 >
+> So does the block decoder's inverse DCT, and a picture row is kept in 16-bit whole numbers until it becomes pixels, on
+> any machine: no level more than 1 off the 32-bit floats before. The same file, "The block decoder's arithmetic". The
+> block decoder is in four files now: a block's bits (`block_code.h`), its pixels (`block_pixels.h`), what repairs it
+> (`block_repair.h`) and the frame (`blocks.cpp`).
+>
 > Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
-> bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,
-> `kLevelDoubt`; and the same two with the noise of the cell's own carrier counted, `kSignDoubtCarrier`,
-> `kLevelDoubtCarrier`), and `decode_rows` with a `Hide` (`blocks.h`) counts, as it parses a block, what its doubted
-> bits would do to it if wrong, and shows a block they would damage much as it was last shown, from the cells the
-> `Hide` keeps of it: a luma block with its unit's colour for at most two frames in a row, a colour block by itself
-> for four, instead of drawing it for a frame from wrong bits. Without them both, the decoder is as it was. The
-> measurements are in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
+> bits, which of them are in doubt (`doubt.h`: by the symbol's noise and the cell's own carrier's), and `decode_rows` with
+> a `Hide` (`blocks.h`, `block_repair.h`) shows a block that has such bits and breaks off from the blocks around it
+> another way where that fits better: read again with one doubted bit turned, or as it was last shown, from the cells the
+> `Hide` keeps of it, for at most four frames in a row. Without them both, the decoder is as it was. The measurements are
+> in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
 
 # kepyur-hd native decoder
 
@@ -366,8 +369,8 @@ Watching runs on five threads: the DSP thread unpacks banks (int16 = LA × 16, a
 front-end thread (kept on the fastest core when one core is faster than all the others, as the phone's X925; left
 to the scheduler when several are alike, as on a Quest; `Radio::set_pin`, in the app `--ei pin 1|0|-1`) finds and corrects each symbol
 (`FrontEnd::push_sync`), the equalizer thread makes each frame's picture stream from the symbols
-(`FrontEnd::equalize`), the decode thread and a helper turn it into RGBX (each takes the next picture row not yet
-taken, `decode_rows`; `decode_load` is the decode thread's time per frame). The USB stream thread runs at nice −19,
+(`FrontEnd::equalize`), the decode thread and a helper turn it into RGBX (each takes the next ten picture rows not
+yet taken, `decode_rows`; `decode_load` is the decode thread's time per frame). The USB stream thread runs at nice −19,
 the others at −10. Each queue drops its oldest entry when full
 (`fe_dropped`, `eq_dropped`, `decode_dropped`), never waits; after a dropped batch of symbols the equalizer gives
 up the frame in progress and waits for the next frame start.

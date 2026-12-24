@@ -1,6 +1,6 @@
 // fpvDROID HDZero: eight streams side by side, one number of each to a vector, in the arithmetic the machine has. The
-// resampler (resample.cpp), the FFT (fft.cpp) and the front end's work on a symbol (symbol.cpp) are written once over
-// either:
+// resampler (resample.cpp), the FFT (fft.cpp), the front end's work on a symbol (symbol.cpp) and the picture's inverse
+// DCT (block_pixels.h) are written once over either:
 //   Eight16  16-bit floats (IEEE half precision: 11 bits and an exponent), the eight in one NEON register, on an arm64
 //            core that has the arithmetic: the decoder's Lanes16 (../lanes.h) and what the samples need beside it.
 //            Elsewhere, for the tests, 32-bit floats rounded to 16 bits after every step.
@@ -131,6 +131,21 @@ template <bool ROUNDED> struct Fours {
     if constexpr (ROUNDED) return {no_number(a), no_number(b)};
     else return {a, b};
   }
+  KP_LANE_FN static V narrow(f4 a, f4 b) { return kept({a, b}); }  // (from 32-bit floats)
+  // as 16-bit whole numbers of 1 / 2^BITS: the nearest, wrapped past 16 bits (a float `over` over x holds it in such
+  // steps, so the sum's low 16 bits are the number wanted: no conversion); ROUNDED: as Eight16 has them
+  template <int BITS> KP_LANE_FN static w8 fixed(V v) {
+    const auto one = [](f4 x) KP_LANE_FN {
+      if constexpr (ROUNDED) {
+        const f4 q = x * float(1 << BITS), least = f4{} - 32768.0f, most = f4{} + 32767.0f;
+        return reinterpret_cast<w8>(__builtin_convertvector(q < least ? least : q > most ? most : q, i4));
+      } else {
+        constexpr float over = 1.5f * float(1 << (23 - BITS));
+        return reinterpret_cast<w8>(x + over);
+      }
+    };
+    return __builtin_shufflevector(one(v.a), one(v.b), 0, 2, 4, 6, 8, 10, 12, 14);
+  }
   // each lane held to +-most
   KP_LANE_FN static V held(V v, float most) {
     const f4 hi = L4::all(most);
@@ -182,6 +197,10 @@ struct Eight16 : kp::Lanes16 {
   }
   KP_LANE_FN static w8 bits(V v) { return reinterpret_cast<w8>(v); }
   KP_LANE_FN static V of_bits(w8 v) { return reinterpret_cast<V>(v); }
+  KP_LANE_FN static V narrow(f4 a, f4 b) { return of_bits(to_halves(a, b)); }
+  template <int BITS> KP_LANE_FN static w8 fixed(V v) {  // (one instruction: towards 0, held to 16 bits)
+    return __builtin_convertvector(v * _Float16(1 << BITS), w8);
+  }
   KP_LANE_FN static V held(V v, float most) { return kp::vmin(kp::vmax(v, all(-most)), all(most)); }
   KP_LANE_FN static V firsts(V x, V y) { return __builtin_shufflevector(x, y, 0, 1, 2, 3, 8, 9, 10, 11); }
   KP_LANE_FN static V lasts(V x, V y) { return __builtin_shufflevector(x, y, 4, 5, 6, 7, 12, 13, 14, 15); }

@@ -287,6 +287,12 @@ if(NOT ANDROID)
   target_link_libraries(kp_hdz_samples_tests PRIVATE hdz_dsp)
   target_compile_options(kp_hdz_samples_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(hdz_samples kp_hdz_samples_tests)
+  # ... and its block decoder by itself, against the block format read plainly
+  add_executable(kp_hdz_blocks_tests tests/hdz_blocks_tests.cpp)
+  target_include_directories(kp_hdz_blocks_tests PRIVATE tools)
+  target_link_libraries(kp_hdz_blocks_tests PRIVATE hdz_dsp)
+  target_compile_options(kp_hdz_blocks_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME hdz_blocks COMMAND kp_hdz_blocks_tests)
   # ... and its blocks received badly, hidden
   add_executable(kp_hdz_hide_tests tests/hdz_hide_tests.cpp)
   target_include_directories(kp_hdz_hide_tests PRIVATE tools)

@@ -130,7 +130,7 @@ static void the_picture() {
 // 255.
 static void the_pixels_and_their_clip() {
   static const float ys[] = {-42, 0, 128, 255, 298}, cs[] = {-133, 0, 133};
-  // pattern k of the 8-point DCT at sample place n (blocks.cpp Dct); the colour's 8 samples a row lie at the luma's
+  // pattern k of the 8-point DCT at sample place n (block_pixels.h Dct); the colour's 8 samples a row lie at the luma's
   // places (m - 0.5) / 2
   const auto basis = [](int k, double n) {
     return std::sqrt(2.0 / 8) * std::cos(M_PI * (n + 0.5) * k / 8) / (k ? 1 : std::sqrt(2.0));
@@ -142,7 +142,7 @@ static void the_pixels_and_their_clip() {
              level1[2] * b(2, i) * b(0, n);
     }
   };
-  // A level-1 value (blocks.cpp luma, chroma): a size s of `step`, and a size of 0 by its sign +zp or -zm.
+  // A level-1 value (block_code.h luma, chroma): a size s of `step`, and a size of 0 by its sign +zp or -zm.
   const auto level1 = [](int s, bool neg, double step, double zp, double zm) {
     const double v = s ? s * step : neg ? zm : zp;
     return neg ? -v : v;

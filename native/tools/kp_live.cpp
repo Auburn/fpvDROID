@@ -12,7 +12,8 @@
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
 //   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)
-//   KP_HDZ_FLOATS=16|32: what HDZero's work on the samples counts in (dsp/hdz/arithmetic.h; by default the machine's)
+//   KP_HDZ_FLOATS=16|32: what HDZero's work on the samples and the blocks' inverse DCT count in (dsp/hdz/arithmetic.h;
+//   by default the machine's)
 #include <atomic>
 #include <chrono>
 #include <csignal>

@@ -170,7 +170,7 @@
     <string name="hdzero_osd">Show OSD</string>
     <string name="hdzero_osd_detail">MSP overlay</string>
     <string name="hdzero_hide">Hide bad blocks</string>
-    <string name="hdzero_hide_detail">Corrupted video blocks show the block from the previous frame. Off saves processing</string>
+    <string name="hdzero_hide_detail">Corrupted video blocks are repaired to fit the picture around them, or show the previous frame. Off saves processing</string>
 
     <!-- ======================================================================== Signal tab -->
     <string name="sample_rate">SDR sample rate MS/s</string>

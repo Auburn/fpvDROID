@@ -100,10 +100,13 @@ constexpr int TAIL_END = 2;  // the next frame's symbol that brings a frame's la
 
 // A kind of unit (16 x 8 pixels): its cells, two luma blocks of `luma` (8 x 8 pixels each), then its colour's two
 // halves (Cb, Cr) of `chroma`. A block's stream bits are 4 a cell; what its fields ask past them reads as zeros
-// (blocks.cpp).
+// (block_code.h).
 struct Unit {
   int luma, chroma;
   constexpr int cells() const { return 2 * (luma + chroma); }
+  // Its four blocks as their cells lie, 0 and 1 the luma's two, 2 Cb, 3 Cr: the cells of block b, and where they begin.
+  constexpr int block(int b) const { return b < 2 ? luma : chroma; }
+  constexpr int block_at(int b) const { return b < 2 ? b * luma : 2 * luma + (b - 2) * chroma; }
   constexpr bool operator==(const Unit &) const = default;
 };
 // The kinds there are (the VTX's encoder register 0x21 is half a unit's cells): 62 cells (720p60, 540p90 crop,

@@ -100,8 +100,8 @@ class FrontEnd {
   // adapter's is kDcCornerHz); 0: none to undo (samples that never went through the adapter).
   explicit FrontEnd(double offset_hz = -1.98e6, int antennas = 1, Band band = Band::Wide, double dc_corner_hz = 0);
   // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
-  // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
-  // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
+  // and above them which of those are to be doubted (doubt.h; set_doubt), only for frames whose preamble and whole
+  // picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
   // and one whose symbols say another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
   // end settles on its first few frames' mode; after that another takes a second or two, so a VTX set to another
@@ -132,9 +132,8 @@ class FrontEnd {
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen (but not in the Hide's
   // memory: blocks.h HideState). The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
-  // Each cell's doubts (kSignDoubt, kLevelDoubt and the carrier's two) worked out and given with it (on), or none
-  // (the default: blocks.h Hide is what takes them, and they cost the equalizer about a fifth more). The equalizer's side,
-  // from the next picture symbol.
+  // Each cell's doubts (doubt.h) worked out and given with it (on), or none (the default: blocks.h Hide is what takes
+  // them, and they cost the equalizer about a fifth more). The equalizer's side, from the next picture symbol.
   void set_doubt(bool on) { doubt_ = on; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }

@@ -98,7 +98,7 @@ after a bright one is not stretched. It learns from a clean signal only, so nois
 | Setting | What it does | Default |
 |---|---|---|
 | Show OSD | The flight controller's OSD over an HDZero picture | On |
-| Hide bad blocks | Corrupted blocks show the previous frame for a frame or two, instead of flashing. Off saves processing | On |
+| Hide bad blocks | Corrupted blocks are repaired to fit the picture around them, or show the previous frame, instead of flashing. Off saves processing | On |
 
 ## Signal tab
 
