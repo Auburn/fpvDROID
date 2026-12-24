@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "carrier_strength.h"
 #include "carrier_track.h"
 #include "cases.h"
 #include "channel_filter.h"
@@ -496,6 +497,84 @@ static void the_filter_moves_while_it_is_followed() {
 #endif
 }
 
+// How strong the carrier is said to be: as strong as it is, to a dB, beside a transmitter of five times its power as
+// well (by what the channel filter takes off alone there was none then, and every block noise more than signal),
+// through bursts of interference far louder than it (30 us; by the envelope of a whole chunk each hid the carrier for
+// all of its chunk) and with its level going up in steps; and that there is none where there is noise alone, or that
+// other one. Of the samples the bursts' are marked, and next to no others.
+template <class N> static void strengths(const char *in) {
+  struct Link {
+    const char *with;
+    double cnr;  // (-99: no carrier)
+    bool other = false, bursts = false, steps = false;
+  };
+  constexpr Link kLinks[] = {
+      {"noise alone", 5},
+      {"noise alone", 12},
+      {"nothing of ours", -99},
+      {"another beside it", 5, true},
+      {"another beside it", 12, true},
+      {"another, and nothing of ours", -99, true},
+      {"bursts", 12, false, true},
+      {"another beside it and bursts", 5, true, true},
+      {"another beside it and bursts", 12, true, true},
+      {"its level in steps", 12, false, false, true},
+      {"another beside it and its level in steps", 12, true, false, true},
+  };
+  const Signal sent = shapes(0.03);
+  constexpr int kChunk = 2048, kFront = 64, kEvery = 24000, kBurst = 600, kLate = kTrackDelay + kFirHistory / 2;
+  float taps[kFirTaps];
+  ChannelFilter::taps(9, kFs, taps);
+  EvenFir<N> fir;
+  fir.set(taps);
+  for (const Link &l : kLinks) {
+    CarrierStrength s(kFs, kTrackDelay);
+    using Row = WithHistory<typename N::T, kFront>;
+    Row x[2] = {Row(kChunk + 64), Row(kChunk + 64)}, y[2] = {x[0], x[1]};
+    Noise noise{84};
+    const double quiet = 6 * std::sqrt(std::pow(10, -std::max(l.cnr, 5.) / 10));
+    double ph = 0, by = 0, db = 0, chunks = 0, marked[2] = {}, n[2] = {};  // (outside a burst, and in one)
+    s.begin();
+    for (size_t at = 0; at + kChunk <= sent.d.size(); at += kChunk) {
+      typename N::T *r = x[0].next(kChunk), *q = x[1].next(kChunk), *fr = y[0].next(kChunk), *fq = y[1].next(kChunk);
+      for (int i = 0; i < kChunk; i++) {
+        const size_t k = at + static_cast<size_t>(i);
+        ph = std::remainder(ph + 2 * M_PI * sent.d[k] * 1e6 / kFs, 2 * M_PI);
+        by = std::remainder(by + 2 * M_PI * (9 + 0.8 * std::sin(1e-3 * static_cast<double>(k))) * 1e6 / kFs, 2 * M_PI);
+        const auto [nr, nq] = noise.normal2(l.bursts && k % kEvery < kBurst ? 18 : quiet);
+        const double size = l.cnr < 0 ? 0 : l.steps && k % 4000 < 800 ? 15 : 6, much = l.other ? 6 * std::sqrt(5.) : 0;
+        r[i] = N::from(size * std::cos(ph) + much * std::cos(by) + nr);
+        q[i] = N::from(size * std::sin(ph) + much * std::sin(by) + nq);
+      }
+      fir.run(r, kChunk, fr), fir.run(q, kChunk, fq);
+      s.measure<N>({fr, fq}, {r - kFirHistory / 2, q - kFirHistory / 2}, kChunk, taps);
+      if (at < 10 * kChunk) continue;
+      db += s.db(), chunks++;
+      for (int i = 0; i < kChunk; i++) {
+        // (a mark is two blocks': those that have samples of either side are left out)
+        const size_t k = (at + static_cast<size_t>(i) - kLate) % kEvery;
+        if (!l.bursts || (k > kBurst + 128 && k < kEvery - 128)) marked[0] += s.noisy()[i], n[0]++;
+        else if (k > 128 && k < kBurst - 128) marked[1] += s.noisy()[i], n[1]++;
+      }
+    }
+    const double clear = marked[0] / n[0], burst = l.bursts ? marked[1] / n[1] : 1;
+    const bool ok =
+        l.cnr < 0 ? s.none() : !s.none() && std::fabs(db / chunks - l.cnr) < 1 && clear < 0.02 && burst > 0.95;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr,
+                   "  %.0f dB over the noise, %s%s: said to be %.1f dB%s; marked: %.1f %%, of the bursts %.0f %%\n",
+                   l.cnr, l.with, in, db / chunks, s.none() ? " and none" : "", 100 * clear,
+                   l.bursts ? 100 * burst : 0);
+  }
+}
+static void it_knows_how_strong_the_carrier_is() {
+  strengths<Lanes32>("");
+#if defined(__aarch64__)
+  if (half::cpu_has_fp16()) strengths<Lanes16>(", in 16-bit floats");
+#endif
+}
+
 // The same at 40 MS/s, and there in 16-bit floats, where the core has them: the
 // picture of a weak signal is as near to the one sent as at 20, and in 16-bit floats what it is in 32-bit ones, to a
 // level or so.
@@ -552,6 +631,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_burst_spoils_no_lines_after_it),
     KP_CASE(samples_lost_while_it_is_followed),
     KP_CASE(the_filter_moves_while_it_is_followed),
+    KP_CASE(it_knows_how_strong_the_carrier_is),
     KP_CASE(a_burst_is_known_by_the_block_it_is_in),
     KP_CASE(the_same_at_40_in_either_arithmetic),
 };

@@ -165,9 +165,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   through a narrower filter. Shapes and lines come out of the static, down to about 0 dB. Between 6 and 9 dB fine
   detail goes with the noise: OSD letters keep two thirds of their contrast. It leaves off where there is no carrier at
   all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
-  for Hide static rows. MEASURED (2026-12-23, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75):
-  311 in a deep fade, 240 at 5 dB, 103 on a strong signal, where it is not at work. Demodulating has a thread of its own
-  (`native/radio/analog_watch.h`). Two more are about the delay itself. **Max screen Hz**
+  for Hide static rows. How strong the carrier is it reads off the noise beside the channel or, where a strong
+  transmitter is there, off the signal's own envelope (`native/dsp/carrier_strength.h`). MEASURED (2026-12-24, LG G7,
+  40 MS/s, ms of demod() per second of signal on a Cortex-A75): 320 in a deep fade, 246 at 5 dB, 104 on a strong
+  signal, where it is not at work. Demodulating has a thread of its own (`native/radio/analog_watch.h`). Two more are
+  about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
