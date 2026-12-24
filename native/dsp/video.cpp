@@ -47,13 +47,11 @@ namespace kp {
 // frame (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the rows come in.
 class Decoder final : public AnalogDecoder {
 public:
-  Decoder(double fs, FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
-          const std::atomic<PictureOpts> &picture)
-      : fs(fs), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
-        drawer(o.width, fs, filter_colour),
-        sep(LineSeparator::make(fs, o.width, filter_colour, o.half_floats && half::cpu_has_fp16())),
+  Decoder(FrameSink sink, PictureKeeper keep, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
+      : o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs), drawer(kPictureWidth, fs, filter_colour),
+        sep(LineSeparator::make(filter_colour, o.half_floats && half::cpu_has_fp16())),
         filt(fs, o.colour), snap(filt), clock(fs), flip(fs),
-        out(o.width, o.fields, std::move(sink), std::move(keep)), torn(fs),
+        out(kPictureWidth, o.fields, std::move(sink), std::move(keep)), torn(fs),
         pic_levels(fs), strays(fs), hold(fs, o.coast ? o.coast_s : 0) {
     acq.resize(static_cast<size_t>(fs * kAcqS));
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -180,7 +178,7 @@ public:
   }
 
 private:
-  double fs;
+  static constexpr double fs = kDecoderFs;
   DecoderOpts o;
   const std::atomic<PictureOpts> &picture;
   PictureOpts pic;  // ... as of the start of the line being received (refresh_switches)
@@ -650,6 +648,9 @@ private:
   // Which line of the field's picture the line in hand is, and whether that is one of them.
   int64_t picture_line() const { return line_idx - field_line0 - std_->window.first_line; }
   bool in_picture(int64_t k) const { return k >= 0 && k < std_->window.lines; }
+  // Row k of the picture is drawn: but for the last ones, which are black in the frame. (So are the first, but what runs
+  // on from row to row comes down through them.)
+  bool to_draw(int64_t k) const { return k >= 0 && k < std_->window.lit_to; }
 
   // A line has ended (ls: its start; locked: its hsync was found; own: the levels of its sync, where they are not
   // the kept ones). It is measured, then its burst, and it is drawn: through the notch chain, or with the comb filter
@@ -686,6 +687,7 @@ private:
   // be that line for the next, and its row keeps the picture before, as theirs do.
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
+    if (!to_draw(l.k)) return;
     drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, filt.cdel(), pic_levels.drawn());
     row_drawn(l.k);
   }
@@ -699,7 +701,7 @@ private:
     if (picture) sep->refer(colour(sep->take(R, l.ls, at, l.scale), locked));
     else sep->pass(at);
     const int64_t above = l.k - sep->lag();
-    if (!in_picture(above)) return;
+    if (!to_draw(above)) return;
     if (was_lost(sep->lag())) sep->lost_row(l.field, above);
     else if (sep->draw(row_to_draw(above), pic_levels.drawn())) row_drawn(above);
   }
@@ -926,9 +928,9 @@ private:
   }
 };
 
-std::unique_ptr<AnalogDecoder> AnalogDecoder::make(double fs, FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
+std::unique_ptr<AnalogDecoder> AnalogDecoder::make(FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
                                                    const std::atomic<PictureOpts> &picture) {
-  return std::make_unique<Decoder>(fs, std::move(sink), std::move(keep), o, picture);
+  return std::make_unique<Decoder>(std::move(sink), std::move(keep), o, picture);
 }
 
 }  // namespace kp

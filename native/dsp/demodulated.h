@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "video_std.h"
+
 namespace kp {
 
 // How a block of the stream follows on from the one before it.
@@ -19,9 +21,9 @@ struct StreamCut {
     gap |= before.gap;
   }
   // Whether it tears the picture: a gap, or more lost than kLostMostS (six fields), which is no stutter of the stream but
-  // an outage. The stream is then joined over it, and the decoder told that it may go on anywhere. fs: of the output.
+  // an outage. The stream is then joined over it, and the decoder told that it may go on anywhere.
   static constexpr double kLostMostS = 0.1;
-  bool torn(double fs) const { return gap || static_cast<double>(lost) > kLostMostS * fs; }
+  bool torn() const { return gap || static_cast<double>(lost) > kLostMostS * kDecoderFs; }
 };
 
 struct Demodulated {
@@ -31,7 +33,7 @@ struct Demodulated {
   };
   static constexpr size_t kMark = 32;
 
-  std::vector<float> d = {};  // the discriminator's output, MHz, at FrontEnd::fs_demod()
+  std::vector<float> d = {};  // the discriminator's output, MHz, kDecoderFs of them a second
   // For every kMark of d, are they noise more than signal (1) or not (0): what the carrier follower knows of a dropout
   // or a burst of interference, which its output does not show (carrier_strength.h). Empty: not known. (It goes with
   // its block: kept in the front end for decode(), it was a later block's, and with the decoder 4 blocks behind 3.6

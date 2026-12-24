@@ -75,7 +75,9 @@ static void lost_banks_keep_the_grid() {
                                 PictureOpts{.comb = true, .smooth_lines = true, .hold_torn = true}}) {
       const Signal s = still_stripes(1.0, *tv);
       const Watched clean_w = watched(s, p), lost = banks_lost(s, p, true), joined = banks_lost(s, p, false);
-      const bool same = same_but_for_kept(clean_w.pics, lost.pics, 0, kPllJitter, p.smooth_lines);
+      // (with smooth lines a line made up may lie further off, by as much as its rows moved by that)
+      const int within = p.smooth_lines ? 3 * kPllJitter : kPllJitter;
+      const bool same = same_but_for_kept(clean_w.pics, lost.pics, 0, within, p.smooth_lines);
       const bool ok = lost.st.rephases == 0 && lost.st.acquisitions == 1 && lost.st.losses == 0 &&
                       lost.st.fields == clean_w.st.fields && lost.st.lines_lost > 0 && same && joined.st.rephases > 20;
       CHECK(ok);

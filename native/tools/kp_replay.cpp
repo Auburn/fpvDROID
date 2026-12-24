@@ -13,7 +13,8 @@
 //   filter, smooth lines, hold torn lines, auto levels, noise filter, weak signal recovery).
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
-//   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
+//   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json: 40e6, 20e6
+//   or 5e6 (FrontEnd::takes).
 //   One of the app's recordings (recording.h; an IQ capture from its Signal tab, NAME.zip unzipped): NAME.pk48 is
 //   path A, NAME_b.pk48 path B (iq_file.h). Path B of one made by 1.1.0 or before (NAME_b.cs16) has no .json of
 //   its own: path A's, NAME.json.
@@ -262,7 +263,12 @@ int main(int argc, char **argv) {
   if (!meta.found)
     std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", meta.file.c_str(),
                  fs_asked / 1e6);
-  const double fs = meta.fs;
+  const double fs = meta.fs, fs_dec = as20 ? fs / 2 : fs;
+  if (!FrontEnd::takes(fs) || !FrontEnd::takes(fs_dec)) {
+    std::fprintf(stderr, "%s has %g MS/s%s: the front end takes 40, 20 or 5\n", file.c_str(), fs / 1e6,
+                 as20 ? " (--as20: half of that)" : "");
+    return 2;
+  }
   IqFile f;
   if (!f.open(file)) {
     std::perror(file.c_str());
@@ -351,7 +357,6 @@ int main(int argc, char **argv) {
 
   // ---- decode ----
   Adapter20 adapter20;
-  const double fs_dec = as20 ? fs / 2 : fs;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {
     fw = fr.width;
@@ -470,7 +475,7 @@ int main(int argc, char **argv) {
     if (!n) break;
     // the samples missing before this block, to the decoder as discriminator output (--joined: none)
     const StreamCut cut = {
-        .lost = joined ? 0 : static_cast<uint64_t>(std::llround(static_cast<double>(lost) * fe.fs_demod() / fs))};
+        .lost = joined ? 0 : static_cast<uint64_t>(std::llround(static_cast<double>(lost) * kDecoderFs / fs))};
     lost = 0;
     if (flash != 0)
       for (size_t i = 0; i < n; i++) {

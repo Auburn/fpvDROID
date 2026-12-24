@@ -85,7 +85,7 @@ void AnalogWatch::decode_loop() {
     Demodulated b;
     if (!_blocks.pop(b, kPopMs, _stop)) continue;
     const auto ta = Clock::now();
-    if (b.cut.torn(_fe.fs_demod())) _gate.gap(now_ms());  // the frame this block is in, and the next while it re-phases
+    if (b.cut.torn()) _gate.gap(now_ms());  // the frame this block is in, and the next while it re-phases
     _fe.decode(b);
     _blocks.recycle(std::move(b));
     load.add(since_s(ta));

@@ -85,8 +85,9 @@ static void a_burst_shows_the_rows_before() {
       return n;
     };
     const int apart_torn = apart(torn.pics), apart_held = apart(held.pics);
-    const bool ok = apart_torn >= 12 * bursts && apart_held <= 2 * bursts && held.st.rows_held > 0 &&
-                    torn.pics.size() == held.pics.size();
+    // (with smooth lines, the lines made up between two torn ones are not counted: rows_apart)
+    const bool ok = apart_torn >= (base.smooth_lines ? 7 : 12) * bursts && apart_held <= 2 * bursts &&
+                    held.st.rows_held > 0 && torn.pics.size() == held.pics.size();
     CHECK(ok);
     if (shown(ok))
       std::fprintf(stderr, "  %d bursts (comb %d, smooth %d): rows apart from the clean picture %d torn, %d held; rows "
@@ -124,11 +125,14 @@ static void a_held_row_is_the_last_picture_shown() {
 }
 
 // The frames by themselves (FieldFrames), their fields of noise with rows held, never reached or both, in runs and
-// alone: a frame line of such rows alone is the picture before's to the byte, and any other is what the field makes
-// by itself with the picture before's lines in the places of such rows; and the pictures are the same whole or in
-// strips, kept by a keeper or not.
+// alone: a frame line of such rows alone is the picture before's to the byte, and any other is what the field's rows
+// that are drawn make over the picture before; and the pictures are the same whole or in strips, kept by a keeper or
+// not. The lines over and under them are black (PictureWindow::lit_from), whatever was drawn for them and whatever the
+// keeper's spare had there.
 static void rows_not_drawn_stay_as_shown() {
-  constexpr int W = 64, A = kNtsc.window.lines, H = 2 * A;
+  constexpr PictureWindow kWindow = kNtsc.window;
+  // (the rows that are not black, and their lines)
+  constexpr int W = 64, kTop = kWindow.lit_from, A = kWindow.lit_to - kTop, H = 2 * A;
   constexpr size_t kRowB = W * 4;
   using Px = std::vector<uint8_t>;
   for (const bool smooth : {false, true}) {
@@ -140,31 +144,39 @@ static void rows_not_drawn_stay_as_shown() {
     };
     const auto run = [&](bool strips, bool keeper) {
       std::vector<Px> pics;
-      PictureBuffer spare = std::make_shared<Px>(static_cast<size_t>(W) * H * 4, uint8_t{0x77});
+      bool black = true;
+      PictureBuffer spare = std::make_shared<Px>(kRowB * kWindow.frame_lines(), uint8_t{0x77});
       const PictureKeeper keep = [&](const Frame &, PictureBuffer &b) { std::swap(b, spare); };
       FieldFrames out(W, true, [&](const Frame &f) {
-        if (f.finished()) pics.emplace_back(f.data, f.data + static_cast<size_t>(W) * H * 4);
+        if (!f.finished()) return;
+        const uint8_t *px = f.data + 2 * kTop * kRowB, *end = px + H * kRowB;
+        pics.emplace_back(px, end);
+        for (const uint8_t *b = f.data; b < f.data + kRowB * f.height; b += b + 1 == px ? H * kRowB + 1 : 1)
+          black &= *b == ((b - f.data) % 4 == 3 ? 0xff : 0);
       }, keeper ? keep : PictureKeeper{});
       out.set_std(kNtsc);
       const PictureOpts p{.smooth_lines = smooth, .strips = strips};
       Noise nz{0xf1e1d};
       for (int n = 0; n < 24; n++) {
         out.begin(n % 2, p);
-        for (int r = 0; r < A; r++) {
+        for (int k = 0; k < kWindow.lines; k++) {
+          const int r = k - kTop;
           uint32_t px[W];
-          for (uint32_t &x : px) x = static_cast<uint32_t>(nz.uniform() * 4294967295.0);
+          if (r < 0 || r >= A) std::fill(px, px + W, 0x12345678u);
+          else for (uint32_t &x : px) x = static_cast<uint32_t>(nz.uniform() * 4294967295.0);
           if (!drawn(n, r) && r % 3 == 0) continue;  // (its line never came; or else held)
-          std::copy(px, px + W, out.row(r, !drawn(n, r)));
-          out.drawn(r, 0, p);
+          std::copy(px, px + W, out.row(k, !drawn(n, r)));
+          out.drawn(k, 0, p);
         }
       }
       out.begin(0, p);
+      CHECK(black);
       return pics;
     };
     const std::vector<Px> whole = run(false, false);
     CHECK(whole.size() == 24);
     CHECK(run(true, false) == whole && run(false, true) == whole && run(true, true) == whole);
-    // ... against each field made into a frame by itself, the picture before's line in each row not drawn
+    // ... against each field made into a frame here, over the picture before
     Noise nz{0xf1e1d};
     Deinterlacer lines;
     int kept = 0, made = 0, mixed = 0, wrong = 0;
@@ -175,11 +187,11 @@ static void rows_not_drawn_stay_as_shown() {
         std::copy_n(reinterpret_cast<const uint8_t *>(&x), 4, field.data() + i);
       }
       const bool upper = n % 2 == 1;
-      for (int r = 0; r < A && n > 0; r++)
-        if (!drawn(n, r)) std::copy_n(whole[n - 1].data() + (2 * r + !upper) * kRowB, kRowB, field.data() + r * kRowB);
-      const std::vector<uint8_t> all(A, 1);
-      if (smooth) lines.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, H);
-      else double_lines(field.data(), all.data(), W, A, frame.data(), 0, H);
+      Px rows(A);
+      for (int r = 0; r < A; r++) rows[r] = drawn(n, r);
+      if (n > 0) frame = whole[n - 1];
+      if (smooth) lines.smooth(field.data(), rows.data(), upper, W, A, frame.data(), 0, H);
+      else double_lines(field.data(), rows.data(), W, A, frame.data(), 0, H);
       for (int y = 0; y < H; y++) {
         const int r = y / 2;
         const bool own = (y % 2 == 0) == upper;

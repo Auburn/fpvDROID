@@ -207,6 +207,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_torn_lines_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_torn_lines_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(torn_lines kp_torn_lines_tests)
+  # ... and its lines made up between a field's (Smooth lines), on fields the test makes
+  add_executable(kp_smooth_lines_tests tests/smooth_lines_tests.cpp)
+  target_link_libraries(kp_smooth_lines_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_smooth_lines_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(smooth_lines kp_smooth_lines_tests)
   # ... and the picture's black and white points by themselves (Auto levels), on a line the test makes
   add_executable(kp_picture_levels_tests tests/picture_levels_tests.cpp)
   target_link_libraries(kp_picture_levels_tests PRIVATE fpvdroid_dsp)

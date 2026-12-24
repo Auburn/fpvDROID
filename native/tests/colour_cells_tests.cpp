@@ -14,37 +14,37 @@
 #include "colour_cells.h"
 #include "decoder_tests.h"
 
-constexpr int kWidth = 720, kRows = 240, kBefore = 72, kAfter = 24;  // (the separator's margins)
+constexpr int kWidth = 720, kRows = 240, kBefore = 56, kAfter = 24;  // (the separator's margins)
 constexpr float kScale = 0.8f;  // the row's units to U and V's
 
 // Fields of a picture whose colour is at(field, row, x) (U and V), with noise of rms sd on each of the two, of so many
-// pixels' width: as the colour filter leaves it, 5 pixels alike. What comes out of field f is in u, v.
+// pixels' width: as the colour filter leaves it, 5 pixels alike. The cells have every second pixel of it.
 struct Fields {
   ColourCells<Lanes32> cells;
   Noise noise{0x9e3779b97f4a7c15ull};
   std::function<cf(int, int, int)> at;
   double sd;
   int field = 0;
-  std::vector<cf> out;    // the picture's rows as they were drawn, U and V
+  std::vector<cf> out;    // the picture's rows as they were drawn, U and V, at every second pixel
   Fields(std::function<cf(int, int, int)> at_, double sd_) : at(std::move(at_)), sd(sd_), out(kWidth * kRows) {
     cells.set_width(kWidth);
   }
   void next() {
-    std::vector<float> u(kBefore + kWidth + kAfter), v(u.size());
+    std::vector<float> u((kBefore + kWidth + kAfter) / 2), v(u.size());
     for (int k = 0; k < kRows; k++) {
       cf n{};
-      for (size_t i = 0; i < u.size(); i++) {
+      for (size_t i = 0; i < 2 * u.size(); i++) {
         if (i % 5 == 0) {
           const auto [a, b] = noise.normal2(sd);
           n = cf(static_cast<float>(a), static_cast<float>(b));
         }
         const cf z = (at(field, k, static_cast<int>(i) - kBefore) + n) / kScale;
-        u[i] = z.real(), v[i] = z.imag();
+        if (i % 2 == 0) u[i / 2] = z.real(), v[i / 2] = z.imag();
       }
-      cells.smooth(&u[kBefore], &v[kBefore], kScale, static_cast<float>(2 * sd * sd / (kScale * kScale)),
+      cells.smooth(&u[kBefore / 2], &v[kBefore / 2], kScale, static_cast<float>(2 * sd * sd / (kScale * kScale)),
                    static_cast<uint64_t>(field) + 1, k, k > 0);
-      for (int x = 0; x < kWidth; x++)
-        out[static_cast<size_t>(k) * kWidth + x] = kScale * cf(u[kBefore + x], v[kBefore + x]);
+      for (int x = 0; x < kWidth; x += 2)
+        out[static_cast<size_t>(k) * kWidth + x] = kScale * cf(u[(kBefore + x) / 2], v[(kBefore + x) / 2]);
     }
     field++;
   }
@@ -53,14 +53,14 @@ struct Fields {
              int x1 = kWidth) const {
     double sum = 0;
     for (int k = row0; k < row1; k++)
-      for (int x = x0; x < x1; x++) sum += std::norm(out[static_cast<size_t>(k) * kWidth + x] - want(k, x));
-    return std::sqrt(sum / ((row1 - row0) * (x1 - x0)));
+      for (int x = x0; x < x1; x += 2) sum += std::norm(out[static_cast<size_t>(k) * kWidth + x] - want(k, x));
+    return std::sqrt(sum / ((row1 - row0) * (x1 - x0) / 2));
   }
   cf mean(int row0, int row1, int x0, int x1) const {
     cf sum{};
     for (int k = row0; k < row1; k++)
-      for (int x = x0; x < x1; x++) sum += out[static_cast<size_t>(k) * kWidth + x];
-    return sum / static_cast<float>((row1 - row0) * (x1 - x0));
+      for (int x = x0; x < x1; x += 2) sum += out[static_cast<size_t>(k) * kWidth + x];
+    return sum / static_cast<float>((row1 - row0) * (x1 - x0) / 2);
   }
 };
 

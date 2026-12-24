@@ -10,10 +10,10 @@ namespace kp {
 
 namespace {
 constexpr float kFold = 5.f;       // MHz: what a sample's frequency is known but for multiples of
-constexpr double kNtsc = 5e6 * 63.5556e-6, kPal = 5e6 * 64e-6;  // a line, samples
+constexpr double kNtscLine = kNtsc.T_us * 1e-6 * Unfolder::kFs, kPalLine = kPal.T_us * 1e-6 * Unfolder::kFs;  // samples
 // acquire() wants the sync on one line of places, at one level, in kParts stretches of kLines lines each
 constexpr int kLines = 48, kParts = 3;
-constexpr size_t kLook = static_cast<size_t>(kPal * kLines * kParts) + 400;  // samples it looks at
+constexpr size_t kLook = static_cast<size_t>(kPalLine * kLines * kParts) + 400;  // samples it looks at
 // What settle() goes by, MHz and what each costs (what they are worth: native/tests/unfold_tests.cpp, and
 // docs/development.md, "Video over a USB 2 link")
 constexpr float kStep = 0.8f, kStepMost = 2.5f;  // a step from sample to sample, by the MHz, and its most
@@ -111,7 +111,7 @@ bool Unfolder::acquire() {
   _tried = end - kLook / 2;
   _st.surveys++;
   double best = 0;
-  for (const double nominal : {kNtsc, kPal}) {
+  for (const double nominal : {kNtscLine, kPalLine}) {
     Found f[kParts];
     const size_t part = static_cast<size_t>(std::lround(nominal * kLines));
     float sure = 1;

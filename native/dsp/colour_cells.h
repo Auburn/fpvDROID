@@ -3,7 +3,7 @@
 //
 // Coloured snow is as fine as the colour filter lets it be, a megahertz and more across, and another on every line
 // and in every field. The picture's colours change slowly along a row, from row to row and from field to field. So
-// the colour is taken in cells of kCell pixels, the mean over kWindow pixels about each cell's start, and each cell
+// the colour is taken in cells of 8 pixels, the mean over 24 pixels about each cell's start, and each cell
 // is followed by a Kalman filter, down the field and from the last field to this one: what the row above and the last
 // field have there, each for as much as it is still worth, and the row's own for as much as its noise leaves of it.
 // The colour is drawn as a straight line from each cell to the next, paler where even all of that together is unsure.
@@ -29,15 +29,15 @@ template <typename N> class ColourCells {
 public:
   // width: the picture's pixels. Everything is forgotten.
   void set_width(int width);
-  // Row k of a field, in its turn: its colour u, v, from the picture's first pixel on, in place. There are to be
-  // kWindow / 2 pixels of the line before that one, and kWindow after the last. scale: from the row's units to U and
-  // V's, black to white; noise: the colour path's noise, a pixel (the row's units, mean square). field: which one it
-  // is, counted from 1, the ones that did not come here too (a clean signal's: what a row had before those is as old as
-  // it is). runs_on: the row above in the field came here last; else this one starts over.
+  // Row k of a field, in its turn: its colour u, v, in place, an entry for every second pixel from the picture's first
+  // on. There are to be kWindow / 2 of the line's before that one, and kWindow after the last. scale: from the row's
+  // units to U and V's, black to white; noise: the colour path's noise, a pixel (the row's units, mean square). field:
+  // which one it is, counted from 1, the ones that did not come here too (a clean signal's: what a row had before those
+  // is as old as it is). runs_on: the row above in the field came here last; else this one starts over.
   void smooth(T *u, T *v, float scale, float noise, uint64_t field, int64_t k, bool runs_on);
 
 private:
-  static constexpr int kCell = 8, kWindow = 24;
+  static constexpr int kCell = 4, kWindow = 12;  // (entries: 8 pixels, and 24)
   static constexpr int kRows = 300;
   // The noise in a cell's mean, U and V together: so much of the cell's spread (less its detail), and of the noise in
   // the row. MEASURED behind the comb on a flat colour through three amounts of noise: 0.06, 0.10 and 0.16 of the row's;
@@ -72,7 +72,7 @@ private:
   void measure(const T *u, const T *v, float scale, float noise);
   void compare(const Row &last, bool known, float walk);
 
-  int _cells = 0;      // a row's cells: one at every kCell-th pixel, and one past the last
+  int _cells = 0;      // a row's cells: one at every kCell-th entry, and one past the last
   size_t _m = 0;       // ... to a multiple of four
   std::vector<float> _rows;    // each row as it was drawn last, and the row drawn last of all (kRows)
   std::vector<uint64_t> _at;   // in which field that was (0: never)

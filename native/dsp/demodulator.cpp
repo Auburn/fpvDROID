@@ -59,8 +59,8 @@ template <class N> class Stages final : public Demodulator {
 
 public:
   Stages(double fs_in, double shift_hz, ChannelFilter *chan)
-      : _fs_in(fs_in), _shift(shift_hz), _decimate(rate(fs_in) < fs_in),
-        _k(static_cast<float>(rate(fs_in) / (2 * M_PI) / 1e6)), _chan(chan), _track(rate(fs_in)) {
+      : _fs_in(fs_in), _shift(shift_hz), _decimate(fs_in > kDecoderFs),
+        _k(static_cast<float>(kDecoderFs / (2 * M_PI) / 1e6)), _chan(chan), _track(kDecoderFs) {
     const int outputs = _decimate ? kTab / 2 : kTab;
     for (int t = 0; t <= kHb / 2; t++) _h[t] = N::from(kHbEven[t]);
     if (_decimate)
@@ -329,7 +329,7 @@ public:
   void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, float) override {
     out.d.clear(), out.noisy.clear(), out.holes.clear();
     out.cut = {}, out.t_end = 0;
-    const bool torn = cut.torn(rate(Unfolder::kFs));
+    const bool torn = cut.torn();
     if (torn) _unfold.restart(), out.cut = cut;
     _unfold.push(x.iq, x.n, torn ? 0 : cut.lost / Unfolder::kUp, out.d, out.holes);
     for (float &d : out.d) d -= _shift_mhz;
@@ -345,10 +345,6 @@ private:
   Unfolder _unfold;
 };
 }  // namespace
-
-double Demodulator::rate(double fs_in) {
-  return fs_in == Unfolder::kFs ? fs_in * Unfolder::kUp : fs_in >= 40e6 ? fs_in / 2 : fs_in;
-}
 
 std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, bool half, ChannelFilter *chan) {
   if (fs_in == Unfolder::kFs) {

@@ -174,7 +174,7 @@ static void a_lost_sync_tip_leaves_the_brightness() {
   for (const bool comb : {false, true}) {
     const PictureOpts p{.comb = comb};
     const std::vector<Picture> want = frames_of(plain, p);
-    const Watched got = watched(hit, p, nullptr, DecoderOpts{}, kLateCoasted);
+    const Watched got = watched(hit, p);
     const auto mid = [](const Picture &f, int row) { return f.px[(static_cast<size_t>(row) * 720 + 360) * 4 + 1]; };
     const int grey = want.size() > 20 ? mid(want[20], 240) : 0;
     int off = 0, furthest = 0, rows = 0;

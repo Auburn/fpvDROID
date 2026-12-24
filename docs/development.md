@@ -129,12 +129,14 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
   lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
   (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
-  turns; off, a 3 MHz low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone, measured
-  before the comb over frames, which costs 4 to 5 % more: MEASURED (2026-12-22, LG G7, `kp_replay --comb --smooth
-  --hold-torn --auto-levels --noise-filter` on a Cortex-A75, seven rounds by turns, ms of decode() per second of
-  video), a still scene 406 -> 423, in flight 456 -> 477, with noise at 26 dB CNR 459 -> 483, with the comb in 32-bit
-  floats 520 -> 555 (+7 %); on a Cortex-A55 1328 -> 1407 (+6 %)) and smooth lines (no stair steps, no shimmer). Both
-  are on by default, work on every camera, and neither adds delay. **Hide static rows** (on by default, no delay either;
+  turns; off, a 3 MHz low-pass and a notch, which saves processing only on a core without 16-bit floats) and smooth
+  lines (no stair steps, no shimmer: `Deinterlacer`, `native/dsp/deinterlace.h`: the lines between a field's are
+  interpolated along edges, and then made as bright as the picture before has them, which is the other field's own line
+  there, as far as nothing moves. With the interpolation alone an OSD's level edges change by 84 levels from picture to
+  picture, on a strong signal; with this by 17 on one flight and 42 on another). Both are on by default, work on every
+  camera, and neither adds delay. (The first and the last lines of the frame are black, 4 of NTSC's 484 at either edge
+  and 2 of PAL's 576 at the top: cameras have picture there in one field and not in the next, which flickers.
+  `native/dsp/video_std.h`) **Hide static rows** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
   a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
@@ -2069,6 +2071,20 @@ MEASURED, the comb's lines in 16-bit floats for 32-bit ones (2026-12-21, LG G7, 
 (A55: four) by turns, ms of decode() per second of signal): Cortex-A75, clean NTSC colour 467 -> 346, a live PAL
 recording 292 -> 254, the weak flight recording 376 -> 329; Cortex-A55 1582 -> 1130, 954 -> 830 and 1312 ->
 1130. Not timed on the Pixel 8 Pro.
+The comb's grid is a sample and a half to a pixel (`Separator::onto_grid`; so the decoder's rate and the picture's width
+are constants, `native/dsp/video_std.h`), and a line needs two sets of resampling weights and no sum across a vector. Its
+colour is kept at every second pixel, since it is low-passed to 1.3 MHz (`Separator::bands`: its two filters and the
+brightness's one from the same sums). MEASURED (2026-12-23, the same phone's A75, both antennas, the other picture
+switches on, ms of decode() per second of signal; strong, at 5 dB, in a deep fade):
+
+| | strong | 5 dB | deep fade |
+|---|---|---|---|
+| comb filter and noise filter | 381 | 401 | 431 |
+| comb filter | 332 | 367 | 398 |
+| neither (the noise filter needs the comb) | 430 | 418 | 447 |
+| both, in 32-bit floats | 517 | 510 | 534 |
+| comb filter, in 32-bit floats | 427 | 455 | 487 |
+
 **Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
 `native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined on such a core, and nothing
 that wants the paths laid out (a bank with holes, the live SNR's reading now and then) or the sum in 32 bits (Blind

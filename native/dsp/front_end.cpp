@@ -13,16 +13,22 @@ namespace kp {
 
 FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p,
                    PictureKeeper keep)
-    : _fs_out(Demodulator::rate(fs_in)), _shift(shift_hz), _picture(p) {
-  _dec = AnalogDecoder::make(_fs_out, std::move(sink), std::move(keep), o, _picture);
+    : _shift(shift_hz), _picture(p) {
+  assert(takes(fs_in));
+  _dec = AnalogDecoder::make(std::move(sink), std::move(keep), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none. Nor is there for a
   // folded stream)
   if (o.channel_filter && o.hold && fs_in != Unfolder::kFs)
-    _chan = std::make_unique<ChannelFilter>(_fs_out, fs_in, shift_hz, o.channel_filter_in);
+    _chan = std::make_unique<ChannelFilter>(kDecoderFs, fs_in, shift_hz, o.channel_filter_in);
   _demod = Demodulator::make(fs_in, shift_hz, o.half_floats, _chan.get());
 }
 
 FrontEnd::~FrontEnd() = default;
+
+bool FrontEnd::takes(double fs_in) {
+  static_assert(Unfolder::kFs * Unfolder::kUp == kDecoderFs);
+  return fs_in == 2 * kDecoderFs || fs_in == kDecoderFs || fs_in == Unfolder::kFs;
+}
 
 DecoderStats FrontEnd::stats() const {
   DecoderStats s = _dec->stats();
@@ -36,7 +42,7 @@ DecoderStats FrontEnd::stats() const {
 
 void FrontEnd::decode(const Demodulated &b) {
   assert(b.noisy.empty() || b.noisy.size() * Demodulated::kMark >= b.d.size());
-  if (b.cut.torn(_fs_out)) _dec->restarted();
+  if (b.cut.torn()) _dec->restarted();
   else _dec->lost(b.cut.lost);
   size_t at = 0;  // decoded up to here
   const auto decode_to = [&](size_t to) {
@@ -45,7 +51,7 @@ void FrontEnd::decode(const Demodulated &b) {
     // a moment after it, which matters to a few lines' colour when the filter changes)
     if (_chan) _dec->filtered_by(_chan->in_use());
     _dec->push_block(b, at, to);
-    if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / _fs_out);
+    if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / kDecoderFs);
     _period.store(static_cast<float>(_dec->period()), std::memory_order_relaxed);
     at = to;
   };

@@ -25,12 +25,13 @@ template <typename N> class NoiseFilter {
   using T = typename N::T;
 
 public:
-  // n: a row's pixels, a multiple of 8, at least 32; fsc: the standard's subcarrier, MHz.
+  // n: a row's pixels, a multiple of 16, at least 32; fsc: the standard's subcarrier, MHz.
   void set_std(int n, float fsc);
 
-  // One row, in its turn: its colour u, v in place, and then its brightness y: where that then is. yl: its
-  // brightness below the colour band. noise: the line's, its power in the row's own units (black to white, squared).
-  // runs_on: the row above it in the field was filtered last; else this one starts over.
+  // One row, in its turn: its colour u, v in place, an entry for every second pixel, and then its brightness y: where
+  // that then is. yl: its brightness below the colour band, with as many entries as the other has. noise: the line's,
+  // its power in the row's own units (black to white, squared). runs_on: the row above it in the field was filtered
+  // last; else this one starts over.
   void colour(T *u, T *v, const T *yl, LineNoise noise, bool runs_on);
   // edge: from where the brightness is rolled off, MHz
   const T *brightness(const T *y, const T *yl, LineNoise noise, float edge, bool runs_on);
@@ -52,9 +53,9 @@ private:
   // ... whole where they differ by this many times the noise or less, none of it at twice that (mean square)
   static constexpr float kAboveNoise = 1.6f;
   // The noise in the detail (the brightness less what is below the colour band) is this much of the colour path's, by
-  // the square of how far up the brightness goes against the subcarrier: the noise grows with the frequency. Measured
-  // on a recording's sky (NTSC) with noise added, 14 to 30 dB CNR.
-  static constexpr float kDetailNoise = 0.667f;
+  // the square of how far up the brightness goes against the subcarrier: the noise grows with the frequency. MEASURED on
+  // a flat colour 16 to 22 dB over the noise: 0.66 to 0.78 (PAL: 1.2 to 1.3).
+  static constexpr float kDetailNoise = 0.8f;
   static constexpr float kDetailLeast = 0.5f;  // detail that is all noise comes down to this: a grain is left
 
   // A row of cells' colour and brightness, with room either side.

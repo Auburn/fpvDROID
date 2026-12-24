@@ -1,9 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel and the comb filter's picture. A weak signal has a
 // program of its own (weak_signal_tests.cpp), and so have how evenly the lines lie, torn lines, samples lost on the
-// way, the picture's black and white points, the levels a noisy signal is drawn against and the noise filter
-// (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp, picture_levels_tests.cpp,
-// drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
+// way, smooth lines, the picture's black and white points, the levels a noisy signal is drawn against and the noise
+// filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp, smooth_lines_tests.cpp,
+// picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -18,7 +18,6 @@
 
 #include "biquad.h"
 #include "decoder_tests.h"
-#include "deinterlace.h"
 #include "field_rhythm.h"
 #include "log.h"
 #include "picture_filters.h"
@@ -82,8 +81,6 @@ static void a_step_in_the_line_timing() {
 // that add up to it: whatever smooth lines and the comb filter (which draws each line a line late, a PAL line two
 // lines late) do.
 static void strips_add_up_to_the_frames() {
-  // (each signal ends in the middle of a field: in strips a field is done with its last line, whole when the next
-  // one begins, so at a field's end the strips would be a picture ahead)
   for (const auto &[tv, seconds] : {std::pair{&kNtscTv, 0.3}, std::pair{&kPalTv, 0.31}}) {
     const Signal s = moving_stripes(seconds, *tv);
     // a field's lines, kStripRows to a strip (a strip may wait a line for smooth lines): 8 for NTSC's 242, 9 for
@@ -131,8 +128,8 @@ static void kept_pictures_leave_the_strips_whole() {
     const uint8_t *finished = nullptr;  // the picture the sink was last given whole
     FrontEnd fe(kFs, 0, [&](const Frame &f) {
       const size_t bytes = size_t(f.width) * f.height * 4;
-      preview.resize(bytes);
       snapshot.resize(bytes);
+      if (preview.empty()) preview.resize(bytes), f.copy_rows(preview.data(), f.y1, f.height);  // (black, to begin with)
       f.copy_rows(preview.data(), f.y0, f.y1);
       f.copy_rows(snapshot.data(), 0, f.height);
       correct &= preview == snapshot;
@@ -172,50 +169,46 @@ static void frames_say_when_their_lines_were_taken() {
 
 // ---------------------------------------------------------------------------------------- the picture window
 
-// A camera sends more than the standard's active picture. On a lit NTSC recording its picture ran 8.85-62.3 us after
-// the hsync, on lines 19-258 or 20-259 (by field) after the line of the field's first broad pulse (video_std.h).
-// All of that is in the frame, with blanking either side: each field's 240 lines, and each line its whole width.
-static void the_window_keeps_the_whole_picture() {
+// A camera sends more than the standard's active picture: a lit NTSC one's ran 8.85-62.3 us after the hsync, a PAL OSD
+// 9.65-62.85 us, and all of that is in the frame, with blanking either side. Down, a camera's lines lie a line higher or
+// lower in the one field than in the other (video_std.h): the lines that both have are in the frame, and black over and
+// under them, the same in every picture.
+static void the_window_keeps_the_lines_both_fields_have() {
   constexpr float kWhite = 4.f;  // 0.8 of black to white
   constexpr int kLit = 140, kDark = 40;
-  const Signal s = video(0.3, on_the_grid, [](Signal &s, int64_t line, double start) {
-    s.put(start + 9.4 * kUs, start + 62.0 * kUs, kBlank);
-    // the line's number after the line of its field's first broad pulse (the field's half line 6)
-    const int64_t field = 2 * line / kHalfLinesPerField, broad = (field * kHalfLinesPerField + 6) / 2;
-    const int64_t top = field % 2 ? 20 : 19, n = line - broad;
-    if (n >= top && n < top + 240) s.put(start + 8.85 * kUs, start + 62.3 * kUs, kWhite);
-  });
-  const std::vector<Picture> f = frames_of(s, PictureOpts{});
-  CHECK(f.size() >= 12);
-  // a field's row (each is two lines of the frame) at x: its red
-  const auto px = [](const Picture &p, int row, int x) { return p.px[(static_cast<size_t>(2 * row) * 720 + x) * 4]; };
-  int tops[2] = {}, left = 720, right = -1;
-  bool ok = f.size() >= 12;
-  for (size_t i = 4; i < f.size(); i++) {
-    int first = -1, last = -1, lit = 0;
-    for (int r = 0; r < kNtsc.window.lines; r++) {
-      if (px(f[i], r, 360) <= kLit) continue;
-      lit++;
-      if (first < 0) first = r;
-      last = r;
-      // across: one lit run, with dark columns at both ends
-      int x0 = 0, x1 = 719;
-      while (x0 < 720 && px(f[i], r, x0) <= kLit) x0++;
-      while (x1 > x0 && px(f[i], r, x1) <= kLit) x1--;
-      for (int x = x0; x <= x1; x++) ok &= px(f[i], r, x) > kLit;
-      ok &= px(f[i], r, 0) < kDark && px(f[i], r, 719) < kDark;
-      left = std::min(left, x0);
-      right = std::max(right, x1);
+  struct Camera {
+    const Tv &tv;
+    double from, to;    // its picture on a line, us after the hsync ...
+    int top[2], lines;  // ... the first line of it in each field, and how many there are
+  };
+  for (const Camera &c : {Camera{kNtscTv, 8.85, 62.3, {19, 20}, 240}, Camera{kNtscTv, 8.85, 62.3, {19, 18}, 240},
+                          Camera{kPalTv, 9.65, 62.85, {23, 22}, 288}}) {
+    const PictureWindow &w = c.tv.std.window;
+    const Signal s = video(0.35, on_the_grid, [&](Signal &s, int64_t line, double start) {
+      s.put(start + c.tv.pic0 * kUs, start + c.tv.pic1 * kUs, kBlank);
+      // the line's number after the line of its field's first broad pulse
+      const int64_t field = 2 * line / c.tv.per_field, broad = (field * c.tv.per_field + c.tv.eq) / 2;
+      const int64_t n = line - broad - c.top[field % 2];
+      if (n >= 0 && n < c.lines) s.put(start + c.from * kUs, start + c.to * kUs, kWhite);
+    }, c.tv);
+    for (const bool smooth : {false, true}) {
+      const std::vector<Picture> f = frames_of(s, PictureOpts{.smooth_lines = smooth});
+      const int height = w.frame_lines(), first = 2 * w.lit_from, last = 2 * w.lit_to;
+      int wrong = 0;
+      for (size_t i = 4; i < f.size(); i++)
+        for (int y = 0; y < height; y++) {
+          const auto px = [&](int x) { return f[i].px[(static_cast<size_t>(y) * 720 + x) * 4]; };  // (red)
+          const bool lit = px(20) > kLit && px(360) > kLit && px(700) > kLit && px(0) < kDark && px(719) < kDark;
+          const bool black = px(0) == 0 && px(20) == 0 && px(360) == 0 && px(700) == 0 && px(719) == 0;
+          wrong += y >= first && y < last ? !lit : !black;
+        }
+      const bool ok = f.size() >= 12 && height == (&c.tv == &kPalTv ? 576 : 484) && wrong == 0;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a picture from lines %d and %d on, smooth %d: %zu frames, %d of their lines wrong\n",
+                     c.tv.std.name, c.top[0], c.top[1], smooth, f.size(), wrong);
     }
-    ok &= lit == 240 && last - first == 239 && px(f[i], 0, 360) < kDark;
-    if (first == 1 || first == 2) tops[first - 1]++;
-    else ok = false;
   }
-  ok &= tops[0] > 0 && tops[1] > 0;  // both fields: the one with its picture a line lower reaches the last row
-  CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  %zu frames: picture from row 1 in %d, from row 2 in %d; lit columns %d..%d\n", f.size(), tops[0],
-                 tops[1], left, right);
 }
 
 // ---------------------------------------------------------------------------------------- level jumps
@@ -429,7 +422,7 @@ static void fields_coast_through_a_missing_vertical_sync() {
     const auto two_of_three = [](int64_t f0) { return [f0](int64_t f) { return f >= f0 && f % 3 != 0 ? 6 : 0; }; };
     const Signal hit = without_vertical_sync(s, two_of_three(from), per_field);
     const std::vector<Picture> whole = frames_of(s, PictureOpts{});
-    const Watched coasted = watched(hit, PictureOpts{}, nullptr, DecoderOpts{}, kLateCoasted);
+    const Watched coasted = watched(hit, PictureOpts{});
     // ... and gone from the very start: the rhythm is had from the fields that are found, a few fields apart
     const DecoderStats sparse = decode(without_vertical_sync(s, two_of_three(0), per_field));
     const bool sparse_ok = sparse.frames + 30 >= whole.size() && sparse.losses == 0;
@@ -461,10 +454,10 @@ static void a_field_start_found_off_is_put_right() {
   const std::vector<Picture> whole = frames_of(s, PictureOpts{});
   for (const int gone : {1, 2, 3}) {
     const Signal hit = without_vertical_sync(s, [gone](int64_t f) { return f >= 8 && f % 3 != 0 ? gone : 0; });
-    const Watched w = watched(hit, PictureOpts{}, nullptr, DecoderOpts{}, kLateCoasted);
+    const Watched w = watched(hit, PictureOpts{});
     const DecoderStats &st = w.st;
     const bool same = same_pictures(whole, w.pics);
-    const bool bare = same_pictures(whole, frames_of(hit, PictureOpts{}, nullptr, kNoFlywheel, kLateCoasted));
+    const bool bare = same_pictures(whole, frames_of(hit, PictureOpts{}, nullptr, kNoFlywheel));
     const bool ok = same && !bare && st.starts_put_right + st.fields_coasted >= 15 && st.losses == 0;
     CHECK(ok);
     if (shown(ok))
@@ -484,7 +477,7 @@ static void a_new_rhythm_is_believed() {
   moved_on.d.assign(s.d.begin(), s.d.begin() + at);
   moved_on.d.insert(moved_on.d.end(), s.d.begin() + at + cut, s.d.end());
   const std::vector<Picture> whole = frames_of(s, PictureOpts{});
-  const Watched w = watched(moved_on, PictureOpts{}, nullptr, DecoderOpts{}, kLateCoasted);
+  const Watched w = watched(moved_on, PictureOpts{});
   const std::vector<Picture> &after = w.pics;
   const DecoderStats &st = w.st;
   const bool same = same_pictures(whole, after, 30, 3), ok = same && after.size() + 6 >= whole.size() && st.losses == 0;
@@ -517,137 +510,6 @@ static void levels_and_flywheel_together_and_apart() {
                    (unsigned long long)neither.fields, (unsigned long long)neither.losses,
                    (unsigned long long)steady.fields);
   }
-}
-
-// Smooth lines: a pixel made up between two field rows stays between the pixels straight above and below it, colour
-// by colour, whichever of its five directions the search took. In fine texture and in noise it takes chance ones,
-// which would bring values in from across an edge. A clean diagonal edge is still drawn along the diagonal.
-static void smooth_lines_stay_between_their_neighbours() {
-  const int W = 64, A = 16;
-  const size_t rowb = static_cast<size_t>(W) * 4;
-  Deinterlacer deint;
-  std::vector<uint8_t> field(rowb * A), frame(rowb * 2 * A);
-  const std::vector<uint8_t> all(A, 1);  // (every row drawn)
-  const auto line = [&](int y) { return frame.data() + y * rowb; };
-  // The frame smooth lines makes of the field; true when the field's own rows are in it as they are
-  const auto smooth = [&](bool upper) {
-    deint.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, 2 * A);
-    bool kept = true;
-    for (int y = upper ? 0 : 1; y < 2 * A; y += 2)
-      kept &= std::equal(line(y), line(y) + rowb, field.data() + (y >> 1) * rowb);
-    return kept;
-  };
-  // The bytes of the lines made up that are outside the frame lines above and below them (the field's rows; at the
-  // frame's edge, the one there is)
-  const auto outside = [&](bool upper) {
-    int n = 0;
-    for (int y = upper ? 1 : 0; y < 2 * A; y += 2) {
-      const uint8_t *above = line(y > 0 ? y - 1 : y + 1), *below = line(y < 2 * A - 1 ? y + 1 : y - 1);
-      for (size_t i = 0; i < rowb; i++)
-        n += line(y)[i] < std::min(above[i], below[i]) || line(y)[i] > std::max(above[i], below[i]);
-    }
-    return n;
-  };
-  Noise nz{0x9e3779b97f4a7c15ull};
-  for (auto &v : field) v = static_cast<uint8_t>(nz.uniform() * 256);  // texture as fine as it gets
-  for (const bool upper : {true, false}) {
-    CHECK(smooth(upper));
-    CHECK(outside(upper) == 0);  // (the search takes chance directions here: without the clamp, ~1400 bytes are)
-  }
-  // A clean diagonal edge, dark to bright, 2 pixels further left at each field row. Each line made up between two
-  // rows has it halfway between theirs, at full contrast: a diagonal, where doubled lines would make a staircase.
-  for (int r = 0; r < A; r++)
-    for (int x = 0; x < W; x++)
-      for (int c = 0; c < 4; c++) field[r * rowb + x * 4 + c] = x + 2 * r < 48 ? 30 : 220;
-  const auto edge = [&](int y) {  // a frame line's first bright pixel
-    int x = 0;
-    while (x < W && line(y)[x * 4] == 30) x++;
-    return x;
-  };
-  for (const bool upper : {true, false}) {
-    CHECK(smooth(upper));
-    bool diagonal = true;
-    for (int y = upper ? 1 : 2; y < 2 * A - 1; y += 2) {  // the lines made up with a row above and below
-      const int e = (edge(y - 1) + edge(y + 1)) / 2;
-      for (int x = 0; x < W; x++)
-        for (int c = 0; c < 4; c++) diagonal &= line(y)[x * 4 + c] == (x < e ? 30 : 220);
-    }
-    CHECK(diagonal);
-  }
-}
-
-// Smooth lines against the same frame worked out one pixel at a time, as deinterlace.h has it: for each pixel of a
-// line made up, the direction of the five (those that stay inside the row) whose two brightnesses (R + 2 G + B)
-// are nearest, straight down at an advantage, the first of them in a tie; per byte the mean of the two pixels
-// that way, kept between the pixels straight above and below. Byte for byte the same: for noise (every direction
-// taken), a soft slope (straight down throughout), a slope with noise and edges in it (both in one row), for rows
-// shorter and longer than the Deinterlacer's passes of 16 and of 4 pixels, both fields, and a frame put together in
-// strips.
-static void smooth_lines_pixel_by_pixel() {
-  const auto reference = [](const std::vector<uint8_t> &f, bool upper, int W, int A) {
-    std::vector<uint8_t> out(static_cast<size_t>(W) * 4 * 2 * A);
-    const auto px = [&](int r, int x) { return f.data() + (static_cast<size_t>(r) * W + x) * 4; };
-    const auto lum = [&](int r, int x) { return px(r, x)[0] + 2 * px(r, x)[1] + px(r, x)[2]; };
-    for (int y = 0; y < 2 * A; y++) {
-      uint8_t *o = out.data() + static_cast<size_t>(y) * W * 4;
-      const int r = y >> 1;
-      if ((y & 1) == (upper ? 0 : 1)) {  // one of the field's own rows
-        std::copy(px(r, 0), px(r, 0) + W * 4, o);
-        continue;
-      }
-      const int rp = upper ? r : std::max(r - 1, 0), rq = upper ? std::min(r + 1, A - 1) : r;
-      for (int x = 0; x < W; x++) {
-        int best = 0, cost = 1 << 30;
-        for (int d = -2; d <= 2; d++) {
-          if (x + d < 0 || x + d >= W || x - d < 0 || x - d >= W) continue;
-          const int c = std::abs(lum(rp, x + d) - lum(rq, x - d)) + (d ? 24 + 8 * std::abs(d) : 0);
-          if (c < cost) cost = c, best = d;
-        }
-        for (int c = 0; c < 4; c++) {
-          const int above = px(rp, x)[c], below = px(rq, x)[c];
-          const int mean = (px(rp, x + best)[c] + px(rq, x - best)[c] + 1) / 2;
-          o[x * 4 + c] = static_cast<uint8_t>(std::clamp(mean, std::min(above, below), std::max(above, below)));
-        }
-      }
-    }
-    return out;
-  };
-  Noise nz{0x2545f4914f6cdd1dull};
-  Deinterlacer deint;
-  int frames = 0, off = 0, strips_off = 0;
-  for (const int W : {1, 2, 3, 4, 5, 6, 7, 9, 17, 18, 19, 21, 22, 23, 37, 64, 720}) {
-    for (const int A : {1, 2, 7}) {
-      for (int kind = 0; kind < 4; kind++) {
-        std::vector<uint8_t> field(static_cast<size_t>(W) * 4 * A);
-        const std::vector<uint8_t> all(A, 1);  // (every row drawn)
-        for (int r = 0; r < A; r++) {
-          for (int x = 0; x < W; x++) {
-            uint8_t *p = field.data() + (static_cast<size_t>(r) * W + x) * 4;
-            const bool noisy = kind == 0 || (kind == 2 && x % 48 >= 24) || (kind == 3 && nz.uniform() < 0.03);
-            const bool edge = kind >= 2 && (x + 2 * r) % 40 < 3;
-            for (int c = 0; c < 4; c++) {
-              const double slope = 40 + 150.0 * x / W + 6 * r + 10 * c;
-              p[c] = static_cast<uint8_t>(noisy ? nz.uniform() * 256 : edge ? 250 - 60 * c : slope);
-            }
-          }
-        }
-        for (const bool upper : {true, false}) {
-          const std::vector<uint8_t> want = reference(field, upper, W, A);
-          std::vector<uint8_t> whole(want.size(), 0x55), parts(want.size(), 0xaa);
-          deint.smooth(field.data(), all.data(), upper, W, A, whole.data(), 0, 2 * A);
-          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), all.data(), upper, W, A, parts.data(), y, y + 3);
-          frames++;
-          off += whole != want;
-          strips_off += parts != want;
-        }
-      }
-    }
-  }
-  CHECK(frames == 17 * 3 * 4 * 2 && off == 0);
-  CHECK(strips_off == 0);
-  if (shown(off == 0 && strips_off == 0))
-    std::fprintf(stderr, "  smooth lines: %d frames, %d differ from the pixel-by-pixel frame, %d in strips\n", frames, off,
-                 strips_off);
 }
 
 // ---------------------------------------------------------------------------------------- the comb filter
@@ -897,7 +759,7 @@ int main() {
   strips_add_up_to_the_frames();
   kept_pictures_leave_the_strips_whole();
   frames_say_when_their_lines_were_taken();
-  the_window_keeps_the_whole_picture();
+  the_window_keeps_the_lines_both_fields_have();
   the_levels_jump_with_a_flashing_light();
   the_picture_keeps_its_grey_through_a_jump();
   the_levels_slide_down_every_field();
@@ -906,8 +768,6 @@ int main() {
   a_field_start_found_off_is_put_right();
   a_new_rhythm_is_believed();
   levels_and_flywheel_together_and_apart();
-  smooth_lines_stay_between_their_neighbours();
-  smooth_lines_pixel_by_pixel();
   stripes_at_the_subcarrier_stay_brightness();
   flat_colours_come_out_as_sent();
   a_third_of_the_burst_keeps_the_colour();

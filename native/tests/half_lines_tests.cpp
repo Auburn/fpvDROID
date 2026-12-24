@@ -10,11 +10,10 @@
 
 // The comb filter's passes over a line in 16-bit floats (DecoderOpts::half_floats; an arm64 core with the arithmetic
 // only: elsewhere there is nothing to compare) draw what those in 32-bit draw, but for a level here and there
-// (measured: one at the most, two with the noise filter on a noisy PAL signal, 0.18 to 0.24 RMS): in colour and in grey, with a noisy signal's calm colour and
-// rolled-off brightness, upside down, in a row whose width is no multiple of eight, and with the noise filter on
-// (noise_filter.h), which there has something to do: it draws another picture than without. (Both get the same
-// discriminator output, so only the lines are compared. Sized by the channel filter (filter_colour.h):
-// kp_weak_signal_tests, the_colour_is_evened_out_behind_the_filter.)
+// (measured: one at the most, 0.21 to 0.28 RMS): in colour and in grey, with a noisy signal's calm colour and
+// rolled-off brightness, upside down, and with the noise filter on (noise_filter.h), which there has something to do:
+// it draws another picture than without. (Both get the same discriminator output, so only the lines are compared. Sized
+// by the channel filter (filter_colour.h): kp_weak_signal_tests, the_colour_is_evened_out_behind_the_filter.)
 static void lines_in_16_bit_floats_are_the_32_bit_ones() {
   if (!half::cpu_has_fp16()) {
     if (shown(true)) std::fprintf(stderr, "  no 16-bit float arithmetic on this machine: its lines are not compared\n");
@@ -32,15 +31,11 @@ static void lines_in_16_bit_floats_are_the_32_bit_ones() {
     struct Case {
       const char *name;
       const Signal &s;
-      int width;
       bool noise_filter = false;
-    } cases[] = {{"colour", colour, 720}, {"colour, 717 wide", colour, 717}, {"upside down", down, 720},
-                 {"grey", grey, 720}, {"grey, 717 wide", grey, 717}, {"noisy", noisy, 720},
-                 {"noise filter", speckled, 720, true}, {"noise filter, 717 wide", speckled, 717, true},
-                 {"noise filter, noisy", noisy, 720, true}};
+    } cases[] = {{"colour", colour}, {"upside down", down}, {"grey", grey}, {"noisy", noisy},
+                 {"noise filter", speckled, true}, {"noise filter, noisy", noisy, true}};
     for (const Case &c : cases) {
       DecoderOpts o;
-      o.width = c.width;
       const PictureOpts pic{.comb = true, .noise_filter = c.noise_filter};
       const Watched in16 = watched(c.s, pic, nullptr, o);
       if (c.noise_filter) CHECK(!same_pictures(in16.pics, watched(c.s, kComb, nullptr, o).pics, 0, 2));

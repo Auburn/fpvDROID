@@ -1,7 +1,7 @@
 // fpvDROID: analog FPV video decoder (FM composite -> 8-bit grey frames). Shared by the app and the desktop
 // tools. Grown from vtx-spike/viewer/vtxview.cpp.
 //
-//   FrontEnd fe(fs_in, shift_hz, on_frame);   // fs_in 40e6 (halfband to 20 MS/s) or 20e6
+//   FrontEnd fe(fs_in, shift_hz, on_frame);   // fs_in: 40e6, 20e6 or 5e6 (FrontEnd::takes)
 //   for (each IQ sample) fe.feed(x);
 //
 // Single-threaded: feed() and every callback run on the caller's thread.
@@ -39,7 +39,7 @@ struct LineTimes {
 // where the picture before was kept (PictureKeeper) and this one is drawn into other storage.
 struct Frame {
   const uint8_t *data;  // the picture, line 0 first: lines [0, y1) at least, the rest too unless rest says
-  int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
+  int width, height;    // kPictureWidth x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
   const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
@@ -137,7 +137,6 @@ struct DecoderStats {
 };
 
 struct DecoderOpts {
-  int width = 720;
   bool fields = true;          // true: every field, line-doubled (60/50 Hz, no combing); false: woven frames
   int std_force = 0;           // 0 auto, 1 NTSC, 2 PAL
   bool force_invert = false;   // only try sync at the high-frequency end
@@ -184,13 +183,12 @@ struct PictureOpts {
   //       detail is kept, with no rainbow fringes on it or on OSD text. Each line is drawn one line late
   //       (NTSC: combed with the lines next to it) or two (PAL: with the lines two away).
   //  off: a 3 MHz low-pass and a notch at the subcarrier (picture_filters.h, line_draw.h): softer, with
-  //       fringes, for less of the decoder's time (on a Pixel 8 Pro an eighth less on a clean signal, a
-  //       fifth less on a weak one).
+  //       fringes, and no cheaper: a tenth to a third more of the decoder's time on a core with 16-bit floats.
   bool comb : 1 = false;
   // Smooth lines (DecoderOpts::fields). A field is every other line of the picture; shown with each line twice
   // it has stair-stepped edges, and the two fields sit half a line apart, so the picture shimmers up and down.
   // On: each field's lines go in their own place and the lines between are interpolated along edges (edge-based
-  // line averaging), as each field ends.
+  // line averaging) and, where nothing moves, as bright as the picture before has them (Deinterlacer).
   bool smooth_lines : 1 = false;
   // Low latency (DecoderOpts::fields): each field goes out in strips, frames with about kStripRows of its lines new
   // (Frame::y0, y1), each as soon as those are drawn, instead of as one frame once the field has ended: the top of
@@ -235,6 +233,9 @@ class Demodulator;
 // noisy -> the carrier followed (PictureOpts::follow_carrier)] -> FM discriminator -> the decoder.
 class FrontEnd {
 public:
+  // Can a stream of so many samples a second be brought to the decoder's kDecoderFs? 40, 20 and 5 MS/s can, and fs_in
+  // below is one of these.
+  static bool takes(double fs_in);
   FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {},
            PictureKeeper keep = {});
   ~FrontEnd();
@@ -266,14 +267,13 @@ public:
   // the mean the DC is taken out by, a little.)
   Demodulated::Stretch reached(size_t from, size_t to) const;
   DecoderStats stats() const;
-  double fs_demod() const { return _fs_out; }
   // Whether demod() counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them), and so takes samples
   // that are such already. (The comb's lines go by the same option: LineSeparator.)
   bool takes_halves() const;
 
 private:
   float follow() const;
-  const double _fs_out, _shift;
+  const double _shift;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   std::unique_ptr<AnalogDecoder> _dec;
   std::unique_ptr<ChannelFilter> _chan;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)

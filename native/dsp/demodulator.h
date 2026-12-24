@@ -17,10 +17,9 @@ class ChannelFilter;
 
 class Demodulator {
 public:
-  // The rate of its output, for a stream of the rate fs_in.
-  static double rate(double fs_in);
-  // shift_hz: the carrier, from the stream's centre. half: in 16-bit floats, where the core has them. chan: the channel
-  // filter (null: none, and no carrier is followed; a folded stream has none).
+  // For a stream of the rate fs_in, one that FrontEnd::takes(). shift_hz: the carrier, from the stream's centre. half: in
+  // 16-bit floats, where the core has them. chan: the channel filter (null: none, and no carrier is followed; a folded
+  // stream has none).
   static std::unique_ptr<Demodulator> make(double fs_in, double shift_hz, bool half, ChannelFilter *chan);
   virtual ~Demodulator() = default;
 

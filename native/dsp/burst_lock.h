@@ -84,8 +84,8 @@ private:
   // frequency, and the colour sits at the top of the band. A signal whose sync reads 110 to 140 (the quad 90 m off on
   // 10 mW; kEachHi is 50) has a sky mottled purple and green by it, 2.5 to 4 levels of 255 from picture to picture,
   // where the same sky has 1 with the quad close by. Not at all with the noise under kNoiseLo of the bursts' size (the
-  // close signal reads 0.053, 0.047 to 0.067 as it goes), whole from kNoiseHi (0.075 at a sync snr of 140).
-  static constexpr float kNoiseLo = 0.055f, kNoiseHi = 0.067f;
+  // close signal reads 0.043, 0.032 to 0.060 as it goes), whole from kNoiseHi (0.07 at a sync snr of 140).
+  static constexpr float kNoiseLo = 0.043f, kNoiseHi = 0.055f;
 
   bool _pal = false;
   NtscReference _ntsc_ref;

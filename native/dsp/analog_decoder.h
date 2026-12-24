@@ -14,12 +14,11 @@ namespace kp {
 
 class AnalogDecoder {
 public:
-  // fs: the discriminator output's sample rate. picture: the switches, which whoever owns the decoder may change at any
-  // time (FrontEnd::set_picture).
-  static std::unique_ptr<AnalogDecoder> make(double fs, FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
+  // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture).
+  static std::unique_ptr<AnalogDecoder> make(FrameSink sink, PictureKeeper keep, const DecoderOpts &o,
                                              const std::atomic<PictureOpts> &picture);
   virtual ~AnalogDecoder() = default;
-  // Samples [from, to) of a block of discriminator output (Demodulated::d).
+  // Samples [from, to) of a block of discriminator output (Demodulated::d), kDecoderFs of them a second.
   virtual void push_block(const Demodulated &b, size_t from, size_t to) = 0;
   // cnt samples of the stream were lost before the next ones.
   virtual void lost(uint64_t cnt) = 0;

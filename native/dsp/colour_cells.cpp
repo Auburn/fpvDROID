@@ -7,7 +7,7 @@
 namespace kp {
 
 template <typename N> void ColourCells<N>::set_width(int width) {
-  _cells = (width + kCell - 1) / kCell + 1;
+  _cells = ((width + 1) / 2 + kCell - 1) / kCell + 1;
   _m = static_cast<size_t>(_cells + 3) / 4 * 4;
   _rows.clear();
   _at.assign(kRows, 0);
@@ -19,14 +19,13 @@ template <typename N> void ColourCells<N>::set_width(int width) {
 // Each cell's mean, U and V in the row's own units; the noise in that, and the share of the pixels' spread that is the
 // colour's own detail (both by their spread in U and V's units).
 template <typename N> void ColourCells<N>::measure(const T *u, const T *v, float scale, float noise) {
-  // sums of kCell pixels, each of which kWindow / kCell cells have in theirs
-  static_assert(kCell == 8 && kWindow == 3 * kCell);
+  // sums of kCell entries, each of which kWindow / kCell cells have in theirs
+  static_assert(kCell == 4 && kWindow == 3 * kCell);
   const size_t m = _m, span = m + 8;
   float *su = _sum.data(), *sv = su + span, *sq = sv + span;
   for (int c = 0; c < _cells + 2; c++) {
     const T *x = u + c * kCell - kWindow / 2, *y = v + c * kCell - kWindow / 2;
-    const v4f a0 = N::load_wide(x), a1 = N::load_wide(x + 4), b0 = N::load_wide(y), b1 = N::load_wide(y + 4);
-    const v4f a = a0 + a1, b = b0 + b1, q = a0 * a0 + a1 * a1 + b0 * b0 + b1 * b1;
+    const v4f a = N::load_wide(x), b = N::load_wide(y), q = a * a + b * b;
     su[c] = (a[0] + a[1]) + (a[2] + a[3]);
     sv[c] = (b[0] + b[1]) + (b[2] + b[3]);
     sq[c] = (q[0] + q[1]) + (q[2] + q[3]);
@@ -105,16 +104,13 @@ void ColourCells<N>::smooth(T *u, T *v, float scale, float noise, uint64_t field
     store4(du + c, u1 * sure), store4(dv + c, v1 * sure);
   }
   // Drawn: from each cell to the next, with the row's own detail (its colour less its cells' means) on top
-  const v4f along[2] = {{0, 1.f / kCell, 2.f / kCell, 3.f / kCell},
-                        {4.f / kCell, 5.f / kCell, 6.f / kCell, 7.f / kCell}};
-  const auto between = [&](const float *a, int c, v4f t) { return a[c] + (a[c + 1] - a[c]) * t; };
+  const v4f t = {0, 1.f / kCell, 2.f / kCell, 3.f / kCell};
+  const auto between = [&](const float *a, int c) { return a[c] + (a[c + 1] - a[c]) * t; };
   for (int c = 0; c + 1 < _cells; c++) {
-    for (int j = 0; j < 2; j++) {
-      T *x = u + c * kCell + 4 * j, *y = v + c * kCell + 4 * j;
-      const v4f t = along[j], own = between(det, c, t);
-      N::store_wide(x, between(du, c, t) + own * (N::load_wide(x) - between(mu, c, t)));
-      N::store_wide(y, between(dv, c, t) + own * (N::load_wide(y) - between(mv, c, t)));
-    }
+    T *x = u + c * kCell, *y = v + c * kCell;
+    const v4f own = between(det, c);
+    N::store_wide(x, between(du, c) + own * (N::load_wide(x) - between(mu, c)));
+    N::store_wide(y, between(dv, c) + own * (N::load_wide(y) - between(mv, c)));
   }
 }
 

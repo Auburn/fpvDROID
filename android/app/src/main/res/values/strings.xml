@@ -155,7 +155,7 @@
     <string name="vsync_detail">On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency</string>
     <!-- under the heading Analog (system_analog), which shows and hides them -->
     <string name="comb_filter">Comb filter</string>
-    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
+    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail</string>
     <string name="smooth_lines">Smooth lines</string>
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
     <string name="hold_torn">Hide static rows</string>
@@ -455,10 +455,10 @@
     <string name="status_ready">Ready</string>
     <string name="status_ready_detail">Pick a channel, or scan.</string>
     <string name="status_ready_nothing_found">Scan found no video. Pick a channel or scan again.</string>
-    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
+    <string name="overload_advice">The phone can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
     <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best.</string>
     <!-- the same two with Diversity on Best already -->
-    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog).</string>
+    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog).</string>
     <string name="hdzero_overload_advice_on_best">The phone can\'t keep up with HDZero.</string>
     <!-- the analog one where it is that switch's own thread that is full: the others would not help it -->
     <string name="overload_advice_weak_signal">The phone can\'t keep up. Turn off Weak signal recovery (under Picture, Analog).</string>

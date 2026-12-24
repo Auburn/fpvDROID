@@ -26,9 +26,9 @@ public:
   void set(int rows, int width);
   // The lines kept are forgotten: nothing has turned over since them.
   void forget();
-  // A field's (0 or 1) row, in its turn: the line's colour band qr, qi on the reference, of which what turned over is
-  // taken out. (Read and written up to the next multiple of 16 pixels.) noise: the band's, a sample (mean square, of
-  // black to white).
+  // A field's (0 or 1) row, in its turn: the line's colour band qr, qi on the reference, an entry for every second pixel,
+  // of which what turned over is taken out. (Read and written up to the next multiple of 8 entries.) noise: the band's, a
+  // sample (mean square, of black to white).
   void line(int field, int row, T *qr, T *qi, float noise);
 
 private:
@@ -42,17 +42,13 @@ private:
   // and with kTurned alone the sky of a weak one.
   static constexpr float kOverNoise = 10, kTurned = 0.001f;
 
-  // t, a point for every second pixel, off the pixels q
-  void take_out(T *q, T *t) const;
   // Where the line kept of a row is (row: field 1's come after field 0's)
   T *before(int row) { return _before.data() + static_cast<size_t>(row) * 2 * static_cast<size_t>(_n); }
 
-  int _n = 0;     // a line's points, a multiple of 8
+  int _n = 0;     // a line's entries, a multiple of 8
   int _rows = 0;  // a field's
-  // The colour band of the last line on each row, before anything was taken out: r and then i, a point for every second
-  // pixel (it is low-passed to well under half of what that holds). 0 where there is none.
+  // The colour band of the last line on each row, before anything was taken out: r and then i. 0 where there is none.
   std::vector<T> _before;
-  std::vector<T> _tr, _ti;  // line(): what is taken out of the points, and one more (take_out)
 };
 
 }  // namespace kp

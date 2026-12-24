@@ -78,7 +78,7 @@ The rest are in two sections. Tap a heading to open or close it.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
+| Comb filter | A sharper picture with no rainbow fringes on text and fine detail | On |
 | Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
 | Hide static rows | Rows torn by interference, or lost for a frame or two, show the previous frame. Off saves processing | On |
 | Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
