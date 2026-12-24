@@ -57,7 +57,9 @@
 // cycle: 3 is the nearest). Where 960x720p60's header ends was not measured, nor the end of its stream: its picture
 // is taken from symbol 19 on (720p60's header ends at 18), the front end passing over the header's kind as it does
 // inside every picture and learning where its pictures begin (PictureStart), and its frames end as the others do. Not
-// run on a real VTX here.
+// run on a real VTX here; a user's phone was (the log of 2026-12-23, v1.2.2: 215 s of it, no recording). Its
+// long_every was 12 then, and 13 % of the frames were lost, some ten in a row every 1.4 s: as the front end loses them
+// when one frame in 7.8 is long (the synthetic transmitter; that share is fitted to the log's frames a second).
 //
 // 540p90 was measured on three recordings of a Nano 90 set to it (kepyur watches of 2026-12-05, 1 s each at 40 MS/s,
 // both antennas: a camera taped down, at a wall, in a wardrobe; replayed, not run live here): frames 284 symbols
@@ -121,7 +123,7 @@ enum class Aspect : uint8_t { Camera, Standard, Wide };  // the camera's, 4:3, 1
 struct Mode {
   const char *name;
   int frame;         // symbols from one frame's start to the next ...
-  int long_every;    // ... and every long_every-th frame one more
+  int long_every;    // ... and every long_every-th frame one more (about: the camera's time says which)
   int picture_from;  // the frame's first picture symbol (the header is its symbols 3 to 15) ...
   bool measured;     // ... MEASURED on a real VTX's frames; if not, the first it may be (PictureStart learns the rest)
   int w, h;          // the picture, pixels
@@ -145,7 +147,7 @@ inline constexpr Mode k720p60{"720p60", 426, 7, 17, true, 960, 720, 90, 60, kUni
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, true, 720, 536, 67, 45, kUnit62, Band::Wide,
                                   Aspect::Standard};
 inline constexpr Mode k1080p30{"1080p30", 852, 4, 34, true, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
-inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, false, 960, 720, 90, 60, kUnit56, Band::Wide,
+inline constexpr Mode k960x720p60{"960x720p60", 426, 7, 19, false, 960, 720, 90, 60, kUnit56, Band::Wide,
                                   Aspect::Camera};
 inline constexpr Mode k540p90{"540p90", 284, 11, 38, true, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
 inline constexpr Mode k540p60{"540p60", 268, 3, 38, true, 720, 536, 67, 45, kUnit62, Band::Narrow, Aspect::Standard};
@@ -435,7 +437,7 @@ inline constexpr StatusMode kStatusModes[] = {  // (camTypeDetect's order)
     {0x66, "720p50"},
     {0xCC, "720p30"},
     {0xEE, "540p90"},
-    {0x55, "960x720p60"},  // (not seen on the air here)
+    {0x55, "960x720p60"},  // (seen on a user's phone, 2026-12-23)
     {0x44, "540p90 crop"},
     {0x33, "540p60"},
     {0x77, "1080p30"},

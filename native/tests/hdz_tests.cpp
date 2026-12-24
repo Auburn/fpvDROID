@@ -70,8 +70,9 @@ static void the_frames_room() {
     uint64_t sym = 0;
     for (int f = 0; f < 62 * m.long_every; f++) {
       size_t first = 0, own = 0;
-      for (int s = 0; s < hdztx::frame_length(m, f); s++, sym++)
-        if (hdztx::carries_cells(m, f, s, sym, hdztx::header_late(m, f)))
+      const int length = hdztx::frame_length(m, f);
+      for (int s = 0; s < length; s++, sym++)
+        if (hdztx::carries_cells(m, f, s, sym, hdztx::header_late(m, f), length))
           (s < hdztx::header_end(m, f) ? first : own) += size_t(L.n_cell[hdztx::pilot_phase(sym)]);
       if (f > 0) fewest_whole = std::min(fewest_whole, before + first);
       most = std::max(most, own), before = own;
@@ -1861,6 +1862,70 @@ static void the_osd_on_the_goggles_screen() {
   }
 }
 
+// Long frames where the camera's time puts them, not where the mode's table has them (mode.h Mode::long_every): `share`
+// of the frames.
+static std::function<bool(int)> long_share(double share) {
+  return [share](int f) { return std::floor((f + 1) * share) > std::floor(f * share); };
+}
+
+// A VTX whose long frames come more often than its mode's table says, or less often: every frame comes, cell for cell
+// as sent. More often, a frame begun on schedule is a symbol early, and the next is begun at its header again. (A
+// user's 960x720p60 VTX sent one in 7.8 and the table said 12: ten frames gone every 1.4 s, none of them counted. The
+// rule had each frame begun on schedule a symbol early until the schedule was two off, went on for FLY_MAX frames and
+// then took the headers for late ones. The shares here are further off than a camera's, so that it shows in 1.7 s.)
+static void long_frames_off_the_table(const hdz::Mode &m, double share) {
+  hdztx::Options o;
+  o.mode = &m;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  o.status = hdztx::vtx_byte(m);
+  o.long_frame = long_share(share);
+  const double secs = 1.7;
+  const Run r = decode(o, secs);
+  const int sent = int(secs / m.symbol_s() / (m.frame + share));
+  show((std::string(m.name) + ", a long frame in " + std::to_string(1 / share)).c_str(), r);
+  if (g_verbose) std::printf("  %d sent\n", sent);
+  CHECK(r.frames >= sent - 8);  // (the lock, and the first status packets)
+  CHECK(r.worst >= 0.999 && r.other_mode == 0 && r.st.mode == &m);
+}
+static void more_long_frames_in_720p60() { long_frames_off_the_table(hdz::k720p60, 0.2); }
+static void more_long_frames_in_960x720p60() { long_frames_off_the_table(hdz::k960x720p60, 0.2); }
+static void more_long_frames_in_540p90() { long_frames_off_the_table(hdz::k540p90, 0.16); }
+static void fewer_long_frames_in_960x720p60() { long_frames_off_the_table(hdz::k960x720p60, 0.09); }
+
+// The headers not seen for a while (two symbols of each faded away), and the schedule a symbol late when they are
+// back: a long frame it counted on meanwhile was not sent. The first header, a symbol before the frame's place, may be noise's; the second says the same,
+// and the frames are begun at their headers from it on. (540p90 crop, whose pictures begin at the very symbol they are
+// taken from: a frame begun a symbol late loses its first and is static.)
+static void the_schedule_late_after_a_fade() {
+  const hdz::Mode &m = hdz::k540p90crop;
+  constexpr int LAST_LONG = 32, FADED = 14, SENT = 66;  // faded: the 14 frames after the last long one
+  hdztx::Options o;
+  o.mode = &m;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  o.long_frame = [&](int f) { return f <= LAST_LONG && f % m.long_every == m.long_every - 1; };
+  const auto start = [&](int f) { return f * m.frame + std::min(f, LAST_LONG + 1) / m.long_every; };  // its symbol 0
+  o.fade_a = [&](double t) {
+    const double sym = t / m.symbol_s();
+    int f = int(sym / m.frame);
+    while (start(f) > sym) f--;
+    const double at = sym - start(f);
+    return f > LAST_LONG && f <= LAST_LONG + FADED && at >= 8 && at < 10 ? 0.0 : 1.0;
+  };
+  const Run r = decode(o, (start(SENT) + 60) * m.symbol_s());
+  show("540p90 crop, a long frame not sent while the headers are not seen", r);
+  const int back = SENT - (LAST_LONG + FADED + 1) - 1;  // the frames sent after the first header that is back
+  CHECK(int(r.each.size()) > back);
+  if (int(r.each.size()) <= back) return;
+  int wrong = 0;
+  for (double e : r.each) wrong += e < 0.999;
+  if (g_verbose) std::printf("  %d frames wrong, worst of the last %d %.4f\n", wrong, back,
+                             *std::min_element(r.each.end() - back, r.each.end()));
+  CHECK(*std::min_element(r.each.end() - back, r.each.end()) >= 0.999);
+  CHECK(wrong <= 4);  // (the last three without a header, begun late, and the first with one)
+}
+
 // The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's): with
 // the VTX's status packets every frame comes in the mode they say, cell for cell; without them no frame of theirs is
 // shown as the mode the frames' timing would make it. And the narrow band's 540p60, to a narrow front end: its one
@@ -1971,6 +2036,9 @@ static const TestCase kCases[] = {
     KP_CASE(a_start_learned_and_kept_through_noise),
     KP_CASE(strips_add_up),
     KP_CASE(a_vtx_that_says_a_mode_not_decoded),
+    KP_CASE(more_long_frames_in_720p60), KP_CASE(more_long_frames_in_960x720p60),
+    KP_CASE(more_long_frames_in_540p90), KP_CASE(fewer_long_frames_in_960x720p60),
+    KP_CASE(the_schedule_late_after_a_fade),
     KP_CASE(the_modes_the_status_tells),
     KP_CASE(the_band_told),
     KP_CASE(a_vtx_that_changes_mode),

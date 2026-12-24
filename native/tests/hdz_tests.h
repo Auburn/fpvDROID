@@ -38,7 +38,7 @@ struct Sent {
   Match nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
     while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
     Match best;
-    for (size_t f = 0; f < frames.size(); f++) {
+    for (size_t f = frames.size(); f-- > 0 && best.equal < 1;) {  // (from the newest: a clean frame is one of those)
       const auto &s = frames[f];
       size_t eq = 0, eq_q = 0;
       for (size_t i = 0; i < n && i < s.size(); i++) eq += (cells[i] & hdz::kCellBits) == s[i], eq_q += ((cells[i] ^ s[i]) & 3) == 0;

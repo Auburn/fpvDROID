@@ -1376,6 +1376,24 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   `hdz_replay --bench`, least of 8 by turns against main on five recordings: the equalize stage 0.0 to +0.6 % with g++
   and -1.5 to 0.0 % with clang, where stages whose code is the same moved by up to 2.6 %: scatter. No setting. Not on a
   phone. Measurements and scripts: the PR's (`logs/frame-rhythm` of its worktree) and its review's (`logs/pr92-review`).
+- **Long frames off the cycle.** A user's Pixel 8 stuttered every few seconds in 960x720p60 (1.2.2, the log of
+  2026-12-23): 52.3 frames a second decoded over 215 s, 13 % missing, 40 of the 1654 counted as dropped; 720p60 and
+  540p90 were whole. The mode table had one long frame in 12 for it. The VTX sent more (one in 7.8 gives the log's
+  frames a second; fitted, there is no recording), and with more than the table has, `start_frame` lost count: a frame
+  begun on schedule was a symbol early and stayed so, the next long frame made it two, where its header is not taken
+  for its own any more, and after `FLY_MAX` frames begun so the headers were late ones and passed over, about ten frames
+  that never began. The table has 7 now, as 720p60's, whose timing it shares. That alone is not enough: any mode loses
+  frames so when its camera is slow enough against its VTX (720p60 with one in 6.6, 59.998 Hz: 3 frames every 4 s). So a
+  header a symbol after a start on schedule makes the next such start wait a symbol for its header, which then begins
+  the frame itself: a header late by noise is followed by one on time, and nothing has moved. And a header a symbol
+  before its frame's place is kept over the start on schedule after it: a second one begins its frame (a schedule left
+  late by a fade was put right only after up to 30 frames, all static in 540p90 crop).
+  Measured: the synthetic transmitter with long frames of its own (`Options::long_frame`; it had taken them from the
+  decoder's table, so no test could show this), one in 7.8, 8 s in 960x720p60, frames a second, main -> this: 50 to 60
+  -> 60 at 28 dB, 23 to 40 -> 60 at 13 dB. 18 recordings, one antenna and two, as recorded, with noise to 14, 11 and
+  8 dB and with banks lost: the same count of frames in 179 of 180 runs, 185 -> 192 in one; the pictures of 6 of them,
+  as recorded and at 12 dB, the same bytes but for that recording's at 12 dB. Not run live. `kp_hdz_tests`
+  more_long_frames_in_..., fewer_long_frames_in_960x720p60, the_schedule_late_after_a_fade.
 - **Lost banks** (`HdzWatch::fill_lost`, `FrontEnd::push_lost`; from apoorv1in/fpvDROID): a bank the stream lost (the
   radio's bank numbers step over it: a full USB queue, the chip's own skips) took its 205 us of samples with it, and the
   front end moved its window and gave up the frame under way: one frame a lost bank. The radio now counts the banks

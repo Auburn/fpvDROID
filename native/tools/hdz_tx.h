@@ -263,8 +263,8 @@ inline bool header_late(const hdz::Mode &m, int frame) {
 
 // Whether frame number `frame`'s symbol fsym carries cells of the picture stream; the others are of the header's
 // kind. sym: the symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it); late: the
-// frame's header comes a symbol late (header_late, or as Options::late has it).
-inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym, bool late) {
+// frame's header comes a symbol late (header_late, or as Options::late has it); length: the frame's symbols.
+inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym, bool late, int length) {
   const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p60;
   const int tail = hdz::TAIL_END + late;
   if (fsym <= tail) return as_crop90 || fsym == tail;  // the frame before's last cells
@@ -272,7 +272,7 @@ inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym,
   if (fsym < from) return false;  // the header
   // the picture, less its odd symbols
   if (&m == &hdz::k540p90) {  // as many as leave the frame 241 symbols of cells, a long frame's last symbol among those
-    const int odd = frame_length(m, frame) - from - 241, k = fsym - from - 3;
+    const int odd = length - from - 241, k = fsym - from - 3;
     return !(k >= 0 && k % 55 == 0 && k / 55 < odd);
   }
   if (fsym >= m.frame) return false;  // a long frame's last symbol
@@ -379,6 +379,9 @@ struct Options {
   std::function<bool(int frame, int symbol)> header_kind;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
   std::function<bool(int frame)> late;        // the frames whose header comes a symbol late; empty: header_late
+  // The frames that are a symbol longer; empty: every long_every-th (frame_length). A VTX's frames keep its camera's
+  // time, so its long frames need not come as the mode's table has them.
+  std::function<bool(int frame)> long_frame;
   uint64_t seed = 1;
 };
 
@@ -390,6 +393,7 @@ public:
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
     if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
+    if (!_o.long_frame) _o.long_frame = [m = _o.mode](int f) { return frame_length(*m, f) > m->frame; };
     if (!_o.header_kind) _o.header_kind = [](int, int) { return false; };
     _clean.assign(Options::kEchoDelay, 0);
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio), _o.osd_char);
@@ -500,7 +504,8 @@ private:
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame)) && !_o.header_kind(_frame, _fsym);
+    const int length = m.frame + _o.long_frame(_frame);
+    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame), length) && !_o.header_kind(_frame, _fsym);
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     cf v[N] = {};
     const int ph = pilot_phase(_sym);
@@ -538,7 +543,7 @@ private:
     _in.resize(at + T);
     for (int i = 0; i < T; i++) _in[at + i] = std::conj(x[(i + N - CP) % N]) * g;
     _sym++;
-    if (++_fsym == frame_length(m, _frame)) _fsym = 0, _frame++;
+    if (++_fsym == length) _fsym = 0, _frame++;
   }
 
   Options _o;

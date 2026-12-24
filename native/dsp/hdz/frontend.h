@@ -286,7 +286,8 @@ class FrontEnd {
   // often seen a symbol or more late (a real VTX's header runs on past the 13 that find it), and the frames after it
   // must not be judged by it.
   bool rhythm_ = false;
-  bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
+  // a header was seen off the frames' rhythm, and passed over; or a symbol after its frame's start on schedule ...
+  bool have_odd_ = false;
   uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
   bool frame_sched_ = false;             // this frame was started on schedule, and its header has not shown since
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
