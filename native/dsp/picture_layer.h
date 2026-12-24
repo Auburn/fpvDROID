@@ -1,4 +1,4 @@
-// What is shown over a picture without being in it: HDZero's OSD (radio/osd_draw.h). RGBA pixels, each clear (0) or
+// What is shown over a picture without being in it: HDZero's OSD (hdz/osd_draw.h). RGBA pixels, each clear (0) or
 // opaque, of a size of its own: whoever draws pictures on a GPU (the screen, the DVR) stretches the layer over the whole
 // picture. The decode thread draws it again where it changes; they keep a texture of it each and take only the lines that
 // changed (render/layer_texture.h).

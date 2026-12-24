@@ -1,4 +1,5 @@
 // fpvDROID JNI: the Kotlin app's view of the radio and the screen (com.fpvdroid.app.Native).
+#include <android/log.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <unistd.h>
@@ -34,6 +35,8 @@ namespace {
 std::mutex g_log_m;
 FILE *g_log = nullptr;
 void file_sink(LogLevel l, const char *line) {
+  static const int prio[] = {ANDROID_LOG_DEBUG, ANDROID_LOG_INFO, ANDROID_LOG_WARN, ANDROID_LOG_ERROR};
+  __android_log_write(prio[static_cast<int>(l)], "fpvdroid", line);
   std::lock_guard<std::mutex> lk(g_log_m);
   if (!g_log) return;
   timespec ts;
@@ -73,7 +76,7 @@ void card_start() {
   g_card_on = true;
   g_card = std::thread([] {
     std::vector<uint8_t> px;
-    const int w = DecoderOpts{}.width, h = kNtsc.window.frame_lines();  // the size of an NTSC frame from the decoder
+    const int w = kPictureWidth, h = kNtsc.window.frame_lines();  // the size of an NTSC frame from the decoder
     for (int tick = 1; g_card_on; tick++) {
       test_card(px, w, h, tick);
       if (g_screen) g_screen->post(Frame{px.data(), w, h, 0, h});
@@ -151,11 +154,12 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
   static std::once_flag made;
   std::call_once(made, [] {
     forward_stderr();
-    g_screen = std::make_unique<Screen>();
     // the screen's number for the picture it was last given, for the DVR, which is offered it next on the same thread
     static std::atomic<uint64_t> posted{0};
     g_radio = std::make_unique<Radio>([](const Frame &f) { posted = g_screen->post(f); },
                                       [](const Frame &f, PictureBuffer &p) { keep_dvr_picture(f, p, posted); });
+    // (after the radio, which its thread asks; no picture comes before the radio is opened)
+    g_screen = std::make_unique<Screen>([] { return g_radio->usb_core(); });
   });
   KP_LOGI("fpvDROID native ready");
 }
@@ -325,7 +329,7 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_recording(JNIEnv *env, jc
 }
 
 // HDZero's OSD font (the goggles' BTFL_000.bmp, as Bitmap.getPixels gives it: 0xAARRGGBB, w x h), drawn over its pictures
-// (radio/osd_draw.h). False: no radio, or too small a font.
+// (dsp/hdz/osd_draw.h). False: no radio, or too small a font.
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOsdFont(JNIEnv *env, jclass, jintArray argb, jint w, jint h) {
   if (!g_radio || !argb || env->GetArrayLength(argb) < jsize(w) * h) return false;
   std::vector<uint32_t> px(size_t(w) * h);

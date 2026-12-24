@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "bank_paths.h"
+
 namespace kp {
 
 namespace {
@@ -10,6 +12,16 @@ const float kGrown = static_cast<float>(std::pow(10.0, AnalogGain::kRung / 20));
 }
 
 // ------------------------------------------------------------------------------------------------ LevelReading
+
+LevelReading::Looked LevelReading::look_at(int path, const uint8_t *words, size_t ns) {
+  Looked l;
+  for (size_t i = 0; i < ns; i += kStride) {
+    cf x;
+    unpack_path(path, words + 8 * i, 1, &x);
+    l.add(x);
+  }
+  return l;
+}
 
 // A bank's sums into each path's reading and glance, less the DC line of the reading before: over the samples looked
 // at, |x - dc|^2 adds up to the sum of |x|^2, less 2 (dc_r sum of I + dc_i sum of Q), plus n |dc|^2.

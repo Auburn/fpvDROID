@@ -1,5 +1,5 @@
 // kp_antenna_weights_tests: the two-antenna combiner's weights where part of the antennas' noise is one and the same noise
-// (radio/antenna_weights.h), and the time offset read off that noise: through the combiner, against the best that two weights
+// (dsp/antenna_weights.h), and the time offset read off that noise: through the combiner, against the best that two weights
 // can do (ctest: "antenna_weights", an entry a case). KP_TEST_VERBOSE: every case's numbers.
 //   kp_antenna_weights_tests NAME...   those cases alone (cases.h)
 #include <algorithm>

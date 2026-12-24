@@ -829,7 +829,7 @@ class UsbLinkScenariosTest : AppHarness() {
         waitUntil("the worker inside open") { fake.insideOpen == 1 }
         looper.idleFor(Duration.ofMillis(24000))
         assertEquals(State.OPENING, link.state)
-        assertEquals("About five seconds.", detail)
+        assertEquals("A few seconds.", detail)
         looper.idleFor(Duration.ofMillis(1500))
         assertEquals(State.OPENING, link.state)
         assertTrue(detail, detail.contains("Unplug the adapter"))

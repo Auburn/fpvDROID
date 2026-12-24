@@ -41,12 +41,11 @@
 // stretch, as clean ones are, is decoded as it was to the bit.
 //
 // Two sides, as the front end has two (FrontEnd::demod, decode), each on its own thread: decode()'s says what is
-// wanted (steer), demod()'s does it (retune, run) and looks at the spectrum (look). What is wanted, and what the
-// spectrum shows, cross from the one to the other whole.
+// wanted (steer), demod()'s takes it (retune), puts the stream through the taps (demodulator.cpp) and looks at the
+// spectrum (look). What is wanted, and what the spectrum shows, cross from the one to the other whole.
 #pragma once
 #include <atomic>
 #include <cstdint>
-#include <vector>
 
 #include "carrier_span.h"
 #include "even_fir.h"
@@ -56,16 +55,13 @@ namespace kp {
 
 class ChannelFilter {
 public:
-  static constexpr int kTaps = EvenFir::kTaps;
-  static constexpr int kHistory =
-      EvenFir::kHistory;  // samples of the stream that run() wants room for ahead of a chunk
+  static constexpr int kTaps = kFirTaps, kHistory = kFirHistory;
 
   // fs: the stream's sample rate where the filter sits (just ahead of the discriminator); fs_in: the stream's rate as
   // it came (before any halfband); shift_hz: how far the stream's own 0 Hz, where the adapter's DC is, lies under the
   // carrier (FrontEnd's shift). always_in: in whatever the sync's noise, as soon as there are levels to put it by
   // (DecoderOpts::channel_filter_in: for the bench)
-  // half: run() filters in 16-bit floats (half.h; only on a core that has them, DecoderOpts::half_floats)
-  ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in = false, bool half = false);
+  ChannelFilter(double fs, double fs_in, double shift_hz, bool always_in = false);
 
   // A filter: how wide (MHz; 0: out), and its middle, MHz above the carrier.
   struct Shape {
@@ -97,28 +93,10 @@ public:
   float centre() const { return _centre; }
   // It is in; and its kTaps taps then.
   bool in() const { return _width > 0; }
-  const float *taps() const { return _fir.taps(); }
-  struct Stream {
-    const float *r, *q;
-  };
-  // A chunk of the stream, n samples of I at r[kHistory] on and of Q at q[kHistory] on (the kHistory entries in
-  // front are this one's to fill: the stream's last samples before the chunk). What the discriminator reads, n
-  // samples each: the chunk through the filter, or with the filter out half its length early: delayed by as much
-  // as the filter delays, without a sample being moved.
-  Stream run(float *r, float *q, int n);
-  // ... the same of 16-bit floats (half.h; arm64 only), in and out: the room in front is the stream's last kHistory
-  // samples. What comes out has a place in front that may be written (the discriminator's sample before). r and q
-  // have room for kRun16Over more values after the chunk's, which it reads (its outputs past n come of them and are
-  // not used).
-  struct Stream16 {
-    uint16_t *r, *q;
-  };
-  Stream16 run16(uint16_t *r, uint16_t *q, int n);
-  static constexpr int kRun16Over = EvenFir::kOver;
-  // A chunk of the mixed samples as run() is about to get them (n of I at r, of Q at q, after the room in front), for
-  // the spectrum (CarrierSpan::look).
-  void look(const float *r, const float *q, int n) { _carrier.look(r, q, n, _centre); }
-  void look16(const uint16_t *r, const uint16_t *q, int n) { _carrier.look16(r, q, n, _centre); }
+  const float *taps() const { return _taps; }
+  // A chunk of the mixed samples ahead of the filter (n of I at r, of Q at q; 16-bit floats on arm64 only), for the
+  // spectrum (CarrierSpan::look).
+  template <class T> void look(const T *r, const T *q, int n) { _carrier.look(r, q, n, _centre); }
 
   // ---- any thread ----
   // Where the carrier goes, as the spectrum of the last tenth of a second or so shows it (CarrierSpan::span).
@@ -153,7 +131,7 @@ private:
   double _fs;
   bool _always_in;
   // What steer() wants and retune() takes, and what retune() took: each one value, stored and read whole.
-  std::atomic<Shape> _want{}, _used{};
+  std::atomic<Shape> _want{Shape{}}, _used{Shape{}};  // (clang with GCC 15's library makes none without a value)
   std::atomic<uint64_t> _changes{0};
   // steer(): is the sync noisy (noisy: the filter is in); how long the lock has been gone; where the levels put
   // the filter's middle and the sync depth, both smoothed (_at_n: times measured); and the deepest sync depth seen
@@ -168,14 +146,9 @@ private:
   } _acq;
   float _at = 0, _now = 0, _depth = 0, _tip_reach = 0;  // (_tip_reach: the farthest tip_reach() lately)
   int _at_n = 0;
-  // retune(), run(): the filter in use, the stream's last kHistory samples (I and Q), and a chunk through the filter
+  // retune(): the filter in use
   float _width = 0, _centre = 0;
-  EvenFir _fir;
-  std::vector<float> _hist_r, _hist_q;
-  std::vector<float> _fr, _fq;
-  // ... and run16()'s
-  std::vector<uint16_t> _fr16, _fq16;
-  std::vector<uint16_t> _hist_r16 = std::vector<uint16_t>(kHistory), _hist_q16 = std::vector<uint16_t>(kHistory);
+  float _taps[kTaps] = {};
   // look(): where the carrier goes, by the spectrum of the stream as the filter's mixer has it
   CarrierSpan _carrier;
 };

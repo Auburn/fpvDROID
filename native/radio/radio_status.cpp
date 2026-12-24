@@ -114,16 +114,20 @@ std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
   return _band.json(lo_hz, hi_hz, at, 2 * ScanPlan::kEdge, _mode == Mode::Sweep ? _sweep.passes() : 0);
 }
 
-// What the adapter's stream has counted since the adapter was opened, as the status line of either kind of watch has
-// it. stale: blocks that came with samples the ADC never wrote (wsdr::RxStatus::stale): a steady share of all blocks
+// Under _m: the adapter's stream, as the status line of either kind of watch and of a stream test has it. What it has
+// counted since the adapter was opened; and since the last such line what its thread has cost, and how late blocks came.
+// stale: blocks that came with samples the ADC never wrote (wsdr::RxStatus::stale): a steady share of all blocks
 // (~4900 a second at 40 MS/s) is a host that sends too slowly for the rate. holed: blocks that came with a quarter or
 // two lost on the way, zeros in their place (wsdr::BankMeta::holes), each of which the stream would once have dropped.
-static std::string stream_log(const wsdr::RxStatus &rs) {
-  char s[192];
-  std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, holed %llu, gain retries %u",
+std::string Radio::stream_log(const wsdr::RxStatus &rs) {
+  char counted[192], late[96];
+  std::snprintf(counted, sizeof counted, "stale %llu, restarts %llu, unwedged %llu, holed %llu, gain retries %u",
                 (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)unwedged(rs),
                 (unsigned long long)rs.holed, rs.gain_retries);
-  return s;
+  const BankClock::Waits waits = _bank_clock.waits();
+  std::snprintf(late, sizeof late, ", blocks up to %.1f ms late (%u waits over %.0f ms), cores put back %llu",
+                waits.worst_ms, waits.long_ones, BankClock::kLong * 1e3, (unsigned long long)_cores_back.load());
+  return counted + _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}) + late;
 }
 
 // Lost since open() in the queues after the DSP thread, as the processing falls behind: an analog watch's blocks before
@@ -137,17 +141,14 @@ StreamTest::Counts Radio::test_counts(const wsdr::RxStatus &rs) const {
 }
 
 void Radio::log_test(const wsdr::RxStatus &rs) {
-  KP_LOGI("status: stream test %.0f MS/s, dropped usb %llu stream %llu, %s%s, cpu dsp %.0f%% %s",
+  KP_LOGI("status: stream test %.0f MS/s, dropped usb %llu stream %llu, %s, cpu dsp %.0f%% %s",
           wsdr::Receiver::rate_of(_test_rate) / 1e6, (unsigned long long)_q.dropped(), (unsigned long long)rs.drops,
-          stream_log(rs).c_str(), _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}).c_str(), _load * 100,
-          (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
+          stream_log(rs).c_str(), _load * 100, (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
 }
 
 // Under _m, every few seconds of a watch.
 void Radio::log_watch(const wsdr::RxStatus &rs) {
-  const std::string stream =
-      stream_log(rs) + _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}) + ", cores put back " +
-      std::to_string(_cores_back.load());
+  const std::string stream = stream_log(rs);
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
             _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_q.dropped(),

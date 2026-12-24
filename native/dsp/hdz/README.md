@@ -4,7 +4,7 @@
 > `FrontEnd::FrameFn`, `decode_frame` and `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
 > frame's symbols before its header (720p60 and 1080p30 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
 > stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
-> units grey; each frame comes 3 symbols (0.12 ms) later. And the block decoder (`blocks.cpp`) gives a block's bits
+> units grey; each frame comes 3 symbols (0.12 ms) later. And the block decoder (`block_code.h`, `block_pixels.h`) gives a block's bits
 > the values the goggles give them, found against a goggles' H.264 DVR of the same frames (docs/development.md
 > "HDZero block format"): a group's step goes by how many of the block's bits come before it (2048 or 4096 for the
 > luma's 8 to 15, 768 to 3072 for 16 to 23, 768 for 24 to 31; 160, 80 and 40 for the colour), where kepyur's has 4096
@@ -37,7 +37,9 @@
 > keeps the headers seen in its picture out, as its own (`FrontEnd::own_span`), where after a lock or a move, before
 > two headers whole frames apart showed the frames' rhythm, a header-like run in its picture began a frame of its own;
 > and a header late against the rhythm by no more than its mode's run of the header's kind is that frame's own, seen
-> late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break").
+> late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break"). Both
+> rules hold for a header told by how its symbols lie; one told by its sync symbol begins its frame ("Long frames off
+> the cycle").
 >
 > The channel comes from the scattered pilots as they were sent (`channel.h`). A VTX sends each of them always with the
 > same sign, by one rule, and at 4/3 of the cells' size; kepyur's took the signs for unknown, averaged the pilots
@@ -49,8 +51,9 @@
 >
 > The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
 > counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
-> neighbours. `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours. Measured in the same file, "The
-> adapter's DC".
+> neighbours. `channel_from` (`channel.cpp`) takes that comb carrier from its neighbours, and the resampler undoes the
+> filter itself in the samples (`kDcCornerHz`). Measured in the same file, "The adapter's DC" and "The adapter's DC
+> filter, undone".
 >
 > The adapter's own offset (its LO leak, at the samples' 0 Hz) comes off in every `Resampler`, of whatever it is
 > given. kepyur's took it off only when asked (`remove_dc()`, "Two antennas" below), which it was with two antennas
@@ -58,19 +61,23 @@
 > the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
 > selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
 >
-> On a phone the resampler counts in 16-bit floats (`Resampler::Arithmetic::Half`: eight samples to a NEON register,
-> half the multiplies and loads, where the core has ARMv8.2's FP16; the PC and the browser keep the 32-bit floats
-> below). Its output is the 32-bit one's within 62 to 67 dB at any level. `docs/development.md`, HDZero, "The
-> resampler in 16-bit floats".
+> The resampler works eight groups of 40 inputs out side by side (`resample.cpp`, `eight.h`), and it, the FFT and the
+> rest of the front end's work on the samples (`symbol.cpp`) count in 16-bit floats on a phone whose cores have ARMv8.2's
+> FP16 and in 32-bit ones elsewhere; the samples between them are 16-bit floats everywhere. The filter is the one
+> described below; what is said below of these loops and their speed is of the form before. `docs/development.md`, HDZero,
+> "The resampler, eight groups side by side" and "The samples and the FFT in 16-bit floats".
+>
+> So does the block decoder's inverse DCT, and a picture row is kept in 16-bit whole numbers until it becomes pixels, on
+> any machine: no level more than 1 off the 32-bit floats before. The same file, "The block decoder's arithmetic". The
+> block decoder is in four files now: a block's bits (`block_code.h`), its pixels (`block_pixels.h`), what repairs it
+> (`block_repair.h`) and the frame (`blocks.cpp`).
 >
 > Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
-> bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,
-> `kLevelDoubt`; and the same two with the noise of the cell's own carrier counted, `kSignDoubtCarrier`,
-> `kLevelDoubtCarrier`), and `decode_rows` with a `Hide` (`blocks.h`) counts, as it parses a block, what its doubted
-> bits would do to it if wrong, and shows a block they would damage much as it was last shown, from the cells the
-> `Hide` keeps of it: a luma block with its unit's colour for at most two frames in a row, a colour block by itself
-> for four, instead of drawing it for a frame from wrong bits. Without them both, the decoder is as it was. The
-> measurements are in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
+> bits, which of them are in doubt (`doubt.h`: by the symbol's noise and the cell's own carrier's), and `decode_rows` with
+> a `Hide` (`blocks.h`, `block_repair.h`) shows a block that has such bits and breaks off from the blocks around it
+> another way where that fits better: read again with one doubted bit turned, or as it was last shown, from the cells the
+> `Hide` keeps of it, for at most four frames in a row. Without them both, the decoder is as it was. The measurements are
+> in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
 
 # kepyur-hd native decoder
 
@@ -364,8 +371,8 @@ Watching runs on five threads: the DSP thread unpacks banks (int16 = LA × 16, a
 front-end thread (kept on the fastest core when one core is faster than all the others, as the phone's X925; left
 to the scheduler when several are alike, as on a Quest; `Radio::set_pin`, in the app `--ei pin 1|0|-1`) finds and corrects each symbol
 (`FrontEnd::push_sync`), the equalizer thread makes each frame's picture stream from the symbols
-(`FrontEnd::equalize`), the decode thread and a helper turn it into RGBX (each takes the next picture row not yet
-taken, `decode_rows`; `decode_load` is the decode thread's time per frame). The USB stream thread runs at nice −19,
+(`FrontEnd::equalize`), the decode thread and a helper turn it into RGBX (each takes the next ten picture rows not
+yet taken, `decode_rows`; `decode_load` is the decode thread's time per frame). The USB stream thread runs at nice −19,
 the others at −10. Each queue drops its oldest entry when full
 (`fe_dropped`, `eq_dropped`, `decode_dropped`), never waits; after a dropped batch of symbols the equalizer gives
 up the frame in progress and waits for the next frame start.
@@ -592,18 +599,19 @@ real FC (the layouts are the firmware's and the goggles'); the Betaflight font o
 The RTL8812BU sends both of its antennas (path A, path B) in every sample word; one antenna is what everything
 above uses. `FrontEnd(offset, 2)` / `hdz_replay --b` decode the two together:
 
-- `AntennaPrep` (resample.h): B delayed by 6 samples (it leads A by 5.9, wifi-sdr FINDINGS).
-  `Resampler::remove_dc()` takes the offset out of each antenna in the mixer (the mean of each 4096 samples, a
-  running mean of 64 of them): B's is ~21 LSB against A's 2.4, 12 dB over one carrier; on a channel tuned without
+- The two paths are taken as they come. (Until 2026-12-23 B was delayed by 6 samples, wifi-sdr FINDINGS' figure for one
+  board: on 17 recordings of three rigs the paths are within 0.15 samples of each other.)
+- kepyur's `Resampler::remove_dc()` took the offset out of each antenna in the mixer (the mean of each 4096 samples, a
+  running mean of 64 of them): B's was ~21 LSB against A's 2.4, 12 dB over one carrier; on a channel tuned without
   a shift (R2) it fills the empty centre and antenna B alone never locks. (First built as a pass of its own over
-  the samples, which cost a third of a resampler; in the mixer it is 6 % of one, `--bench` resample 0.486 → 0.518 s
+  the samples, which cost a third of a resampler; in the mixer it was 6 % of one, `--bench` resample 0.486 → 0.518 s
   for the two.)
 - Both antennas hear the same transmitter through the same receiver clock, so timing, carrier and pilot phase are
   common: one set of loops, driven by the sum of both antennas' prefix correlation and continual pilots (each pilot
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
-- The equalizer finds each antenna's channel from its own scattered pilots, equalizes each, and averages the two
-  per carrier weighted by |h|² / noise (maximal-ratio combining, `mrc.h`: the weights worked out with the gains,
-  once per pilot cycle). The noise is each antenna's power on the empty centre carriers.
+- The equalizer finds each antenna's channel from its own scattered pilots and adds the two per carrier with the weights
+  that leave the least noise (`mrc.h`: worked out with the gains, once per pilot cycle): by |h|² / noise, and since
+  2026-12-23 by how much of their noise is the same. The noise is each antenna's power on the empty centre carriers.
 
 Recordings of 2026-11-24 (T4U on the PC, R2, gain 30, VTX 3 m away behind things; `spike/rec/ab-r2-*`), frames
 decoded, `--offset 0`:
@@ -884,12 +892,14 @@ switch freely without the damage. Known limit: an antenna that reads above 20 dB
   offset from 64 symbols' power against the band and the empty centre (±6 carriers; refused unless the centre
   is below a quarter of the band's power).
 - Track, per symbol: FFT with the window 8 samples inside the prefix; common phase and timing slope from the 24
-  continual pilots against their running reference; the slope drives a timing loop (PI: symbol period, so
-  clock offset), the phase steps a carrier loop (less the 2π × advance / 1024 the transmitter's centre being
-  one carrier up gives every symbol). Lock is lost after 8 symbols in a row with incoherent pilots.
+  continual pilots against their running reference, each by its strength (`pilots.h`); the slope drives a timing
+  loop (PI: symbol period, so clock offset), the phase steps a carrier loop (less the 2π × advance / 1024 the
+  transmitter's centre being one carrier up gives every symbol). Lock is lost after 8 symbols in a row with
+  incoherent pilots.
 - Equalize the symbols in the middle of the channel window (16 symbols): the channel per comb carrier from the
   scattered pilots, whose signs and size are known, and a smooth fit through them (worked out once per pilot cycle of
   4 symbols), which gives the scale and the 180° too; 16QAM decisions at ±0.67.
-- Frames: a run of 13 QPSK-like symbols starts a frame 3 symbols earlier; picture symbols (after the 17-symbol
+- Frames: a run of 13 QPSK-like symbols starts a frame 3 symbols earlier (since 2026-12-23 the first of them, always the
+  same, does: `sequences.h`); picture symbols (after the 17-symbol
   preamble, not QPSK-like) give their cells from the highest carrier down, XORed with the pattern; a frame is
   delivered at its 426th symbol, only if its preamble was seen while locked.

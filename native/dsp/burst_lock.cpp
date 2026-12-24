@@ -8,16 +8,15 @@ namespace kp {
 
 LineColour BurstLock::line(const Burst &b, int64_t line, float depth) {
   _bursts.add(b);
-  LineColour c = _pal ? _pal_ref.take(b, line, depth, _noise.noisy) : _ntsc_ref.take(b, line, depth);
+  LineColour c = _ref.take(b, line, depth);
   _on = c.on;
   if (c.on) c.calm = calm(), c.noise = noise();
   return c;
 }
 
-// How calm the colour is drawn (NTSC). A noisy signal's, by its sync or by its bursts: kNoisyCalm. Else, with the
+// How calm the colour is drawn. A noisy signal's, by its sync or by its bursts: kNoisyCalm. Else, with the
 // sync's snr known and under kEachHi: t of the way from sharp to kEachCalm, which it is at kEachLo and under.
 Calm BurstLock::calm() const {
-  if (_pal) return {};
   if (_noise.noisy || !_bursts.clean) return kNoisyCalm;
   if (_snr <= 0 || _snr >= kEachHi) return {};
   const float t = std::min(1.f, (kEachHi - _snr) / (kEachHi - kEachLo));

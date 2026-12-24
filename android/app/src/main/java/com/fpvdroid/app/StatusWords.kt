@@ -75,7 +75,10 @@ internal class StatusWords(private val ctx: Context) {
             ?: d.expected?.let { it to if (d.front) R.string.picture_delay_front else R.string.picture_delay }
             ?: d.queued?.let { it to R.string.picture_delay_queued }
             ?: return null
-        val hz = if (d.refreshHz > 0) SEP + ctx.getString(R.string.picture_delay_display, d.refreshHz) else ""
-        return ctx.getString(words, ends.topMs, ends.bottomMs) + hz
+        return listOfNotNull(
+            ctx.getString(words, ends.topMs, ends.bottomMs),
+            if (ends.slowMs > 0) ctx.getString(R.string.picture_delay_slow, ends.slowMs) else null,
+            if (d.refreshHz > 0) ctx.getString(R.string.picture_delay_display, d.refreshHz) else null,
+        ).joinToString(SEP)
     }
 }

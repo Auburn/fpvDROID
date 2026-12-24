@@ -5,6 +5,7 @@
 // log lines (stderr) are shown only with KP_STREAM_TESTS_LOG set.
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 
 #include "receiver.h"
+#include "bank_clock.h"
 #include "stream88xx.h"
 
 using wsdr::BankAssembler;
@@ -1720,6 +1722,43 @@ static void tune_and_port_reset() {
   CHECK(!twice.tune() && twice.tunes == 2 && twice.relinks == 1 && twice.marked);
 }
 
+// When the radio takes its banks to have been sampled (radio/bank_clock.h), by a steady clock that stands at a day: a
+// bank held up on its way, and those that queue up behind it, are as old as they are, and are counted as late; banks
+// the stream dropped are stepped over; and a new run, at any rate, starts afresh.
+static void banks_that_come_late() {
+  kp::BankClock clock;
+  constexpr double kDay = 86400;
+  double t = kDay;  // when the bank in hand's last sample was taken
+  wsdr::BankMeta m;
+  m.fs = 40e6, m.end_us = 160;
+  clock.new_run(m);
+  // the bank after `gap` dropped ones, at the phone `late` s after its last packet: is its time right to 50 us?
+  const auto bank = [&](double late, uint32_t gap = 0) {
+    t += (1 + gap) * 8192 / m.fs;
+    m.gap = gap;
+    return std::fabs(clock.last_sample(t + m.end_us * 1e-6 + late, m) - t) < 50e-6;
+  };
+  const auto many = [&](int n, double late) {
+    bool right = true;
+    for (int i = 0; i < n; i++) right = bank(late) && right;
+    return right;
+  };
+  CHECK(many(500, 0));
+  CHECK(clock.waits().long_ones == 0);
+  bool right = true;
+  for (int k = 0; k < 45; k++) right = bank(9e-3 - k * 2e-4) && right;  // 9 ms with nothing coming, then all at once
+  CHECK(right && many(500, 20e-6));
+  kp::BankClock::Waits w = clock.waits();
+  CHECK(w.long_ones == 1 && std::fabs(w.worst_ms - 9) < 0.1);
+  w = clock.waits();
+  CHECK(w.long_ones == 0 && w.worst_ms == 0);
+  CHECK(bank(0, 7) && many(100, 0));
+  CHECK(many(1, 5e-3) && many(1, 0) && many(1, 6e-3) && clock.waits().long_ones == 2);
+  t += 0.2, m.fs = 20e6;  // the stream started again, at 20 MS/s
+  clock.new_run(m);
+  CHECK(many(100, 0) && clock.waits().long_ones == 0);
+}
+
 int main() {
   if (!std::getenv("KP_STREAM_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   whole_stream();
@@ -1747,6 +1786,7 @@ int main() {
   link_back();
   link_measured_again();
   tune_and_port_reset();
+  banks_that_come_late();
   spells(20261210, 200, 13, false, Layout::Continuous);
   spells(1, 100, 17, true, Layout::Continuous);
   spells(2, 100, 17, true, Layout::Gapped);

@@ -2,97 +2,121 @@
 
 #include <cmath>
 
-#include "vec.h"
+#include "eight.h"
 
 namespace hdz {
 
 namespace {
 
-constexpr int N = 1024;
+constexpr int POINTS = 1024;
 
-// Twiddles of the radix-4 passes of length n = 1024, 256, 64, 16 (the last, n = 4, has none): w^p, w^2p, w^3p for
-// p < n / 4, w = exp(-2 pi i / n), one pass after the other; real and imaginary parts apart, as the data.
-struct Twiddles {
-  float r[3][256 + 64 + 16 + 4], i[3][256 + 64 + 16 + 4];
+// Twiddles of the radix-4 passes of length n = 1024, 256, 64, 16 (the last, n = 4, has none), w^p, w^2p, w^3p for
+// p < n / 4, w = exp(-2 pi i / n): real and imaginary parts by turns, laid out as each pass takes them (the second,
+// four to each p).
+template <class N> struct Twiddles {
+  using T = typename N::T;
+  alignas(16) T first[6][256], second[6][256], third[6][16], fourth[6][4];
   Twiddles() {
-    int at = 0;
-    for (int n = N; n >= 16; n /= 4)
-      for (int p = 0; p < n / 4; p++, at++)
-        for (int k = 0; k < 3; k++) r[k][at] = float(std::cos(-2 * M_PI * (k + 1) * p / n)), i[k][at] = float(std::sin(-2 * M_PI * (k + 1) * p / n));
+    const auto set = [](auto &w, int n, int each) {
+      for (int k = 0; k < 6; k++)
+        for (int i = 0; i < n / 4 * each; i++) {
+          const double a = -2 * M_PI * (k / 2 + 1) * (i / each) / n;
+          w[k][i] = N::from(k % 2 ? std::sin(a) : std::cos(a));
+        }
+    };
+    set(first, 1024, 1), set(second, 256, 4), set(third, 64, 1), set(fourth, 16, 1);
   }
 };
-const Twiddles TW;
 
-// One radix-4 Stockham pass (decimation in frequency, self-sorting): n points at stride s >= 4, x -> y; tw: where
-// the pass's twiddles start. On split arrays, four q at a time by the vector type: as plain float loops the NDK's
-// Clang left the stride-4 pass scalar for arm64 (it unrolls the loop of 4 first).
-template <int n, int s>
-inline void pass(const float *__restrict xr, const float *__restrict xi, float *__restrict yr, float *__restrict yi, int tw) {
-  constexpr int m = n / 4;
-  for (int p = 0; p < m; p++) {
-    const float w1r = TW.r[0][tw + p], w1i = TW.i[0][tw + p], w2r = TW.r[1][tw + p], w2i = TW.i[1][tw + p];
-    const float w3r = TW.r[2][tw + p], w3i = TW.i[2][tw + p];
-    for (int q = 0; q < s; q += 4) {
-      const int i = q + s * p, o = q + 4 * s * p;
-      const f4 ar = load4(xr + i), ai = load4(xi + i), br = load4(xr + i + s * m), bi = load4(xi + i + s * m);
-      const f4 cr = load4(xr + i + 2 * s * m), ci = load4(xi + i + 2 * s * m), dr = load4(xr + i + 3 * s * m), di = load4(xi + i + 3 * s * m);
-      const f4 apcr = ar + cr, apci = ai + ci, amcr = ar - cr, amci = ai - ci;
-      const f4 bpdr = br + dr, bpdi = bi + di, bmdr = br - dr, bmdi = bi - di;
-      // a + c + b + d;  w1 (a - c - i (b - d));  w2 (a + c - b - d);  w3 (a - c + i (b - d))
-      const f4 t1r = amcr + bmdi, t1i = amci - bmdr, t2r = apcr - bpdr, t2i = apci - bpdi, t3r = amcr - bmdi, t3i = amci + bmdr;
-      store4(yr + o, apcr + bpdr), store4(yi + o, apci + bpdi);
-      if (n == 4) {  // the last pass: every twiddle is 1
-        store4(yr + o + s, t1r), store4(yi + o + s, t1i), store4(yr + o + 2 * s, t2r), store4(yi + o + 2 * s, t2i);
-        store4(yr + o + 3 * s, t3r), store4(yi + o + 3 * s, t3i);
-      } else {
-        store4(yr + o + s, w1r * t1r - w1i * t1i), store4(yi + o + s, w1r * t1i + w1i * t1r);
-        store4(yr + o + 2 * s, w2r * t2r - w2i * t2i), store4(yi + o + 2 * s, w2r * t2i + w2i * t2r);
-        store4(yr + o + 3 * s, w3r * t3r - w3i * t3i), store4(yi + o + 3 * s, w3r * t3i + w3i * t3r);
-      }
-    }
-  }
-}
+// The transform's five radix-4 Stockham passes (decimation in frequency, self-sorting), eight numbers at a time
+// (eight.h): 1024 = 4^5.
+template <class N> struct Fft {
+  using T = typename N::T;
+  using V = typename N::V;
+  static inline const Twiddles<N> TW;
 
-// The first pass (n = 1024, stride 1), four p at a time by hand: its four outputs per p interleave (y[4 p .. 4 p + 3]),
-// which no compiler vectorises reliably.
-// Four vectors of outputs, element j of each for p + j, transposed into four straight stores.
-inline void pass_first(const float *__restrict xr, const float *__restrict xi, float *__restrict yr, float *__restrict yi) {
-  constexpr int m = N / 4;
-  const auto put = [](float *y, f4 o0, f4 o1, f4 o2, f4 o3) {
-    const f4 t0 = __builtin_shufflevector(o0, o1, 0, 4, 1, 5), t1 = __builtin_shufflevector(o2, o3, 0, 4, 1, 5);
-    const f4 t2 = __builtin_shufflevector(o0, o1, 2, 6, 3, 7), t3 = __builtin_shufflevector(o2, o3, 2, 6, 3, 7);
-    store4(y, __builtin_shufflevector(t0, t1, 0, 1, 4, 5)), store4(y + 4, __builtin_shufflevector(t0, t1, 2, 3, 6, 7));
-    store4(y + 8, __builtin_shufflevector(t2, t3, 0, 1, 4, 5)), store4(y + 12, __builtin_shufflevector(t2, t3, 2, 3, 6, 7));
+  // Four points m apart, x[at], x[at + m] ..., to a + b + c + d, a - i b - c + i d, a - b + c - d, a + i b - c - i d;
+  // the last three times their twiddles (tw(0) to tw(5): w's real part, imaginary part, w^2's ...).
+  struct Four {
+    V r[4], i[4];
   };
-  for (int p = 0; p < m; p += 4) {
-    const f4 ar = load4(xr + p), ai = load4(xi + p), br = load4(xr + p + m), bi = load4(xi + p + m);
-    const f4 cr = load4(xr + p + 2 * m), ci = load4(xi + p + 2 * m), dr = load4(xr + p + 3 * m), di = load4(xi + p + 3 * m);
-    const f4 w1r = load4(&TW.r[0][p]), w1i = load4(&TW.i[0][p]), w2r = load4(&TW.r[1][p]), w2i = load4(&TW.i[1][p]);
-    const f4 w3r = load4(&TW.r[2][p]), w3i = load4(&TW.i[2][p]);
-    const f4 apcr = ar + cr, apci = ai + ci, amcr = ar - cr, amci = ai - ci;
-    const f4 bpdr = br + dr, bpdi = bi + di, bmdr = br - dr, bmdi = bi - di;
-    const f4 t1r = amcr + bmdi, t1i = amci - bmdr, t2r = apcr - bpdr, t2i = apci - bpdi, t3r = amcr - bmdi, t3i = amci + bmdr;
-    put(yr + 4 * p, apcr + bpdr, w1r * t1r - w1i * t1i, w2r * t2r - w2i * t2i, w3r * t3r - w3i * t3i);
-    put(yi + 4 * p, apci + bpdi, w1r * t1i + w1i * t1r, w2r * t2i + w2i * t2r, w3r * t3i + w3i * t3r);
+  template <class Tw> KP_LANE_FN static Four four(const T *xr, const T *xi, int m, Tw tw) {
+    const V ar = N::load(xr), ai = N::load(xi), br = N::load(xr + m), bi = N::load(xi + m);
+    const V cr = N::load(xr + 2 * m), ci = N::load(xi + 2 * m), dr = N::load(xr + 3 * m), di = N::load(xi + 3 * m);
+    const V pr = ar + cr, pi = ai + ci, mr = ar - cr, mi = ai - ci, qr = br + dr, qi = bi + di, nr = br - dr, ni = bi - di;
+    Four y{{pr + qr, mr + ni, pr - qr, mr - ni}, {pi + qi, mi - nr, pi - qi, mi + nr}};
+    if constexpr (!std::is_null_pointer_v<Tw>)
+      for (int k = 1; k < 4; k++) {
+        const V wr = tw(2 * k - 2), wi = tw(2 * k - 1), r = y.r[k], i = y.i[k];
+        y.r[k] = wr * r - wi * i, y.i[k] = wr * i + wi * r;
+      }
+    return y;
   }
-}
+
+  // n = 1024 at stride 1: the four outputs of each of eight p's, by turns
+  static void first(const T *xr, const T *xi, T *yr, T *yi) {
+    const auto *const w = TW.first;
+    N::run([=]() KP_LANE_FN {
+      for (int p = 0; p < 256; p += 8) {
+        const Four y = four(xr + p, xi + p, 256, [&](int k) KP_LANE_FN { return N::load(w[k] + p); });
+        N::store_by_turns(yr + 4 * p, y.r), N::store_by_turns(yi + 4 * p, y.i);
+      }
+    });
+  }
+  // n = 256 at stride 4: two p's to a vector
+  static void second(const T *xr, const T *xi, T *yr, T *yi) {
+    const auto *const w = TW.second;
+    N::run([=]() KP_LANE_FN {
+      for (int at = 0; at < 256; at += 8) {
+        const Four y = four(xr + at, xi + at, 256, [&](int k) KP_LANE_FN { return N::load(w[k] + at); });
+        const auto put = [](T *to, const V *v) KP_LANE_FN {
+          N::store(to, N::firsts(v[0], v[1])), N::store(to + 8, N::firsts(v[2], v[3]));
+          N::store(to + 16, N::lasts(v[0], v[1])), N::store(to + 24, N::lasts(v[2], v[3]));
+        };
+        put(yr + 4 * at, y.r), put(yi + 4 * at, y.i);
+      }
+    });
+  }
+  // n = 64, 16 and 4 at stride s = 16, 64 and 256: whole vectors of each p; w: its twiddles, n / 4 of each (null: all 1)
+  template <int n, class W> static void pass(const T *xr, const T *xi, T *yr, T *yi, W w) {
+    constexpr int s = POINTS / n;
+    N::run([=]() KP_LANE_FN {
+      for (int p = 0; p < n / 4; p++) {
+        V tw[6];
+        if constexpr (n > 4)
+          for (int k = 0; k < 6; k++) tw[k] = N::all_of(w[k] + p);
+        for (int q = 0; q < s; q += 8) {
+          const int from = q + s * p, to = q + 4 * s * p;
+          const auto put = [&](const Four &y) KP_LANE_FN {
+            for (int k = 0; k < 4; k++) N::store(yr + to + k * s, y.r[k]), N::store(yi + to + k * s, y.i[k]);
+          };
+          if constexpr (n > 4) put(four(xr + from, xi + from, POINTS / 4, [&](int k) KP_LANE_FN { return tw[k]; }));
+          else put(four(xr + from, xi + from, POINTS / 4, nullptr));
+        }
+      }
+    });
+  }
+
+  // alternating between the two pairs of arrays; the fifth pass lands in (tr, ti)
+  static void run(T *re, T *im, T *tr, T *ti) {
+    first(re, im, tr, ti);
+    second(tr, ti, re, im);
+    pass<64>(re, im, tr, ti, TW.third);
+    pass<16>(tr, ti, re, im, TW.fourth);
+    pass<4>(re, im, tr, ti, nullptr);
+  }
+};
 
 }  // namespace
 
-// 1024 = 4^5: five radix-4 passes, alternating between the two pairs of arrays; the fifth lands in (tr, ti).
-void fft1024(float *re, float *im, float *tr, float *ti) {
-  pass_first(re, im, tr, ti);
-  pass<256, 4>(tr, ti, re, im, 256);
-  pass<64, 16>(re, im, tr, ti, 256 + 64);
-  pass<16, 64>(tr, ti, re, im, 256 + 64 + 16);
-  pass<4, 256>(re, im, tr, ti, 0);
-}
+void fft1024(float *re, float *im, float *tr, float *ti) { Fft<Eight32>::run(re, im, tr, ti); }
+void fft1024(uint16_t *re, uint16_t *im, uint16_t *tr, uint16_t *ti) { Fft<Eight16>::run(re, im, tr, ti); }
 
 void fft1024(std::complex<float> *x) {
-  float re[N], im[N], tr[N], ti[N];
-  for (int i = 0; i < N; i++) re[i] = x[i].real(), im[i] = x[i].imag();
+  float re[POINTS], im[POINTS], tr[POINTS], ti[POINTS];
+  for (int i = 0; i < POINTS; i++) re[i] = x[i].real(), im[i] = x[i].imag();
   fft1024(re, im, tr, ti);
-  for (int i = 0; i < N; i++) x[i] = {tr[i], ti[i]};
+  for (int i = 0; i < POINTS; i++) x[i] = {tr[i], ti[i]};
 }
 
 }  // namespace hdz

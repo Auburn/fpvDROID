@@ -15,7 +15,7 @@
 #include <random>
 #include <vector>
 
-#include "spectrum.h"  // fft_inplace
+#include "fourier.h"
 
 namespace kp::tx {
 

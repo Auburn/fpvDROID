@@ -214,8 +214,11 @@ class RadioStatus private constructor(s: JSONObject) {
  * be: each of the three is null where there is no such measurement.
  */
 class PictureDelay private constructor(o: JSONObject) {
-    /** A delay at the two ends of the picture: its top line and its bottom line. */
-    class Ends(val topMs: Double, val bottomMs: Double)
+    /**
+     * A delay at the two ends of the picture, its top line and its bottom line, and what one in twenty of its parts
+     * (strips; with Vsync on, whole pictures) took longer than (0: not known).
+     */
+    class Ends(val topMs: Double, val bottomMs: Double, val slowMs: Double)
 
     /** To the display showing it, as the display itself says. */
     val shown: Ends? = o.ends("shown")
@@ -239,6 +242,6 @@ class PictureDelay private constructor(o: JSONObject) {
 
 private fun JSONObject.num(key: String): Double = optDouble(key, 0.0).let { if (it.isFinite()) it else 0.0 }
 
-/** The pair "<name>_top_ms", "<name>_bottom_ms"; null where there is no top (nothing measured). */
+/** "<name>_top_ms", "<name>_bottom_ms" and "<name>_slow_ms"; null where there is no top (nothing measured). */
 private fun JSONObject.ends(name: String): PictureDelay.Ends? =
-    num("${name}_top_ms").takeIf { it > 0 }?.let { PictureDelay.Ends(it, num("${name}_bottom_ms")) }
+    num("${name}_top_ms").takeIf { it > 0 }?.let { PictureDelay.Ends(it, num("${name}_bottom_ms"), num("${name}_slow_ms")) }

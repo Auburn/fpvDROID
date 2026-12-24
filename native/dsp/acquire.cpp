@@ -184,7 +184,7 @@ std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cn
       blanks[p] = hs->blank;
     }
     // the pulse's place from part to part, unwrapped, and the straight line through it
-    double u[kParts], last = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    double u[kParts] = {}, last = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
     int n_ok = 0, prev = -1;
     for (int p = 0; p < kParts; p++) {
       if (!ok[p]) continue;

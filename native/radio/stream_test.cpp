@@ -35,9 +35,8 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
     _runs = 1;
     return Says::First;
   }
-  // (a bank's time may be a fraction of a ms before the last one's: the adapter's own share of it is taken off)
-  const int64_t before = _last_ms - _t0_ms, t = std::max(t_ms - _t0_ms, before);
-  _last_ms = _t0_ms + t;
+  const int64_t before = _last_ms - _t0_ms, t = t_ms - _t0_ms;
+  _last_ms = t_ms;
   _longest_ms = std::max(_longest_ms, t - before);
   if (quarters > 0) lose(quarters / 4.0, t, t);
   _passed_over += passed_over;

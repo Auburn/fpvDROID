@@ -155,7 +155,7 @@
     <string name="vsync_detail">On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency</string>
     <!-- under the heading Analog (system_analog), which shows and hides them -->
     <string name="comb_filter">Comb filter</string>
-    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
+    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail</string>
     <string name="smooth_lines">Smooth lines</string>
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
     <string name="hold_torn">Hide static rows</string>
@@ -170,7 +170,7 @@
     <string name="hdzero_osd">Show OSD</string>
     <string name="hdzero_osd_detail">MSP overlay</string>
     <string name="hdzero_hide">Hide bad blocks</string>
-    <string name="hdzero_hide_detail">Corrupted video blocks show the block from the previous frame. Off saves processing</string>
+    <string name="hdzero_hide_detail">Corrupted video blocks are repaired to fit the picture around them, or show the previous frame. Off saves processing</string>
 
     <!-- ======================================================================== Signal tab -->
     <string name="sample_rate">SDR sample rate MS/s</string>
@@ -214,6 +214,8 @@
     <string name="picture_delay">Picture delay %1$.0f ms at the top, %2$.0f at the bottom</string>
     <string name="picture_delay_front">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, drawn straight to the screen</string>
     <string name="picture_delay_queued">Picture delay %1$.0f ms at the top, %2$.0f at the bottom, before the display</string>
+    <!-- (the slowest twentieth of the picture's parts) -->
+    <string name="picture_delay_slow">5%% over %1$.0f ms</string>
     <string name="picture_delay_display">%1$.0f Hz display</string>
 
     <!-- the button at the foot of the Signal tab, and the rows it shows under it -->
@@ -332,6 +334,9 @@
     <string name="dvr_auto_record_detail">Start recording when signal locks, save once it is lost for 10 seconds</string>
     <string name="dvr_record_osd">HDZero: Record OSD</string>
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
+    <string name="dvr_mic">Record microphone</string>
+    <string name="dvr_mic_detail">Adds phone microphone audio to recording</string>
+    <string name="dvr_mic_not_allowed">fpvDROID isn\'t allowed to use the microphone, so recordings have no sound. You can allow it in Android\'s app settings</string>
     <string name="dvr_quality">Quality</string>
     <string name="dvr_quality_detail">Recording bitrate</string>
     <string name="dvr_quality_low">Low</string>
@@ -395,7 +400,9 @@
     <string name="dvr_saved">Saved %1$s</string>
     <!-- the same, of a clip that ended by itself: %1$s says why, as in dvr_failed; %2$s is the file -->
     <string name="dvr_cut_short">DVR: %1$s. Saved %2$s</string>
-    <!-- one of the three (%1$s), where the recorder fell behind -->
+    <!-- either of the two (%1$s), where the microphone was to be recorded and could not be, or not all the way -->
+    <string name="dvr_mic_failed">%1$s. The microphone failed: sound is missing</string>
+    <!-- one of the three or dvr_failed (%1$s), where the recorder fell behind -->
     <plurals name="dvr_frames_dropped">
         <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
         <item quantity="other">%1$s (%2$d DVR frames dropped)</item>
@@ -425,7 +432,7 @@
     <string name="status_switching">Switching to USB 3</string>
     <string name="status_switching_detail">The adapter restarts itself. This takes a few seconds.</string>
     <string name="status_opening">Starting the radio</string>
-    <string name="status_opening_detail">About five seconds.</string>
+    <string name="status_opening_detail">A few seconds.</string>
     <string name="status_reopening">Restarting the radio</string>
     <string name="status_reopening_detail">A few seconds.</string>
     <string name="status_waiting">Trying again</string>
@@ -455,10 +462,10 @@
     <string name="status_ready">Ready</string>
     <string name="status_ready_detail">Pick a channel, or scan.</string>
     <string name="status_ready_nothing_found">Scan found no video. Pick a channel or scan again.</string>
-    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
+    <string name="overload_advice">The phone can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
     <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best.</string>
     <!-- the same two with Diversity on Best already -->
-    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog).</string>
+    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog).</string>
     <string name="hdzero_overload_advice_on_best">The phone can\'t keep up with HDZero.</string>
     <!-- the analog one where it is that switch's own thread that is full: the others would not help it -->
     <string name="overload_advice_weak_signal">The phone can\'t keep up. Turn off Weak signal recovery (under Picture, Analog).</string>

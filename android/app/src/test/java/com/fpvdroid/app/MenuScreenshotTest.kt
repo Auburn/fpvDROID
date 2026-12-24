@@ -320,6 +320,9 @@ class MenuScreenshotTest {
     fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
+    fun dvr() = shoot("dvr", Tab.DVR, live, 2400, 1080, { tuned(); dvrMic = true })
+
+    @Test @Config(qualifiers = PHONE)
     fun signalDiversity() = shoot("signal_diversity", Tab.SIGNAL, live.copy(
         stats = "USB 3 · 40 MS/s · processing 58% · 0 dropped · 0 restarts\nAntenna A 24 dB · B 19 dB · together 26 dB"),
         2400, 1080, { tuned(); diversity = Diversity.COMBINE })

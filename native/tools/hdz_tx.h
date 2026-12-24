@@ -9,8 +9,9 @@
 // - 24 continual pilots (tables.h PILOTS), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol; all of them at 4/3 of the cells'
 //   size and each always of its own sign (dsp/hdz/channel.h), as a real VTX sends them.
-// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
-//   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
+// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 with their
+//   points on an axis (dsp/hdz/sequences.h: the sync, by which the decoder finds the frame, and 12 of the fill), then more
+//   of the header's kind, the fill, as a real VTX sends them: 3
 //   (720p60, to symbol 18), 19 (1080p30, to 34; in stretches of frames the header of every fourth, the long one,
 //   comes a symbol late and its picture where it always does, so 18 after it: header_late), 39 (540p90 crop, to 54),
 //   22 or 23 (540p90 and 540p60, to 37 or 38: 540p90's to 37 in the first four frames after a long one, 540p60's in
@@ -27,7 +28,7 @@
 //   frame's symbols before its header, as the VTX sends them: symbol 2 (720p60, 1080p30 and 540p90: their symbols 0
 //   and 1 are of the header's kind), 540p90 crop symbols 0 to 2 (mode.h TAIL_END; 540p60 as it); their carriers past
 //   those cells random 16QAM. (carries_cells.)
-// - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
+// - The picture's blocks (dsp/hdz/block_code.h): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
 // - The data link (carriers -9..-11), when Options::status asks for it: the VTX's status packet over and over, whose
@@ -51,6 +52,7 @@
 #include "channel.h"
 #include "fft.h"
 #include "hdz.h"
+#include "sequences.h"
 #include "tables.h"
 
 namespace kp::hdztx {
@@ -147,7 +149,7 @@ inline void put_block(const uint8_t *bits, int n, uint8_t *to) {
 
 // The picture as its frame's stream of cells (m.stream(), 4 bits each), as the decoder's block parse reads them:
 // units of m.unit.cells() cells, two luma blocks of m.unit.luma then the colour's two halves of m.unit.chroma (720p60:
-// 62, 22, 9), each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits).
+// 62, 22, 9), each block's cells its sign bits then its inner/outer bits, two a cell (block_code.h block_bits).
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
   cells.assign(m.stream(), 0);
   uint8_t lb[92], cb[40];
@@ -206,13 +208,9 @@ inline cf qam(unsigned bits) {
   const float im = (bits & 8 ? 0.894f : 0.447f) * (bits & 2 ? 1.f : -1.f);
   return {re, im};
 }
-// A point of a symbol of the header's kind, two bits: one of four on the axes, 4/3 the 16QAM's mean power (as a real
-// VTX's are: MEASURED on the recordings of two in five modes, 1.35 to 1.41 with their noise in it, their cells at 0
-// and 90 degrees where the 16QAM's lie around 45: dsp/hdz/symbol_kind.h picture_cells)
-inline cf axis_point(unsigned bits) {
-  constexpr float A = 1.1547f;  // sqrt(4 / 3)
-  return bits & 1 ? cf(bits & 2 ? A : -A, 0) : cf(0, bits & 2 ? A : -A);
-}
+// A point of a symbol of the header's kind: on an axis, 4/3 the 16QAM's mean power (as a real VTX's are: MEASURED on the
+// recordings of two in five modes, 1.35 to 1.41 with their noise in it)
+constexpr float kAxisPoint = 1.1547f;  // sqrt(4 / 3)
 
 // ---- the frame ----
 
@@ -350,19 +348,24 @@ struct Options {
   double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
   double clock_ppm = 0;  // its sample clock against the adapter's, as the decoder reads it (Status::clock_ppm: + = slower)
   // The second antenna (path B), when next() is asked for it: the same signal b_gain as strong, turned by b_phase
-  // (radians), b_lead samples ahead of A (the 8812BU's B leads A by 5.9 at 40 MS/s: hdz::AntennaPrep delays it 6),
-  // with noise of its own.
+  // (radians), b_lead samples ahead of A (0 on the recordings of three rigs, within 0.15), with noise of its own.
   double b_gain = 1, b_phase = 0.7;
-  int b_lead = 6;
+  int b_lead = 0;
   // The noise B hears more than A, dB (its floor up, its signal as it was): the paths' floors differ on real adapters
   // by a few dB. (A chain c dB down on B, signal and noise alike: b_gain down c dB and b_noise_db c less.)
   double b_noise_db = 0;
+  // How much of the antennas' noise is one and the same (the coherence, 0 to 1), B's turned by 2 radians against A's:
+  // as the USB 3 link's own noise is on a real adapter (dsp/hdz/mrc.h).
+  double noise_shared = 0;
+  // The symbols of the header's kind are the two sequences every VTX seen sends (dsp/hdz/sequences.h). false: points on
+  // the four axes at random, as a VTX that sends others would look to the decoder.
+  bool sequences = true;
   // B's input dead: its samples all zeros, signal and noise (its noise is drawn all the same, so A's is as with B live)
   bool b_dead = false;
-  // An echo of the signal kEchoDelay samples after it, `echo` times its size, its phase turning echo_hz times a second,
+  // An echo of the signal echo_delay samples after it, `echo` times its size, its phase turning echo_hz times a second,
   // as one does whose path gets longer or shorter in flight (at 5.8 GHz 19 Hz for each m/s); on B a third of a turn on.
   double echo = 0, echo_hz = 0;
-  static constexpr int kEchoDelay = 11;  // 0.28 us at 40 MS/s, 9 of the 32 samples of the prefix (narrow band: 5)
+  int echo_delay = 11;  // 0.28 us at 40 MS/s, 9 of the 32 samples of the prefix (narrow band: 5)
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
   // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
@@ -370,7 +373,7 @@ struct Options {
   // recordings (docs/development.md, HDZero, "The adapter's offset").
   std::complex<double> leak_a = 0, leak_b = 0;
   // The adapter's DC canceller on each antenna, as the 8812BU has it: a notch at the samples' 0 Hz, a high pass of one
-  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/frontend.h); 0: none.
+  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/resample.h); 0: none.
   double dc_notch_hz = 0;
   // Symbols sent of the header's kind in place of picture symbols, by the frame's number and the symbol's in it: a
   // header-like run inside a picture, as a fade's turned symbols read on the phone's recordings. They carry no cells:
@@ -395,7 +398,7 @@ public:
     if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
     if (!_o.long_frame) _o.long_frame = [m = _o.mode](int f) { return frame_length(*m, f) > m->frame; };
     if (!_o.header_kind) _o.header_kind = [](int, int) { return false; };
-    _clean.assign(Options::kEchoDelay, 0);
+    _clean.assign(size_t(_o.echo_delay), 0);
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio), _o.osd_char);
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
@@ -437,17 +440,19 @@ public:
     cf echo_a = 0, echo_b = 0;
     const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
     const double noise_b = std::pow(10, _o.b_noise_db / 20);
-    // An antenna's sample s with its noise (`noise` times A's), through the DC canceller (dc_notch_hz: what it has
-    // followed of the samples, dc, comes off them), with the adapter's leak on it, quantized into iq
-    const auto put = [&](cf s, double noise, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
-      const double ni = nd(_rng) * noise, nq = nd(_rng) * noise;
-      std::complex<double> x(s.real() + ni, s.imag() + nq);
+    const std::complex<double> shared = std::polar(_o.noise_shared, 2.0);
+    // An antenna's sample s through the DC canceller (dc_notch_hz: what it has followed of the samples, dc, comes off
+    // them), with its noise and the adapter's leak on it, quantized into iq. (The noise after the filter: that is where a
+    // real adapter's is at 15 dB of gain, all of it, and at 30 dB a tenth to a half: MEASURED, two phones with nothing on air.)
+    const auto put = [&](cf s, std::complex<double> noise, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
+      std::complex<double> x = std::complex<double>(s);
       if (notch > 0) dc += notch * (x - dc), x -= dc;
+      x += noise;
       iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
     };
     for (size_t i = 0; i < pairs; i++) {
-      constexpr size_t kNow = Options::kEchoDelay;  // antenna A's sample: before it, those its echo is of
-      while (_clean.size() < kNow + size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
+      const size_t now = size_t(_o.echo_delay);  // antenna A's sample: before it, those its echo is of
+      while (_clean.size() < now + size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
       if (_k % 4096 == 0) _osc = std::polar(1.0, w * double(_k));  // the oscillator re-seeded from its exact phase
       if (_k % 256 == 0) {  // fades are slow: their amplitude every 6.4 us
         const double t = double(_k) / kFs;
@@ -456,10 +461,14 @@ public:
         echo_a = cf(std::polar(_o.echo, 2 * M_PI * std::fmod(_o.echo_hz * t, 1.0))), echo_b = echo_a * std::polar(1.f, 2.1f);
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      put((_clean[kNow] + echo_a * _clean[0]) * osc * ga, 1, _dc_a, _o.leak_a, a + 2 * i);
+      const double ni = nd(_rng), nq = nd(_rng);
+      const std::complex<double> noise_a(ni, nq);
+      put((_clean[now] + echo_a * _clean[0]) * osc * ga, noise_a, _dc_a, _o.leak_a, a + 2 * i);
       if (b) {
         const size_t lead = size_t(_o.b_lead);
-        put((_clean[kNow + lead] + echo_b * _clean[lead]) * osc * turn_b * gb, noise_b, _dc_b, _o.leak_b, b + 2 * i);
+        const double mi = nd(_rng), mq = nd(_rng);
+        const std::complex<double> own(mi, mq), noise = own * std::sqrt(1 - _o.noise_shared * _o.noise_shared) + noise_a * shared;
+        put((_clean[now + lead] + echo_b * _clean[lead]) * osc * turn_b * gb, noise * noise_b, _dc_b, _o.leak_b, b + 2 * i);
         if (_o.b_dead) b[2 * i] = b[2 * i + 1] = 0;
       }
       _clean.erase(_clean.begin());
@@ -520,8 +529,10 @@ private:
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
       // a symbol of the header's kind: its points on the axes, which the decoder tells from the picture's 16QAM by
       // how they lie and by their size
-      if (!cells && L.data[j]) v[j] = axis_point(bits16(_rng));
-      else v[j] = qam(bits16(_rng));
+      const unsigned bits = bits16(_rng);
+      if (cells || !L.data[j]) v[j] = qam(bits);
+      else if (_o.sequences) v[j] = kAxisPoint * (_fsym == hdz::TAIL_END + 1 + _o.late(_frame) ? hdz::kSync : hdz::kFill)[size_t(j - 513 + 444)];
+      else v[j] = kAxisPoint * (bits & 1 ? cf(bits & 2 ? 1 : -1, 0) : cf(0, bits & 2 ? 1 : -1));
     }
     if (cells)
       for (int i = 0; i < L.n_cell[ph]; i++) {

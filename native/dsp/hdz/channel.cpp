@@ -11,14 +11,8 @@ namespace {
 constexpr int NC = 112;      // the comb's carriers, -444 + 8 n
 constexpr int kCentre = 55;  // the one in the band's empty centre (carrier -4), which carries nothing
 
-// Carriers either side of the DC its filter is taken out of (AdapterDc::undo), pilots and gains alike. Farther out the
-// filter turns a carrier by under q / 64, about 1.5 degrees at the measured corner in the narrow band (1.7 carriers;
-// 1.1 in the wide), and changes too little from one comb carrier to the next to be lost between the pilots: there the
-// channel estimate has it, as it has the channel.
-constexpr float kReach = 64;
-
-// The comb carrier within 1.5 carriers of the adapter's DC at carrier dc, or -1. The filter has taken most of it
-// (AdapterDc), and what is left of it is turned by up to 90 degrees.
+// The comb carrier within 1.5 carriers of the adapter's DC at carrier dc, or -1. The adapter's DC filter has taken most
+// of it, and what the resampler makes of the rest is mostly noise (left in, it is turned by up to 90 degrees).
 int dc_comb(float dc) {
   const int n = int(std::lround((dc + 444) / 8));
   return n >= 0 && n < NC && std::abs(float(-444 + 8 * n) - dc) <= 1.5f ? n : -1;
@@ -65,7 +59,7 @@ const Fit FIT;
 
 }  // namespace
 
-void channel_gain(std::span<const PilotSymbol> symbols, AdapterDc dc, Channel &out) {
+void channel_from(std::span<const PilotSymbol> symbols, float dc, Channel &out) {
   // the pilots summed, by quarter of the comb: a symbol has one quarter's
   float sum_re[4][NC / 4] = {}, sum_im[4][NC / 4] = {};
   int count[4] = {};
@@ -77,17 +71,14 @@ void channel_gain(std::span<const PilotSymbol> symbols, AdapterDc dc, Channel &o
     count[s.ph]++;
   }
   if (!((count[0] || count[2]) && (count[1] || count[3]))) {  // no two comb carriers next to each other
-    std::fill(std::begin(out.a2), std::end(out.a2), 0.0f), out.power = 0;
+    out = {};
     return;
   }
-  // the channel on the comb: the pilots' means, their signs and the DC filter taken off them, so that what lies between
-  // them is smooth where the filter is not
+  // the channel on the comb: the pilots' means, their signs taken off them
   float re[NC], im[NC];
   for (int n = 0; n < NC; n++) {
-    const float c = float(-444 + 8 * n), u = std::abs(c - dc.at) <= kReach ? dc.undo(c) : 0.0f;
     const float k = count[n % 4] ? kPilotSign[size_t(8 * n)] / float(count[n % 4]) : 0.0f;
-    const float r = sum_re[n % 4][n / 4] * k, i = sum_im[n % 4][n / 4] * k;
-    re[n] = r - i * u, im[n] = i + r * u;
+    re[n] = sum_re[n % 4][n / 4] * k, im[n] = sum_im[n % 4][n / 4] * k;
   }
   // its mean turn from one comb carrier to the next, its mean delay against the FFT's window, taken out
   float tr = 0, ti = 0;
@@ -100,7 +91,7 @@ void channel_gain(std::span<const PilotSymbol> symbols, AdapterDc dc, Channel &o
   }
   // the comb carriers that say nothing, on the line between those either side of them that do: the empty centre's, the
   // one at the DC, and those whose symbols were not received
-  const int at_dc = dc_comb(dc.at);
+  const int at_dc = dc_comb(dc);
   const auto silent = [&](int n) { return n == kCentre || n == at_dc || !count[n % 4]; };
   for (int n = 0, last = -1; n < NC; n++) {  // last: the one before that said something
     if (!silent(n)) {
@@ -114,33 +105,39 @@ void channel_gain(std::span<const PilotSymbol> symbols, AdapterDc dc, Channel &o
     re[n] = re[a] + (re[b] - re[a]) * f, im[n] = im[a] + (im[b] - im[a]) * f;
   }
 
-  // every carrier from the comb carriers around it, the mean delay put back, and its gain
+  // every carrier from the comb carriers around it, the mean delay put back
   float power = 0;
   for (int n = 0; n < NC; n++) {
     const int first = std::clamp(n - Fit::kBefore, 0, NC - Fit::kTaps);
     const auto &w = FIT.w[n - first];
     const float *const hr = &re[first], *const hi = &im[first];
-    float *const g_re = &out.g_re[8 * n], *const g_im = &out.g_im[8 * n], *const a2 = &out.a2[8 * n];
+    float *const o_re = &out.re[8 * n], *const o_im = &out.im[8 * n];
     const float *const pr = &turn_re[8 * n], *const pi = &turn_im[8 * n];
     for (int c = 0; c < 8; c++) {
       const float r = w[0][c] * hr[0] + w[1][c] * hr[1] + w[2][c] * hr[2] + w[3][c] * hr[3] +
                       w[4][c] * hr[4] + w[5][c] * hr[5] + w[6][c] * hr[6] + w[7][c] * hr[7];
       const float i = w[0][c] * hi[0] + w[1][c] * hi[1] + w[2][c] * hi[2] + w[3][c] * hi[3] +
                       w[4][c] * hi[4] + w[5][c] * hi[5] + w[6][c] * hi[6] + w[7][c] * hi[7];
-      const float size2 = r * r + i * i, k = kPilotSize / (size2 + 1e-30f);
-      g_re[c] = (r * pr[c] - i * pi[c]) * k, g_im[c] = -(r * pi[c] + i * pr[c]) * k, a2[c] = size2;
+      o_re[c] = r * pr[c] - i * pi[c], o_im[c] = r * pi[c] + i * pr[c];
     }
-    power += a2[0];
+    power += o_re[0] * o_re[0] + o_im[0] * o_im[0];
   }
   out.power = power / NC;
-  // the DC filter taken out of the carriers within kReach of the DC: times 1 / H
-  if (dc.q > 0) {
-    const int j0 = std::max(0, int(std::ceil(dc.at + 444 - kReach))), j1 = std::min(Channel::N - 1, int(dc.at + 444 + kReach));
-    for (int j = j0; j <= j1; j++) {
-      const float u = dc.undo(float(j - 444)), gr = out.g_re[j], gi = out.g_im[j];
-      out.g_re[j] = gr - gi * u, out.g_im[j] = gi + gr * u;
-    }
+}
+
+void gains_from(const Channel &ch, float noise, Gains &out, float share[Channel::N]) {
+  for (int j = 0; j < Channel::N; j++) {
+    const float r = ch.re[j], i = ch.im[j], k = kPilotSize / (r * r + i * i + 1e-30f);
+    out.re[j] = r * k, out.im[j] = -i * k, share[j] = k;
   }
+  share_out(share, noise);
+}
+
+void share_out(float share[Channel::N], float noise) {
+  float sum = 0;
+  for (int j = 0; j < Channel::N; j++) sum += share[j];
+  const float mean = kFloor + kPilotSize * noise * sum / Channel::N, floor = kFloor / mean, f = kPilotSize * noise / mean;
+  for (int j = 0; j < Channel::N; j++) share[j] = floor + f * share[j];
 }
 
 }  // namespace hdz

@@ -5,12 +5,12 @@
 #include "frontend.h"
 
 #include <algorithm>
+#include <bit>
 #include <iterator>
 
 namespace hdz {
 
 namespace {
-
 
 // `gap` symbols as frames of mode m: how many they are (to the nearest), and the symbols over, one for each long
 // frame among them
@@ -42,9 +42,6 @@ constexpr bool late_header(const Mode &m, uint64_t gap) {
   const int64_t late = longs - (n / m.long_every + 1);
   return n >= 1 && late > 0 && late <= m.picture_from - 16;
 }
-// (a start on schedule that waited a symbol for its header comes at the frame's symbol 16)
-static_assert(std::all_of(std::begin(kModes), std::end(kModes), [](const Mode *m) { return m->picture_from > 16; }),
-              "a frame begun a symbol later still has its whole picture before it");
 static_assert(late_header(k540p90crop, 285 + 39) && !late_header(k540p90crop, 285 + 40) &&
                   late_header(k1080p30, 853 + 18) && !late_header(k1080p30, 853 + 19) &&
                   late_header(k720p60, 427 + 1) && !late_header(k720p60, 427 + 2),
@@ -53,103 +50,88 @@ constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule 
 
 }  // namespace
 
-// Begins the frame that starts 15 symbols before s, if one does: s ends its header (ofdm.frame_starts: a run of 13
-// QPSK-like symbols, the frame starts 3 before it), or no header shows and a frame is due there on schedule.
-// A fade, or an input too strong, can take a header and leave the picture symbols after it. The frames come m.frame
-// symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle the current
-// frame can still have (a bit each; the long gap follows the last place): every header seen strikes those that do
-// not fit the symbols since the last start. With one place left the next frame is started on schedule when its
-// header does not show: for FLY_MAX frames in a row at most, and only while the last frame read said the mode
-// (VtxMode::agreed).
-//
-// A header that ends a symbol after a frame was begun on schedule is that frame's: the frame stays where it began and
-// goes on as one whose header was seen (read for its mode, given in strips, judged as those are at its end). MEASURED
-// on rec-221735 (1080p30, 240 frames): the VTX's header comes a symbol late against its picture in the long frame of a
-// cycle through stretches of frames (mode.h), and a long frame comes after three frames now and then, not four (3
-// times), so with the cycle known such a frame is due while its header's run stands at 12: 38 frames as recorded. Begun
-// there its picture is where the mode has it (the schedule keeps the pictures' time through such a stretch), but as a
-// frame begun on schedule it came whole and never in strips, and was given up as noise wherever its symbols' error is
-// over -18 dB: with noise added at 20 dB or less every one of them, a sixth of the recording's frames. The frame is not
-// moved to the header: one whose header's first symbol noise took for a picture symbol ends a symbol late too, and is
-// where the schedule has it. (Moved, the next frames' places taken from the longer gap, the recordings gave the same
-// frames to within one in 6000.)
-// Or the schedule is a symbol early, a long frame having come before its place in the cycle: the VTX's frames keep its
-// camera's time, not the cycle. The next header tells: a schedule that is early has it a symbol late too. So after such
-// a header the next frame's start on schedule waits a symbol more: a header that ends then begins the frame itself, one
-// on time has begun it already, and when none shows the frame begins where the schedule has it. A schedule that is late
-// has the headers a symbol before its frames' places: one is passed over (below), and is kept over the start on
-// schedule that follows, so that the next, whole frames after it, begins its frame. (The schedule was left early until
-// a long frame of the cycle's own made up for it. With more long frames on the air than in the cycle none did in time:
-// two symbols early no header is the frame's own any more, and after FLY_MAX frames the headers were late ones, passed
-// over: ten frames in a row that nothing counted, in 960x720p60 every 1.4 s (mode.h). MEASURED, 18 recordings, one
-// antenna and two, as recorded, with noise to 14, 11 and 8 dB and with banks lost: the same frames as before in 179 of
-// the 180 runs, 7 more in one.)
-//
-// A header late against the frames' rhythm, once that is known (rhythm_), is the header of the frame at the rhythm's
-// place, which began neither at a header nor on schedule (late_header: its 13 symbols end before the mode's first
-// picture symbol; it comes half a frame or more after the last start, past the frame's own span: own_span): it begins
-// nothing, and is no sign that the frames moved. Missing samples bring them sooner (a lost bank by 5 symbols, and the
-// window is moved), and no loss of whole banks that leaves the window on the symbols (in the wide band 55, 110, ...
-// banks: 288, 576, ... symbols) puts them late against the rhythm in any mode. MEASURED on rec-134831 as recorded, on
-// main 9fed9fc: two such headers 285 symbols apart, 11 and 10 late, were taken for moved frames (below), and the true
-// headers of the next two frames, off that, began none: two whole frames. (On main 29a84cd the seventeen recordings
-// never take two late headers for moved frames: the rule passes over 10 to 21 headers in each condition and changes
-// no frame.)
-void FrontEnd::start_frame(uint64_t s, bool picture) {
-  special_run_ = picture ? 0 : special_run_ + 1;
+// Begins the frame whose header symbol s ends; or, no header seen, the one whose picture s begins (due), so that a fade,
+// or an input too strong, that takes the header leaves the picture. (Not before: a header can come a symbol late.)
+void FrontEnd::start_frame(uint64_t s, bool header_ends, bool exact) {
+  std::optional<uint64_t> start;  // (a header's 13 symbols begin 3 after its frame)
+  if (header_ends && s >= 15) start = start_at_header(s - 15, exact);
+  const bool seen = start.has_value();
   const Mode &m = vtx_mode_.mode();
-  const int le = m.long_every, cyc = m.cycle();
-  // where the frame would start, and how long after the last one's start (0: there was none since the lock)
-  uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-  bool seen = special_run_ == 13 && s >= 15;
-  if (seen && have_start_ && gap < own_span()) {  // that frame's own
-    if (gap == 1 && in_frame_ && frame_sched_)    // its own, a symbol late (above)
-      frame_sched_ = false, fly_ = 0, have_odd_ = true, odd_start_ = start;
-    return;
-  }
-  // the last frame's own header came a symbol after its start on schedule
-  const bool own_late = have_odd_ && odd_start_ == frame_start_ + 1;
-  // A header where no frame can begin is noise's (a fade's end, samples that were zeros: kepyur MEASURED 125 such in 4 s
-  // of a phone's recording, each a frame cut short and a frame of noise begun). Once the frames' rhythm is known
-  // (rhythm_), such a header begins nothing, unless the header before it was such a one too and this one is whole
-  // frames after that one: the frames have moved. Whole frames of any mode: a VTX set to another mode has its headers
-  // off the old mode's rhythm. (One late against the rhythm is its frame's own, seen late: above.)
-  const bool fits = whole_frames(gap, band_);
-  bool moved = false;
-  if (seen && rhythm_ && !fits && gap < 64 * uint64_t(cyc)) {
-    if (late_header(m, gap)) {
-      seen = false;
-    } else {
-      seen = moved = have_odd_ && whole_frames(start - odd_start_, band_);
-      have_odd_ = true, odd_start_ = start;
-    }
-  }
-  const bool known = (cycle_ & (cycle_ - 1)) == 0;
-  const uint64_t place = frame_start_ + m.frame + (cycle_ == 1u << (le - 1));  // the next frame's
-  const bool due = !seen && known && vtx_mode_.agreed() && fly_ < FLY_MAX && s == place + 15 + own_late;
-  if (!seen && !due) return;
-  if (due) start = place, gap = start - frame_start_;
+  if (const auto place = due(); !seen && place && s == *place + m.picture_from) start = place;
+  if (!start) return;
+  const uint64_t gap = have_start_ ? *start - frame_start_ : 0;  // (0: there was none since the lock)
   if (vtx_mode_.frame_begins(seen, gap)) {  // the VTX's mode is another now, and this frame the first laid out by it
     mode_changed();
+  } else if (!have_start_ || gap >= 64 * uint64_t(m.cycle())) {
+    cycle_ = any_cycle(m);
   } else {
+    const int le = m.long_every;
     const auto [n, longs] = frames_in(m, gap);  // frames, long gaps passed
     unsigned next = 0;
     for (int c = 0; c < le; c++)
       if ((cycle_ >> c & 1) && (c + n) / le == longs) next |= 1u << (c + n) % le;
-    cycle_ = have_start_ && gap < 64 * uint64_t(cyc) && next ? next : any_cycle(m);
+    // (none fits: the frames keep the camera's time, not the cycle. A long gap begins the cycle anew where it came, and
+    // one that did not come when it was due still is)
+    cycle_ = next ? next : longs > 0 ? 1u : 1u << (le - 1);
   }
-  // (one a symbol before the place this frame is begun at on schedule is kept: the next may say the same)
-  have_odd_ = due && have_odd_ && odd_start_ + 1 == start;
-  if (!due) rhythm_ = fits || moved;
-  fly_ = due ? fly_ + 1 : 0;
-  frame_sched_ = due, frame_syms_ = frame_bad_ = frame_noise_ = 0;
+  fly_ = seen ? 0 : fly_ + 1;
+  frame_sched_ = !seen, frame_syms_ = frame_bad_ = frame_noise_ = 0;
   picture_.frame_begins(seen);
   if (in_frame_) dropped_++;
   in_frame_ = true, have_start_ = true;
-  frame_start_ = start;
+  frame_start_ = *start;
   n_cells_ = 0;
   count_.frame_begins();
   row_out_ = strip_syms_ = strip_noise_ = 0;
+}
+
+// Where the next frame starts, if it is to begin on schedule should its header not show. The frames come m.frame symbols
+// apart and about every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle the current frame
+// can still have (a bit each; the long gap follows the last place): every frame's start strikes those that do not fit the
+// symbols since the one before. With one place left the next frame is known; for FLY_MAX frames in a row at most, and
+// only while the last frame read said the mode (VtxMode::agreed).
+std::optional<uint64_t> FrontEnd::due() const {
+  const Mode &m = vtx_mode_.mode();
+  if (!std::has_single_bit(cycle_) || !vtx_mode_.agreed() || fly_ >= FLY_MAX) return {};
+  return frame_start_ + m.frame + (cycle_ == 1u << (m.long_every - 1));
+}
+
+// Where the frame starts whose header has it start at `at`, if that header begins one.
+// - One told by its sync symbol (exact: SymbolKinds::tell) begins one, whatever the frames before say. (MEASURED on 17
+//   recordings, as recorded and with noise to 8 dB, 20 800 syncs: those off the frames' rhythm came after lost samples, or
+//   were the VTX's own.)
+// - One told by how its symbols lie can be noise's (a fade's end, samples that were zeros: kepyur MEASURED 125 such in 4 s
+//   of a phone's recording, each a frame cut short and a frame of noise begun). Once the frames' rhythm is known (rhythm_)
+//   one off it begins nothing, unless the one before it was off it too and this one is whole frames after that one: the
+//   frames have moved. (Whole frames of any mode: a VTX set to another mode has its headers off the old one's.) And one late
+//   against it (late_header), noise having taken its first symbols, begins nothing and is no sign that the frames moved:
+//   missing samples bring them sooner (a lost bank by 5 symbols, and the window is moved), and no loss of whole banks that
+//   leaves the window on the symbols (in the wide band 55, 110, ... banks) puts them late.
+// - Either one, a symbol after a frame is due, is that frame's, which starts where it is due: a VTX sends a header a symbol
+//   late now and then (427 symbols after the one before, the next 425, in 720p60; 1080p30: mode.h). A frame begun a symbol
+//   early loses nothing, the symbol before its picture bringing no cells; one begun a symbol late can lose its picture's
+//   first, and is static then. The second in a row says that the schedule is early, a long frame having come before its
+//   place in the cycle: its frame starts at the header. (Left early, the schedule was two symbols early at the next such
+//   long frame, no header was a frame's own any more, and after FLY_MAX frames they were passed over as late ones: in
+//   960x720p60 ten frames in a row, every 1.4 s, that nothing counted.)
+std::optional<uint64_t> FrontEnd::start_at_header(uint64_t at, bool exact) {
+  if (!have_start_) return at;
+  const Mode &m = vtx_mode_.mode();
+  const uint64_t gap = at - frame_start_;
+  if (!exact && gap < own_span()) return {};
+  const auto place = due();
+  const bool late = place && at == *place + 1, fits = exact || whole_frames(gap, band_);
+  if (!late && (fits || !rhythm_ || gap >= 64 * uint64_t(m.cycle()))) {
+    rhythm_ = fits, odd_.reset();
+    return at;
+  }
+  if (!late && late_header(m, gap)) return {};
+  if (odd_ && whole_frames(at - *odd_, band_)) {
+    odd_.reset();
+    return at;
+  }
+  odd_ = at;
+  return late ? place : std::nullopt;
 }
 
 // The symbols after the last frame's start within which a header seen is that frame's own, and begins nothing: up to

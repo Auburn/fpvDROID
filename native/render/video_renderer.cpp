@@ -41,8 +41,10 @@ void main() {
 )";
 
 // The picture (or the NO SIGNAL card). Bicubic (Catmull-Rom) where it is enlarged: a 484-line frame is enlarged
-// 2-3 times on a phone, and plain bilinear filtering turns that into soft blocks. 9 taps: each pair of inner
-// weights shares one bilinear fetch, all from the full-size level (the card has smaller ones, for the preview).
+// 2-3 times on a phone, and plain bilinear filtering turns that into soft blocks. 5 taps: each pair of inner
+// weights shares one bilinear fetch, all from the full-size level (the card has smaller ones, for the preview), and
+// the four corners, 1/64 of the whole at most, are left out: at most 4 levels of 255 off with them, 55 to 65 dB PSNR on
+// received pictures. MEASURED on an LG G7's GPU, 720p60 at 3120 x 1440 (2026-12-23): 7.0 -> 5.3 ms a whole picture.
 // Its window may have round corners (the menu's preview): outside them nothing, along them a pixel's blend.
 // Premultiplied: u_alpha 1 lays it over what is there, 0 adds it (the second half of a cross-fade).
 // With LAYERED, a program of its own: what lies over the picture (HDZero's OSD, a PictureLayer) laid on it, one more
@@ -73,16 +75,13 @@ vec3 bicubic(vec2 uv) {
   vec2 t0 = (p1 - 1.0) / u_size;
   vec2 t3 = (p1 + 2.0) / u_size;
   vec2 t12 = (p1 + w2 / w12) / u_size;
-  vec3 c = textureLod(u_tex, vec2(t0.x, t0.y), 0.0).rgb * (w0.x * w0.y)
-         + textureLod(u_tex, vec2(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y)
-         + textureLod(u_tex, vec2(t3.x, t0.y), 0.0).rgb * (w3.x * w0.y)
-         + textureLod(u_tex, vec2(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y)
-         + textureLod(u_tex, vec2(t12.x, t12.y), 0.0).rgb * (w12.x * w12.y)
-         + textureLod(u_tex, vec2(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y)
-         + textureLod(u_tex, vec2(t0.x, t3.y), 0.0).rgb * (w0.x * w3.y)
-         + textureLod(u_tex, vec2(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y)
-         + textureLod(u_tex, vec2(t3.x, t3.y), 0.0).rgb * (w3.x * w3.y);
-  return clamp(c, 0.0, 1.0);
+  float up = w12.x * w0.y, left = w0.x * w12.y, mid = w12.x * w12.y, right = w3.x * w12.y, down = w12.x * w3.y;
+  vec3 c = textureLod(u_tex, vec2(t12.x, t0.y), 0.0).rgb * up
+         + textureLod(u_tex, vec2(t0.x, t12.y), 0.0).rgb * left
+         + textureLod(u_tex, vec2(t12.x, t12.y), 0.0).rgb * mid
+         + textureLod(u_tex, vec2(t3.x, t12.y), 0.0).rgb * right
+         + textureLod(u_tex, vec2(t12.x, t3.y), 0.0).rgb * down;
+  return clamp(c / (up + left + mid + right + down), 0.0, 1.0);
 }
 float inside() {
   if (u_radius <= 0.0) return 1.0;

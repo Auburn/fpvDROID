@@ -4,6 +4,8 @@
 #include <EGL/egl.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -81,6 +83,29 @@ Bytes flipped(const Bytes &p, int w, int h) {
   Bytes f(p.size());
   for (int y = 0; y < h; y++) std::copy_n(&p[size_t(y) * w * 4], size_t(w) * 4, &f[size_t(h - 1 - y) * w * 4]);
   return f;
+}
+// A picture enlarged `zoom` times by the whole of a Catmull-Rom filter, all 16 of its pixels, a framebuffer's way up.
+Bytes catmull_rom(const Bytes &p, int w, int h, int zoom) {
+  const auto weights = [](float f) {
+    return std::array<float, 4>{f * (-0.5f + f * (1 - 0.5f * f)), 1 + f * f * (-2.5f + 1.5f * f),
+                                f * (0.5f + f * (2 - 1.5f * f)), f * f * (-0.5f + 0.5f * f)};
+  };
+  Bytes out(p.size() * zoom * zoom, 255);
+  for (int y = 0; y < h * zoom; y++)
+    for (int x = 0; x < w * zoom; x++) {
+      const float sx = (x + 0.5f) / zoom - 0.5f, sy = (y + 0.5f) / zoom - 0.5f;
+      const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
+      const auto wx = weights(sx - x0), wy = weights(sy - y0);
+      for (int c = 0; c < 3; c++) {
+        float v = 0;
+        for (int j = 0; j < 4; j++)
+          for (int i = 0; i < 4; i++)
+            v += wx[i] * wy[j] *
+                 p[(size_t(std::clamp(y0 - 1 + j, 0, h - 1)) * w + std::clamp(x0 - 1 + i, 0, w - 1)) * 4 + c];
+        out[(size_t(h * zoom - 1 - y) * w * zoom + x) * 4 + c] = uint8_t(std::lround(std::clamp(v, 0.f, 255.f)));
+      }
+    }
+  return out;
 }
 int worst(const Bytes &a, const Bytes &b) {
   int d = a.size() == b.size() ? 0 : 999;
@@ -263,6 +288,20 @@ int main(int argc, char **) {
     use(encoder);
     both.destroy();
     use(screen);
+  }
+
+  // The picture enlarged on the screen is Catmull-Rom's to a few levels, though the shader leaves out its corners: of
+  // noise, the worst there is for that. A plain white one stays white.
+  use(screen);
+  renderer.set_layer(nullptr);
+  for (const bool plain : {false, true}) {
+    const Bytes own = plain ? Bytes(size_t(W) * H * 4, 255) : noise(W, H, 77);
+    Target t(W * 3, H * 3);
+    renderer.upload(own.data(), W, H);
+    renderer.draw(t.fbo, W * 3, H * 3, {}, {});
+    const int off = worst(t.read(), catmull_rom(own, W, H, 3));
+    if (verbose) std::printf("enlarged three times: at most %d levels off\n", off);
+    CHECK(off <= (plain ? 0 : 5));
   }
 
   // What lies over the picture, laid on by the GPU, against the same characters written into the picture's own pixels,

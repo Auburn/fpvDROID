@@ -1,7 +1,7 @@
 // Four floats (or 32-bit whole numbers) at a time, by the compilers' own vector type (GCC and Clang, SSE2 and NEON
 // alike; no intrinsics).
-// Only for the short loops of fixed length that the compilers do not vectorise reliably (Clang unrolls a loop of
-// 32 first and then leaves it scalar); everything else in dsp/ is plain loops over straight arrays.
+// eight.h builds its 32-bit lanes on them; beside that they are for short loops of fixed length that the compilers do not
+// vectorise reliably (Clang unrolls a loop of 32 first and then leaves it scalar).
 #pragma once
 #include <cstdint>
 

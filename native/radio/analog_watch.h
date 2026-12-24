@@ -2,10 +2,10 @@
 // antennas (radio_watch.cpp):
 //   demod thread   that stream through the front end and the discriminator (FrontEnd::demod)
 //   decode thread  the discriminator's output to pictures (FrontEnd::decode)
-// Three threads for the three, because one core does not do any two of them on every signal: on an LG G7 at 40 MS/s
-// combining both antennas takes 27 % of a fast core, demodulating 14 to 20, but 43 to 54 while a weak signal's carrier
-// is followed (carrier_track.h), and decoding 35 to 64; in a long fade a thread that combined and demodulated fell up
-// to 0.6 s behind.
+// Three threads for the three, because one core does not do two of them on every signal. On an LG G7 at 40 MS/s
+// combining both antennas takes 12 % of a fast core, demodulating 10, but 25 to 33 while a weak signal's carrier is
+// followed (carrier_track.h), and decoding 36 to 43; of a slow core combining and demodulating take 32 and 78 % in a deep
+// fade.
 //
 // An AnalogWatch is one watch of one stream: a carrier and a rate. Its threads start with it and end with it, so nothing
 // of a watch outlives it: the radio makes one with the watch's first bank, another when the stream becomes another

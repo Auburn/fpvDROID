@@ -13,7 +13,8 @@
 //   filter, smooth lines, hold torn lines, auto levels, noise filter, weak signal recovery).
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
-//   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
+//   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json: 40e6, 20e6
+//   or 5e6 (FrontEnd::takes).
 //   One of the app's recordings (recording.h; an IQ capture from its Signal tab, NAME.zip unzipped): NAME.pk48 is
 //   path A, NAME_b.pk48 path B (iq_file.h). Path B of one made by 1.1.0 or before (NAME_b.cs16) has no .json of
 //   its own: path A's, NAME.json.
@@ -42,7 +43,7 @@
 //   Where they step over banks, the stream lost those while the recording was made, and their samples are not in
 //   it. --start from a whole bank (8192 samples).
 //   What goes missing (--drop, --seq) the decoder is told of, as the app's watch tells it of lost banks and its decode
-//   thread of a block it drops (Demodulated::cut; a hole of up to FrontEnd::kLostMostS, as the app): it runs its grid
+//   thread of a block it drops (Demodulated::cut; a hole of up to StreamCut::kLostMostS, as the app): it runs its grid
 //   on over them. --joined: not told, the stream joined over them, as the app was before (a hole moves the grid, the
 //   decoder finds it again a few lines later).
 //   --fades N: deep fades at random times, as when the quad flies through a multipath null or behind something: N a
@@ -57,7 +58,7 @@
 //   anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time constant to start
 //   from (5.6), --undc-fixed: and to stay with (not measured).
 //   --holes N: every Nth of the adapter's banks (8192 samples of the stream) with a quarter or two of it lost on the
-//   way (radio/bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
+//   way (bank_holes.h BankHoles: the patterns of one and two holes in turn), and in them the noise the radio
 //   puts there, as strong as the rest of the bank (noise_in_holes, the radio's own); --hole-zeros: the zeros the
 //   stream hands on instead. The decoder is told of the output they reach, as the radio's watch tells it
 //   (FrontEnd::reached; --joined: not, it takes what is in them for samples). --lose-banks N: the same banks lost
@@ -262,7 +263,12 @@ int main(int argc, char **argv) {
   if (!meta.found)
     std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", meta.file.c_str(),
                  fs_asked / 1e6);
-  const double fs = meta.fs;
+  const double fs = meta.fs, fs_dec = as20 ? fs / 2 : fs;
+  if (!FrontEnd::takes(fs) || !FrontEnd::takes(fs_dec)) {
+    std::fprintf(stderr, "%s has %g MS/s%s: the front end takes 40, 20 or 5\n", file.c_str(), fs / 1e6,
+                 as20 ? " (--as20: half of that)" : "");
+    return 2;
+  }
   IqFile f;
   if (!f.open(file)) {
     std::perror(file.c_str());
@@ -270,7 +276,7 @@ int main(int argc, char **argv) {
   }
   // --seq: where the recording's banks step over others, the holes (the recording's sample, from --start, before
   // which so many samples are missing), each told to the decoder; one longer than the decoder is told of
-  // (FrontEnd::kLostMostS) is joined, as the app does
+  // (StreamCut::kLostMostS) is joined, as the app does
   constexpr size_t kBank = kRadioBank;
   const size_t start_at = seq_file.empty() ? static_cast<size_t>(start * fs)
                                            : static_cast<size_t>(start * fs) / kBank * kBank;
@@ -289,11 +295,11 @@ int main(int argc, char **argv) {
     for (size_t i = start_at / kBank; i < banks.seq.size(); i++) {
       const uint32_t missing = banks.missing_before(i);
       if (missing == 0) continue;
-      if (missing * static_cast<double>(kBank) > FrontEnd::kLostMostS * fs) too_long++;
+      if (missing * static_cast<double>(kBank) > StreamCut::kLostMostS * fs) too_long++;
       else holes.emplace_back(i * kBank - start_at, missing * kBank);
     }
     std::fprintf(stderr, "--seq: %zu banks, %zu holes of up to %.0f ms%s\n", banks.seq.size(), holes.size(),
-                 FrontEnd::kLostMostS * 1e3,
+                 StreamCut::kLostMostS * 1e3,
                  too_long ? (", and " + std::to_string(too_long) + " longer (joined)").c_str() : "");
   }
   f.seek(start_at);
@@ -329,7 +335,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
                  meta.centre / 1e6);
     for (const auto &h : humps) {
-      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, dec.half_floats);
+      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, {.half_floats = dec.half_floats});
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f sync %.2f MHz\n",
@@ -351,7 +357,6 @@ int main(int argc, char **argv) {
 
   // ---- decode ----
   Adapter20 adapter20;
-  const double fs_dec = as20 ? fs / 2 : fs;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {
     fw = fr.width;
@@ -470,7 +475,7 @@ int main(int argc, char **argv) {
     if (!n) break;
     // the samples missing before this block, to the decoder as discriminator output (--joined: none)
     const StreamCut cut = {
-        .lost = joined ? 0 : static_cast<uint64_t>(std::llround(static_cast<double>(lost) * fe.fs_demod() / fs))};
+        .lost = joined ? 0 : static_cast<uint64_t>(std::llround(static_cast<double>(lost) * kDecoderFs / fs))};
     lost = 0;
     if (flash != 0)
       for (size_t i = 0; i < n; i++) {
@@ -554,7 +559,7 @@ int main(int argc, char **argv) {
                  100.0 * r.faded / std::max<size_t>(done, 1), fades.depth_db);
   }
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
-               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.half() ? "16-bit" : "32-bit");
+               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.takes_halves() ? "16-bit" : "32-bit");
   if (pic.hold_torn)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);

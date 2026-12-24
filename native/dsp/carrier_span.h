@@ -55,7 +55,7 @@ public:
   // an FFT of 128 points every 8192 samples.
   void look(const float *r, const float *q, int n, float centre);
   // ... the same of 16-bit floats (their bits: half.h; arm64 only)
-  void look16(const uint16_t *r, const uint16_t *q, int n, float centre);
+  void look(const uint16_t *r, const uint16_t *q, int n, float centre);
   // The mixer moved: the spectrum summed so far starts again. (What it showed is in the stream's frame, and stands.)
   void restart();
 
@@ -83,7 +83,7 @@ private:
   std::array<double, kN> _pow{};
   int _windows = 0, _fill = 0, _skip = 0;
   std::array<std::complex<float>, kN> _buf, _bins;
-  std::atomic<Span> _span{};
+  std::atomic<Span> _span{Span{}};
 };
 
 }  // namespace kp

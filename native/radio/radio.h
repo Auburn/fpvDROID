@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "analog_watch.h"
+#include "bank_clock.h"
 #include "bank_holes.h"
 #include "bank_order.h"
 #include "blind_spot_repair.h"
@@ -35,6 +36,7 @@
 #include "gain_control.h"
 #include "hdz_scan.h"
 #include "hdz_watch.h"
+#include "live_snr.h"
 #include "pilots.h"
 #include "radio_clock.h"
 #include "recording.h"
@@ -47,12 +49,6 @@
 #include "thread_queue.h"
 #include "usb_core.h"
 #include "video.h"
-
-namespace wsdr {
-class Receiver;
-struct RxStatus;
-struct BankMeta;
-}
 
 namespace kp {
 
@@ -72,6 +68,8 @@ public:
   void close();
   bool is_open() const;
   bool superspeed() const;
+  // The core that serves the USB's interrupts, as found while the adapter was open last (usb_core.h; -1: not known).
+  int usb_core() const { return _usb_core.core(); }
   // The DSP thread has stopped because the receiver did (the adapter was lost, or its stream kept failing): the
   // Radio still reads as open, but nothing more will come until open() again (which clears this).
   bool dead() const;
@@ -81,8 +79,8 @@ public:
   void scan(double prefer_hz = 0, Kind prefer_kind = Kind::Analog);
   // Tune to hz and decode it as `kind`: analog (the settings below that say "watch" are analog's) or HDZero (always
   // at 40 MS/s, the hardware centre on the grid point nearest the channel). Needs no scan, and nothing has to be
-  // there. On a USB 2 link it is analog whatever `kind` says, in black and white (dsp/unfold.h): what that carries is no
-  // HDZero signal.
+  // there. On a USB 2 link analog comes in black and white (dsp/unfold.h), and HDZero, which that does not carry, leaves
+  // the radio idle with the channel kept.
   void watch(double hz, Kind kind = Kind::Analog);
   // For so many seconds, count what of the stream comes at that rate (stream_test.h; the status has it as "test"), in
   // an analog watch of the channel watched last, which does not fall back from it.
@@ -121,7 +119,7 @@ public:
   // whether it is drawn (on by default; without a font it is not). Any thread, at once.
   bool set_osd_font(const uint32_t *argb, int w, int h) { return _hdz_settings.osd.set_font(argb, w, h); }
   void set_osd_shown(bool on) { _hdz_settings.osd_shown = on; }
-  // HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
+  // HDZero: blocks received badly are read again or keep the picture before instead of flashing (on by default:
   // HdzWatch::Settings::hide). Any thread, from the next picture rows.
   void set_hdz_hide(bool on) { _hdz_settings.hide = on; }
   // Debug, HDZero (KP_HDZ_PIN): its front-end thread on the fastest core: 1 always, 0 never, -1 (the default) when
@@ -197,7 +195,8 @@ private:
     uint64_t seq;
     uint32_t gen;
     double fs, centre_hz, shift_hz;
-    double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
+    double t_came;     // when the stream thread was given it (steady clock, s) ...
+    double t_sampled;  // ... and when its last sample was taken (BankClock)
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     BankHoles holes;   // its quarters lost on the way, zeros in their place (wifi-sdr BankMeta::holes)
     uint32_t passed_over = 0;  // banks just before it that came, and were dropped here with the queue full
@@ -239,8 +238,7 @@ private:
   void watch_gain(const Bank &b, int64_t t_ms);
   double write_watch_gain();
   void record_bank(const Bank &b);
-  bool snr_due(double fs, int64_t t_ms) const;
-  void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
+  void measure_snr(const Bank &b, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   uint64_t lost_samples(uint64_t missing, const Bank &b) const;
 
@@ -272,6 +270,7 @@ private:
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
   void log_test(const wsdr::RxStatus &rs);     // under _m: the stream test, the same
+  std::string stream_log(const wsdr::RxStatus &rs);  // under _m: the adapter's stream, for either
   uint64_t decode_dropped() const;             // under _m: the status's
   StreamTest::Counts test_counts(const wsdr::RxStatus &rs) const;  // under _m: the receiver's and the app's by now
 
@@ -285,9 +284,11 @@ private:
   std::mutex _rxm;  // _rx itself (open and close replace it; status_json reads it from another thread)
   mutable std::mutex _m;  // mode, pilots, status fields below
   Mode _mode = Mode::Idle;
-  uint64_t _mode_epoch = 0;  // bumped on every mode change; the DSP thread restarts its state
-  double _watch_hz = 0, _req_hz = 0;
-  int _req_rate = 1;
+  // bumped, under _m, on every mode change: the DSP thread, which looks at it with each bank, restarts its state
+  std::atomic<uint64_t> _mode_epoch{0};
+  double _watch_hz = 0;
+  double _req_hz = 0;  // what the stream was last tuned to, and its rate: the DSP thread's to change (tune; open() before
+  int _req_rate = 1;   // it starts), under _m, and so to read without it
   int _watch_rate = 1;
   bool _watch_may_fall_back = true;  // set_watch_rate's: a watch at _watch_rate may fall back (FallbackPolicy)
   Kind _watch_kind = Kind::Analog;   // what the watch decodes
@@ -317,9 +318,13 @@ private:
   ThreadQueue<Bank> _q{kBankQueue};
   Pool<std::vector<uint8_t>> _pool{kBankQueue};
   Backlog _backlog;   // the stream thread's ...
-  uint32_t _run = 0;  // ... and the run of the stream its last bank was of (BankMeta::gen; 0: none since open())
+  // ... and the run of the stream its last bank was of (BankMeta::gen, which no two runs of a process share, whatever
+  // adapter they are of; 0: none yet)
+  uint32_t _run = 0;
   std::atomic<uint64_t> _banks{0};
   StreamAccount _stream_account;  // the stream thread's cost, for the status line of the log (open() restarts it)
+  BankClock _bank_clock;          // when the banks were sampled, and how late they came
+  UsbCore _usb_core;              // looks for the core that serves the USB's interrupts, while the adapter is open
 
   std::thread _dsp;
   std::atomic<bool> _stop{false};
@@ -337,17 +342,13 @@ private:
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
   // the watch's banks, either system's or a stream test's (watch_step): does each follow on from the one before? The run
-  // of the last one (0: none since open()), and the receiver's count of USB port resets at that run's first
+  // of the last one (0: none yet), and the receiver's count of USB port resets at that run's first
   BankOrder _watch_order;
   uint32_t _run_seen = 0;
   uint64_t _port_resets_seen = 0;
-  // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
-  std::unique_ptr<Psd> _snr_psd;
-  size_t _snr_have = 0, _snr_need = 0;
-  int64_t _snr_t_ms = 0;
-  float _snr_db = -1;  // < 0: none yet (under _m)
-  // ... and of the same spectrum, where the watched analog carrier is (carrier_centre), Hz: the status's
-  // "carrier_mhz". 0: not measured, or the last spectrum did not place it (under _m)
+  LiveSnr _live_snr;   // of the watched analog carrier
+  float _snr_db = -1;  // its last reading (under _m; < 0: none yet) ...
+  // ... and where that has the carrier, Hz: the status's "carrier_mhz" (under _m; 0: none yet, or it did not place it)
   double _carrier_hz = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
   // (watch_laid_out()).
@@ -384,7 +385,6 @@ private:
   int _test_rate = 1;          // as stream_test() was asked (under _m)
   StreamTest _test;            // its count so far (under _m) ...
   std::string _test_result;    // ... and what the status says of it once it is over (under _m)
-  UsbCore _usb_core;           // looks for the core that serves the USB's interrupts, for as long as a test runs
   // load
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;

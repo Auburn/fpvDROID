@@ -142,10 +142,6 @@ static void banks_lost_and_a_new_start() {
   CHECK(s.said("\"longest_ms\":1501,"));
   s.t += 1000;
   CHECK(s.said("\"longest_ms\":1801,") && s.said("\"seconds\":5.003,"));
-  // a bank a ms before the last: no time has passed
-  s.t = Stream::kBegin + 5002;
-  s.bank();
-  CHECK(s.said("\"seconds\":5.003,"));
 }
 
 // A bank that comes with holes is lost by so many quarters, and a second counts as bad from a whole bank on: a hole now

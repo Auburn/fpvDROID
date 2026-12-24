@@ -15,9 +15,8 @@
 //    with a light flashing in the picture.
 // Read on the porch alone, over 32 lines, a strong signal from that camera passed for a noisy one half of the time,
 // and the front end's channel filter came in and stayed: coloured specks all over a clean picture.
-// Against the sync depth that is the sync's snr, which two things go by: the colour (burst_lock.h: a burst as noisy
-// as that is not one to follow line by line) and the front end's channel filter (channel_filter.h). Each by a
-// NoisyLatch of its own.
+// Against the sync depth that is the sync's snr, which two things go by: how calm the colour is drawn (burst_lock.h) and
+// the front end's channel filter (channel_filter.h). Each by a NoisyLatch of its own.
 #pragma once
 #include <algorithm>
 #include <cmath>

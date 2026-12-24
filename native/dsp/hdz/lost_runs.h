@@ -5,6 +5,12 @@
 
 namespace hdz {
 
+// The placeholders of a run, told with the samples they are among: `n` from the from-th of those on. They may go on past
+// the last of them: the resampler hands its inputs on a block at a time (resample.h Resampler::process).
+struct LostSpan {
+  size_t from = 0, n = 0;
+};
+
 // Samples that never came reach the front end as placeholders (FrontEnd::push_lost, push_sync's `lost`), a run at a
 // time: a lost bank or several, or a quarter of one (a bank the stream handed on with holes: two of them a quarter
 // apart, or 16 samples apart across two banks). Whoever reads samples asks whether placeholders are among them: the

@@ -59,7 +59,7 @@ struct Session {
   kp::LayerTexture layer;               // what lies over the pictures, where it is recorded
   kp::DvrResample resample;
   kp::CoreKeeper cores;  // the input worker's: on the slow cores (kp::calm_thread)
-  int64_t first_ns = -1, pts_ns = -1000;
+  int64_t pts_ns = 0;    // the last picture's time: when it was captured (the sound's clock too: MicSound)
 
   // On the input worker: its EGL context on the encoder's surface, out_w x out_h. A raster of fewer lines than the
   // decoder's (NTSC's 480 or HDZero 540's 528, for encoders that take only multiples of 16) leaves out as many at the
@@ -149,8 +149,7 @@ struct Session {
     const bool layered = record_layer && layer.bind(p.layer, kp::DvrResample::kLayerUnit);
     textures.fill(from, p.rgbx->data());
     resample.draw(layered);
-    if (first_ns < 0) first_ns = p.captured_ns;
-    pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns - first_ns);
+    pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns);
     const bool ok = glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
     if (textures.from_screen(from)) {
       std::lock_guard l(share_m);

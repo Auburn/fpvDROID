@@ -18,12 +18,6 @@ public:
     _last = n;
     return _v.data() + kFront;
   }
-  // The next chunk, copied there.
-  T *take(const T *x, int n) {
-    T *to = next(n);
-    std::memcpy(to, x, static_cast<size_t>(n) * sizeof(T));
-    return to;
-  }
   // A stream that starts anew: where its first chunk will be, for whoever has what came before that to put it in front.
   T *anew() {
     _last = 0;

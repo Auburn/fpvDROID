@@ -89,6 +89,8 @@ class Settings(private val prefs: SharedPreferences) {
     // dvr: Auto-record starts a clip when a picture locks and saves it when the picture stays away
     var autoRecord by pref("auto_record", false)
     var dvrOsd by pref("dvr_osd", true)                      // HDZero's OSD in the clips (else on screen only)
+    // the phone's microphone in the clips: on only while Android allows it (MicSwitch)
+    var dvrMic by pref("dvr_mic", false)
     var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
     var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)
     val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)
@@ -119,7 +121,7 @@ class Settings(private val prefs: SharedPreferences) {
     var maxScreenHz by pref("max_screen_hz", true)           // the display asked for its fastest refresh rate
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
     var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
-    var hdzHide by pref("hdz_hide", true)                    // HDZero: blocks received badly keep the picture before
+    var hdzHide by pref("hdz_hide", true)                    // HDZero: blocks received badly repaired or kept
     // signal
     // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
     var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)

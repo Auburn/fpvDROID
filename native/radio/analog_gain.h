@@ -89,6 +89,8 @@ public:
     size_t n = 0;
     void add(std::complex<float> x) { s1r += x.real(), s1i += x.imag(), s2 += std::norm(x), n++; }
   };
+  // ... of path 0 (A) or 1 (B) of a bank, from its ns 64-bit words (bank_paths.h): every kStride-th sample.
+  static Looked look_at(int path, const uint8_t *words, size_t ns);
 
   // A bank's sums, path A's and path B's when both are in use (b: null for A alone), taken at t_ms.
   void add(const Looked &a, const Looked *b, int64_t t_ms);

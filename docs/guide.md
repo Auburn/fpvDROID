@@ -78,7 +78,7 @@ The rest are in two sections. Tap a heading to open or close it.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
+| Comb filter | A sharper picture with no rainbow fringes on text and fine detail | On |
 | Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
 | Hide static rows | Rows torn by interference, or lost for a frame or two, show the previous frame. Off saves processing | On |
 | Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
@@ -98,7 +98,7 @@ after a bright one is not stretched. It learns from a clean signal only, so nois
 | Setting | What it does | Default |
 |---|---|---|
 | Show OSD | The flight controller's OSD over an HDZero picture | On |
-| Hide bad blocks | Corrupted blocks show the previous frame for a frame or two, instead of flashing. Off saves processing | On |
+| Hide bad blocks | Corrupted blocks are repaired to fit the picture around them, or show the previous frame, instead of flashing. Off saves processing | On |
 
 ## Signal tab
 
@@ -111,7 +111,7 @@ after a bright one is not stretched. It learns from a clean signal only, so nois
 | Gain | Automatic keeps it high for a weak signal, and turns it down when a close transmitter overloads the adapter (for analog, only at 20 MS/s or when not tuned beside the channel). Manual holds the gain you set | Auto |
 
 The line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the picture's
-delay.
+delay. `5% over 21 ms` there means that one part of the picture in twenty took longer than 21 ms.
 
 ### Developer options
 
@@ -140,6 +140,7 @@ clip. So does a nearly full phone: with less than 300 MB free a clip ends, and n
 |---|---|---|
 | Auto-record | Starts a clip after one second of stable video, and saves it when the picture has been lost for 10 seconds | Off |
 | HDZero: Record OSD | Records the flight controller's OSD in HDZero clips. Off, it is only on the screen. A clip under way keeps what it started with | On |
+| Record microphone | Puts what the phone's microphone hears in the clips. Android asks for permission when you turn it on, and not before. It listens only while a clip is recording, and a clip under way keeps what it started with | Off |
 | Quality | Low, Balanced, Best or a custom bitrate. The menu shows what each comes to in Mb/s for the feed you are watching | Balanced |
 | Keep recordings | The most space the clips may take: 1, 5 or 20 GB, or your own limit. After each clip is saved, the oldest are deleted until the rest fit. The newest is always kept | All |
 | Recordings | How many clips there are, their size and length, and the free space on the phone. Open shows the folder | |
@@ -155,8 +156,12 @@ the app are counted or deleted.
 
 ### The clips
 
-Clips are MP4s with no sound, in H.265, or in H.264 where the phone can't do that. An analog OSD is part of the picture,
-so it is always recorded.
+Clips are MP4s in H.265, or in H.264 where the phone can't do that. An analog OSD is part of the picture, so it is always
+recorded. There is no sound unless **Record microphone** is on (the app does not receive the drone's own audio).
+
+If Android takes the microphone permission back (you allowed it "only this time", for example), the app says so when you
+open it and turns the switch off. If the microphone fails, the clip is still saved, without the missing sound, and the app
+says so. During a phone call, or with Android's microphone switch off, the clip has silence.
 
 | Feed | 4:3 | 16:9 | Frame rate |
 |---|---|---|---|
@@ -187,13 +192,13 @@ its low band unlocked).
 | 1080p30 | 1440 × 1080 at 30 fps |
 
 - The app works out the mode by itself and says it on the status line. 540p60 has been checked only on
-  a recording of a real VTX, and 960x720p60 not on a real one at all, so reports are welcome.
+  a recording of a real VTX, and 960x720p60 only by what one user's log shows, so reports are welcome.
 - 720p30, 720p50 and 1080p24 can't be shown yet. The status line says so if the VTX is in one of them.
 - The picture has the shape of the VTX's camera, 4:3 or 16:9, as in the goggles (1080p30 is always 16:9). Over a 4:3
   picture the OSD's characters are narrower than in the goggles, which draw them across their whole 16:9 screen.
 - On a weak signal the picture gets more and more speckled until the signal is really gone. Parts that are only noise
   are left out, so the last good picture stays there.
-- Diversity works here too: Combine joins the two antennas carrier by carrier.
+- Diversity works here too: Combine joins the two antennas carrier by carrier, and takes out the noise both hear.
 - The decoder is kepyur's. It runs on five threads and needs a fast phone.
 
 ## How the app looks after the adapter

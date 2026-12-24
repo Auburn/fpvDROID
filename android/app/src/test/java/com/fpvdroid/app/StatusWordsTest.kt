@@ -31,9 +31,9 @@ class StatusWordsTest {
     fun figuresOfThePictureAndTheAntennas() {
         val radio = "USB 2 · processing 0% · 0 dropped · 0 restarts"
         val antennas = """"snr_a":24.4,"snr_b":18.6,"snr_c":26,"active":1"""
-        val drawn = """"expected_top_ms":8.6,"expected_bottom_ms":7.2,"front":true,"refresh_hz":120"""
-        assertEquals("$radio\nPicture delay 9 ms at the top, 7 at the bottom, drawn straight to the screen · 120 Hz display\n" +
-            "Antenna A 24 dB · B 19 dB · together 26 dB", figures(""""antennas":{"diversity":"combine",$antennas}""", drawn))
+        val drawn = """"expected_top_ms":8.6,"expected_bottom_ms":7.2,"expected_slow_ms":20.8,"front":true,"refresh_hz":120"""
+        assertEquals("$radio\nPicture delay 9 ms at the top, 7 at the bottom, drawn straight to the screen · 5% over 21 ms" +
+            " · 120 Hz display\nAntenna A 24 dB · B 19 dB · together 26 dB", figures(""""antennas":{"diversity":"combine",$antennas}""", drawn))
         assertEquals("$radio\nAntenna A 24 dB · B 19 dB · combined",
             figures(""""kind":"hdzero","antennas":{"diversity":"combine",$antennas}"""))
         assertEquals("$radio\nAntenna A 24 dB · B 19 dB · using B", figures(""""antennas":{"diversity":"best",$antennas}"""))

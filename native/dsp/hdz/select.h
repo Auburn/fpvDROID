@@ -16,8 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "resample.h"
-
 namespace hdz {
 
 // One antenna's noise floor, read where the band is empty: kFft-point spectra (Hann; 625 kHz bins at 40 MS/s) of the
@@ -52,13 +50,13 @@ class AntennaSelect {
   // Floors change slowly: read every block, they cost the PC 0.45 ns a pair (the selector's own work was 1.1)
   static constexpr int kFloorEvery = 8;
   static_assert(QuietFloor::kSpec <= BLOCK);
-  // a, b: the same `pairs` instants of each antenna as the adapter sent them (B not yet delayed), int16 I, Q.
+  // a, b: the same `pairs` instants of each antenna as the adapter sent them, int16 I, Q.
   // Leaves in `a` the receiving antenna's samples, its own offset taken out (A's is about (-9, +4) LSB and B's
   // (+4.5, +3) in the phone's recordings: a change of antenna would be a step the resampler's one running mean is
-  // wrong about for milliseconds); `b` is used as scratch.
+  // wrong about for milliseconds).
   // locked, reading_db: the front end's state now (Status::locked, Status::ant_snr_db[0]).
   // State carries across calls: any chunking gives the same output (for the same locked and reading_db).
-  void process(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db);
+  void process(int16_t *a, const int16_t *b, size_t pairs, bool locked, float reading_db);
   int active() const { return sel_; }  // 0 = A, 1 = B
   uint64_t switches() const { return switches_; }
   // How far antenna t's signal is over its own noise, as a ratio of powers: its power over its floor, less the noise in it.
@@ -75,7 +73,6 @@ class AntennaSelect {
   // antenna t's power over its floor; 0 with no floor (none read yet, or a dead path: all zeros, no signal)
   double over(int t) const { return floor_[t].power() > 0 ? pw_[t] / floor_[t].power() : 0; }
 
-  AntennaPrep prep_;  // B lined up with A, receiving or not: a symbol sits at the same samples on both
   int fill_ = 0;      // pairs of the current block done
   int sel_ = 0;
   uint64_t switches_ = 0;

@@ -1,4 +1,4 @@
-// kp_demod_tests: the front end's demod() half by itself (video.h, demod.cpp) and its channel filter
+// kp_demod_tests: the front end's demod() half by itself (video.h, demodulator.h) and its channel filter
 // (channel_filter.h), on carriers made here: what the discriminator reads at 20 MS/s and at 40 MS/s (through the
 // halfband), and that a stream comes out the same however it is cut into calls (ctest: "demod"). Plain checks, as
 // in radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers. On an arm64 core with 16-bit float arithmetic
@@ -15,12 +15,14 @@
 
 #include "channel_filter.h"
 #include "half.h"
+#include "history.h"
+#include "lanes.h"
 #include "video.h"
 
 using namespace kp;
 
 static int g_checks = 0, g_failed = 0;
-static bool g_half = false;  // the tests' round in 16-bit floats (DecoderOpts::half_floats; channel filters' `half`)
+static bool g_half = false;  // the tests' round in 16-bit floats (DecoderOpts::half_floats)
 #define CHECK(c)                                                                                       \
   do {                                                                                                 \
     g_checks++;                                                                                        \
@@ -81,7 +83,8 @@ static std::vector<float> demod(FrontEnd &fe, const std::vector<cf> &x, const st
 }
 
 // A front end for demod() alone: no pictures wanted, and no channel filter unless asked for (with one the stream
-// comes 34 samples later, filter in or out: by half its length and by what follows a weak signal's carrier behind it).
+// comes kFirHistory / 2 + kTrackDelay samples later, filter in or out: by half its length and by what follows a weak
+// signal's carrier behind it).
 static FrontEnd front_end(double fs, double centre_mhz, bool with_filter = false, bool in16 = g_half) {
   DecoderOpts o;
   o.channel_filter = with_filter;
@@ -100,7 +103,7 @@ static double apart(const std::vector<float> &a, const std::vector<float> &b, si
 
 // A carrier that stands still comes out as its distance from where the front end is tuned, in MHz: one output a
 // sample at 20 MS/s, one for every two at 40 MS/s. With the stream's own offset in it too, once the front end has
-// followed that (it takes a third of what is left with every 4096 samples).
+// followed that (kDcOver).
 static void a_carrier_reads_its_distance() {
   for (const double fs : {20e6, 40e6}) {
     const double tuned = fs / 4e6;  // 5 MHz above the stream's centre at 20 MS/s, 10 at 40
@@ -121,8 +124,30 @@ static void a_carrier_reads_its_distance() {
   }
 }
 
-// A carrier that moves is followed: the output is where the carrier was, as late as the halfband makes it (its 23
-// taps: 11 samples of the stream, and the discriminator's half step). And at 40 MS/s what is outside the halfband's
+// ... from a tuning the mixer's table cannot turn by, too: it goes round in 4096 samples, and brings the nearest
+// frequency to 0 that turns a whole number of times in those (half a step off at the most, 4.9 kHz at 40 MS/s); what is
+// left is given back with the output. In the mean over a long stretch, which nothing but that moves.
+static void a_tuning_between_the_tables_frequencies() {
+  for (const double fs : {20e6, 40e6}) {
+    const double grid = fs / 4096e6;
+    for (const double off : {0.0, 0.3, 0.49, -0.49}) {
+      const double tuned = (717 + off) * grid;
+      const auto x = carrier(fs, 40 * 8192, tuned + 1.25, [](size_t) { return 0.0; });
+      FrontEnd fe = front_end(fs, tuned);
+      const auto d = demod(fe, x, [] { return size_t(3001); });
+      double mean = 0;
+      for (size_t i = d.size() / 2; i < d.size(); i++) mean += d[i];
+      mean = mean / static_cast<double>(d.size() - d.size() / 2) - 1.25;
+      const bool ok = std::fabs(mean) < 0.1 * grid;
+      CHECK(ok);
+      if (shown(ok))
+        std::printf("%2.0f MS/s, tuned %+.2f of a step beside the table's: %.6f MHz off in the mean\n", fs / 1e6, off, mean);
+    }
+  }
+}
+
+// A carrier that moves is followed: the output is where the carrier was, as late as the halfband makes it (its 19
+// taps: 9 samples of the stream, and the discriminator's half step). And at 40 MS/s what is outside the halfband's
 // band does not come through: with a second carrier a third the size 15 MHz above the tuning, the output is
 // within 0.02 MHz of where the first one was (unfiltered, the halving would fold the second onto the first, and
 // the output would be a MHz off).
@@ -139,8 +164,8 @@ static void a_moving_carrier_is_followed() {
       double worst = 0;
       for (size_t j = 100; j < d.size(); j++) {
         // (the carrier's frequency at sample i is what turns it from sample i - 1 to i: output j is that turn for
-        // i = j at 20 MS/s, and at 40 MS/s the mean of the two turns about 2 j - 11.5)
-        const double at = fs >= 40e6 ? 2.0 * j - 11.5 : static_cast<double>(j);
+        // i = j at 20 MS/s, and at 40 MS/s the mean of the two turns about 2 j - 9.5)
+        const double at = fs >= 40e6 ? 2.0 * j - 9.5 : static_cast<double>(j);
         worst = std::max(worst, std::fabs(d[j] - f(at)));
       }
       const bool ok = worst < (second ? 0.02 : 0.01);
@@ -158,8 +183,6 @@ static void a_moving_carrier_is_followed() {
 // thousandth of the carrier at the most), and nothing else may differ: a sample in the wrong place is a MHz. Odd
 // lengths have chunks begin at the halfband's odd places and end without the odd one. At 40 MS/s with the second
 // carrier outside the halfband's band, as above: a tap on the wrong sample lets some of it through.
-// (No cut here leaves a chunk of a few samples: such a chunk's mean is no offset but the carrier itself, and the
-// samples after it are the worse for it. The radio's calls are whole banks.)
 static void the_stream_cut_anywhere() {
   for (const double fs : {20e6, 40e6}) {
     for (const bool with_filter : {false, true}) {
@@ -191,6 +214,9 @@ static void the_stream_cut_anywhere() {
           {"12287", false, [] { return size_t(12287); }},
           {"4095 and 2049 by turns", false, [&k] { return size_t(k++ % 2 ? 2049 : 4095); }},
           {"2001 to 4096", false, [&rng] { return size_t(2001 + rng.uniform() * 2096); }},
+          {"4096 forty times, then 1 to 100", false, [n = 0, &rng]() mutable {
+             return n++ < 40 ? size_t(4096) : size_t(1 + rng.uniform() * 100);
+           }},
       };
       for (const Cut &c : cuts) {
         const auto d = run(c.next);
@@ -205,11 +231,41 @@ static void the_stream_cut_anywhere() {
   }
 }
 
+// The stream upside down (every Q negated, the tuning the other side) comes out as the negative, to the bit, in noise as
+// large as the carrier. But for a sample exactly half a turn from the one before it, which 16-bit floats have now and
+// then: that is half the rate, up or down.
+static void a_stream_upside_down() {
+  for (const double fs : {20e6, 40e6}) {
+    const double tuned = fs / 8e6, half_rate = 10;  // (the output is at 20 MS/s)
+    auto x = carrier(fs, 64 * 8192, tuned, [fs](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / fs); });
+    Random rng{0x94d049bb133111ebull};
+    for (cf &v : x) v += cf(static_cast<float>(2000 * (rng.uniform() - 0.5)), static_cast<float>(2000 * (rng.uniform() - 0.5)));
+    std::vector<float> d[2];
+    for (const bool down : {false, true}) {
+      FrontEnd fe = front_end(fs, down ? -tuned : tuned, true);
+      if (down)
+        for (cf &v : x) v = std::conj(v);
+      d[down] = demod(fe, x, [] { return size_t(8192); });
+    }
+    size_t others = 0, halves = 0;
+    for (size_t i = 0; i < d[0].size(); i++) {
+      if (d[0][i] == -d[1][i]) continue;
+      if (std::fabs(d[0][i]) > half_rate - 0.01 && std::fabs(d[1][i]) > half_rate - 0.01) halves++;
+      else others++;
+    }
+    const bool ok = d[0].size() == d[1].size() && others == 0 && halves <= (g_half ? d[0].size() / 10000 : 0);
+    CHECK(ok);
+    if (shown(ok))
+      std::printf("%2.0f MS/s, the stream upside down: %zu of %zu outputs are not the negative, and %zu exactly half a turn\n",
+                  fs / 1e6, others, d[0].size(), halves);
+  }
+}
+
 // The channel filter by itself, in: what is inside its width goes through whole, what is well outside does not, and
-// a stream cut into chunks of any length comes out as it does in whole ones (to a few parts in a million: the
-// same sums, but the compiler may take a chunk's last samples in another order than the rest). At its narrowest
-// and at its widest.
-static void the_channel_filter_cut_anywhere() {
+// a stream cut into chunks of any length comes out as it does in whole ones. At its narrowest and at its widest. In N's
+// arithmetic (lanes.h).
+template <class N> static void the_channel_filter_cut_anywhere() {
+  using Fir = EvenFir<N>;
   constexpr int P = ChannelFilter::kHistory;
   constexpr double fs = 20e6;
   for (const float depth : {1.2f, 2.2f}) {  // sync depths that ask for 7 and for 13 MHz
@@ -222,24 +278,29 @@ static void the_channel_filter_cut_anywhere() {
     }
     float width = 0;
     const auto run = [&](const std::function<size_t()> &next) {
-      ChannelFilter f(fs, fs, 0, true, g_half);
+      ChannelFilter f(fs, fs, 0, true);
       const ChannelFilter::Sync s{false, 10.f, -4.f, -4.f + depth, depth, 1.f};
       for (int k = 0; k < 20; k++) f.steer(s, 0.1);
       f.retune();
       width = f.in_use().width;
-      std::vector<float> out_r, out_q, cr, cq;
-      for (size_t at = 0; at < n;) {
-        const size_t m = std::min(next(), n - at);
-        cr.assign(m + P, 0.f);
-        cq.assign(m + P, 0.f);
-        std::copy(r.begin() + at, r.begin() + at + m, cr.begin() + P);
-        std::copy(q.begin() + at, q.begin() + at + m, cq.begin() + P);
-        const ChannelFilter::Stream o = f.run(cr.data(), cq.data(), static_cast<int>(m));
-        out_r.insert(out_r.end(), o.r, o.r + m);
-        out_q.insert(out_q.end(), o.q, o.q + m);
-        at += m;
-      }
-      return std::pair(out_r, out_q);
+      Fir fir;
+      fir.set(f.taps());
+      const auto filtered = [&](const std::vector<float> &x, const std::vector<size_t> &chunks) {
+        WithHistory<typename N::T, Fir::kFront> in(4096 + Fir::kOver);
+        std::vector<typename N::T> y(4096 + Fir::kOver);
+        std::vector<float> out;
+        for (size_t at = 0; const size_t m : chunks) {
+          typename N::T *c = in.next(static_cast<int>(m));
+          for (size_t i = 0; i < m; i++) c[i] = N::from(x[at + i]);
+          fir.run(c, static_cast<int>(m), y.data());
+          for (size_t i = 0; i < m; i++) out.push_back(N::value(y[i]));
+          at += m;
+        }
+        return out;
+      };
+      std::vector<size_t> chunks;
+      for (size_t at = 0; at < n; at += chunks.back()) chunks.push_back(std::min(next(), n - at));
+      return std::pair(filtered(r, chunks), filtered(q, chunks));
     };
     const auto whole = run([] { return size_t(2048); });
     // what comes out: the 1 MHz tone at its size, 11 samples late (the filter's 23 taps), the 9 MHz one all but
@@ -341,124 +402,150 @@ static void the_channel_filter_reaches_a_deep_sync_tip() {
                 down.width, levels_alone.width, none.width, hidden.span.lo, hidden.width);
 }
 
-// 16-bit floats against 32-bit (an arm64 core with the arithmetic only): at 40 MS/s the mixer and the halfband in
-// 16-bit floats read a carrier as the 32-bit ones do, within 0.003 MHz RMS and 0.015 at any one output (measured:
-// 0.0012 to 0.0013 RMS, 0.007 to 0.009 at the most, of a carrier swinging 2.3 MHz either way; a picture's black to
-// white is 3 to 5 MHz, so a tenth of an 8-bit level RMS). A 16-bit float keeps 1 part in 2048 of each sample, about
-// what the 12-bit ADC gives, and so the same at every size: from a carrier at the ADC's full scale (2048; the
-// largest of the 16-bit sums then stay more than ten times under the 65504 a 16-bit float holds) down to one of 4
-// steps. (The channel filter in 16-bit: the tests above in their 16-bit round, and the one below.)
+// 16-bit floats against 32-bit (an arm64 core with the arithmetic only): demod() in 16-bit floats reads a carrier as it
+// does in 32-bit ones, within 0.003 MHz RMS and 0.015 at any one output (measured, of a carrier swinging 2.3 MHz either
+// way: 0.0009 to 0.0010 RMS and 0.005 at the most at 20 MS/s, 0.0014 to 0.0015 and 0.009 at 40; a picture's black to
+// white is 3 to 5 MHz, so a tenth of an 8-bit level RMS). A 16-bit float keeps 1 part in 2048 of each sample, about what
+// the 12-bit ADC gives, and so the same at every size: from a carrier at the ADC's full scale (2048) down to one of 4
+// steps.
 static void sixteen_bits_read_as_thirty_two() {
-  constexpr double fs = 40e6, tuned = 10;
-  const auto f = [](size_t i) {
-    return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / fs) + 0.3 * std::sin(2 * M_PI * 1.1e6 * i / fs);
-  };
-  for (const double size : {2047.0, 1000.0, 30.0, 4.0}) {
-    auto x = carrier(fs, 32 * 8192, tuned, f, cf(3, -2));
-    for (cf &v : x) v *= static_cast<float>(size / kSize);
-    const auto run = [&](bool in16) {
-      FrontEnd fe = front_end(fs, tuned, true, in16);
-      return demod(fe, x, [] { return size_t(8192); });
+  for (const double fs : {20e6, 40e6}) {
+    const double tuned = fs / 4e6;
+    const auto f = [fs](size_t i) {
+      return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / fs) + 0.3 * std::sin(2 * M_PI * 1.1e6 * i / fs);
     };
-    const auto a = run(false), b = run(true);
-    const double off = apart(a, b, 100);
-    double ss = 0;
-    for (size_t i = 100; i < std::min(a.size(), b.size()); i++) ss += (double(a[i]) - b[i]) * (double(a[i]) - b[i]);
-    const double rms = std::sqrt(ss / static_cast<double>(std::max<size_t>(a.size(), 101) - 100));
-    const bool ok = a.size() == b.size() && off < 0.015 && rms < 0.003;
-    CHECK(ok);
-    if (shown(ok))
-      std::printf("16-bit against 32-bit, a carrier of %4.0f steps: %.6f MHz apart at the most, %.6f MHz RMS\n", size,
-                  off, rms);
+    for (const double size : {2047.0, 1000.0, 30.0, 4.0}) {
+      auto x = carrier(fs, 32 * 8192, tuned, f, cf(3, -2));
+      for (cf &v : x) v *= static_cast<float>(size / kSize);
+      const auto run = [&](bool in16) {
+        FrontEnd fe = front_end(fs, tuned, true, in16);
+        return demod(fe, x, [] { return size_t(8192); });
+      };
+      const auto a = run(false), b = run(true);
+      const double off = apart(a, b, 100);
+      double ss = 0;
+      for (size_t i = 100; i < std::min(a.size(), b.size()); i++) ss += (double(a[i]) - b[i]) * (double(a[i]) - b[i]);
+      const double rms = std::sqrt(ss / static_cast<double>(std::max<size_t>(a.size(), 101) - 100));
+      const bool ok = a.size() == b.size() && off < 0.015 && rms < 0.003;
+      CHECK(ok);
+      if (shown(ok))
+        std::printf("%2.0f MS/s, 16-bit against 32-bit, a carrier of %4.0f steps: %.6f MHz apart at the most, %.6f MHz RMS\n",
+                    fs / 1e6, size, off, rms);
+    }
   }
 }
 
-#if defined(__aarch64__)
-// Samples that are 16-bit floats already (the combiner's) give what the same samples as 32-bit floats give, but for the
-// DC's mean, which is added up another way: a hundredth of an 8-bit level at the most. By the halfband alone and with
-// the channel filter in, however the stream is cut, and the two kinds by turns.
-static void samples_in_16_bit_floats() {
-  constexpr double fs = 40e6;
-  const auto x = carrier(fs, 60000, 7, [](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / 40e6); }, cf(9, -6));
-  IqBlock all;
-  all.as_halves(x.size());
-  std::vector<cf> y(x.size());  // the same samples, as 32-bit floats
-  for (size_t i = 0; i < x.size(); i++) {
-    all.r[i] = half::to16(x[i].real()), all.i[i] = half::to16(x[i].imag());
-    y[i] = cf(half::to32(all.r[i]), half::to32(all.i[i]));
-  }
-  for (const size_t chunk : {size_t(8192), size_t(4096), size_t(1001), size_t(40)})
-    for (const bool filter : {false, true}) {
-      FrontEnd floats = front_end(fs, 7, filter, true), halves = front_end(fs, 7, filter, true);
-      FrontEnd turns = front_end(fs, 7, filter, true);
-      CHECK(halves.takes_halves() && !front_end(fs, 7, filter, false).takes_halves());
-      double most = 0;
-      bool sizes = true;
-      size_t call = 0;
-      Demodulated a, b, c;
-      IqBlock part, same;
-      for (size_t at = 0; at < x.size(); at += chunk, call++) {
-        const size_t n = std::min(chunk, x.size() - at);
-        part.as_halves(n);
-        std::copy_n(&all.r[at], n, part.r.begin());
-        std::copy_n(&all.i[at], n, part.i.begin());
-        std::copy_n(&y[at], n, same.as_floats(n).begin());
-        floats.demod(same, a);
-        halves.demod(part, b);
-        turns.demod(call % 3 ? part : same, c);
-        sizes = sizes && a.d.size() == b.d.size() && a.d.size() == c.d.size();
-        most = std::max({most, apart(a.d, b.d, at ? 0 : 50), apart(a.d, c.d, at ? 0 : 50)});
-      }
-      const bool ok = sizes && most < 0.012;
+// Samples of another size than the adapter's counts, which DecoderOpts::full_scale says: of a strong carrier and a faint
+// one the same comes out, in 16-bit floats too, which without it have no room for an int16's full scale.
+static void samples_of_another_size() {
+  const auto swing = [](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / 40e6); };
+  const auto of = [&](double size, float full_scale) {
+    auto x = carrier(40e6, 8 * 8192, 10, swing, cf(3, -2));
+    for (cf &v : x) v *= static_cast<float>(size / kSize) * full_scale / 2048;
+    DecoderOpts o;
+    o.half_floats = g_half;
+    o.full_scale = full_scale;
+    FrontEnd fe(40e6, 10e6, [](const Frame &) {}, o);
+    return demod(fe, x, [] { return size_t(8192); });
+  };
+  for (const double size : {2047.0, 20.0})
+    for (const float full_scale : {1.f, 32768.f}) {
+      const double most = apart(of(size, 2048), of(size, full_scale), 100);
+      const bool ok = most < 0.015;
       CHECK(ok);
       if (shown(ok))
-        std::printf("16-bit samples in, %zu at a time%s: %.6f MHz apart at the most\n", chunk, filter ? ", filter" : "", most);
+        std::printf("a carrier of %.0f/2048, full scale %g: %.6f MHz apart at the most\n", size, double(full_scale), most);
     }
 }
 
-// The channel filter's 16-bit run (run16: the halfband's 16-bit samples straight in) gives what its run() in 16-bit
-// gives of the same samples made 32-bit, to the bit, however the stream is cut.
-static void the_channel_filters_16_bit_run() {
-  constexpr int P = ChannelFilter::kHistory;
-  constexpr double fs = 20e6;
-  const size_t n = 30000;
-  std::vector<uint16_t> r16(n), q16(n);
-  for (size_t i = 0; i < n; i++) {
-    const double a = 600 * std::cos(2 * M_PI * 1e6 * i / fs) + 300 * std::cos(2 * M_PI * 9e6 * i / fs);
-    r16[i] = half::to16(static_cast<float>(a));
-    q16[i] = half::to16(static_cast<float>(600 * std::sin(2 * M_PI * 1e6 * i / fs) + 150));
-  }
-  for (const size_t chunk : {size_t(2048), size_t(1000), size_t(7)}) {
-    for (const float depth : {1.2f, 1.6f, 2.2f}) {  // 7, 9 and 13 MHz wide
-      ChannelFilter f32(fs, fs, 0, true, true), f16(fs, fs, 0, true, true);  // (run() of 32-bit, run16() of 16-bit)
-      const ChannelFilter::Sync s{false, 10.f, -4.f, -4.f + depth, depth, 1.f};
-      for (ChannelFilter *f : {&f32, &f16}) {
-        for (int k = 0; k < 20; k++) f->steer(s, 0.1);
-        f->retune();
-      }
-      bool same = true;
-      std::vector<float> cr, cq;
-      std::vector<uint16_t> hr, hq;
-      for (size_t at = 0; at < n; at += chunk) {
-        const size_t m = std::min(chunk, n - at);
-        cr.assign(m + P, 0.f), cq.assign(m + P, 0.f);
-        hr.assign(m + P + ChannelFilter::kRun16Over, 0), hq.assign(m + P + ChannelFilter::kRun16Over, 0);
-        for (size_t i = 0; i < m; i++) {
-          cr[P + i] = half::to32(r16[at + i]), cq[P + i] = half::to32(q16[at + i]);
-          hr[P + i] = r16[at + i], hq[P + i] = q16[at + i];
+#if defined(__aarch64__)
+// Samples that are 16-bit floats already (the combiner's) give what the same samples as 32-bit floats give, but for
+// what the DC's mean makes of those: a tenth of an 8-bit level at the most. At either rate, with the channel filter to
+// come in and without, and the two kinds by turns. And however the stream is cut: nothing goes by the chunk.
+static void samples_in_16_bit_floats() {
+  for (const double fs : {20e6, 40e6}) {
+    const double tuned = fs / 8e6;
+    const auto x = carrier(fs, 60000, tuned, [fs](size_t i) { return 2.0 * std::sin(2 * M_PI * 15.7e3 * i / fs); });
+    IqBlock all;
+    all.as_halves(x.size());
+    std::vector<cf> y(x.size());  // the same samples, as 32-bit floats
+    for (size_t i = 0; i < x.size(); i++) {
+      all.r[i] = half::to16(x[i].real()), all.i[i] = half::to16(x[i].imag());
+      y[i] = cf(half::to32(all.r[i]), half::to32(all.i[i]));
+    }
+    // kinds: 0 all in 32-bit floats, 1 all in 16-bit ones, 2 by turns
+    const auto run = [&](bool filter, size_t chunk, int kinds) {
+      FrontEnd fe = front_end(fs, tuned, filter, true);
+      CHECK(fe.takes_halves() && !front_end(fs, tuned, filter, false).takes_halves());
+      std::vector<float> out;
+      Demodulated d;
+      IqBlock part;
+      for (size_t at = 0, call = 0; at < x.size(); at += chunk, call++) {
+        const size_t n = std::min(chunk, x.size() - at);
+        if (kinds == 1 || (kinds == 2 && call % 3)) {
+          part.as_halves(n);
+          std::copy_n(&all.r[at], n, part.r.begin()), std::copy_n(&all.i[at], n, part.i.begin());
+        } else {
+          std::copy_n(&y[at], n, part.as_floats(n).begin());
         }
-        const ChannelFilter::Stream a = f32.run(cr.data(), cq.data(), static_cast<int>(m));
-        const ChannelFilter::Stream16 b = f16.run16(hr.data(), hq.data(), static_cast<int>(m));
-        for (size_t i = 0; i < m; i++) same = same && a.r[i] == half::to32(b.r[i]) && a.q[i] == half::to32(b.q[i]);
+        fe.demod(part, d);
+        out.insert(out.end(), d.d.begin(), d.d.end());
       }
-      CHECK(same);
-      if (shown(same))
-        std::printf("channel filter %2.0f MHz wide, 16-bit run in chunks of %zu: %s\n", f16.in_use().width, chunk,
-                    same ? "the same" : "DIFFERENT");
+      return out;
+    };
+    for (const bool filter : {false, true}) {
+      const auto whole = run(filter, 8192, 1);
+      const auto check = [&](const char *what, const std::vector<float> &d, double least) {
+        const double most = apart(whole, d, 50);
+        const bool ok = d.size() == whole.size() && whole.size() == x.size() / (fs >= 40e6 ? 2 : 1) && most < least;
+        CHECK(ok);
+        if (shown(ok))
+          std::printf("%2.0f MS/s, 16-bit samples in%s against %s: %.6f MHz apart at the most\n", fs / 1e6,
+                      filter ? ", filter" : "", what, most);
+      };
+      check("32-bit ones", run(filter, 8192, 0), 0.012);
+      check("both by turns", run(filter, 4096, 2), 0.012);
+      check("1001 at a time", run(filter, 1001, 1), 0.01);
+      check("40 at a time", run(filter, 40, 1), 0.01);
     }
   }
 }
 #endif
+
+// No DC is looked for in samples that say it is off them, the combiner's: a carrier that stands still where it was, at
+// the stream's own 0 Hz, is not one. (Looked for all the same, the carrier itself was taken off, and what was left of it
+// read as anything.) In 32-bit floats and, where demod() counts in them, in 16-bit ones.
+static void a_carrier_at_the_dc_point() {
+  for (const double fs : {20e6, 40e6})
+    for (const bool halves : {false, true}) {
+      if (halves && !g_half) break;
+      const double tuned = fs / 8e6;
+      FrontEnd fe = front_end(fs, tuned, true);
+      Demodulated d;
+      IqBlock b;
+      double worst = 0;
+      for (int k = 0; k < 20; k++) {
+#if defined(__aarch64__)
+        if (halves) {
+          b.as_halves(8192);
+          std::fill(b.r.begin(), b.r.end(), half::to16(600.f));
+          std::fill(b.i.begin(), b.i.end(), half::to16(-350.f));
+        } else
+#endif
+        {
+          std::fill_n(b.as_floats(8192).begin(), 8192, cf(600, -350));
+          b.dc = false;
+        }
+        fe.demod(b, d);
+        for (size_t i = k ? 0 : 100; i < d.d.size(); i++) worst = std::max(worst, std::fabs(d.d[i] + tuned));
+      }
+      const bool ok = worst < 0.01;
+      CHECK(ok);
+      if (shown(ok))
+        std::printf("%2.0f MS/s, %d-bit samples in, a carrier at the DC point: %.6f MHz off at the most\n", fs / 1e6,
+                    halves ? 16 : 32, worst);
+    }
+}
 
 int main() {
   for (const bool in16 : {false, true}) {
@@ -469,17 +556,23 @@ int main() {
     g_half = in16;
     if (std::getenv("KP_TEST_VERBOSE")) std::printf("---- in %s floats\n", in16 ? "16-bit" : "32-bit");
     a_carrier_reads_its_distance();
+    a_tuning_between_the_tables_frequencies();
     a_moving_carrier_is_followed();
     the_stream_cut_anywhere();
-    the_channel_filter_cut_anywhere();
+    a_carrier_at_the_dc_point();
+    a_stream_upside_down();
+    if (!in16) the_channel_filter_cut_anywhere<Lanes32>();
+#if defined(__aarch64__)
+    else the_channel_filter_cut_anywhere<Lanes16>();
+#endif
     the_channel_filter_reaches_a_deep_sync_tip();
+    samples_of_another_size();
   }
   g_half = false;
   if (half::cpu_has_fp16()) {
     sixteen_bits_read_as_thirty_two();
 #if defined(__aarch64__)
     samples_in_16_bit_floats();
-    the_channel_filters_16_bit_run();
 #endif
   }
   std::printf("demod: %d checks, %d failed\n", g_checks, g_failed);

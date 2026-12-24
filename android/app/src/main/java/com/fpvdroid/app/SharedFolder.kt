@@ -10,6 +10,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore.MediaColumns
+import java.io.File
 
 /**
  * A folder of the app's on the phone's shared storage ([path]: "Movies/fpvDROID"), through MediaStore's [collection]:
@@ -85,6 +86,13 @@ internal class SharedFolder(
         return false
     }
 }
+
+/**
+ * Where the log and the recordings go: the app's folder on shared storage (Android/data/com.fpvdroid.app/files,
+ * readable over USB without root), or its private folder when shared storage is not there. Android answers null
+ * then, which happens: for the first seconds after a boot, and whenever the volume is not mounted.
+ */
+internal fun Context.dataDir(): File = getExternalFilesDir(null) ?: filesDir
 
 /** The size of what is saved, in the language of [res]: "412 MB", "1.4 GB", "800 kB". */
 fun sizeWords(res: Resources, bytes: Long): String = when {

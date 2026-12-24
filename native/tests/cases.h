@@ -1,5 +1,5 @@
 // A test program's cases by name (kp_hdz_tests, kp_weak_signal_tests), so that one can be run by itself, and ctest
-// can run them side by side, a process each (native/CMakeLists.txt, kp_case_tests):
+// can run them side by side, a process each (native/tests/dsp.cmake, kp_test):
 //   PROGRAM            every case, in the table's order
 //   PROGRAM NAME...    those cases alone
 //   PROGRAM --list     the cases' names, a line each

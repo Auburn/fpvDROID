@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
+    <!-- the clips' sound: asked for only when the DVR tab's Record microphone is turned on (off by default) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- only to ask GitHub, at the start, whether there is a newer release (UpdatePopup) -->
     <uses-permission android:name="android.permission.INTERNET" />
 

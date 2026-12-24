@@ -1119,11 +1119,11 @@ static void decoder_helps_by_name() {
     CHECK(DecoderHelps::known(r.name));
     CHECK(h.set(r.name, false));
     DecoderOpts o;
-    o.width = 360;
+    o.std_force = 2;
     o.colour = false;
     h.fill(o);
     for (const DecoderHelp &other : kDecoderHelps) CHECK(o.*other.flag == (&other != &r));
-    CHECK(o.width == 360 && !o.colour);
+    CHECK(o.std_force == 2 && !o.colour);
     CHECK(h.set(r.name, true));
     h.fill(o);
     for (const DecoderHelp &other : kDecoderHelps) CHECK(o.*other.flag);

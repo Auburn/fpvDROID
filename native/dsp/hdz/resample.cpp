@@ -5,13 +5,11 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <vector>
 
-#include "../half.h"
-#include "vec.h"
+#include "eight.h"
 
 namespace hdz {
-
-static_assert(Resampler::TAPS % 8 == 0);
 
 namespace {
 
@@ -21,180 +19,14 @@ double bessel_i0(double x) {
   return s;
 }
 
-// (xr, xi)[i] = (iq[i] (I, Q pairs) - (di, dq)) * (cr, ci)[i], and the input's I and Q added to si, sq: a plain loop,
-// it vectorises (the sums in it cost the arm64 build one instruction a vector of 8 pairs; a loop of their own cost
-// five a pair)
-void mix(const int16_t *__restrict iq, const float *__restrict cr, const float *__restrict ci, float *__restrict xr, float *__restrict xi, int n, float di, float dq,
-         int32_t &si, int32_t &sq) {
-  int32_t sa = 0, sb = 0;
-  for (int i = 0; i < n; i++) {
-    const int32_t ia = iq[2 * i], ib = iq[2 * i + 1];
-    sa += ia, sb += ib;
-    const float a = float(ia) - di, b = float(ib) - dq;
-    xr[i] = a * cr[i] - b * ci[i], xi[i] = a * ci[i] + b * cr[i];
-  }
-  si += sa, sq += sb;
-}
-
-// (a0 + a1, a2 + a3, b0 + b1, b2 + b3): each vector's neighbours added. arm64 has an instruction for it, which Clang
-// does not make of the shuffles (three instructions there, and on a Cortex-A75 each one on four floats takes both
-// of its vector pipes for a cycle).
-inline f4 pair_sums(f4 a, f4 b) {
-#if defined(__aarch64__)
-  return vpaddq_f32(a, b);
-#else
-  return __builtin_shufflevector(a, b, 0, 2, 4, 6) + __builtin_shufflevector(a, b, 1, 3, 5, 7);
-#endif
-}
-
-// Half's arithmetic (resample.h): IEEE 16-bit floats, each sum, product and multiply-add rounded once, to the
-// nearest. On arm64 by NEON's FP16 instructions, in functions of their own that only a core with them runs
-// (Resampler::has_half). Elsewhere (the PC: for the tests and the tools) each step worked out as a double, which holds
-// it whole, and rounded by to_half: the same bits. to_half and from_half go by the bits themselves: with -ffast-math
-// the compiler may make of "a double's sum, as a 16-bit float" a 16-bit sum of its own, rounded twice.
-// (KP_HALF_CODE, load8h and store8h: ../half.h, shared with the analog front end)
-#if defined(__aarch64__)
-using kp::half::load8h;
-using kp::half::store8h;
-#endif
-
-// v as a 16-bit float, its bits: sign, 5 bits of exponent, 10 of the 11 it keeps (v = 1.f x 2^e: 2^-14 and over; under
-// that its steps stay 2^-24). To the nearest, a tie to the even one; past the range (65520 and over), infinity.
-[[maybe_unused]] inline uint16_t to_half(double v) {
-  uint64_t u;
-  std::memcpy(&u, &v, sizeof u);
-  const uint16_t sign = uint16_t(u >> 48 & 0x8000);
-  const int e = int(u >> 52 & 0x7ff) - 1023;  // (0: -1023)
-  if (e > 15) return sign | 0x7c00;
-  if (e < -25) return sign;  // under half the smallest step
-  const uint64_t f = (u & ((uint64_t(1) << 52) - 1)) | uint64_t(1) << 52;  // 1.f x 2^52
-  const int drop = e >= -14 ? 42 : 28 - e;  // the bits it has no room for
-  const uint64_t rest = f & ((uint64_t(1) << drop) - 1), tie = uint64_t(1) << (drop - 1);
-  uint64_t keep = f >> drop;
-  keep += rest > tie || (rest == tie && (keep & 1));  // (a carry goes into the exponent, as it should)
-  return sign | uint16_t(e >= -14 ? (uint64_t(e + 14) << 10) + keep : keep);
-}
-// ... and a 16-bit float's value (not infinity's: Half's numbers stay in range)
-[[maybe_unused]] inline double from_half(uint16_t bits) {
-  static constexpr auto kStep = [] {  // an exponent's step: 2^-24, 2^-24, 2^-23, ...
-    std::array<double, 32> s{};
-    double step = 0x1p-24;
-    s[0] = step;
-    for (int e = 1; e < 32; e++, step *= 2) s[size_t(e)] = step;
-    return s;
-  }();
-  const int e = bits >> 10 & 31, f = bits & 1023;
-  const double v = (e ? f + 1024 : f) * kStep[size_t(e)];
-  return bits & 0x8000 ? -v : v;
-}
-
-// Half's mixer: (xr, xi)[i] = (iq[i] / 2048 - (di, dq)) * (cr, ci)[i], and the input's I and Q added to si, sq. On
-// arm64 it reads the oscillator and writes the mixed samples up to 7 values past n (their arrays have the room).
-#if defined(__aarch64__)
-KP_HALF_INLINE void mix8h(const int16_t *iq, const uint16_t *cr, const uint16_t *ci, uint16_t *xr, uint16_t *xi,
-                          float16x8_t di, float16x8_t dq, int32x4_t &sa, int32x4_t &sb) {
-  const int16x8x2_t v = vld2q_s16(iq);
-  sa = vpadalq_s16(sa, v.val[0]), sb = vpadalq_s16(sb, v.val[1]);
-  const float16x8_t a = vsubq_f16(vcvtq_n_f16_s16(v.val[0], 11), di), b = vsubq_f16(vcvtq_n_f16_s16(v.val[1], 11), dq);
-  const float16x8_t c = load8h(cr), s = load8h(ci);
-  store8h(xr, vfmsq_f16(vmulq_f16(a, c), b, s));
-  store8h(xi, vfmaq_f16(vmulq_f16(a, s), b, c));
-}
-#endif
-KP_HALF_CODE void mix_half(const int16_t *__restrict iq, const uint16_t *__restrict cr, const uint16_t *__restrict ci,
-                           uint16_t *__restrict xr, uint16_t *__restrict xi, int n, double di, double dq, int32_t &si,
-                           int32_t &sq) {
-#if defined(__aarch64__)
-  int32x4_t sa = vdupq_n_s32(0), sb = vdupq_n_s32(0);
-  const float16x8_t vdi = vreinterpretq_f16_u16(vdupq_n_u16(to_half(di)));
-  const float16x8_t vdq = vreinterpretq_f16_u16(vdupq_n_u16(to_half(dq)));
-  int i = 0;
-  for (; i + 8 <= n; i += 8) mix8h(iq + 2 * i, cr + i, ci + i, xr + i, xi + i, vdi, vdq, sa, sb);
-  if (i < n) {  // the last few (a bank is whole eights): with zeros after them, which add nothing to the sums
-    int16_t last[16] = {};
-    std::memcpy(last, iq + 2 * i, size_t(n - i) * 2 * sizeof last[0]);
-    mix8h(last, cr + i, ci + i, xr + i, xi + i, vdi, vdq, sa, sb);
-  }
-  si += vaddvq_s32(sa), sq += vaddvq_s32(sb);
-#else
-  const double hi = from_half(to_half(di)), hq = from_half(to_half(dq));
-  for (int i = 0; i < n; i++) {
-    si += iq[2 * i], sq += iq[2 * i + 1];
-    const double a = from_half(to_half(from_half(to_half(iq[2 * i] / 2048.0)) - hi));
-    const double b = from_half(to_half(from_half(to_half(iq[2 * i + 1] / 2048.0)) - hq));
-    const double c = from_half(cr[i]), s = from_half(ci[i]);
-    xr[i] = to_half(from_half(to_half(a * c)) - b * s), xi[i] = to_half(from_half(to_half(a * s)) + b * c);
-  }
-#endif
-}
-
-// Half's filter: one output from a branch's TAPS taps h and the TAPS mixed samples (xr, xi) they meet. Eight sums
-// of three products side by side, the middle taps' first (the large ones: a small tap's product alone may be too
-// small for a 16-bit float to hold whole, added to the sum it is not rounded by itself), added up two and two as
-// 16-bit floats, the last two as 32-bit: at the output's scale already (resample.h: the mixed samples / 2048, the
-// taps / 16, the output / 32768).
-KP_HALF_INLINE void fir_half(const uint16_t *h, const uint16_t *xr, const uint16_t *xi, std::complex<float> *out) {
-  static_assert(Resampler::TAPS == 24);
-#if defined(__aarch64__)
-  const float16x8_t h0 = load8h(h), h1 = load8h(h + 8), h2 = load8h(h + 16);
-  float16x8_t re = vmulq_f16(h1, load8h(xr + 8)), im = vmulq_f16(h1, load8h(xi + 8));
-  re = vfmaq_f16(re, h0, load8h(xr)), im = vfmaq_f16(im, h0, load8h(xi));
-  re = vfmaq_f16(re, h2, load8h(xr + 16)), im = vfmaq_f16(im, h2, load8h(xi + 16));
-  const float16x8_t s = vpaddq_f16(re, im);                             // re's four pairs, im's four
-  const float32x4_t q = vcvt_f32_f16(vget_low_f16(vpaddq_f16(s, s)));  // re's two halves, im's two
-  const float32x2_t y = vget_low_f32(vpaddq_f32(q, q));
-  __builtin_memcpy(static_cast<void *>(out), &y, sizeof *out);
-#else
-  const auto half_of = [&](const uint16_t *x, int j) {  // (lanes j to j + 3 added up)
-    double lane[4];
-    for (int l = 0; l < 4; l++) {
-      const double first = from_half(to_half(from_half(h[j + l + 8]) * from_half(x[j + l + 8])));
-      const double two = from_half(to_half(first + from_half(h[j + l]) * from_half(x[j + l])));
-      lane[l] = from_half(to_half(two + from_half(h[j + l + 16]) * from_half(x[j + l + 16])));
-    }
-    return float(from_half(to_half(from_half(to_half(lane[0] + lane[1])) + from_half(to_half(lane[2] + lane[3])))));
-  };
-  *out = {half_of(xr, 0) + half_of(xr, 4), half_of(xi, 0) + half_of(xi, 4)};
-#endif
-}
-
-// Half's outputs: every one whose newest input is among the `fill` mixed samples, from the place t on, as
-// process_at steps them; t moved on. Returns how many.
-template <int UP>
-KP_HALF_CODE size_t outputs_half(const uint16_t *hs, const uint16_t *mix_r, const uint16_t *mix_i, long fill,
-                                 int64_t &t, std::complex<float> *out) {
-  constexpr int TAPS = Resampler::TAPS, DOWN = Resampler::DOWN;
-  size_t n = 0;
-  long b = long(t / UP), ph = long(t % UP);
-  while (b < fill) {
-    fir_half(hs + ph * TAPS, mix_r + (b - (TAPS - 1)), mix_i + (b - (TAPS - 1)), &out[n++]);
-    b += DOWN / UP, ph += DOWN % UP;
-    if (ph >= UP) ph -= UP, b++;
-  }
-  t = int64_t(b) * UP + ph;
-  return n;
+// v's eight numbers added up, in 32-bit floats
+template <class N> KP_LANE_FN inline float total(typename N::V v) {
+  f4 sum = {};
+  N::wide(v, [&](int, f4 four) KP_LANE_FN { sum += four; });
+  return sum4(sum);
 }
 
 }  // namespace
-
-std::atomic<int> Resampler::default_{-1};
-
-bool Resampler::has_half() {
-#if defined(__aarch64__)
-  return kp::half::cpu_has_fp16();
-#else
-  return true;  // (in plain C++)
-#endif
-}
-
-Resampler::Arithmetic Resampler::default_arithmetic() {
-  const int set = default_.load(std::memory_order_relaxed);
-  if (set >= 0) return Arithmetic(set);
-#if defined(__aarch64__)
-  if (has_half()) return Arithmetic::Half;
-#endif
-  return Arithmetic::Float;
-}
 
 void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b) {
   const std::complex<double> w = std::polar(1.0, b), w2 = w * w, w4 = w2 * w2, w8 = w4 * w4, w16 = w8 * w8;
@@ -214,13 +46,11 @@ void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b)
 // (32 taps at 13.15 MHz, beta 5.1 gave 55 dB and -0.5 dB: a third more work in the two fullest threads of a Quest
 // with two antennas, for 9 dB on what is noise unless another transmitter sits 15 to 20 MHz away.) The narrow band's
 // in proportion: UP 17, cutoff 8.12 MHz (kepyur's, bd401c4).
-Resampler::Resampler(double offset_hz, Band band, Arithmetic arithmetic)
-    : up_(msps(band)), cycles_per_sample_(-offset_hz / 40e6) {
-  // Half's oscillator turns `turns` times in GRID inputs: a whole number, or the arithmetic is Float
-  const double turns = cycles_per_sample_ * GRID;
-  half_ = arithmetic == Arithmetic::Half && has_half() && std::fabs(turns - std::round(turns)) < 1e-6;
-  const int len = up_ * TAPS;
-  const double fs = 40e6 * up_, fc = (band == Band::Narrow ? 8.12e6 : 12.9e6) / fs, beta = 4.0, mid = (len - 1) / 2.0;
+// Each output's taps, of the UP a group of DOWN inputs has.
+static std::vector<double> taps_of(int up, Band band) {
+  constexpr int TAPS = Resampler::TAPS;
+  const int len = up * TAPS;
+  const double fs = 40e6 * up, fc = (band == Band::Narrow ? 8.12e6 : 12.9e6) / fs, beta = 4.0, mid = (len - 1) / 2.0;
   std::vector<double> p(len);
   double sum = 0;
   for (int j = 0; j < len; j++) {
@@ -228,135 +58,228 @@ Resampler::Resampler(double offset_hz, Band band, Arithmetic arithmetic)
     p[j] = (t == 0 ? 2 * fc : std::sin(2 * M_PI * fc * t) / (M_PI * t)) * bessel_i0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / bessel_i0(beta);
     sum += p[j];
   }
-  // branch ph, tap k = prototype[ph + up_ * k]; stored so tap k multiplies the input k samples before the newest,
-  // reversed to line up with the delay line's oldest-first order; gain up_ (zero stuffing)
+  // output k's branch is k DOWN % up, whose tap for the input t before the newest is p[branch + up t]; oldest input
+  // first; gain up (zero stuffing)
   std::vector<double> taps(p.size());
-  for (int ph = 0; ph < up_; ph++)
-    for (int k = 0; k < TAPS; k++) taps[size_t(ph) * TAPS + (TAPS - 1 - k)] = p[ph + up_ * k] * up_ / sum;
-  if (!half_) {  // the int16 scale in the taps
-    for (const double tap : taps) h_.push_back(float(tap / 32768));
-    work_.resize(3 * STRIDE + BLOCK);
-    return;
-  }
-  // Half: the taps / 16 (the mixer's / 2048 has the rest of the int16 scale), and the oscillator's one table
-  for (const double tap : taps) h16_.push_back(to_half(tap / 16));
-  work16_.resize(3 * STRIDE16 + BLOCK + 8);
-  const long step = std::lround(turns) % GRID;  // input i's phase: i x step of GRID to a turn, exactly
-  for (long i = 0, at = 0; i < GRID; i++, at = (at + step + GRID) % GRID) {
-    const double a = 2 * M_PI * double(at) / GRID;
-    work16_[OSC_R16 + i] = to_half(std::cos(a)), work16_[OSC_I16 + i] = to_half(std::sin(a));
-  }
+  for (int k = 0; k < up; k++)
+    for (int t = 0; t < TAPS; t++) taps[size_t(k * TAPS + (TAPS - 1 - t))] = p[size_t(k * Resampler::DOWN % up + up * t)] * up / sum;
+  return taps;
 }
 
-size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *out) {
-  // (the per-output loop's divisor a constant)
-  constexpr int narrow = msps(Band::Narrow), wide = msps(Band::Wide);
-  if (half_) return up_ == narrow ? process_half<narrow>(iq, pairs, out) : process_half<wide>(iq, pairs, out);
-  return up_ == narrow ? process_at<narrow>(iq, pairs, out) : process_at<wide>(iq, pairs, out);
-}
+// A BLOCK's work: its LANES groups of DOWN inputs side by side, a group to a lane. Row n of the mixed samples has input
+// n of every group, so every load and store is a whole vector in its place, and the outputs of a group, UP of them, are
+// each the same sum of the same taps in every lane: nothing is added up across a vector. (One output at a time, its
+// 24 products added up across three vectors, took a Cortex-A75 26 cycles where this takes 7, with 16-bit floats either
+// way: docs/development.md.)
+template <class N, int UP>
+struct Resampler::Lanes final : Resampler::Work {
+  using T = typename N::T;
+  using V = typename N::V;
+  static constexpr int PAST = TAPS;           // rows above a group's own: the last of the group before (TAPS - 1 are read)
+  static constexpr int MEAN = 64 * 4096 / BLOCK;  // the BLOCKs in the running mean of the input's offset, at most ...
+  static constexpr int SURE = 4096 / BLOCK;       // ... and those it takes to be good enough for the DC filter's inverse
 
-// A BLOCK begins: the mean of the one before into the offset.
-void Resampler::take_block_mean() {
-  const int k = std::min(++dc_blocks_, 64);
-  mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
-  sum_i_ = sum_q_ = 0, dc_blocks_ = k;
-}
+  alignas(64) T taps[UP * TAPS];              // each output's, oldest input first
+  T osc_r[BLOCK], osc_i[BLOCK];               // the oscillator, exp(2 pi i cycles n), laid out as the rows
+  T mix_r[(PAST + DOWN) * LANES] = {}, mix_i[(PAST + DOWN) * LANES] = {};  // the mixed samples / 2048: full scale 16
+  T out_r[UP * LANES], out_i[UP * LANES];
+  const double cycles;                        // the oscillator's turn an input
+  // an offset of whole 125 kHz, as every channel's is from the radio's tuning (MHz both): the oscillator is the same in
+  // every BLOCK. At another it is made anew for each (half as much time again).
+  const bool steady;
+  uint64_t n = 0;                             // BLOCKs so far
+  // The input's I and Q, / 2048: their offset, which comes off: its mean over so many BLOCKs (none of lost samples)
+  float mean[2] = {};
+  int means = 0;
+  // The adapter's DC filter undone. It is a high pass of one pole (corner a): with y the samples as they come, those
+  // before it were x = y + m, where m follows y, m' = (a - l) y - l m; l, a far lower corner, lets go of what m has
+  // wrong. An input adds `gather` of itself to m, and from group to group a little of m goes (`fade`, below). taken: m
+  // after each group of the last BLOCK, as it is halfway through the group after. by[i]: what group i's sum adds to
+  // each of those from its own on; by[LANES]: what is left there of the m before the BLOCK.
+  // (l: the lower, the more of the signal comes back and the more is made of what the adapter adds after its filter: at 0
+  // Hz a / l times. Its own noise there is that big at low gain: docs/development.md, "The adapter's DC filter, undone".)
+  static constexpr double DC_KEPT = 3e3;  // l, Hz
+  // m at most, 5/8 of full scale. (A bare carrier within a few kHz of the DC, as strong as the ADC takes, would have it at
+  // 9 times full scale, and the FFT's sums past what a 16-bit float holds: not numbers any more, and what learned from them
+  // learned nothing again.)
+  static constexpr float MOST = 10;
+  float gather;
+  T taken[2][LANES] = {}, by[LANES + 1][LANES];
 
-// A BLOCK's inputs all mixed: its last TAPS - 1 kept as the next one's history.
-template <class T>
-void Resampler::keep_history(T *mix_r, T *mix_i) {
-  std::copy(mix_r + BLOCK, mix_r + BLOCK + (TAPS - 1), mix_r);
-  std::copy(mix_i + BLOCK, mix_i + BLOCK + (TAPS - 1), mix_i);
-  t_ -= int64_t(up_) * BLOCK;
-  fill_ = TAPS - 1;
-}
-
-template <int UP>
-size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float> *out) {
-  size_t n_out = 0;
-  float *const osc_r = &work_[OSC_R], *const osc_i = &work_[OSC_I], *const mix_r = &work_[RE], *const mix_i = &work_[IM];
-  while (pairs) {
-    // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers
-    const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
-    if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
-      ramp(osc_r, osc_i, BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
-      if (n_) {  // and the mean of the one before into the offset: take_block_mean(), written out (called here, g++
-                 // keeps `out` on the stack in the output loop below: an extra load an output, 1 % on the PC)
-        const int k = std::min(++dc_blocks_, 64);
-        mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
-        sum_i_ = sum_q_ = 0, dc_blocks_ = k;
-      }
+  Lanes(double offset_hz, Band band, double dc_corner_hz)
+      : cycles(-offset_hz / 40e6),
+        steady(std::fabs(cycles * BLOCK - std::round(cycles * BLOCK)) < 1e-9),
+        gather(dc_corner_hz > 0 ? float(2 * M_PI * (dc_corner_hz - DC_KEPT) / 40e6) : 0) {
+    const double fade = std::exp(-2 * M_PI * DC_KEPT * DOWN / 40e6);
+    for (int j = 0; j < LANES; j++) {
+      for (int i = 0; i < LANES; i++) by[i][j] = N::from(j < i ? 0 : gather * (1 + fade) / 2 * std::pow(fade, j - i));
+      by[LANES][j] = N::from(std::pow(fade, j + 1));
     }
-    mix(iq, osc_r + at, osc_i + at, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
-    fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
-    // every output whose newest input has arrived: TAPS inputs ending there, through its polyphase branch. b: its
-    // newest input, ph: its branch (t_ = UP b + ph); the output after it is DOWN / UP inputs and DOWN % UP branches
-    // on, one input more where the branch wraps (so no division for each)
-    const float *const hs = h_.data();
-    const long fill = fill_;
-    long b = long(t_ / UP), ph = long(t_ % UP);
-    while (b < fill) {
-      const float *h = hs + ph * TAPS, *xr = mix_r + (b - (TAPS - 1)), *xi = mix_i + (b - (TAPS - 1));
-      // four taps at a time (vec.h: as a plain loop of 32, Clang leaves it scalar), into two sums each so the
-      // additions do not wait on one another
-      f4 re = {}, im = {}, re2 = {}, im2 = {};
-      for (int k = 0; k < TAPS; k += 8) {
-        const f4 hk = load4(h + k), hk2 = load4(h + k + 4);
-        re += hk * load4(xr + k), im += hk * load4(xi + k);
-        re2 += hk2 * load4(xr + k + 4), im2 += hk2 * load4(xi + k + 4);
+    const std::vector<double> h = taps_of(UP, band);
+    for (size_t i = 0; i < h.size(); i++) taps[i] = N::from(h[i]);
+    oscillator();
+  }
+
+  // the oscillator for BLOCK n, from the exact phase (it does not drift)
+  void oscillator() {
+    float r[BLOCK], i[BLOCK];
+    ramp(r, i, BLOCK, 2 * M_PI * std::fmod(cycles * double(n * BLOCK), 1.0), 2 * M_PI * cycles);
+    for (int row = 0; row < DOWN; row++)
+      for (int j = 0; j < LANES; j++) {
+        osc_r[LANES * row + j] = N::from(r[DOWN * j + row]);
+        osc_i[LANES * row + j] = N::from(i[DOWN * j + row]);
       }
-      // sum4 of each, (v0 + v1) + (v2 + v3), the two side by side: y[0] the real part's, y[1] the imaginary's
-      const f4 s = pair_sums(re + re2, im + im2), y = pair_sums(s, s);
-      __builtin_memcpy(static_cast<void *>(&out[n_out++]), &y, sizeof out[0]);
-      b += DOWN / UP, ph += DOWN % UP;
-      if (ph >= UP) ph -= UP, b++;
+  }
+
+  // The mixer: iq / 2048, less the offset, with what the DC filter took put back (undo), times the oscillator, into the
+  // rows; and the rows above: a group's PAST last are the group after it's, one lane on. Returns each of I's and Q's sum,
+  // less the offset.
+  std::array<float, 2> mix(const int16_t *iq, bool undo) {
+    alignas(64) T rows[2][BLOCK];
+    std::array<float, 2> sums;
+    float *const sum_i = &sums[0], *const sum_q = &sums[1];
+    const float off_i = mean[0], off_q = mean[1], add = undo ? gather : 0;
+    T *const i = rows[0], *const q = rows[1], *const taken_i = taken[0], *const taken_q = taken[1];
+    const T *const cr = osc_r, *const ci = osc_i, *const after = by[0];
+    T *const xr = mix_r + LANES * PAST, *const xi = mix_i + LANES * PAST;
+    N::run([=]() KP_LANE_FN {
+      // each group by itself: its rows of I and of Q, each with what the inputs before it in the group add to m ...
+      const V di = N::all(off_i), dq = N::all(off_q), g = N::all(add);
+      V si = N::all(0), sq = si;
+      for (int row = 0; row < DOWN; row += 4) {
+        w8 v[8];  // four pairs of each group, then four rows of I and of Q by turns
+        for (int j = 0; j < LANES; j++) v[j] = load8w(iq + 2 * (DOWN * j + row));
+        turn8(v);
+        for (int k = 0; k < 4; k++) {
+          const V a = N::ints(v[2 * k]) - di, b = N::ints(v[2 * k + 1]) - dq;
+          N::store(i + LANES * (row + k), a + si * g), N::store(q + LANES * (row + k), b + sq * g);
+          si = si + a, sq = sq + b;
+        }
+      }
+      *sum_i = total<N>(si), *sum_q = total<N>(sq);
+      // ... then what the groups before it have ...
+      const auto before = [&](T *taken, V sum) KP_LANE_FN {
+        const V last = N::load(taken);
+        V m = N::template splat<LANES - 1>(last) * N::load(after + LANES * LANES);
+        kp::each_of<LANES>([&](auto j) KP_LANE_FN { m = m + N::template splat<j>(sum) * N::load(after + LANES * j); });
+        m = N::held(m, MOST);
+        N::store(taken, m);
+        return N::before(last, m);
+      };
+      const V none = N::all(0), mi = undo ? before(taken_i, si) : none, mq = undo ? before(taken_q, sq) : none;
+      if (!undo) N::store(taken_i, none), N::store(taken_q, none);
+      // ... and the oscillator
+      const auto turned = [&](int from, int to, auto kept) KP_LANE_FN {  // kept: they are the next group's rows above too
+        const auto put = [&](T *x, int row, V v) KP_LANE_FN {
+          T *const at = x + LANES * row;
+          if (kept) N::store(at - LANES * DOWN, N::before(N::load(at), v));
+          N::store(at, v);
+        };
+        for (int row = from; row < to; row++) {
+          const V a = N::load(i + LANES * row) + mi, b = N::load(q + LANES * row) + mq;
+          const V c = N::load(cr + LANES * row), s = N::load(ci + LANES * row);
+          put(xr, row, a * c - b * s), put(xi, row, a * s + b * c);
+        }
+      };
+      turned(0, DOWN - PAST, std::false_type()), turned(DOWN - PAST, DOWN, std::true_type());
+    });
+    return sums;
+  }
+
+  // Outputs k, k + 1 ... of every group side by side, one for each of FROM: they read nearly the same rows, so each is
+  // loaded once for all of them. An output's newest input is the group's newest(k); output k + s reads the rows from
+  // FROM[s] on after output k's first. (That is all the code depends on: a few patterns of FROM serve every k.)
+  static constexpr int newest(int k) { return k * DOWN / UP; }
+  template <int... FROM> void outputs(int k) {
+    const T *const h = taps + TAPS * k, *const xr = mix_r + LANES * (newest(k) + 1), *const xi = mix_i + LANES * (newest(k) + 1);
+    T *const yr = out_r + LANES * k, *const yi = out_i + LANES * k;
+    static_assert(PAST - (TAPS - 1) == 1);  // (the rows above)
+    N::run([=]() KP_LANE_FN {
+      static constexpr int SIDE = sizeof...(FROM), from[SIDE] = {FROM...};
+      V tap[SIDE][TAPS / 8], re[SIDE], im[SIDE];
+      for (int s = 0; s < SIDE; s++) {
+        for (int i = 0; i < TAPS / 8; i++) tap[s][i] = N::load(h + TAPS * s + 8 * i);
+        re[s] = im[s] = N::all(0);
+      }
+      // (from both ends to the middle: the small taps' products first, while the sums are small and lose little)
+      static constexpr int ROWS = TAPS + from[SIDE - 1];
+      kp::each_of<ROWS>([&](auto i) KP_LANE_FN {
+        constexpr int r = i % 2 ? ROWS - 1 - i / 2 : i / 2;
+        const V a = N::load(xr + LANES * r), b = N::load(xi + LANES * r);
+        kp::each_of<SIDE>([&](auto s) KP_LANE_FN {
+          constexpr int t = r - from[s];
+          if constexpr (t >= 0 && t < TAPS) {
+            const V w = N::template splat<t % 8>(tap[s][t / 8]);
+            re[s] = re[s] + a * w, im[s] = im[s] + b * w;
+          }
+        });
+      });
+      for (int s = 0; s < SIDE; s++) N::store(yr + LANES * s, re[s]), N::store(yi + LANES * s, im[s]);
+    });
+  }
+  void filter() {
+    static constexpr int SIDE = N::kSide;
+    kp::each_of<(UP + SIDE - 1) / SIDE>([&](auto i) {
+      constexpr int k = SIDE * i;
+      [&]<int... S>(std::integer_sequence<int, S...>) {
+        outputs<newest(k + S) - newest(k)...>(k);
+      }(std::make_integer_sequence<int, std::min(SIDE, UP - k)>());
+    });
+  }
+
+  // The lanes' outputs one group after the other: eight rows at a time, the last eight from UP - 8 on
+  static void in_order(const T *y, uint16_t *out) {
+    N::run([=]() KP_LANE_FN {
+      for (int k = 0; k < UP; k += 8) {
+        const int at = std::min(k, UP - 8);
+        w8 v[8];
+        for (int i = 0; i < 8; i++) v[i] = N::bits(N::load(y + LANES * (at + i)));
+        turn8(v);
+        for (int j = 0; j < LANES; j++) store8w(out + UP * j + at, v[j]);
+      }
+    });
+  }
+
+  void block(const int16_t *iq, bool lost, uint16_t *re, uint16_t *im) override {
+    if (!steady && n) oscillator();
+    n++;
+    // Placeholders for lost samples say nothing of the offset, nor of what the DC filter took: m is gathered anew after
+    // them, and at the start once the offset is known (what is wrong of it m would make 9 times as much).
+    const std::array<float, 2> sums = mix(iq, gather > 0 && !lost && means >= SURE);
+    if (!lost) {
+      means = std::min(means + 1, MEAN);
+      for (int c = 0; c < 2; c++) mean[c] += sums[c] / float(BLOCK * means);
     }
-    t_ = int64_t(b) * UP + ph;
-    if (fill_ == TAPS - 1 + BLOCK) keep_history(mix_r, mix_i);
+    filter();
+    in_order(out_r, re), in_order(out_i, im);
   }
-  return n_out;
-}
+};
 
-// process_at in Half's arithmetic (resample.h), its oscillator from the one table
-template <int UP>
-size_t Resampler::process_half(const int16_t *iq, size_t pairs, std::complex<float> *out) {
-  size_t n_out = 0;
-  uint16_t *const w = work16_.data(), *const mix_r = w + RE16, *const mix_i = w + IM16;
-  while (pairs) {
-    // mix up to the BLOCK's end or the table's, whichever is first
-    const size_t m = std::min({pairs, size_t(TAPS - 1 + BLOCK - fill_), size_t(GRID - osc_at_)});
-    if (fill_ == TAPS - 1 && n_) take_block_mean();
-    mix_half(iq, w + OSC_R16 + osc_at_, w + OSC_I16 + osc_at_, mix_r + fill_, mix_i + fill_, int(m), mean_i_ / 2048,
-             mean_q_ / 2048, sum_i_, sum_q_);
-    fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
-    osc_at_ = (osc_at_ + int(m)) % GRID;
-    n_out += outputs_half<UP>(h16_.data(), mix_r, mix_i, fill_, t_, out + n_out);
-    if (fill_ == TAPS - 1 + BLOCK) keep_history(mix_r, mix_i);
+Resampler::Resampler(double offset_hz, Band band, double dc_corner_hz, Arithmetic arithmetic)
+    : up_(size_t(msps(band))),
+      arithmetic_(arithmetic == Arithmetic::Half && has_half() ? Arithmetic::Half : Arithmetic::Float),
+      work_([&]() -> std::unique_ptr<Work> {
+        const auto made = [&]<class N>() -> std::unique_ptr<Work> {
+          if (band == Band::Narrow) return std::make_unique<Lanes<N, msps(Band::Narrow)>>(offset_hz, band, dc_corner_hz);
+          return std::make_unique<Lanes<N, msps(Band::Wide)>>(offset_hz, band, dc_corner_hz);
+        };
+        return arithmetic_ == Arithmetic::Half ? made.template operator()<Eight16>() : made.template operator()<Eight32>();
+      }()) {}
+
+LostSpan Resampler::process(const int16_t *iq, size_t pairs, Samples &out, bool lost) {
+  const size_t n_out = LANES * up_, before = waiting();
+  out.resize((held_n_ + pairs) / BLOCK * n_out);
+  for (size_t at = 0; pairs;) {
+    // (Every BLOCK by way of held_, whether it comes in one piece or not: the mixer reads it in eight places at a time,
+    // which no small core's prefetching follows from memory: a Cortex-A55 took twice as long over a recording.)
+    const size_t m = std::min(pairs, BLOCK - held_n_);
+    std::copy(iq, iq + 2 * m, held_ + 2 * held_n_);
+    iq += 2 * m, pairs -= m, held_n_ += m, held_lost_ |= lost;
+    if (held_n_ < BLOCK) break;
+    work_->block(held_, held_lost_, &out.re[at], &out.im[at]);
+    at += n_out, held_n_ = 0, held_lost_ = false;
   }
-  return n_out;
-}
-
-const int16_t *AntennaPrep::process_ahead(int16_t *b, size_t pairs) {
-  if (pairs < SKEW) return process(b, pairs), b;
-  std::copy(held_, held_ + 2 * SKEW, b - 2 * SKEW);
-  std::copy(b + 2 * (pairs - SKEW), b + 2 * pairs, held_);
-  return b - 2 * SKEW;
-}
-
-void AntennaPrep::process(int16_t *b, size_t pairs) {
-  // a delay line of SKEW pairs: what was held comes out first, the chunk's last pairs are held
-  int16_t tail[2 * SKEW];
-  if (pairs >= SKEW) {
-    std::copy(b + 2 * (pairs - SKEW), b + 2 * pairs, tail);
-    std::copy_backward(b, b + 2 * (pairs - SKEW), b + 2 * pairs);
-    std::copy(held_, held_ + 2 * SKEW, b);
-    std::copy(tail, tail + 2 * SKEW, held_);
-  } else {
-    std::copy(b, b + 2 * pairs, tail);
-    std::copy(held_, held_ + 2 * pairs, b);
-    std::copy(held_ + 2 * pairs, held_ + 2 * SKEW, held_);
-    std::copy(tail, tail + 2 * pairs, held_ + 2 * (SKEW - pairs));
-  }
+  return lost ? LostSpan{before, out.size() + waiting() - before} : LostSpan{};
 }
 
 }  // namespace hdz

@@ -32,6 +32,18 @@ template <typename N, typename D> void cell_sums(int n, typename N::T *out, floa
   });
 }
 
+// ... and each cell's mean, in having an entry for every second pixel: two to a cell.
+template <typename N> void cell_means(int m, const typename N::T *in, typename N::T *out) {
+  constexpr int kN = N::kN;
+  const typename N::V half = N::all(0.5f);
+  N::run([=]() KP_LANE_FN {
+    for (int at = 0; at < m; at += kN) {
+      const int c = std::min(at, m - kN);
+      N::store(out + c, N::pairs(N::load(in + 2 * c), N::load(in + 2 * c + kN)) * half);
+    }
+  });
+}
+
 // A number a cell (in: one before the first and one after the last too) drawn out over the vector of pixels from x on:
 // a cell's lie 1.5 and 0.5 pixels either side of its middle, so between it and the cell on that side.
 template <typename N> KP_LANE_FN inline typename N::V drawn_out(const typename N::T *in, int x) {
@@ -41,11 +53,23 @@ template <typename N> KP_LANE_FN inline typename N::V drawn_out(const typename N
     const V own = {0.625f, 0.875f, 0.875f, 0.625f}, beside = {0.375f, 0.125f, 0.125f, 0.375f};
     return own * __builtin_shufflevector(v, v, 1, 1, 1, 1) + beside * __builtin_shufflevector(v, v, 0, 0, 2, 2);
   } else {
-    const V own = {0.625f, 0.875f, 0.875f, 0.625f, 0.625f, 0.875f, 0.875f, 0.625f};
-    const V beside = {0.375f, 0.125f, 0.125f, 0.375f, 0.375f, 0.125f, 0.125f, 0.375f};
+    // (in eighths: GCC warns of a 32-bit float made a 16-bit one)
+    const V own = V{5, 7, 7, 5, 5, 7, 7, 5} * N::all(0.125f), beside = V{3, 1, 1, 3, 3, 1, 1, 3} * N::all(0.125f);
     return own * __builtin_shufflevector(v, v, 1, 1, 1, 1, 2, 2, 2, 2) +
            beside * __builtin_shufflevector(v, v, 0, 0, 2, 2, 1, 1, 3, 3);
   }
+}
+
+// ... over the vector of entries from x on, one for every second pixel: a cell's two lie a pixel either side of what they
+// are the mean of.
+template <typename N> KP_LANE_FN inline typename N::V drawn_out_halved(const typename N::T *in, int x) {
+  using V = typename N::V;
+  const V v = N::load(in + x / 2 - 1);
+  if constexpr (N::kN == 4)
+    return 0.75f * __builtin_shufflevector(v, v, 1, 1, 2, 2) + 0.25f * __builtin_shufflevector(v, v, 0, 2, 1, 3);
+  else
+    return N::all(0.75f) * __builtin_shufflevector(v, v, 1, 1, 2, 2, 3, 3, 4, 4) +
+           N::all(0.25f) * __builtin_shufflevector(v, v, 0, 2, 1, 3, 2, 4, 3, 5);
 }
 
 }  // namespace
@@ -72,9 +96,9 @@ template <typename N> void NoiseFilter<N>::colour(T *u, T *v, const T *yl, LineN
   static_assert(kReach + kN <= kPad);  // (the last vector's neighbours, and the first's)
   const int m = _m;
   T *cu = _own.u.data() + kPad, *cv = _own.v.data() + kPad, *cy = _own.y.data() + kPad;
-  cell_sums<N>(_n, cu, 1.f / kCell, [=](int x) KP_LANE_FN { return N::load(u + x); });
-  cell_sums<N>(_n, cv, 1.f / kCell, [=](int x) KP_LANE_FN { return N::load(v + x); });
-  cell_sums<N>(_n, cy, 1.f / kCell, [=](int x) KP_LANE_FN { return N::load(yl + x); });
+  cell_means<N>(m, u, cu);
+  cell_means<N>(m, v, cv);
+  cell_means<N>(m, yl, cy);
   for (T *a : {cu, cv, cy}) hold_ends(a, m, kPad);
   // (a colour is alike by (kOther * the noise's power - the difference's) / that, from 0 to 1)
   const float other = kOther * noise.power * kUp * kUp;
@@ -118,9 +142,9 @@ template <typename N> void NoiseFilter<N>::colour(T *u, T *v, const T *yl, LineN
   });
   for (T *a : {du, dv}) hold_ends(a, m, 1);
   N::each(
-      _n,
+      _n / 2,
       [=](int x) KP_LANE_FN {
-        return std::array<V, 2>{N::load(u + x) + drawn_out<N>(du, x), N::load(v + x) + drawn_out<N>(dv, x)};
+        return std::array<V, 2>{N::load(u + x) + drawn_out_halved<N>(du, x), N::load(v + x) + drawn_out_halved<N>(dv, x)};
       },
       [=](int x, const std::array<V, 2> &q) KP_LANE_FN {
         N::store(u + x, q[0]);

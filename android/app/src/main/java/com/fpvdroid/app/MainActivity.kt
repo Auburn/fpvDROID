@@ -41,13 +41,6 @@ import kotlin.math.roundToInt
  *
  * USB stream test (for the first hardware check):  adb shell am start -n com.fpvdroid.app/.MainActivity --es mode usbtest
  */
-/**
- * Where the log and the recordings go: the app's folder on shared storage (Android/data/com.fpvdroid.app/files,
- * readable over USB without root), or its private folder when shared storage is not there. Android answers null
- * then, which happens: for the first seconds after a boot, and whenever the volume is not mounted.
- */
-internal fun Context.dataDir(): File = getExternalFilesDir(null) ?: filesDir
-
 class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val ui = Handler(Looper.getMainLooper())
     private val engine = Engine.get()
@@ -57,6 +50,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private lateinit var dev: DevTools
     private lateinit var link: UsbLink
     private lateinit var updates: UpdatePopup
+    private lateinit var mic: MicSwitch
 
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
@@ -156,6 +150,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         loadOsdFont()
         engine.setBackdrop(true, true)
         buildUi()
+        mic = MicSwitch(this, settings, engine::log) { menu.syncDvr() }
         updates = UpdatePopup(this, settings, ui, engine::log)
         updates.check { !menu.pictureFull }   // (as it is behind an open menu while a View slider is held)
         dvr.findEncoders()
@@ -243,6 +238,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
         dvr.keepAndCountClips()
+        mic.check()
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -483,6 +479,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onDvrCount() = dvr.keepAndCountClips()
+
+    override fun onDvrMic() = mic.turnOn()
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) =
+        mic.answered(requestCode)
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double, again: Boolean) {

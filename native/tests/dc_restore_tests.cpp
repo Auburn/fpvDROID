@@ -1,5 +1,5 @@
-// kp_dc_tests: the adapter's DC filter undone (dc_restore.h), on an FM video carrier made here and put through a
-// model of the chip: its DC filter, its clipping, its steps of gain (ctest: "dc"). Plain checks, as in
+// kp_dc_restore_tests: the adapter's DC filter undone (dc_restore.h), on an FM video carrier made here and put through a
+// model of the chip: its DC filter, its clipping, its steps of gain (ctest: "dc_restore"). Plain checks, as in
 // radio_tests.cpp. KP_TEST_VERBOSE: every case's numbers; KP_TEST_DEBUG: the time constant's measurement, look by
 // look.
 #include <algorithm>

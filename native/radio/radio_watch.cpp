@@ -1,9 +1,9 @@
 // fpvDROID radio: the Radio's analog watch, on the DSP thread: a watched bank's two antennas unpacked (laid out whole,
 // or fetched by the combiner from the bank's words), read for the gain (analog_gain.h, gain_control.h), repaired
-// (blind_spot_repair.h), combined (combine.h) and on to the watch's decoder (analog_watch.h). What the
-// two systems' watches share (the bank's test, a restarted stream, the gain's write, the debug recording, the lost
-// blocks, the live SNR) is radio.cpp's, but for a bank's path unpacked whole (unpack: here with the unpacking they
-// share); HDZero's half is radio_hdz.cpp.
+// (blind_spot_repair.h), combined (combine.h) and on to the watch's decoder (analog_watch.h); and its live SNR
+// (live_snr.h). What the two systems' watches share (the bank's test, a restarted stream, the gain's write, the debug
+// recording, the lost blocks) is radio.cpp's, but for a bank's path unpacked whole (unpack: here with the unpacking
+// they share); HDZero's half is radio_hdz.cpp.
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -14,6 +14,7 @@
 #include "log.h"
 #include "radio.h"
 #include "receiver.h"
+#include "unfold.h"
 
 namespace kp {
 
@@ -28,7 +29,7 @@ void Radio::unpack(const Bank &b, Path path, std::vector<cf> &out) {
 // (they share the gain); and the repair told the gain the bank was taken at.
 void Radio::watch_gain(const Bank &b, int64_t t_ms) {
   const size_t ns = b.data.size() / 8;
-  const LevelReading::Looked la = look_at(kPathA, b.data.data(), ns), lb = look_at(kPathB, b.data.data(), ns);
+  const auto la = LevelReading::look_at(kPathA, b.data.data(), ns), lb = LevelReading::look_at(kPathB, b.data.data(), ns);
   const bool changed = _gain.watch(b.seen(), la, both_paths() ? &lb : nullptr, t_ms);
   _repair.at_gain(_gain.bank_db());
   if (!changed) return;
@@ -44,14 +45,7 @@ void Radio::watch_gain(const Bank &b, int64_t t_ms) {
 
 // One bank of a watch: both antennas' samples in, one stream of them on to the watch's decoder.
 void Radio::handle_watch(Bank &b, bool counted) {
-  double req;
-  int req_rate;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    req = _req_hz;
-    req_rate = _req_rate;
-  }
-  if (!b.tuned_to(req, wsdr::Receiver::rate_of(req_rate))) return;  // (the rate: a fallback's change of it)
+  if (!b.tuned_to(_req_hz, wsdr::Receiver::rate_of(_req_rate))) return;  // (the rate: a fallback's change of it)
   const int64_t t = now_ms();
   const BankOrder::Step step = watch_step(b);
   if (counted) count_test(b, step);
@@ -62,7 +56,7 @@ void Radio::handle_watch(Bank &b, bool counted) {
   else if (step.restarted) give_up = stream_restarted(step, b.fs, t);
   else cut.lost = lost_samples(step.missing, b);
   if (give_up || blocks_lost(b, t)) {
-    fall_back(req);
+    fall_back(_req_hz);
     return;
   }
   // After a restart, or banks lost on the way here, this bank does not follow on from the last one. Banks lost the
@@ -71,18 +65,30 @@ void Radio::handle_watch(Bank &b, bool counted) {
   record_bank(b);
   take_diversity(b);
   if (!step.follows()) _combiner.cut();  // (it must not delay a path with samples from before the hole)
-  // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
-  // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, the repair of each
-  // path, the noise for a bank's holes. The rest of the time the combiner takes both paths from the bank's words itself.
+  // The stream for the discriminator, into _iq. What changes a path ahead of the combiner has the paths laid out
+  // whole first: the repair of each path, the noise for a bank's holes. The rest of the time the combiner takes both
+  // paths from the bank's words itself.
   using At = BlindSpotRepair::At;
   const At repair = _repair.next({b.fs, b.shift_hz, _bank_diversity == Diversity::Combine, _gain.at_ceiling()}, t);
-  if (both_paths() && repair != At::Paths && !snr_due(b.fs, t) && !b.holes)
+  if (both_paths() && repair != At::Paths && !b.holes)
     watch_from_words(b, repair, t);
   else
     watch_laid_out(b, repair, t);
   if (repair == At::Sum) _repair.run(_iq.iq, nullptr, b.holes);
   note_combiner(b.fs, t);
   _analog->bank(_iq, cut, b.holes, b.t_sampled);
+  if (!b.holes) measure_snr(b, t);  // (the picture's samples go first)
+}
+
+// The bank as antenna A had it, without combining, for the live SNR. (Not of a USB 2 link's folded stream: it has no band
+// beside the carrier to read the noise in.)
+void Radio::measure_snr(const Bank &b, int64_t t_ms) {
+  if (b.fs == Unfolder::kFs) return;
+  const auto c = _live_snr.bank(b.data.data(), b.data.size() / 8, b.fs, b.shift_hz, t_ms);
+  if (!c) return;
+  std::lock_guard<std::mutex> l(_m);
+  _snr_db = c->snr_db;
+  _carrier_hz = c->centre_hz ? b.centre_hz + *c->centre_hz : 0;
 }
 
 // Banks of the watch lost on the way here (BankOrder::Step::missing) as samples of discriminator output, for the
@@ -123,22 +129,22 @@ void Radio::watch_laid_out(const Bank &b, BlindSpotRepair::At repair, int64_t t_
   if (both) unpack(b, kPathB, _iqb);
   if (!b.holes) {
     watch_gain(b, t_ms);
-    measure_snr(iq, b.fs, b.centre_hz, b.shift_hz, t_ms);  // path A, as without combining
-  }
-  if (b.holes) {
+  } else {
     noise_in_holes(iq.data(), b.holes, _hole_seed);
     if (both) noise_in_holes(_iqb.data(), b.holes, _hole_seed);
   }
   if (repair == BlindSpotRepair::At::Paths) _repair.run(iq, both ? &_iqb : nullptr, b.holes);
-  if (both) _combiner.process(iq.data(), _iqb.data(), std::min(iq.size(), _iqb.size()), b.holes);
+  if (both) {
+    _combiner.process(iq.data(), _iqb.data(), std::min(iq.size(), _iqb.size()), b.holes);
+    _iq.dc = false;
+  }
 }
 
 // A watched bank of both antennas where nothing wants its paths laid out: the combiner has each block of them from
 // the bank's words as it gets to it, and makes the same stream of them in _iq, to the bit (or, combining
 // for a front end that takes 16-bit floats, in those, but for the rounding). Laid out first, a 40 MS/s bank's two
 // paths are 128 KiB of floats that go out to the next cache and come back for the combiner, and Best has seven eighths
-// of the path it does not use unpacked for nothing. MEASURED on an LG G7 at 40 MS/s, the DSP thread's share of its time
-// at work: Combine 0.745 -> 0.731, Best 0.604 -> 0.587.
+// of the path it does not use unpacked for nothing.
 void Radio::watch_from_words(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms) {
   const bool halves = _analog->takes_halves() && repair != BlindSpotRepair::At::Sum;  // (its repair counts in 32 bits)
   _combiner.process(b.data.data(), b.data.size() / 8, halves, _iq);

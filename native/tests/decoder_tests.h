@@ -200,11 +200,9 @@ struct Watched {
 // The signal through a decoder with the switches p (feed): its finished pictures and its counts. Checks as it goes
 // that a picture's frames (several with strips) run down the picture without gaps or overlaps, and come out a
 // strip's worth at a time as the lines are decoded.
-// (late: how many lines after its newest line a frame may come out. kLateCoasted: where a field's vertical sync
-// does not show, the field is waited on for two lines more, and a start that is found waits a line itself.)
-constexpr double kLateCoasted = 13;
+// (late: how many lines after its newest line a frame may come out. A block is three of them.)
 inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = nullptr,
-                       const DecoderOpts &o = DecoderOpts{}, double late = 10) {
+                       const DecoderOpts &o = DecoderOpts{}, double late = 6) {
   Watched w;
   int next_y = 0, strips = 0, most = 0;
   double t_block = 0;  // when the first sample of the block being decoded was taken
@@ -214,8 +212,7 @@ inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = n
     order_ok &= f.y0 == next_y && f.y1 > f.y0 && f.y1 <= f.height && (p.strips || f.finished());
     next_y = f.finished() ? 0 : f.y1;
     if (f.y0 == 0) t_top = f.times.t_first;
-    // drawn in order; out within a few lines of the newest of them being drawn (a field's last lines wait for the
-    // field to end)
+    // drawn in order; out within a few lines of the newest of them being drawn
     early_ok &= f.times.t_first >= kT0 && f.times.t_first <= f.times.t_last && f.times.t_last + late * kT / kFs > t_block;
     strips++;
     if (!f.finished()) return;
@@ -234,7 +231,7 @@ inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = n
 
 // ... its pictures alone
 inline std::vector<Picture> frames_of(const Signal &s, PictureOpts p, int *strips_per_frame = nullptr,
-                                      const DecoderOpts &o = DecoderOpts{}, double late = 10) {
+                                      const DecoderOpts &o = DecoderOpts{}, double late = 6) {
   return watched(s, p, strips_per_frame, o, late).pics;
 }
 
@@ -263,8 +260,8 @@ inline bool same_pictures(const std::vector<Picture> &a, const std::vector<Pictu
 }
 
 // Whether frame line y of a picture is one of a row that was not drawn (FieldFrames, deinterlace.h): the picture
-// before's line there, to the byte; or with smooth lines one between such a line and a drawn row's, made from both, so
-// that every byte of it lies between theirs.
+// before's line there, to the byte; or with smooth lines one made up from the lines either side of it alone (where one
+// of the rows it would be held against was not drawn: Deinterlacer), so that every byte of it lies between theirs.
 inline bool undrawn_line(const Picture &got, const Picture &before, size_t y, bool smooth) {
   constexpr size_t kRowB = 720 * 4;
   const size_t H = got.px.size() / kRowB;
@@ -273,7 +270,7 @@ inline bool undrawn_line(const Picture &got, const Picture &before, size_t y, bo
   const auto kept = [&](size_t at) { return std::equal(line(got, at), line(got, at) + kRowB, line(before, at)); };
   if (kept(y)) return true;
   const size_t up = y > 0 ? y - 1 : y + 1, down = y + 1 < H ? y + 1 : y - 1;  // (at the frame's edge, one line twice)
-  if (!smooth || !(kept(up) || kept(down))) return false;
+  if (!smooth) return false;
   const uint8_t *g = line(got, y), *u = line(got, up), *d = line(got, down);
   for (size_t i = 0; i < kRowB; i++)
     if (g[i] < std::min(u[i], d[i]) || g[i] > std::max(u[i], d[i])) return false;

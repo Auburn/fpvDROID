@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include <dirent.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/resource.h>
@@ -215,12 +216,7 @@ CoreKeeper calm_thread(const char *what) {
 }
 
 #if defined(__linux__)
-namespace {
-// The calling thread pinned to cpu alone, unless it already is: whether that changed anything. any_core undoes it.
-bool keep_on_core(int cpu) {
-  if (cpu < 0) return false;
-  cpu_set_t now;
-  if (sched_getaffinity(0, sizeof now, &now) == 0 && CPU_COUNT(&now) == 1 && CPU_ISSET(cpu, &now)) return false;
+bool pin_to_core(int cpu) {
   cpu_set_t want;
   CPU_ZERO(&want);
   CPU_SET(cpu, &want);
@@ -233,14 +229,59 @@ void any_core() {
   for (int c = 0; c < CPU_SETSIZE; c++) CPU_SET(c, &all);
   sched_setaffinity(0, sizeof all, &all);
 }
+
+namespace {
+// The calling thread pinned to cpu again, where it is not any more: whether that changed anything.
+bool keep_on_core(int cpu) { return cores_now() != std::vector<int>{cpu} && pin_to_core(cpu); }
+
+// Thread tid of this process (0: the calling one) off that core, all the others open to it. True: it could run there
+// until now.
+bool off_core(int tid, int core) {
+  cpu_set_t set;
+  if (sched_getaffinity(tid, sizeof set, &set) != 0 || !CPU_ISSET(core, &set)) return false;
+  // (asked for every other core, not for those of now: a kernel that remembers what a thread asked for, Linux from 6.2
+  // on, would leave a thread that asked in the background on that group's slow cores)
+  for (int c = 0; c < CPU_SETSIZE; c++) CPU_SET(c, &set);
+  CPU_CLR(core, &set);
+  return sched_setaffinity(tid, sizeof set, &set) == 0;
+}
+
+// The threads of this process whose names begin like this.
+std::vector<int> threads_named(std::string_view prefix) {
+  std::vector<int> tids;
+  DIR *dir = opendir("/proc/self/task");
+  if (!dir) return tids;
+  while (const dirent *e = readdir(dir)) {
+    char name[16] = "";  // the kernel keeps 15 characters
+    if (FILE *f = std::fopen((std::string("/proc/self/task/") + e->d_name + "/comm").c_str(), "r")) {
+      if (std::fgets(name, sizeof name, f) && std::string_view(name).starts_with(prefix))
+        tids.push_back(std::atoi(e->d_name));
+      std::fclose(f);
+    }
+  }
+  closedir(dir);
+  return tids;
+}
 }  // namespace
 #else
 long core_value(int, const char *) { return -1; }
+bool pin_to_core(int) { return false; }
+void any_core() {}
 namespace {
 bool keep_on_core(int) { return false; }
-void any_core() {}
+bool off_core(int, int) { return false; }
+std::vector<int> threads_named(std::string_view) { return {}; }
 }  // namespace
 #endif
+
+void DrawingThreads::look(int core) {
+  if (core < 0) return;
+  if (!_driver_known) _driver = threads_named("mali-");
+  _driver_known = true;
+  int moved = off_core(0, core);
+  for (const int tid : _driver) moved += off_core(tid, core);
+  if (moved) KP_LOGI("screen: %d of the %zu threads that draw taken off core %d", moved, _driver.size() + 1, core);
+}
 
 PinRule PinRule::after(int mode, bool alone, double allowed) const {
   PinRule r;  // (forced, or no such core: nothing is remembered, and the first look after it decides again)
@@ -286,7 +327,7 @@ bool CorePin::keep(int mode) {
     any_core();
     _cores = CoreKeeper("hdz front end", _fast_cores);  // a new one: the pin's end is not Android's doing
   } else {
-    KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, keep_on_core(_core) ? "ok" : "not pinned");
+    KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, pin_to_core(_core) ? "ok" : "not pinned");
   }
   return false;
 }

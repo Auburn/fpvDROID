@@ -21,32 +21,17 @@ namespace {
 // over the period, as noise's and a signal's is; MEASURED: 3e-7). So where cp_start finds the prefix, the look does.
 constexpr double PREFIX_LINE = 0.5, LOOK_LINE = 0.49;
 
-// (fr, fi)[i] += x[i] * conj(y[i]) over re, im pairs; returns the sum of |x[i]|^2
-float corr_add(const float *__restrict x, const float *__restrict y, float *__restrict fr, float *__restrict fi, int n) {
-  float pw = 0;
-  for (int i = 0; i < n; i++) {
-    const float xr = x[2 * i], xi = x[2 * i + 1], yr = y[2 * i], yi = y[2 * i + 1];
-    fr[i] += xr * yr + xi * yi, fi[i] += xi * yr - xr * yi, pw += xr * xr + xi * xi;
-  }
-  return pw;
-}
-
 }  // namespace
 
 // ofdm.cp_start's sums of `syms` symbols of samples from `at` on.
 // (two antennas: one sum. Each antenna's products turn by the carrier offset alone, whatever its channel.)
-// (sample by sample in double this was one block's work 20 times over for a re-lock (a fade asks for many in a row and
-// the Quest's front end then fell behind): float sums over the ring's straight runs, symbol by symbol)
 FrontEnd::PrefixSums FrontEnd::prefix_sums(uint64_t at, int syms) const {
   PrefixSums s{.syms = syms, .at = at};
   for (int x = 0; x < ants_; x++)
-    for (int k = 0; k < syms; k++)
-      for (int n = 0; n < T;) {
-        const uint64_t i = (at + uint64_t(k) * T + n) & (RING - 1), j = (i + N) & (RING - 1);
-        const int len = int(std::min<uint64_t>(T - n, RING - std::max(i, j)));
-        s.power += corr_add(reinterpret_cast<const float *>(&ring_[x][i]), reinterpret_cast<const float *>(&ring_[x][j]), s.re + n, s.im + n, len);
-        n += len;
-      }
+    for (int k = 0; k < syms; k += SymbolMath::kPrefix) {  // (counted from `at` on, so acq_prefix's halves add the same)
+      const uint64_t i = (at + uint64_t(k) * T) & (RING - 1);
+      s.power += math_->prefix(&ring_[x].re[i], &ring_[x].im[i], std::min(syms - k, SymbolMath::kPrefix), s.re, s.im);
+    }
   return s;
 }
 

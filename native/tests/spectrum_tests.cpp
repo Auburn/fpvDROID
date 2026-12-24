@@ -1,6 +1,6 @@
 // kp_spectrum_tests: the Spectrum tab's sweep plan (Sweep) and band picture (BandMap, find_carriers) from sweep steps
-// made here, the FFT under every spectrum, and what a scan step finds whole or cut (find_step_signals) (ctest:
-// "spectrum"). Plain checks, as in radio_tests.cpp.
+// made here, the FFT under every spectrum, what a scan step finds whole or cut (find_step_signals), and a watch's live
+// SNR (LiveSnr) (ctest: "spectrum"). Plain checks, as in radio_tests.cpp.
 //
 //   kp_spectrum_tests          every check; exits 1 if any fails
 //   kp_spectrum_tests --time   what an FFT and a sweep step's spectrum cost, planned (Fft) and as fft_inplace was
@@ -14,6 +14,7 @@
 #include <random>
 #include <vector>
 
+#include "live_snr.h"
 #include "scan.h"
 #include "spectrum.h"
 #include "sweep.h"
@@ -387,7 +388,7 @@ static void time_it() {
   std::printf("a sweep step's spectrum (%d FFTs of 1024): %.2f ms\n", psd.frames(), ms);
 }
 
-// A watch's live spectrum as the radio takes it (radio.cpp: measure_snr): fs wide, 1024 bins (fftshifted, dB)
+// A watch's live spectrum as the radio takes it (LiveSnr): fs wide, 1024 bins (fftshifted, dB)
 // centred on the hardware centre, an FM video hump width_mhz wide db over the noise vtx_hz from the centre (none with
 // db 0), the adapter's DC at 0 Hz (a spike 25 dB up), noise, and at 40 MS/s the chip's passband.
 static std::vector<float> watch_db(double fs, double vtx_hz, double width_mhz, float db, std::mt19937 &rng) {
@@ -425,6 +426,62 @@ static void a_watch_places_its_carrier() {
   CHECK(!read_carrier(watch_db(20e6, 0, 10, 0, rng), 20e6, 0, kSpan, kSpan).centre_hz);
 }
 
+// The live SNR (LiveSnr), from a bank's words, two FFTs a bank: what it says of an FM carrier in noise is what a
+// spectrum of every sample of the same 12 ms says (Psd), at both rates, on the stream's centre and beside it; a reading
+// comes with the last bank of those 12 ms, then half a second passes; and told of another stream, it begins again on
+// that one at once.
+static void the_live_snr_is_the_whole_spectrums() {
+  constexpr size_t kBank = 8192;
+  std::mt19937 rng(11);
+  std::normal_distribution<float> noise(0, 1);
+  for (const double fs : {40e6, 20e6})
+    for (const double shift : {0.0, 6e6})
+      for (const float amp : {60.f, 25.f}) {
+        if (fs == 20e6 && shift != 0) continue;
+        const size_t banks = static_cast<size_t>(std::ceil(0.012 * fs / kBank));
+        LiveSnr live;
+        Psd psd(1024);
+        std::vector<uint8_t> words(8 * kBank);
+        std::vector<cf> iq(kBank);
+        double phase = 0, video = 0;
+        std::optional<CarrierReading> got;
+        int64_t t = 1000;
+        for (size_t b = 0; b < banks; b++) {
+          CHECK(!got);
+          for (size_t i = 0; i < kBank; i++) {
+            video += 0.02 * noise(rng) - 0.004 * video;  // brightness that wanders, +-2 MHz or so of the carrier
+            phase += 2 * M_PI * (shift + 4e6 * video) / fs;
+            uint64_t w = 0;
+            const float part[2] = {static_cast<float>(amp * std::cos(phase)) + 12 * noise(rng),
+                                   static_cast<float>(amp * std::sin(phase)) + 12 * noise(rng)};
+            for (int k = 0; k < 2; k++) w |= (static_cast<uint64_t>(std::lround(part[k])) & 0xFFF) << (12 * k);
+            w |= (rng() & 0xFFFFFFull) << 24;  // antenna B: anything
+            std::memcpy(&words[8 * i], &w, 8);
+            iq[i] = {std::round(part[0]), std::round(part[1])};
+          }
+          psd.add(iq.data(), iq.size());
+          got = live.bank(words.data(), kBank, fs, shift, t);
+        }
+        CHECK(got.has_value());
+        if (!got) continue;
+        const double span = 8e6, pass = fs == 40e6 ? kUse : span;
+        const CarrierReading all = read_carrier(psd.db(), fs, shift, span, pass);
+        CHECK(std::fabs(got->snr_db - all.snr_db) < 0.7);
+        CHECK(got->centre_hz && all.centre_hz && std::fabs(*got->centre_hz - *all.centre_hz) < 150e3);
+        // the next stretch begins half a second on, and ends 12 ms later
+        CHECK(!live.bank(words.data(), kBank, fs, shift, t + 499));
+        size_t n = 1;
+        for (t += 500; n < 200 && !live.bank(words.data(), kBank, fs, shift, t); n++) t++;
+        CHECK(n == banks);
+        // ... and one begun is given up for another stream's
+        t += 500;
+        for (size_t b = 0; b + 1 < banks; b++) CHECK(!live.bank(words.data(), kBank, fs, shift, t));
+        live.restart();
+        for (n = 1; n < 200 && !live.bank(words.data(), kBank, 60e6 - fs, shift, t); n++) {}
+        CHECK(n == static_cast<size_t>(std::ceil(0.012 * (60e6 - fs) / kBank)));
+      }
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::strcmp(argv[1], "--time") == 0) {
     time_it();
@@ -441,6 +498,7 @@ int main(int argc, char **argv) {
   a_weak_vtx_is_found_by_its_peaks();
   a_vtx_close_by_is_found_beside_its_spurs();
   a_watch_places_its_carrier();
+  the_live_snr_is_the_whole_spectrums();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

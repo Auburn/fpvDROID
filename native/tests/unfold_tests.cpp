@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -253,6 +254,24 @@ static void a_hole_costs_the_same_anywhere() {
   CHECK(ok);
 }
 
+// The front end brings a stream to the decoder's 20 MS/s, at which the comb filter's pixel grid is: folded, as it is, or
+// two samples to one. Another rate it does not take, and says so. (It did, as it was: at 25 MS/s, with the comb filter
+// on, the picture was the left four fifths of each line, drawn over its whole width.) Nor samples of a size its 16-bit
+// floats would not hold.
+static void a_front_end_takes_three_rates() {
+  const auto made = [](double fs, float full_scale) {
+    try {
+      FrontEnd fe(fs, 0, [](const Frame &) {}, {.full_scale = full_scale});
+      return true;
+    } catch (const std::invalid_argument &) {
+      return false;
+    }
+  };
+  for (const double fs : {5e6, 20e6, 40e6}) CHECK(FrontEnd::takes(fs) && made(fs, 2048));
+  for (const double fs : {2.5e6, 10e6, 25e6, 30e6, 80e6}) CHECK(!FrontEnd::takes(fs) && !made(fs, 2048));
+  CHECK(made(40e6, 1) && made(40e6, 32768) && !made(40e6, 0) && !made(40e6, 2147483648.f));
+}
+
 // Through a whole front end: a picture, locked, whole.
 static void a_front_end_makes_pictures_of_it() {
   for (const Tv *tv : kBothTv) {
@@ -272,7 +291,7 @@ static const TestCase kCases[] = {
     KP_CASE(every_level_comes_back),    KP_CASE(noise_costs_few),          KP_CASE(an_osds_strokes_stay_white),
     KP_CASE(under_black_stays_black),   KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
     KP_CASE(lost_samples_are_a_hole),   KP_CASE(no_sample_is_left_out),    KP_CASE(a_hole_costs_the_same_anywhere),
-    KP_CASE(a_front_end_makes_pictures_of_it),
+    KP_CASE(a_front_end_takes_three_rates), KP_CASE(a_front_end_makes_pictures_of_it),
 };
 
 int main(int argc, char **argv) {

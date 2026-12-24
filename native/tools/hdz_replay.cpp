@@ -7,10 +7,10 @@
 //
 //   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB [--b-noise-db DB]]
 //                       [--chunk PAIRS] [--osd] [--frames] [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17]
-//                       [--hide LEVELS] [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]
+//                       [--no-hide] [--floats 16|32] [--strips ROWS] [--seq REC.seq] [--lose N]
 //                       [--dc-corner HZ]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--chunk PAIRS] [--b REC_b.cs16]
-//                       [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--dc-corner HZ]
+//                       [--no-hide] [--floats 16|32] [--dc-corner HZ]
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
 // --band: the VTX's band, 27 (MS/s: every mode but one) or 17 (the narrow band's 540p60); by default the one the
@@ -33,11 +33,10 @@
 // --b: the second antenna, both decoded together (Diversity Combine); --select: one at a time instead (Best:
 // AntennaSelect in front of the one-antenna decoder, as the radio runs it, a decision per chunk of 4096 pairs).
 // --bench: the recording loaded into memory and decoded three times; the best speed and the time per stage.
-// --hide LEVELS: blocks received badly are shown as they were before, as the app has them (dsp/hdz/blocks.h Hide): those
-// whose wrong bits are expected to change them by more than LEVELS (RMS; default 64, the app's); 0: every block shown.
-// --hide-colour LEVELS: the same limit for a colour block by itself (default 20, the app's).
-// --resampler: the resampler's arithmetic (dsp/hdz/resample.h); by default the machine's: half (16-bit floats) on a
-// phone, float elsewhere. half gives the same numbers on every machine, so a PC shows a phone's.
+// --no-hide: every block as it came; by default those received badly are hidden, as the app has it (dsp/hdz/blocks.h
+// Hide).
+// --floats: what the work on the samples and the blocks' inverse DCT count in (dsp/hdz/arithmetic.h); by default the
+// machine's: 16-bit floats on a phone, 32-bit elsewhere. 16 on a PC rounds and overflows as a phone does, slowly, so a PC shows what a phone gives.
 // --strips ROWS: the frames in strips of ROWS picture rows, as the app draws them with Vsync off (with --frames, a
 // picture each strip).
 // --seq REC.seq: the recording's bank numbers (the app writes them beside it: recording.h). Where they step over
@@ -46,9 +45,9 @@
 // showed. The recording is read a bank at a time (8192 samples, whatever --chunk says), --start from a whole bank.
 // --lose N: banks lost on the way, about N runs a second (a run is 1 to 3 banks, read a bank at a time as with
 // --seq), stood in for in the same way.
-// --dc-corner HZ: the adapter's DC filter, taken out of the carriers near the samples' 0 Hz as the app takes it out
-// (dsp/hdz/channel.h), at this corner; by default the one the app takes (hdz::kDcCornerHz): the app's recordings and
-// kp_gen's have the filter. 0: left in.
+// --dc-corner HZ: the adapter's DC filter, undone in the samples as the app undoes it (dsp/hdz/resample.h), at this
+// corner; by default the one the app takes (hdz::kDcCornerHz): the app's recordings and kp_gen's have the filter. 0:
+// left in.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -85,8 +84,7 @@ struct Args {
   double lose = 0;  // --lose
   const char *seq = nullptr;  // --seq
   bool frames = false, bench = false, osd = false, select = false;
-  float hide = hdz::kHideLimit;  // --hide, levels (blocks.h Hide::limit); 0: none hidden
-  float hide_colour = hdz::kHideColour;  // --hide-colour, levels (Hide::colour)
+  bool hide = true;                       // --no-hide: blocks received badly are not hidden (blocks.h Hide)
   double dc_corner = hdz::kDcCornerHz;    // --dc-corner, Hz (FrontEnd's dc_corner_hz)
 };
 
@@ -197,9 +195,8 @@ int replay(const Args &a) {
   const int ants = a.b && !a.select ? 2 : 1;
   hdz::AntennaSelect sel;
   uint64_t on_b = 0, chunks = 0;
-  hdz::Decoder dec({a.offset, ants, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
+  hdz::Decoder dec({a.offset, ants, band_of_recording(a), a.hide, a.dc_corner});
   dec.set_strips(a.strips);
-  hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * chunk), buf_b(a.b ? 2 * chunk : 0);
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
   const hdz::Mode *last_mode = nullptr;
@@ -246,8 +243,6 @@ int replay(const Args &a) {
         const hdz::Status st = dec.status();
         sel.process(buf.data(), buf_b.data(), got, st.locked, st.ant_snr_db[0]);
         on_b += uint64_t(sel.active()), chunks++;
-      } else {
-        prep.process(buf_b.data(), got);
       }
     }
     const int16_t *b = a.b && !a.select ? buf_b.data() : nullptr;
@@ -300,14 +295,13 @@ int bench(const Args &a) {
   if (a.b) {
     iq_b = load(a.b);
     iq.resize(std::min(iq.size(), iq_b.size())), iq_b.resize(iq.size());
-    hdz::AntennaPrep().process(iq_b.data(), iq.size() / 2);
   }
   const size_t pairs = iq.size() / 2;
   double best = 1e30;
   hdz::Profile prof;
   hdz::Status st{};
   for (int run = 0; run < 3; run++) {
-    hdz::Decoder dec({a.offset, a.b ? 2 : 1, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
+    hdz::Decoder dec({a.offset, a.b ? 2 : 1, band_of_recording(a), a.hide, a.dc_corner});
     uint64_t sink = 0;
     const hdz::Decoder::FrameFn on_frame = [&](const uint8_t *rgbx, const hdz::Mode &) { sink += rgbx[0]; };
     const auto t0 = std::chrono::steady_clock::now();
@@ -349,19 +343,18 @@ int main(int argc, char **argv) {
         else if (msps == hdz::msps(hdz::Band::Narrow)) a.band = hdz::Band::Narrow;
         else die("--band: 27 or 17, not ", argv[i]);
       }
-      else if (more && !std::strcmp(argv[i], "--hide")) a.hide = float(std::max(0.0, std::atof(argv[++i])));
-      else if (more && !std::strcmp(argv[i], "--hide-colour")) a.hide_colour = float(std::max(0.0, std::atof(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--dc-corner")) a.dc_corner = std::max(0.0, std::atof(argv[++i]));
-      else if (more && !std::strcmp(argv[i], "--resampler")) {
-        const bool half = !std::strcmp(argv[++i], "half");
-        if (!half && std::strcmp(argv[i], "float")) die("--resampler: float or half, not ", argv[i]);
-        hdz::Resampler::set_default(half ? hdz::Resampler::Arithmetic::Half : hdz::Resampler::Arithmetic::Float);
+      else if (more && !std::strcmp(argv[i], "--floats")) {
+        const int bits = std::atoi(argv[++i]);
+        if (bits != 16 && bits != 32) die("--floats: 16 or 32, not ", argv[i]);
+        hdz::set_default_arithmetic(bits == 16 ? hdz::Arithmetic::Half : hdz::Arithmetic::Float);
       }
       else if (more && !std::strcmp(argv[i], "--chunk")) a.chunk = size_t(std::max(1L, std::atol(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--osd-font")) a.osd_font = argv[++i];
       else if (!std::strcmp(argv[i], "--frames")) a.frames = true;
       else if (!std::strcmp(argv[i], "--bench")) a.bench = true;
       else if (!std::strcmp(argv[i], "--osd")) a.osd = true;
+      else if (!std::strcmp(argv[i], "--no-hide")) a.hide = false;
       else if (!std::strcmp(argv[i], "--select")) a.select = true, a.chunk = 4096;
       else die("unknown argument ", argv[i]);
     }
@@ -369,6 +362,6 @@ int main(int argc, char **argv) {
   }
   die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] "
       "[--snr DB [--b-noise-db DB]] [--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] "
-      "[--band 27|17] [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--strips ROWS] "
+      "[--band 27|17] [--no-hide] [--floats 16|32] [--strips ROWS] "
       "[--seq REC.seq] [--lose N]");
 }

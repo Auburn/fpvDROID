@@ -1,6 +1,10 @@
 // What kind a symbol is: the front end finds the frames' headers by it, reads their mode (mode.h) and takes the
 // picture's cells from the picture symbols alone.
 //
+// The symbols without cells of every VTX seen are two known ones, and from the first sync since a lock on a symbol is
+// told by what was sent: it is one of the two (sequences.h), or it brings cells (SymbolKinds::tell). Until then, and
+// from a VTX that sends others, it is told by how its cells lie, as follows.
+//
 // A symbol is a picture symbol (16QAM: a quarter of its cells on the inner points) or of the header's kind (the
 // header's own, and those of its kind inside the picture: QPSK-like, none there). Noise moves cells of both kinds
 // over the line between inner and outer: MEASURED by kepyur on a 720p60 recording with noise added, 16 down to 8 dB
@@ -20,13 +24,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <vector>
+
+#include "sequences.h"
 
 namespace hdz {
 
 // The kind of each symbol of a run of them (since a lock, an unlock or a gap: reset()), from measures of it: its power
-// over the band as it came (came()) and, once the front end has equalized it half its channel window later, the share
-// of its cells on the inner points and how they lie (Shares).
+// over the band as it came (came()) and, once the front end has equalized it half its channel window later, which of
+// the known symbols it is (sequence_of), the share of its cells on the inner points and how they lie (Shares).
 class SymbolKinds {
  public:
   // Where in its frame a symbol is that picture_cells is asked about: before the frame's picture has begun (the
@@ -58,17 +65,46 @@ class SymbolKinds {
 
   // look: how many symbols have come after one when it is asked about (FrontEnd: kLook)
   explicit SymbolKinds(int look) : came_(size_t(look) + 3) { reset(); }
-  void reset() {
+  // lock: a new lock, so perhaps another VTX: whether it sends the known symbols is to be seen again.
+  void reset(bool lock = false) {
     std::fill(std::begin(share_), std::end(share_), CLEAN), mid_ = CLEAN, since_ = 0;
     for (Came &c : came_) c.sym = NONE;
+    header_run_ = 0, sync_.reset();
+    if (lock) by_sequence_ = false;
   }
   // Symbol `sym` as it came: its power over the band, both antennas'.
   void came(uint64_t sym, float power) { came_[sym % came_.size()] = {sym, power}; }
 
+  // What a symbol is to the frames (FrontEnd::frame_symbol).
+  struct Told {
+    bool picture;      // a picture symbol (a lost one passes for one), not of the header's kind
+    bool lost;         // not heard, and neither of the known symbols: nothing of it is to be judged
+    bool header_ends;  // the last of a header's 13 symbols
+    bool exact;        // ... by its sync, so it is one and ends here (by how they lie: perhaps noise's, or seen late)
+  };
+  // Every symbol, equalized, in order. sent: which of the known symbols it is; heard: it was received at all.
+  Told tell(uint64_t s, const Shares &c, Sequence sent, bool heard) {
+    if (sent == Sequence::Sync) by_sequence_ = true, sync_ = s;
+    known_ = by_sequence_ && sent != Sequence::None;
+    const bool lost = !heard && !known_, lies_as_picture = lost || picture(s, c);
+    header_run_ = lies_as_picture ? 0 : header_run_ + 1;
+    if (by_sequence_) return {!known_, lost, sync_ && s == *sync_ + 12, true};
+    return {lies_as_picture, lost, header_run_ == 13, false};
+  }
+  // Whether that symbol, told just now and not lost, brings picture cells where it is in its frame (own: picture_cells),
+  // and whether what was said of it (`taken`) is in doubt, so that the frame's count of symbols passed over may yet move
+  // it (skip_count.h). A known symbol brings none, any other does, and there is no doubt of it.
+  bool brings_cells(uint64_t s, const Shares &c, Place at, const std::invocable auto &own) const {
+    return by_sequence_ ? !known_ : picture_cells(s, c, at, own);
+  }
+  bool doubtful(const Shares &c, bool taken) const { return !by_sequence_ && lies_doubtful(c, taken); }
+
+  // ---- by how it lies
+
   // Whether symbol s is a picture symbol: the frames' headers are found by it (a run of the header's kind), their
-  // mode is read by it and their picture's start told (FrontEnd::frame_symbol). By how its cells lie where that is
-  // sure, whatever its share: 16QAM's cells (axes < AXES_QAM) are a picture symbol's, points on the axes (axes >
-  // AXES_KIND) the header's kind's. Else by its share over the line, which follows the noise. The line is put halfway
+  // mode is read by it and their picture's start told. By how its cells lie where that is sure, whatever its share:
+  // 16QAM's cells (axes < AXES_QAM) are a picture symbol's, points on the axes (axes > AXES_KIND) the header's
+  // kind's. Else by its share over the line, which follows the noise. The line is put halfway
   // between the two kinds, by the picture symbols' share a: (a + 2 (a - CLEAN)) / 2, a being the median of the last
   // WIN symbols' shares, whatever they were taken for (so the line is where it would be whatever is decided here),
   // worked out every EVERY symbols. Every symbol, in order.
@@ -216,11 +252,15 @@ class SymbolKinds {
   static constexpr bool neither(const Shares &c) { return c.axes >= AXES_QAM && c.axes <= AXES_ON; }
   // Whether how a symbol's cells lie leaves in doubt what picture_cells said of it (`taken`: it brings cells): taken
   // though they do not lie surely as 16QAM's (a picture symbol: -0.6), or passed over though they do not lie surely
-  // on the axes (the header's kind: +1). The frame's count of symbols passed over may yet move such a one
-  // (skip_count.h); one that is not doubtful stays as judged.
-  static constexpr bool doubtful(const Shares &c, bool taken) {
+  // on the axes (the header's kind: +1).
+  static constexpr bool lies_doubtful(const Shares &c, bool taken) {
     return taken ? c.axes > AXES_SURE_QAM : c.axes < AXES_SURE_ON;
   }
+  // Whether a symbol is a picture symbol beyond doubt, of a VTX that sends the known sequences (sequences.h): its cells lie
+  // as 16QAM's, and a quarter of them on the inner points. (One of the sequences that a fade has turned onto the 16QAM's
+  // corners has none there; MEASURED, 600 000 symbols of recordings, flights and with fades and noise added: never one of
+  // the sequences, and 65 to 95 % of all symbols, which need not be held against the sequences then.)
+  static constexpr bool plain_picture(const Shares &c) { return c.axes < AXES_SURE_QAM && c.inner > 0.2f && c.inner < 0.36f; }
   // How loud against its neighbours (loudness) a symbol without points on the axes is of the header's kind all the
   // same (picture_cells), and a doubtful one looks like that kind (SkipCount)
   static constexpr float LOUDER = 1.15f;
@@ -243,7 +283,7 @@ class SymbolKinds {
   // far over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
   static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, FAR = 0.1f;
   static constexpr float AXES_EDGE = 0.1f;
-  // doubtful(): `axes` this sure of 16QAM's cells, and of points on the axes
+  // lies_doubtful(): `axes` this sure of 16QAM's cells, and of points on the axes
   static constexpr float AXES_SURE_QAM = -0.3f, AXES_SURE_ON = 0.7f;
   static constexpr int EVERY = 8;
   static constexpr uint64_t NONE = ~uint64_t(0);
@@ -260,6 +300,10 @@ class SymbolKinds {
   float share_[WIN], mid_;
   int since_;  // symbols since reset(), up to WIN: the median is of this run's alone once there are WIN
   std::vector<Came> came_;  // by sym: the symbol asked about, the two before it and the `look` after it
+  int header_run_;                // symbols in a row that lie as the header's kind
+  bool by_sequence_ = false;      // the VTX has sent the sync since the lock: its symbols are told by what was sent
+  bool known_ = false;            // ... and the last one told is a known one
+  std::optional<uint64_t> sync_;  // the last sync of this run
 };
 
 }  // namespace hdz

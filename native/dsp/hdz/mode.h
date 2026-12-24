@@ -34,8 +34,7 @@
 // the header before it, the frame before's last cells in what is its symbol 3 by that count, and its picture where the
 // pictures' cycle has it: at symbol 34 from that header's start (35 of 239 frames, each of the 34 whose next frame
 // shows it the long one; on rec-214144, a weak signal, 10 of 79). So 1080p30's pictures are taken from 34, the earliest
-// they begin, as 540p90's are from 38 (PictureStart), and a frame the front end begins on schedule can have its header
-// end a symbol later (FrontEnd::start_frame).
+// they begin, as 540p90's are from 38 (PictureStart).
 //
 // A frame's stream does not end with its own symbols (every mode; kepyur's decoder stopped at the last whole unit of
 // them and left the last row's last units out). Its picture symbols carry 406 symbols' cells in 720p60 (19 to 425,
@@ -53,13 +52,14 @@
 // Nano 90 with a Race V3): units of 56 cells (luma blocks 20, read as 88 bits as 720p60's 22 are; colour halves 8,
 // read as 36), of 66 (23 and 10, all their 92 and 40 bits), and 540p60's of 62 in the narrow band: 17 MS/s, frames 268
 // symbols apart. The picture sizes are the encoder's (kepyur's decoder gives 540 lines; the encoder takes 536), the
-// frames' timing 720p60's and 540p90 crop's (the same pixel clocks), 540p60's about 2.6 frames to a long one (no fixed
+// frames' timing 720p60's and 540p90 crop's (the same pixel clocks), 540p60's about 3.2 frames to a long one (no fixed
 // cycle: 3 is the nearest). Where 960x720p60's header ends was not measured, nor the end of its stream: its picture
 // is taken from symbol 19 on (720p60's header ends at 18), the front end passing over the header's kind as it does
 // inside every picture and learning where its pictures begin (PictureStart), and its frames end as the others do. Not
-// run on a real VTX here; a user's phone was (the log of 2026-12-23, v1.2.2: 215 s of it, no recording). Its
-// long_every was 12 then, and 13 % of the frames were lost, some ten in a row every 1.4 s: as the front end loses them
-// when one frame in 7.8 is long (the synthetic transmitter; that share is fitted to the log's frames a second).
+// run on a real VTX here, and there is no recording of one. Its long_every is the nearest to one in 7.8, which gives the
+// frames a second of a user's log (2026-12-23: with 12 here 13 % of the frames were lost); 720p60's recordings, whose
+// timing the mode has, have one in 7.2 to 7.9, but for one of 6. And a schedule a symbol early costs nothing where one a
+// symbol late can make a frame static (FrontEnd::start_at_header).
 //
 // 540p90 was measured on three recordings of a Nano 90 set to it (kepyur watches of 2026-12-05, 1 s each at 40 MS/s,
 // both antennas: a camera taped down, at a wall, in a wardrobe; replayed, not run live here): frames 284 symbols
@@ -102,10 +102,13 @@ constexpr int TAIL_END = 2;  // the next frame's symbol that brings a frame's la
 
 // A kind of unit (16 x 8 pixels): its cells, two luma blocks of `luma` (8 x 8 pixels each), then its colour's two
 // halves (Cb, Cr) of `chroma`. A block's stream bits are 4 a cell; what its fields ask past them reads as zeros
-// (blocks.cpp).
+// (block_code.h).
 struct Unit {
   int luma, chroma;
   constexpr int cells() const { return 2 * (luma + chroma); }
+  // Its four blocks as their cells lie, 0 and 1 the luma's two, 2 Cb, 3 Cr: the cells of block b, and where they begin.
+  constexpr int block(int b) const { return b < 2 ? luma : chroma; }
+  constexpr int block_at(int b) const { return b < 2 ? b * luma : 2 * luma + (b - 2) * chroma; }
   constexpr bool operator==(const Unit &) const = default;
 };
 // The kinds there are (the VTX's encoder register 0x21 is half a unit's cells): 62 cells (720p60, 540p90 crop,
@@ -123,7 +126,7 @@ enum class Aspect : uint8_t { Camera, Standard, Wide };  // the camera's, 4:3, 1
 struct Mode {
   const char *name;
   int frame;         // symbols from one frame's start to the next ...
-  int long_every;    // ... and every long_every-th frame one more (about: the camera's time says which)
+  int long_every;    // ... and about every long_every-th frame one more: the camera's time says which
   int picture_from;  // the frame's first picture symbol (the header is its symbols 3 to 15) ...
   bool measured;     // ... MEASURED on a real VTX's frames; if not, the first it may be (PictureStart learns the rest)
   int w, h;          // the picture, pixels
@@ -147,7 +150,7 @@ inline constexpr Mode k720p60{"720p60", 426, 7, 17, true, 960, 720, 90, 60, kUni
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, true, 720, 536, 67, 45, kUnit62, Band::Wide,
                                   Aspect::Standard};
 inline constexpr Mode k1080p30{"1080p30", 852, 4, 34, true, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
-inline constexpr Mode k960x720p60{"960x720p60", 426, 7, 19, false, 960, 720, 90, 60, kUnit56, Band::Wide,
+inline constexpr Mode k960x720p60{"960x720p60", 426, 8, 19, false, 960, 720, 90, 60, kUnit56, Band::Wide,
                                   Aspect::Camera};
 inline constexpr Mode k540p90{"540p90", 284, 11, 38, true, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
 inline constexpr Mode k540p60{"540p60", 268, 3, 38, true, 720, 536, 67, 45, kUnit62, Band::Narrow, Aspect::Standard};
@@ -372,8 +375,7 @@ class PictureStart {
     std::fill(std::begin(began_), std::end(began_), uint16_t(0));
   }
   // A frame begins, its picture has not: at its header, or on schedule (`header` false). Where the picture of one begun
-  // on schedule begins is not learned from: it may be a symbol off (and its header, should it show a symbol later,
-  // leaves it where it began: FrontEnd::start_frame).
+  // on schedule begins is not learned from: it may be a symbol off.
   void frame_begins(bool header) { run_ = 0, header_ = header; }
   // The frame's symbol s (from the mode's picture_from on): a picture symbol or not. `quiet`: the signal is clean
   // (SymbolKinds::quiet); where the picture of a frame begun at its header begins is learned from then only.
