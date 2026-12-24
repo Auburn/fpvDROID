@@ -282,27 +282,4 @@ LostSpan Resampler::process(const int16_t *iq, size_t pairs, Samples &out, bool 
   return lost ? LostSpan{before, out.size() + waiting() - before} : LostSpan{};
 }
 
-const int16_t *AntennaPrep::process_ahead(int16_t *b, size_t pairs) {
-  if (pairs < SKEW) return process(b, pairs), b;
-  std::copy(held_, held_ + 2 * SKEW, b - 2 * SKEW);
-  std::copy(b + 2 * (pairs - SKEW), b + 2 * pairs, held_);
-  return b - 2 * SKEW;
-}
-
-void AntennaPrep::process(int16_t *b, size_t pairs) {
-  // a delay line of SKEW pairs: what was held comes out first, the chunk's last pairs are held
-  int16_t tail[2 * SKEW];
-  if (pairs >= SKEW) {
-    std::copy(b + 2 * (pairs - SKEW), b + 2 * pairs, tail);
-    std::copy_backward(b, b + 2 * (pairs - SKEW), b + 2 * pairs);
-    std::copy(held_, held_ + 2 * SKEW, b);
-    std::copy(tail, tail + 2 * SKEW, held_);
-  } else {
-    std::copy(b, b + 2 * pairs, tail);
-    std::copy(held_, held_ + 2 * pairs, b);
-    std::copy(held_ + 2 * pairs, held_ + 2 * SKEW, held_);
-    std::copy(tail, tail + 2 * pairs, held_ + 2 * (SKEW - pairs));
-  }
-}
-
 }  // namespace hdz

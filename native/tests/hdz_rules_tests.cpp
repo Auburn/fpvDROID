@@ -42,8 +42,7 @@ static int g_checks = 0, g_failed = 0;
 // same sequence's. A channel of two echoes, turned by any phase (which way up it is comes from the signs): a cell times
 // its gain is the cell as sent, on every carrier that has cells, at the comb carrier beside the adapter's DC too, whose
 // own pilots are not to be gone by; also when half the comb's symbols were not received. The pilots' noise is mostly
-// out of it: a gain is nearer the truth than a pilot. And with no two neighbours on the comb there is no channel:
-// its power is 0 and the gains stay as they were.
+// out of it: a gain is nearer the truth than a pilot. And with no two neighbours on the comb there is no channel.
 static void the_channel_from_the_pilots() {
   using cd = std::complex<double>;
   constexpr int kMeasured[24] = {1, -1, 1, 1, 1, -1, -1, -1, -1, -1, 1, 1, 1, -1, -1, -1, -1, 1, -1, -1, 1, 1, 1, -1};
@@ -75,13 +74,16 @@ static void the_channel_from_the_pilots() {
       symbols.push_back({band.data(), s % 4});
     }
     static hdz::Channel ch;
-    hdz::channel_gain(symbols, dc, ch);
+    static hdz::Gains gains;
+    static float share[hdz::Channel::N];
+    hdz::channel_from(symbols, dc, ch);
     CHECK(ch.power > 0);
+    hdz::gains_from(ch, 0, gains, share);
     Error e;
     int cells = 0;
     for (int c = -444; c <= 444; c++) {
       if (std::abs(c) < 12) continue;  // (the centre)
-      const cd g(ch.g_re[c + 444], ch.g_im[c + 444]), was = channel(c, phase);
+      const cd g(gains.re[c + 444], gains.im[c + 444]), was = channel(c, phase);
       const double err = std::norm(g * was - 1.0) * std::norm(channel(c, phase)) / 1600;  // (against the noise: by the channel's power)
       e.worst = std::max(e.worst, err), e.mean += err, cells++;
     }
@@ -99,9 +101,9 @@ static void the_channel_from_the_pilots() {
   for (const std::vector<int> &quarters : {std::vector<int>{}, {2}, {1, 3}}) {
     std::vector<hdz::PilotSymbol> few;
     for (const int ph : quarters) few.push_back({band.data(), ph});
-    kept.g_re[5] = kept.a2[5] = kept.power = 7;
-    hdz::channel_gain(few, dc, kept);
-    CHECK(kept.power == 0 && kept.a2[5] == 0 && kept.g_re[5] == 7);
+    kept.re[5] = kept.power = 7;
+    hdz::channel_from(few, dc, kept);
+    CHECK(kept.power == 0 && kept.re[5] == 0);
   }
 }
 
@@ -479,6 +481,50 @@ static void a_symbols_cells_by_how_they_lie() {
   // loudness not known (the symbols two before did not come in this run): the cells and the line decide
   k.reset();
   CHECK(k.loudness(60) < 0 && cells(60, 0.20f, 0.2f) && !cells(60, 0.15f, 0.9f) && cells(60, 0.20f, -0.4f));
+}
+
+// What a symbol is, by what was sent (symbol_kind.h tell): from the first sync since a lock on a symbol is one of the two
+// known ones (sequences.h) or brings cells, however it lies, and a known one is no lost symbol, however faint; the
+// header ends 12 after its sync. Until then, and from a VTX that never sends the sync, by how it lies: a header is 13 in
+// a row of its kind. After a move of the window the VTX is the same, after a lock perhaps another.
+static void a_symbol_told_by_what_was_sent() {
+  using hdz::Sequence, hdz::SymbolKinds;
+  const SymbolKinds::Shares as_picture{.inner = 0.258f, .axes = -0.9f}, as_header{.inner = 0.003f, .axes = 0.95f};
+  SymbolKinds k(hdz::kLook);
+  uint64_t s = 0;
+  const auto tell = [&](const SymbolKinds::Shares &lies, Sequence sent, bool heard = true) { return k.tell(s++, lies, sent, heard); };
+  const auto cells = [&](const SymbolKinds::Shares &lies) {
+    return k.brings_cells(s - 1, lies, SymbolKinds::Place::Inside, [&] { return lies.inner; });
+  };
+  // (the symbol of a header, from 1 on, at which it is told to end; 0: at none of the 20)
+  const auto header = [&](Sequence first, Sequence rest, const SymbolKinds::Shares &lies) {
+    int ends = 0;
+    for (int i = 1; i <= 20; i++)
+      if (tell(lies, i == 1 ? first : rest).header_ends) ends = ends ? -1 : i;
+    return ends;
+  };
+  // no sync yet: by how it lies, what looks like a fill among them; not heard, it is lost and passes for a picture symbol
+  CHECK(tell(as_picture, Sequence::None).picture && cells(as_picture) && !k.doubtful(as_picture, true));
+  CHECK(tell(as_picture, Sequence::Fill).picture && cells(as_picture));
+  CHECK(!tell(as_header, Sequence::None).picture && !cells(as_header) && k.doubtful(as_header, true));
+  const auto unheard = tell(as_header, Sequence::Fill, false);
+  CHECK(unheard.lost && unheard.picture);
+  CHECK(header(Sequence::None, Sequence::None, as_header) == 13);
+  CHECK(tell(as_picture, Sequence::None).picture);
+  // the sync: by what was sent from here on, its header's end by its place alone (no 13 in a row lie as its kind)
+  CHECK(header(Sequence::Sync, Sequence::Fill, as_picture) == 13);
+  CHECK(!tell(as_picture, Sequence::Fill).picture && !cells(as_picture) && !k.doubtful(as_picture, false));
+  CHECK(tell(as_header, Sequence::None).picture && cells(as_header) && !k.doubtful(as_header, true));
+  const auto faint = tell(as_picture, Sequence::Fill, false), gone = tell(as_header, Sequence::None, false);
+  CHECK(!faint.lost && !faint.picture && gone.lost && gone.picture);
+  CHECK(header(Sequence::None, Sequence::Fill, as_header) == 0);
+  // the window moved: the same VTX, the sync before it no longer in its place
+  tell(as_picture, Sequence::Sync);
+  k.reset(), s = 0;
+  CHECK(header(Sequence::Fill, Sequence::Fill, as_header) == 0 && !tell(as_picture, Sequence::Fill).picture);
+  // a new lock: by how it lies again
+  k.reset(true), s = 0;
+  CHECK(tell(as_picture, Sequence::Fill).picture && header(Sequence::Fill, Sequence::Fill, as_header) == 13);
 }
 
 // The share by a symbol's own power (symbol_kind.h picture_cells' own()) is asked for by the two rules that weigh how
@@ -923,6 +969,7 @@ int main() {
   a_symbols_kind_by_how_its_cells_lie();
   a_symbols_cells_by_how_they_lie();
   the_share_by_its_own_power_where_weighed();
+  a_symbol_told_by_what_was_sent();
   the_frames_count_of_symbols_passed_over();
   the_block_values();
   the_blocks_numbers();

@@ -238,7 +238,6 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   const bool two = ants != Ants::A;
   hdz::FrontEnd fe(told.offset_hz.value_or(o.offset_hz), ants == Ants::Combine ? 2 : 1, o.mode->band,
                    told.corner_hz.value_or(o.dc_notch_hz));
-  hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
   Sent sent{tx};
@@ -256,7 +255,6 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kBank) {
     tx.next(a.data(), two ? b.data() : nullptr, kBank);
     if (ants == Ants::Combine) {
-      prep.process(b.data(), kBank);
       fe.push(a.data(), kBank, on_frame, b.data());
     } else if (ants == Ants::Best) {
       const hdz::Status st = fe.status();
@@ -369,7 +367,6 @@ static void a_vtx_switched_on() {
         hdz::Resampler ra(o.offset_hz, mode->band), rb(o.offset_hz, mode->band);
         hdz::Samples y, yb;
         if (ants == 2) {
-          hdz::AntennaPrep().process(b.data(), pairs);
           rb.process(b.data(), pairs, yb);
         }
         ra.process(a.data(), pairs, y);
@@ -468,11 +465,84 @@ static void combined_by_each_antennas_signal() {
   CHECK(dead.frames >= a.frames - 1 && dead.mean >= a.mean - 0.005);
 }
 
+// The signal fades on each antenna by itself, through nothing and out the other way up a hundred times a second, as it does
+// low and far out: combined, few symbols are lost, but many come with half their channel's phase guessed. Those without
+// cells are told by what was sent (sequences.h): every frame has its cells in place, given in strips too. From a VTX that
+// sent others they are told by how they lie, and one misjudged moves the rows below it: MEASURED here, 14 frames of 23 in
+// place in 720p60, 23 of 33 in 540p90 crop.
+static void both_antennas_fading() {
+  const auto fading = [](double t, double seed) {  // (8 paths)
+    double h = 0;
+    for (int p = 0; p < 8; p++) h += 0.5 * std::cos(2 * M_PI * 100 * std::cos(seed + p * 2.4) * t + seed * p * p);
+    return h;
+  };
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop})
+    for (const bool sequences : {true, false}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 25;
+      o.status = hdztx::vtx_byte(*m);
+      o.sequences = sequences;
+      o.fade_a = [&](double t) { return fading(t, 1); }, o.fade_b = [&](double t) { return fading(t, 2); };
+      hdztx::Transmitter tx(o);
+      hdz::FrontEnd fe(o.offset_hz, 2, m->band);
+      fe.set_strips(10), fe.set_doubt(true);
+      Sent sent{tx};
+      constexpr size_t kBank = 16384;
+      constexpr double secs = 0.4;
+      std::vector<int16_t> a(2 * kBank), b(2 * kBank);
+      std::vector<uint8_t> frame;
+      int in_place = 0;
+      for (size_t done = 0; done < size_t(secs * hdztx::kFs); done += kBank) {
+        tx.next(a.data(), b.data(), kBank);
+        fe.push(a.data(), kBank, [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int from, int to) {
+          const size_t at = size_t(from) * mode.row_cells();
+          frame.resize(mode.stream());
+          std::copy_n(cells, std::min(n, frame.size() - at), frame.begin() + std::ptrdiff_t(at));
+          if (to == mode.rows) in_place += sent.nearest(frame.data(), frame.size(), mode).quadrant > 0.97;
+        }, b.data());
+      }
+      const int whole = int(secs * m->fps());
+      if (g_verbose)
+        std::printf("%s, both antennas fading, %s: %d frames in place of %d sent\n", m->name,
+                    sequences ? "the known sequences" : "others", in_place, whole);
+      CHECK(in_place >= (sequences ? whole - 3 : whole / 2));  // (the lock, and the first that settle the mode)
+    }
+}
+
+// Part of the noise the two antennas hear is the same on both, the adapter's own (0.7 of it on an LG G7): the weights
+// take it out (mrc.h). MEASURED here, 12 dB: 0.91 of the cells right with unrelated noise, 0.88 with 0.7 of it shared and
+// weights that do not know it, 0.97 with these. Paths 6 samples apart (as wifi-sdr found them on one board) cost nothing,
+// and a B that hears the noise and no signal still takes A's out: 0.90, where A alone has 0.78.
+static void noise_the_antennas_share() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 12;
+  const Run own = decode(o, 0.3, Ants::Combine);
+  o.b_lead = 6;
+  const Run apart = decode(o, 0.3, Ants::Combine);
+  o.b_lead = 0;
+  o.noise_shared = 0.7;
+  const Run shared = decode(o, 0.3, Ants::Combine), alone = decode(o, 0.3, Ants::A);
+  o.fade_b = [](double) { return 0.0; };
+  const Run no_b = decode(o, 0.3, Ants::Combine);
+  show("12 dB, the antennas' noise their own", own);
+  show("12 dB, B 6 samples ahead", apart);
+  show("12 dB, 0.7 of the noise shared", shared);
+  show("12 dB, A alone", alone);
+  show("12 dB, 0.7 of the noise shared, B without the signal", no_b);
+  CHECK(own.frames >= 15 && apart.frames >= 15 && shared.frames >= 15 && no_b.frames >= 15);  // 18 sent
+  CHECK(std::fabs(apart.mean - own.mean) < 0.01);
+  CHECK(shared.mean > own.mean + 0.05);
+  CHECK(no_b.mean > alone.mean - 0.005);
+}
+
 // The adapter's DC canceller (hdztx::Options::dc_notch_hz): a notch at the samples' 0 Hz that turns the channel by up
 // to 90 degrees on the carriers next to it. With a comb carrier within a carrier or so of it (here, in the narrow band,
 // 115 and 117 by the comb carrier 116: the owner's 540p60 recording of 2026-12-05 has it at 114.9; in the wide band
 // 75.5 and 77 by 76, where a VTX 2 MHz from the tuned centre puts it) the channel's rotations were unwrapped through the
-// notch onto the wrong root now and then (channel.cpp channel_gain), and every carrier from there to the band's centre
+// notch onto the wrong root now and then (channel.cpp channel_from), and every carrier from there to the band's centre
 // was equalized upside down: a grid of wrong cells in every frame with any antenna setting (main 9fed9fc's front end:
 // in 540p60 0.90 to 0.92 of the cells right, the worst frames 0.87 and 0.88; in 720p60 0.93 to 0.97, the worst 0.91 to
 // 0.96; 0.99 with the DC between comb carriers; before #79, with Combine in 540p60, symbols of the header's kind inside
@@ -581,22 +651,25 @@ static void a_weak_vtx_tuned_without_a_shift() {
 // after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
 // none under 0.5. (960x720p60's too, all taken from symbol 19, as nothing is learned of where its pictures begin in a
 // signal this weak: the 39 symbols from there on are of the header's kind, told by how their cells lie, and on this
-// transmitter noise alone no longer makes one a picture symbol.)
+// transmitter noise alone no longer makes one a picture symbol.) From a VTX that sends the known symbols (sequences.h),
+// and from one that sends others, which are told by how they lie alone.
 static void a_weak_signal() {
-  for (const hdz::Mode *m : hdz::kModes) {
-    hdztx::Options o;
-    o.mode = m;
-    o.offset_hz = 1e6;
-    o.snr_db = 8;
-    o.status = hdztx::vtx_byte(*m);
-    const double secs = m == &hdz::k1080p30 ? 1.0 : 0.5;
-    const Run r = decode(o, secs, Ants::A);
-    const int sent = int(secs * m->fps());
-    show((std::string(m->name) + ", 8 dB").c_str(), r);
-    CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode or the status packets)
-    CHECK(r.worst >= 0.5 && r.mean >= 0.5);
-    CHECK(r.other_mode == 0 && r.st.mode == m);
-  }
+  for (const hdz::Mode *m : hdz::kModes)
+    for (const bool sequences : {true, false}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.sequences = sequences;
+      o.snr_db = 8;
+      o.status = hdztx::vtx_byte(*m);
+      const double secs = m == &hdz::k1080p30 ? 1.0 : 0.5;
+      const Run r = decode(o, secs, Ants::A);
+      const int sent = int(secs * m->fps());
+      show((std::string(m->name) + (sequences ? ", 8 dB" : ", 8 dB, others than the known symbols")).c_str(), r);
+      CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode or the status packets)
+      CHECK(r.worst >= 0.5 && r.mean >= 0.5);
+      CHECK(r.other_mode == 0 && r.st.mode == m);
+    }
 }
 
 // Echoes that move, as they do in flight: the channel turns through its notches many times a second, and has to be known
@@ -616,6 +689,60 @@ static void echoes_that_move() {
       show((std::string(m->name) + ", an echo of " + std::to_string(echo).substr(0, 3) + " at " + std::to_string(int(hz)) + " Hz").c_str(), r);
       CHECK(r.frames >= 12);
       CHECK(r.worst >= right);
+    }
+}
+
+// An echo that all but cancels the signal, in noise: at any time a few of the 24 continual pilots are in a notch, where
+// they are mostly noise, and the symbols' phase has to come from the others (pilots.h). Read on the data link, whose
+// packets have a checksum: 105 and 116 of 145 come whole in 720p60, 78 and 80 of 89 in 540p60. (With each pilot weighed
+// by how much stronger it came than its reference, 76 and 81, 48 and 51.) The echo of 2 samples also swings the delay of
+// the whole channel by a sample or more as it turns, faster than the window follows.
+static void an_echo_in_noise() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60})
+    for (const int delay : {2, 11}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 13;
+      o.echo = 0.8, o.echo_hz = 300, o.echo_delay = delay;
+      o.status = hdztx::vtx_byte(*m);
+      const Run r = decode(o, 0.5);
+      if (g_verbose)
+        std::printf("%s, an echo of 0.8 at 300 Hz, %d samples late, 13 dB: %d frames, packets %llu whole, %llu spoiled\n", m->name,
+                    delay, r.frames, (unsigned long long)r.link.packets, (unsigned long long)r.link.bad);
+      CHECK(r.frames >= 28);  // 30 sent
+      CHECK(r.link.packets > (m == &hdz::k720p60 ? 95u : 68u));
+    }
+}
+
+// A few samples gone, and nobody the wiser (a bank read a little short): the symbols start up to 4 samples sooner from there
+// on, which leaves the window in their prefix. The pilots tell by how much (pilots.h), at the next symbol, and no frame
+// is lost: every 30 ms here.
+static void a_few_samples_gone() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60})
+    for (const size_t gone : {2, 4, 6}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 25;
+      hdztx::Transmitter tx(o);
+      hdz::FrontEnd fe(o.offset_hz, 1, m->band);
+      Sent sent{tx};
+      constexpr size_t kPiece = 400000;  // 10 ms
+      std::vector<int16_t> a(2 * kPiece);
+      int frames = 0;
+      double worst = 1;
+      for (int k = 0; k < 50; k++) {
+        tx.next(a.data(), nullptr, kPiece);
+        fe.push(a.data(), kPiece - (k % 3 == 2 ? gone : 0), [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
+          frames++, worst = std::min(worst, sent.nearest(cells, n, mode).equal);
+        });
+      }
+      if (g_verbose)
+        std::printf("%s, %zu samples gone every 30 ms: %d frames, %llu dropped, the worst %.4f right\n", m->name, gone, frames,
+                    (unsigned long long)fe.status().dropped, worst);
+      CHECK(frames >= 28 && fe.status().dropped == 0);  // 30 sent
+      CHECK(worst >= 0.99);
     }
 }
 
@@ -668,27 +795,30 @@ static void a_carrier_on_the_empty_centre() {
 // scale's lag.) And a header in a fall is found by how its symbols' cells lie too (symbol_kind.h picture), so every
 // frame comes but the lock's and the first that settle the mode: 35 of the 36 sent in 720p60, 50 of 54 in 540p90 crop,
 // 32 of 36 in 1080p30. (By the share's line alone a header at a fall was 13 picture symbols and its frame lost: 33,
-// 42 and 24 came.)
+// 42 and 24 came.) That is for a VTX whose symbols are told by how they lie; from one that sends the known symbols
+// (sequences.h) it is to hold as well.
 static void fast_fades_keep_the_cells_in_place() {
-  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30}) {
-    hdztx::Options o;
-    o.mode = m;
-    o.offset_hz = 1e6;
-    o.snr_db = 30;
-    o.fade_a = [](double t) {
-      const double p = std::fmod(t + 0.0123, 0.011);
-      const double db = p < 50e-6 ? -10 * p / 50e-6 : p < 2.05e-3 ? -10 : p < 2.1e-3 ? -10 * (2.1e-3 - p) / 50e-6 : 0;
-      return std::pow(10, db / 20);
-    };
-    const double secs = m == &hdz::k1080p30 ? 1.2 : 0.6;
-    const Run r = decode(o, secs, Ants::A);
-    show((std::string(m->name) + ", fast fades").c_str(), r);
-    double worst = 1;
-    for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
-    if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
-    CHECK(r.frames >= int(secs * m->fps()) - 6);  // (the lock, and the first frames that settle the mode)
-    CHECK(worst >= 0.99);
-  }
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop, &hdz::k1080p30})
+    for (const bool sequences : {true, false}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.sequences = sequences;
+      o.snr_db = 30;
+      o.fade_a = [](double t) {
+        const double p = std::fmod(t + 0.0123, 0.011);
+        const double db = p < 50e-6 ? -10 * p / 50e-6 : p < 2.05e-3 ? -10 : p < 2.1e-3 ? -10 * (2.1e-3 - p) / 50e-6 : 0;
+        return std::pow(10, db / 20);
+      };
+      const double secs = m == &hdz::k1080p30 ? 1.2 : 0.6;
+      const Run r = decode(o, secs, Ants::A);
+      show((std::string(m->name) + (sequences ? ", fast fades" : ", fast fades, others than the known symbols")).c_str(), r);
+      double worst = 1;
+      for (size_t i = 10; i < r.quads.size(); i++) worst = std::min(worst, r.quads[i]);
+      if (g_verbose) std::printf("  quadrants right, the frames after the first ten: worst %.4f\n", worst);
+      CHECK(r.frames >= int(secs * m->fps()) - 6);  // (the lock, and the first frames that settle the mode)
+      CHECK(worst >= 0.99);
+    }
 }
 
 // Samples go missing (a lost bank, a full queue, a recording played again): the symbols after the break start somewhere
@@ -782,7 +912,6 @@ static void a_lost_bank_costs_no_frame() {
         const bool two = ants == Ants::Combine;
         hdz::FrontEnd fe(o.offset_hz, two ? 2 : 1, mode->band);
         fe.set_doubt(true);  // (as the watch has it: the Hide keeps the lost symbols' blocks)
-        hdz::AntennaPrep prep;
         Sent sent{tx};
         const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
           if (arm == 2 && frames[arm] >= 10) {
@@ -806,7 +935,6 @@ static void a_lost_bank_costs_no_frame() {
             if (arm == 2) fe.push_lost(kBank, on_frame);
             continue;
           }
-          if (two) prep.process(b.data(), kBank);
           fe.push(a.data(), kBank, on_frame, two ? b.data() : nullptr);
         }
       }
@@ -860,7 +988,6 @@ static void a_holed_bank_costs_no_frame() {
         const bool two = ants == Ants::Combine;
         hdz::FrontEnd fe(o.offset_hz, two ? 2 : 1, mode->band);
         fe.set_doubt(true);
-        hdz::AntennaPrep prep;
         Sent sent{tx};
         const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
           if (arm == 1 && frames[arm] >= 10) {
@@ -887,7 +1014,6 @@ static void a_holed_bank_costs_no_frame() {
             fe.push_lost(kBank, on_frame);
             continue;
           }
-          if (two) prep.process(b.data(), kBank);
           (arm == 1 ? holes : kp::BankHoles{}).runs(kBank, [&](size_t from, size_t to, bool hole) {
             if (hole) fe.push_lost(to - from, on_frame);
             else fe.push(a.data() + 2 * from, to - from, on_frame, two ? b.data() + 2 * from : nullptr);
@@ -1025,6 +1151,7 @@ static AfterBreak after_a_break(const hdz::Mode &mode, bool burst, int runs, int
   hdztx::Options o;
   o.mode = &mode;
   o.offset_hz = 1e6;
+  o.sequences = false;  // (told by its sequence, such a run is no header)
   o.snr_db = 35;
   o.header_kind = [&r, runs](int f, int s) { return r.from >= 0 && f >= r.from && f < r.from + runs && s >= 100 && s < 114; };
   o.fade_a = [&r, &mode, faded](double t) {
@@ -1124,6 +1251,7 @@ static void late_headers_keep_the_frames_place() {
   hdztx::Options o;
   o.mode = &m;
   o.offset_hz = 1e6;
+  o.sequences = false;  // (told by its sequence, a header is seen in its place or not at all)
   o.snr_db = 35;
   o.fade_a = [](double t) {
     const hdztx::Place at = hdztx::place_at(hdz::k540p90crop, t);
@@ -1967,6 +2095,8 @@ static const TestCase kCases[] = {
     KP_CASE(an_off_clock_and_noise),
     KP_CASE(a_weak_signal),
     KP_CASE(echoes_that_move),
+    KP_CASE(an_echo_in_noise),
+    KP_CASE(a_few_samples_gone),
     KP_CASE(a_carrier_on_the_empty_centre),
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
@@ -1980,6 +2110,8 @@ static const TestCase kCases[] = {
     KP_CASE(a_vtx_switched_on),
     KP_CASE(two_antennas_combined_through_fades),
     KP_CASE(combined_by_each_antennas_signal),
+    KP_CASE(both_antennas_fading),
+    KP_CASE(noise_the_antennas_share),
     KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_adapters_dc_filter_on_data_carriers),
     KP_CASE(a_weak_vtx_tuned_without_a_shift),

@@ -49,7 +49,7 @@
 >
 > The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
 > counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
-> neighbours. `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and the resampler undoes the
+> neighbours. `channel_from` (`channel.cpp`) takes that comb carrier from its neighbours, and the resampler undoes the
 > filter itself in the samples (`kDcCornerHz`). Measured in the same file, "The adapter's DC" and "The adapter's DC
 > filter, undone".
 >
@@ -594,18 +594,19 @@ real FC (the layouts are the firmware's and the goggles'); the Betaflight font o
 The RTL8812BU sends both of its antennas (path A, path B) in every sample word; one antenna is what everything
 above uses. `FrontEnd(offset, 2)` / `hdz_replay --b` decode the two together:
 
-- `AntennaPrep` (resample.h): B delayed by 6 samples (it leads A by 5.9, wifi-sdr FINDINGS).
-  `Resampler::remove_dc()` takes the offset out of each antenna in the mixer (the mean of each 4096 samples, a
-  running mean of 64 of them): B's is ~21 LSB against A's 2.4, 12 dB over one carrier; on a channel tuned without
+- The two paths are taken as they come. (Until 2026-12-23 B was delayed by 6 samples, wifi-sdr FINDINGS' figure for one
+  board: on 17 recordings of three rigs the paths are within 0.15 samples of each other.)
+- kepyur's `Resampler::remove_dc()` took the offset out of each antenna in the mixer (the mean of each 4096 samples, a
+  running mean of 64 of them): B's was ~21 LSB against A's 2.4, 12 dB over one carrier; on a channel tuned without
   a shift (R2) it fills the empty centre and antenna B alone never locks. (First built as a pass of its own over
-  the samples, which cost a third of a resampler; in the mixer it is 6 % of one, `--bench` resample 0.486 → 0.518 s
+  the samples, which cost a third of a resampler; in the mixer it was 6 % of one, `--bench` resample 0.486 → 0.518 s
   for the two.)
 - Both antennas hear the same transmitter through the same receiver clock, so timing, carrier and pilot phase are
   common: one set of loops, driven by the sum of both antennas' prefix correlation and continual pilots (each pilot
   over its own antenna's reference). A second resampler, ring, FFT and channel window for B.
-- The equalizer finds each antenna's channel from its own scattered pilots, equalizes each, and averages the two
-  per carrier weighted by |h|² / noise (maximal-ratio combining, `mrc.h`: the weights worked out with the gains,
-  once per pilot cycle). The noise is each antenna's power on the empty centre carriers.
+- The equalizer finds each antenna's channel from its own scattered pilots and adds the two per carrier with the weights
+  that leave the least noise (`mrc.h`: worked out with the gains, once per pilot cycle): by |h|² / noise, and since
+  2026-12-23 by how much of their noise is the same. The noise is each antenna's power on the empty centre carriers.
 
 Recordings of 2026-11-24 (T4U on the PC, R2, gain 30, VTX 3 m away behind things; `spike/rec/ab-r2-*`), frames
 decoded, `--offset 0`:
@@ -886,12 +887,14 @@ switch freely without the damage. Known limit: an antenna that reads above 20 dB
   offset from 64 symbols' power against the band and the empty centre (±6 carriers; refused unless the centre
   is below a quarter of the band's power).
 - Track, per symbol: FFT with the window 8 samples inside the prefix; common phase and timing slope from the 24
-  continual pilots against their running reference; the slope drives a timing loop (PI: symbol period, so
-  clock offset), the phase steps a carrier loop (less the 2π × advance / 1024 the transmitter's centre being
-  one carrier up gives every symbol). Lock is lost after 8 symbols in a row with incoherent pilots.
+  continual pilots against their running reference, each by its strength (`pilots.h`); the slope drives a timing
+  loop (PI: symbol period, so clock offset), the phase steps a carrier loop (less the 2π × advance / 1024 the
+  transmitter's centre being one carrier up gives every symbol). Lock is lost after 8 symbols in a row with
+  incoherent pilots.
 - Equalize the symbols in the middle of the channel window (16 symbols): the channel per comb carrier from the
   scattered pilots, whose signs and size are known, and a smooth fit through them (worked out once per pilot cycle of
   4 symbols), which gives the scale and the 180° too; 16QAM decisions at ±0.67.
-- Frames: a run of 13 QPSK-like symbols starts a frame 3 symbols earlier; picture symbols (after the 17-symbol
+- Frames: a run of 13 QPSK-like symbols starts a frame 3 symbols earlier (since 2026-12-23 the first of them, always the
+  same, does: `sequences.h`); picture symbols (after the 17-symbol
   preamble, not QPSK-like) give their cells from the highest carrier down, XORed with the pattern; a frame is
   delivered at its 426th symbol, only if its preamble was seen while locked.

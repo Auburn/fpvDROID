@@ -199,7 +199,6 @@ int replay(const Args &a) {
   uint64_t on_b = 0, chunks = 0;
   hdz::Decoder dec({a.offset, ants, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
   dec.set_strips(a.strips);
-  hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * chunk), buf_b(a.b ? 2 * chunk : 0);
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
   const hdz::Mode *last_mode = nullptr;
@@ -246,8 +245,6 @@ int replay(const Args &a) {
         const hdz::Status st = dec.status();
         sel.process(buf.data(), buf_b.data(), got, st.locked, st.ant_snr_db[0]);
         on_b += uint64_t(sel.active()), chunks++;
-      } else {
-        prep.process(buf_b.data(), got);
       }
     }
     const int16_t *b = a.b && !a.select ? buf_b.data() : nullptr;
@@ -300,7 +297,6 @@ int bench(const Args &a) {
   if (a.b) {
     iq_b = load(a.b);
     iq.resize(std::min(iq.size(), iq_b.size())), iq_b.resize(iq.size());
-    hdz::AntennaPrep().process(iq_b.data(), iq.size() / 2);
   }
   const size_t pairs = iq.size() / 2;
   double best = 1e30;

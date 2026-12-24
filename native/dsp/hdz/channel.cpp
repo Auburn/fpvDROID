@@ -59,7 +59,7 @@ const Fit FIT;
 
 }  // namespace
 
-void channel_gain(std::span<const PilotSymbol> symbols, float dc, Channel &out) {
+void channel_from(std::span<const PilotSymbol> symbols, float dc, Channel &out) {
   // the pilots summed, by quarter of the comb: a symbol has one quarter's
   float sum_re[4][NC / 4] = {}, sum_im[4][NC / 4] = {};
   int count[4] = {};
@@ -71,7 +71,7 @@ void channel_gain(std::span<const PilotSymbol> symbols, float dc, Channel &out) 
     count[s.ph]++;
   }
   if (!((count[0] || count[2]) && (count[1] || count[3]))) {  // no two comb carriers next to each other
-    std::fill(std::begin(out.a2), std::end(out.a2), 0.0f), out.power = 0;
+    out = {};
     return;
   }
   // the channel on the comb: the pilots' means, their signs taken off them
@@ -105,25 +105,39 @@ void channel_gain(std::span<const PilotSymbol> symbols, float dc, Channel &out) 
     re[n] = re[a] + (re[b] - re[a]) * f, im[n] = im[a] + (im[b] - im[a]) * f;
   }
 
-  // every carrier from the comb carriers around it, the mean delay put back, and its gain
+  // every carrier from the comb carriers around it, the mean delay put back
   float power = 0;
   for (int n = 0; n < NC; n++) {
     const int first = std::clamp(n - Fit::kBefore, 0, NC - Fit::kTaps);
     const auto &w = FIT.w[n - first];
     const float *const hr = &re[first], *const hi = &im[first];
-    float *const g_re = &out.g_re[8 * n], *const g_im = &out.g_im[8 * n], *const a2 = &out.a2[8 * n];
+    float *const o_re = &out.re[8 * n], *const o_im = &out.im[8 * n];
     const float *const pr = &turn_re[8 * n], *const pi = &turn_im[8 * n];
     for (int c = 0; c < 8; c++) {
       const float r = w[0][c] * hr[0] + w[1][c] * hr[1] + w[2][c] * hr[2] + w[3][c] * hr[3] +
                       w[4][c] * hr[4] + w[5][c] * hr[5] + w[6][c] * hr[6] + w[7][c] * hr[7];
       const float i = w[0][c] * hi[0] + w[1][c] * hi[1] + w[2][c] * hi[2] + w[3][c] * hi[3] +
                       w[4][c] * hi[4] + w[5][c] * hi[5] + w[6][c] * hi[6] + w[7][c] * hi[7];
-      const float size2 = r * r + i * i, k = kPilotSize / (size2 + 1e-30f);
-      g_re[c] = (r * pr[c] - i * pi[c]) * k, g_im[c] = -(r * pi[c] + i * pr[c]) * k, a2[c] = size2;
+      o_re[c] = r * pr[c] - i * pi[c], o_im[c] = r * pi[c] + i * pr[c];
     }
-    power += a2[0];
+    power += o_re[0] * o_re[0] + o_im[0] * o_im[0];
   }
   out.power = power / NC;
+}
+
+void gains_from(const Channel &ch, float noise, Gains &out, float share[Channel::N]) {
+  for (int j = 0; j < Channel::N; j++) {
+    const float r = ch.re[j], i = ch.im[j], k = kPilotSize / (r * r + i * i + 1e-30f);
+    out.re[j] = r * k, out.im[j] = -i * k, share[j] = k;
+  }
+  share_out(share, noise);
+}
+
+void share_out(float share[Channel::N], float noise) {
+  float sum = 0;
+  for (int j = 0; j < Channel::N; j++) sum += share[j];
+  const float mean = kFloor + kPilotSize * noise * sum / Channel::N, floor = kFloor / mean, f = kPilotSize * noise / mean;
+  for (int j = 0; j < Channel::N; j++) share[j] = floor + f * share[j];
 }
 
 }  // namespace hdz

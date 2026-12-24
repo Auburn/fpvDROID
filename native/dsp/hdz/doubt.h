@@ -10,9 +10,10 @@ namespace hdz {
 // kSignDoubt when its less sure sign bit's log-likelihood ratio t is under kDoubtT (a chance of being wrong over 1 in
 // 21), kLevelDoubt the same of its less sure level bit. For a sign bit t = 2 a |x| / s2, for a level bit
 // a |(|x| - 1.5 a)| / s2, with x that bit's coordinate of the cell's equalized point, a the inner level (0.447) and s2 the
-// noise power per coordinate, which the symbol's own error to the nearest points gives (the mean square: the noise has
-// heavy tails, which a fit to its core would miss). blocks.h Hide puts the doubts to use, with what each bit does to its
-// block. (Measured: finer doubts, two bits each, or one for each of the four bits, found no more.)
+// noise power per coordinate there: the symbol's own error to the nearest points (the mean square: the noise has heavy
+// tails, which a fit to its core would miss), shared out over its carriers by the channel (`share`: channel.h
+// gains_from). blocks.h Hide puts the doubts to use, with what each bit does to its block. (Measured: finer doubts, two
+// bits each, or one for each of the four bits, found no more.)
 // kSignDoubtCarrier and kLevelDoubtCarrier are the same two with the cell's own carrier counted: s2 times how much
 // worse that carrier runs than its symbols, where it clearly does (over kCarrierWorse times their mean error, as a
 // running mean over every kCarrierEvery-th picture symbol, kCarrierRate of each where it carries a cell: about two
@@ -34,8 +35,8 @@ constexpr float kCarrierRate = 1.0f / 64, kCarrierWorse = 1.5f;
 // the carriers that run worse are CarrierNoise's to add). z: their equalized points (re, im pairs), from the lowest
 // carrier up; c: their stream bits from the highest carrier down, as
 // FrontEnd::take_cells lays them out (z's first cell's at c[n - 1]). u: a / 2 s2, from the symbol's error (a sign
-// bit's t is 4 u |x|, a level bit's 2 u times its margin). No branches: vectorises.
-void add_doubts(const float *z, int n, float u, uint8_t *c);
+// bit's t is 4 u |x|, a level bit's 2 u times its margin), over each carrier's share[i]. No branches: vectorises.
+void add_doubts(const float *z, int n, float u, const float *share, uint8_t *c);
 
 // Each carrier's own noise against its symbols', and the carrier's doubts of the cells of those that run worse.
 class CarrierNoise {
@@ -43,8 +44,8 @@ class CarrierNoise {
   // After add_doubts, of a picture symbol's band (EqIn::NB carriers, -444 to 444): z as add_doubts takes them, the
   // whole band; cell: 1 for each carrier with a cell in the
   // symbol's pilot phase (tables.h DATA_CELL); inv_mean: 1 over the symbol's squared error a cell (u = 0.447 of it);
-  // c: as add_doubts has it. Every kCarrierEvery-th symbol it measures, the rest only add.
-  void add_doubts(const float *z, const uint8_t *cell, float inv_mean, float u, uint8_t *c);
+  // share, c: as add_doubts has them. Every kCarrierEvery-th symbol it measures, the rest only add.
+  void add_doubts(const float *z, const uint8_t *cell, float inv_mean, float u, const float *share, uint8_t *c);
 
  private:
   std::vector<float> err_;        // per carrier of the band: its error against its symbols' (none yet: empty)

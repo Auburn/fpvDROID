@@ -1,4 +1,4 @@
-// The channel of one antenna as the equalizer's gains (FrontEnd::equalize_symbol), from its scattered pilots.
+// The channel of one antenna, from its scattered pilots, and the equalizer's gains (FrontEnd::equalize_symbol).
 //
 // Every eighth carrier of the band (-444, -436 ... 444: the comb, 112 carriers) carries a scattered pilot in one symbol
 // of four. A pilot is the same in every symbol that carries it: +-kPilotSize, by pilot_sign. So the pilots, their signs
@@ -43,9 +43,11 @@ struct PilotSymbol {
 // Of the band's carriers from -444 on (8 per comb gap; the last 7 are past the band):
 struct Channel {
   static constexpr int N = 896;
-  float g_re[N], g_im[N];  // what a carrier is multiplied by to be the cell sent, the cells' mean power being 1
-  float a2[N];             // the channel's power there, as the pilots have it (kPilotSize^2 of the cells')
-  float power;             // its mean over the comb carriers; 0: none (channel_gain)
+  float re[N], im[N];  // a carrier as it comes for a pilot of size 1
+  float power;         // its mean power over the comb carriers; 0: none (channel_from)
+};
+struct Gains {
+  float re[Channel::N], im[Channel::N];  // what a carrier is multiplied by to be the cell sent, the cells' mean power being 1
 };
 
 // Whether an empty carrier, k, tells what the noise is on the others: not one within `apart` carriers of the samples' 0 Hz
@@ -58,7 +60,14 @@ inline bool tells_noise(int k, double dc, double apart = kNearDc) { return std::
 
 // The channel from the pilots of `symbols`: those received of the symbols around the ones it is for. dc: where the
 // samples' 0 Hz, the adapter's DC, is among the carriers (EqIn::dc). When too few were received to have two comb carriers
-// next to each other, power and a2 are 0 and the gains stay the last ones: the symbols they are for are noise.
-void channel_gain(std::span<const PilotSymbol> symbols, float dc, Channel &out);
+// next to each other it is 0 everywhere: the symbols it is for are noise.
+void channel_from(std::span<const PilotSymbol> symbols, float dc, Channel &out);
+// One antenna's gains from its channel (two antennas': mrc.h). noise: its power on the empty carriers; share: how much of
+// a symbol's noise each carrier's cells have (1: the mean), by the channel: in a notch the gain raises it.
+void gains_from(const Channel &ch, float noise, Gains &out, float share[Channel::N]);
+// Each carrier's share of a symbol's noise from what its gain makes of the antennas' (`share`, kPilotSize over the signal's
+// power there, times `noise`): with it each has the VTX's and the receiver's own error, kFloor, which no gain raises.
+void share_out(float share[Channel::N], float noise);
+inline constexpr float kFloor = 0.005f;  // (-23 dB: the constellation error of strong signals, -22 to -25)
 
 }  // namespace hdz

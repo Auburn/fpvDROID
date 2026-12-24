@@ -1069,7 +1069,95 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   old way does better. Not on a phone yet. Tests: `echoes_that_move`, `the_channel_from_the_pilots`; the synthetic
   transmitter sends the pilots as a VTX does (it drew the scattered ones' signs at random, which is why no test
   could show any of this). Scripts: `logs/tghdz` in the worktree video-feed-issues-0a1855.
-- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`; since "The scattered pilots", above,
+- **The continual pilots** (`native/dsp/hdz/pilots.h`, `pilots.cpp`, `FrontEnd::track`): each symbol's common phase and
+  timing slope come from the 24 carriers that are the same in every symbol, against their running reference. Until
+  2026-12-23 each was weighed by how much stronger it came than its reference (|now| / |reference|), so the pilots in a
+  notch of the channel, whose reference is mostly noise, counted the most, and the slope was the sum of the steps from one
+  to the next, which one noisy pilot turns by a whole turn. Now each has the weight it was received with, and the slope is
+  drawn to the one the symbols before give reason to expect (the window moves by the VTX's clock; an echo in a notch
+  swings a symbol's slope, and so does noise). Where the pilots do not agree, 25 windows half a sample apart are tried:
+  a few samples went missing.
+  Measured on 12 stretches of 2.6 s of the phone's flights (540p90 crop with deep fades, and the weak 1080p30
+  rec-214144), before / after: antenna A 939 / 989 frames given, OSD packets 1522 / 1802 whole and 136 / 51 spoiled;
+  Combine (antenna B was dead in all of them) 934 / 993, 1538 / 1852 and 138 / 33. With echoes and noise added to four
+  recordings (0.5 s each; the echo 0.28 or 0.05 us late, turning 100 or 300 times a second), antenna A at 13 dB, cells
+  wrong: an echo of 0.5 20.9 to 22.0 / 20.5 to 21.6 %, one of 0.8 24.1 to 27.6 / 22.1 to 24.7 %, and of its 700 OSD packets
+  149 / 30 spoiled; no echo 18.7 / 18.4 %. At 20 dB, and with Combine, a little better everywhere. 1 to 9 samples cut out
+  every 30 ms, untold: 322 to 324 frames, at 9 samples 259 / 332 to 339 of 339.
+  Three things a simpler fit got wrong, each with a test: without the 25 windows a jump of 2 to 6 samples lost frames;
+  with the slope drawn to 0 the band's edges were off after a jump for as long as the window loop takes to follow it; and
+  with sines for the pilots' angles an echo 0.05 us late, which swings the delay of the whole channel by a sample or more,
+  came out worse than before. Tests: `an_echo_in_noise`, `a_few_samples_gone`. On an LG G7 (one A75, Combine, 720p60, 5
+  rounds) the sync stage -2.3 %, all of HDZero -0.6 %. No setting. Not live. Measurements and scripts:
+  `logs/review/build/hzlink` of the review of 2026-12-23.
+- **The noise two antennas share** (`native/dsp/hdz/mrc.h`, `mrc.cpp`): part of the noise on the adapter's two paths is one
+  and the same, its own USB 3 link's mostly (0.14 to 0.73 of the amplitude on four recordings with nothing on air, rising
+  or level along the band, its phase the same all along). Weights that take the two for unrelated add it up like a signal.
+  Now it is read from the carriers the VTX leaves empty (the band's centre and 44 either side), one symbol in four,
+  averaged over 256 symbols: a line along the band and a delay; and the weights are h' R^-1 / (h' R^-1 h), h the channels
+  and R the noises' covariance. A group of carriers over three times the quietest's power (another transmitter) is left
+  out. Where the antennas' signals over their noise add up to 25 dB and more nothing is read, and what is known counts by
+  half and less: the empty carriers have the signal's own spill on them then (a form that read the centre alone, without
+  this limit, had four times the wrong cells at 25 dB).
+  Antenna B's fixed delay of 6 samples is gone with it (the two paths are within 0.15 samples of each other on 17
+  recordings of three rigs; with it left in, such weights are worse than none): a bank less to copy, 4 samples more of the
+  prefix for echoes. A board that does have it (wifi-sdr measured one) loses nothing: `noise_the_antennas_share`.
+  Measured on three 540p90 recordings with an LG G7's own two-antenna noise laid over them (193 frames), main 59d6bd09 /
+  this (the pilots' fit, above, is 0.01 to 0.3 points of it), cells wrong and blocks over 24 levels off:
+
+  | noise (its coherence) | 12 dB | 14 dB | 16 dB | 20 dB | 24 dB |
+  |---|---|---|---|---|---|
+  | rec-215618 (0.72) | 30.9 / 18.9 %, 12.9 / 4.5 % | 20.9 / 11.2, 4.8 / 1.5 | 12.5 / 5.8, 1.46 / 0.51 | 2.78 / 1.10, 0.21 / 0.17 | 0.37 / 0.20, 0.11 / 0.10 |
+  | open1-224201 (0.5) | 24.8 / 19.6, 8.8 / 4.5 | 15.6 / 11.4, 3.0 / 1.4 | 8.5 / 5.6, 0.87 / 0.46 | 1.45 / 0.75, 0.18 / 0.17 | 0.16 / 0.11, 0.10 / 0.10 |
+  | rec-220147 (0.25) | 27.3 / 26.4, 10.1 / 9.4 | 17.7 / 16.8, 3.6 / 3.3 | 9.9 / 9.4, 1.13 / 1.05 | 1.92 / 1.76, 0.27 / 0.26 | 0.26 / 0.24, 0.16 / 0.16 |
+  | unrelated | 23.6 / 23.4, 6.0 / 5.9 | 14.4 / 14.2, 1.7 / 1.7 | 7.4 / 7.3, 0.56 / 0.54 | 1.09 / 1.06, 0.22 / 0.23 | 0.17 / 0.16, 0.14 / 0.15 |
+
+  That is 2 to 2.5 dB with the most noise in common. On recordings as they are, 13 strong ones and 15 stretches of flights
+  (antenna B dead in most): the same frames as without. The weights are worked out from the channels themselves now, not
+  from each antenna's gains (`channel_from`, `gains_from`), which takes two divides a carrier off and pays for the rest:
+  on an LG G7 (one A75, Combine, 5 rounds) the equalizer +1.6 % on 720p60 and +0.8 % on a 540p90 flight, all of HDZero
+  +0.1 and +0.2 % against main. Tests: `noise_the_antennas_share`, `the_noise_two_antennas_share`,
+  `the_weights_of_two_antennas`. No setting. Not live: no recording of a weak HDZero signal with both antennas alive
+  exists. Scripts: `logs/review/kit/hz.sh` of the review of 2026-12-23.
+- **The symbols without cells, told by what was sent** (`native/dsp/hdz/sequences.h`, `sequences.cpp`,
+  `SymbolKinds::tell`): the header's symbols and those without cells inside the picture are always one of two, every
+  carrier +-1 by a fixed sequence, s[c] = s[c - 4] ^ s[c - 22]: the "sync", once a frame, its symbol 3, and the "fill", all
+  the others (found by tinkerglass's OpenOFDM and checked here on 14 recordings of two VTXs in five modes and both bands).
+  Held against its sequence a symbol's 745 carriers add up as one, in eight parts of the band so that a wrong guess of the
+  channel's phase does not hide it: 0.27 to 0.97 of its power, where symbols of cells and noise have 0.041 at most (800 000
+  symbols; in a flight's deepest fades 2 in 1000 lie between that and 0.1, too faint to say what they were); the line is at
+  0.06. Before, a symbol's kind was told by how its cells lie, which a fade turns over, and one misjudged moves every row
+  below it by a symbol; so a doubtful symbol held back the strips after it until the frame's count of symbols could settle
+  it ("Stream slips", below).
+  Now the frame starts by its sync symbol, and a symbol brings cells unless it is a known one; nothing else is doubtful but
+  a symbol lost altogether, which still holds back its frame. That is from the first sync after a lock on: a VTX that sends
+  other symbols goes on being told by how they lie (both rules, and the choice, are `symbol_kind.h`'s).
+  Measured with fades added to four recordings (flat Rayleigh, each antenna its own, two draws, 1.8 s each), before / after,
+  Combine: rows of the picture in their place at 20 dB and 100 fades a second 89.8 / 99.8 %, at 25 dB and 150 75.4 / 99.8 %;
+  rows given over 4 ms late 3.9 / 0 and 7.7 / 0 %. One antenna: in place 91.0 / 96.7 and 91.9 / 95.5 %, late as before
+  (its deepest fades lose symbols altogether). The 12 stretches of flights: antenna A 989 / 1003 frames, Combine 993 / 1004.
+  Cost: only a symbol that does not plainly lie as picture is held against the sequences (`plain_picture`: 5 to 35 % of
+  them are): on an LG G7 (one A75, Combine, 5 rounds) with the two changes before it all of HDZero is +0.3 % on 720p60 and
+  -0.9 % on a 540p90 flight against main. No setting. Not live. Tests: `both_antennas_fading`, `the_two_known_symbols`,
+  `a_symbol_told_by_what_was_sent`; the synthetic transmitter sends the sequences, or others (`hdztx::Options::sequences`).
+- **The doubts know the channel** (`channel.h` `share_out`, `gains_from`, `mrc.h` `weigh`: `share`; `doubt.h`): a cell's
+  doubts, by which the Hide keeps a block back, took the symbol's noise for every carrier's alike. After the equalizer a
+  carrier in a notch has its noise raised with it, and nearly all the wrong bits are there. Now the symbol's error is
+  shared out over the carriers by the channel (with two antennas, by both), but for an even part at -23 dB, what a strong
+  signal has on every carrier. Measured with an echo and noise added to four recordings (0.5 s each, antenna A), before /
+  after: with an echo of 0.8 wrong sign bits doubted 25 to 42 / 78 to 85 %, and in the picture, the Hide on, 8 x 8 blocks over
+  48 levels off at 13, 16 and 20 dB 4.48 / 2.63, 3.35 / 1.69 and 1.41 / 1.03 %; an echo of 0.5 at 13 dB 2.67 / 2.00 %;
+  without an echo the same. In flight as recorded the blocks that flash 0.655 / 0.642 % with antenna A, 0.698 / 0.645 %
+  with Combine, blocks left as they were 0.87 / 0.92 and 0.59 / 0.62 %. On an LG G7 (one A75, Combine, 5 rounds) the
+  equalizer +2 %; all of HDZero with the three changes above +0.6 % on 720p60 and +0.3 % on a 540p90 flight against main.
+  No setting: it is part of Hide bad blocks. Not live. Test: `the_doubt_knows_a_notch`.
+- **These four together** (2026-12-24, the code as it is, over the resampler and the undone DC filter below; the same
+  flights and fades), without them / with them: frames given with antenna A 936 / 1002, OSD packets spoiled 132 / 50;
+  Combine 940 / 1003 and 141 / 30. Fades, Combine: rows in their place 89.9 / 99.8 % (100 a second) and 73.9 / 99.8 %
+  (150), over 4 ms late 4.5 / 0 and 8.7 / 0 %; one antenna in place 91.0 / 96.8 and 92.0 / 95.5 %, late as before. The
+  Hide on, in flight: blocks that flash by 48 levels 0.95 / 0.63 % with antenna A, 1.02 / 0.63 % with Combine, blocks
+  left as they were 2.7 / 0.9 and 2.7 / 0.6 %.
+- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_from`, `dc_comb`; since "The scattered pilots", above,
   nothing is unwrapped, and the comb carrier at the DC is on the line between its neighbours; what follows is how it
   was found, and its numbers are the estimate's before that): the 8812BU's DC canceller leaves a
   notch at the samples' 0 Hz (a high pass of one pole, 3 dB down at 28 kHz at 0 dB of gain: "The adapter's DC
@@ -1738,7 +1826,8 @@ VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawi
 What the front end does to the samples, the resampler and the FFT against their definitions, is `kp_hdz_samples_tests`'
 (ctest "hdz_samples.*"); its rules by themselves, on numbers and no samples, are `kp_hdz_rules_tests`' (ctest
 "hdz_rules"): the kind of a symbol and whether it brings picture cells, the mode the frames say and the vote on it, the
-status bytes.
+status bytes; and what it reads off a symbol's carriers `kp_hdz_link_tests`' (ctest "hdz_link"): the noise two antennas
+share, their weights, the known symbols.
 On the phone (2026-12-06) a VTX in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30
 are what those modes were measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the
 OSD as the app does) decodes such a recording on a PC.

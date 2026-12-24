@@ -18,6 +18,7 @@
 #include "mrc.h"
 #include "resample.h"
 #include "samples.h"
+#include "sequences.h"
 #include "skip_count.h"
 #include "symbol.h"
 #include "symbol_kind.h"
@@ -67,6 +68,7 @@ struct EqIn {
   union { std::complex<float> band[NB]; };  // (a union: EqIn())
   float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
+  SharedNoise shared;  // two antennas: what is the same noise on both (mrc.h)
   union { std::complex<float> band_b[NB]; };
   // Nothing set: 14 kB, 25 600 a second. The bands are each a union's member because an
   // array of std::complex is zeroed when it is made (its constructor's), and a union's member is not made at all: as
@@ -91,8 +93,8 @@ class FrontEnd {
   // end). A whole frame at once (rows 0 to mode.rows: its picture stream), or in strips (set_strips).
   using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells, const Mode &mode, int row0, int row1)>;
   // offset_hz: where the carrier sits in the input. antennas: 1, or 2 for the adapter's two paths
-  // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
-  // them: same count, lined up with the first's).
+  // combined carrier by carrier (every push then takes the second antenna's samples too: the same count, of the same
+  // instants).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
   // dc_corner_hz: the corner of the DC filter the samples came through, which its resamplers undo (resample.h: the
   // adapter's is kDcCornerHz); 0: none to undo (samples that never went through the adapter).
@@ -178,6 +180,7 @@ class FrontEnd {
   struct Equalized {
     float err;       // of the cells every pilot phase carries: their squared error to the nearest point, summed ...
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
+    Sequence sequence;           // the known symbol without cells it is, if it is one
   };
   void work_out_gains(const EqIn &last);
   Equalized equalize_symbol(const EqIn &in);  // into eq_: its cells as they were sent, their mean power 1
@@ -199,7 +202,7 @@ class FrontEnd {
   bool lost_cells(int k, int ph, const Equalized &e);
   Rows end_short();
   // (frames.cpp from here to mode_changed)
-  void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
+  void start_frame(uint64_t s, bool header_ends);  // a frame begins, at its header or on schedule
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
@@ -261,15 +264,14 @@ class FrontEnd {
 
   // the equalizer's side from here on (under push_sync, equalize's thread), with eq_ above
   // frames
-  SymbolKinds kinds_;    // which symbols are picture symbols, which of the header's kind
-  int special_run_ = 0;  // symbols of the header's kind in a row
+  SymbolKinds kinds_;  // which symbols are picture symbols, which of the header's kind
   struct Seen {
     const EqIn *in;  // null: none (since a lock, an unlock or a gap)
     uint64_t sym;
   };
   Seen seen_[kWindow] = {};                 // the last kWindow symbols' EqIn, by sym: the channel window
   std::deque<std::vector<EqIn>> held_;      // equalize: the batches those are in
-  uint64_t gains_to_ = 0;                   // the first symbol chan_ (and mrc_) is not for
+  uint64_t gains_to_ = 0;                   // the first symbol chan_ and gains_ are not for
   bool in_frame_ = false;
   bool doubt_ = false;                      // set_doubt (in what was padding: the members after it stay where they were)
   uint64_t frame_start_ = 0;
@@ -292,8 +294,10 @@ class FrontEnd {
   uint64_t told_packets_ = 0;           // the data link's packets when the VTX's status was last looked at
   uint64_t last_start_ = 0;
   bool seen_start_ = false;
-  // each antenna's, as channel_gain leaves it, kept between the symbols that share it (zeros until it is first heard)
+  // each antenna's channel and gains, kept between the symbols that share them (zeros until it is first heard)
   Channel chan_[2] = {};
+  Gains gains_[2] = {};
+  float share_[Channel::N] = {};  // how much of a symbol's noise each carrier's cells have (channel.h)
   std::vector<uint8_t> cells_;
   size_t n_cells_ = 0;
   // Cells past the stream's end a frame may hold until count_ has settled it: a symbol too many taken puts as many
@@ -330,15 +334,17 @@ class FrontEnd {
   // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
   // doubts are first asked for: without them nothing is where it was not)
   CarrierNoise carriers_;
-  // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
-  // the end, so that the members above stay where they were)
-  Mrc mrc_ = {};
+  // Two antennas: their weights, worked out with the gains (equalizer's side; here at the end, so that the members above
+  // stay where they were), and the noise they share (sync side)
+  Mrc mrc_;
+  SharedNoiseMeter shared_;
   // The runs of placeholders lately pushed (samples()), in samples as ny_ counts them (sync side; here at the end, as
   // the two above)
   LostRuns lost_;
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;
+  float slope_ = 0;   // the slope the next symbol's continual pilots are expected to have (sync side; pilots.h)
 };
 
 }  // namespace hdz

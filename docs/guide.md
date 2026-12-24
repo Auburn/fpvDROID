@@ -193,7 +193,7 @@ its low band unlocked).
   picture the OSD's characters are narrower than in the goggles, which draw them across their whole 16:9 screen.
 - On a weak signal the picture gets more and more speckled until the signal is really gone. Parts that are only noise
   are left out, so the last good picture stays there.
-- Diversity works here too: Combine joins the two antennas carrier by carrier.
+- Diversity works here too: Combine joins the two antennas carrier by carrier, and takes out the noise both hear.
 - The decoder is kepyur's. It runs on five threads and needs a fast phone.
 
 ## How the app looks after the adapter

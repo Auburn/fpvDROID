@@ -299,6 +299,13 @@ if(NOT ANDROID)
   target_link_libraries(kp_hdz_rules_tests PRIVATE hdz_dsp)
   target_compile_options(kp_hdz_rules_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME hdz_rules COMMAND kp_hdz_rules_tests)
+  # ... and what it reads off a symbol's carriers: two antennas' noise and weights (dsp/hdz/mrc.h), the known symbols
+  # (dsp/hdz/sequences.h)
+  add_executable(kp_hdz_link_tests tests/hdz_link_tests.cpp)
+  target_include_directories(kp_hdz_link_tests PRIVATE tools)
+  target_link_libraries(kp_hdz_link_tests PRIVATE hdz_dsp)
+  target_compile_options(kp_hdz_link_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME hdz_link COMMAND kp_hdz_link_tests)
   if(FPVDROID_RADIO)
     # ... and one HDZero watch's decoder as the radio runs it (radio/hdz_watch.h): the adapter's banks in, pictures
     # out of its threads. With the radio: it reads the adapter's words (wifi-sdr)

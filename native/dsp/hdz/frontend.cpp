@@ -11,6 +11,7 @@
 
 #include "band.h"
 #include "hdz.h"
+#include "pilots.h"
 #include "tables.h"
 
 namespace hdz {
@@ -88,23 +89,6 @@ float band_power(const cf *band) {
 }
 
 double wrap(double a) { return a - 2 * M_PI * std::floor((a + M_PI) / (2 * M_PI)); }
-
-// atan2 within 1e-6 rad, an angle wrapped to +-pi, and sin / cos (for angles within +-pi) within 1e-7: polynomials
-// without branches, so loops over them vectorise
-inline float atan2_fast(float y, float x) {
-  const float ax = std::abs(x), ay = std::abs(y), t = std::min(ax, ay) / (std::max(ax, ay) + 1e-30f), u = t * t;
-  float r = t * (0.999999328f + u * (-0.333263745f + u * (0.198798722f + u * (-0.134804056f + u * (0.0837415565f + u * (-0.0368986292f + u * 0.00782548295f))))));
-  r = ay > ax ? float(M_PI / 2) - r : r;
-  r = x < 0 ? float(M_PI) - r : r;
-  return std::copysign(r, y);
-}
-inline float wrap_fast(float a) { return a - float(2 * M_PI) * float(int(a * float(1 / (2 * M_PI)) + (a < 0 ? -0.5f : 0.5f))); }
-inline void sincos_fast(float a, float &sn, float &cs) {  // through the half angle, where short polynomials do
-  const float h = a / 2, u = h * h;
-  const float sh = h * (0.999999996f + u * (-0.16666658f + u * (0.00833305062f + u * (-0.000198090464f + u * 2.60516628e-06f))));
-  const float ch = 0.999999953f + u * (-0.499999051f + u * (0.0416635789f + u * (-0.00138536669f + u * 2.31531742e-05f)));
-  sn = 2 * sh * ch, cs = 1 - 2 * sh * sh;
-}
 
 }  // namespace
 
@@ -306,9 +290,9 @@ void FrontEnd::eq_event(EqIn::Kind k, uint32_t n) {
 
 void FrontEnd::eq_apply(EqIn::Kind k, uint32_t n) {
   if (k != EqIn::Lock && in_frame_) dropped_++;  // (a move: the frame the missing samples cut)
-  in_frame_ = false, special_run_ = 0, unread_ = 0;
+  in_frame_ = false, unread_ = 0;
   have_start_ = have_odd_ = rhythm_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
-  kinds_.reset();
+  kinds_.reset(k == EqIn::Lock);
   vtx_mode_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
                               // frame comes, so the sync side unlocks every NO_FRAME symbols)
   for (Seen &s : seen_) s.in = nullptr;
@@ -349,46 +333,22 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // carrier k is its bin of the FFT times exp(i wph (k + 1)), the window's ramp
     const double wph = fft_symbol(sym_t_);
 
-    // common phase and timing slope from the continual pilots, against their running reference: the angle of
-    // each pilot over its reference with the window's ramp added, a first slope from the steps between
-    // neighbours, then a line through what is left (float and no libm: the loops vectorise)
+    // common phase c and timing slope g from the continual pilots, against their running reference (pilots.h)
     // (two antennas: each pilot over its own antenna's reference, the two added. Phase and timing are the same for
     // both, so the fit holds while one of them is in a fade.)
-    float mg[24], phi[24];
-    cf now_at[2][24];
-    for (int x = 0; x < ants_; x++) math_->bins(x, LAY.pil_bin, now_at[x]);
-    if (!have_ref_) {
-      for (int x = 0; x < ants_; x++)
-        for (int i = 0; i < 24; i++) pref_[x][i] = now_at[x][i] * std::polar(1.0f, float(wph * (LAY.pil[i] - N / 2)));
-      have_ref_ = true;
-    }
-    for (int i = 0; i < 24; i++) {
-      float zr = 0, zi = 0, pp = 0;
-      for (int x = 0; x < ants_; x++) {
-        const float tr = now_at[x][i].real(), ti = now_at[x][i].imag(), pr = pref_[x][i].real(), pi = pref_[x][i].imag();
-        zr += tr * pr + ti * pi, zi += ti * pr - tr * pi, pp += pr * pr + pi * pi;
+    float zr[24] = {}, zi[24] = {};
+    for (int x = 0; x < ants_; x++) {
+      cf now_at[24];
+      math_->bins(x, LAY.pil_bin, now_at);
+      for (int i = 0; i < 24; i++) {
+        if (!have_ref_) pref_[x][i] = now_at[i] * std::polar(1.0f, float(wph * (LAY.pil[i] - N / 2)));
+        const cf z = now_at[i] * std::conj(pref_[x][i]);
+        zr[i] += z.real(), zi[i] += z.imag();
       }
-      mg[i] = std::sqrt(zr * zr + zi * zi) / (pp + 1e-30f);
-      phi[i] = atan2_fast(zi, zr) + float(wph) * float(LAY.pil[i] - N / 2);
     }
-    float num = 0;
-    for (int i = 0; i < 23; i++) num += wrap_fast(phi[i + 1] - phi[i]);
-    const float g0 = num / float(PILOTS[23] - PILOTS[0]);
-    float sre = 0, sim = 0, mag = 0;
-    for (int i = 0; i < 24; i++) {
-      float sn, cs;
-      phi[i] = wrap_fast(phi[i] - g0 * float(PILOTS[i]));
-      sincos_fast(phi[i], sn, cs);
-      sre += mg[i] * cs, sim += mg[i] * sn, mag += mg[i];
-    }
-    const float c0 = atan2_fast(sim, sre), coherence = std::sqrt(sre * sre + sim * sim) / (mag + 1e-30f);
-    float sk = 0, sa = 0, skk = 0, ska = 0;
-    for (int i = 0; i < 24; i++) {
-      const float k = PILOTS[i], an = wrap_fast(phi[i] - c0);
-      sk += k, sa += an, skk += k * k, ska += k * an;
-    }
-    const float g1 = (24 * ska - sk * sa) / (24 * skk - sk * sk), c1 = (sa - g1 * sk) / 24;
-    const double c = double(c0) + c1, g = double(g0) + g1;
+    if (!have_ref_) have_ref_ = true, slope_ = 0;
+    const PilotFit fit = fit_pilots(zr, zi, float(wph), slope_);
+    const double c = fit.phase, g = fit.slope;
     // The pilots lose coherence with their running reference in two ways. In flight the channel changes faster than
     // the reference follows, or fades (3 to 4 times a second on a Quest; unlocking there cost the frame, 200 symbols
     // of re-lock and the next frame): the symbols still sit where the window is, so the loops hold and the symbols
@@ -398,18 +358,17 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // The pilots do not show every window that is off the symbols. They are the same every symbol, on carriers that
     // are multiples of 4 (all but four of them of 8): a window 256 or 512 samples from a symbol's, the one before or
     // the one after, finds each turned by whole turns, and against the reference from before the samples went missing
-    // they look coherent enough (MEASURED on the synthetic transmitter: 0.78 at 256, 0.55 at 512; a window 128 off at
-    // times), so 8 in a row under the line come by chance, if at all. And a reference taken with the window off (a
-    // lock found across missing samples) holds wherever the window is. What the equalizer gets then lies as neither
-    // kind of symbol (count_unread), and when it says so the cyclic prefix is asked as well: as the window is now,
-    // since the equalizer's word comes half a channel window late, and under push_sync a queue's length. Not in a
-    // lock's or a move's first 8 symbols: the 8 the prefix is read from would reach back before it, and a word then is
-    // about the window before.
+    // they look coherent enough (MEASURED on made-up symbols: 0.90 at 256, 0.67 at 512, 0.64 at 128), so 8 in a row
+    // under the line come by chance, if at all. And a reference taken with the window off (a lock found across missing
+    // samples) holds wherever the window is. What the equalizer gets then lies as neither kind of symbol (count_unread),
+    // and when it says so the cyclic prefix is asked as well: as the window is now, since the equalizer's word comes half
+    // a channel window late, and under push_sync a queue's length. Not in a lock's or a move's first 8 symbols: the 8 the
+    // prefix is read from would reach back before it, and a word then is about the window before.
     // The symbols elsewhere (by more than 8 samples; when only the equalizer asked, by more than the prefix's own
     // length: nearer, the timing loop and the equalizer take it): the window onto them there (move_window, else a new
     // lock). In place, when the pilots asked: the next symbol's pilots are the reference (bad_ stays: no carrier step
     // from it). No prefix: nothing changes. A picture the equalizer can read is never asked about.
-    const bool good = coherence >= 0.5f, was_good = bad_ == 0;
+    const bool good = fit.coherence >= 0.5f, was_good = bad_ == 0;
     bad_ = good ? 0 : bad_ + 1;
     const uint32_t asks = prefix_asks_;
     const bool pilots_ask = bad_ >= 8 && bad_ % 64 == 8, eq_asks = asks != asks_seen_ && sym_in_ >= 8;
@@ -448,6 +407,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     for (int i = 0; i < LAY.n_hole; i++)
       if (tells_noise(LAY.hole[i], in.dc)) quiet[n_quiet++] = LAY.hole[i] + kEdge;
     in.heard = 0, in.power = 0;
+    float over_noise = 0;  // the antennas' signal over their noise, added up
     for (int x = 0; x < ants_; x++) {
       float pw = 0;
       for (int i = 0; i < n_quiet; i++) pw += std::norm(ex[x][quiet[i]]);
@@ -458,7 +418,15 @@ void FrontEnd::track(const FrameFn &on_frame) {
       const bool heard = !placeholders && (p > kHeard * EqIn::NB * noise_[x] || p > kFallen * level_[x]);
       if (heard) level_[x] = level_[x] > 0 ? level_[x] + (p - level_[x]) * (1.0f / 64) : p;
       in.heard |= uint8_t(heard) << x, in.power += p;
+      over_noise += p / (EqIn::NB * noise_[x] + 1e-30f);
     }
+    // the noise the antennas share, from one symbol in 4
+    if (ants_ == 2 && sym_in_ % 4 == 0 && !placeholders && over_noise < SharedNoise::kClear) {
+      cf empty[2][SharedNoiseMeter::kBins];
+      for (int x = 0; x < 2; x++) math_->bins(x, SharedNoiseMeter::bins(), empty[x]);
+      shared_.symbol(empty[0], empty[1], in.dc);
+    }
+    in.shared = shared_.now();
 
     // the transmitter's centre sits one carrier above ours (ofdm.K), so the pilots turn by 2 pi x (window advance)
     // / N per symbol even with the carrier exact: only what is left over is a carrier error
@@ -469,6 +437,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     const double delta = good ? g * N / (2 * M_PI) : 0;
     drift_ -= KI * delta;  // late = the symbols come sooner than we predict
     sym_t_ += T + drift_ - KP * delta;
+    if (good) slope_ = float((1 - KP) * g);  // (what this move of the window leaves of it)
     // ofdm.pilot_phase (the quarter of the comb whose median power is largest), as a vote only: the scattered
     // pilots step one quarter down the comb every symbol, so the phase follows that cycle and the votes pick its
     // offset (a single symbol's median can be wrong where ofdm.py's is taken as it comes)
@@ -549,31 +518,38 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed) 
 
 // Each antenna's channel, and with two their weights, from the window that `last` completes: its pilots gain and lose one
 // per comb carrier in kGainSymbols symbols, and working the gains out was over half the equalizer's time. An antenna that
-// was not heard in it has no say, and when none was the last gains stay (channel_gain).
+// was not heard in it has no say, and when none was the last gains stay.
 void FrontEnd::work_out_gains(const EqIn &last) {
   for (int x = 0; x < ants_; x++) {
     std::array<PilotSymbol, kWindow> heard;
     size_t n = 0;
     for (const Seen &w : seen_)
       if (w.in && w.sym + kWindow > last.sym && w.in->heard >> x & 1) heard[n++] = {x ? w.in->band_b : w.in->band, w.in->ph};
-    channel_gain({heard.data(), n}, last.dc, chan_[x]);
+    channel_from({heard.data(), n}, last.dc, chan_[x]);
     const float p = chan_[x].power, m = signal_[x];  // the antenna's signal, for the status
     signal_[x] = m <= 0 ? p : m + (p - m) * (1.0f / 64);
   }
-  if (ants_ == 2 && chan_[0].power + chan_[1].power > 0) mrc_.weigh(chan_, last.noise);
+  if (!(chan_[0].power + chan_[1].power > 0)) return;
+  if (ants_ == 2) mrc_.weigh(chan_, last.noise, last.shared, gains_, share_);
+  else gains_from(chan_[0], last.noise[0], gains_[0], share_);
 }
 
 FrontEnd::Equalized FrontEnd::equalize_symbol(const EqIn &in) {
   const float *const x = reinterpret_cast<const float *>(in.band);
   float *const o = reinterpret_cast<float *>(&eq_[B0]);
+  const Gains &g = gains_[0], &h = gains_[1];
   if (ants_ == 1) {
-    const float *const g_re = chan_[0].g_re, *const g_im = chan_[0].g_im;
     for (int j = 0; j < EqIn::NB; j++) {
       const float a = x[2 * j], b = x[2 * j + 1];
-      o[2 * j] = a * g_re[j] - b * g_im[j], o[2 * j + 1] = a * g_im[j] + b * g_re[j];
+      o[2 * j] = a * g.re[j] - b * g.im[j], o[2 * j + 1] = a * g.im[j] + b * g.re[j];
     }
-  } else {  // two antennas, by weights worked out with the gains (mrc.h)
-    mrc_.symbol(x, reinterpret_cast<const float *>(in.band_b), EqIn::NB, o);
+  } else {
+    const float *const y = reinterpret_cast<const float *>(in.band_b);
+    for (int j = 0; j < EqIn::NB; j++) {
+      const float ar = x[2 * j], ai = x[2 * j + 1], br = y[2 * j], bi = y[2 * j + 1];
+      o[2 * j] = ar * g.re[j] - ai * g.im[j] + br * h.re[j] - bi * h.im[j];
+      o[2 * j + 1] = ar * g.im[j] + ai * g.re[j] + br * h.im[j] + bi * h.re[j];
+    }
   }
   dl_.push(std::array{eq_[table_bin(-9)], eq_[table_bin(-10)], eq_[table_bin(-11)]}.data());  // the data link's cells
   // per symbol: inner-point share over the cells every phase carries (picture_symbols; ofdm.frame_starts' own
@@ -599,7 +575,8 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(const EqIn &in) {
     err += m * (er * er + ei * ei);
   }
   const float n = float(LAY.n_all_data);
-  return {err, {innerf / n, 2 * axesf / n - 1}};
+  const SymbolKinds::Shares shares{innerf / n, 2 * axesf / n - 1};
+  return {err, shares, SymbolKinds::plain_picture(shares) ? Sequence::None : sequence_of(o)};
 }
 
 // The share of the cells every phase carries on the inner points by the symbol's own power (picture_cells' own()), of
@@ -655,7 +632,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(const EqIn &in, const Equalized &e) {
   // teaches no rule its kind would (the line between the kinds, where pictures begin, the error). It passes for a
   // picture symbol: no header is found in it. (Judged like the others, one noise symbol in a fade that passed for the
   // header's kind, or the other way round, moved every cell after it by a symbol.)
-  const bool lost = in.heard == 0, picture = lost || kinds_.picture(s, e.shares);
+  const auto [picture, lost, header_ends] = kinds_.tell(s, e.shares, e.sequence, in.heard != 0);
   if (picture && !lost) {  // the picture symbols' constellation error (ofdm.py's, of the symbols with inner-ring points)
     const double err = double(e.err) / LAY.n_all_data, a = evm_acc_;
     evm_acc_ = a >= 0 ? a + (err - a) / 256 : err;
@@ -663,7 +640,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(const EqIn &in, const Equalized &e) {
 
   // frames: each from its header (start_frame), then the picture symbols' cells, thumb.picture_symbols /
   // stream_bits, on into the next frame's picture symbols before its header (mode.h TAIL_END)
-  start_frame(s, picture);
+  start_frame(s, header_ends);
   // A frame whose header was seen says its mode by its symbol 26 or 50 (mode.h): one that says another mode than the
   // VTX's is given up there
   if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), picture)) in_frame_ = false, dropped_++;
@@ -718,19 +695,18 @@ void FrontEnd::seen_cells(uint64_t s, int k, int ph, const Equalized &e, bool pi
   strip_syms_++, strip_noise_ += noise;
   // whether its picture has begun, and where: learned from a frame begun at its header, in a clean signal
   picture_.symbol(k, picture, kinds_.quiet());
-  // Cells from a picture symbol (SymbolKinds::picture_cells: by how its cells lie, else by the line), and from one a
-  // fade has pushed under the line (SymbolKinds::faded_picture): that only inside the frame's own picture once it has
-  // begun, where the symbols around it are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and
-  // the next frame's 0 and 1). Neither before the symbol the mode's pictures are taken from (PictureStart: noise can
-  // take the header's last symbols for picture; from that one on, in a frame whose picture begins later, a symbol
-  // whose points lie on the axes is the header's until the picture has begun: Place::Before).
+  // Cells from a picture symbol (SymbolKinds::brings_cells), and, told by how it lies, from one a fade has pushed under
+  // the line (faded_picture): that only inside the frame's own picture once it has begun, where the symbols around it
+  // are picture symbols (720p60's symbols 17 and 18 are of the header's kind, and the next frame's 0 and 1). None before
+  // the symbol the mode's pictures are taken from (PictureStart: noise can take the header's last symbols for picture;
+  // from that one on, in a frame whose picture begins later, a symbol whose points lie on the axes is the header's
+  // until the picture has begun: Place::Before).
   using Place = SymbolKinds::Place;
   const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
-  const bool take = s >= frame_start_ + picture_.from() &&
-                    kinds_.picture_cells(s, e.shares, at, [&] { return own_share(); });
+  const bool take = s >= frame_start_ + picture_.from() && kinds_.brings_cells(s, e.shares, at, [&] { return own_share(); });
   // Among the frame's own symbols a doubtful one (SymbolKinds::doubtful) goes to the frame's count with its cells,
   // which are worked out for that even when it is passed over: the count may take it back (skip_count.h)
-  const bool mid = k < m.frame, doubtful = SymbolKinds::doubtful(e.shares, take);
+  const bool mid = k < m.frame, doubtful = kinds_.doubtful(e.shares, take);
   const uint32_t before = uint32_t(n_cells_);
   if (take || (mid && doubtful)) doubt_ ? take_cells<true>(ph, e.err) : take_cells<false>(ph, e.err);
   if (mid && doubtful)
@@ -780,8 +756,8 @@ void FrontEnd::take_cells(int ph, float err) {
   if constexpr (DOUBT) {  // each cell's doubts above its stream bits (doubt.h), by the symbol's noise
     // (with s2 = err / n / 2, n cells of two coordinates each: u = a / 2 s2 = a n / err), then by its carrier's
     const float inv_mean = float(LAY.n_all_data) / std::max(err, 1e-9f), u = 0.447f * inv_mean;
-    add_doubts(z + 2 * B0, EqIn::NB, u, c);
-    carriers_.add_doubts(z + 2 * B0, DATA_CELL[ph] + B0, inv_mean, u, c);
+    add_doubts(z + 2 * B0, EqIn::NB, u, share_, c);
+    carriers_.add_doubts(z + 2 * B0, DATA_CELL[ph] + B0, inv_mean, u, share_, c);
   }
   const size_t n = std::min<size_t>(LAY.n_cell[ph], room() - n_cells_);
   uint8_t *const out = cells_.data() + n_cells_;

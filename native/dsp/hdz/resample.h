@@ -63,20 +63,4 @@ class Resampler {
   bool held_lost_ = false;  // placeholders among them
 };
 
-// Two-antenna input (the 8812BU's path A and path B): B delayed to line up with A.
-class AntennaPrep {
- public:
-  static constexpr int SKEW = 6;  // samples B leads A at 40 MS/s (wifi-sdr FINDINGS: 5.9)
-  // In place, int16 I, Q pairs of antenna B. State carries across calls: any chunking gives the same output.
-  void process(int16_t *b, size_t pairs);
-  // The same for a chunk with room for SKEW pairs ahead of it (b[-2 * SKEW] on): the pairs held go into that
-  // room and the chunk stays where it is. Returns where the delayed chunk, `pairs` pairs, begins: the room's start
-  // (b itself for a chunk shorter than SKEW pairs, which is moved as process() moves it). For a bank a time:
-  // process() moves all 32 KiB of it, 4 % of antenna B's thread on an LG G7.
-  const int16_t *process_ahead(int16_t *b, size_t pairs);
-
- private:
-  int16_t held_[2 * SKEW] = {};  // B's last SKEW pairs, still to come out
-};
-
 }  // namespace hdz

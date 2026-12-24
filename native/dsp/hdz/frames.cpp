@@ -11,7 +11,6 @@ namespace hdz {
 
 namespace {
 
-
 // `gap` symbols as frames of mode m: how many they are (to the nearest), and the symbols over, one for each long
 // frame among them
 struct Frames {
@@ -50,8 +49,8 @@ constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule 
 
 }  // namespace
 
-// Begins the frame that starts 15 symbols before s, if one does: s ends its header (ofdm.frame_starts: a run of 13
-// QPSK-like symbols, the frame starts 3 before it), or no header shows and a frame is due there on schedule.
+// Begins the frame that starts 15 symbols before s, if one does: s ends its header (header_ends: SymbolKinds::tell), whose
+// 13 symbols begin 3 after the frame, or no header shows and a frame is due there on schedule.
 // A fade, or an input too strong, can take a header and leave the picture symbols after it. The frames come m.frame
 // symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle the current
 // frame can still have (a bit each; the long gap follows the last place): every header seen strikes those that do
@@ -81,13 +80,12 @@ constexpr int FLY_MAX = 30;               // frames (0.5 s) started on schedule 
 // headers of the next two frames, off that, began none: two whole frames. (On main 29a84cd the seventeen recordings
 // never take two late headers for moved frames: the rule passes over 10 to 21 headers in each condition and changes
 // no frame.)
-void FrontEnd::start_frame(uint64_t s, bool picture) {
-  special_run_ = picture ? 0 : special_run_ + 1;
+void FrontEnd::start_frame(uint64_t s, bool header_ends) {
   const Mode &m = vtx_mode_.mode();
   const int le = m.long_every, cyc = m.cycle();
   // where the frame would start, and how long after the last one's start (0: there was none since the lock)
   const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-  bool seen = special_run_ == 13 && s >= 15;
+  bool seen = header_ends && s >= 15;
   if (seen && have_start_ && gap < own_span()) {  // that frame's own
     if (gap == 1 && in_frame_ && frame_sched_) frame_sched_ = false, fly_ = 0;  // its own, a symbol late (above)
     return;
