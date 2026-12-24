@@ -338,6 +338,36 @@ static void combining_goes_on_through_a_change_of_the_offset() {
   }
 }
 
+// Banks with holes (BankHoles, noise in them) teach the combiner nothing: what came of them, and the banks after them, are
+// combined as well as in a stream without. (With the noise in the holes taken for the paths' own they were 0.27 dB short on
+// the mean.)
+static void combining_learns_nothing_from_a_banks_holes() {
+  // (two antennas that hear the transmitter alike, one with ten times the noise: in the holes they are alike)
+  const Air k{.carrier_hz = 7e6, .amp = {steady(15), steady(15)}, .noise = {steady(0), steady(10)}, .turn = 1, .shared = 0.5,
+              .shared_turn = -1.6};
+  constexpr size_t kFrom = 60, kBanks = 120, kEvery = 6;
+  const OnAir o = on_air(k, kBanks * kBank, 195);
+  Combiner whole({k.fs, k.carrier_hz}), holed({k.fs, k.carrier_hz});
+  double short_of = 0, worst = 0;
+  size_t banks = 0;
+  uint32_t seed = 1;
+  for (size_t i = 0; i < kBanks; i++) {
+    const auto bank = [&](const std::vector<cf> &x) { return std::vector<cf>(x.begin() + i * kBank, x.begin() + (i + 1) * kBank); };
+    std::vector<cf> a = bank(o.t.a), b = bank(o.t.b), c = a, d = b;
+    whole.process(a.data(), b.data(), kBank);
+    const BankHoles holes = i >= kFrom && i % kEvery == 0 ? BankHoles::pattern(i / kEvery) : BankHoles{};
+    if (holes) noise_in_holes(c.data(), holes, seed), noise_in_holes(d.data(), holes, seed);
+    holed.process(c.data(), d.data(), kBank, holes);
+    if (i <= kFrom || holes) continue;
+    const auto db = [&](const std::vector<cf> &x) { return carrier_over_rest(x, i * kBank, o.carrier, i * kBank, (i + 1) * kBank); };
+    const double less = db(a) - db(c);
+    short_of += less, worst = std::max(worst, less), banks++;
+  }
+  short_of /= static_cast<double>(banks);
+  CHECK(short_of < 0.02 && worst < 0.2);
+  if (std::getenv("KP_TEST_VERBOSE")) std::printf("after a bank with holes: %.3f dB short of the stream without, %.3f at worst\n", short_of, worst);
+}
+
 // Another adapter with another offset, whose paths share no noise to speak for it: its signal does, once the radio has said
 // that an adapter was opened. (A sample or two apart, it would pass for a reflection on the last one's.)
 static void combining_takes_another_adapters_offset() {
@@ -352,6 +382,53 @@ static void combining_takes_another_adapters_offset() {
   c.reset({40e6, 0});
   feed(c, air(2, 0));
   CHECK(c.take_stats().lag == 2);
+}
+
+// What the weights go by (antenna_look.h): each bin asked for, in the band or a group, has what a plain DFT of the block's
+// stretches (Hann window) has at that frequency; from a bank's words in 16-bit floats too, on a core that has them.
+static void a_look_has_the_bins_of_a_dft() {
+  using namespace antenna_look;
+  std::mt19937 rng(7);
+  std::normal_distribution<float> nd(0, 300);
+  std::vector<uint64_t> words;
+  for (size_t i = 0; i < Combiner::kBlock; i++) words.push_back(word_of(cf(nd(rng), nd(rng)), cf(nd(rng), nd(rng))));
+  const auto *const w = reinterpret_cast<const uint8_t *>(words.data());
+  std::vector<cf> x[2];
+  for (int p = 0; p < 2; p++) x[p].resize(words.size()), unpack_path(p, w, words.size(), x[p].data());
+  constexpr int kHalf = static_cast<int>(kPoints) / 2, kBand = -3;
+  Bins bins;
+  for (int k = -kHalf; k < kHalf; k++) bins.groups.push_back(place_of(k));
+  bins.band = {place_of(kBand)};
+  const auto check = [&](const std::vector<v4f> &got, double within) {
+    for (int k = -kHalf; k < kHalf; k++) {
+      double aa = 0, bb = 0;
+      std::complex<double> ab{};
+      for (size_t s = 0; s < kStretches; s++) {
+        std::complex<double> y[2];
+        for (size_t i = 0; i < kPoints; i++) {
+          const double turn = 2 * M_PI * static_cast<double>(i) / kPoints;
+          for (int p = 0; p < 2; p++)
+            y[p] += (0.5 - 0.5 * std::cos(turn)) * std::polar(1., -turn * k) * std::complex<double>(x[p][stretch_at(s, x[p].size()) + i]);
+        }
+        aa += std::norm(y[0]), bb += std::norm(y[1]), ab += y[0] * std::conj(y[1]);
+      }
+      const double want[4] = {aa, bb, ab.real(), ab.imag()};
+      double off = 0;
+      for (int j = 0; j < 4; j++) {
+        off = std::max(off, std::abs(got[static_cast<size_t>(1 + k + kHalf)][j] - want[j]));
+        if (k == kBand) off = std::max(off, std::abs(got[0][j] - want[j]));
+      }
+      CHECK(off < within * (aa + bb));
+    }
+  };
+  std::vector<v4f> got(1 + bins.groups.size());
+  look(x[0].data(), x[1].data(), words.size(), bins, got.data());
+  check(got, 1e-5);
+#if defined(__aarch64__)
+  if (!half::cpu_has_fp16()) return;
+  look(w, w, words.size(), bins, got.data());
+  check(got, 0.01);
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -369,6 +446,8 @@ int main(int argc, char **argv) {
       KP_CASE(combining_measures_the_offset_of_a_picture),
       KP_CASE(combining_goes_on_through_a_change_of_the_offset),
       KP_CASE(combining_takes_another_adapters_offset),
+      KP_CASE(combining_learns_nothing_from_a_banks_holes),
+      KP_CASE(a_look_has_the_bins_of_a_dft),
   };
   run_cases(cases, argc, argv);
   std::fprintf(stderr, "kp_antenna_weights_tests: %d checks, %d failed\n", g_checks, g_failed);

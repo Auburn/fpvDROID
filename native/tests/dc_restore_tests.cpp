@@ -294,7 +294,8 @@ static void a_gain_that_keeps_still() {
 }
 
 // A signal too strong for the chip: I and Q cut off at 0.93 of the carrier. The cut samples are made up, and the
-// stripes go as on a whole stream; so does half of what the cutting itself does to the rest of the picture.
+// stripes go as on a whole stream; so does half of what the cutting itself does to the rest of the picture. Not told to
+// mend (mend()), it takes no stream for a clipped one.
 static void a_clipped_stream() {
   const Carrier c = video(0.25);
   Chip chip;
@@ -312,6 +313,11 @@ static void a_clipped_stream() {
   if (shown(ok))
     std::printf("clipped: left off by %.3f MHz, %.3f put back; right %.3f, %.3f; clipped %.0f %% of the time\n",
                 before.left, after.left, before.right, after.right, 100.0 * s.clipped / s.seen);
+  DcRestore sum;
+  sum.mend(false);
+  sum.reset(kFs);
+  restored(y, sum);
+  CHECK(sum.stats().clipped == 0 && sum.stats().put_back > sum.stats().seen / 2);
 }
 
 // The chip's own gain control: its gain dropped 10 dB for 12 us every 0.37 ms, and the mixer's offset, which is

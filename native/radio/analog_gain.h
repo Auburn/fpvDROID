@@ -76,21 +76,19 @@ namespace kp {
 // every kGlanceMs in between, for a collapse alone. Each is the stronger path's rms, less its DC line.
 class LevelReading {
 public:
-  static constexpr int64_t kWindowMs = 50;  // a reading of the stream (125,000 samples looked at, at 20 MS/s)
+  static constexpr int64_t kWindowMs = 50;  // a reading of the stream (16,000 samples looked at, at 20 MS/s)
   static constexpr int64_t kGlanceMs = 10;  // a glance, for a collapse alone
-  static constexpr int kStride = 8;         // every so many samples are looked at
+  // Every so many samples are looked at: a glance goes by 3,000 at 20 MS/s, whose size is 0.1 dB rms off on noise alone and
+  // less on a carrier, which has one size.
+  static constexpr int kStride = 64;
 
   // What a reading is made from: a path's sums over the samples looked at, of I, of Q and of I^2 + Q^2, and how
   // many those were (the DC line is taken off in add(), from the sums).
   struct Looked {
     float s1r = 0, s1i = 0, s2 = 0;
     size_t n = 0;
+    void add(std::complex<float> x) { s1r += x.real(), s1i += x.imag(), s2 += std::norm(x), n++; }
   };
-  // The samples looked at among the n at iq (the first, then every stride-th), added to `to` in their order. So a
-  // bank can be looked through a stretch at a time, each stretch but the last a whole number of kStride samples,
-  // or from its samples to look at picked out beforehand (stride 1): the sums are the ones of the whole bank looked
-  // through at once, to the last bit.
-  static void look(const std::complex<float> *iq, size_t n, Looked &to, size_t stride = kStride);
 
   // A bank's sums, path A's and path B's when both are in use (b: null for A alone), taken at t_ms.
   void add(const Looked &a, const Looked *b, int64_t t_ms);

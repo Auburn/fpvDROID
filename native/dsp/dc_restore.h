@@ -1,6 +1,6 @@
-// fpvDROID front end: the adapter's DC filter undone, on the stream as it comes from the chip: each antenna path's
-// own, ahead of the combiner and the demodulator. Only for a stream that went through the chip: a test signal that
-// never did has nothing to put back, and would get stripes from this.
+// fpvDROID front end: the adapter's DC filter undone, on the stream as it comes from the chip, ahead of the
+// demodulator: each antenna path's own, or the two combined (radio/blind_spot_repair.h). Only for a stream that
+// went through the chip: a test signal that never did has nothing to put back, and would get stripes from this.
 //
 // The RTL8812BU takes a running mean off its samples ahead of its converter, to keep its mixer's DC offset out:
 // one pole, 5 to 6 us long (a high-pass at about 29 kHz). An FM video carrier that comes near the stream's centre
@@ -167,6 +167,9 @@ public:
   void at_gain(double db);
   // Whether it is measured (it is, unless told otherwise: for a test that wants it as set).
   void measure(bool on) { _measure = on; }
+  // Whether the samples of a clipped stream are made up (they are, unless told otherwise: for the sum of two antennas'
+  // streams, which is not cut off where they are, and which may pass for a clipped one).
+  void mend(bool on) { _mend = on; }
   // How long the mean is eased in and out over (kEaseS, unless told otherwise: for a test with a short signal).
   void ease_over(double s);
 
@@ -182,7 +185,7 @@ private:
   double _tau = kTauS;
   double _gain_db = -1;         // at_gain(): the gain the time constant in use is of (< 0: not known)
   double _tau_at[kGains] = {};  // ... and the one last in use at each other gain (0: none yet)
-  bool _measure = true;
+  bool _measure = true, _mend = true;
   uint32_t _measured = 0;
   double _ease_s = kEaseS;
   // the stream's

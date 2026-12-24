@@ -3,32 +3,43 @@
 #include <cmath>
 
 #include "log.h"
+#include "unfold.h"
 
 namespace kp {
 
-bool BlindSpotRepair::wanted(double shift_hz) const {
-  return _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
-         std::fabs(shift_hz) < DcRestore::kNearHz;
+BlindSpotRepair::At BlindSpotRepair::next(const Stream &s, int64_t t_ms) {
+  if (s.at_ceiling) _ceiling_ms = t_ms;
+  const bool wanted = _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
+                      std::fabs(s.shift_hz) < DcRestore::kNearHz && s.fs != Unfolder::kFs;
+  const At at = !wanted ? At::None : s.combined && t_ms - _ceiling_ms >= kCeilingMs ? At::Sum : At::Paths;
+  if (at != _at) {
+    _at = at;
+    for (auto &d : _path) d.reset(s.fs);
+    _path[0].mend(at == At::Paths);
+    _seen = _clipped = 0;  // (the stages count from their reset)
+    KP_LOGI("radio: adapter's DC filter %s", at == At::None  ? "left as it is"
+                                             : at == At::Sum ? "undone, on the antennas' sum"
+                                                             : "undone");
+  } else if (at != At::None && t_ms - _look_ms >= kLookMs) {
+    _look_ms = t_ms;
+    log_news(_path[0].stats());
+  }
+  return at;
 }
 
-void BlindSpotRepair::bank(const Stream &s, bool on, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b) {
-  if (on != _on) {
-    _on = on;
-    for (auto &d : _path) d.reset(s.fs);
-    _seen = _clipped = 0;  // (the stages count from their reset)
-    KP_LOGI("radio: adapter's DC filter %s", on ? "undone" : "left as it is");
-  }
-  if (s.gain_db != _gain_db) {
-    _gain_db = s.gain_db;
-    for (auto &d : _path) d.at_gain(s.gain_db);
-    _tau_us = _path[0].tau() * 1e6;  // (measured at that gain before: not a new measurement to log)
-  }
-  if (!on) return;
-  _path[0].run(a.data(), a.size());
-  if (b) _path[1].run(b->data(), b->size());
-  if (t_ms - _look_ms < kLookMs) return;
-  _look_ms = t_ms;
-  log_news(_path[0].stats());
+void BlindSpotRepair::at_gain(double db) {
+  if (db == _gain_db) return;
+  _gain_db = db;
+  for (auto &d : _path) d.at_gain(db);
+  _tau_us = _path[0].tau() * 1e6;  // (measured at that gain before: not a new measurement to log)
+}
+
+void BlindSpotRepair::run(std::vector<cf> &a, std::vector<cf> *b, BankHoles holes) {
+  holes.runs(a.size(), [&](size_t from, size_t to, bool hole) {
+    if (hole) return;
+    _path[0].run(a.data() + from, to - from);
+    if (b) _path[1].run(b->data() + from, to - from);
+  });
 }
 
 // What has changed about path A's stage since the last look.

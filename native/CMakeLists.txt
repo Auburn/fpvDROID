@@ -106,8 +106,8 @@ if(NOT ANDROID)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${entries})
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
-  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/fallback_policy.cpp
-                 radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
+  add_executable(kp_radio_tests tests/radio_tests.cpp radio/fallback_policy.cpp radio/frame_gate.cpp
+                 radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
@@ -125,14 +125,22 @@ if(NOT ANDROID)
   target_link_libraries(kp_analog_watch_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_analog_watch_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(analog_watch kp_analog_watch_tests)
+  # ... where the adapter's DC filter is undone on its banks
+  add_executable(kp_blind_spot_repair_tests tests/blind_spot_repair_tests.cpp radio/blind_spot_repair.cpp)
+  target_include_directories(kp_blind_spot_repair_tests PRIVATE radio)
+  target_link_libraries(kp_blind_spot_repair_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_blind_spot_repair_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(blind_spot_repair kp_blind_spot_repair_tests)
   # ... and its two-antenna combiner, from the banks' words
-  add_executable(kp_combiner_tests tests/combiner_tests.cpp radio/antenna_weights.cpp radio/combine.cpp radio/analog_gain.cpp)
+  add_executable(kp_combiner_tests tests/combiner_tests.cpp radio/antenna_look.cpp radio/antenna_weights.cpp
+                 radio/combine.cpp radio/analog_gain.cpp)
   target_include_directories(kp_combiner_tests PRIVATE radio)
   target_link_libraries(kp_combiner_tests PRIVATE fpvdroid_dsp wsdr_pk48)
   target_compile_options(kp_combiner_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(combiner kp_combiner_tests)
   # ... and its weights where part of the antennas' noise is shared (what the two share: tests/combiner_tests.h)
-  add_executable(kp_antenna_weights_tests tests/antenna_weights_tests.cpp radio/antenna_weights.cpp radio/combine.cpp)
+  add_executable(kp_antenna_weights_tests tests/antenna_weights_tests.cpp radio/antenna_look.cpp
+                 radio/antenna_weights.cpp radio/combine.cpp)
   target_include_directories(kp_antenna_weights_tests PRIVATE radio)
   target_link_libraries(kp_antenna_weights_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_antenna_weights_tests PRIVATE -O2 -Wall -Wextra)

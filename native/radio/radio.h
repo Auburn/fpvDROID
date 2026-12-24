@@ -225,9 +225,9 @@ private:
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void take_diversity(const Bank &b);
-  void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
-  void watch_from_words(const Bank &b, int64_t t_ms);
-  void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
+  void watch_laid_out(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms);
+  void watch_from_words(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms);
+  void watch_gain(const Bank &b, int64_t t_ms);
   double write_watch_gain();
   void record_bank(const Bank &b);
   bool snr_due(double fs, int64_t t_ms) const;
@@ -260,7 +260,7 @@ private:
   bool start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds);
   void handle_scan_try(Bank &b);
   void add_spectrum(const std::vector<float> &db, double centre_hz);
-  static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
+  static void unpack(const Bank &b, Path path, std::vector<cf> &out);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
 
@@ -340,7 +340,7 @@ private:
   IqBlock _iq;
   std::vector<cf> _iqb;
   uint32_t _hole_seed = 1;    // the noise put in a watched bank's holes (watch_laid_out)
-  // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
+  // Blind spot repair: the adapter's DC filter undone, on each path's samples or the two's sum. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;
   // two-antenna video
