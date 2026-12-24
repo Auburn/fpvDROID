@@ -155,7 +155,8 @@ Clips are MP4s in H.265, or in H.264 where the phone can't do that. An analog OS
 recorded. There is no sound unless **Record microphone** is on (the app does not receive the drone's own audio).
 
 If Android takes the microphone permission back (you allowed it "only this time", for example), the app says so when you
-open it and turns the switch off. If the microphone fails, the clip is still saved, without the missing sound.
+open it and turns the switch off. If the microphone fails, the clip is still saved, without the missing sound, and the app
+says so. During a phone call, or with Android's microphone switch off, the clip has silence.
 
 | Feed | 4:3 | 16:9 | Frame rate |
 |---|---|---|---|

@@ -150,7 +150,8 @@ internal class DvrControl(
     private fun start(s: VideoStd) {
         recorded = s
         try {
-            making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, settings.dvrMic, settings.recordingBitrate) { result ->
+            making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, settings.dvrMic,
+                settings.recordingBitrate) { result ->
                 making = null
                 engine.log(result)
                 if (!offUi.closed) {

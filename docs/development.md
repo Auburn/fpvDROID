@@ -541,30 +541,37 @@ clip left it whole (steps of 33 to 35 ms at the last two); a scan ended it. Not 
 camera, PAL, other phones.
 
 The DVR tab's Record microphone (off by default) gives a clip sound, as it stands when the clip starts: `MicSound`,
-`DvrSound.kt`, mono AAC at 48 kHz and 96 kb/s. Turning the switch on is the only thing that asks for `RECORD_AUDIO`
-(`MainActivity.onDvrMic`), and `Settings.dvrMic` is on only while Android allows it: checked in `onStart`, as a permission
-given for one time or taken back in Android's settings goes while the app is away. The microphone is open from the clip's
-start to its end. A thread of its own reads it into the encoder, and the output worker, the one thread that writes the
-file, takes the encoded sound between two pictures. Points to keep:
+`DvrSound.kt`, mono AAC at 48 kHz and 96 kb/s. Turning the switch on is the only thing that asks for `RECORD_AUDIO`, and
+`Settings.dvrMic` is on only while Android allows it (`MicSwitch.kt`): looked at in `onStart`, as a permission given for
+one time or taken back in Android's settings goes while the app is away. The microphone is open from the clip's start to
+its end. A thread of its own reads it into the encoder, and the output worker, the one thread that writes the file, takes
+the encoded sound between two pictures. Points to keep:
 
-- *One clock.* A clip's times count from its first picture's capture (`DvrInput.firstPictureNs`, `CLOCK_MONOTONIC`), and
-  `AudioRecord.getTimestamp` says on the same clock when each sample was heard. `SoundClock` lets blocks follow on from
-  one another and draws them to those readings by a thousandth at most, so sound neither clicks with their jitter nor
-  drifts from the pictures over a long clip; it jumps only where 40 ms or more were lost.
+- *One clock.* The pictures go to their encoder with the time they were captured at (`CLOCK_MONOTONIC`), and
+  `AudioRecord.getTimestamp` says on the same clock when a sample was heard. Those readings wander, and the microphone's
+  own clock drifts from the phone's: `SoundClock` counts the samples and follows the readings by a thousandth of a block at
+  each, so sound neither clicks nor drifts over a long clip; it jumps only where 40 ms or more were lost. The encoder is
+  given the count alone, and the rest is added to what comes out: from Android 11 on, Android's own encoder
+  (`C2SoftAacEnc`) does not let a block begin before the last one's end, and would undo every step back.
 - *The sound comes first.* `MediaMuxer` takes no track after its start, and fails a file with an empty one. So the clip
   waits for the microphone's first encoded frame before it takes pictures (2 s at most, then it goes on without sound),
-  and `SoundFrames` keeps the newest frame from before the first picture, to have one to write however short the clip. It
-  is written with the first frame from within the clip, not before: the encoder is behind the microphone, and a newer one
-  from before the clip may still come (two of them at the clip's start put the sound after them late).
-- *It never costs the pictures.* A microphone that cannot be opened, or fails part-way, leaves the clip with the sound it
-  had, and the message at its saving says so.
+  and `SoundFrames` always has one to write, however short the clip. Of the sound before the first picture that is the
+  last frame, written once a newer one has come: two of them at the clip's start put the sound after them late.
+- *It ends with the last picture.* `MediaMuxer` takes nothing back either, so a frame waits for a picture from after it. A
+  clip that ends in a loss ends with its last picture, not with 10 s of sound over it; the sound of a loss that the
+  picture comes back from goes in then (the newest 30 s of it).
+- *It never costs the pictures or the file.* A microphone that cannot be opened, or fails part-way, is let go of and leaves
+  the clip with the sound it had, and the message at its saving says so. One that Android silences (a phone call, its
+  microphone switch) is no failure: it gives silence, and its sound again after that.
 
-`DvrSoundTest` covers the clock and the frames, `MenuControlScenariosTest` the switch and the permission. On the G7
-(2026-12-23, Android 10, NTSC off the air): clips of 3 pictures to 40 s whole, their sound as long as their pictures; the
-phone's vibration motor heard 67 to 79 ms after it was turned on, its own spin-up and the encoder's delay (not taken off)
-among that, and at the two ends of the 40 s clip within 1 ms of the same; from Record to the first picture 0.25 to 0.35 s
-with the microphone, 0.55 s the first time, against 0.22 s in the one clip without it. Not tried: other phones, HDZero, a
-microphone that fails part-way.
+`DvrSoundTest` covers the clock and the frames, `MicSoundTest` a microphone or encoder that fails, `DvrClipTest` the
+sound at a clip's end, `MenuControlScenariosTest` the switch and the permission. Measured on the G7 (Android 10, NTSC off
+the air, 2026-12-23) with a first form, whose sound went into the file as it came and whose encoder was given the sum:
+clips of 3 pictures to 40 s whole; the phone's vibration motor heard 67 to 79 ms after it was turned on, its own spin-up
+and the encoder's delay (not taken off) among that, and at the two ends of the 40 s clip within 1 ms of the same; from
+Record to the first picture 0.25 to 0.35 s with the microphone, 0.55 s the first time, against 0.22 s in the one clip
+without it. Not tried on a phone: the present form, Android 11 and later, HDZero, a loss of the picture, a microphone that
+fails part-way.
 
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
@@ -1805,7 +1812,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
   `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` + `DvrSound` (the encoders and the MP4), `DvrPage`
-  (its tab), `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup` (a newer release told of at the start).
+  (its tab), `MicSwitch` (the microphone's permission), `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup`
+  (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.

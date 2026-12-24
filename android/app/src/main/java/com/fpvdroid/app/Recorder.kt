@@ -31,8 +31,9 @@ interface Recorder {
 }
 
 /**
- * A clip being made: the decoder's pictures, each at the time it was captured, and nothing else. So over a loss of the
- * picture a player holds the last one, and a clip stopped during a loss ends with its last picture.
+ * A clip being made: the decoder's pictures, each at the time it was captured, and the sound up to the last of them if
+ * the microphone is recorded. So over a loss of the picture a player holds the last one, and a clip stopped during a
+ * loss ends with its last picture.
  */
 interface Clip {
     /** It takes no more pictures and is saved ([Recorder.start]'s done follows). */
