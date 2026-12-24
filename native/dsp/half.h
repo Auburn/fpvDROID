@@ -1,6 +1,6 @@
 // fpvDROID: 16-bit floats (IEEE half precision, eight to a NEON register) on an arm64 core that has ARMv8.2's FP16
-// arithmetic: what HDZero's resampler (hdz/resample.cpp), the analog front end (demodulator.cpp and what it is made of)
-// and the comb's lines (line_separator.cpp), both by lanes.h, and the two-antenna combiner (radio/combine_half.h)
+// arithmetic: what HDZero's work on the samples (hdz/eight.h), the analog front end (demodulator.cpp and what it is made
+// of) and the comb's lines (line_separator.cpp), all by lanes.h, and the two-antenna combiner (radio/combine_half.h)
 // share. The values are kept as their bits (uint16_t), so that arrays of them can be members on any machine; only arm64
 // builds the code that counts in them.
 #pragma once
@@ -61,7 +61,6 @@ inline float to32(uint16_t bits) {
   return static_cast<float>(h);
 }
 
-KP_HALF_INLINE float16x8_t load8h(const uint16_t *p) { return vreinterpretq_f16_u16(vld1q_u16(p)); }
 KP_HALF_INLINE void store8h(uint16_t *p, float16x8_t v) { vst1q_u16(p, vreinterpretq_u16_f16(v)); }
 // eight 32-bit floats at p as 16-bit (to the nearest)
 KP_HALF_INLINE float16x8_t load8f(const float *p) {

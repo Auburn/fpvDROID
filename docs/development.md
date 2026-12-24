@@ -1233,7 +1233,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   720p60, antenna A and Combine: every frame 0.99 of its cells right, where main's front end gives worst frames of
   0.87 and 0.88 in 540p60 and 0.91 to 0.96 in 720p60 (8 of the 24 checks fail there).
   Cost: the mean turn, worked out with the gains once a pilot cycle in the narrow band, and where a comb carrier is
-  filled in the wide (`channel_gain` takes about 1.4 us a time on a PC). `hdz_replay --bench` on a PC, least of 9 by
+  filled in the wide. `hdz_replay --bench` on a PC, least of 9 by
   turns, main 9fed9fc / with this: the equalize stage 0.037 / 0.037 s for 3 s of 540p60 with antenna A, 0.054 /
   0.055 s with Combine, and on the wide band's 540p90 crop, 540p90 and 720p60 recordings within 2 ms of 0.08 to
   0.26 s (the bench's step is 1 ms). An earlier build of it with #75's change took 0.5 % more CPU on the LG G7 in a 540p60 Combine

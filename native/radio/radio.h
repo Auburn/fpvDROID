@@ -79,8 +79,8 @@ public:
   void scan(double prefer_hz = 0, Kind prefer_kind = Kind::Analog);
   // Tune to hz and decode it as `kind`: analog (the settings below that say "watch" are analog's) or HDZero (always
   // at 40 MS/s, the hardware centre on the grid point nearest the channel). Needs no scan, and nothing has to be
-  // there. On a USB 2 link it is analog whatever `kind` says, in black and white (dsp/unfold.h): what that carries is no
-  // HDZero signal.
+  // there. On a USB 2 link analog comes in black and white (dsp/unfold.h), and HDZero, which that does not carry, leaves
+  // the radio idle with the channel kept.
   void watch(double hz, Kind kind = Kind::Analog);
   // For so many seconds, count what of the stream comes at that rate (stream_test.h; the status has it as "test"), in
   // an analog watch of the channel watched last, which does not fall back from it.

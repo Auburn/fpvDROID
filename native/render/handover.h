@@ -31,7 +31,7 @@ struct ChangedRows {
   std::array<Rows, 2> part{};  // empty ones are not in use
 
   // Rows r changed too. The rows that count as changed by it: r, or all h of the picture where r would be a third
-  // stretch (the decoder leaves no row out; a frame between was refused).
+  // stretch (rows were left out between: with the Hide off HDZero passes over a strip that is mostly noise).
   Rows add(Rows r, int h) {
     const Rows came = r;
     for (Rows &p : part) {

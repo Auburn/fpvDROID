@@ -432,7 +432,7 @@
     <string name="status_switching">Switching to USB 3</string>
     <string name="status_switching_detail">The adapter restarts itself. This takes a few seconds.</string>
     <string name="status_opening">Starting the radio</string>
-    <string name="status_opening_detail">About five seconds.</string>
+    <string name="status_opening_detail">A few seconds.</string>
     <string name="status_reopening">Restarting the radio</string>
     <string name="status_reopening_detail">A few seconds.</string>
     <string name="status_waiting">Trying again</string>

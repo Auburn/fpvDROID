@@ -95,8 +95,7 @@ public:
   void process(cf *a, const cf *b, size_t n, BankHoles holes = {});
   // The same stream as process(a, b, n) makes of the two paths laid out, to the bit, of n of a bank's words (bank_paths.h),
   // into out. Each block's samples are unpacked, combined and done with while they are in the nearest cache, and select
-  // mode leaves seven eighths of the path it does not use as they are (what that is worth on a phone:
-  // Radio::watch_from_words).
+  // mode leaves seven eighths of the path it does not use as they are.
   // halves: whoever takes the stream takes it in 16-bit floats too (FrontEnd::takes_halves(): only ever on an arm64 core
   // that has them). Combining a multiple of 8 samples is then done in those as well (combine_half.h), and the stream is
   // the same but for their rounding. out says which kind it holds, and that no DC line is in it; the kinds may take turns

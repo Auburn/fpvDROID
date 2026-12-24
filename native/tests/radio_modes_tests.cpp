@@ -257,6 +257,12 @@ static int threads_named(const std::string &name) {
   return n;
 }
 
+// (a thread that was joined may stand in /proc for some milliseconds more, on a busy computer)
+static bool none_named(const std::string &name) {
+  for (int ms = 0; ms < 2000 && threads_named(name) > 0; ms++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return threads_named(name) == 0;
+}
+
 // The core that serves the USB is looked for while the adapter is open, by one thread whatever the mode.
 static void the_usbs_core_is_looked_for_while_open() {
   Radio r([](const Frame &) {});
@@ -269,7 +275,7 @@ static void the_usbs_core_is_looked_for_while_open() {
     r.stream_test(2, 0.2);
     CHECK(!to_the_end(r).empty() && threads_named("usb core") == 1);
     r.close();
-    CHECK(threads_named("usb core") == 0);
+    CHECK(none_named("usb core"));
   }
 }
 #endif

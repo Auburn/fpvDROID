@@ -12,7 +12,7 @@ interface Engine {
     fun init(logPath: String)
     /** USB 2 -> 3 switch on this fd: "requested" means the adapter is re-enumerating now. */
     fun usb3Switch(fd: Int): String
-    /** Blocking (~5 s). Returns "" on success, else a message. */
+    /** Blocking (~2 s). Returns "" on success, else a message. */
     fun open(fd: Int): String
     fun close()
     fun superspeed(): Boolean
