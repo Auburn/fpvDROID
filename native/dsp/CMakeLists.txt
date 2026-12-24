@@ -14,7 +14,8 @@ endif()
 # HDZero: kepyur's decoder (hdz/README.md). -ffast-math lets complex multiplies inline (no NaN-checking
 # __mulsc3) and float sums vectorise
 add_library(hdz_dsp STATIC hdz/tables.cpp hdz/blocks.cpp hdz/resample.cpp hdz/fft.cpp hdz/frontend.cpp hdz/channel.cpp
-            hdz/datalink.cpp hdz/hdz.cpp hdz/select.cpp hdz/prefix.cpp hdz/doubt.cpp hdz/frames.cpp hdz/skip_count.cpp)
+            hdz/datalink.cpp hdz/hdz.cpp hdz/select.cpp hdz/prefix.cpp hdz/doubt.cpp hdz/frames.cpp hdz/skip_count.cpp
+            hdz/symbol.cpp)
 target_include_directories(hdz_dsp PUBLIC hdz)
 target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)  # (select.cpp: the noise floors' FFT, spectrum.h)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)

@@ -7,9 +7,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <numeric>
 
 #include "band.h"
-#include "fft.h"
 #include "hdz.h"
 #include "tables.h"
 
@@ -26,15 +26,12 @@ constexpr int MOVES_UNREAD = 3;           // window moves in a row the equalizer
 constexpr float BAD_SYM = 0.016f;         // constellation error (-18 dB) of a symbol that is noise: -16 dB, a good one -23
 constexpr double KP = 0.1, KI = 0.0025, KF = 0.02;  // timing (proportional, integral) and carrier loop gains
 
-constexpr int carrier(int j) { return j - 513; }  // ofdm.K
-constexpr int bin(int k) { return k + 513; }
-constexpr int B0 = bin(-444);  // the band's first bin ...
-static_assert(bin(444) + 1 - B0 == EqIn::NB);
-constexpr int END = B0 + EqIn::NB;  // ... and past its last
+// The band's first bin, in the tables' order, and past its last
+constexpr int B0 = table_bin(-kEdge), END = B0 + EqIn::NB;
 
 // Carrier sets of ofdm.py, as bin lists / masks in ofdm.K order.
 struct Layout {
-  int pil[24];
+  int pil[24], pil_bin[24];  // the continual pilots, and their bins in the FFT's order
   int comb[112];   // ofdm.COMB: K = 4 mod 8, |K| <= 444, ascending
   uint8_t data[N], all_data[N], band[N];
   float all_data_f[N];  // the same as 0 / 1 multipliers (the per-symbol loops vectorise)
@@ -51,15 +48,15 @@ struct Layout {
   };
   Piece piece[4][N];
   Layout() {
-    for (int i = 0; i < 24; i++) pil[i] = bin(PILOTS[i]);
+    for (int i = 0; i < 24; i++) pil[i] = table_bin(PILOTS[i]), pil_bin[i] = fft_bin(PILOTS[i]);
     int n = 0;
     for (int j = 0; j < N; j++) {
-      const int k = carrier(j);
+      const int k = j - table_bin(0);
       const bool is_pil = std::find(PILOTS.begin(), PILOTS.end(), k) != PILOTS.end();
-      band[j] = std::abs(k) <= 444;
+      band[j] = std::abs(k) <= kEdge;
       if (band[j] && ((k % 8) + 8) % 8 == 4) comb[n++] = j;
       data[j] = band[j] && std::abs(k) >= 12 && !is_pil;          // ofdm.DATA
-      all_data[j] = DATA_CELL[0][j] & DATA_CELL[1][j] & DATA_CELL[2][j] & DATA_CELL[3][j];
+      all_data[j] = always_a_cell(j);
       if (band[j] && !(k >= -8 && k <= 3)) occupied[n_occupied++] = k;
       n_all_data += all_data[j], all_data_f[j] = all_data[j];
       if (k >= -8 && k <= 3 && k != 0) hole[n_hole++] = k;
@@ -109,16 +106,6 @@ inline void sincos_fast(float a, float &sn, float &cs) {  // through the half an
   sn = 2 * sh * ch, cs = 1 - 2 * sh * sh;
 }
 
-// (yr, yi)[i] = x[i] (re, im pairs) * (cr, ci)[i]
-void turn(const float *__restrict x, const float *__restrict cr, const float *__restrict ci, float *__restrict yr, float *__restrict yi, int n) {
-  for (int i = 0; i < n; i++) yr[i] = x[2 * i] * cr[i] - x[2 * i + 1] * ci[i], yi[i] = x[2 * i] * ci[i] + x[2 * i + 1] * cr[i];
-}
-
-// y[i] (re, im pairs) = (xr, xi)[i] * (cr, ci)[i]
-void turn_to(const float *__restrict xr, const float *__restrict xi, const float *__restrict cr, const float *__restrict ci, float *__restrict y, int n) {
-  for (int i = 0; i < n; i++) y[2 * i] = xr[i] * cr[i] - xi[i] * ci[i], y[2 * i + 1] = xr[i] * ci[i] + xi[i] * cr[i];
-}
-
 }  // namespace
 
 FrontEnd::FrontEnd(double offset_hz, int antennas, Band band, double dc_corner_hz)
@@ -127,41 +114,31 @@ FrontEnd::FrontEnd(double offset_hz, int antennas, Band band, double dc_corner_h
       sp_(fs_ / N),
       offset_hz_(offset_hz),
       ants_(antennas == 2 ? 2 : 1),
-      rs_(offset_hz, band_),
-      rs_b_(offset_hz, band_),
-      rs_out_(rs_.capacity(4096)),
-      rs_out_b_(ants_ == 2 ? rs_out_.size() : 0),
-      // (the second antenna's buffers are empty with one antenna, and the first's are allocated in the order they
-      // always were: the 4 kB buffers' places against each other show in the speed of the loops over them)
-      ring_{std::vector<cf>(RING), std::vector<cf>(ants_ == 2 ? RING : 0)},
+      rs_(offset_hz, band_, dc_corner_hz),
+      rs_b_(offset_hz, band_, dc_corner_hz),
+      math_(SymbolMath::make()),
+      // (the second antenna's buffers are empty with one antenna)
+      ring_{Samples(RING + REACH), Samples(ants_ == 2 ? RING + REACH : 0)},
       pref_{std::vector<cf>(24), std::vector<cf>(ants_ == 2 ? 24 : 0)},
       own_(kWindow),
-      fft_buf_(N),
       eq_(N),
-      fr_(N),
-      fi_(N),
-      tr_{std::vector<float>(N), std::vector<float>(ants_ == 2 ? N : 0)},
-      ti_{std::vector<float>(N), std::vector<float>(ants_ == 2 ? N : 0)},
-      cr_(N),
-      ci_(N),
       pow_bins_(N),
       kinds_(kLook),
       vtx_mode_(band_),
       picture_(vtx_mode_.mode()),
       cells_(MAX_STREAM + SLACK + Layout::PIECE),  // (take_cells writes whole pieces: up to a piece past the stream's end)
-      shown_mode_(&vtx_mode_.mode()),
-      dc_q_(float(dc_corner_hz / sp_)) {}
+      shown_mode_(&vtx_mode_.mode()) {}
 
 void FrontEnd::push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b) {
   assert((iq_b != nullptr) == (ants_ == 2));
   while (pairs) {
     const size_t n = std::min<size_t>(pairs, 4096);
     const double t0 = now();
-    const size_t got = rs_.process(iq, n, rs_out_.data());
-    if (iq_b) rs_b_.process(iq_b, n, rs_out_b_.data()), iq_b += 2 * n;  // the same count: the same state and input length
+    rs_.process(iq, n, rs_out_);
+    if (iq_b) rs_b_.process(iq_b, n, rs_out_b_), iq_b += 2 * n;  // the same count: the same state and input length
     prof_.resample += now() - t0;
     iq += 2 * n, pairs -= n;
-    push_resampled(rs_out_.data(), got, on_frame, iq_b ? rs_out_b_.data() : nullptr);
+    push_resampled(rs_out_, on_frame, iq_b ? &rs_out_b_ : nullptr);
   }
 }
 
@@ -176,39 +153,44 @@ void FrontEnd::push_lost(size_t pairs, const FrameFn &on_frame) {
   for (size_t n; pairs; pairs -= n) {
     n = std::min(pairs, PIECE);
     placeholders(a, 2 * n, seed);
-    const size_t got = rs_.process(a, n, rs_out_.data());
-    if (ants_ == 2) placeholders(b, 2 * n, seed), rs_b_.process(b, n, rs_out_b_.data());
-    samples(rs_out_.data(), got, on_frame, ants_ == 2 ? rs_out_b_.data() : nullptr, true);
+    const LostSpan lost = rs_.process(a, n, rs_out_, true);
+    if (ants_ == 2) placeholders(b, 2 * n, seed), rs_b_.process(b, n, rs_out_b_, true);
+    samples(rs_out_, on_frame, ants_ == 2 ? &rs_out_b_ : nullptr, lost);
   }
 }
 
-void FrontEnd::push_resampled(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b) {
-  samples(y, n, on_frame, y_b, false);
+void FrontEnd::push_resampled(const Samples &y, const FrameFn &on_frame, const Samples *y_b) {
+  samples(y, on_frame, y_b, {});
 }
 
-void FrontEnd::samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost) {
+void FrontEnd::samples(const Samples &y, const FrameFn &on_frame, const Samples *y_b, LostSpan lost) {
   assert((y_b != nullptr) == (ants_ == 2));
-  if (lost) lost_.add(ny_, n);  // placeholders (track() marks their symbols)
-  while (n) {  // in pieces push's size, so the ring never laps what run() still needs
-    const size_t m = std::min<size_t>(n, rs_out_.size());
-    // (two straight copies: sample by sample with the index masked this was a fifth of the two-antenna front end)
-    const size_t at = ny_ & (RING - 1), first = std::min<size_t>(m, RING - at);
-    std::memcpy(static_cast<void *>(&ring_[0][at]), y, first * sizeof(cf));
-    std::memcpy(static_cast<void *>(ring_[0].data()), y + first, (m - first) * sizeof(cf));
-    if (y_b) {
-      std::memcpy(static_cast<void *>(&ring_[1][at]), y_b, first * sizeof(cf));
-      std::memcpy(static_cast<void *>(ring_[1].data()), y_b + first, (m - first) * sizeof(cf));
-      y_b += m;
+  if (lost.n) lost_.add(ny_ + lost.from, lost.n);  // placeholders (track() marks their symbols)
+  // n of an antenna's from `from` on into its ring at `at`, what is within REACH of its start after its end as well
+  const auto put = [](const Samples &y, size_t from, size_t n, Samples &ring, size_t at) {
+    for (const auto part : {&Samples::re, &Samples::im}) {
+      const uint16_t *const s = (y.*part).data() + from;
+      uint16_t *const r = (ring.*part).data();
+      std::copy(s, s + n, r + at);
+      if (at < REACH) std::copy(s, s + std::min<size_t>(n, REACH - at), r + RING + at);
     }
-    ny_ += m, y += m, n -= m;
+  };
+  for (size_t done = 0, m; done < y.size(); done += m) {  // in pieces, so the ring never laps what run() still needs
+    m = std::min<size_t>(y.size() - done, 4096);
+    const size_t at = ny_ & (RING - 1), first = std::min<size_t>(m, RING - at);
+    for (int x = 0; x < ants_; x++) {
+      const Samples &from = x ? *y_b : y;
+      put(from, done, first, ring_[x], at), put(from, done + first, m - first, ring_[x], 0);
+    }
+    ny_ += m;
     run(on_frame);
   }
 }
 
-void FrontEnd::push_sync(const cf *y, size_t n, std::vector<EqIn> &out, const cf *y_b, bool lost) {
+void FrontEnd::push_sync(const Samples &y, std::vector<EqIn> &out, const Samples *y_b, LostSpan lost) {
   static const FrameFn none = [](const uint8_t *, size_t, const Mode &, int, int) {};
   eq_out_ = &out;
-  samples(y, n, none, y_b, lost);
+  samples(y, none, y_b, lost);
   eq_out_ = nullptr;
 }
 
@@ -240,22 +222,36 @@ bool FrontEnd::acquire() {
   std::vector<double> &p = pow_bins_;
   std::fill(p.begin(), p.end(), 0.0);
   const double cfo_before = cfo_;
+  std::array<int, N> every;
+  std::iota(every.begin(), every.end(), 0);
   cfo_ = fine, nco_at_ = double(a), nco_phase_ = 0;  // fft_symbol takes `fine` out as it does the carrier when tracking
   for (int s = 0; s < SEARCH_SYMS; s++) {
     fft_symbol(double(a + best_i + uint64_t(s) * T));
-    for (int x = 0; x < ants_; x++)
-      for (int n = 0; n < N; n++) p[n] += tr_[x][n] * tr_[x][n] + ti_[x][n] * ti_[x][n];
+    for (int x = 0; x < ants_; x++) {
+      cf y[N];
+      math_->bins(x, every, y);
+      for (int n = 0; n < N; n++) p[n] += std::norm(y[n]);
+    }
   }
   cfo_ = cfo_before;  // (a failed search leaves the status as it was)
   int best_d = 0;
-  double best_score = -1e300, occ = 0, hole = 0;
+  double best_score = -1e300, occ = 0;
+  // the empty centre's power at shift d, without the carriers within `apart` of the adapter's DC
+  const auto centre = [&, dc = -(offset_hz_ + fine) / sp_ - 1](int d, double apart) {
+    double h = 0;
+    int n = 0;
+    for (int i = 0; i < LAY.n_hole; i++)
+      if (const int k = LAY.hole[i] + d; tells_noise(k, dc, apart)) h += p[fft_bin(k)], n++;
+    return h / n;
+  };
   for (int d = -6; d <= 6; d++) {
-    double o = 0, h = 0;
-    for (int i = 0; i < LAY.n_occupied; i++) o += p[(LAY.occupied[i] + 1 + d) & (N - 1)];
-    for (int i = 0; i < LAY.n_hole; i++) h += p[(LAY.hole[i] + 1 + d) & (N - 1)];
-    o /= LAY.n_occupied, h /= LAY.n_hole;
-    if (o - h > best_score) best_score = o - h, best_d = d, occ = o, hole = h;
+    double o = 0;
+    for (int i = 0; i < LAY.n_occupied; i++) o += p[fft_bin(LAY.occupied[i] + d)];
+    o /= LAY.n_occupied;
+    // (without the DC's own two bins, no more: it is the centre's ends that tell one shift from the next)
+    if (const double score = o - centre(d, 1); score > best_score) best_score = score, best_d = d, occ = o;
   }
+  const double hole = centre(best_d, kNearDc);
   if (!(hole < 0.25 * occ)) {  // no empty centre where the mask puts it: wrong offset, or not HDZero
     acq_from_ += uint64_t(ACQ_SYMS / 2) * T;
     return false;
@@ -331,27 +327,17 @@ void FrontEnd::unlock() {
   acq_from_ = uint64_t(std::max(0.0, sym_t_));
 }
 
-// The symbol whose cyclic prefix starts at `start`, carrier removed, to (tr_, ti_) of each antenna: natural FFT
-// order, before the window's phase ramp, whose slope per carrier is returned.
+// The symbol whose cyclic prefix starts at `start`, carrier removed, to each antenna's carriers (math_ keeps them),
+// before the window's phase ramp, whose slope per carrier is returned.
 double FrontEnd::fft_symbol(double start) {
   const double w = start + CP - BACK;
   const uint64_t i = uint64_t(std::floor(w));
   const double frac = w - double(i);
   nco_phase_ = wrap(nco_phase_ + 2 * M_PI * cfo_ * (double(i) - nco_at_) / fs_);
   nco_at_ = double(i);
-  const uint64_t at0 = i & (RING - 1);
-  ramp(cr_.data(), ci_.data(), N, -nco_phase_, -2 * M_PI * cfo_ / fs_);
-  for (int a = 0; a < ants_; a++) {
-    const std::vector<cf> &ring = ring_[a];
-    const cf *x = &ring[at0];
-    if (at0 + N > RING) {  // the ring wraps inside the symbol
-      std::copy(&ring[at0], ring.data() + RING, fft_buf_.data());
-      std::copy(ring.data(), ring.data() + (at0 + N - RING), fft_buf_.data() + (RING - at0));
-      x = fft_buf_.data();
-    }
-    turn(reinterpret_cast<const float *>(x), cr_.data(), ci_.data(), fr_.data(), fi_.data(), N);
-    fft1024(fr_.data(), fi_.data(), tr_[a].data(), ti_[a].data());
-  }
+  const uint64_t at = i & (RING - 1);
+  math_->rotation(N, -nco_phase_, -2 * M_PI * cfo_ / fs_);
+  for (int x = 0; x < ants_; x++) math_->carriers(x, &ring_[x].re[at], &ring_[x].im[at]);
   return 2 * M_PI * (frac - BACK) / N;  // the window is `frac - BACK` samples off the prefix's end
 }
 
@@ -360,7 +346,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
     const double w = sym_t_ + CP - BACK;
     if (double(ny_) < w + N + 1) return;
     const double t0 = eq_out_ ? 0 : now();  // (Profile: timed only when the equalizer follows on this thread)
-    // bin j (carrier j - 513) is the FFT's (j + 512) mod N times exp(i wph (j - 512)), the window's ramp
+    // carrier k is its bin of the FFT times exp(i wph (k + 1)), the window's ramp
     const double wph = fft_symbol(sym_t_);
 
     // common phase and timing slope from the continual pilots, against their running reference: the angle of
@@ -369,24 +355,21 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // (two antennas: each pilot over its own antenna's reference, the two added. Phase and timing are the same for
     // both, so the fit holds while one of them is in a fade.)
     float mg[24], phi[24];
+    cf now_at[2][24];
+    for (int x = 0; x < ants_; x++) math_->bins(x, LAY.pil_bin, now_at[x]);
     if (!have_ref_) {
       for (int x = 0; x < ants_; x++)
-        for (int i = 0; i < 24; i++) {
-          const int j = LAY.pil[i], f = (j + N / 2) & (N - 1);
-          pref_[x][i] = cf(tr_[x][f], ti_[x][f]) * std::polar(1.0f, float(wph * (j - N / 2)));
-        }
+        for (int i = 0; i < 24; i++) pref_[x][i] = now_at[x][i] * std::polar(1.0f, float(wph * (LAY.pil[i] - N / 2)));
       have_ref_ = true;
     }
     for (int i = 0; i < 24; i++) {
-      const int j = LAY.pil[i], f = (j + N / 2) & (N - 1);
-      const float pr = pref_[0][i].real(), pi = pref_[0][i].imag();
-      float zr = tr_[0][f] * pr + ti_[0][f] * pi, zi = ti_[0][f] * pr - tr_[0][f] * pi, pp = pr * pr + pi * pi;
-      if (ants_ == 2) {
-        const float qr = pref_[1][i].real(), qi = pref_[1][i].imag();
-        zr += tr_[1][f] * qr + ti_[1][f] * qi, zi += ti_[1][f] * qr - tr_[1][f] * qi, pp += qr * qr + qi * qi;
+      float zr = 0, zi = 0, pp = 0;
+      for (int x = 0; x < ants_; x++) {
+        const float tr = now_at[x][i].real(), ti = now_at[x][i].imag(), pr = pref_[x][i].real(), pi = pref_[x][i].imag();
+        zr += tr * pr + ti * pi, zi += ti * pr - tr * pi, pp += pr * pr + pi * pi;
       }
       mg[i] = std::sqrt(zr * zr + zi * zi) / (pp + 1e-30f);
-      phi[i] = atan2_fast(zi, zr) + float(wph) * float(j - N / 2);
+      phi[i] = atan2_fast(zi, zr) + float(wph) * float(LAY.pil[i] - N / 2);
     }
     float num = 0;
     for (int i = 0; i < 23; i++) num += wrap_fast(phi[i + 1] - phi[i]);
@@ -450,16 +433,9 @@ void FrontEnd::track(const FrameFn &on_frame) {
     in.kind = EqIn::Symbol, in.sym = sym_in_;
     cf *const e = in.band;
     cf *const ex[2] = {e, ants_ == 2 ? in.band_b : nullptr};
-    {
-      const int b0 = bin(-444), nb = bin(444) + 1 - b0, lo = N / 2 - b0;  // lo bins below the FFT's middle
-      const double B = wph - g, A = -wph * (N / 2) - c - g * carrier(0);
-      ramp(cr_.data(), ci_.data(), nb, A + B * b0, B);
-      for (int x = 0; x < ants_; x++) {
-        float *o = reinterpret_cast<float *>(ex[x]);  // (b0 is B0)
-        turn_to(&tr_[x][N - lo], &ti_[x][N - lo], cr_.data(), ci_.data(), o, lo);
-        turn_to(tr_[x].data(), ti_[x].data(), &cr_[lo], &ci_[lo], o + 2 * lo, nb - lo);
-      }
-    }
+    const double B = wph - g, A = -wph * (N / 2) - c + g * table_bin(0);
+    math_->rotation(EqIn::NB, A + B * B0, B);
+    for (int x = 0; x < ants_; x++) math_->band(x, ex[x]);
     if (good)
       for (int x = 0; x < ants_; x++)
         for (int i = 0; i < 24; i++) pref_[x][i] += (ex[x][LAY.pil[i] - B0] - pref_[x][i]) * (1.0f / 64);
@@ -467,11 +443,15 @@ void FrontEnd::track(const FrameFn &on_frame) {
     // equalizer's weights, and whether the symbol was received at all
     // (placeholders: more than a sixteenth of its samples)
     const bool placeholders = lost_.among(sym_t_ + N / 16, sym_t_ + N - N / 16);
+    in.dc = float(-carrier_hz() / sp_);
+    int quiet[std::size(LAY.hole)], n_quiet = 0;
+    for (int i = 0; i < LAY.n_hole; i++)
+      if (tells_noise(LAY.hole[i], in.dc)) quiet[n_quiet++] = LAY.hole[i] + kEdge;
     in.heard = 0, in.power = 0;
     for (int x = 0; x < ants_; x++) {
       float pw = 0;
-      for (int i = 0; i < LAY.n_hole; i++) pw += std::norm(ex[x][bin(LAY.hole[i]) - B0]);
-      pw /= float(LAY.n_hole);
+      for (int i = 0; i < n_quiet; i++) pw += std::norm(ex[x][quiet[i]]);
+      pw /= float(n_quiet);
       noise_[x] = noise_[x] < 0 ? pw : noise_[x] + (pw - noise_[x]) * (1.0f / 64);
       in.noise[x] = noise_[x];
       const float p = band_power(ex[x]);
@@ -514,7 +494,7 @@ void FrontEnd::track(const FrameFn &on_frame) {
       for (int o = 0; o < 4; o++) ph_votes_[o] = ph_votes_[o] * 0.98f + (o == off);
     const int best_off = int(std::max_element(ph_votes_, ph_votes_ + 4) - ph_votes_);
     const int ph = int(((best_off - int(sym_in_ % 4)) % 4 + 4) % 4);
-    in.ph = uint8_t(ph), in.dc = float(-carrier_hz() / sp_);
+    in.ph = uint8_t(ph);
     sym_in_++;
     const uint64_t out = sym_in_ > uint64_t(kLook) ? sym_in_ - kLook : 0;  // symbols given to the equalizer since lock
     if (!eq_out_) {
@@ -576,7 +556,7 @@ void FrontEnd::work_out_gains(const EqIn &last) {
     size_t n = 0;
     for (const Seen &w : seen_)
       if (w.in && w.sym + kWindow > last.sym && w.in->heard >> x & 1) heard[n++] = {x ? w.in->band_b : w.in->band, w.in->ph};
-    channel_gain({heard.data(), n}, {last.dc, dc_q_}, chan_[x]);
+    channel_gain({heard.data(), n}, last.dc, chan_[x]);
     const float p = chan_[x].power, m = signal_[x];  // the antenna's signal, for the status
     signal_[x] = m <= 0 ? p : m + (p - m) * (1.0f / 64);
   }
@@ -595,7 +575,7 @@ FrontEnd::Equalized FrontEnd::equalize_symbol(const EqIn &in) {
   } else {  // two antennas, by weights worked out with the gains (mrc.h)
     mrc_.symbol(x, reinterpret_cast<const float *>(in.band_b), EqIn::NB, o);
   }
-  dl_.push(std::array{eq_[bin(-9)], eq_[bin(-10)], eq_[bin(-11)]}.data());  // the data link's cells
+  dl_.push(std::array{eq_[table_bin(-9)], eq_[table_bin(-10)], eq_[table_bin(-11)]}.data());  // the data link's cells
   // per symbol: inner-point share over the cells every phase carries (picture_symbols; ofdm.frame_starts' own
   // measure, the low-amplitude share, says the same less clearly in noise), error to the nearest point (the status's
   // evm)

@@ -67,7 +67,7 @@ void Radio::handle_watch_hdz(Bank &b) {
         HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band, fill_lost_banks()}, _hdz_settings, _gate.sink(),
         _gate.keeper());
     missing = 0;  // (a new decoder: this bank follows on from nothing of its own)
-    KP_LOGI("radio: HDZero's resampler in %s floats", made->half_floats() ? "16-bit" : "32-bit");
+    KP_LOGI("radio: HDZero's samples in %s floats", made->half_floats() ? "16-bit" : "32-bit");
     std::lock_guard<std::mutex> l(_m);
     _hdz = std::move(made);
   } else if (step.restarted) {

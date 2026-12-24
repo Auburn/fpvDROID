@@ -370,7 +370,7 @@ struct Options {
   // recordings (docs/development.md, HDZero, "The adapter's offset").
   std::complex<double> leak_a = 0, leak_b = 0;
   // The adapter's DC canceller on each antenna, as the 8812BU has it: a notch at the samples' 0 Hz, a high pass of one
-  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/frontend.h); 0: none.
+  // pole at this corner (Hz; the adapter's is hdz::kDcCornerHz at 0 dB of gain, MEASURED: dsp/hdz/resample.h); 0: none.
   double dc_notch_hz = 0;
   // Symbols sent of the header's kind in place of picture symbols, by the frame's number and the symbol's in it: a
   // header-like run inside a picture, as a fade's turned symbols read on the phone's recordings. They carry no cells:
@@ -433,12 +433,15 @@ public:
     cf echo_a = 0, echo_b = 0;
     const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
     const double noise_b = std::pow(10, _o.b_noise_db / 20);
-    // An antenna's sample s with its noise (`noise` times A's), through the DC canceller (dc_notch_hz: what it has
-    // followed of the samples, dc, comes off them), with the adapter's leak on it, quantized into iq
+    // An antenna's sample s through the DC canceller (dc_notch_hz: what it has followed of the samples, dc, comes off
+    // them), with its noise (`noise` times A's) and the adapter's leak on it, quantized into iq. (The noise after the
+    // filter: that is where a real adapter's is at 15 dB of gain, all of it, and at 30 dB a tenth to a half: MEASURED,
+    // two phones with nothing on air.)
     const auto put = [&](cf s, double noise, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
       const double ni = nd(_rng) * noise, nq = nd(_rng) * noise;
-      std::complex<double> x(s.real() + ni, s.imag() + nq);
+      std::complex<double> x = std::complex<double>(s);
       if (notch > 0) dc += notch * (x - dc), x -= dc;
+      x += std::complex<double>(ni, nq);
       iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
     };
     for (size_t i = 0; i < pairs; i++) {

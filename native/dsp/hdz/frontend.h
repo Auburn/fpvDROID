@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "channel.h"
@@ -16,7 +17,9 @@
 #include "mode.h"
 #include "mrc.h"
 #include "resample.h"
+#include "samples.h"
 #include "skip_count.h"
+#include "symbol.h"
 #include "symbol_kind.h"
 
 namespace hdz {
@@ -55,7 +58,7 @@ inline constexpr int kLook = (kWindow + kGainSymbols) / 2 - 1;
 // antenna.
 struct EqIn {
   enum Kind : uint8_t { Symbol, Lock, Unlock, Moved };
-  static constexpr int NB = 889;  // carriers -444 .. 444
+  static constexpr int NB = kBand;  // the band's carriers, from the lowest up
   Kind kind;
   uint8_t ph;     // its pilot phase: the quarter of the comb its scattered pilots are on
   uint8_t heard;  // by antenna (bit 0: the first), whether it was received (FrontEnd::kHeard); 0: it is lost
@@ -80,11 +83,6 @@ void placeholders(int16_t *iq, size_t n, uint32_t &seed);
 // fork's number, not measured here). A longer hole is left a hole: the front end finds the symbols again by itself
 // (move_window, or a new lock).
 constexpr size_t kLostMost = 16 * 8192;
-// The corner of the adapter's DC filter (the 8812BU's DC canceller, a high pass of one pole at the samples' 0 Hz), for
-// FrontEnd's dc_corner_hz: 28 kHz, MEASURED at 0 dB of gain with an RF probe (2026-12-18 and 19: an HDZero VTX on R5
-// beside the adapter, tuned 5805 MHz against 5800, the PSD's window in the one-pole fit): 27 to 30 kHz on both paths,
-// the same on the raw ADC samples as after the receive chain and at every RF width (the filter is in the analog chain).
-constexpr double kDcCornerHz = 28e3;
 
 class FrontEnd {
  public:
@@ -96,9 +94,8 @@ class FrontEnd {
   // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
-  // dc_corner_hz: the corner of the DC filter the samples came through, which the equalizer takes out of the carriers
-  // near the samples' 0 Hz (channel.h AdapterDc): the adapter's is kDcCornerHz; 0: none to take out (samples that never
-  // went through the adapter).
+  // dc_corner_hz: the corner of the DC filter the samples came through, which its resamplers undo (resample.h: the
+  // adapter's is kDcCornerHz); 0: none to undo (samples that never went through the adapter).
   explicit FrontEnd(double offset_hz = -1.98e6, int antennas = 1, Band band = Band::Wide, double dc_corner_hz = 0);
   // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
   // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
@@ -119,14 +116,14 @@ class FrontEnd {
   // The same after the resampler: the band's samples (27 MS/s, 17 narrow) with the carrier at 0 Hz, as a Resampler of
   // the band writes them (so the resampler can run on another thread). A front end fed only this way never uses its
   // own resampler.
-  void push_resampled(const std::complex<float> *y, size_t n, const FrameFn &on_frame, const std::complex<float> *y_b = nullptr);
+  void push_resampled(const Samples &y, const FrameFn &on_frame, const Samples *y_b = nullptr);
   // push_resampled's two halves, for two threads: push_sync does everything up to the channel window and appends
   // each symbol to `out` instead of equalizing it; equalize takes the batches in the same order (on one other
   // thread) and gives the frames. It reads a symbol's band again until kWindow more have come, so it keeps the batch until
   // then; the batches it is done with are appended to `done`, for reuse. equalize_gap: batches were lost on the way.
   // A front end fed by push_sync is only ever fed that way; status() belongs to push_sync's thread.
-  // lost: the samples are placeholders for lost ones (push_lost; the caller made them, through its resampler).
-  void push_sync(const std::complex<float> *y, size_t n, std::vector<EqIn> &out, const std::complex<float> *y_b, bool lost);
+  // lost: which of the samples are placeholders for lost ones (push_lost; the caller made them, through its resampler).
+  void push_sync(const Samples &y, std::vector<EqIn> &out, const Samples *y_b, LostSpan lost);
   int antennas() const { return ants_; }
   // Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what is
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
@@ -150,7 +147,7 @@ class FrontEnd {
  private:
   using cf = std::complex<float>;
   // push_resampled, and what push_lost and push_sync's `lost` come to: the samples into the ring, placeholders noted
-  void samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost);
+  void samples(const Samples &y, const FrameFn &on_frame, const Samples *y_b, LostSpan lost);
   void run(const FrameFn &on_frame);
   bool acquire();
   // (prefix.cpp from here to prefix_move)
@@ -215,7 +212,9 @@ class FrontEnd {
   void eq_apply(EqIn::Kind k, uint32_t n = 0);
   void unlock();
 
-  static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
+  static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads ...
+  // ... and the first of them again after the last: the most read in a row (prefix_sums)
+  static constexpr uint64_t REACH = SymbolMath::kPrefix * T + N;
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
   static constexpr int ACQ_SYMS = 200;       // symbols a lock's cp_start averages (ofdm.symbols)
   // A symbol was not received when its samples are push_lost's, or when it has less signal than noise (its carriers'
@@ -231,7 +230,8 @@ class FrontEnd {
   const double offset_hz_;
   const int ants_;               // antennas: per-antenna state below is [antenna]
   Resampler rs_, rs_b_;
-  std::vector<cf> rs_out_, rs_out_b_, ring_[2];
+  const std::unique_ptr<SymbolMath> math_;  // (it keeps the symbol under way after its FFT)
+  Samples rs_out_, rs_out_b_, ring_[2];
   uint64_t ny_ = 0;              // samples received (after the resampler)
   uint64_t acq_from_ = 0;        // where the next acquisition attempt reads from
 
@@ -252,9 +252,7 @@ class FrontEnd {
   float ph_votes_[4] = {};       // votes for the pilot cycle's offset
   float noise_[2] = {};          // power on the empty centre carriers, a running mean
   float level_[2] = {};          // power over the band of the symbols received, a running mean
-  std::vector<cf> fft_buf_, eq_;
-  std::vector<float> fr_, fi_, tr_[2], ti_[2];  // one symbol, real and imaginary parts apart: before and after the FFT
-  std::vector<float> cr_, ci_;            // a ramp of rotations
+  std::vector<cf> eq_;
   std::vector<double> pow_bins_;
 
   uint64_t last_frame_sym_ = 0;  // symbol that completed the last frame the sync side saw counted (or 0 at lock)
@@ -341,7 +339,6 @@ class FrontEnd {
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;
-  const float dc_q_;  // dc_corner_hz in carriers (channel.h AdapterDc::q)
 };
 
 }  // namespace hdz

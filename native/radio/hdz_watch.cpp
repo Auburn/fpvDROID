@@ -182,8 +182,8 @@ private:
 }  // namespace
 
 HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames, PictureKeeper keep)
-    : _setup(setup), _set(settings), _frames(std::move(frames)), _keep(std::move(keep)), _rs(setup.shift_hz, setup.band),
-      _band(setup.band) {
+    : _setup(setup), _set(settings), _frames(std::move(frames)), _keep(std::move(keep)),
+      _rs(setup.shift_hz, setup.band, hdz::kDcCornerHz), _band(setup.band) {
   if (best()) _active = 0;
   if (two()) _threads.emplace_back([this] { resample_b_loop(); });
   _threads.emplace_back([this] { frontend_loop(); });
@@ -258,10 +258,8 @@ void HdzWatch::stand_in(size_t pairs, double t_sampled, uint32_t &seed) {
 void HdzWatch::send_bank(size_t pairs, double t_sampled, bool lost) {
   Block blk;
   blk.t_sampled = t_sampled;
-  blk.lost = lost;
   blk.y = _ypool.take();
-  blk.y.resize(_rs.capacity(pairs));
-  blk.y.resize(_rs.process(_iq.data(), pairs, blk.y.data()));
+  blk.lost = _rs.process(_iq.data(), pairs, blk.y, lost);
   if (two()) {  // on to antenna B's resampler (resample_b_loop), which queues it for the front end
     blk.iq_b = std::move(_iq_b);
     _iq_b = _bpool.take();
@@ -289,7 +287,7 @@ void HdzWatch::to_front_end(Block &&blk) {
 
 void HdzWatch::recycle(Block &blk) {
   _ypool.give(std::move(blk.y));
-  if (blk.y_b.capacity()) _ypool.give(std::move(blk.y_b));
+  if (two()) _ypool.give(std::move(blk.y_b));
 }
 
 // Antenna B's half of bank(): each block's bank of B through the delay and B's resampler, then the block to the front
@@ -298,7 +296,7 @@ void HdzWatch::recycle(Block &blk) {
 void HdzWatch::resample_b_loop() {
   boost_thread("hdz antenna b");
   CoreKeeper cores("hdz antenna b", _setup.fast_cores);
-  hdz::Resampler rs(_setup.shift_hz, _setup.band);
+  hdz::Resampler rs(_setup.shift_hz, _setup.band, hdz::kDcCornerHz);
   hdz::AntennaPrep prep;
   Load load(_load_b);
   Block blk;
@@ -308,9 +306,7 @@ void HdzWatch::resample_b_loop() {
       const size_t pairs = (blk.iq_b.size() - kBLead) / 2;  // (the bank after its room: kBLead)
       const int16_t *const delayed = prep.process_ahead(blk.iq_b.data() + kBLead, pairs);
       blk.y_b = _ypool.take();
-      blk.y_b.resize(rs.capacity(pairs));
-      rs.process(delayed, pairs, blk.y_b.data());
-      blk.y_b.resize(blk.y.size());  // (the same count by construction; the front end reads this many of both)
+      rs.process(delayed, pairs, blk.y_b, blk.lost.n > 0);  // (as many as blk.y by construction)
       _bpool.give(std::move(blk.iq_b));
       to_front_end(std::move(blk));
       load.add(since_s(t0));
@@ -356,14 +352,13 @@ void HdzWatch::frontend_loop() {
                 (unsigned long long)_fq.dropped());
       t_prev = ta;
       if (!fe) {
-        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, blk.y_b.empty() ? 1 : 2, _setup.band,
-                                             hdz::kDcCornerHz);  // (the banks came through the adapter's DC filter)
+        fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, two() ? 2 : 1, _setup.band);
         std::lock_guard<std::mutex> l(_sm);
         fe->set_osd(_osd);  // (after a stall: the OSD stays on the picture)
       }
       std::vector<hdz::EqIn> syms = _epool.take();
       syms.clear();
-      fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data(), blk.lost);
+      fe->push_sync(blk.y, syms, two() ? &blk.y_b : nullptr, blk.lost);
       publish(fe->status());
       load.add(since_s(ta));
       if (syms.empty()) {

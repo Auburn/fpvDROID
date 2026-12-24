@@ -3,7 +3,7 @@
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
 // its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two, each with
 // the adapter's own offset on the samples; in each of the VTX modes it takes (mode.h), and a VTX that changes mode;
-// the VTX's status byte for its mode; and the resampler in 16-bit floats, as a phone runs it, against the 32-bit one.
+// the VTX's status byte for its mode; and the decoder in 16-bit floats, as a phone runs it.
 //
 //   kp_hdz_tests              every case; exits 1 if any fails
 //   kp_hdz_tests -v           ... with each run's numbers
@@ -367,18 +367,24 @@ static void a_vtx_switched_on() {
         std::vector<int16_t> a(2 * pairs), b(ants == 2 ? 2 * pairs : 0);
         tx.next(a.data(), ants == 2 ? b.data() : nullptr, pairs);
         hdz::Resampler ra(o.offset_hz, mode->band), rb(o.offset_hz, mode->band);
-        std::vector<std::complex<float>> y(ra.capacity(pairs)), yb(ants == 2 ? y.size() : 0);
+        hdz::Samples y, yb;
         if (ants == 2) {
           hdz::AntennaPrep().process(b.data(), pairs);
-          rb.process(b.data(), pairs, yb.data());
+          rb.process(b.data(), pairs, yb);
         }
-        y.resize(ra.process(a.data(), pairs, y.data()));
+        ra.process(a.data(), pairs, y);
+        const auto period = [](const hdz::Samples &y, size_t from) {
+          hdz::Samples p(T);
+          std::copy_n(y.re.begin() + long(from), T, p.re.begin()), std::copy_n(y.im.begin() + long(from), T, p.im.begin());
+          return p;
+        };
         // the try (from the first sample fed) at which a front end fed from `from` on is locked first; -1: none
         const auto locked_at = [&](size_t from) -> long {
           hdz::FrontEnd fe(o.offset_hz, ants, mode->band);
           for (size_t m = 1; from + m * T <= y.size(); m++) {
-            fe.push_resampled(&y[from + (m - 1) * T], T, [](const uint8_t *, size_t, const hdz::Mode &, int, int) {},
-                              ants == 2 ? &yb[from + (m - 1) * T] : nullptr);
+            const hdz::Samples p = period(y, from + (m - 1) * T);
+            const hdz::Samples pb = ants == 2 ? period(yb, from + (m - 1) * T) : hdz::Samples();
+            fe.push_resampled(p, [](const uint8_t *, size_t, const hdz::Mode &, int, int) {}, ants == 2 ? &pb : nullptr);
             if (fe.status().locked) return m >= 201 && (m - 201) % 100 == 0 ? long(m - 201) / 100 : -2;
           }
           return -1;
@@ -471,9 +477,8 @@ static void combined_by_each_antennas_signal() {
 // in 540p60 0.90 to 0.92 of the cells right, the worst frames 0.87 and 0.88; in 720p60 0.93 to 0.97, the worst 0.91 to
 // 0.96; 0.99 with the DC between comb carriers; before #79, with Combine in 540p60, symbols of the header's kind inside
 // the picture also read as picture there and moved the frame by a symbol: 0.50). That comb carrier is now taken from
-// its neighbours: 0.99 in all eight. With the decoder leaving the filter in, as it did then: with the filter taken out
-// of the pilots these places pass without the neighbours' fill too (0.996 and over at the transmitter's corner or the
-// app's), and it is the DC on a comb carrier that still needs it (the_adapters_dc_filter_on_data_carriers, -75.9).
+// its neighbours: 0.99 in all eight. With the decoder leaving the filter in, as it did then: with the filter undone
+// (resample.h) these places pass without that too, and a DC right on a comb carrier gains 1 dB of error by it.
 static void the_adapters_dc_notch() {
   struct Place {
     const hdz::Mode *mode;
@@ -498,38 +503,76 @@ static void the_adapters_dc_notch() {
 
 // The adapter's DC filter among the data carriers, where the 5 MHz tuning grid puts it on most channels (R5, 1 MHz
 // from the grid point: carrier -37.9; R8, 2 MHz: -75.9; and halfway between two carriers), at the corner measured at 0
-// dB of gain and at twice it (the corner widens with the gain): the filter taken out (channel.h), against left in, and
-// with the decoder's corner off by half or double the filter's. Taken out, the cells the filter spoils (its carriers'
-// up to 45 degrees and 3 dB one carrier from the DC, the two sides turned opposite ways) come right but for those of
-// the carrier nearest the DC, which the filter has all but erased, and some of its neighbours', which the filter's tail
-// (5.7 us at the measured corner) spills from one symbol into the next past the 1.2 us prefix: no gain undoes that.
-// Without the filter none of these cells is wrong; with it, as left in 0.48 to 0.86 % of them, taken out 0.17 to 0.29 %
-// (the fewest where the nearest carrier is a comb carrier, which carries no cells), with the corner off by 2 between.
+// dB of gain and at twice it (the corner widens with the gain): undone in the samples (resample.h), against left in, and
+// with the decoder's corner half or double the filter's; and in the signal's empty centre (R2 and R7, and 80 kHz off
+// it). All with the adapter's own offset on the samples, which must come off first: what is left of it is made 9 times
+// as much. The filter spoils its carriers' size and phase, up to 45 degrees and 3 dB one carrier from the DC, and its
+// tail (5.7 us at the measured corner) spills each symbol into the next past the 1.2 us prefix. Without the filter none
+// of these cells is wrong; left in 0.6 to 1.2 % of them; undone 0.10 to 0.16 % at the measured corner and 0.5 to 0.6 %
+// where the filter's is twice that. (Its carriers' gains corrected in the equalizer instead, as until 2026-12-23, left
+// 0.17 to 0.29 %: no gain undoes the spill.)
 static void the_adapters_dc_filter_on_data_carriers() {
   struct Case {
-    double offset_hz, corner_hz;
+    double offset_hz, corner_hz, most;  // most: the share of cells wrong with the filter undone
   };
   const double sp = 27e6 / hdz::N;  // a carrier, Hz
-  for (const Case c : {Case{1e6, hdz::kDcCornerHz}, Case{2e6, hdz::kDcCornerHz}, Case{38.5 * sp, hdz::kDcCornerHz},
-                       Case{1e6, 2 * hdz::kDcCornerHz}, Case{2e6, 2 * hdz::kDcCornerHz}}) {
+  for (const Case c : {Case{1e6, hdz::kDcCornerHz, 0.0015}, Case{2e6, hdz::kDcCornerHz, 0.0015},
+                       Case{38.5 * sp, hdz::kDcCornerHz, 0.002}, Case{1e6, 2 * hdz::kDcCornerHz, 0.007},
+                       Case{2e6, 2 * hdz::kDcCornerHz, 0.007}, Case{0, hdz::kDcCornerHz, 0.0001},
+                       Case{80e3, hdz::kDcCornerHz, 0.0001}}) {
     hdztx::Options o;
     o.offset_hz = c.offset_hz;
     o.dc_notch_hz = c.corner_hz;
     o.snr_db = 30;
-    const Run out = decode(o, 0.5, Ants::A), in = decode(o, 0.5, Ants::A, {.corner_hz = 0});
-    const Run half = decode(o, 0.5, Ants::A, {.corner_hz = c.corner_hz / 2});
-    const Run twice = decode(o, 0.5, Ants::A, {.corner_hz = 2 * c.corner_hz});
+    o.leak_a = {-9, 4};
+    const Run out = decode(o, 0.3, Ants::A, {.corner_hz = hdz::kDcCornerHz}), in = decode(o, 0.3, Ants::A, {.corner_hz = 0});
+    const Run half = decode(o, 0.3, Ants::A, {.corner_hz = c.corner_hz / 2});
+    const Run twice = decode(o, 0.3, Ants::A, {.corner_hz = 2 * c.corner_hz});
     if (g_verbose)
-      std::printf("DC filter at carrier %.1f, corner %.1f kHz: cells wrong, mean (worst): taken out %.3f %% (%.3f), "
+      std::printf("DC filter at carrier %.1f, corner %.1f kHz: cells wrong, mean (worst): undone %.3f %% (%.3f), "
                   "left in %.3f %% (%.3f), the corner half %.3f %%, double %.3f %%; evm %.1f / %.1f dB\n",
                   -c.offset_hz / sp, c.corner_hz / 1e3, 100 * (1 - out.mean), 100 * (1 - out.worst),
                   100 * (1 - in.mean), 100 * (1 - in.worst), 100 * (1 - half.mean), 100 * (1 - twice.mean),
                   out.st.evm_db, in.st.evm_db);
-    CHECK(out.frames >= 25 && in.frames >= 25 && half.frames >= 25 && twice.frames >= 25);  // 30 sent
-    CHECK(1 - out.mean < 0.65 * (1 - in.mean));  // taken out: well under the cells wrong left in
-    CHECK(out.worst >= 0.996);
-    CHECK(1 - half.mean < 1 - in.mean && 1 - twice.mean < 1 - in.mean);  // a corner off by 2 still better than none
+    CHECK(out.frames >= 16 && in.frames >= 16 && half.frames >= 16 && twice.frames >= 16);  // 18 sent
+    CHECK(1 - out.mean < c.most);
+    CHECK(c.most < 0.001 || 1 - out.mean < 0.65 * (1 - in.mean));
+    CHECK(1 - half.mean <= 1 - in.mean && 1 - twice.mean <= 1 - in.mean);  // a corner off by 2: still better than none
   }
+  // the first frames of a watch, with an offset several times the adapters': none is lost to it (undone from the first
+  // sample on, before the offset is known, half of these were)
+  int frames = 0;
+  for (int k = 0; k < 4; k++) {
+    hdztx::Options o;
+    o.offset_hz = 40e3 + 3e3 * k;
+    o.dc_notch_hz = hdz::kDcCornerHz;
+    o.snr_db = 30;
+    o.leak_a = {60, -30};
+    frames += decode(o, 0.06 + 0.004 * k, Ants::A).frames;
+  }
+  if (g_verbose) std::printf("the first frames behind an offset of 60 counts: %d of 14\n", frames);
+  CHECK(frames >= 13);
+}
+
+// A weak VTX on a channel tuned without a shift (R2 and R7): the samples' 0 Hz is in the signal's empty centre, where the
+// noise is read, and the noise the adapter adds after its DC filter is made much more of there as the filter is undone
+// (channel.h tells_noise). Told as every carrier's noise it left a VTX unlocked at 8 dB that locks on any other channel.
+static void a_weak_vtx_tuned_without_a_shift() {
+  for (const double off_hz : {93e3, -40e3})  // the VTX's own offset: where among the empty carriers the DC is
+    for (const Ants a : {Ants::A, Ants::Combine}) {
+      hdztx::Options o;
+      o.dc_notch_hz = hdz::kDcCornerHz;
+      o.snr_db = 8;
+      const auto at = [&](double shift_hz) {
+        o.offset_hz = shift_hz + off_hz;
+        const Run r = decode(o, 0.3, a, {.offset_hz = shift_hz});
+        show(a == Ants::A ? "8 dB, antenna A" : "8 dB, combined", r);
+        CHECK(r.frames >= 14);  // 18 sent
+        return r;
+      };
+      const Run beside = at(1e6), on = at(0);
+      for (int x = 0; x < on.st.ants; x++) CHECK(std::fabs(on.st.ant_snr_db[x] - beside.st.ant_snr_db[x]) < 1.5);
+    }
 }
 
 // A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
@@ -1246,116 +1289,11 @@ static void the_adapters_offset() {
   }
 }
 
-// The resampler's two arithmetics (resample.h): Float, and Half, which the phones run. A transmitter's samples
-// through both; what Half's output differs from Float's by, dB under Float's.
-struct TwoResampled {
-  std::vector<std::complex<float>> flt, half;
-  double db() const {
-    double err = 0, sig = 0;
-    for (size_t i = 0; i < flt.size(); i++) err += std::norm(half[i] - flt[i]), sig += std::norm(flt[i]);
-    return 10 * std::log10(err / sig);
-  }
-};
-static std::vector<std::complex<float>> resampled(hdz::Resampler &&rs, const std::vector<int16_t> &iq, size_t chunk) {
-  std::vector<std::complex<float>> y(rs.capacity(iq.size() / 2) + 2 * (iq.size() / 2 / chunk + 1));
-  size_t n = 0;
-  for (size_t at = 0; at < iq.size() / 2; at += chunk)
-    n += rs.process(&iq[2 * at], std::min(chunk, iq.size() / 2 - at), &y[n]);
-  y.resize(n);
-  return y;
-}
-static TwoResampled both_arithmetics(const std::vector<int16_t> &iq, double offset_hz, hdz::Band band) {
-  using A = hdz::Resampler::Arithmetic;
-  return {resampled(hdz::Resampler(offset_hz, band, A::Float), iq, 8192),
-          resampled(hdz::Resampler(offset_hz, band, A::Half), iq, 8192)};
-}
-static bool same_bits(const std::vector<std::complex<float>> &a, const std::vector<std::complex<float>> &b) {
-  return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof a[0]) == 0;
-}
-static bool no_half() {  // (an arm64 core before ARMv8.2)
-  if (!hdz::Resampler::has_half()) std::printf("this machine has no 16-bit floats: Half is not tested\n");
-  return !hdz::Resampler::has_half();
-}
-
-// Half gives Float's output within its rounding, and as near at any level: the gain's 150, its ceiling, a dead
-// antenna's noise; in both bands, with the adapter's offset on the samples; the same whatever the chunks (odd ones
-// too: its mixer works eight at a time); an input at full scale stays inside a 16-bit float; and at an offset its
-// oscillator's table cannot hold, the Resampler is Float.
-static void the_resampler_in_half_floats() {
-  using A = hdz::Resampler::Arithmetic;
-  if (no_half()) return;
-  for (const hdz::Mode *mode : {&hdz::k720p60, &hdz::k540p60})
-    for (const double level : {150.0, 245.0, 10.0}) {
-      hdztx::Options o;
-      o.mode = mode;
-      o.offset_hz = mode == &hdz::k720p60 ? 1e6 : -2e6;
-      o.level = level;
-      o.leak_a = {21, -13};
-      hdztx::Transmitter tx(o);
-      std::vector<int16_t> iq(2 * 200000);  // 5 ms (off a PC's plain C++, Half takes 100 times as long)
-      tx.next(iq.data(), nullptr, iq.size() / 2);
-      const TwoResampled y = both_arithmetics(iq, o.offset_hz, mode->band);
-      if (g_verbose) std::printf("%s, level %.0f: half floats %.1f dB from float\n", mode->name, level, y.db());
-      CHECK(y.half.size() == y.flt.size());
-      CHECK(y.db() < -60);  // (-63 to -68 dB)
-      for (const size_t chunk : {size_t(200000), size_t(7)})
-        CHECK(same_bits(resampled(hdz::Resampler(o.offset_hz, mode->band, A::Half), iq, chunk), y.half));
-    }
-  // full scale, turning slowly, and its corners (the mixed samples are 1.4 times the range there)
-  std::vector<int16_t> iq(2 * 20000);
-  for (size_t i = 0; i < iq.size() / 2; i++) {
-    const double a = 2 * M_PI * 30e3 * double(i) / 40e6;
-    iq[2 * i] = int16_t(std::lround(32767 * std::cos(a))), iq[2 * i + 1] = int16_t(std::lround(32767 * std::sin(a)));
-  }
-  for (size_t i = 0; i < 2000; i++) iq[2 * i] = iq[2 * i + 1] = i < 1000 ? 32767 : -32768;
-  const TwoResampled y = both_arithmetics(iq, 1e6, hdz::Band::Wide);
-  double worst = 0;
-  for (size_t i = 0; i < y.flt.size(); i++) worst = std::max<double>(worst, std::abs(y.half[i] - y.flt[i]));
-  if (g_verbose) std::printf("full scale: half floats at most %.4f from float (full scale: 1)\n", worst);
-  CHECK(worst < 0.004);
-  // 1 MHz and 10 kHz are whole turns of the table, 1234 Hz is not
-  CHECK(hdz::Resampler(1e6, hdz::Band::Wide, A::Half).arithmetic() == A::Half);
-  CHECK(hdz::Resampler(-2.34e6, hdz::Band::Narrow, A::Half).arithmetic() == A::Half);
-  CHECK(hdz::Resampler(1e6, hdz::Band::Wide, A::Float).arithmetic() == A::Float);
-  CHECK(hdz::Resampler(1e6 + 1234, hdz::Band::Wide, A::Half).arithmetic() == A::Float);
-  CHECK(same_bits(resampled(hdz::Resampler(1e6 + 1234, hdz::Band::Wide, A::Half), iq, 8192),
-                  resampled(hdz::Resampler(1e6 + 1234, hdz::Band::Wide, A::Float), iq, 8192)));
-}
-
-// Half's arithmetic is IEEE's, each step rounded once, so every machine gives the same bits: NEON's FP16 instructions
-// on a phone (and under qemu), plain C++ on a PC. Held to that by its output's sum over samples that are whole numbers
-// themselves (quiet ones, as the gain keeps them, at full scale; with an offset; odd chunks), in both bands.
-static void the_resampler_is_the_same_on_every_machine() {
-  if (no_half()) return;
-  std::vector<int16_t> iq(2 * 60000);
-  uint32_t seed = 1;
-  for (size_t i = 0; i < iq.size(); i++) {
-    seed = seed * 1664525u + 1013904223u;
-    const int v = int(seed >> 16) - 32768, shift = i < 40000 ? 9 : i < 80000 ? 3 : 0;  // +-64, +-4096, the whole range
-    iq[i] = int16_t(std::clamp(v / (1 << shift) + (i % 2 ? -208 : 336), -32768, 32767));
-  }
-  const auto sum_of = [&](double offset_hz, hdz::Band band) {
-    uint64_t h = 1469598103934665603ull;  // FNV-1a of the output's bytes
-    for (const size_t chunk : {size_t(8192), size_t(1001)}) {
-      const auto y = resampled(hdz::Resampler(offset_hz, band, hdz::Resampler::Arithmetic::Half), iq, chunk);
-      const auto *bytes = reinterpret_cast<const unsigned char *>(y.data());
-      for (size_t i = 0; i < y.size() * sizeof y[0]; i++) h = (h ^ bytes[i]) * 1099511628211ull;
-    }
-    return h;
-  };
-  const uint64_t wide = sum_of(2e6, hdz::Band::Wide), narrow = sum_of(-1e6, hdz::Band::Narrow);
-  if (g_verbose) std::printf("half floats' sums: wide %016llx, narrow %016llx\n", (unsigned long long)wide,
-                             (unsigned long long)narrow);
-  CHECK(wide == 0x7a7ec62340f5d7dbull);
-  CHECK(narrow == 0xd3e624f2fe6da303ull);
-}
-
-// The decoder on Half's samples, as a phone runs it: the frames, their cells, the error and the carrier it reports
+// The decoder in half floats, as a phone runs it: the frames, their cells, the error and the carrier it reports
 // are Float's, on a clean signal, a weak one off its channel, and two antennas combined, the adapter's offset on all.
-static void the_decoder_on_the_half_float_resampler() {
-  using A = hdz::Resampler::Arithmetic;
+static void the_decoder_in_half_floats() {
   if (no_half()) return;
-  const A machines = hdz::Resampler::default_arithmetic();
+  const Arithmetic machines = hdz::default_arithmetic();
   struct Case {
     const char *what;
     double offset_hz, decoder_hz, snr_db;
@@ -1367,10 +1305,11 @@ static void the_decoder_on_the_half_float_resampler() {
     o.offset_hz = c.offset_hz, o.snr_db = c.snr_db;
     o.leak_a = {21, -13}, o.leak_b = {-17, 12};
     Run r[2];
-    for (const A a : {A::Float, A::Half}) {
-      hdz::Resampler::set_default(a);
-      r[a == A::Half] = decode(o, 0.15, c.ants, {c.decoder_hz});  // 9 frames sent
-      show((std::string(c.what) + (a == A::Half ? ", half floats" : ", float")).c_str(), r[a == A::Half]);
+    for (const Arithmetic a : {Arithmetic::Float, Arithmetic::Half}) {
+      const bool in16 = a == Arithmetic::Half;
+      hdz::set_default_arithmetic(a);
+      r[in16] = decode(o, 0.15, c.ants, {c.decoder_hz});  // 9 frames sent
+      show((std::string(c.what) + (in16 ? ", half floats" : ", float")).c_str(), r[in16]);
     }
     const Run &flt = r[0], &half = r[1];
     CHECK(half.st.locked && half.frames >= 6);
@@ -1381,7 +1320,57 @@ static void the_decoder_on_the_half_float_resampler() {
     CHECK(std::fabs(half.st.carrier_hz - flt.st.carrier_hz) < 100);
     CHECK(std::fabs(half.st.ant_snr_db[0] - flt.st.ant_snr_db[0]) < 0.3);
   }
-  hdz::Resampler::set_default(machines);
+  hdz::set_default_arithmetic(machines);
+}
+
+// A bare carrier 300 Hz from the adapter's DC for 30 ms, nearly half as strong as the ADC takes. Undoing the DC filter
+// makes the most of just that (resample.h), and 1024 such samples summed are more than a 16-bit float holds: what the
+// front end learned from those symbols was no number any more (doubt.h CarrierNoise), and for as long as the watch lasted
+// every cell was doubted, or no frame came. The carrier over, the frames come and their cells are doubted as before it.
+static void a_carrier_at_the_adapters_dc() {
+  const Arithmetic machines = hdz::default_arithmetic();
+  for (const Arithmetic arithmetic : {Arithmetic::Float, Arithmetic::Half}) {
+    if (arithmetic == Arithmetic::Half && no_half()) continue;
+    hdz::set_default_arithmetic(arithmetic);
+    hdztx::Options o;
+    o.offset_hz = 1e6;
+    o.dc_notch_hz = hdz::kDcCornerHz;
+    o.snr_db = 25;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd fe(o.offset_hz, 1, o.mode->band, hdz::kDcCornerHz);
+    fe.set_doubt(true);
+    constexpr size_t kBank = 16384;
+    std::vector<int16_t> a(2 * kBank);
+    size_t at = 0;  // samples given
+    // the next `seconds` of the signal, the carrier on them or not: the frames that come, and the share of their cells
+    // that are doubted
+    const auto give = [&](double seconds, bool carrier) {
+      int frames = 0;
+      double cells = 0, doubted = 0;
+      for (const size_t end = at + size_t(seconds * hdztx::kFs); at < end; at += kBank) {
+        tx.next(a.data(), nullptr, kBank);
+        for (size_t i = 0; carrier && i < kBank; i++) {
+          const std::complex<double> z = std::polar(900.0 * 16, 2 * M_PI * 300 * double(at + i) / hdztx::kFs);
+          a[2 * i] = int16_t(std::clamp(a[2 * i] + z.real(), -32768.0, 32767.0));
+          a[2 * i + 1] = int16_t(std::clamp(a[2 * i + 1] + z.imag(), -32768.0, 32767.0));
+        }
+        fe.push(a.data(), kBank, [&](const uint8_t *c, size_t n, const hdz::Mode &, int, int) {
+          frames++, cells += double(n), doubted += double(std::count_if(c, c + n, [](uint8_t v) { return v > hdz::kCellBits; }));
+        });
+      }
+      return std::pair(frames, doubted / std::max(cells, 1.0));
+    };
+    const auto [frames_before, before] = give(0.2, false);
+    give(0.03, true);
+    give(0.1, false);  // (the lock found again, if it went; the carriers' noise learned again: doubt.h, 2 to 3 frames)
+    const auto [frames_after, after] = give(0.2, false);
+    if (g_verbose)
+      std::printf("a carrier at the DC, %s: %d and %d frames, %.2f and %.2f %% of the cells doubted before and after it\n",
+                  arithmetic == Arithmetic::Half ? "half floats" : "float", frames_before, frames_after, 100 * before, 100 * after);
+    CHECK(frames_before >= 9 && frames_after >= 11);  // 12 sent in each
+    CHECK(after < before + 0.02);
+  }
+  hdz::set_default_arithmetic(machines);
 }
 
 // Which HDZero channels a scan tries: those whose middle the scan saw mostly kHdzMinDb over the floor, and those it saw
@@ -1993,13 +1982,13 @@ static const TestCase kCases[] = {
     KP_CASE(combined_by_each_antennas_signal),
     KP_CASE(the_adapters_dc_notch),
     KP_CASE(the_adapters_dc_filter_on_data_carriers),
+    KP_CASE(a_weak_vtx_tuned_without_a_shift),
     KP_CASE(the_better_antenna),
     KP_CASE(best_by_each_floor),
     KP_CASE(each_antennas_floor),
     KP_CASE(the_adapters_offset),
-    KP_CASE(the_resampler_in_half_floats),
-    KP_CASE(the_resampler_is_the_same_on_every_machine),
-    KP_CASE(the_decoder_on_the_half_float_resampler),
+    KP_CASE(the_decoder_in_half_floats),
+    KP_CASE(a_carrier_at_the_adapters_dc),
 };
 
 int main(int argc, char **argv) {

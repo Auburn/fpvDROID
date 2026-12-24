@@ -279,7 +279,14 @@ if(NOT ANDROID)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(hdz kp_hdz_tests)
-  # ... and its blocks received badly, hidden (what the two share: tests/hdz_tests.h)
+  # ... and what its front end does to the samples (what these programs share: tests/hdz_tests.h): the resampler
+  # (dsp/hdz/resample.h) and the FFT (dsp/hdz/fft.h) against their definitions
+  add_executable(kp_hdz_samples_tests tests/hdz_samples_tests.cpp)
+  target_include_directories(kp_hdz_samples_tests PRIVATE tools)
+  target_link_libraries(kp_hdz_samples_tests PRIVATE hdz_dsp)
+  target_compile_options(kp_hdz_samples_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(hdz_samples kp_hdz_samples_tests)
+  # ... and its blocks received badly, hidden
   add_executable(kp_hdz_hide_tests tests/hdz_hide_tests.cpp)
   target_include_directories(kp_hdz_hide_tests PRIVATE tools)
   target_link_libraries(kp_hdz_hide_tests PRIVATE hdz_dsp)

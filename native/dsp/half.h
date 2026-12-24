@@ -16,7 +16,7 @@
 #endif
 
 // Functions that use the FP16 instructions are compiled for cores that have them, and only such a core runs them
-// (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing (the resampler's plain C++ Half uses them).
+// (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing.
 #if defined(__aarch64__)
 #define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
 #define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)

@@ -39,9 +39,9 @@ static int g_checks = 0, g_failed = 0;
   } while (0)
 
 // The channel from the scattered pilots (channel.h). The continual pilots' signs, as they were measured, are the
-// same sequence's. A channel of two echoes, turned by any phase (which way up it is comes from the signs),
-// behind the adapter's DC filter: a cell times its gain is the cell as sent, on every carrier that has cells, at a
-// comb carrier the DC has taken too; also when half the comb's symbols were not received. The pilots' noise is mostly
+// same sequence's. A channel of two echoes, turned by any phase (which way up it is comes from the signs): a cell times
+// its gain is the cell as sent, on every carrier that has cells, at the comb carrier beside the adapter's DC too, whose
+// own pilots are not to be gone by; also when half the comb's symbols were not received. The pilots' noise is mostly
 // out of it: a gain is nearer the truth than a pilot. And with no two neighbours on the comb there is no channel:
 // its power is 0 and the gains stay as they were.
 static void the_channel_from_the_pilots() {
@@ -49,12 +49,12 @@ static void the_channel_from_the_pilots() {
   constexpr int kMeasured[24] = {1, -1, 1, 1, 1, -1, -1, -1, -1, -1, 1, 1, 1, -1, -1, -1, -1, 1, -1, -1, 1, 1, 1, -1};
   for (int i = 0; i < 24; i++) CHECK(hdz::kPilotSign[size_t(hdz::PILOTS[i] + 444)] == float(kMeasured[i]));
 
-  const hdz::AdapterDc dc{76.4f, 1.06f};  // (the DC beside comb carrier 76)
+  const float dc = 76.4f;  // (beside comb carrier 76)
   const auto channel = [](double c, double phase) {  // at carrier c: a path 9 samples late, and an echo of 0.7
     const auto path = [c](double size, double samples, double turn) { return std::polar(size, turn - 2 * M_PI * c * samples / 1024); };
     return 40.0 * std::polar(1.0, phase) * (path(1, 9, 0) + path(0.7, -4, 2));
   };
-  const auto filter = [&dc](double c) { return cd(0, c - dc.at) / cd(dc.q, c - dc.at); };
+  const auto spoilt = [](double c) { return c == 76 ? cd(0, 0.3) : cd(1, 0); };  // what the DC does to a pilot
   std::mt19937 rng(3);
   // the worst and the mean square error of the cells, from 16 symbols, each pilot with noise of `noise` of the
   // channel's size, those with the quarters in `heard` (a bit each) received
@@ -70,7 +70,7 @@ static void the_channel_from_the_pilots() {
       auto &band = bands.emplace_back(889);
       for (int n = s % 4; n < 112; n += 4) {
         const double c = -444 + 8 * n, sent = n == 55 ? 0 : double(hdz::kPilotSize * hdz::kPilotSign[size_t(8 * n)]);
-        band[size_t(8 * n)] = std::complex<float>(sent * channel(c, phase) * filter(c) + cd(nd(rng), nd(rng)));
+        band[size_t(8 * n)] = std::complex<float>(sent * channel(c, phase) * spoilt(c) + cd(nd(rng), nd(rng)));
       }
       symbols.push_back({band.data(), s % 4});
     }
@@ -80,8 +80,8 @@ static void the_channel_from_the_pilots() {
     Error e;
     int cells = 0;
     for (int c = -444; c <= 444; c++) {
-      if (std::abs(c) < 12 || std::abs(c - dc.at) < 1) continue;  // (the centre, and what the filter has taken)
-      const cd g(ch.g_re[c + 444], ch.g_im[c + 444]), was = channel(c, phase) * filter(c);
+      if (std::abs(c) < 12) continue;  // (the centre)
+      const cd g(ch.g_re[c + 444], ch.g_im[c + 444]), was = channel(c, phase);
       const double err = std::norm(g * was - 1.0) * std::norm(channel(c, phase)) / 1600;  // (against the noise: by the channel's power)
       e.worst = std::max(e.worst, err), e.mean += err, cells++;
     }

@@ -49,8 +49,9 @@
 >
 > The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
 > counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
-> neighbours. `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours. Measured in the same file, "The
-> adapter's DC".
+> neighbours. `channel_gain` (`channel.cpp`) takes that comb carrier from its neighbours, and the resampler undoes the
+> filter itself in the samples (`kDcCornerHz`). Measured in the same file, "The adapter's DC" and "The adapter's DC
+> filter, undone".
 >
 > The adapter's own offset (its LO leak, at the samples' 0 Hz) comes off in every `Resampler`, of whatever it is
 > given. kepyur's took it off only when asked (`remove_dc()`, "Two antennas" below), which it was with two antennas
@@ -58,10 +59,11 @@
 > the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
 > selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
 >
-> On a phone the resampler counts in 16-bit floats (`Resampler::Arithmetic::Half`: eight samples to a NEON register,
-> half the multiplies and loads, where the core has ARMv8.2's FP16; the PC and the browser keep the 32-bit floats
-> below). Its output is the 32-bit one's within 62 to 67 dB at any level. `docs/development.md`, HDZero, "The
-> resampler in 16-bit floats".
+> The resampler works eight groups of 40 inputs out side by side (`resample.cpp`, `eight.h`), and it, the FFT and the
+> rest of the front end's work on the samples (`symbol.cpp`) count in 16-bit floats on a phone whose cores have ARMv8.2's
+> FP16 and in 32-bit ones elsewhere; the samples between them are 16-bit floats everywhere. The filter is the one
+> described below; what is said below of these loops and their speed is of the form before. `docs/development.md`, HDZero,
+> "The resampler, eight groups side by side" and "The samples and the FFT in 16-bit floats".
 >
 > Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
 > bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,

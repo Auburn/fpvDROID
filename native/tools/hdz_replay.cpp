@@ -7,10 +7,10 @@
 //
 //   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB [--b-noise-db DB]]
 //                       [--chunk PAIRS] [--osd] [--frames] [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17]
-//                       [--hide LEVELS] [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]
+//                       [--hide LEVELS] [--floats 16|32] [--strips ROWS] [--seq REC.seq] [--lose N]
 //                       [--dc-corner HZ]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--chunk PAIRS] [--b REC_b.cs16]
-//                       [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--dc-corner HZ]
+//                       [--hide LEVELS] [--hide-colour LEVELS] [--floats 16|32] [--dc-corner HZ]
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
 // --band: the VTX's band, 27 (MS/s: every mode but one) or 17 (the narrow band's 540p60); by default the one the
@@ -36,8 +36,8 @@
 // --hide LEVELS: blocks received badly are shown as they were before, as the app has them (dsp/hdz/blocks.h Hide): those
 // whose wrong bits are expected to change them by more than LEVELS (RMS; default 64, the app's); 0: every block shown.
 // --hide-colour LEVELS: the same limit for a colour block by itself (default 20, the app's).
-// --resampler: the resampler's arithmetic (dsp/hdz/resample.h); by default the machine's: half (16-bit floats) on a
-// phone, float elsewhere. half gives the same numbers on every machine, so a PC shows a phone's.
+// --floats: what the work on the samples counts in (dsp/hdz/arithmetic.h); by default the machine's: 16-bit floats on a
+// phone, 32-bit elsewhere. 16 on a PC rounds and overflows as a phone does, slowly, so a PC shows what a phone gives.
 // --strips ROWS: the frames in strips of ROWS picture rows, as the app draws them with Vsync off (with --frames, a
 // picture each strip).
 // --seq REC.seq: the recording's bank numbers (the app writes them beside it: recording.h). Where they step over
@@ -46,9 +46,9 @@
 // showed. The recording is read a bank at a time (8192 samples, whatever --chunk says), --start from a whole bank.
 // --lose N: banks lost on the way, about N runs a second (a run is 1 to 3 banks, read a bank at a time as with
 // --seq), stood in for in the same way.
-// --dc-corner HZ: the adapter's DC filter, taken out of the carriers near the samples' 0 Hz as the app takes it out
-// (dsp/hdz/channel.h), at this corner; by default the one the app takes (hdz::kDcCornerHz): the app's recordings and
-// kp_gen's have the filter. 0: left in.
+// --dc-corner HZ: the adapter's DC filter, undone in the samples as the app undoes it (dsp/hdz/resample.h), at this
+// corner; by default the one the app takes (hdz::kDcCornerHz): the app's recordings and kp_gen's have the filter. 0:
+// left in.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -352,10 +352,10 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--hide")) a.hide = float(std::max(0.0, std::atof(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--hide-colour")) a.hide_colour = float(std::max(0.0, std::atof(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--dc-corner")) a.dc_corner = std::max(0.0, std::atof(argv[++i]));
-      else if (more && !std::strcmp(argv[i], "--resampler")) {
-        const bool half = !std::strcmp(argv[++i], "half");
-        if (!half && std::strcmp(argv[i], "float")) die("--resampler: float or half, not ", argv[i]);
-        hdz::Resampler::set_default(half ? hdz::Resampler::Arithmetic::Half : hdz::Resampler::Arithmetic::Float);
+      else if (more && !std::strcmp(argv[i], "--floats")) {
+        const int bits = std::atoi(argv[++i]);
+        if (bits != 16 && bits != 32) die("--floats: 16 or 32, not ", argv[i]);
+        hdz::set_default_arithmetic(bits == 16 ? hdz::Arithmetic::Half : hdz::Arithmetic::Float);
       }
       else if (more && !std::strcmp(argv[i], "--chunk")) a.chunk = size_t(std::max(1L, std::atol(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--osd-font")) a.osd_font = argv[++i];
@@ -369,6 +369,6 @@ int main(int argc, char **argv) {
   }
   die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] "
       "[--snr DB [--b-noise-db DB]] [--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] "
-      "[--band 27|17] [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--strips ROWS] "
+      "[--band 27|17] [--hide LEVELS] [--hide-colour LEVELS] [--floats 16|32] [--strips ROWS] "
       "[--seq REC.seq] [--lose N]");
 }
