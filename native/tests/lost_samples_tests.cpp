@@ -32,7 +32,8 @@ constexpr size_t kBank = 8192, kLostFrom = 500;
 static bool bank_lost(size_t bank, size_t from) {
   return bank >= from && (bank % 17 == 5 || (bank % 97 >= 50 && bank % 97 < 54));
 }
-static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom) {
+static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom,
+                          bool (*is_lost)(size_t bank, size_t from) = bank_lost) {
   Watched w;
   int next_y = 0;
   bool order_ok = true;
@@ -44,7 +45,7 @@ static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from
   Demodulated block;
   uint64_t lost = 0;
   for (size_t bank = 0; bank * kBank < s.d.size(); bank++) {
-    if (bank_lost(bank, from)) {
+    if (is_lost(bank, from)) {
       lost += kBank;
       continue;
     }
@@ -147,6 +148,24 @@ static void lost_banks_while_acquiring() {
     std::fprintf(stderr, "  lost from the start: %llu acquisitions, %llu losses, %llu re-phases, %llu lines lost\n",
                  (unsigned long long)lost.st.acquisitions, (unsigned long long)lost.st.losses,
                  (unsigned long long)lost.st.rephases, (unsigned long long)lost.st.lines_lost);
+}
+
+// ... and as the standard it is, at its line period, however few lines there are from one hole to the next: with a bank in
+// 10 lost it is 57 of them, with one in 3 it is 13. (The period taken from hsyncs 32 lines apart, whatever lay between them,
+// PAL came up as NTSC, and stayed that way.)
+static void many_lost_banks_while_acquiring() {
+  const auto one_in = [](size_t bank, size_t every) { return bank % every == 1; };
+  for (const Tv *tv : kBothTv) {
+    const Signal s = still_stripes(0.4, *tv);
+    for (const size_t every : {3, 5, 7, 10}) {
+      const DecoderStats st = banks_lost(s, PictureOpts{}, true, every, one_in).st;
+      const bool ok = st.acquisitions == 1 && st.losses == 0 && st.rephases <= 1 && st.std_name == tv->std.name;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a bank in %zu lost from the start: %s, %llu acquisitions, %llu re-phases\n",
+                     tv->std.name, every, st.std_name, (unsigned long long)st.acquisitions, (unsigned long long)st.rephases);
+    }
+  }
 }
 
 // The banks above handed on short instead (radio/bank_holes.h: a quarter or two of each lost on the way), every
@@ -331,6 +350,7 @@ static const TestCase kCases[] = {
     KP_CASE(lost_rows_keep_the_picture_before),
     KP_CASE(lost_banks_keep_the_colours),
     KP_CASE(lost_banks_while_acquiring),
+    KP_CASE(many_lost_banks_while_acquiring),
     KP_CASE(a_banks_holes_keep_the_grid),
     KP_CASE(a_banks_holes_while_acquiring),
     KP_CASE(holes_reach_no_further_than_told),

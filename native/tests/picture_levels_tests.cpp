@@ -1,7 +1,8 @@
-// kp_picture_levels_tests: the picture's black and white points by themselves (picture_levels.h), on a line made
-// here (ctest: "picture_levels.*"): the picture's own black and white, a range that only widens, a weak signal that
-// keeps it but teaches nothing, the switch off and on again, and the colour left out of the measurement. (Through
-// the decoder, both drawers: decoder_tests.cpp.) Its checks are decoder_tests.h's.
+// kp_picture_levels_tests: the picture's black and white points (ctest: "picture_levels.*"). By themselves
+// (picture_levels.h), on a line made here: the picture's own black and white, a range that only widens, a weak signal
+// that keeps it but teaches nothing, the switch off and on again, and the colour left out of the measurement. And
+// through the decoder, both drawers: the standard's white, and a camera's that is over it. Its checks and signals are
+// decoder_tests.h's.
 //
 //   kp_picture_levels_tests              every case; exits 1 if any fails
 //   kp_picture_levels_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -14,13 +15,13 @@
 #include "rings.h"
 
 // The same line over and over in a ring, its picture two levels side by side (a and b, in black-to-white units: 0 at
-// blanking, 1 at 2.5 sync depths), with a subcarrier of size sub on top as the comb filter's ring has it, and the
+// blanking, 1 at the standard's white), with a subcarrier of size sub on top as the comb filter's ring has it, and the
 // polarity sign.
 struct LevelsBench {
   SampleRings R;
   PictureLevels pl;
   double ls;
-  float sign = 1;
+  BrightnessScale scale{1, kBlank, 5};  // (blanking to white: any so many MHz)
   explicit LevelsBench(bool on = true) : pl(kFs) {
     pl.set_on(on);
     pl.set_std(kNtsc);
@@ -28,18 +29,17 @@ struct LevelsBench {
     ls = static_cast<double>(R.n - SampleRings::kLook + 16);
   }
   void paint(float a, float b, float sub = 0, float sgn = 1) {
-    sign = sgn;
+    scale.sign = sgn;
     const double T = kNtscTv.line_us * kUs, w0 = kNtsc.window.start_us * kUs, w = kNtsc.window.width_us * kUs;
-    const float depth = kBlank - kTip, white = 2.5f * depth;
     for (size_t i = 0; i < R.luma.size(); i++) {
       const double x = std::fmod(static_cast<double>(i) - ls + 16 * T, T);
       const float y = x < w0 || x >= w0 + w ? 0.f : x < w0 + w / 2 ? a : b;
       const double sc = std::sin(2 * M_PI * kNtsc.fsc * static_cast<double>(i) / kFs);
-      R.luma[i] = sgn * (kBlank + white * (y + sub * static_cast<float>(sc)));
+      R.luma[i] = scale.at(y + sub * static_cast<float>(sc));
     }
   }
   // One line, clean (the signal fit to learn from) or not, and locked or not.
-  void line(bool clean = true, bool locked = true) { pl.line(R, ls, sign, {kTip, kBlank}, locked, clean); }
+  void line(bool clean = true, bool locked = true) { pl.line(R, ls, scale, locked, clean); }
   // n updates' worth of lines (an update is every other line of kUpdateLines * 2)
   void run(int n, bool clean = true, bool locked = true) {
     for (int k = 0; k < 2 * PictureLevels::kUpdateLines * n; k++) line(clean, locked);
@@ -176,6 +176,67 @@ static void the_colour_does_not_move_the_points() {
                  b.pl.drawn().white);
 }
 
+// Through the decoder: black is at blanking and white where the standard has it (100 IRE over a sync of 40; PAL
+// 700 mV over one of 300), both ways of drawing. A picture of that range comes out as sent, white as 255 and what is
+// just under it not, and Auto levels leaves it as it is.
+static void white_is_where_the_standard_has_it() {
+  constexpr float kSent[4] = {0, 0.5f, 0.95f, 1};
+  for (const Tv *tv : kBothTv) {
+    const double q = (tv->pic1 - tv->pic0) / 4;
+    const float white = tv->white * (kBlank - kTip);
+    const Signal s = video(1.0, on_the_grid, [&](Signal &sg, int64_t, double start) {
+      for (int k = 0; k < 4; k++)
+        sg.put(start + (tv->pic0 + k * q) * kUs, start + (tv->pic0 + (k + 1) * q) * kUs, kBlank + kSent[k] * white);
+    }, *tv);
+    for (const bool comb : {false, true})
+      for (const bool own : {false, true}) {
+        const std::vector<Picture> f = frames_of(s, PictureOpts{.comb = comb, .auto_levels = own});
+        CHECK(!f.empty());
+        if (f.empty()) continue;
+        double got[4], off = 0;
+        for (int k = 0; k < 4; k++) {
+          const double from = tv->pic0 + (k + 0.3) * q;
+          got[k] = stretch(f.back(), from, from + 0.4 * q, tv->std).g;
+          off = std::max(off, std::fabs(got[k] - 255 * kSent[k]));
+        }
+        const bool ok = off < 2;
+        CHECK(ok);
+        if (shown(ok))
+          std::fprintf(stderr, "  %s, comb %d, own black and white %d: black %.0f, half %.0f, 95 %% %.0f, white %.0f "
+                       "(at most %.1f off)\n", tv->std.name, comb, own, got[0], got[1], got[2], got[3], off);
+      }
+  }
+}
+
+// ... and a picture brighter than the standard's white (as a camera that overshoots it sends) keeps its highlights
+// apart, both ways of drawing, within a second; with the standard's levels they are one white.
+static void highlights_over_the_standard_white_are_kept() {
+  constexpr float kWhite = kNtscTv.white * (kBlank - kTip);
+  const Signal s = video(1.0, on_the_grid, [&](Signal &sg, int64_t, double start) {
+    const double q = (kNtscTv.pic1 - kNtscTv.pic0) / 4;
+    const float lv[4] = {0.05f, 0.4f, 1.1f, 1.3f};
+    for (int k = 0; k < 4; k++)
+      sg.put(start + (kNtscTv.pic0 + k * q) * kUs, start + (kNtscTv.pic0 + (k + 1) * q) * kUs, lv[k] * kWhite);
+  });
+  // the green of the pixel in the middle of quarter k of row 240 (grey: all three the same)
+  const auto at = [](const Picture &p, int k) { return p.px[(240 * 720 + 90 + 180 * k) * 4 + 1]; };
+  for (const bool comb : {false, true}) {
+    PictureOpts p = comb ? kComb : PictureOpts{};
+    const std::vector<Picture> fixed = frames_of(s, p);
+    p.auto_levels = true;
+    const std::vector<Picture> own = frames_of(s, p);
+    CHECK(!fixed.empty() && !own.empty());
+    if (fixed.empty() || own.empty()) continue;
+    const Picture &f = fixed.back(), &o = own.back();
+    const bool ok = at(f, 2) >= 250 && at(f, 3) >= 250 && at(o, 3) >= 245 && at(o, 2) + 25 <= at(o, 3) &&
+                    at(o, 0) <= 20;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  comb %d: fixed %d %d %d %d, own black and white %d %d %d %d\n", comb, at(f, 0), at(f, 1),
+                   at(f, 2), at(f, 3), at(o, 0), at(o, 1), at(o, 2), at(o, 3));
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(the_picture_gets_its_own_black_and_white),
@@ -183,6 +244,8 @@ static const TestCase kCases[] = {
     KP_CASE(a_weak_signal_keeps_the_range_but_teaches_nothing),
     KP_CASE(switched_off_and_on_again),
     KP_CASE(the_colour_does_not_move_the_points),
+    KP_CASE(white_is_where_the_standard_has_it),
+    KP_CASE(highlights_over_the_standard_white_are_kept),
 };
 
 int main(int argc, char **argv) {

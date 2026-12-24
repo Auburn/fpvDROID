@@ -3,7 +3,7 @@
 // kp_lost_samples_tests: lost_samples_tests.cpp, kp_picture_levels_tests: picture_levels_tests.cpp,
 // kp_line_clock_tests: line_clock_tests.cpp, kp_drawn_levels_tests: drawn_levels_tests.cpp, kp_noise_filter_tests:
 // noise_filter_tests.cpp, kp_half_lines_tests: half_lines_tests.cpp,
-// kp_leaning_edges_tests: leaning_edges_tests.cpp):
+// kp_leaning_edges_tests: leaning_edges_tests.cpp, kp_first_lock_tests: first_lock_tests.cpp):
 // plain checks, as in radio_tests.cpp, a test signal made here, in grey or in colour, by itself or on a carrier with
 // noise, and what a decoder makes of it.
 #pragma once
@@ -68,6 +68,7 @@ struct Tv {
   double burst0, burst1;  // ... its burst on the back porch ...
   bool v_switch;          // ... and PAL's way with it: V the other way round on every second line, and the burst 45
                           // degrees either side of the reference to say which
+  float white;            // white above blanking, in sync depths (not the decoder's: VideoStd::white is tested by it)
   // ... with so many half lines in a field (an even number: fields that are all alike)
   constexpr Tv fields_of(int half_lines) const {
     Tv t = *this;
@@ -77,8 +78,9 @@ struct Tv {
   // How many fields so many seconds of it hold.
   constexpr double fields(double seconds) const { return seconds * 1e6 / (line_us * per_field / 2); }
 };
-inline constexpr Tv kNtscTv{kNtsc, 63.5556, kHalfLinesPerField, 6, 6, 9.4, 62.0, 3.579545e6, 5.3, 7.8, false};
-inline constexpr Tv kPalTv{kPal, 64.0, 625, 5, 5, 10.5, 62.5, 4433618.75, 5.6, 7.85, true};
+inline constexpr Tv kNtscTv{kNtsc, 63.5556, kHalfLinesPerField, 6, 6, 9.4, 62.0, 3.579545e6, 5.3, 7.8, false,
+                             100.f / 40};
+inline constexpr Tv kPalTv{kPal, 64.0, 625, 5, 5, 10.5, 62.5, 4433618.75, 5.6, 7.85, true, 700.f / 300};
 inline constexpr const Tv *kBothTv[] = {&kNtscTv, &kPalTv};
 // ... with lines of whole samples (NTSC's 1271, not 1271.11; PAL's are 1280): a still picture is then the same in every
 // frame, where on the other a line of it moves by up to a sample from one to the next, its sync and picture together
@@ -437,14 +439,14 @@ inline Signal bar_video(const Tv &tv, double seconds, double share = 1) {
   }, share);
 }
 // ... a bar of a picture of them (its middle, clear of its edges; rows row0 to row1 - 1): as drawn, the colour sent,
-// and how far the one's red, green or blue is from the other's. (Brightness: blanking to white is 2.5 sync depths.
-// Colour: U and V against the burst, which is 0.215 of black to white.)
+// and how far the one's red, green or blue is from the other's. (Brightness: blanking to white is Tv::white sync
+// depths. Colour: U and V against the burst, which is 0.215 of black to white.)
 struct BarDrawn {
   Stretch m;
   double r, g, b, off;
 };
 inline BarDrawn bar_drawn(const Picture &p, const Tv &tv, int bar, int row0 = 100, int row1 = 380) {
-  const double depth = kBlank - kTip, white = 2.5 * depth, burst = 0.5 * depth;
+  const double depth = kBlank - kTip, white = tv.white * depth, burst = 0.5 * depth;
   const double from = kBar0 + kBarUs * bar + 3, to = from + 4;
   const Stretch m = stretch(p, from, to, tv.std, row0, row1);
   const Yuv &sent = kBars[bar];

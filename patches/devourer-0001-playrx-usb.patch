@@ -123,6 +123,31 @@ index c86a080..ef42f58 100644
    if (!ok && _batch_open)
      _aw->write_errors++; /* the fallback failed too (see write32_wide) */
    return ok;
+diff --git a/src/jaguar2/HalJaguar2.cpp b/src/jaguar2/HalJaguar2.cpp
+index a13811e..9ea0593 100644
+--- a/src/jaguar2/HalJaguar2.cpp
++++ b/src/jaguar2/HalJaguar2.cpp
+@@ -462,10 +462,19 @@ void HalJaguar2::bb_write(uint32_t addr, uint32_t value) {
+ }
+ 
+ void HalJaguar2::rf_write(uint8_t path, uint32_t addr, uint32_t value) {
+-  if (addr == 0xfe || addr == 0xffe) {
++  /* fpvDROID: the radio tables' two delay entries are different waits on this
++   * generation: 0xffe 50 ms, 0xfe 100 us (the vendor's
++   * odm_config_rf_reg_8822b; rtw88's rtw_phy_cfg_rf; Jaguar3 here). The
++   * 8812A's rule, 50 ms for both, cost the 8822B's radioa table, with six
++   * 0xfe entries, 0.3 s of every bring-up. */
++  if (addr == 0xffe) {
+     std::this_thread::sleep_for(std::chrono::milliseconds(50));
+     return;
+   }
++  if (addr == 0xfe) {
++    std::this_thread::sleep_for(std::chrono::microseconds(100));
++    return;
++  }
+   /* Jaguar 3-wire LSSI write: BB reg 0xC90 (path A) / 0xE90 (path B),
+    * data = (rf_addr << 20) | (rf_data & 0xfffff), masked to 28 bits. */
+   const uint16_t lssi = (path == 0) ? 0x0C90 : 0x0E90;
 diff --git a/src/jaguar2/RtlJaguar2Device.cpp b/src/jaguar2/RtlJaguar2Device.cpp
 index 8a6d3a1..6f9d6a6 100644
 --- a/src/jaguar2/RtlJaguar2Device.cpp

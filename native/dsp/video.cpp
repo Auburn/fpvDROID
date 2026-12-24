@@ -125,7 +125,6 @@ public:
     size_t cnt = to - from;
     blk_end = n + cnt;
     blk_t = b.t_end != 0 ? b.t_end - static_cast<double>(b.d.size() - to) / fs : 0;  // (for the frames' LineTimes)
-    float mb[kPiece];  // the sync path
     while (cnt > 0) {
       const size_t pn = std::min(cnt, kPiece);
       piece_d = d;
@@ -133,9 +132,10 @@ public:
       snap = filt;
       snap_at = n;
       piece_rings = rings_due(pn);
-      if (pic.hold_torn) torn.keep(n, b, to - cnt, pn);
+      if (pic.hold_torn) torn.keep(n, b, to - cnt, pn, comb && piece_rings);
+      float *const mb = sync_ring.piece(n);  // the sync path
       filt.run(R, d, pn, mb, comb, piece_rings);
-      if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
+      sync_ring.written(n, pn);
       // (forced upside down, there is no other way up to acquire it)
       if (!o.force_invert)
         if (const std::optional<UpsideDown::Scores> s = flip.feed(mb, pn, poor(), levels.sign)) upside_down(*s);
@@ -190,7 +190,7 @@ private:
   // push_block: the piece in hand (piece_n0: n at its first sample), as many samples as the filters take at a time.
   // The filters write the rings a piece ahead of what is read.
   static constexpr size_t kPiece = PictureFilters::kPiece;
-  static_assert(SampleRings::kSize >= SampleRings::kLook + 1 + kPiece);
+  static_assert(SampleRings::kSize >= SampleRings::kLook + 1 + kPiece && SyncRing::kPiece >= kPiece);
   const float *piece_d = nullptr;
   uint64_t piece_n0 = 0;
   bool piece_rings = true;  // its samples go into the rings (rings_due)
@@ -358,6 +358,10 @@ private:
                 levels.tip - was, levels.tip, levels.blank, line_in_field());
         pending_start.reset();  // the field start that waits (close_line) was the signal dropping
       }
+      // They go by the picture's lines, and by any line while no field is known: until then they are a histogram's, which
+      // in noise takes the wrong peak at times, and by such levels no vertical sync looks like one. (There were locks
+      // with no picture for half a second.)
+      if (locked && !sync.own && (cur_field < 0 || in_picture(picture_line()))) levels.measure(R, ls);
     }
     render_line(ls, locked, sync.own);
     close_line(next_start, sync.own.has_value());
@@ -373,7 +377,7 @@ private:
     lines_lost++;
     if (cur_field >= 0) {
       LineInfo l;
-      l.ls = line_start, l.k = line_idx - field_line0 - std_->window.first_line, l.field = cur_field;
+      l.ls = line_start, l.k = picture_line(), l.field = cur_field;
       if (comb) comb_line(l, false, false);
       else if (in_picture(l.k)) drawer.lost_row(l.field, l.k);
     }
@@ -386,32 +390,37 @@ private:
   // Which line of the field in hand the line in hand is, for the log (-1: no field)
   long long line_in_field() const { return cur_field < 0 ? -1LL : static_cast<long long>(line_idx - field_line0); }
 
-  // How many of the next samples (sync-path values m[0..cnt)) track() would do nothing with: locked on (not
-  // acquiring, the levels settled), between pulses, still above the threshold, and the line not yet overdue.
-  // They are passed over here, n moved on past them; the first that would do something is left to track().
-  // ~90 % of the samples, looked at eight at a time (a vector compare), where track() takes each on its own.
+  // How many of the next samples (sync-path values m[0..cnt)) track() would do nothing with but count: locked on (not
+  // acquiring, the levels settled), and the signal still on the side of the threshold it is on: above it between
+  // pulses, the line not yet overdue; or below it in one, which has not become a long run or, no hsync any more, left
+  // the line overdue. They are passed over here, n moved on past them; the first that would do something is left to
+  // track(). Nearly all the samples, looked at sixteen at a time (vector compares), where track() takes each on its own.
   size_t quiet_run(const float *m, size_t cnt) {
-    if (acquiring || !levels.settled() || low) return 0;
-    const uint64_t od = overdue_at();
-    if (od < n) return 0;  // the next sample is overdue
-    if (od - n < cnt) cnt = static_cast<size_t>(od - n) + 1;  // samples up to and including od are not
+    if (acquiring || !levels.settled()) return 0;
+    const bool in = low;
+    uint64_t last = overdue_at();  // samples up to and including this one do nothing by the clock alone
+    if (in) {
+      last = std::max(last, low_start + static_cast<uint64_t>(kHsMaxUs * 1e-6 * fs) - 1);
+      if (!longrun) last = std::min(last, low_start + static_cast<uint64_t>(0.3 * T));
+    }
+    if (last < n) return 0;
+    if (last - n < cnt) cnt = static_cast<size_t>(last - n) + 1;
     const float s = levels.sign, t = levels.thr;
     size_t j = 0;
-    for (; j + 8 <= cnt; j += 8) {
+    for (; j + 16 <= cnt; j += 16) {
       bool hit = false;
-      for (int q = 0; q < 8; q++) hit |= s * m[j + q] < t;
+      for (int q = 0; q < 16; q++) hit |= (s * m[j + q] < t) != in;
       if (hit) break;
     }
-    while (j < cnt && !(s * m[j] < t)) j++;
+    while (j < cnt && (s * m[j] < t) == in) j++;
     n += j;
+    if (in) line_low += j;
     return j;
   }
 
-  // Do the next pn samples go into the rings (the sample rings, and the sync path's)? Not while acquiring: no line
-  // reads them then, and a line of the signal once acquired reads no further back than the rings keep, kLook + 1
-  // samples (the sync path's ring: as many). acquire() runs at a sample known ahead, the one after its stretch is
-  // full, so only the last kLook + 1 samples before that one have to be there.
-  static_assert(SyncRing::kMask == SampleRings::kLook);
+  // Do the next pn samples go into the sample rings? Not while acquiring: no line reads them then, and a line of the
+  // signal once acquired reads no further back than the rings keep, kLook + 1 samples. acquire() runs at a sample known
+  // ahead, the one after its stretch is full, so only the last kLook + 1 samples before that one have to be there.
   bool rings_due(size_t pn) const { return !acquiring || acq.size() - acq_n < pn + SampleRings::kLook + 1; }
 
   // While acquiring: as many of the next samples (sync-path values m[0..cnt)) as acquisition's stretch still has
@@ -481,6 +490,7 @@ private:
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
     filter_colour.set_std(s);
+    vert.set_std(s);
   }
 
   // The picture switches as they now stand, for the line that begins.
@@ -564,7 +574,7 @@ private:
     low = longrun = false;
     strays.cut();
     pending_start.reset();  // (the line after it, which was to say whether the field begins there, is lost)
-    vert.reset();
+    vert.cut();
   }
 
   // The lock is lost: the signal is acquired again.
@@ -603,7 +613,7 @@ private:
       acquiring = false;
       line_start = -1;
       acquisitions++;
-      // the transmitter's line period is what it was before, and known far better than from this buffer's median
+      // the transmitter's line period is what it was before, and known better than from this buffer
       const std::optional<double> known = o.hold ? hold.period() : std::nullopt;
       if (known && std::fabs(T - *known) < 0.25) T = *known;
       else hold.forget_period();
@@ -637,6 +647,8 @@ private:
             got.parts, kAcqParts, levels.tip, levels.blank, T / fs * 1e6, std_->name);
   }
 
+  // Which line of the field's picture the line in hand is, and whether that is one of them.
+  int64_t picture_line() const { return line_idx - field_line0 - std_->window.first_line; }
   bool in_picture(int64_t k) const { return k >= 0 && k < std_->window.lines; }
 
   // A line has ended (ls: its start; locked: its hsync was found; own: the levels of its sync, where they are not
@@ -646,27 +658,27 @@ private:
     if (cur_field < 0) return;
     LineInfo l;
     l.ls = ls;
-    l.k = line_idx - field_line0 - std_->window.first_line;
+    l.k = picture_line();
     l.field = cur_field;
     const bool picture = in_picture(l.k);
-    if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
-    l.levels = own.value_or(LevelPair{levels.tip, levels.blank});
-    if (picture) measure_line(l, locked);
+    if (picture) measure_line(l, own.value_or(LevelPair{levels.tip, levels.blank}), locked);
     if (comb) comb_line(l, picture, locked);
     else if (picture) notch_line(l, locked);
   }
 
-  // ... a picture line, for the levels it is drawn against in a noisy signal, for Hold torn lines and for Auto levels.
-  void measure_line(LineInfo &l, bool locked) {
-    if (sync_read) drawn.line(*sync_read, levels.sign, l.levels, hold.holding(), snr_now);
-    if (drawn.in_use()) l.levels = drawn.levels();
+  // ... a picture line, for the levels it is drawn against (its sync's, lv, or a noisy signal's), for Hold torn lines
+  // and for Auto levels.
+  void measure_line(LineInfo &l, LevelPair lv, bool locked) {
+    if (sync_read) drawn.line(*sync_read, levels.sign, lv, hold.holding(), snr_now);
+    if (drawn.in_use()) lv = drawn.levels();
+    l.scale = {levels.sign, lv.blank, std_->white * (lv.blank - lv.tip)};
     // (torn by the sync levels, also where the line is drawn against others. Those are no better at it: the same by a
     // clean replay with fades and noise added, and in field fades more rows held in some frames and fewer in others,
     // where rows of noise and slipped pieces of the picture were shown that the shrunken sync levels had held.)
-    if (pic.hold_torn) torn.line(l.k, l.ls, T, levels.sign, {levels.tip, levels.blank});
+    if (pic.hold_torn) torn.line(l.k, R, l.ls, T, levels.sign, {levels.tip, levels.blank});
     // (without the hold the sync's snr is not measured: such a signal counts as clean while it is not held)
     const bool clean = !hold.holding() && (!o.hold || snr_now >= PictureLevels::kLearnSnr);
-    pic_levels.line(R, l.ls, levels.sign, l.levels, locked, clean);
+    pic_levels.line(R, l.ls, l.scale, locked, clean);
   }
 
   // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h). PAL-D
@@ -674,8 +686,7 @@ private:
   // be that line for the next, and its row keeps the picture before, as theirs do.
   void notch_line(LineInfo &l, bool locked) {
     l.colour = colour(filt.burst(R, l.ls), locked);
-    const DrawParams p{levels.sign, l.levels.tip, l.levels.blank, filt.cdel()};
-    drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, p, pic_levels.drawn());
+    drawer.draw(row_to_draw(l.k, std_ == &kPal && was_lost(1)), R, l, filt.cdel(), pic_levels.drawn());
     row_drawn(l.k);
   }
 
@@ -685,7 +696,7 @@ private:
   // lines after the picture's last bring its last rows.)
   void comb_line(const LineInfo &l, bool picture, bool locked) {
     const LineSeparator::Place at{l.field, l.k, stream_epoch, fields_seen};
-    if (picture) sep->refer(colour(sep->take(R, l.ls, at, levels.sign, l.levels), locked));
+    if (picture) sep->refer(colour(sep->take(R, l.ls, at, l.scale), locked));
     else sep->pass(at);
     const int64_t above = l.k - sep->lag();
     if (!in_picture(above)) return;
@@ -724,14 +735,16 @@ private:
     const bool vs = line_low > 0.5 * T;
     if (o.hold) {  // the vertical sync by what its half lines are, which shows in noise
       // (not in a dropout: its half lines are noise, and the fields go by their rhythm, where there is one to go
-      // by: the flywheel's, with a field in hand. Reset, it also calls none of the dropout's lines one of broad
+      // by: the flywheel's, with a field in hand. Cut, it also calls none of the dropout's lines one of broad
       // pulses (broad, below), so all of them go into the fold: left running on the noise it kept some out, and
       // after a gap the lines and the fields were right a little less of the time.)
       if (hold.coasting() && rhythm.knows(cur_field)) {
-        vert.reset();
-      } else if (const std::optional<FieldStart> s = vert.line(sync_now(), line_start, T, fs, levels.sign,
-                                                               {levels.tip, levels.blank}, std_ == &kPal, line_idx)) {
-        found_start(*s, StartBy::halves);
+        vert.cut();
+      } else {
+        std::optional<FieldStart> s =
+            vert.line(sync_now(), line_start, T, fs, levels.sign, {levels.tip, levels.blank}, line_idx);
+        if (!s) s = start_by_fields();
+        if (s) found_start(*s, StartBy::halves);
       }
     }
     if (hold.holding()) {
@@ -749,6 +762,19 @@ private:
     if (!pending_start) coast_field();  // (no vertical sync waited on)
     if (o.hold) next_start = held_line(next_start, vs || vert.broad());
     next_line(next_start, vs);
+  }
+
+  // Where the fields before say that the last field began (VertSync::best), when it is time to ask. While that is not
+  // known, or in doubt since the signal moved, every few lines: a picture is waiting for it, or out of its place. Else
+  // once a field, ahead of its first line of picture, whether it began where it should have. (Not in a dropout, where
+  // there is nothing to find; nor with fields that do not come as the standard's, whose fold blurs; nor without the
+  // flywheel: a field then begins by its own vertical sync alone.)
+  std::optional<FieldStart> start_by_fields() const {
+    constexpr int kAskLines = 8;
+    if (!o.flywheel || rhythm.own() || hold.coasting()) return std::nullopt;
+    const bool sure = rhythm.sure(cur_field);
+    if (sure ? line_idx - field_line0 != kAskLines : line_idx % kAskLines != 0) return std::nullopt;
+    return vert.best(sure ? std::optional(FieldStart{cur_field, field_line0}) : std::nullopt, line_idx);
   }
 
   // The flywheel: no vertical sync where the field in hand should end (with a weak signal a vertical sync is known
@@ -825,8 +851,10 @@ private:
     return v.next;
   }
 
-  // A field begins, at line s.line (the first of its vertical sync): the one before it is done.
+  // A field begins, at line s.line (the first of its vertical sync): the one before it is done. (Or it is the one in
+  // hand, moved before it had a line of picture: that is no picture of its own.)
   void start_field(FieldStart s) {
+    if (cur_field >= 0 && picture_line() < 0) out.discard();
     out.begin(s.kind, pic);
     cur_field = s.kind;
     field_line0 = s.line;

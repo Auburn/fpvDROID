@@ -136,8 +136,8 @@ public:
     double fs, shift_hz, stamp;
     uint32_t gen;
   };
-  // Such a bank, with what LevelReading::look() made of path A, and of path B when both are in use (b: null when
-  // path A is used alone), taken at t_ms. True: the app's pick has changed, and the receiver is to be given
+  // Such a bank, with what was looked at of path A, and of path B when both are in use (b: null when path A is used
+  // alone), taken at t_ms. True: the app's pick has changed, and the receiver is to be given
   // for_tune(true), the gain alone. At kHoldFs with the carrier kHoldHz or more off, the app's pick is kTop and stays
   // there (held()); a change either way starts the reading over. The stream is read whoever has the gain (size());
   // while the gain is the app's, only banks at its pick are, and it is only then ever moved.
@@ -156,6 +156,8 @@ public:
   // The last reading's size (or the glance's that took the gain up): the stronger path's, less its DC line (counts
   // rms).
   float size() const { return _size; }
+  // ... which is where the receiver holds a stream too strong for it.
+  bool at_ceiling() const { return _size >= AnalogGain::kDown; }
 
 private:
   // The last bank given to watch() or hdz_bank() was taken at the pick `db`.

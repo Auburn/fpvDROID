@@ -89,10 +89,10 @@ static void the_fold_finds_the_hsync() {
 
 // Acquisition's two ways with a buffer of the sync path (acquire.h), on lines made here at any rate: an hsync, a grey
 // picture, noise.
-//  - By its pulses: the pulses a scan of one sample at a time finds, the score and the line period that follow from
-//    them, at every length of buffer from a whole number of the scan's 64 samples to two more than the next (and so
-//    with the buffer's end inside a pulse and outside one), with a little noise and with enough of it to split
-//    pulses and make short ones.
+//  - By its pulses: the pulses a scan of one sample at a time finds, the score that follows from them, and the line
+//    period to 2 ns (a 25th of a sample), at every length of buffer from a whole number of the scan's 64 samples to two
+//    more than the next (and so with the buffer's end inside a pulse and outside one), with a little noise and with
+//    enough of it to split pulses and make short ones.
 //  - By the fold: in noise as large as the sync is deep, the line period to a part in a hundred thousand and the last
 //    hsync in the buffer to a third of a microsecond, at 10, 20 and 40 MS/s, where the fold takes its samples in runs
 //    of one bin after the other, and at 25 MS/s, whose step of 5 samples it takes a sample at a time.
@@ -115,13 +115,15 @@ static void acquisition_by_pulses_and_by_fold() {
   for (const double sd : {0.1, 0.42}) {
     const std::vector<float> buf = lines(kFs, kAcqS, sd, 77);
     size_t scored = 0, agreed = 0, most = 0;
+    double furthest = 0;  // the line period, from the signal's
     const size_t whole = (buf.size() - 2) / 64 * 64;  // the last whole number of 64 that has two samples behind it
     for (size_t cut = 0; cut <= 66; cut++) {
       const size_t cnt = whole + 2 - cut;
       const std::optional<LevelPair> lv = SyncLevels::survey(buf, cnt, +1);
       const std::optional<PulseScore> ps = score_pulses(buf, cnt, kFs, +1);
       // a sample at a time
-      std::vector<double> edges, good;
+      std::vector<double> edges;
+      size_t good = 0;
       if (lv) {
         const float thr = 0.5f * (lv->tip + lv->blank);
         bool lo = false;
@@ -138,9 +140,8 @@ static void acquisition_by_pulses_and_by_fold() {
         }
         for (size_t k = 1; k < edges.size(); k++) {
           const double iv = (edges[k] - edges[k - 1]) / kFs * 1e6;
-          if (iv > 62.5 && iv < 65.0) good.push_back(iv);
+          good += iv > 62.5 && iv < 65.0;
         }
-        std::sort(good.begin(), good.end());
       }
       most = std::max(most, edges.size());
       if (edges.size() < 30) {
@@ -149,14 +150,14 @@ static void acquisition_by_pulses_and_by_fold() {
       }
       scored++;
       agreed += ps && ps->pulses == edges.size() &&
-                std::fabs(ps->score - static_cast<float>(good.size()) / (edges.size() - 1)) < 1e-6f &&
-                std::fabs(ps->T_us - (good.empty() ? 0 : good[good.size() / 2])) < 1e-9;
+                std::fabs(ps->score - static_cast<float>(good) / (edges.size() - 1)) < 1e-6f;
+      if (ps) furthest = std::max(furthest, std::fabs(ps->T_us - line_us));
     }
-    const bool ok = agreed == 67 && scored == 67;
+    const bool ok = agreed == 67 && scored == 67 && furthest < 0.002;
     CHECK(ok);
     if (shown(ok))
       std::fprintf(stderr, "  acquisition by pulses, noise %.2f: as a sample at a time in %zu of 67 lengths (%zu scored), "
-                   "%zu pulses at most\n", sd, agreed, scored, most);
+                   "%zu pulses at most, the line period to %.4f us\n", sd, agreed, scored, most, furthest);
   }
   for (const double fs : {10e6, 20e6, 25e6, 40e6}) {
     const double us = fs * 1e-6, T = line_us * us;

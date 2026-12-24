@@ -30,7 +30,7 @@ struct PulseScore {
   LevelPair levels;  // the levels, from a histogram of the buffer (SyncLevels::survey)
   size_t pulses;     // pulses of an hsync's length found against the threshold half way between them
   float score;       // the share of them that came a line after the one before
-  double T_us;       // ... and the line period by those: the one in the middle (0: none did)
+  double T_us;       // ... and the line period by them all (0: none did)
 };
 // buf[0..cnt) read with the polarity sgn. Nothing: no levels, or fewer than 30 such pulses.
 std::optional<PulseScore> score_pulses(const std::vector<float> &buf, size_t cnt, double fs, float sgn);

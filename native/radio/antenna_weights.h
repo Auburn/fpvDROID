@@ -31,7 +31,8 @@
 #include <optional>
 #include <vector>
 
-#include "spectrum.h"
+#include "antenna_look.h"
+#include "iq_block.h"
 #include "vec.h"
 
 namespace kp {
@@ -43,18 +44,21 @@ public:
     cf a{0.5f, 0}, b{0.5f, 0};
   };
 
-  // Of a block of n samples (kLeast or more) kStretches stretches of kPoints are looked at, spread over it.
-  static constexpr size_t kPoints = 64, kStretches = 2, kLeast = kPoints * kStretches;
-  static constexpr size_t stretch_at(size_t s, size_t n) { return (2 * s + 1) * n / (2 * kStretches) - kPoints / 2; }
-  // Those samples of both paths: A's real and imaginary part, then B's. (With their DC: the bins it reaches are not used.)
-  using Look = std::array<std::array<v4f, kPoints>, kStretches>;
+  // A block has so many samples or more: that many are looked at (antenna_look.h). (With the paths' DC: the bins it reaches
+  // are not used.)
+  static constexpr size_t kLeast = antenna_look::kPoints * antenna_look::kStretches;
 
   // fs: the stream's sample rate; carrier_hz: where in it the carrier is, from its middle
   AntennaWeights(double fs, double carrier_hz);
 
-  // The weights at the end of the next block. Together they are of one size, and turned to be as near the last ones as
-  // they can be: the stream's size and phase do not step from block to block.
-  void next(const Look &x);
+  // The weights at the end of the next block of n samples: path A's at a, path B's at b. Together they are of one size, and
+  // turned to be as near the last ones as they can be: the stream's size and phase do not step from block to block.
+  void next(const cf *a, const cf *b, size_t n);
+#if defined(__aarch64__)
+  // The same from a bank's words, path A's of those from a on, B's of those from b on (bank_paths.h), in 16-bit floats
+  // (half.h).
+  void next(const uint8_t *a, const uint8_t *b, size_t n);
+#endif
   // Those of the last one.
   const Pair &now() const { return _w; }
 
@@ -100,29 +104,25 @@ private:
     double over;
   };
   static Best best(const Cov &t, const Cov &n);
-  // ... summed up over bins, each as Look has a sample. cov(): so many bins', with the least noise a path can have in each.
-  struct Sum {
-    v4f p{}, c{}, d{};
-    void add(v4f x);
-    Cov cov(double bins) const;
-  };
+  // A block's look: the band's sums, then each group's.
+  using Sums = std::array<v4f, 1 + kMostGroups>;
+  // ... of so many bins, with the least noise a path can have in each.
+  static Cov cov(v4f sum, double bins);
   // A stretch of the spectrum with nothing in it but noise (it does not reach over 0 Hz).
   struct Group {
-    int first, end;  // its bins
-    double mhz;      // its middle, from the carrier
-    Sum now;         // since the noise was last learned
-    Cov noise;       // the average, as its share of all groups' power
+    double mhz;  // its middle, from the carrier
+    v4f now{};   // since the noise was last learned (as Sums)
+    Cov noise;   // the average, as its share of all groups' power
   };
 
+  void looked(const Sums &s);
   void learn_noise();
   void noise_at_carrier();
   Cov noise_that_counts() const;
   void solve();
 
   double _fs, _carrier;  // MHz
-  Fft _fft{static_cast<int>(kPoints)};
-  std::vector<float> _window = hann(static_cast<int>(kPoints));
-  std::vector<uint8_t> _band;     // the carrier's bins
+  antenna_look::Bins _bins;  // the carrier's band, and the groups'
   std::vector<Group> _groups;
 
   size_t _blocks = 0;

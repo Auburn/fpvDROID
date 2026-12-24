@@ -135,7 +135,7 @@ index d34e3a3..4c91d18 100644
          sw      $2, 20($6)
          lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index c6653b1..bcef652 100644
+index c6653b1..040234e 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,8 @@
@@ -285,7 +285,18 @@ index c6653b1..bcef652 100644
                               x.agc || live_gain(x, !_sweep.empty()) ? 0 : igi_for(x.gain_db, _caps.cu),
                               x.depth);
      };
-@@ -429,12 +523,19 @@ void Receiver::worker() {
+@@ -338,7 +432,9 @@ void Receiver::set(const RxSettings &s) {
+     _live_igi = igi_for(n.gain_db, _caps.cu);
+     if (same_hw)
+       return; // nothing for the chip to do: keep streaming
+-    _last_change = clk::now();
++    // fpvDROID: started again at once, without the worker's settle (below; sweep() keeps it): the app makes one call
++    // for a change, and the calls that come while the run stops are taken with it. The settle put 10-30 ms on every
++    // retune (31-40 ms from here to the channel set on a Pixel 8 Pro).
+     _cfg++;
+   }
+   _restart = true;
+@@ -429,14 +525,21 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
    // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
@@ -304,9 +315,12 @@ index c6653b1..bcef652 100644
 +  GiveUpClock give_up_clock(dbg.give_up_s); // fpvDROID, debug: WSDR_GIVE_UP_S
 +  bool give_up = false;
    while (_active) {
-     // Let a burst of setter calls settle before restarting.
+-    // Let a burst of setter calls settle before restarting.
++    // Let a burst of sweep() calls settle before restarting.
      for (;;) {
-@@ -471,6 +572,7 @@ void Receiver::worker() {
+       clk::time_point last;
+       {
+@@ -471,6 +574,7 @@ void Receiver::worker() {
          }
          step = static_cast<int>(_sweep_step % _sweep.size());
          cur.freq = _sweep[step];
@@ -314,7 +328,7 @@ index c6653b1..bcef652 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -484,25 +586,29 @@ void Receiver::worker() {
+@@ -484,25 +588,29 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -350,7 +364,7 @@ index c6653b1..bcef652 100644
        if (++consecutive_faults >= 5) { // a retune that never succeeds is fatal, like a stream that never runs
          set_state(RxState::Error, std::string("retune to channel ") + std::to_string(ch) + " keeps failing: " + e.what(),
                    RxGaveUp::RetuneFailing);
-@@ -526,6 +632,10 @@ void Receiver::worker() {
+@@ -526,6 +634,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -361,7 +375,7 @@ index c6653b1..bcef652 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -547,10 +657,18 @@ void Receiver::worker() {
+@@ -547,10 +659,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
@@ -380,7 +394,7 @@ index c6653b1..bcef652 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -588,6 +706,7 @@ void Receiver::worker() {
+@@ -588,6 +708,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -388,7 +402,7 @@ index c6653b1..bcef652 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -608,16 +727,26 @@ void Receiver::worker() {
+@@ -608,16 +729,26 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
@@ -415,7 +429,7 @@ index c6653b1..bcef652 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -643,6 +772,10 @@ void Receiver::worker() {
+@@ -643,6 +774,10 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -426,7 +440,7 @@ index c6653b1..bcef652 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -652,12 +785,17 @@ void Receiver::worker() {
+@@ -652,12 +787,17 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -445,7 +459,7 @@ index c6653b1..bcef652 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -667,10 +805,21 @@ void Receiver::worker() {
+@@ -667,10 +807,21 @@ void Receiver::worker() {
      RxState next = RxState::Starting;
      RxGaveUp gave_up = RxGaveUp::None;
      std::string why = "stream fault (restarting): " + ss.error;
@@ -660,7 +674,7 @@ index f338067..7cc591f 100644
 +
  } // namespace wsdr
 diff --git a/src/session.cpp b/src/session.cpp
-index 81d8a5a..330ba56 100644
+index 81d8a5a..9b49993 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
 @@ -1,7 +1,9 @@
@@ -709,7 +723,7 @@ index 81d8a5a..330ba56 100644
      _s.adopt_handle(h);
      throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
    }
-@@ -135,6 +151,17 @@ void Session::open(const OpenOpts &o) {
+@@ -135,13 +151,27 @@ void Session::open(const OpenOpts &o) {
    // users own bulk-IN and want fixed gain. The switch (tuning.j3_runtime_thread, OpenIPC/devourer#498)
    // is required: the pinned devourer (external/devourer) has it, and a build without it must fail.
    cfg.tuning.j3_runtime_thread = false;
@@ -727,7 +741,18 @@ index 81d8a5a..330ba56 100644
    WiFiDriver driver(_log);
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
-@@ -161,8 +188,9 @@ void Session::open(const OpenOpts &o) {
+     throw std::runtime_error("CreateRadio failed");
+   _s.adopt_device(std::move(dev));
+-  _chip = radio()->GetAdapterCaps().chip_name;
+   radio()->InitWrite(selected(o.channel, o.bw, o.offset));
++  // fpvDROID: after the bring-up, not before it: the 8822B's caps read one byte of the EFUSE's map, and before the
++  // bring-up that is a walk of the whole EFUSE (7 control transfers a byte: 0.2-0.37 s on a Pixel 8 Pro) which the
++  // bring-up makes again for itself. After it the map is there.
++  _chip = radio()->GetAdapterCaps().chip_name;
+   _bw = o.bw;
+   _offset = o.offset;
+   // Before any streamer runs (host register traffic is only safe then). The 8822C reads it with an efuse
+@@ -161,8 +191,9 @@ void Session::open(const OpenOpts &o) {
    // 40 MS/s, a bank ships in up to 194 us in place of 181. One U2 exit in ~2400 fails and the port is reset.
    // With the bits clear the chip refuses and the link stays in U0. (A USB reset sets them again, so this goes
    // after the bring-up at every open. FINDINGS "USB 3 link sleep".)
@@ -739,7 +764,7 @@ index 81d8a5a..330ba56 100644
  }
  
  void Session::tune(int channel, int bw, int offset) {
-@@ -182,4 +210,41 @@ void Session::hop(int channel, int bw, int offset) {
+@@ -182,4 +213,41 @@ void Session::hop(int channel, int bw, int offset) {
    _offset = offset;
  }
  

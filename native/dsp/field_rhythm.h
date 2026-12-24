@@ -51,15 +51,19 @@ public:
   //          flywheel acts and begins the field itself, and one a line or two off is put right.
   enum class Signal { steady, faint, held };
   // A vertical sync found the decoder's other way, by what its half lines are (vert_sync.h), which works in noise
-  // and is known three lines after the field began: s, while in_hand is being drawn. Where a field begins now, if
-  // one does. While each line's hsync is found it comes after the start found by the broad pulses' run, or after
-  // the flywheel has begun the field, and mostly says the same: nothing. It counts where that way finds none
-  // (then it begins the fields, and with them the rhythm), and where it keeps saying otherwise: kOff in a row off
-  // the rhythm the same way, each where the standard's rhythm leads from the one before, and the fields begin
-  // where they say.
+  // and is known three lines after the field began, or by the fields before at any line: s, while in_hand is being
+  // drawn. Where a field begins now, if one does. While each line's hsync is found it comes after the start found by
+  // the broad pulses' run, or after the flywheel has begun the field, and mostly says the same: nothing. It counts
+  // where that way finds none (then it begins the fields, and with them the rhythm), and where it keeps saying
+  // otherwise: kOff in a row off the rhythm the same way, each where the standard's rhythm leads from the one before,
+  // and the fields begin where they say.
   std::optional<FieldStart> seen(FieldStart in_hand, FieldStart s, int64_t field_lines, Signal signal);
   // The step from a field of this kind to the next is known: overdue() begins the field after one.
   bool knows(int kind) const { return believed(kind); }
+  // ... and the count of lines is, too: a field after one of this kind is where the rhythm has it, as far as is known.
+  bool sure(int kind) const { return believed(kind) && !_doubt; }
+  // The source has shown a rhythm that is not the standard's.
+  bool own() const { return _plain; }
 
 private:
   static constexpr int kNear = 2, kOff = 3;

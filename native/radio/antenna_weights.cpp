@@ -4,11 +4,15 @@
 #include <algorithm>
 #include <cmath>
 
+#include "antenna_look.h"
+#include "spectrum.h"
+
 namespace kp {
 
 namespace {
 using cd = AntennaWeights::cd;
-constexpr int kN = static_cast<int>(AntennaWeights::kPoints);
+constexpr int kN = static_cast<int>(antenna_look::kPoints);
+constexpr double kStretches = antenna_look::kStretches;
 
 // (Where no figure is given, a number was chosen on two weak flights, by eye or by the bench, and nothing there hangs on it:
 // at half or twice as much the weights are the same to 25 dB and more.)
@@ -22,14 +26,16 @@ constexpr double kBandMhz = 5, kDcMhz = kDcNotchHz / 1e6;
 constexpr double kGroupMhz = 1.25, kClearMhz = 7, kClear20Mhz = 6, kReachMhz = 17, kDcNoiseMhz = 1.75, kEdge = 0.46;
 constexpr double kWideFs = 30;  // (MS/s: the rates over this are the 40)
 
-// The band's average: ~5 blocks (130 us at 40 MS/s).
-constexpr double kFollow = 0.2;
+// The band's average: ~2.5 blocks (130 us at 40 MS/s). MEASURED on simulated fades (each antenna's its own, of a strong
+// capture in the adapter's noise): twice as slow costs 0.4 to 0.8 dB where fades run at 400 to 800 Hz and gives 0.05 dB on
+// recordings that stand still.
+constexpr double kFollow = 0.36;
 // The noise's: every kLearnEvery blocks (a bank; at first every block), over kLong of those (25 ms at 40 MS/s). A look
 // with the signal kLoud times over the noise counts half, a stronger one less: its skirts are in the groups. What is
 // learned is forgotten over kForget times that long all the same: read against a wrong noise, anything looks strong.
 // (Without that a flight's first half second was combined a sample out of step.) How much noise there is in all follows
 // a look by kLevelLeast at least.
-constexpr size_t kLearnEvery = 8, kSettle = 4 * kLearnEvery;
+constexpr size_t kLearnEvery = 4, kSettle = 4 * kLearnEvery;
 constexpr double kLong = 125, kLoud = 100, kForget = 4, kLevelLeast = 0.05;
 // The noise has changed (a burst, another gain) when through some weights it is this many times what was learned, against
 // through others: from there it is learned anew, by kAnew a look.
@@ -56,21 +62,15 @@ constexpr double kDelayKnown = 0.4;
 inline double square(double x) { return x * x; }
 }  // namespace
 
-void AntennaWeights::Sum::add(v4f x) {
-  p += x * x;
-  c += x * __builtin_shufflevector(x, x, 2, 3, 0, 1);
-  d += x * __builtin_shufflevector(x, x, 3, 2, 1, 0);
-}
-
-AntennaWeights::Cov AntennaWeights::Sum::cov(double bins) const {
-  return {p[0] + p[1] + kLeastNoise * bins, p[2] + p[3] + kLeastNoise * bins, cd(c[0] + c[1], d[1] - d[0])};
+AntennaWeights::Cov AntennaWeights::cov(v4f s, double bins) {
+  return {s[0] + kLeastNoise * bins, s[1] + kLeastNoise * bins, cd(s[2], s[3])};
 }
 
 AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _carrier(carrier_hz / 1e6) {
   const double step = _fs / kN;  // MHz a bin
   for (int i = -kN / 2; i < kN / 2; i++)
     if (std::fabs(i * step - _carrier) <= kBandMhz && std::fabs(i * step) >= kDcMhz && std::abs(i) > 1)
-      _band.push_back(static_cast<uint8_t>((i + kN) % kN));
+      _bins.band.push_back(antenna_look::place_of(i));
   // the groups, from the lowest frequency up, one beside the other wherever there is room
   const bool wide = _fs > kWideFs;
   const double clear = wide ? kClearMhz : kClear20Mhz;
@@ -79,22 +79,29 @@ AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _c
     const double lo = i * step, hi = (i + size - 1) * step;
     const bool noise_alone = (hi <= _carrier - clear || lo >= _carrier + clear) && (hi <= -kDcNoiseMhz || lo >= kDcNoiseMhz);
     if (!noise_alone || std::max(-lo, hi) > kEdge * _fs || lo < _carrier - kReachMhz || hi > _carrier + kReachMhz) continue;
-    const int first = (i + kN) % kN;
-    _groups.push_back({first, first + size, (lo + hi) / 2 - _carrier, {}, {}});
+    _groups.push_back({(lo + hi) / 2 - _carrier, v4f{}, {}});
+    for (int k = i; k < i + size; k++) _bins.groups.push_back(antenna_look::place_of(k));
     i += size - 1;
   }
+  _bins.a_group = static_cast<size_t>(size);
 }
 
-void AntennaWeights::next(const Look &x) {
-  Sum band;
-  for (const auto &stretch : x) {
-    std::array<v4f, kPoints> bins;
-    _fft.run(stretch.data(), _window.data(), bins.data());
-    for (const uint8_t k : _band) band.add(bins[k]);
-    for (Group &g : _groups)
-      for (int k = g.first; k < g.end; k++) g.now.add(bins[k]);
-  }
-  _signal.toward(band.cov(static_cast<double>(_band.size() * kStretches)), _blocks > 0 ? kFollow : 1);
+void AntennaWeights::next(const cf *a, const cf *b, size_t n) {
+  Sums s;
+  antenna_look::look(a, b, n, _bins, s.data());
+  looked(s);
+}
+#if defined(__aarch64__)
+void AntennaWeights::next(const uint8_t *a, const uint8_t *b, size_t n) {
+  Sums s;
+  antenna_look::look(a, b, n, _bins, s.data());
+  looked(s);
+}
+#endif
+
+void AntennaWeights::looked(const Sums &s) {
+  _signal.toward(cov(s[0], static_cast<double>(_bins.band.size()) * kStretches), _blocks > 0 ? kFollow : 1);
+  for (size_t g = 0; g < _groups.size(); g++) _groups[g].now += s[1 + g];
   _blocks++;
   if (++_looks == kLearnEvery || _blocks <= kSettle) {
     learn_noise();
@@ -121,13 +128,13 @@ AntennaWeights::Best AntennaWeights::best(const Cov &t, const Cov &n) {
 // gain alone is nothing new.
 void AntennaWeights::learn_noise() {
   if (_groups.empty()) return;
-  const double looks = static_cast<double>(_looks), bins = _groups[0].end - _groups[0].first;  // (all are as wide)
+  const double looks = static_cast<double>(_looks), bins = static_cast<double>(_bins.a_group);
   std::array<Cov, kMostGroups> now;
   Cov all, known;
   double total = 0;
   for (size_t i = 0; i < _groups.size(); i++) {
-    now[i] = _groups[i].now.cov(bins * looks * kStretches);
-    _groups[i].now = {};
+    now[i] = cov(_groups[i].now, bins * looks * kStretches);
+    _groups[i].now = v4f{};
     total += now[i].aa + now[i].bb;
     all.add(now[i], 1), known.add(_groups[i].noise, 1);
   }
@@ -145,7 +152,7 @@ void AntennaWeights::learn_noise() {
     g.toward(now[i], rate);
     mean += std::sqrt(g.aa * g.bb);
   }
-  const double level = total * mean / (static_cast<double>(_groups.size()) * bins * looks) * static_cast<double>(_band.size());
+  const double level = total * mean / (static_cast<double>(_groups.size()) * bins * looks) * static_cast<double>(_bins.band.size());
   _level += (level - _level) * std::max(counts / _learned, kLevelLeast);
 }
 
@@ -168,7 +175,7 @@ void AntennaWeights::noise_at_carrier() {
   const bool quiet = static_cast<double>(level) >= kQuiet * static_cast<double>(_groups.size());
   // The delay is how far the coherence turns from each group to the one beside it. (Not across the carrier: over that gap
   // it may have gone round once more.)
-  const double width = _fs / kN * (_groups[0].end - _groups[0].first);
+  const double width = _fs / kN * static_cast<double>(_bins.a_group);
   cd step{}, lined_up{};
   for (size_t i = 0; i + 1 < _groups.size(); i++)
     if (_groups[i + 1].mhz - _groups[i].mhz < 1.5 * width) step += w[i] * w[i + 1] * mul(c[i + 1], std::conj(c[i]));
@@ -232,7 +239,7 @@ AntennaWeights::Reading AntennaWeights::reading() const {
   const cd wa(_w.a), wb(_w.b);
   const double sa = std::max(_signal.aa - _noise.aa, 0.), sb = std::max(_signal.bb - _noise.bb, 0.);
   // (over the whole of the stream there is as much more noise as it is wider than the band)
-  const double wide = static_cast<double>(_band.size()) / kN;
+  const double wide = static_cast<double>(_bins.band.size()) / kN;
   if (hears_noise()) {
     s.snr_a = wide * sa / _noise.aa, s.snr_b = wide * sb / _noise.bb;
     s.snr = wide * std::max(_signal.through(wa, wb) / _noise.through(wa, wb) - 1, 0.);

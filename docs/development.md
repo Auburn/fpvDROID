@@ -41,10 +41,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 
 - **Channel** — the band (Raceband, Fatshark, Boscam A / B / E, Lowband) and its eight channels. **Scan** is
   optional: it sweeps every band, marks the channels with video on them and tunes the strongest it found (or the
-  one you were on, if it found that one again). It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
-  close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes, E8 past the
-  highest. Such a transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan,
-  each one more in the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
+  one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder shows it, by
+  the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
+  close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes. Such a
+  transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan, each one more in
+  the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
   F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
   (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
   ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
@@ -141,9 +142,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   a 60th of a second old. A line with samples lost shows it too, with the switch off as well. Off saves its share of
   the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
-  signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
-  widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
-  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
+  signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
+  range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
+  learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
   default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
   signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
   mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr
@@ -190,14 +191,14 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
   the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
-  (`native/radio/antenna_weights.h`); on an LG G7's fast core it takes 28 % of the core at 40 MS/s, on a thread of its
-  own beside the demodulator's and the decoder's. Best: the cleaner antenna alone at a time, judged on an eighth of each
-  1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
-  phase carried through the change; the combiner's own work is about a third of Combine's (`kp_combiner_tests
-  --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
-  repaired whole; without it, of the path not in use only the eighth that is judged is read (but for the live SNR's
-  12 ms every half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A
-  phone that had Off saved, or the old switch off, gets Best; the switch on, Combine), tune beside the channel (keeps
+  (`native/radio/antenna_weights.h`); on an LG G7's fast core it takes 12 % of the core at 40 MS/s, on a thread of
+  its own beside the demodulator's and the decoder's. Best: the cleaner antenna alone at a time, judged on an
+  eighth of each 2048 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB,
+  the carrier's phase carried through the change; there it takes 11 %, and on a phone whose cores have no 16-bit
+  floats half of what Combine does. With Blind spot repair at work Best has both paths read and repaired whole;
+  without it, of the path not in use only the eighth that is judged is read (but for the live SNR's 12 ms every
+  half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A phone that
+  had Off saved, or the old switch off, gets Best; the switch on, Combine), tune beside the channel (keeps
   the picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
@@ -1413,7 +1414,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
     `holerun.cpp`, `hdz.sh`).
   - The analog watch lays such a bank out whole and puts noise in the holes of each path, as strong as the rest of
     it (`noise_in_holes` in `bank_holes.h`; `Radio::watch_laid_out`), once the debug recording has had the bank as it
-    came, and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
+    came (the combiner and Blind spot repair learn nothing from them: the antennas' weights were up to a dB worse for
+    the next banks), and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
     the channel filter's and the discriminator's history after each, 34 samples at most, into the next block's
     output where a hole ends the bank; `DemodBlock::holes`). With its line grid, the decoder runs on over them as
     over banks lost on the way (`FrontEnd::decode`'s stretches, `FrontEnd::lost`), the lines they cut into keeping
@@ -1751,7 +1753,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   output (`demod.cpp`, `discriminator.cpp`), with a weak signal's carrier followed ahead of that (`carrier_track.cpp`,
   by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
   (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
-  hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), the
+  hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
+  vertical sync by what its half lines are, its own or a field's folded over the fields before (`vert_sync.cpp`), the
   hold for a weak signal (`line_hold.cpp`: its lines carried by a fold of them, at their own steady period,
   `held_clock.h`) and its
   channel filter (and the colour evened out behind that filter), the levels a noisy
@@ -1775,11 +1778,11 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   when a thread falls behind: `Backlog`, `thread_queue.h`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
   combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
-  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`); when 40 MS/s gives way to 20
-  (`fallback_policy.cpp`); torn frames kept off the screen (`frame_gate.cpp`); a watch's
-  samples saved for `kp_replay` (`recording.cpp`, the debug recording);
-  Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
-  of their own, and what the log says of it (`blind_spot_repair.cpp`);
+  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the spectra
+  `antenna_look.cpp` takes of both); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off
+  the screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
+  Blind spot repair: where and when the adapter's DC filter is undone on a watch, on two combined antennas' sum or
+  each one's samples, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
@@ -2009,16 +2012,17 @@ faster than all the others and may run at its full clock; at once).
 (`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The
 chip takes a running mean off its samples, 5 to 6 us long; a carrier that comes near the stream's centre loses to
 it, and what the mean gathered decays into the picture as bands from the left edge and trails after OSD letters.
-With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back, on
-each antenna's samples, wherever the chip's DC point is within 5 MHz of the carrier (always at 20 MS/s; at 40 MS/s
-without tuning beside the channel) and the signal is strong enough for it to show. Not while the chip's own gain
-control is stepping its gain, though (only with `KP_APP_GAIN=0`): the mixer's offset steps with it, the chip's
-filter takes each such step out again, and with the filter undone it would be back in the picture (on a middling
-signal as false syncs). The stream is then left as it came until the gain has kept still for 20 ms. The log says
-what the chip's time constant measures as (it is measured on the signal, differs from adapter to adapter, and is
-not the same at every gain: what was measured at each gain is kept for it), when the gain is stepping, and
-when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
-that close wants the gain set by hand).
+With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back wherever the chip's DC
+point is within 5 MHz of the carrier (always at 20 MS/s; at 40 MS/s without tuning beside the channel) and the signal
+is strong enough for it to show; not on a USB 2 link's folded stream. Combine has it done once, on the two antennas'
+sum. Best has each antenna's samples repaired, and so has Combine while the stream is at the receiver's ceiling, where
+they are cut off, and for 10 s after (`BlindSpotRepair::next` has the whole rule). Not while the chip's own gain
+control is stepping its gain, though (only with `KP_APP_GAIN=0`): the mixer's offset steps with it, the chip's filter
+takes each such step out again, and with the filter undone it would be back in the picture (on a middling signal as
+false syncs). The stream is then left as it came until the gain has kept still for 20 ms. The log says what the chip's
+time constant measures as (it is measured on the signal, differs from adapter to adapter, and is not the same at every
+gain: what was measured at each gain is kept for it), when the gain is stepping, and when a signal is too strong for
+the adapter (its samples are clipped then: they are made up, but a transmitter that close wants the gain set by hand).
 
 **The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
 `channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and
@@ -2063,18 +2067,31 @@ clean NTSC colour 194 -> 163 and 467 -> 346 (both together -23 %), a live PAL re
 254 (-14 %), the weak flight recording 258 -> 224 and 376 -> 329 (-13 %); Cortex-A55 684 -> 474 and 1582 -> 1130
 (-29 %), 678 -> 468 and 954 -> 830 (-20 %), 903 -> 694 and 1312 -> 1130 (-18 %). These two are not timed on the
 Pixel 8 Pro.
+
 **Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
 `native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined at 40 MS/s on such a
-core, and nothing that wants the paths laid out (Blind spot repair at work, a bank with holes, the live SNR's
-reading now and then), the samples go from the bank's words as integers into a 16-bit combiner and on into the
-mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
-Best, 20 MS/s and every other machine combine in 32-bit. The weights are worked out in 32-bit floats either way, by
-a look at an eighth of the samples; the 16-bit part is each sample's own arithmetic, its rounding 60 dB or more under
-the stream (`combining_in_16_bit_floats_makes_the_32_bit_stream` in `kp_combiner_tests`, on arm64 only).
-MEASURED (2026-12-22, LG G7, `kp_combiner_tests --time`, five rounds by turns against main ff8e6643, whose weights
-took the two noises for unrelated; ns a sample, from the bank's words): Cortex-A75 5.96 -> 7.05, Cortex-A55 17.5 ->
-23.2; Best the same. (Timed with the noise's delay looked for over 61 steps; read off neighbouring groups, as it is now,
-combining takes 2 % more arm64 instructions, by qemu.) Not timed on the Pixel 8 Pro.
+core, Blind spot repair not at work (it counts in 32 bits) and nothing that wants the paths laid out (a bank with
+holes, the live SNR's reading now and then), the samples go from the bank's words into a 16-bit combiner and on into
+the mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
+Best, 20 MS/s and every other machine combine in 32-bit, by the same rules: the test
+`combining_in_16_bit_floats_makes_the_32_bit_stream` holds the one to 60 dB under the other (on an arm64 core only, where
+the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples
+has one look at the paths (`antenna_look.cpp`: 256 samples of each, as four spectra a path, all eight taken side by side)
+and one set of weights, which move in a line from block to block, in steps of 32 samples. The gain's reading looks at
+every 64th sample of each path, picked out of the words once the combiner is done with them (`look_at`, `bank_paths.h`).
+MEASURED (2026-12-23, LG G7, five rounds by turns against main 59d6bd09, ms of a core per second of 40 MS/s signal, a bank's
+words in the cache as the USB thread leaves them; streamed from memory, as a bench has them, they take 30 to 40 more):
+
+| | Cortex-A75 | Cortex-A55 |
+|---|---|---|
+| Combine, 16-bit | 250 -> 124 | 769 -> 315 |
+| Combine, 32-bit | 311 -> 238 | 1021 -> 782 |
+| Best | 135 -> 107 | |
+
+Of the first line, 36 is the gain's reading (of every 8th sample before), 5 the blocks (of 1024 before), and the rest the
+spectra side by side and the samples straight from the words. All analog work of the A75 for a strong signal 892 -> 768,
+in a deep fade 1353 -> 1232. Not timed on the Pixel 8 Pro. At 20 MS/s, with Blind spot repair on the sum in place
+of each path: 352 -> 220 on the A75 (the repair 193 -> 98), 1118 -> 687 on the A55.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 

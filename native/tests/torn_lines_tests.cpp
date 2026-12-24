@@ -245,16 +245,25 @@ struct Rule {
   TornLines torn{kFs};
   uint64_t at = 0;  // the next line's first sample
   std::function<std::vector<uint8_t>(int)> noisy;  // the marks of line(row) (Demodulated::noisy); none: not known
+  SampleRings R;                                   // the decoder's rings, and is piece i of a field's in them?
+  std::function<bool(int)> in_rings = [](int) { return false; };
   Rule() { torn.set_std(kNtsc); }
   // A field (0 or 1) of the lines line(row): how many of its rows are held
   int field(int which, const std::function<std::vector<float>(int)> &line) {
     torn.begin_field();
-    int held = 0;
+    int held = 0, piece = 0;
     for (int k = 0; k < kRows; k++) {
       const Demodulated b{.d = line(k), .noisy = noisy ? noisy(k) : std::vector<uint8_t>{}};
       const std::vector<float> &d = b.d;
-      for (size_t i = 0; i < d.size(); i += 512) torn.keep(at + i, b, i, std::min<size_t>(512, d.size() - i));
-      torn.line(k, static_cast<double>(at), static_cast<double>(d.size()), +1.f, {kTip, kBlank});
+      for (size_t i = 0; i < d.size(); i += 512) {
+        const size_t n = std::min<size_t>(512, d.size() - i);
+        const bool in = in_rings(piece++);
+        torn.keep(at + i, b, i, n, in);
+        std::vector<float> others(n);  // (what the notch chain would have put there, say: nothing like them)
+        for (size_t j = 0; j < n; j++) others[j] = j % 2 ? 99.f : -99.f;
+        R.put_raw(in ? d.data() + i : others.data(), n);
+      }
+      torn.line(k, R, static_cast<double>(at), static_cast<double>(d.size()), +1.f, {kTip, kBlank});
       held += torn.hold_row(which, k, 0);
       at += d.size();
     }
@@ -288,6 +297,28 @@ static void a_busy_picture_with_a_clean_sync_is_not_torn() {
   CHECK(clean.torn.rows_torn() == 0 && held == 0);
   for (int f = 0; f < 4; f++) noisy.field(f % 2, [&](int) { return hit(a_line(lamp), 0, 9, nz); });
   CHECK(noisy.torn.rows_torn() == 4u * kRows);
+}
+
+// The lines are read off the decoder's rings where the output is in those as it is (with the comb filter), and off a
+// ring of its own where it is not: either way the same rows are torn and held. Where it goes from the one to the other
+// in the middle of a line, that line is not measured, and is not torn for what the rings had in its place.
+static void either_ring_says_the_same() {
+  uint64_t torn[3], held[3];
+  for (int way = 0; way < 3; way++) {
+    Rule r;
+    Noise nz{0x77};
+    if (way == 1) r.in_rings = [](int) { return true; };
+    if (way == 2) r.in_rings = [](int piece) { return piece / 100 % 2 == 1; };  // (three pieces to a line)
+    for (int f = 0; f < 6; f++) r.field(f % 2, [&](int k) { return k % 40 < 3 ? hit(a_line(kGrey), 0, 40, nz) : a_line(kGrey); });
+    torn[way] = r.torn.rows_torn(), held[way] = r.torn.rows_held();
+  }
+  const bool ok = torn[0] >= 100 && held[0] >= 100 && torn[1] == torn[0] && held[1] == held[0] && torn[2] <= torn[0] &&
+                  torn[2] + 6 * 8 >= torn[0];
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  rows torn / held off its own ring %llu / %llu, off the decoder's %llu / %llu, by turns %llu / %llu\n",
+                 (unsigned long long)torn[0], (unsigned long long)held[0], (unsigned long long)torn[1],
+                 (unsigned long long)held[1], (unsigned long long)torn[2], (unsigned long long)held[2]);
 }
 
 // Interference that the discriminator's output does not show, its carrier followed (carrier_track.h), but the front end
@@ -355,6 +386,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_picture_is_never_held),
     KP_CASE(a_dropout_is_held_two_frames_at_most),
     KP_CASE(a_busy_picture_with_a_clean_sync_is_not_torn),
+    KP_CASE(either_ring_says_the_same),
     KP_CASE(a_line_known_to_be_noise_is_torn),
     KP_CASE(many_torn_rows_are_a_weak_signals),
 };
