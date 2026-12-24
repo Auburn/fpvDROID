@@ -41,9 +41,12 @@ class PhoneState(context: Context, private val log: (String) -> Unit,
     /** A line now. [now]: ms of the uptime clock. */
     fun say(now: Long) {
         saidAt = now
-        // a reading that throws must cost no more than its line
-        worker.execute { log(try { line() } catch (e: Exception) { "app: phone: not read ($e)" }) }
+        worker.execute { log("app: phone: ${text()}") }
     }
+
+    /** What such a line says, read now: files, so not on the UI's thread. */
+    // a reading that throws must cost no more than its line
+    fun text(): String = try { line() } catch (e: Exception) { "not read ($e)" }
 
     /** At each status poll of a watch or a stream test: a line when the last one is [EVERY_MS] old. */
     fun watching(now: Long) {
@@ -89,7 +92,7 @@ class PhoneState(context: Context, private val log: (String) -> Unit,
             parts += "battery saver ${if (pm.isPowerSaveMode) "on" else "off"}"
         }
         parts += clocks()
-        return "app: phone: " + parts.joinToString(", ")
+        return parts.joinToString(", ")
     }
 
     /**

@@ -1122,7 +1122,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(listOf(call("streamTest", 1, 60.0)), fake.calls("streamTest"))
         assertEquals(0, fake.count("watch"))
         advance(500)
-        assertEquals("USB test", headline)
+        assertEquals("USB check", headline)
         fake.finishStreamTest(40.0)
         advance(500)
         assertEquals(listOf(call("streamTest", 1, 60.0), call("streamTest", 2, 60.0)), fake.calls("streamTest"))

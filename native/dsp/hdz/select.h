@@ -16,8 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "resample.h"
-
 namespace hdz {
 
 // One antenna's noise floor, read where the band is empty: kFft-point spectra (Hann; 625 kHz bins at 40 MS/s) of the
@@ -52,7 +50,7 @@ class AntennaSelect {
   // Floors change slowly: read every block, they cost the PC 0.45 ns a pair (the selector's own work was 1.1)
   static constexpr int kFloorEvery = 8;
   static_assert(QuietFloor::kSpec <= BLOCK);
-  // a, b: the same `pairs` instants of each antenna as the adapter sent them (B not yet delayed), int16 I, Q.
+  // a, b: the same `pairs` instants of each antenna as the adapter sent them, int16 I, Q.
   // Leaves in `a` the receiving antenna's samples, its own offset taken out (A's is about (-9, +4) LSB and B's
   // (+4.5, +3) in the phone's recordings: a change of antenna would be a step the resampler's one running mean is
   // wrong about for milliseconds); `b` is used as scratch.
@@ -75,7 +73,6 @@ class AntennaSelect {
   // antenna t's power over its floor; 0 with no floor (none read yet, or a dead path: all zeros, no signal)
   double over(int t) const { return floor_[t].power() > 0 ? pw_[t] / floor_[t].power() : 0; }
 
-  AntennaPrep prep_;  // B lined up with A, receiving or not: a symbol sits at the same samples on both
   int fill_ = 0;      // pairs of the current block done
   int sel_ = 0;
   uint64_t switches_ = 0;

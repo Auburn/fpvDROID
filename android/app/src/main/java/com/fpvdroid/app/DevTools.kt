@@ -60,6 +60,10 @@ data class DevState(
 ) {
     /** Another capture follows [capture]. */
     val more get() = series?.goesOn == true
+    /** A capture is asked for, under way or being saved, or another follows: nothing else is begun until it is over. */
+    val capturing get() = more || capture.let {
+        it is CaptureState.Waiting || it is CaptureState.Capturing || it is CaptureState.WritingOut || it is CaptureState.Saving
+    }
 }
 
 /**
@@ -147,12 +151,9 @@ internal class DevTools(
     /** What the Developer options say of their work. */
     val state get() = DevState(saving?.state ?: captureState, logs, series, msps())
 
-    /** A capture is asked for, under way or being saved, or its series goes on: nothing else is begun until it is over. */
-    private val busy get() = asked != null || saving != null || state.more
-
-    /** Capture the next [seconds] of the watched channel, and [again] and again until [stopCapture]. Not while [busy]. */
+    /** Capture the next [seconds] of the watched channel, and [again] and again until [stopCapture]. Not while [DevState.capturing]. */
     fun startCapture(seconds: Double, again: Boolean) {
-        if (busy) return
+        if (state.capturing) return
         series = if (again) Series(seconds) else null
         capture(seconds)
     }
@@ -239,10 +240,10 @@ internal class DevTools(
 
     /**
      * The "pack" debug extra's: a recording already in the app's folder, [prefix], made into its .zip as a capture is.
-     * Not while [busy].
+     * Not while [DevState.capturing].
      */
     fun pack(prefix: String) {
-        if (busy) return engine.log("dev: ${File(prefix).name} not packed: a capture is under way")
+        if (state.capturing) return engine.log("dev: ${File(prefix).name} not packed: a capture is under way")
         series = null
         save(prefix)
     }

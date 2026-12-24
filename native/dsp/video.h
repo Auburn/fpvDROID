@@ -1,7 +1,7 @@
 // fpvDROID: analog FPV video decoder (FM composite -> 8-bit grey frames). Shared by the app and the desktop
 // tools. Grown from vtx-spike/viewer/vtxview.cpp.
 //
-//   FrontEnd fe(fs_in, shift_hz, on_frame);   // fs_in 40e6 (halfband to 20 MS/s) or 20e6
+//   FrontEnd fe(fs_in, shift_hz, on_frame);   // fs_in: 40e6, 20e6 or 5e6 (FrontEnd::takes)
 //   for (each IQ sample) fe.feed(x);
 //
 // Single-threaded: feed() and every callback run on the caller's thread.
@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "demodulated.h"
-#include "history.h"
 #include "iq_block.h"
 #include "picture_layer.h"
 #include "video_std.h"
@@ -40,7 +39,7 @@ struct LineTimes {
 // where the picture before was kept (PictureKeeper) and this one is drawn into other storage.
 struct Frame {
   const uint8_t *data;  // the picture, line 0 first: lines [0, y1) at least, the rest too unless rest says
-  int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
+  int width, height;    // kPictureWidth x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
   const uint8_t *rest = nullptr;  // the picture before, whole, for the lines from y1 down; null: they are in data
@@ -90,7 +89,7 @@ struct PictureInHand {
 };
 
 // A picture's black and white points (PictureOpts::auto_levels; picture_levels.h), in black-to-white units of the
-// sync: 0 at blanking, 1 at 2.5 sync depths above it, as the standard has them. Brightness y is drawn as
+// sync: 0 at blanking, 1 at the standard's white (VideoStd::white sync depths above it). Brightness y is drawn as
 // (y - black) * gain(); the colour as it is.
 struct BlackWhite {
   float black = 0, white = 1;
@@ -138,7 +137,6 @@ struct DecoderStats {
 };
 
 struct DecoderOpts {
-  int width = 720;
   bool fields = true;          // true: every field, line-doubled (60/50 Hz, no combing); false: woven frames
   int std_force = 0;           // 0 auto, 1 NTSC, 2 PAL
   bool force_invert = false;   // only try sync at the high-frequency end
@@ -167,11 +165,10 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
-  // In 16-bit floats where the core has the arithmetic (half.h): at 40 MS/s the mixer, the halfband and the
-  // discriminator, the channel filter at either rate, and the comb's passes over a line (line_separator.h). The
-  // discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and so does every core
-  // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
-  // compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
+  // In 16-bit floats where the core has the arithmetic (half.h): demod() (demodulator.h) and the comb's passes over a
+  // line (line_separator.h). The discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and
+  // so does every core without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit
+  // throughout, to compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
   bool half_floats = true;
 };
 
@@ -186,13 +183,12 @@ struct PictureOpts {
   //       detail is kept, with no rainbow fringes on it or on OSD text. Each line is drawn one line late
   //       (NTSC: combed with the lines next to it) or two (PAL: with the lines two away).
   //  off: a 3 MHz low-pass and a notch at the subcarrier (picture_filters.h, line_draw.h): softer, with
-  //       fringes, for less of the decoder's time (on a Pixel 8 Pro an eighth less on a clean signal, a
-  //       fifth less on a weak one).
+  //       fringes, and no cheaper: a tenth to a third more of the decoder's time on a core with 16-bit floats.
   bool comb : 1 = false;
   // Smooth lines (DecoderOpts::fields). A field is every other line of the picture; shown with each line twice
   // it has stair-stepped edges, and the two fields sit half a line apart, so the picture shimmers up and down.
   // On: each field's lines go in their own place and the lines between are interpolated along edges (edge-based
-  // line averaging), as each field ends.
+  // line averaging) and, where nothing moves, as bright as the picture before has them (Deinterlacer).
   bool smooth_lines : 1 = false;
   // Low latency (DecoderOpts::fields): each field goes out in strips, frames with about kStripRows of its lines new
   // (Frame::y0, y1), each as soon as those are drawn, instead of as one frame once the field has ended: the top of
@@ -209,7 +205,7 @@ struct PictureOpts {
   // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
   bool hold_torn : 1 = false;
   // Auto levels: the picture's black and white points at the camera's range, learned from the picture
-  // (picture_levels.h); off, black at blanking and white at 2.5 sync depths above, as the standard has them. Takes
+  // (picture_levels.h); off, black at blanking and white where the standard has it (VideoStd::white). Takes
   // effect at once: off, the standard's levels from the next line; on, the range as learned so far (learning goes on
   // only while on), eased in.
   bool auto_levels : 1 = false;
@@ -230,14 +226,16 @@ constexpr int kStripRows = 32;
 
 class AnalogDecoder;
 class ChannelFilter;
-class CarrierTrack;
-class Unfolder;
+class Demodulator;
 
 // A stream of 5 MS/s is a USB 2 link's, folded: unfold.h, in place of all of this up to the decoder.
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
 // noisy -> the carrier followed (PictureOpts::follow_carrier)] -> FM discriminator -> the decoder.
 class FrontEnd {
 public:
+  // Can a stream of so many samples a second be brought to the decoder's kDecoderFs? 40, 20 and 5 MS/s can, and fs_in
+  // below is one of these.
+  static bool takes(double fs_in);
   FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o = {}, const PictureOpts &p = {},
            PictureKeeper keep = {});
   ~FrontEnd();
@@ -250,17 +248,15 @@ public:
   // cut: how the block follows on from the one before it. out is filled anew, but for what only the caller knows of the
   // input, which is his to add: its holes and when its last sample was taken.
   void demod(const cf *x, size_t n, Demodulated &out, const StreamCut &cut = {});
-  // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so.
+  // The same of a block in either kind of floats: in 16-bit ones only where takes_halves() says so. The adapter's DC line
+  // is taken off where the block says that it is in it still.
   void demod(const IqBlock &x, Demodulated &out, const StreamCut &cut = {});
   // After a cut (Demodulated::cut) the line grid runs on over the samples lost at its period and the fields at their
   // rhythm, and the lines they cut into are not drawn: their rows keep the picture before. (The stream joined over them
   // instead, the grid moves by their length less whole lines, and the decoder finds it again a few lines later, the
-  // picture torn meanwhile.) So through the holes in the block itself. But not over what torn_by() says.
+  // picture torn meanwhile.) So through the holes in the block itself. But not over a cut that tears the picture
+  // (StreamCut::torn).
   void decode(const Demodulated &b);
-  // Whether a cut tears the picture: a gap, or more lost than kLostMostS (six fields), which is no stutter of the
-  // stream but an outage. The stream is then joined over it, and the decoder told that it may go on anywhere.
-  static constexpr double kLostMostS = 0.1;
-  bool torn_by(const StreamCut &c) const { return c.gap || static_cast<double>(c.lost) > kLostMostS * _fs_out; }
   // How many samples of discriminator output n samples of the stream make.
   size_t outputs(size_t n) const;
   // How much later than the stream its output is, s, where that is worth counting (the unfolder's half a millisecond).
@@ -271,57 +267,20 @@ public:
   // the mean the DC is taken out by, a little.)
   Demodulated::Stretch reached(size_t from, size_t to) const;
   DecoderStats stats() const;
-  double fs_demod() const { return _fs_out; }
-  // Whether any of it counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them): the mixer, the
-  // halfband and the discriminator at 40 MS/s, the channel filter where there is one. (The comb's lines go by the
-  // same option: LineSeparator.)
-  bool half() const { return _half; }
-  // Whether demod() takes samples that are 16-bit floats already: where its mixer counts in them.
-  bool takes_halves() const { return _half_demod != nullptr; }
+  // Whether demod() counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them), and so takes samples
+  // that are such already. (The comb's lines go by the same option: LineSeparator.)
+  bool takes_halves() const;
 
 private:
-  class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
-  double _fs_in, _fs_out, _shift = 0;
-  bool _decimate;
-  static constexpr int kHb = 23;   // halfband taps
-  static constexpr int kTab = 4096;  // mixer table / chunk length
-  static constexpr int kHbGroups = 4;  // the halfband takes so many groups of four outputs a pass (demod)
-  float _h[kHb];
-  std::vector<float> _tr, _ti;     // step^i, i < kTab
-  cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0};
-  std::vector<float> _wr, _wi;     // at 20 MS/s: mixed samples, with room in front for the channel filter's history
-  // At 40 MS/s: the mixed samples at the even places of the halfband's windows (_er, _ei) and half of those at the
-  // odd (_cr, _ci), each with kHb / 2 places of history in front, and the halfband's output with room in front for
-  // the channel filter's history (_yr, _yi)
-  std::vector<float> _er, _ei, _cr, _ci;
-  std::vector<float> _yr, _yi;
-  int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
-  Demodulated _fed;  // feed()'s block
-  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): demod() in them. Null: in 32-bit floats.
-  std::unique_ptr<HalfDemod> _half_demod;
-  bool _half = false;  // half()
+  float follow() const;
+  const double _shift;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
-  // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
-  // channel filter knows by it where the adapter's DC lies).
-  void set_shift(double shift_hz);
-  void tune(double hz);
-  // the steps of a demod() whatever the samples are in: as it begins, and as each chunk of them does and ends (demod.cpp)
-  float begin(size_t n, Demodulated &out, const StreamCut &cut);
-  cf next_chunk(int m, cf mean);
-  void mark(size_t at, int ny, Demodulated &out) const;
-  float to_mhz() const;
-  std::unique_ptr<Unfolder> _unfold;  // a stream of 5 MS/s: demod(). Null: any other
   std::unique_ptr<AnalogDecoder> _dec;
   std::unique_ptr<ChannelFilter> _chan;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
-  std::unique_ptr<CarrierTrack> _track;  // the carrier followed, behind that filter; null: no filter
-  // What reaches _track, with so many samples before each chunk as it wants (CarrierTrack::kKept): that reads it, or
-  // where the carrier is not followed the discriminator does, as late (I and Q; HalfDemod has its own)
-  static constexpr int kPast = 64;
-  WithHistory<float, kPast> _past_r, _past_q;
-  // The line period, samples of discriminator output, as decode() last had it (0: no lock), for demod(); and, for one
-  // block, the period the carrier is followed by (0: it is not)
+  std::unique_ptr<Demodulator> _demod;   // demod()'s half
+  // The line period, samples of discriminator output, as decode() last had it (0: no lock), for demod()
   std::atomic<float> _period{0};
-  float _follow = 0;
+  Demodulated _fed;  // feed()'s block
   Demodulated::Stretch _lost_ahead;  // the decode half: what a stretch lost in the last block had of the next one
 };
 

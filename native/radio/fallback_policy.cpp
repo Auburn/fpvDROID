@@ -4,6 +4,23 @@
 
 namespace kp {
 
+bool RateEvidence::restarted(int64_t now_ms) {
+  if (!past_grace(now_ms)) return false;
+  _restarts.push_back(now_ms);
+  while (now_ms - _restarts.front() > kWindowMs) _restarts.pop_front();
+  return static_cast<int>(_restarts.size()) >= kFaults;
+}
+
+bool RateEvidence::poll_due(int64_t now_ms) {
+  if (now_ms < _next_poll_ms) return false;
+  _next_poll_ms = now_ms + kPollMs;
+  return true;
+}
+
+LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total) {
+  return _spells.poll(now_ms, lost_total, past_grace(now_ms));
+}
+
 bool FallbackPolicy::active() const {
   std::lock_guard<std::mutex> l(_m);
   return _fb != Fallback::None;
@@ -39,51 +56,48 @@ uint64_t FallbackPolicy::late_busy(int64_t now_ms) const {
   return 0;
 }
 
-void FallbackPolicy::forget() {
+void FallbackPolicy::forget_marks() {
   _first_ms = -1;
-  _restarts.clear();
   _marks.clear();
-  _spells.reset();
+}
+
+void FallbackPolicy::new_stream(int64_t now_ms) {
+  _evidence = RateEvidence(now_ms);
+  forget_marks();
 }
 
 void FallbackPolicy::watch_started(int64_t now_ms, bool may_fall_back) {
   std::lock_guard<std::mutex> l(_m);
   _watching = true;
   _may_fall_back = may_fall_back;
-  _t0_ms = now_ms;
-  _next_poll_ms = now_ms;  // the first block of the watch gives the count to measure from
-  forget();
+  new_stream(now_ms);  // (its first block gives the count to measure from)
 }
 
 void FallbackPolicy::port_reset(int64_t now_ms) {
   std::lock_guard<std::mutex> l(_m);
-  _t0_ms = now_ms;
-  forget();
+  new_stream(now_ms);
 }
 
 void FallbackPolicy::watch_ended() {
   std::lock_guard<std::mutex> l(_m);
   _watching = false;
   _may_fall_back = true;
-  forget();
+  forget_marks();
 }
 
 // Evidence towards a fallback is only taken at 40 MS/s, in a watch that may fall back, and while falling back is still
 // allowed.
-bool FallbackPolicy::counts(double fs) const { return fs == 40e6 && _may_fall_back && !_disabled; }
+bool FallbackPolicy::counts(double fs) const { return fs == RateEvidence::kFs && _may_fall_back && !_disabled; }
 
 void FallbackPolicy::fall_back(Fallback to) {
   if (_fb != Fallback::Held) _fb = to;  // a held fallback stays held, whatever else is seen
-  forget();
+  forget_marks();
 }
 
 bool FallbackPolicy::stream_restarted(int64_t now_ms, double fs) {
   std::lock_guard<std::mutex> l(_m);
-  if (!counts(fs) || !past_grace(now_ms)) return false;
-  _restarts.push_back(now_ms);
-  while (now_ms - _restarts.front() > kWindowMs) _restarts.pop_front();
-  if (static_cast<int>(_restarts.size()) < kFaults) return false;
-  KP_LOGW("radio: 40 MS/s restarted %zu times in %lld s: watching at 20 MS/s from now on", _restarts.size(),
+  if (!counts(fs) || !_evidence.restarted(now_ms)) return false;
+  KP_LOGW("radio: 40 MS/s restarted %d times in %lld s: watching at 20 MS/s from now on", kFaults,
           static_cast<long long>(kWindowMs / 1000));
   fall_back(Fallback::Evidence);
   return true;
@@ -91,9 +105,7 @@ bool FallbackPolicy::stream_restarted(int64_t now_ms, double fs) {
 
 bool FallbackPolicy::poll_due(int64_t now_ms) {
   std::lock_guard<std::mutex> l(_m);
-  if (now_ms < _next_poll_ms) return false;
-  _next_poll_ms = now_ms + kPollMs;
-  return true;
+  return _evidence.poll_due(now_ms);
 }
 
 bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load) {
@@ -109,7 +121,7 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
   if (!counts(fs)) return false;
   using Says = LostBlocksRule::Says;
-  const Says says = _spells.poll(now_ms, lost_total, past_grace(now_ms));
+  const Says says = _evidence.lost(now_ms, lost_total);
   if (says == Says::Nothing) return false;
   const bool fall = says == Says::FallBack;
   const Mark &from = _marks.front();
@@ -129,7 +141,7 @@ void FallbackPolicy::receiver_stopped(Stopped why, bool watching, double fs) {
     // not after a held fallback: there 20 MS/s is not the worse of the two, it is all there is
     _disabled = true;
     KP_LOGW("radio: wedged at 20 MS/s after falling back from 40: no more falling back this session");
-  } else if (why == Stopped::StreamFailing && fs == 40e6 && _fb == Fallback::None) {
+  } else if (why == Stopped::StreamFailing && fs == RateEvidence::kFs && _fb == Fallback::None) {
     KP_LOGW("radio: 40 MS/s would not stream (the receiver gave up): watching at 20 MS/s from now on, also when the "
             "adapter is opened again");
     fall_back(Fallback::Held);

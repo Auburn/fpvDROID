@@ -50,25 +50,6 @@ void Fft::run(const cf *in, const float *win, cf *out) const {
   butterflies(out);
 }
 
-void Fft::run(const v4f *in, const float *win, v4f *out) const {
-  const int n = _n;  // (its own: a store into out might change _n, for all the compiler knows)
-  for (int i = 0; i < n; i++) out[_rev[i]] = in[i] * win[i];
-  for (int i = 0; i + 3 < n; i += 4) {  // (the first two stages in one: they turn by nothing or by a quarter)
-    const v4f a = out[i] + out[i + 1], b = out[i] - out[i + 1], c = out[i + 2] + out[i + 3], d = out[i + 2] - out[i + 3];
-    const v4f e = __builtin_shufflevector(d, d, 1, 0, 3, 2) * v4f{1, -1, 1, -1};
-    out[i] = a + c, out[i + 1] = b + e, out[i + 2] = a - c, out[i + 3] = b - e;
-  }
-  for (int h = 4; h < n; h <<= 1) {
-    const cf *w = &_tw[h - 1];
-    for (v4f *x = out; x < out + n; x += 2 * h)
-      for (int k = 0; k < h; k++) {
-        const v4f u = x[k], v = x[k + h], jv = __builtin_shufflevector(v, v, 1, 0, 3, 2) * v4f{-1, 1, -1, 1};
-        const v4f t = v * w[k].real() + jv * w[k].imag();  // (v turned by w: jv is v a quarter on)
-        x[k] = u + t, x[k + h] = u - t;
-      }
-  }
-}
-
 void fft_inplace(cf *x, int n) { Fft(n).run(x); }
 
 std::vector<float> hann(int n) {
@@ -146,55 +127,73 @@ float median_of(std::vector<float> v) {
   return v[v.size() / 2];
 }
 
+namespace {
+// A stretch of a spectrum's bins: from the first to one past the last.
+struct Run {
+  int from, to;
+};
+// The stretches of v over thr. A dip under it of fewer than `dip` bins ends none.
+std::vector<Run> runs_over(const std::vector<float> &v, float thr, int dip) {
+  std::vector<Run> out;
+  const int n = static_cast<int>(v.size());
+  for (int i = 0; i < n; i++) {
+    if (v[i] <= thr) continue;
+    Run r{i, i + 1};
+    for (int k = r.to; k < n && k - r.to < std::max(1, dip); k++)
+      if (v[k] > thr) r.to = k + 1;
+    out.push_back(r);
+    i = r.to;  // (not over thr: the run would hold it)
+  }
+  return out;
+}
+
+// A run's middle by its power over the floor (the noise's own left out), in bins, and its peak over the floor, dB.
+struct Weighed {
+  double middle;
+  float peak_db;
+};
+Weighed weigh(const std::vector<float> &db, const Run &r, float floor) {
+  double sw = 0, sk = 0;
+  float pk = 0;
+  for (int k = r.from; k < r.to; k++) {
+    const double p = std::max(0.0, std::pow(10.0, (db[k] - floor) / 10.0) - 1);
+    sw += p;
+    sk += p * k;
+    pk = std::max(pk, db[k] - floor);
+  }
+  return {sk / sw, pk};
+}
+}  // namespace
+
 StepSignals find_step_signals(const std::vector<float> &db, double fs, double edge_hz) {
+  // the two looks (Hump): so many dB over the floor, a dip under that narrower than so many Hz passed over
+  constexpr std::pair<float, double> kLooks[] = {{6, 0}, {4, 2e6}};
   const int n = static_cast<int>(db.size());
   const double bin = fs / n;
-  // median-smooth, then floor = lower quartile of the smoothed spectrum
-  const std::vector<float> sm = smooth_db(db, bin);
+  const auto hz = [&](double k) { return (k - n / 2) * bin; };
+  const std::vector<float> sm = passband_out(smooth_db(db, bin), fs);
   std::vector<float> sorted = sm;
   std::nth_element(sorted.begin(), sorted.begin() + n / 4, sorted.end());
   const float floor = sorted[n / 4];  // lower quartile: robust even when a wide signal fills much of the span
-  const float thr = floor + 6.f;
   StepSignals out;
-  int i = 0;
-  while (i < n) {
-    if (sm[i] <= thr) {
-      i++;
-      continue;
-    }
-    int j = i;
-    while (j < n && sm[j] > thr) j++;
-    const double f0 = (i - n / 2) * bin, f1 = (j - 1 - n / 2) * bin;
-    const double width = f1 - f0 + bin;
-    const bool lo = f0 <= -edge_hz, hi = f1 >= edge_hz;  // it runs past the bottom, the top edge
-    if (!lo && !hi && width >= kHumpMinHz && width <= kHumpMaxHz) {
-      double sw = 0, sf = 0;
-      float pk = -1e9f;
-      for (int k = i; k < j; k++) {
-        const double p = std::pow(10.0, (sm[k] - floor) / 10.0);
-        sw += p;
-        sf += p * (k - n / 2) * bin;
-        pk = std::max(pk, sm[k]);
-      }
-      out.whole.push_back(Hump{sf / sw, width, pk, pk - floor});
-    } else if (lo != hi) {
-      CutSignal c;
-      c.f0_hz = std::max(f0, -edge_hz);
-      c.f1_hz = std::min(f1 + bin, edge_hz);
-      c.cut_hi = hi;
-      std::vector<float> in;  // its bins inside the span, for their median
-      for (int k = i; k < j; k++) {
-        const double f = (k - n / 2) * bin;
-        if (f >= c.f0_hz && f < c.f1_hz) in.push_back(sm[k]);
-      }
-      if (c.f1_hz - c.f0_hz >= kHumpMinHz && !in.empty()) {
-        std::nth_element(in.begin(), in.begin() + in.size() / 2, in.end());
-        c.snr_db = in[in.size() / 2] - floor;
-        out.cut.push_back(c);
+  std::vector<Run> seen;  // by the first look: the second leaves alone what holds one of them
+  for (const auto &[over_db, dip_hz] : kLooks)
+    for (const Run &r : runs_over(sm, floor + over_db, static_cast<int>(dip_hz / bin))) {
+      const bool lo = hz(r.from) <= -edge_hz, hi = hz(r.to - 1) >= edge_hz;  // it runs past the bottom, the top edge
+      const double f0 = std::max(hz(r.from), -edge_hz), f1 = std::min(hz(r.to), edge_hz);  // what is inside
+      if (f1 - f0 < kHumpMinHz) continue;
+      if (std::any_of(seen.begin(), seen.end(), [&](const Run &s) { return s.from < r.to && r.from < s.to; })) continue;
+      seen.push_back(r);
+      if (lo != hi) {
+        std::vector<float> in;  // its bins inside, for their median
+        for (int k = r.from; k < r.to; k++)
+          if (hz(k) >= f0 && hz(k) < f1) in.push_back(sm[k]);
+        out.cut.push_back({f0, f1, hi, median_of(std::move(in)) - floor});
+      } else if (!lo && f1 - f0 <= kHumpMaxHz) {
+        const Weighed w = weigh(sm, r, floor);
+        out.whole.push_back({hz(w.middle), f1 - f0, w.peak_db});
       }
     }
-    i = j;
-  }
   return out;
 }
 
@@ -387,33 +386,14 @@ std::vector<float> BandMap::get(double lo_hz, double hi_hz, double *first_hz) co
 }
 
 std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz, double bin_hz) {
-  constexpr float kOver = 6.f;           // dB over the floor, as find_humps
-  constexpr double kMinWidth = 2e6;
-  const int n = static_cast<int>(db.size());
-  const int maxdip = std::max(1, static_cast<int>(2e6 / bin_hz));
+  constexpr float kOver = 6.f;  // dB over the floor, as find_step_signals' first look
+  constexpr double kMinWidth = 2e6, kDip = 2e6;
   std::vector<Carrier> out;
-  int i = 0;
-  while (i < n) {
-    if (db[i] <= kOver) {  // kNone too
-      i++;
-      continue;
-    }
-    int end = i + 1;  // one past the last bin over the threshold, dips of up to maxdip bins taken in
-    for (int k = end; k < n && k - end < maxdip; k++)
-      if (db[k] > kOver) end = k + 1;
-    if ((end - i) * bin_hz >= kMinWidth) {
-      double sw = 0, sk = 0;
-      float pk = kOver;
-      for (int k = i; k < end; k++) {
-        if (db[k] <= kOver) continue;  // a dip does not pull the centre
-        const double p = std::pow(10.0, db[k] / 10.0);
-        sw += p;
-        sk += p * k;
-        pk = std::max(pk, db[k]);
-      }
-      out.push_back(Carrier{(first_hz + sk / sw * bin_hz) / 1e6, (end - i) * bin_hz / 1e6, pk});
-    }
-    i = end;
+  for (const Run &r : runs_over(db, kOver, static_cast<int>(kDip / bin_hz))) {  // (kNone is not over)
+    const double width = (r.to - r.from) * bin_hz;
+    if (width < kMinWidth) continue;
+    const Weighed w = weigh(db, r, 0);
+    out.push_back({(first_hz + w.middle * bin_hz) / 1e6, width / 1e6, w.peak_db});
   }
   return out;
 }
@@ -428,7 +408,7 @@ VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool 
   r.video = s.acquisitions > 0 && s.lines > 200 && s.lock_recent > 0.6f;
   r.std_name = s.std_name;
   r.lock = s.lock_recent;
-  r.dev_mhz = 3.5f * (s.blank - s.tip);
+  r.depth_mhz = s.blank - s.tip;
   return r;
 }
 

@@ -1,6 +1,6 @@
 // fpvDROID decoder: four floats at a time (or two), by the compilers' own vector type (GCC and Clang: SSE on a PC,
 // NEON on a phone, wasm SIMD on the web alike; no intrinsics). For the loops the compilers do not make vectors of
-// themselves: filters that feed back (biquad.h), filters whose taps they would not run across outputs (demod.cpp),
+// themselves: filters that feed back (biquad.h), filters whose taps they would not run across outputs (even_fir.cpp),
 // and passes over a line or a block (line_separator.cpp, line_draw.cpp, dc_restore.cpp, radio/combine.cpp).
 #pragma once
 

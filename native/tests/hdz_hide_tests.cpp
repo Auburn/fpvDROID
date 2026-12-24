@@ -390,6 +390,41 @@ static void the_doubt_knows_a_bad_carrier() {
   CHECK(doubted < 0.02 * all);
 }
 
+// A cell's doubts know the channel at its carrier (channel.h gains_from, `share`): an echo of 0.8 puts some carriers in
+// notches of 14 dB, and their noise is raised with them. Nearly all the wrong sign bits are there, and 0.84 of them are
+// doubted (0.29 with the symbol's noise shared out alike).
+static void the_doubt_knows_a_notch() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.snr_db = 16;
+  o.echo = 0.8;
+  o.status = hdztx::vtx_byte(*o.mode);
+  hdztx::Transmitter tx(o);
+  hdz::FrontEnd fe(o.offset_hz);
+  fe.set_doubt(true);
+  Sent sent{tx};
+  double wrong = 0, wrong_doubted = 0, doubted = 0, all = 0;
+  const auto on_frame = [&](const uint8_t *cells, size_t cnt, const hdz::Mode &mode, int, int) {
+    const Sent::Match best = sent.nearest(cells, cnt, mode);
+    if (best.equal < 0.5) return;
+    const auto &s = sent.frames[size_t(best.frame)];
+    for (size_t i = 0; i < cnt && i < s.size(); i++) {
+      const bool w = ((cells[i] ^ s[i]) & 3) != 0, d = (cells[i] & hdz::kSignDoubt) != 0;
+      wrong += w, wrong_doubted += w && d, doubted += d, all++;
+    }
+  };
+  std::vector<int16_t> a(2 * 16384);
+  for (size_t done = 0; done < size_t(0.25 * hdztx::kFs); done += 16384) {
+    tx.next(a.data(), nullptr, 16384);
+    fe.push(a.data(), 16384, on_frame);
+  }
+  if (g_verbose)
+    std::printf("an echo of 0.8: %.2f %% of the cells with a wrong sign bit, %.1f %% of them doubted; %.2f %% of all doubted\n",
+                100 * wrong / all, 100 * wrong_doubted / wrong, 100 * doubted / all);
+  CHECK(all > 5e5 && wrong > 5000);
+  CHECK(wrong_doubted > 0.75 * wrong && doubted < 0.1 * all);
+}
+
 // Each carrier's noise (doubt.h CarrierNoise) is measured on its picture cells alone. Of two carriers, one has a cell
 // in every other symbol only, and in the others (a pilot's or no cell) lies far from every point (40 times the
 // symbol's noise); the other's cells run 2.25 times worse than their symbols. After 4000 symbols (kCarrierEvery is
@@ -401,17 +436,18 @@ static void the_carrier_noise_is_its_cells() {
   const float inv_mean = 100, u = 0.447f * inv_mean;  // (s2: 0.01 a cell)
   std::vector<float> z(2 * NB, 0.447f);
   std::vector<uint8_t> cell(NB, 1), c(NB);
+  const std::vector<float> share(NB, 1.0f);  // (a flat channel)
   hdz::CarrierNoise noise;
   for (int s = 0; s < 4000; s++) {
     cell[pilot] = s % 2;
     z[2 * pilot] = z[2 * pilot + 1] = cell[pilot] ? 0.447f : 0.0f;
     z[2 * bad] = 0.447f + 0.15f;
-    noise.add_doubts(z.data(), cell.data(), inv_mean, u, c.data());
+    noise.add_doubts(z.data(), cell.data(), inv_mean, u, share.data(), c.data());
   }
   std::fill(c.begin(), c.end(), uint8_t(0));
   cell[pilot] = 1;
   z[2 * pilot] = z[2 * bad] = 0.03f;
-  noise.add_doubts(z.data(), cell.data(), inv_mean, u, c.data());
+  noise.add_doubts(z.data(), cell.data(), inv_mean, u, share.data(), c.data());
   CHECK((c[NB - 1 - bad] & hdz::kSignDoubtCarrier) && !(c[NB - 1 - pilot] & hdz::kSignDoubtCarrier));
   CHECK(std::count(c.begin(), c.end(), uint8_t(0)) == NB - 1);
 }
@@ -517,6 +553,7 @@ int main(int argc, char **argv) {
   the_hides_memory();
   the_cells_doubt();
   the_doubt_knows_a_bad_carrier();
+  the_doubt_knows_a_notch();
   the_carrier_noise_is_its_cells();
   hiding_leaves_a_clean_picture();
   strips_give_the_whole_frames_pictures();

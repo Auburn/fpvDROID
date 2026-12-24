@@ -22,22 +22,31 @@ public:
   static constexpr int kSpan = 4;                   // the products are added up over 2 kSpan + 1 of them, 0.1 us apart
   static constexpr int kGrid = 4;                   // the frequency is worked out for every fourth sample
   static constexpr int kAhead = 2 * kSpan + kGrid;  // so many samples after a sample say where the carrier is there
-  static constexpr int kBefore = kAhead + 2 * kSpan + kGrid + 1;  // samples read ahead of a chunk's, no more than
+  static constexpr int kBefore = kAhead + 2 * kSpan + kGrid + 16;  // samples read ahead of a chunk's, no more than
+  static constexpr int kOver = 64;                                  // ... and after it, whatever they are
   static constexpr int kMost = CarrierStrength::kMost;             // a chunk, at most
 
   CarrierLines();
   void begin();  // there are no lines before the chunk that comes next
-  // A chunk of the stream, n samples with kBefore before them in front, whose carrier is as strong as s has it. period:
-  // of the lines, samples. freq[i], for i < n: the frequency at sample i - kAhead, turns a sample.
-  void take(const float *yr, const float *yq, int n, double period, const CarrierStrength &s, float *freq);
+  // A chunk of the stream in N's arithmetic (lanes.h), n samples, whose carrier is as strong as s has it. period: of the
+  // lines, samples. steps[i], for i < n: the frequency at sample i - kAhead, as how far the carrier turns in a sample,
+  // a whole turn being all that a Whole counts (signed). A few past n are written as well.
+  template <class N>
+  void take(IqAt<typename N::T> y, int n, double period, const CarrierStrength &s, typename N::Whole *steps);
   // n samples were lost on the way just before the chunk that comes next: the lines before it lie so much further back.
   // (Not told of it, the first lines after a hole have the carrier followed where those had it elsewhere in the line:
   // MEASURED on a signal 5 dB over the noise: 0.90 MHz off in the first line, where the others are 0.61.)
   void lost(uint64_t n, double period);
+  // The mixer moved (the channel filter with it): from the next chunk on every sample is turned back by `by` turns more
+  // than until now, and so is what the lines before had. (Left as it was, that was of another frequency, and the first
+  // lines after the move were followed by neither. MEASURED on a signal 6 dB over the noise, a move of 1.5 MHz: 0.93 MHz
+  // off in the first line, where the others are 0.50.)
+  void moved(double by);
 
 private:
   static constexpr int kRing = 2048;  // of the grid's points: more than a line of them, and than a chunk
-  static constexpr int kPiece = 256;  // ... worked out so many at a time
+  static constexpr int kPiece = 256;  // ... worked out so many at a time, and
+  static constexpr int kSpare = 16;   // ... with so many more after them, for whole vectors
   // The lines before: each counts this much of the one after it.
   static constexpr float kLines = 0.8f;
   // Where the line in hand holds one frequency for kAnewPoints points of the grid or so (3 us), and another than the
@@ -49,12 +58,13 @@ private:
   static constexpr int kAnewPoints = 15;
   static constexpr float kAnew[2] = {0.15f, 0.35f}, kSureDb[2] = {-5, -3};
 
-  void lines_before(int count, double period, float *sr, float *sq);
-  void put(int count, const float *sr, const float *sq);
+  int piece(int64_t last) const;
+  void lines_before(int count, double period);
+  void put(int count);
 
   int64_t _at = 0;  // samples taken since begin(), and those lost (less whole lines)
   // the grid's points: the next one to work out (sample kGrid times that), and how many running there have been; their
-  // sums (each twice, kRing apart, so that a stretch of them is in one piece) and their frequencies
+  // sums and their frequencies, turns a sample (each twice, kRing apart, so that a stretch of them is in one piece)
   int64_t _next = 0, _points = 0;
   std::vector<float> _sr, _sq, _f;
   float _own = 0;   // the carrier's own part of a point's sum, this chunk

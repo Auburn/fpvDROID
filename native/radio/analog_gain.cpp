@@ -11,22 +11,6 @@ const float kGrown = static_cast<float>(std::pow(10.0, AnalogGain::kRung / 20));
 
 // ------------------------------------------------------------------------------------------------ LevelReading
 
-// (A sample's power is made in a statement of its own and added in the next. Written into the sum's own statement, a
-// phone's compiler makes one fused multiply-add of the two or keeps them apart as it happens to lay the loop out, and
-// a reading's last bits went by how many samples a call was given.)
-void LevelReading::look(const std::complex<float> *iq, size_t n, Looked &to, size_t stride) {
-  float s1r = to.s1r, s1i = to.s1i, s2 = to.s2;
-  size_t looked = to.n;
-  for (size_t i = 0; i < n; i += stride, looked++) {
-    const float r = iq[i].real(), q = iq[i].imag();
-    const float power = r * r + q * q;
-    s1r += r;
-    s1i += q;
-    s2 += power;
-  }
-  to = {s1r, s1i, s2, looked};
-}
-
 // A bank's sums into each path's reading and glance, less the DC line of the reading before: over the samples looked
 // at, |x - dc|^2 adds up to the sum of |x|^2, less 2 (dc_r sum of I + dc_i sum of Q), plus n |dc|^2.
 void LevelReading::add(const Looked &a, const Looked *b, int64_t t_ms) {

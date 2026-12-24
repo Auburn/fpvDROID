@@ -299,35 +299,30 @@ static void combiner_select_is_kept_over_a_reset() {
   CHECK(!c.select() && c.take_stats().lag == 6);
 }
 
-// The two paths as the radio's banks have them (la_word), the samples made the whole numbers the ADC gives.
+// The two paths as the radio's banks have them, the samples made the whole numbers the ADC gives.
 static std::vector<uint64_t> words_of(TwoPaths &t) {
-  std::vector<uint64_t> w(t.a.size());
-  const auto whole = [](float v) { return std::clamp(std::round(v), -2048.f, 2047.f); };
-  for (size_t i = 0; i < w.size(); i++) {
-    int16_t x[2][2];  // (.cs16's: << 4)
-    for (int p = 0; p < 2; p++) {
-      cf &v = p ? t.b[i] : t.a[i];
-      v = cf(whole(v.real()), whole(v.imag()));
-      x[p][0] = static_cast<int16_t>(v.real() * 16), x[p][1] = static_cast<int16_t>(v.imag() * 16);
-    }
-    w[i] = la_word(x[0], x[1]);
+  std::vector<uint64_t> w;
+  for (size_t i = 0; i < t.a.size(); i++) {
+    w.push_back(word_of(t.a[i], t.b[i]));
+    unpack_path(0, reinterpret_cast<const uint8_t *>(&w[i]), 1, &t.a[i]);
+    unpack_path(1, reinterpret_cast<const uint8_t *>(&w[i]), 1, &t.b[i]);
   }
   return w;
 }
 static const uint8_t *bytes(const uint64_t *w) { return reinterpret_cast<const uint8_t *>(w); }
 
-// Fetching its paths from a bank's words a block at a time, the combiner makes the stream it makes of them laid out, to
+// From a bank's words, unpacked a block at a time, the combiner makes the stream it makes of the paths laid out, to
 // the bit: with the paths in step and apart either way (the leading one delayed across blocks and calls), combining and
 // in select mode, over calls of a bank and of odd lengths down to a sample, and across a cut().
-static void combiner_fetching_its_paths_makes_the_same_stream() {
+static void combiner_from_a_banks_words_makes_the_same_stream() {
   static constexpr size_t kSizes[] = {kBank, kBank, 5000, 1, 1000, 37, kBank, 8, 1029, 3, 11, kBank};
   for (const int lead : {0, 5, -2})
     for (const bool select : {false, true}) {
       TwoPaths t = two_paths(kVerdict + 40 * kBank, lead, false, 40 + lead);
       const std::vector<uint64_t> w = words_of(t);
-      Combiner laid({40e6, 0}), fetching({40e6, 0});
+      Combiner laid({40e6, 0}), from_words({40e6, 0});
       laid.reset({40e6, 0}, select);
-      fetching.reset({40e6, 0}, select);
+      from_words.reset({40e6, 0}, select);
       std::vector<cf> a(kBank);
       IqBlock out;
       bool same = true;
@@ -337,71 +332,49 @@ static void combiner_fetching_its_paths_makes_the_same_stream() {
         const size_t n = at < kVerdict + kBank ? kBank : kSizes[call % std::size(kSizes)];
         if (call % 29 == 28) {
           laid.cut();
-          fetching.cut();
+          from_words.cut();
           at += kBank / 2;
           if (at + kBank > t.a.size()) break;
         }
         std::copy(t.a.begin() + at, t.a.begin() + at + n, a.begin());
         laid.process(a.data(), t.b.data() + at, n);
-        BankPaths paths(bytes(&w[at]), n);
-        fetching.process(paths, n, false, out);
+        from_words.process(bytes(&w[at]), n, false, out);
         same = same && !out.half && out.size() == n && std::memcmp(a.data(), out.iq.data(), n * sizeof(cf)) == 0;
         at += n;
       }
       CHECK(same);
-      const Combiner::Stats sl = laid.take_stats(), sf = fetching.take_stats();
+      const Combiner::Stats sl = laid.take_stats(), sf = from_words.take_stats();
       CHECK(sl.lag == lead && sf.lag == lead && sf.lag_measured);
       CHECK(sl.snr_c_db == sf.snr_c_db && sl.b_share == sf.b_share && sl.coherence == sf.coherence);
     }
 }
 
-// A bank's words as its two paths (BankPaths): each path's samples as la_iq reads them, whatever is in the words' top
-// 16 bits, one path as floats and both as integers; and what the gain's watch reads of them, every kStride-th sample
-// once, whatever is fetched twice or not at all: the sums of the bank looked through at once, to the last bit.
+// A bank's words as its two paths: each path's samples as la_iq reads them, whatever is in the words' top 16 bits, and
+// a word made of two samples reads as those; and what the gain's watch reads of them, every kStride-th sample.
 static void a_banks_words_as_its_two_paths() {
   std::mt19937_64 rng(5);
   std::vector<uint64_t> w(kBank);
   for (uint64_t &x : w) x = rng();
   const int16_t least[2] = {-32768, -32768}, most[2] = {32752, 32752};  // (12 bits, << 4)
-  w[8] = la_word(least, most), w[17] = la_word(most, least), w[40] = 0, w[80] = ~uint64_t(0);
+  w[64] = la_word(least, most), w[17] = la_word(most, least), w[128] = 0, w[192] = ~uint64_t(0);
   std::vector<cf> path[2];
-  LevelReading::Looked want[2];
   for (int p = 0; p < 2; p++) {
     for (const uint64_t x : w) {
       int16_t iq[2];
       la_iq(x, p, iq);
       path[p].push_back(cf(iq[0] / 16, iq[1] / 16));
     }
-    LevelReading::look(path[p].data(), kBank, want[p]);
-  }
-  const auto read_right = [&](BankPaths &b) {
-    bool ok = true;
-    for (int p = 0; p < 2; p++) {
-      const LevelReading::Looked &l = b.looked(p);
-      ok = ok && l.n == want[p].n && l.s1r == want[p].s1r && l.s1i == want[p].s1i && l.s2 == want[p].s2;
-    }
-    return ok;
-  };
-  std::vector<cf> out(kBank);
-  BankPaths floats(bytes(w.data()), kBank);
-  floats.fetch(1, 12, 1024, out.data());
-  CHECK(std::equal(out.begin(), out.begin() + 1024, path[1].begin() + 12));
-  floats.fetch(0, 0, kBank, out.data());
-  CHECK(out == path[0]);
-  CHECK(read_right(floats));
-  BankPaths ints(bytes(w.data()), kBank);
-  ints.fetch(0, 0, 1048, out.data());  // (as the combiner's look for the time offset does, ahead of the blocks)
-  std::vector<int16_t> x[4];
-  for (auto &v : x) v.resize(kBank);
-  for (size_t at = 0; at < kBank; at += Combiner::kBlock) {
-    int16_t *const to[4] = {&x[0][at], &x[1][at], &x[2][at], &x[3][at]};
-    ints.fetch_both(at, Combiner::kBlock, to);
+    std::vector<cf> out(kBank);
+    unpack_path(p, bytes(w.data()), kBank, out.data());
+    CHECK(out == path[p]);
+    LevelReading::Looked want;
+    for (size_t i = 0; i < kBank; i += LevelReading::kStride) want.add(path[p][i]);
+    const LevelReading::Looked l = look_at(p, bytes(w.data()), kBank);
+    CHECK(l.n == kBank / LevelReading::kStride && l.s1r == want.s1r && l.s1i == want.s1i && l.s2 == want.s2);
   }
   bool same = true;
-  for (size_t i = 0; i < kBank; i++)
-    same = same && cf(x[0][i], x[1][i]) == path[0][i] && cf(x[2][i], x[3][i]) == path[1][i];
-  CHECK(same);
-  CHECK(read_right(ints));
+  for (size_t i = 0; i < kBank; i++) same = same && word_of(path[0][i], path[1][i]) == (w[i] & 0xFFFFFFFFFFFF);
+  CHECK(same && word_of(cf(3000, -3000), cf(0.4f, -0.6f)) == word_of(cf(2047, -2048), cf(0, -1)));
 }
 
 // The tests below are of combining in 16-bit floats, which only an arm64 core that has them does.
@@ -410,18 +383,14 @@ static bool counts_in_halves() {
   std::printf("combining in 16-bit floats: not tested, this core has none\n");
   return false;
 }
-static cf sample_of(const IqBlock &x, size_t i) {
-#if defined(__aarch64__)
-  if (x.half) return cf(half::to32(x.r[i]), half::to32(x.i[i]));
-#endif
-  return x.iq[i];
-}
 
 // Combining in 16-bit floats (an arm64 core that has them) makes the stream combining in 32-bit floats makes, but for
-// each sample's rounding: 60 dB under the stream and more in the middle block and 58 in any (66 and 59 as measured). The
-// weights are the same, worked out in 32-bit floats either way. Of strong paths, weak ones, paths that jump up and down
-// 40 dB, a carrier past the ADC's range, and with one path or both silent; the paths in step and apart either way; calls of
-// a bank and of less; across a cut(); and with every fifth call made the 32-bit way, as the radio's are when something wants the paths laid out.
+// each sample's rounding: 60 dB under the stream and more in the middle block and 58 in any (67 and 61 as measured), once
+// what a block as a whole is larger and turned by is taken off: the look at the paths is in 16-bit floats too, and its
+// weights up to 2 parts in a thousand from the others. Of strong paths, weak ones, paths that jump up and down 40 dB, a
+// carrier past the ADC's range, and with one path or both silent; the paths in step and apart either way; calls of a bank
+// and of less; across a cut(); and with every fifth call made the 32-bit way, as the radio's are when something wants the
+// paths laid out.
 static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
   if (!counts_in_halves()) return;
   const auto jumps = [](size_t i) { return i / 3000 % 3 ? 10.f : 1000.f; };
@@ -450,6 +419,7 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
     IqBlock x, y;
     std::vector<double> under, under_turns;
     bool finite = true, kinds = true;
+    double off = 0;  // the most a block as a whole is off
     size_t call = 0;
     for (size_t at = 0; at + kBank <= w.size(); call++) {
       const size_t n = at < kVerdict + kBank ? kBank : kSizes[call % std::size(kSizes)];
@@ -459,20 +429,22 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
         if (at + kBank > w.size()) break;
       }
       const auto run = [&](Combiner &c, bool halves, IqBlock &to) {
-        BankPaths p(bytes(&w[at]), n);
-        c.process(p, n, halves, to);
+        c.process(bytes(&w[at]), n, halves, to);
         kinds = kinds && to.half == halves && to.size() == n;
       };
       run(c32, false, x);
       const auto held = [&](std::vector<double> &to) {  // y against x, a block at a time
         for (size_t b = 0; b < n; b += Combiner::kBlock) {
-          double e = 0, s = 0;
+          double yy = 0, xx = 0;
+          std::complex<double> yx{};
           for (size_t j = b; j < std::min(n, b + Combiner::kBlock); j++) {
-            const cf v = sample_of(y, j);
-            e += std::norm(v - x.iq[j]), s += std::norm(x.iq[j]);
-            finite = finite && std::abs(v) < 1e5f;
+            const std::complex<double> v(sample_of(y, j)), u(x.iq[j]);
+            yy += std::norm(v), xx += std::norm(u), yx += v * std::conj(u);
+            finite = finite && std::abs(v) < 1e5;
           }
-          to.push_back(e > 0 ? 10 * std::log10(s / e) : 200);
+          const double e = xx > 0 ? yy - std::norm(yx) / xx : yy;
+          if (xx > 0) off = std::max(off, std::abs(yx / xx - 1.));
+          to.push_back(e > 1e-12 * yy ? 10 * std::log10(yy / e) : 200);
         }
       };
       run(c16, true, y);
@@ -486,15 +458,15 @@ static void combining_in_16_bit_floats_makes_the_32_bit_stream() {
       std::sort(u->begin(), u->end());
       const double middle = (*u)[u->size() / 2], worst = (*u)[0];
       const Combiner::Stats b = c->take_stats();
-      const bool ok = finite && kinds && ((middle >= 60 && worst >= 58) || (k.silent_a && k.silent_b)) && a.lag == b.lag &&
+      const bool ok = finite && kinds && off < 0.005 && ((middle >= 60 && worst >= 58) || (k.silent_a && k.silent_b)) && a.lag == b.lag &&
                       a.lag_measured == b.lag_measured && std::abs(a.snr_a_db - b.snr_a_db) < 0.2 &&
                       std::abs(a.snr_b_db - b.snr_b_db) < 0.2 && std::abs(a.b_share - b.b_share) < 0.005 &&
                       std::abs(a.coherence - b.coherence) < 0.001;
       CHECK(ok);
       if (!ok || std::getenv("KP_TEST_VERBOSE"))
-        std::printf("combining in 16-bit floats, %s%s: middle block %.1f dB under the stream, worst %.1f; SNR A %.2f "
-                    "(%.2f) B %.2f (%.2f), share %.4f (%.4f), lag %d (%d)\n",
-                    k.name, c == &turns ? ", by turns" : "", middle, worst, b.snr_a_db, a.snr_a_db, b.snr_b_db,
+        std::printf("combining in 16-bit floats, %s%s: middle block %.1f dB under the stream, worst %.1f, as a whole %.4f off; "
+                    "SNR A %.2f (%.2f) B %.2f (%.2f), share %.4f (%.4f), lag %d (%d)\n",
+                    k.name, c == &turns ? ", by turns" : "", middle, worst, off, b.snr_a_db, a.snr_a_db, b.snr_b_db,
                     a.snr_b_db, b.b_share, a.b_share, b.lag, a.lag);
     }
     if (!k.silent_a) CHECK(a.lag == k.lead || k.silent_b);
@@ -528,9 +500,8 @@ static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
       bool finite = true;
       for (size_t at = 0; at < kEnd; at += kBank) {
         if (at == kRead) c32.take_stats(), c16.take_stats();
-        BankPaths p32(bytes(&w[at]), kBank), p16(bytes(&w[at]), kBank);
-        c32.process(p32, kBank, false, x);
-        c16.process(p16, kBank, true, y);
+        c32.process(bytes(&w[at]), kBank, false, x);
+        c16.process(bytes(&w[at]), kBank, true, y);
         for (size_t i = 0; i < kBank; i++) finite = finite && std::abs(sample_of(y, i)) < 1e5f;
       }
       const Combiner::Stats a = c32.take_stats(), b = c16.take_stats();
@@ -600,10 +571,7 @@ static void time_combiner() {
     double best = 1e9;
     for (int round = 0; round < 5; round++) {
       const auto t0 = std::chrono::steady_clock::now();
-      for (size_t at = 0; at + kBank <= w.size(); at += kBank) {
-        BankPaths p(bytes(&w[at]), kBank);
-        c.process(p, kBank, halves, out);
-      }
+      for (size_t at = 0; at + kBank <= w.size(); at += kBank) c.process(bytes(&w[at]), kBank, halves, out);
       best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
     std::printf("combiner combine, words to %s floats %.2f ns a sample, %.1f %% of a core at 40 MS/s\n",
@@ -637,6 +605,31 @@ static void combiner_reads_a_usb2_links_stream() {
   }
 }
 
+// ... and by the same rule in either mode: after a step of the gain (the stream 12 dB larger from one sample to the next,
+// its noise and all) Combine's reading of an antenna is as far off as Best's, and as soon right again.
+static void combiner_reads_a_usb2_links_stream_as_best_does() {
+  constexpr size_t kStep = 20 * kBank, kNear = 5 * kBank;  // (20 blocks after it)
+  TwoPaths t = two_paths(2 * kStep, 0, false, 22, [](size_t) { return 240.f; }, [](size_t) { return 130.f; });
+  for (size_t i = kStep; i < t.a.size(); i++) t.a[i] *= 4, t.b[i] *= 4;
+  Combiner::Stats near[2], after[2];
+  for (const bool best : {false, true}) {
+    Combiner c({5e6, 1.9e6});
+    c.reset({5e6, 1.9e6}, best);
+    feed(c, t, 0, kStep);
+    c.take_stats();
+    feed(c, t, kStep, kStep + kNear);
+    near[best] = c.take_stats();
+    feed(c, t, kStep + kNear);
+    after[best] = c.take_stats();
+  }
+  if (std::getenv("KP_TEST_VERBOSE"))
+    std::printf("after a step of the gain: A %.1f, B %.1f dB (Best %.1f, %.1f), later %.1f, %.1f (%.1f, %.1f)\n", near[0].snr_a_db,
+                near[0].snr_b_db, near[1].snr_a_db, near[1].snr_b_db, after[0].snr_a_db, after[0].snr_b_db, after[1].snr_a_db,
+                after[1].snr_b_db);
+  CHECK(std::abs(near[0].snr_a_db - near[1].snr_a_db) < 0.5 && std::abs(near[0].snr_b_db - near[1].snr_b_db) < 0.5);
+  CHECK(std::abs(after[0].snr_a_db - after[1].snr_a_db) < 0.5 && std::abs(after[0].snr_b_db - after[1].snr_b_db) < 0.5);
+}
+
 int main(int argc, char **argv) {
   if (argc > 1 && std::strcmp(argv[1], "--time") == 0) {
     time_combiner();
@@ -650,10 +643,11 @@ int main(int argc, char **argv) {
       KP_CASE(combiner_first_verdict_is_not_held_to_the_start),
       KP_CASE(combiner_on_a_weak_signal_uses_the_path_with_the_carrier),
       KP_CASE(combiner_reads_a_usb2_links_stream),
+      KP_CASE(combiner_reads_a_usb2_links_stream_as_best_does),
       KP_CASE(combiner_select_takes_the_cleaner_path),
       KP_CASE(combiner_select_lines_the_paths_up),
       KP_CASE(combiner_select_is_kept_over_a_reset),
-      KP_CASE(combiner_fetching_its_paths_makes_the_same_stream),
+      KP_CASE(combiner_from_a_banks_words_makes_the_same_stream),
       KP_CASE(a_banks_words_as_its_two_paths),
       KP_CASE(combining_in_16_bit_floats_makes_the_32_bit_stream),
       KP_CASE(combining_in_16_bit_floats_after_a_strong_carrier_is_gone),

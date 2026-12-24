@@ -4,7 +4,7 @@
 #   scripts/phone.sh pair IP:PAIRPORT CODE   once: Developer options > Wireless debugging > Pair with code
 #   scripts/phone.sh connect IP:PORT         each session (the port shown on the Wireless debugging screen)
 #   scripts/phone.sh install                 build + install the debug APK
-#   scripts/phone.sh usbtest                 40 MS/s 60 s + 20 MS/s 60 s stream test, then scan/watch; pulls logs
+#   scripts/phone.sh usbtest                 the USB check (40 MS/s 60 s + 20 MS/s 60 s), then scan/watch; pulls logs
 #   scripts/phone.sh run                     start normally (scan, list, watch)
 #   scripts/phone.sh logs [NAME]             pull fpvdroid.log + logcat into logs/<date>-NAME/
 set -euo pipefail
@@ -41,7 +41,7 @@ case "${1:-}" in
     adb shell am force-stop $PKG
     adb shell am start -n $PKG/.MainActivity --es mode usbtest
     echo "Running the USB test (~2.5 min). If the phone asks to allow fpvDROID to use the adapter, tap OK"
-    echo "(tick 'always' if offered). Keep the VTX powered on R4 if you can: decoding starts after the test."
+    echo "(tick 'always' if offered). It decodes meanwhile as a watch does, tuned to R4 (5769 MHz)."
     for i in $(seq 1 40); do
       sleep 5
       line=$(adb shell cat "$APP_LOG" 2>/dev/null | grep -E "test: result|usbtest: all done|open failed|error:" | tail -1 || true)

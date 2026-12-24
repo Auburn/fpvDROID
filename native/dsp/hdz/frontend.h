@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "channel.h"
@@ -16,7 +17,10 @@
 #include "mode.h"
 #include "mrc.h"
 #include "resample.h"
+#include "samples.h"
+#include "sequences.h"
 #include "skip_count.h"
+#include "symbol.h"
 #include "symbol_kind.h"
 
 namespace hdz {
@@ -55,7 +59,7 @@ inline constexpr int kLook = (kWindow + kGainSymbols) / 2 - 1;
 // antenna.
 struct EqIn {
   enum Kind : uint8_t { Symbol, Lock, Unlock, Moved };
-  static constexpr int NB = 889;  // carriers -444 .. 444
+  static constexpr int NB = kBand;  // the band's carriers, from the lowest up
   Kind kind;
   uint8_t ph;     // its pilot phase: the quarter of the comb its scattered pilots are on
   uint8_t heard;  // by antenna (bit 0: the first), whether it was received (FrontEnd::kHeard); 0: it is lost
@@ -64,6 +68,7 @@ struct EqIn {
   union { std::complex<float> band[NB]; };  // (a union: EqIn())
   float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
+  SharedNoise shared;  // two antennas: what is the same noise on both (mrc.h)
   union { std::complex<float> band_b[NB]; };
   // Nothing set: 14 kB, 25 600 a second. The bands are each a union's member because an
   // array of std::complex is zeroed when it is made (its constructor's), and a union's member is not made at all: as
@@ -80,11 +85,6 @@ void placeholders(int16_t *iq, size_t n, uint32_t &seed);
 // fork's number, not measured here). A longer hole is left a hole: the front end finds the symbols again by itself
 // (move_window, or a new lock).
 constexpr size_t kLostMost = 16 * 8192;
-// The corner of the adapter's DC filter (the 8812BU's DC canceller, a high pass of one pole at the samples' 0 Hz), for
-// FrontEnd's dc_corner_hz: 28 kHz, MEASURED at 0 dB of gain with an RF probe (2026-12-18 and 19: an HDZero VTX on R5
-// beside the adapter, tuned 5805 MHz against 5800, the PSD's window in the one-pole fit): 27 to 30 kHz on both paths,
-// the same on the raw ADC samples as after the receive chain and at every RF width (the filter is in the analog chain).
-constexpr double kDcCornerHz = 28e3;
 
 class FrontEnd {
  public:
@@ -93,12 +93,11 @@ class FrontEnd {
   // end). A whole frame at once (rows 0 to mode.rows: its picture stream), or in strips (set_strips).
   using FrameFn = std::function<void(const uint8_t *cells, size_t n_cells, const Mode &mode, int row0, int row1)>;
   // offset_hz: where the carrier sits in the input. antennas: 1, or 2 for the adapter's two paths
-  // combined carrier by carrier (every push then takes the second antenna's samples too, as AntennaPrep leaves
-  // them: same count, lined up with the first's).
+  // combined carrier by carrier (every push then takes the second antenna's samples too: the same count, of the same
+  // instants).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
-  // dc_corner_hz: the corner of the DC filter the samples came through, which the equalizer takes out of the carriers
-  // near the samples' 0 Hz (channel.h AdapterDc): the adapter's is kDcCornerHz; 0: none to take out (samples that never
-  // went through the adapter).
+  // dc_corner_hz: the corner of the DC filter the samples came through, which its resamplers undo (resample.h: the
+  // adapter's is kDcCornerHz); 0: none to undo (samples that never went through the adapter).
   explicit FrontEnd(double offset_hz = -1.98e6, int antennas = 1, Band band = Band::Wide, double dc_corner_hz = 0);
   // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
   // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
@@ -119,14 +118,14 @@ class FrontEnd {
   // The same after the resampler: the band's samples (27 MS/s, 17 narrow) with the carrier at 0 Hz, as a Resampler of
   // the band writes them (so the resampler can run on another thread). A front end fed only this way never uses its
   // own resampler.
-  void push_resampled(const std::complex<float> *y, size_t n, const FrameFn &on_frame, const std::complex<float> *y_b = nullptr);
+  void push_resampled(const Samples &y, const FrameFn &on_frame, const Samples *y_b = nullptr);
   // push_resampled's two halves, for two threads: push_sync does everything up to the channel window and appends
   // each symbol to `out` instead of equalizing it; equalize takes the batches in the same order (on one other
   // thread) and gives the frames. It reads a symbol's band again until kWindow more have come, so it keeps the batch until
   // then; the batches it is done with are appended to `done`, for reuse. equalize_gap: batches were lost on the way.
   // A front end fed by push_sync is only ever fed that way; status() belongs to push_sync's thread.
-  // lost: the samples are placeholders for lost ones (push_lost; the caller made them, through its resampler).
-  void push_sync(const std::complex<float> *y, size_t n, std::vector<EqIn> &out, const std::complex<float> *y_b, bool lost);
+  // lost: which of the samples are placeholders for lost ones (push_lost; the caller made them, through its resampler).
+  void push_sync(const Samples &y, std::vector<EqIn> &out, const Samples *y_b, LostSpan lost);
   int antennas() const { return ants_; }
   // Low latency: a frame's rows go to on_frame every `rows` of them, with the symbol that completes them, and what is
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
@@ -150,7 +149,7 @@ class FrontEnd {
  private:
   using cf = std::complex<float>;
   // push_resampled, and what push_lost and push_sync's `lost` come to: the samples into the ring, placeholders noted
-  void samples(const cf *y, size_t n, const FrameFn &on_frame, const cf *y_b, bool lost);
+  void samples(const Samples &y, const FrameFn &on_frame, const Samples *y_b, LostSpan lost);
   void run(const FrameFn &on_frame);
   bool acquire();
   // (prefix.cpp from here to prefix_move)
@@ -181,6 +180,7 @@ class FrontEnd {
   struct Equalized {
     float err;       // of the cells every pilot phase carries: their squared error to the nearest point, summed ...
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
+    Sequence sequence;           // the known symbol without cells it is, if it is one
   };
   void work_out_gains(const EqIn &last);
   Equalized equalize_symbol(const EqIn &in);  // into eq_: its cells as they were sent, their mean power 1
@@ -202,7 +202,7 @@ class FrontEnd {
   bool lost_cells(int k, int ph, const Equalized &e);
   Rows end_short();
   // (frames.cpp from here to mode_changed)
-  void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
+  void start_frame(uint64_t s, bool header_ends);  // a frame begins, at its header or on schedule
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
@@ -215,7 +215,9 @@ class FrontEnd {
   void eq_apply(EqIn::Kind k, uint32_t n = 0);
   void unlock();
 
-  static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
+  static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads ...
+  // ... and the first of them again after the last: the most read in a row (prefix_sums)
+  static constexpr uint64_t REACH = SymbolMath::kPrefix * T + N;
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
   static constexpr int ACQ_SYMS = 200;       // symbols a lock's cp_start averages (ofdm.symbols)
   // A symbol was not received when its samples are push_lost's, or when it has less signal than noise (its carriers'
@@ -231,7 +233,8 @@ class FrontEnd {
   const double offset_hz_;
   const int ants_;               // antennas: per-antenna state below is [antenna]
   Resampler rs_, rs_b_;
-  std::vector<cf> rs_out_, rs_out_b_, ring_[2];
+  const std::unique_ptr<SymbolMath> math_;  // (it keeps the symbol under way after its FFT)
+  Samples rs_out_, rs_out_b_, ring_[2];
   uint64_t ny_ = 0;              // samples received (after the resampler)
   uint64_t acq_from_ = 0;        // where the next acquisition attempt reads from
 
@@ -252,9 +255,7 @@ class FrontEnd {
   float ph_votes_[4] = {};       // votes for the pilot cycle's offset
   float noise_[2] = {};          // power on the empty centre carriers, a running mean
   float level_[2] = {};          // power over the band of the symbols received, a running mean
-  std::vector<cf> fft_buf_, eq_;
-  std::vector<float> fr_, fi_, tr_[2], ti_[2];  // one symbol, real and imaginary parts apart: before and after the FFT
-  std::vector<float> cr_, ci_;            // a ramp of rotations
+  std::vector<cf> eq_;
   std::vector<double> pow_bins_;
 
   uint64_t last_frame_sym_ = 0;  // symbol that completed the last frame the sync side saw counted (or 0 at lock)
@@ -263,15 +264,14 @@ class FrontEnd {
 
   // the equalizer's side from here on (under push_sync, equalize's thread), with eq_ above
   // frames
-  SymbolKinds kinds_;    // which symbols are picture symbols, which of the header's kind
-  int special_run_ = 0;  // symbols of the header's kind in a row
+  SymbolKinds kinds_;  // which symbols are picture symbols, which of the header's kind
   struct Seen {
     const EqIn *in;  // null: none (since a lock, an unlock or a gap)
     uint64_t sym;
   };
   Seen seen_[kWindow] = {};                 // the last kWindow symbols' EqIn, by sym: the channel window
   std::deque<std::vector<EqIn>> held_;      // equalize: the batches those are in
-  uint64_t gains_to_ = 0;                   // the first symbol chan_ (and mrc_) is not for
+  uint64_t gains_to_ = 0;                   // the first symbol chan_ and gains_ are not for
   bool in_frame_ = false;
   bool doubt_ = false;                      // set_doubt (in what was padding: the members after it stay where they were)
   uint64_t frame_start_ = 0;
@@ -294,8 +294,10 @@ class FrontEnd {
   uint64_t told_packets_ = 0;           // the data link's packets when the VTX's status was last looked at
   uint64_t last_start_ = 0;
   bool seen_start_ = false;
-  // each antenna's, as channel_gain leaves it, kept between the symbols that share it (zeros until it is first heard)
+  // each antenna's channel and gains, kept between the symbols that share them (zeros until it is first heard)
   Channel chan_[2] = {};
+  Gains gains_[2] = {};
+  float share_[Channel::N] = {};  // how much of a symbol's noise each carrier's cells have (channel.h)
   std::vector<uint8_t> cells_;
   size_t n_cells_ = 0;
   // Cells past the stream's end a frame may hold until count_ has settled it: a symbol too many taken puts as many
@@ -332,16 +334,17 @@ class FrontEnd {
   // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
   // doubts are first asked for: without them nothing is where it was not)
   CarrierNoise carriers_;
-  // Two antennas: the gains with the antennas' weights in them, worked out with the gains (equalizer's side; here at
-  // the end, so that the members above stay where they were)
-  Mrc mrc_ = {};
+  // Two antennas: their weights, worked out with the gains (equalizer's side; here at the end, so that the members above
+  // stay where they were), and the noise they share (sync side)
+  Mrc mrc_;
+  SharedNoiseMeter shared_;
   // The runs of placeholders lately pushed (samples()), in samples as ny_ counts them (sync side; here at the end, as
   // the two above)
   LostRuns lost_;
   // The frame's count of symbols passed over, which puts a misjudged symbol right before the frame is whole
   // (equalizer's side)
   SkipCount count_;
-  const float dc_q_;  // dc_corner_hz in carriers (channel.h AdapterDc::q)
+  float slope_ = 0;   // the slope the next symbol's continual pilots are expected to have (sync side; pilots.h)
 };
 
 }  // namespace hdz

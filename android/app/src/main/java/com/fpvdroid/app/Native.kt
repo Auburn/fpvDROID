@@ -128,8 +128,8 @@ interface Engine {
 
 /**
  * The decoder's picture switches (PictureOpts in native/dsp/video.h). [comb]: the picture's colour told from its
- * brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU). [holdTorn]: a line torn by
- * interference, or lost in a dropout, shown as the picture before had it (two frames at most; a little more decode CPU).
+ * brightness by a comb over three lines (sharper, no rainbow fringes). [holdTorn]: a line torn by interference, or lost
+ * in a dropout, shown as the picture before had it (two frames at most; a little more decode CPU).
  * [noiseFilter]: a signal's noise taken out of the picture's level parts, colour and brightness (with the comb filter;
  * more decode CPU while the signal is noisy). [weakSignal]: a weak signal's carrier followed ahead of the discriminator
  * (native/dsp/carrier_track.h): shapes come out of the static, some fine detail goes (more CPU while the signal is

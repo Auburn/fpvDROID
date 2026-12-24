@@ -13,7 +13,7 @@ double overlap(double a0, double a1, double b0, double b1) { return std::min(a1,
 
 std::vector<double> ScanPlan::plan() {
   std::vector<double> p;
-  for (double c = 5652e6; c <= 5940e6; c += kStep) p.push_back(c);
+  for (double c = 5652e6; c <= 5952e6; c += kStep) p.push_back(c);
   for (double c = 5370e6; c <= 5630e6; c += kStep) p.push_back(c);
   return p;
 }
@@ -25,13 +25,11 @@ std::vector<double> ScanPlan::hz_of(const std::vector<Extra> &extra) {
 }
 
 std::vector<double> ScanPlan::start() {
-  _plan = plan();
-  _at = 0;
   _owed = 0;
   _whole.clear();
   _given.clear();
   _pending.clear();
-  return _plan;
+  return plan();
 }
 
 // Seen whole in a step of this scan (more than half of the part inside it), or inside a step already given.
@@ -75,9 +73,6 @@ std::vector<ScanPlan::Extra> ScanPlan::step(double centre_hz, const std::vector<
     _owed--;
     return out;
   }
-  // only the plan's next step kStep up can see more of what this one cuts: past the last step of a band, none does
-  const bool next = _at + 1 < _plan.size() && std::fabs(_plan[_at + 1] - _plan[_at] - kStep) < 1;
-  _at++;
   std::vector<Part> now;
   for (const auto &c : cut) now.push_back(Part{centre_hz + c.f0_hz, centre_hz + c.f1_hz, c.cut_hi, c.snr_db});
   std::vector<bool> used(now.size(), false);
@@ -109,12 +104,9 @@ std::vector<ScanPlan::Extra> ScanPlan::step(double centre_hz, const std::vector<
     e.snr_db = std::max(p.snr_db, q.snr_db);
     if (e.hi_hz - e.lo_hz <= kHumpMaxHz && e.snr_db >= kMinSnrDb) give(e, out);
   }
-  _pending.clear();
-  for (size_t i = 0; i < now.size(); i++) {
-    if (used[i] || covered(now[i])) continue;
-    if (next) _pending.push_back(now[i]);
-    else if (now[i].snr_db >= kMinSnrDb) give(one_end(now[i]), out);
-  }
+  _pending.clear();  // (after the plan's last step there is no next: the first, 20 MHz higher, has seen what it cuts)
+  for (size_t i = 0; i < now.size(); i++)
+    if (!used[i] && !covered(now[i])) _pending.push_back(now[i]);
   _owed = out.size();
   return out;
 }

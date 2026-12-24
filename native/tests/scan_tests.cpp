@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <string>
 #include <vector>
 
 #include "pilots.h"
@@ -251,7 +250,7 @@ static StepSignals look(double c, const std::vector<Air> &air) {
     const double f0 = a.lo * 1e6 - c, f1 = a.hi * 1e6 - c;
     const bool lo = f0 <= -kEdge, hi = f1 >= kEdge;
     if (!lo && !hi && f1 - f0 >= kHumpMinHz && f1 - f0 <= kHumpMaxHz) {
-      s.whole.push_back(Hump{(f0 + f1) / 2, f1 - f0, a.snr_db, a.snr_db});
+      s.whole.push_back(Hump{(f0 + f1) / 2, f1 - f0, a.snr_db});
     } else if (lo != hi) {
       CutSignal cut;
       cut.f0_hz = std::max(f0, -kEdge);
@@ -325,9 +324,9 @@ static CutSignal cut_part(double f0_mhz, double f1_mhz, bool cut_hi, float snr_d
 // scan starts it over, with nothing of the last scan left: no step owed, none given, nothing waiting.
 static void the_plan_and_a_new_scan() {
   const auto p = ScanPlan::plan();
-  CHECK(p.size() == 29 && p.front() == 5652e6 && p[14] == 5932e6 && p[15] == 5370e6 && p.back() == 5630e6);
+  CHECK(p.size() == 30 && p.front() == 5652e6 && p[15] == 5952e6 && p[16] == 5370e6 && p.back() == 5630e6);
   for (size_t i = 1; i < p.size(); i++)
-    if (i != 15) CHECK(p[i] - p[i - 1] == ScanPlan::kStep);
+    if (i != 16) CHECK(p[i] - p[i - 1] == ScanPlan::kStep);
   ScanPlan s;
   CHECK(s.start() == p);
   for (int scan = 0; scan < 2; scan++) {
@@ -370,20 +369,10 @@ static void no_extra_step_for_a_signal_seen_whole() {
   CHECK(sc.extra.empty() && seen_whole(sc, 5732));
 }
 
-// Cut by the last step of a band, a signal gets its step at once, kReach inside the end seen: E8 (5936-5954), cut by
-// the top edge of the highest step (5930), before the plan goes on to the low band; and at the plan's last step. One
-// cut by the first step of a band, which the next does not see at all, gets its step after that one: L1 at 19 MHz
-// wide (5352.5-5371.5).
+// Cut by one step and not seen by the next at all, a signal gets its step after that one, kReach inside the end seen:
+// L1 at 19 MHz wide (5352.5-5371.5), which the first step of its band cuts.
 static void extra_step_from_the_one_end_seen() {
-  Scan sc = scan_over({{5936, 5954}});
-  CHECK(after(sc, 5930) == 5950 && after(sc, 5950) == 5370);
-  CHECK(sc.extra.size() == 1);
-  if (sc.extra.size() == 1) CHECK(sc.extra[0].hz == 5948e6 && sc.extra[0].lo_hz == 5936e6 && sc.extra[0].hi_hz == 0);
-  CHECK(seen_whole(sc, 5945));
-  ScanPlan last = scan_at(5630);
-  const auto e = last.step(5630e6, {}, {cut_part(10, 16.5, true)});
-  CHECK(e.size() == 1 && e[0].hz == 5652e6);
-  sc = scan_over({{5352.5, 5371.5}});
+  const Scan sc = scan_over({{5352.5, 5371.5}});
   CHECK(after(sc, 5370) == 5390 && after(sc, 5390) == 5360 && after(sc, 5360) == 5410);
   CHECK(sc.extra.size() == 1);
   if (sc.extra.size() == 1) CHECK(sc.extra[0].hi_hz == 5371.5e6 && sc.extra[0].lo_hz == 0);
@@ -426,7 +415,7 @@ static void extra_steps_ask_for_nothing() {
 // a signal whose other part is strong enough.
 static void no_extra_step_for_a_weak_signal() {
   CHECK(scan_over({{5751, 5769, 8}}).extra.empty());
-  CHECK(scan_over({{5936, 5954, 9}}).extra.empty());
+  CHECK(scan_over({{5352.5, 5371.5, 9}}).extra.empty());
   ScanPlan s = scan_at(5750);
   CHECK(s.step(5750e6, {}, {cut_part(1, 16.5, true, 8)}).empty());
   const auto e = s.step(5770e6, {}, {cut_part(-16.5, -1, false, 14)});
@@ -442,13 +431,13 @@ static void no_extra_step_for_a_signal_too_wide() {
 }
 
 // Every channel of every band is seen whole in some step, the plan's or one extra step, at any width up to the
-// kHumpMaxHz find_step_signals takes. One under 13 MHz wide needs no extra step, but for E8 (5945 MHz), past the top
-// edge of the highest step (5930).
+// kHumpMaxHz find_step_signals takes. One under 13 MHz wide is in a step of the plan: a weak VTX, none of whose parts
+// would get it an extra step, is found on every channel.
 static void the_scan_sees_every_channel_whole() {
   for (double width : {6.6, 12.5, 15.0, 17.0, 19.0, 21.0, 24.0})
     for (const auto &ch : fpv_channels()) {
       const Scan sc = scan_over({{ch.mhz - width / 2, ch.mhz + width / 2}});
-      const size_t most = width < 13 && std::string(ch.name) != "E8" ? 0 : 1;
+      const size_t most = width < 13 ? 0 : 1;
       const bool ok = seen_whole(sc, ch.mhz) && sc.extra.size() <= most;
       if (!ok) std::fprintf(stderr, "%s at %.1f MHz wide: %zu extra steps\n", ch.name, width, sc.extra.size());
       CHECK(ok);
@@ -489,7 +478,7 @@ static void steps_settle_as_told() {
 // What a scan in bursts tunes to: each signal once, as the step that saw it strongest had it, the strongest first, and
 // no more than kMost of them.
 static void candidates_of_a_scan_in_bursts() {
-  const auto hump = [](double off, float snr) { return Hump{off, 12e6, snr - 80, snr}; };
+  const auto hump = [](double off, float snr) { return Hump{off, 12e6, snr}; };
   ScanCandidates c;
   CHECK(c.pick().empty());
   c.add(5910e6, {hump(7e6, 30)});                    // R8 at 5917

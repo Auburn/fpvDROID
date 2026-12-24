@@ -85,8 +85,9 @@ static void a_burst_shows_the_rows_before() {
       return n;
     };
     const int apart_torn = apart(torn.pics), apart_held = apart(held.pics);
-    const bool ok = apart_torn >= 12 * bursts && apart_held <= 2 * bursts && held.st.rows_held > 0 &&
-                    torn.pics.size() == held.pics.size();
+    // (with smooth lines, the lines made up between two torn ones are not counted: rows_apart)
+    const bool ok = apart_torn >= (base.smooth_lines ? 7 : 12) * bursts && apart_held <= 2 * bursts &&
+                    held.st.rows_held > 0 && torn.pics.size() == held.pics.size();
     CHECK(ok);
     if (shown(ok))
       std::fprintf(stderr, "  %d bursts (comb %d, smooth %d): rows apart from the clean picture %d torn, %d held; rows "
@@ -124,11 +125,14 @@ static void a_held_row_is_the_last_picture_shown() {
 }
 
 // The frames by themselves (FieldFrames), their fields of noise with rows held, never reached or both, in runs and
-// alone: a frame line of such rows alone is the picture before's to the byte, and any other is what the field makes
-// by itself with the picture before's lines in the places of such rows; and the pictures are the same whole or in
-// strips, kept by a keeper or not.
+// alone: a frame line of such rows alone is the picture before's to the byte, and any other is what the field's rows
+// that are drawn make over the picture before; and the pictures are the same whole or in strips, kept by a keeper or
+// not. The lines over and under them are black (PictureWindow::lit_from), whatever was drawn for them and whatever the
+// keeper's spare had there.
 static void rows_not_drawn_stay_as_shown() {
-  constexpr int W = 64, A = kNtsc.window.lines, H = 2 * A;
+  constexpr PictureWindow kWindow = kNtsc.window;
+  // (the rows that are not black, and their lines)
+  constexpr int W = 64, kTop = kWindow.lit_from, A = kWindow.lit_to - kTop, H = 2 * A;
   constexpr size_t kRowB = W * 4;
   using Px = std::vector<uint8_t>;
   for (const bool smooth : {false, true}) {
@@ -140,31 +144,39 @@ static void rows_not_drawn_stay_as_shown() {
     };
     const auto run = [&](bool strips, bool keeper) {
       std::vector<Px> pics;
-      PictureBuffer spare = std::make_shared<Px>(static_cast<size_t>(W) * H * 4, uint8_t{0x77});
+      bool black = true;
+      PictureBuffer spare = std::make_shared<Px>(kRowB * kWindow.frame_lines(), uint8_t{0x77});
       const PictureKeeper keep = [&](const Frame &, PictureBuffer &b) { std::swap(b, spare); };
       FieldFrames out(W, true, [&](const Frame &f) {
-        if (f.finished()) pics.emplace_back(f.data, f.data + static_cast<size_t>(W) * H * 4);
+        if (!f.finished()) return;
+        const uint8_t *px = f.data + 2 * kTop * kRowB, *end = px + H * kRowB;
+        pics.emplace_back(px, end);
+        for (const uint8_t *b = f.data; b < f.data + kRowB * f.height; b += b + 1 == px ? H * kRowB + 1 : 1)
+          black &= *b == ((b - f.data) % 4 == 3 ? 0xff : 0);
       }, keeper ? keep : PictureKeeper{});
       out.set_std(kNtsc);
       const PictureOpts p{.smooth_lines = smooth, .strips = strips};
       Noise nz{0xf1e1d};
       for (int n = 0; n < 24; n++) {
         out.begin(n % 2, p);
-        for (int r = 0; r < A; r++) {
+        for (int k = 0; k < kWindow.lines; k++) {
+          const int r = k - kTop;
           uint32_t px[W];
-          for (uint32_t &x : px) x = static_cast<uint32_t>(nz.uniform() * 4294967295.0);
+          if (r < 0 || r >= A) std::fill(px, px + W, 0x12345678u);
+          else for (uint32_t &x : px) x = static_cast<uint32_t>(nz.uniform() * 4294967295.0);
           if (!drawn(n, r) && r % 3 == 0) continue;  // (its line never came; or else held)
-          std::copy(px, px + W, out.row(r, !drawn(n, r)));
-          out.drawn(r, 0, p);
+          std::copy(px, px + W, out.row(k, !drawn(n, r)));
+          out.drawn(k, 0, p);
         }
       }
       out.begin(0, p);
+      CHECK(black);
       return pics;
     };
     const std::vector<Px> whole = run(false, false);
     CHECK(whole.size() == 24);
     CHECK(run(true, false) == whole && run(false, true) == whole && run(true, true) == whole);
-    // ... against each field made into a frame by itself, the picture before's line in each row not drawn
+    // ... against each field made into a frame here, over the picture before
     Noise nz{0xf1e1d};
     Deinterlacer lines;
     int kept = 0, made = 0, mixed = 0, wrong = 0;
@@ -175,11 +187,11 @@ static void rows_not_drawn_stay_as_shown() {
         std::copy_n(reinterpret_cast<const uint8_t *>(&x), 4, field.data() + i);
       }
       const bool upper = n % 2 == 1;
-      for (int r = 0; r < A && n > 0; r++)
-        if (!drawn(n, r)) std::copy_n(whole[n - 1].data() + (2 * r + !upper) * kRowB, kRowB, field.data() + r * kRowB);
-      const std::vector<uint8_t> all(A, 1);
-      if (smooth) lines.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, H);
-      else double_lines(field.data(), all.data(), W, A, frame.data(), 0, H);
+      Px rows(A);
+      for (int r = 0; r < A; r++) rows[r] = drawn(n, r);
+      if (n > 0) frame = whole[n - 1];
+      if (smooth) lines.smooth(field.data(), rows.data(), upper, W, A, frame.data(), 0, H);
+      else double_lines(field.data(), rows.data(), W, A, frame.data(), 0, H);
       for (int y = 0; y < H; y++) {
         const int r = y / 2;
         const bool own = (y % 2 == 0) == upper;
@@ -245,16 +257,25 @@ struct Rule {
   TornLines torn{kFs};
   uint64_t at = 0;  // the next line's first sample
   std::function<std::vector<uint8_t>(int)> noisy;  // the marks of line(row) (Demodulated::noisy); none: not known
+  SampleRings R;                                   // the decoder's rings, and is piece i of a field's in them?
+  std::function<bool(int)> in_rings = [](int) { return false; };
   Rule() { torn.set_std(kNtsc); }
   // A field (0 or 1) of the lines line(row): how many of its rows are held
   int field(int which, const std::function<std::vector<float>(int)> &line) {
     torn.begin_field();
-    int held = 0;
+    int held = 0, piece = 0;
     for (int k = 0; k < kRows; k++) {
       const Demodulated b{.d = line(k), .noisy = noisy ? noisy(k) : std::vector<uint8_t>{}};
       const std::vector<float> &d = b.d;
-      for (size_t i = 0; i < d.size(); i += 512) torn.keep(at + i, b, i, std::min<size_t>(512, d.size() - i));
-      torn.line(k, static_cast<double>(at), static_cast<double>(d.size()), +1.f, {kTip, kBlank});
+      for (size_t i = 0; i < d.size(); i += 512) {
+        const size_t n = std::min<size_t>(512, d.size() - i);
+        const bool in = in_rings(piece++);
+        torn.keep(at + i, b, i, n, in);
+        std::vector<float> others(n);  // (what the notch chain would have put there, say: nothing like them)
+        for (size_t j = 0; j < n; j++) others[j] = j % 2 ? 99.f : -99.f;
+        R.put_raw(in ? d.data() + i : others.data(), n);
+      }
+      torn.line(k, R, static_cast<double>(at), static_cast<double>(d.size()), +1.f, {kTip, kBlank});
       held += torn.hold_row(which, k, 0);
       at += d.size();
     }
@@ -288,6 +309,28 @@ static void a_busy_picture_with_a_clean_sync_is_not_torn() {
   CHECK(clean.torn.rows_torn() == 0 && held == 0);
   for (int f = 0; f < 4; f++) noisy.field(f % 2, [&](int) { return hit(a_line(lamp), 0, 9, nz); });
   CHECK(noisy.torn.rows_torn() == 4u * kRows);
+}
+
+// The lines are read off the decoder's rings where the output is in those as it is (with the comb filter), and off a
+// ring of its own where it is not: either way the same rows are torn and held. Where it goes from the one to the other
+// in the middle of a line, that line is not measured, and is not torn for what the rings had in its place.
+static void either_ring_says_the_same() {
+  uint64_t torn[3], held[3];
+  for (int way = 0; way < 3; way++) {
+    Rule r;
+    Noise nz{0x77};
+    if (way == 1) r.in_rings = [](int) { return true; };
+    if (way == 2) r.in_rings = [](int piece) { return piece / 100 % 2 == 1; };  // (three pieces to a line)
+    for (int f = 0; f < 6; f++) r.field(f % 2, [&](int k) { return k % 40 < 3 ? hit(a_line(kGrey), 0, 40, nz) : a_line(kGrey); });
+    torn[way] = r.torn.rows_torn(), held[way] = r.torn.rows_held();
+  }
+  const bool ok = torn[0] >= 100 && held[0] >= 100 && torn[1] == torn[0] && held[1] == held[0] && torn[2] <= torn[0] &&
+                  torn[2] + 6 * 8 >= torn[0];
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  rows torn / held off its own ring %llu / %llu, off the decoder's %llu / %llu, by turns %llu / %llu\n",
+                 (unsigned long long)torn[0], (unsigned long long)held[0], (unsigned long long)torn[1],
+                 (unsigned long long)held[1], (unsigned long long)torn[2], (unsigned long long)held[2]);
 }
 
 // Interference that the discriminator's output does not show, its carrier followed (carrier_track.h), but the front end
@@ -347,6 +390,43 @@ static void many_torn_rows_are_a_weak_signals() {
                  (unsigned long long)torn_later, with_lost);
 }
 
+// A line torn by interference, on a signal that is clean but for it, is grey (Decoder::colour): so its noise stays out of
+// what the others' colour is made with, the reference and the lines they are combed with. Bars of colour with every 60th
+// line or so torn, two at a time, the hsync after them gone too, and Hold torn lines off, so that all of it is drawn: how
+// far the colours of the rows clear of a torn one are off the clean signal's, rms: 2.4 levels in NTSC and 1.9 in PAL. (In
+// colour, as a noisy signal's lines are whose hsync is not found, 3.7 in both.)
+static void a_torn_line_leaves_the_others_colours() {
+  for (const Tv *tv : kBothTv) {
+    const Signal s = bar_video(*tv, 0.7);
+    Signal hit = s;
+    Noise nz{0x9e3779b97f4a7c15ull};
+    const double line = tv->line_us * kUs;
+    for (double at = 0.3 * kFs; at < static_cast<double>(s.d.size()) - 4 * line; at += (40 + 40 * nz.uniform()) * line)
+      for (size_t i = static_cast<size_t>(at); i < static_cast<size_t>(at + 2.1 * line); i++)
+        hit.d[i] = static_cast<float>(std::clamp(nz.normal2(6).first, -10.0, 10.0));
+    const std::vector<Picture> want = frames_of(s, kComb), got = frames_of(hit, kComb);
+    double sum = 0, n = 0;
+    for (size_t p = 24; p < std::min(want.size(), got.size()); p++) {
+      const int rows = tv->std.window.frame_lines();
+      std::vector<double> colour(rows), bright(rows);
+      for (int i = 0; i < rows * 720; i++) {
+        const uint8_t *a = &want[p].px[4 * i], *b = &got[p].px[4 * i];
+        colour[i / 720] += std::pow(a[0] - a[1] - b[0] + b[1], 2) + std::pow(a[2] - a[1] - b[2] + b[1], 2);
+        bright[i / 720] += std::abs(a[1] - b[1]);
+      }
+      for (int y = 2; y < rows - 2; y++) {
+        const auto here = bright.begin() + y;
+        const bool clear = std::all_of(here - 2, here + 3, [](double d) { return d < 30 * 720; });
+        if (clear) sum += colour[y], n += 720;
+      }
+    }
+    const double off = n ? std::sqrt(sum / n) : 1e9;
+    const bool ok = want.size() == got.size() && off < 3;
+    CHECK(ok);
+    if (shown(ok)) std::fprintf(stderr, "  %s, lines torn by twos: the colours %.1f levels off\n", tv->std.name, off);
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(a_burst_shows_the_rows_before),
@@ -355,8 +435,10 @@ static const TestCase kCases[] = {
     KP_CASE(a_clean_picture_is_never_held),
     KP_CASE(a_dropout_is_held_two_frames_at_most),
     KP_CASE(a_busy_picture_with_a_clean_sync_is_not_torn),
+    KP_CASE(either_ring_says_the_same),
     KP_CASE(a_line_known_to_be_noise_is_torn),
     KP_CASE(many_torn_rows_are_a_weak_signals),
+    KP_CASE(a_torn_line_leaves_the_others_colours),
 };
 
 int main(int argc, char **argv) {

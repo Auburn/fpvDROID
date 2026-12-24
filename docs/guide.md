@@ -78,7 +78,7 @@ The rest are in two sections. Tap a heading to open or close it.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Comb filter | A sharper picture with no rainbow fringes on text and fine detail. Off saves processing | On |
+| Comb filter | A sharper picture with no rainbow fringes on text and fine detail | On |
 | Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
 | Hide static rows | Rows torn by interference, or lost for a frame or two, show the previous frame. Off saves processing | On |
 | Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
@@ -117,6 +117,11 @@ delay.
 
 These save things worth sending with a bug report, to **Download/fpvDROID**:
 
+- **USB check**: whether your phone's USB link carries the adapter's data. It takes two minutes, at 40 and then 20 MS/s.
+  The transmitter can be on or off. Keep the app on the screen. It then says how many of the seconds had drops and what to
+  try, and saves a report with the logs in it. If the adapter drops off, it waits for it to come back. If it does not, the
+  report says so. It also says if the phone, not the link, is too slow. A warm phone does worse, so run it right after the
+  trouble showed.
 - **Logs**: the app's log and Android's log of it, as one text file.
 - **IQ capture**: 2, 5 or 10 seconds of the channel as the adapter sends it, from both antennas, in a .zip with the
   logs. They are big: about 100 to 200 MB a second at 40 MS/s.
@@ -193,7 +198,7 @@ its low band unlocked).
   picture the OSD's characters are narrower than in the goggles, which draw them across their whole 16:9 screen.
 - On a weak signal the picture gets more and more speckled until the signal is really gone. Parts that are only noise
   are left out, so the last good picture stays there.
-- Diversity works here too: Combine joins the two antennas carrier by carrier.
+- Diversity works here too: Combine joins the two antennas carrier by carrier, and takes out the noise both hear.
 - The decoder is kepyur's. It runs on five threads and needs a fast phone.
 
 ## How the app looks after the adapter

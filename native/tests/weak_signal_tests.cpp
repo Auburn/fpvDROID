@@ -21,6 +21,7 @@
 #include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
+#include "even_fir.h"
 #include "filter_colour.h"
 #include "fold.h"
 #include "log.h"
@@ -89,10 +90,10 @@ static void the_fold_finds_the_hsync() {
 
 // Acquisition's two ways with a buffer of the sync path (acquire.h), on lines made here at any rate: an hsync, a grey
 // picture, noise.
-//  - By its pulses: the pulses a scan of one sample at a time finds, the score and the line period that follow from
-//    them, at every length of buffer from a whole number of the scan's 64 samples to two more than the next (and so
-//    with the buffer's end inside a pulse and outside one), with a little noise and with enough of it to split
-//    pulses and make short ones.
+//  - By its pulses: the pulses a scan of one sample at a time finds, the score that follows from them, and the line
+//    period to 2 ns (a 25th of a sample), at every length of buffer from a whole number of the scan's 64 samples to two
+//    more than the next (and so with the buffer's end inside a pulse and outside one), with a little noise and with
+//    enough of it to split pulses and make short ones.
 //  - By the fold: in noise as large as the sync is deep, the line period to a part in a hundred thousand and the last
 //    hsync in the buffer to a third of a microsecond, at 10, 20 and 40 MS/s, where the fold takes its samples in runs
 //    of one bin after the other, and at 25 MS/s, whose step of 5 samples it takes a sample at a time.
@@ -115,13 +116,15 @@ static void acquisition_by_pulses_and_by_fold() {
   for (const double sd : {0.1, 0.42}) {
     const std::vector<float> buf = lines(kFs, kAcqS, sd, 77);
     size_t scored = 0, agreed = 0, most = 0;
+    double furthest = 0;  // the line period, from the signal's
     const size_t whole = (buf.size() - 2) / 64 * 64;  // the last whole number of 64 that has two samples behind it
     for (size_t cut = 0; cut <= 66; cut++) {
       const size_t cnt = whole + 2 - cut;
       const std::optional<LevelPair> lv = SyncLevels::survey(buf, cnt, +1);
       const std::optional<PulseScore> ps = score_pulses(buf, cnt, kFs, +1);
       // a sample at a time
-      std::vector<double> edges, good;
+      std::vector<double> edges;
+      size_t good = 0;
       if (lv) {
         const float thr = 0.5f * (lv->tip + lv->blank);
         bool lo = false;
@@ -138,9 +141,8 @@ static void acquisition_by_pulses_and_by_fold() {
         }
         for (size_t k = 1; k < edges.size(); k++) {
           const double iv = (edges[k] - edges[k - 1]) / kFs * 1e6;
-          if (iv > 62.5 && iv < 65.0) good.push_back(iv);
+          good += iv > 62.5 && iv < 65.0;
         }
-        std::sort(good.begin(), good.end());
       }
       most = std::max(most, edges.size());
       if (edges.size() < 30) {
@@ -149,14 +151,14 @@ static void acquisition_by_pulses_and_by_fold() {
       }
       scored++;
       agreed += ps && ps->pulses == edges.size() &&
-                std::fabs(ps->score - static_cast<float>(good.size()) / (edges.size() - 1)) < 1e-6f &&
-                std::fabs(ps->T_us - (good.empty() ? 0 : good[good.size() / 2])) < 1e-9;
+                std::fabs(ps->score - static_cast<float>(good) / (edges.size() - 1)) < 1e-6f;
+      if (ps) furthest = std::max(furthest, std::fabs(ps->T_us - line_us));
     }
-    const bool ok = agreed == 67 && scored == 67;
+    const bool ok = agreed == 67 && scored == 67 && furthest < 0.002;
     CHECK(ok);
     if (shown(ok))
       std::fprintf(stderr, "  acquisition by pulses, noise %.2f: as a sample at a time in %zu of 67 lengths (%zu scored), "
-                   "%zu pulses at most\n", sd, agreed, scored, most);
+                   "%zu pulses at most, the line period to %.4f us\n", sd, agreed, scored, most, furthest);
   }
   for (const double fs : {10e6, 20e6, 25e6, 40e6}) {
     const double us = fs * 1e-6, T = line_us * us;
@@ -419,7 +421,7 @@ static void a_clean_signal_reads_clean() {
                  b.sync_snr, c.sync_snr, d.sync_snr);
 }
 
-// A noisy signal keeps its colour, though one line's burst is mostly noise then (ntsc_reference.h): the same hue as
+// A noisy signal keeps its colour, though one line's burst is mostly noise then (colour_reference.h): the same hue as
 // the clean signal's, and the paler the larger the noise: three quarters of its strength (0.76 and more) and half of
 // it (0.52) where the noise through the colour path is some three times the burst. With the comb filter (and the noise
 // filter, as the app has them) it is paler, 0.62 and 0.39 and more, and the coloured snow is out of it as well
@@ -564,7 +566,7 @@ static void a_second_weak_spell_has_its_own_colours() {
 
 // ---------------------------------------------------------------------------------------- PAL, half a turn off
 
-// PAL's colour reference is not held half a turn off the subcarrier (pal_reference.h; the reference by itself:
+// PAL's colour reference is not held half a turn off the subcarrier (colour_reference.h; the reference by itself:
 // burst_lock_tests.cpp), here in the whole decoder: PAL's colour bars, 0.2 s of nothing but noise, then the bars of
 // a camera switched on (its lines and its subcarrier begin anew, at full strength; the decoder keeps its colour
 // reference through an acquisition of the same standard), with the new subcarrier at each of eight phases against
@@ -733,8 +735,9 @@ static void a_weak_signal_under_its_tuning_is_acquired() {
 static void the_filter_takes_of_a_colour_by_its_brightness() {
   // how much of the wobble is left: level and centre in MHz above the tuned carrier, fsc in Hz
   const auto left_of = [](ChannelFilter &f, float centre, double level, double fsc) {
-    constexpr int n = 4096, H = ChannelFilter::kHistory;
-    std::vector<float> r(n + H), q(n + H);  // (mixed as demod() mixes: the filter's middle at 0)
+    constexpr int n = 4096, H = EvenFir<Lanes32>::kFront;
+    // (mixed as demod() mixes: the filter's middle at 0)
+    std::vector<float> r(H + n + EvenFir<Lanes32>::kOver), q(r.size()), fr(r.size()), fq(r.size());
     const double w = 2 * M_PI * fsc / kFs;
     double ph = 0;
     for (int i = 0; i < n; i++) {
@@ -756,8 +759,11 @@ static void the_filter_takes_of_a_colour_by_its_brightness() {
       return std::abs(acc);
     };
     const double plain = size(r.data() + H, q.data() + H);
-    const ChannelFilter::Stream s = f.run(r.data(), q.data(), n);
-    return size(s.r, s.q) / plain;
+    EvenFir<Lanes32> fir;
+    fir.set(f.taps());
+    fir.run(r.data() + H, n, fr.data());
+    fir.run(q.data() + H, n, fq.data());
+    return size(fr.data(), fq.data()) / plain;
   };
   for (const VideoStd *std_ : {&kNtsc, &kPal})
     for (const float depth : {1.3f, 2.0f}) {
@@ -859,7 +865,9 @@ static void the_colour_is_evened_out_behind_the_filter() {
 //    held (torn_lines.h), which are told by samples beyond what the video reaches: of bursts of interference, 45 us
 //    each, the same rows are torn and held either way up, with the carrier followed (carrier_track.h) as well. Read
 //    against the levels the upright way, an upside-down signal's bright parts were the ones out of reach, and its
-//    noisy lines with a bright picture were held as lost.
+//    noisy lines with a bright picture were held as lost. (In 32-bit floats on any core: in 16-bit ones one noisy sample
+//    in a million lies exactly half a turn from the one before it, which is 10 MHz either way up. demod()'s own part in
+//    those: kp_demod_tests, a_stream_upside_down.)
 // (The levels are kept the signal's right way up, sync_levels.h: what works in the stream has to turn them back.)
 static void a_signal_upside_down_is_the_same_picture() {
   const auto over = [](std::vector<cf> x) {
@@ -896,7 +904,9 @@ static void a_signal_upside_down_is_the_same_picture() {
       PictureOpts pic;
       pic.hold_torn = hold_torn;
       pic.follow_carrier = follow;
-      const Watched u = watch(up, tuned, {}, pic), d = watch(down, -tuned, {}, pic);
+      DecoderOpts in32;
+      in32.half_floats = false;
+      const Watched u = watch(up, tuned, in32, pic), d = watch(down, -tuned, in32, pic);
       const bool ok = u.st.sign > 0 && d.st.sign < 0 && u.st.filter_mhz >= 7 && d.st.filter_mhz == u.st.filter_mhz &&
                       d.st.lines_locked == u.st.lines_locked && d.st.losses == u.st.losses &&
                       (hold_torn ? u.st.rows_torn > 15 && u.st.rows_held > 15 : u.st.rows_torn == 0) &&

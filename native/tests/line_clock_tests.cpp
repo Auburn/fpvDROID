@@ -143,7 +143,7 @@ static void a_held_grid_follows_another_crystal() {
     });
     DecoderOpts o;
     o.colour = false;
-    const Watched w = watched(faded(s, kWeak, kEnd, 0.5f, 1.2f), PictureOpts{.comb = true}, nullptr, o, kLateCoasted);
+    const Watched w = watched(faded(s, kWeak, kEnd, 0.5f, 1.2f), PictureOpts{.comb = true}, nullptr, o);
     // the mean picture of the last half second, row by row
     const size_t n = w.pics.size(), back = std::min<size_t>(n, 28);
     std::vector<double> sum(720 * 480, 0.0);

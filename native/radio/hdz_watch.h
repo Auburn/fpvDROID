@@ -4,8 +4,8 @@
 //   DSP thread         bank(): each bank unpacked (int16 I, Q = the 12-bit value x 16, as the decoder was checked on),
 //                      its level read, the better antenna taken (Best), and resampled (40 -> 27 MS/s, or 17 in the
 //                      narrow band); while the front end has no lock, the band the samples show (dsp/hdz/band.h)
-//   antenna B thread   with Combine: antenna B's delay and resampler; the DSP thread waits for it when its queue is
-//                      full (both resamplers must see the same banks)
+//   antenna B thread   with Combine: antenna B's resampler; the DSP thread waits for it when its queue is full (both
+//                      resamplers must see the same banks)
 //   front-end thread   finds and corrects each symbol (FrontEnd::push_sync), kept on the fastest core where one is
 //                      and may run at its full clock (thread_placement.h PinRule)
 //   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD)
@@ -21,7 +21,6 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
-#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -131,8 +130,8 @@ public:
   HdzWatch &operator=(const HdzWatch &) = delete;
 
   const Setup &setup() const { return _setup; }
-  // Whether its resamplers count in 16-bit floats (hdz::Resampler::Arithmetic::Half: a phone's), for the log.
-  bool half_floats() const { return _rs.arithmetic() == hdz::Resampler::Arithmetic::Half; }
+  // Whether its work on the samples counts in 16-bit floats (hdz::Arithmetic::Half: a phone's), for the log.
+  bool half_floats() const { return _rs.arithmetic() == hdz::Arithmetic::Half; }
   // DSP thread: one bank of the watch (64-bit words, both paths in each: wifi-sdr stream88xx.h), its last sample taken
   // at t_sampled. Returns the bank's level sums: what the gain follows, a stretch at a time (hdz_gain.h HdzLevel).
   // missing: banks the stream lost between the one before and this one (BankOrder; 0: it follows on). Placeholders
@@ -162,11 +161,10 @@ public:
 private:
   // 27 MS/s samples on their way to the front end, one block per bank
   struct Block {
-    std::vector<std::complex<float>> y, y_b;  // y_b: antenna B, the same length (empty with one antenna)
-    std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only): kBLead
-                                              // values of room, then the bank
+    hdz::Samples y, y_b;                      // y_b: antenna B, the same length (empty with one antenna)
+    std::vector<int16_t> iq_b;                // antenna B's bank, on its way to its resampler (_bq only)
     double t_sampled = 0;                     // its bank's
-    bool lost = false;                        // placeholders for lost samples (stand_in)
+    hdz::LostSpan lost;                       // placeholders for lost samples (stand_in) among y
   };
   // A lost bank took its samples with it: the symbols after it came sooner than the front end expected, it moved its
   // window and gave up the frame it was in, one frame a lost bank. Placeholders of the bank's length in its place
@@ -202,12 +200,6 @@ private:
   bool two() const { return _setup.antennas == Diversity::Combine; }  // both antennas go through the decoder
   bool best() const { return _setup.antennas == Diversity::Best; }    // one at a time: _sel picks
   bool uses_b() const { return _setup.antennas != Diversity::Off; }   // either way, antenna B's samples are read
-  // Antenna B's bank sits in its vector (_iq_b, then Block::iq_b) after room for B's delay, so that with both antennas
-  // through the decoder B's thread has the delayed bank without moving it (hdz::AntennaPrep::process_ahead; Best reads
-  // B where it is). The room is 32 bytes where the delay takes 24: the unpack stores 32 bytes at a time, and with 24
-  // every second store would straddle two cache lines: 84 M cycles a second more on an LG G7's DSP thread.
-  static constexpr size_t kBLead = 16;
-  static_assert(kBLead >= 2 * hdz::AntennaPrep::SKEW);
   HdzLevel::Looked read_level();
   void to_front_end(Block &&blk);
   void recycle(Block &blk);
@@ -225,8 +217,7 @@ private:
   // the DSP thread's (bank())
   hdz::Resampler _rs;
   hdz::AntennaSelect _sel;
-  std::vector<int16_t> _iq, _iq_b;        // the bank as int16 I, Q (the 12-bit value x 16), each antenna (B's from
-                                          // _iq_b[kBLead] on)
+  std::vector<int16_t> _iq, _iq_b;        // the bank as int16 I, Q (the 12-bit value x 16), each antenna
   hdz::BandProbe _probe;                  // while the front end has no lock: the band its samples show
   std::atomic<hdz::Band> _band;           // band()
   HdzLevel _lv;                           // the status's level, a stretch at a time
@@ -237,7 +228,7 @@ private:
   ThreadQueue<Batch> _eq{kEqQueue};
   ThreadQueue<Cells> _dq{kDecodeQueue};
   Pool<std::vector<int16_t>> _bpool{kBQueue};
-  Pool<std::vector<std::complex<float>>> _ypool{2 * kFrontEndQueue};
+  Pool<hdz::Samples> _ypool{2 * kFrontEndQueue};
   Pool<std::vector<hdz::EqIn>> _epool{kEqQueue};
   Pool<std::vector<uint8_t>> _cpool{2 * kDecodeQueue};
 

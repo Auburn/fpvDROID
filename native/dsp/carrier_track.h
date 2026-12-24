@@ -22,48 +22,55 @@
 //
 // What is left of the noise is alike over the length of a burst: in a burst's mean it is 0.23 of the colour path's at
 // 12 dB and 0.36 at 5 and under, for the 0.2 of a stream nobody follows, which is what the colour's reference counts
-// with (ntsc_reference.h: kNoise). It trusts a burst that much too much then; no harm of it was found.
+// with (colour_reference.h: kNoise). It trusts a burst that much too much then; no harm of it was found.
 //
 // How strong the carrier is over the noise is read off the stream as well (carrier_strength.h). Without one the stream
 // goes on as it came, only as late.
+//
+// Written once, for either arithmetic (lanes.h). What it turns the signal by it counts in whole numbers, a turn being
+// all there is of them: they add up without a wrap to look for, and what goes back onto the output is what was taken off,
+// to the bit.
 #pragma once
 #include <cstdint>
 #include <vector>
 
 #include "carrier_lines.h"
 #include "carrier_strength.h"
+#include "discriminator.h"
 #include "even_fir.h"
 #include "history.h"
 
 namespace kp {
 
-class CarrierTrack {
+constexpr int kTrackDelay = CarrierLines::kAhead + kFirHistory / 2;  // so many samples late is what comes out
+constexpr int kTrackReach = 2 * CarrierLines::kAhead + kFirHistory;  // a sample tells on so many after it (and, less,
+                                                                     // the lines after)
+
+template <class N> class CarrierTrack {
 public:
-  static constexpr int kTaps = EvenFir::kTaps;                       // the narrower filter's
-  static constexpr int kDelay = CarrierLines::kAhead + kTaps / 2;    // so many samples late is what comes out
-  static constexpr int kReach = 2 * CarrierLines::kAhead + kTaps - 1;  // a sample tells on so many after it (and,
-                                                                       // less, the lines after)
+  using T = typename N::T;
   static constexpr int kMost = CarrierStrength::kMost;  // a chunk, at most
   static constexpr int kKept = 64;                      // samples there are to be in front of a chunk
-  static_assert(kKept >= CarrierLines::kBefore && kKept >= kDelay + 1 && kKept >= kTaps + CarrierLines::kAhead);
+  static constexpr int kOver = CarrierLines::kOver;     // ... and behind it, whatever they are
+  static_assert(kKept >= CarrierLines::kBefore && kKept >= kTrackDelay + N::kN && kOver >= kDiscriminatorOver);
 
-  // fs: the stream's sample rate where it sits, ahead of the discriminator. half: its filter counts in 16-bit floats
-  // (half.h; only on a core that has them, DecoderOpts::half_floats)
-  explicit CarrierTrack(double fs, bool half = false);
+  // fs: the stream's sample rate where it sits, ahead of the discriminator.
+  explicit CarrierTrack(double fs);
 
   // A chunk of the stream through the discriminator with its carrier followed, n samples as the channel filter left
-  // them (yr, yq), with the kKept before them in front, and as they were before it (xr, xq; as late as y). period: the
-  // decoder's line period, samples. taps: the channel filter's. out[i], for i < n: the discriminator's output at sample
-  // i - kDelay, MHz, and `centre`. (Whoever does not want it followed gives the discriminator the stream as late
+  // them (y), with the kKept before them in front, and as they were before it (x; as late as y). period: the decoder's
+  // line period, samples. taps: the channel filter's. out[i], for i < n: the discriminator's output at sample
+  // i - kTrackDelay, MHz, and `centre`. (Whoever does not want it followed gives the discriminator the stream as late
   // itself, so that the picture does not step sideways when it comes in.)
-  void demod(const float *yr, const float *yq, const float *xr, const float *xq, int n, double period,
-             const float taps[EvenFir::kTaps], float centre, float *out);
+  void demod(IqAt<T> y, IqAt<T> x, int n, double period, const float taps[kFirTaps], float centre, float *out);
   // A chunk was not followed: the next to be starts anew.
   void stop() { _following = false; }
   // n samples were lost on the way just before the chunk that comes next (CarrierLines::lost).
   void lost(uint64_t n, double period) {
     if (_following) _lines.lost(n, period);
   }
+  // The mixer moved (CarrierLines::moved).
+  void moved(double by) { _lines.moved(by); }
   // Of each of the last chunk's outputs: is it noise more than signal (1) or not (0)?
   const uint8_t *noisy() const { return _strength.noisy(); }
 
@@ -74,19 +81,24 @@ private:
   static constexpr int kFromDb = -6, kFilters = 24;
   static constexpr float kOpenDb = 8, kOpenAllDb = 14, kLeastColour = 0.2f, kColourDb[2] = {1, 5};
 
-  void begin(const float *yr, const float *yq);
-  void turn_back(const float *yr, const float *yq, int n, const float *freq, float *zr, float *zq);
+  void begin(IqAt<T> y);
+  void turn_back(IqAt<T> y, int n, const typename N::Whole *steps, T *zr, T *zq);
 
   double _fs;
   bool _following = false;
   CarrierStrength _strength;
   CarrierLines _lines;
-  uint32_t _phase = 0;                 // what the last sample was turned back by (2^32 a turn)
-  WithHistory<float, kKept> _zr, _zq;  // the stream turned back
-  WithHistory<float, kKept> _freq;     // ... and the frequency each sample was turned back by, turns a sample
-  std::vector<std::vector<float>> _bank;  // the narrower filters, and the one in use
-  EvenFir _narrow;
-  std::vector<float> _fr, _fq;  // what goes to the discriminator, the sample before it in front
+  typename N::Whole _phase = 0;                  // what the last sample was turned back by
+  WithHistory<T, kKept> _zr, _zq;                // the stream turned back
+  WithHistory<typename N::Whole, kKept> _steps;  // ... and by how much more each sample was than the one before it
+  std::vector<std::vector<float>> _bank;         // the narrower filters, and the one in use
+  EvenFir<N> _narrow;
+  std::vector<T> _fr, _fq;  // what goes to the discriminator, with N::kN samples in front
 };
+
+extern template class CarrierTrack<Lanes32>;
+#if defined(__aarch64__)
+extern template class CarrierTrack<Lanes16>;
+#endif
 
 }  // namespace kp

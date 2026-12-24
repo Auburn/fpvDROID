@@ -7,9 +7,9 @@ import kotlin.math.roundToInt
 
 /**
  * The foot of the Signal tab, on [page]: a Developer options button with the build's version beside it. The button
- * shows or hides the rows under it: an IQ capture (how long, whether again and again until stopped, then Capture), Save
- * logs, and the folder both are saved to (Open). What they do is the listener's ([MenuView.Listener]: the activity's
- * [DevTools]); what has become of it comes back in [render].
+ * shows or hides the rows under it: the USB check (Start), an IQ capture (how long, whether again and again until
+ * stopped, then Capture), Save logs, and the folder they are all saved to (Open). What they do is the listener's
+ * ([MenuView.Listener]: the activity's [UsbCheck] and [DevTools]); what has become of it comes back in [render].
  */
 internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener) {
     private val ctx = page.context
@@ -19,7 +19,11 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
     private var again = false   // captures one after another, until stopped
 
     private val toggle = PillButton(ctx, res.getString(R.string.dev_options)).apply { setOnClickListener { flip() } }
-    private var shown = DevState()   // the last state given ([render]), drawn while the rows are open
+    private val usbButton = PillButton(ctx, res.getString(R.string.usb_check_start)).apply { setOnClickListener { on.onUsbCheck() } }
+    private val usbRow = SettingRow(ctx, res.getString(R.string.usb_check), res.getString(R.string.usb_check_detail), usbButton)
+    // the last state given ([render]), drawn while the rows are open
+    private var shown = DevState()
+    private var usb: UsbCheckState = UsbCheckState.Idle
     private val lengthRow = SettingRow(ctx, res.getString(R.string.dev_capture_length), lengthWords(),
         Segmented(ctx, LENGTHS_S.map { res.getString(R.string.length_s, it.roundToInt()) }, LENGTHS_S.indexOf(seconds)) { i ->
             seconds = LENGTHS_S[i]
@@ -38,8 +42,8 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
         PillButton(ctx, res.getString(R.string.dev_open)).apply { setOnClickListener { on.onOpenDevFolder() } })
     // under the button: a gap, then the rows, each after a line
     private val rows: List<View> = listOf(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(-1, toggle.dpi(8f)) },
-        divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx), logsRow, divider(ctx),
-        folderRow)
+        divider(ctx), usbRow, divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx), logsRow,
+        divider(ctx), folderRow)
 
     init {
         // the button, and at the row's other end which build this is, as the logs name it
@@ -101,9 +105,10 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
         return st.series?.let { res.getString(R.string.dev_capture_nth, it.nth, words) } ?: words
     }
 
-    fun render(st: DevState) {
-        if (st == shown) return
+    fun render(st: DevState, check: UsbCheckState) {
+        if (st == shown && check == usb) return
         shown = st
+        usb = check
         if (open) draw()
     }
 
@@ -114,9 +119,22 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
         lengthRow.setAvailable(!st.more)
         againRow.setAvailable(!st.more)
         captureRow.detailView.say(captureWords(st))
+        // a capture and the USB check keep out of each other's way: the one loads the phone the other measures
+        val u = usb
+        val checking = u is UsbCheckState.Measuring || u is UsbCheckState.Waiting
         val action = captureAction(st)
         captureButton.say(res.getString(action.label))
-        captureButton.isEnabled = action.press != null
+        captureButton.isEnabled = action.press != null && !checking
+        usbRow.detailView.say(when (u) {
+            UsbCheckState.Idle -> res.getString(R.string.usb_check_detail)
+            is UsbCheckState.Measuring -> res.getString(R.string.usb_check_progress, u.msps, u.doneS, RateRun.SECONDS)
+            is UsbCheckState.Waiting -> res.getString(R.string.usb_check_waiting, u.msps)
+            UsbCheckState.Saving -> res.getString(R.string.dev_saving)
+            is UsbCheckState.Saved -> u.words + "\n" + res.getString(R.string.dev_logs_saved, u.name, DevFolder.PATH)
+            is UsbCheckState.Failed -> u.why
+        })
+        usbButton.say(res.getString(if (checking) R.string.dev_capture_stop else R.string.usb_check_start))
+        usbButton.isEnabled = checking || u != UsbCheckState.Saving && !st.capturing
         val l = st.logs
         logsRow.detailView.say(when (l) {
             LogsState.Idle -> res.getString(R.string.dev_logs_detail)

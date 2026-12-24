@@ -51,7 +51,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         PERMISSION,   // Android is asking the user
         DENIED,       // the user said no
         SWITCHING,    // the adapter is re-enumerating as a USB 3 device
-        OPENING,      // chip bring-up (about five seconds)
+        OPENING,      // chip bring-up (about two seconds)
         REOPENING,    // the same, at once, because the USB data path wedged or the adapter stopped answering while
                       // still plugged in ([message] says which): a gap of a few seconds that fixes itself, not
                       // trouble to open the menu for unless it ends anywhere but in RUNNING

@@ -8,10 +8,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "cases.h"
 #include "decoder_tests.h"
+#include "filter_colour.h"
+#include "line_separator.h"
+#include "rings.h"
 
 // The colour (NoiseFilter::colour). An FM signal's noise is strongest at the top of the band, where the colour is: flat
 // colours are mottled while the sync still reads clean (over 50: the colour is not drawn calm).
@@ -222,10 +227,44 @@ static void a_signals_grain_is_turned_down_where_there_is_no_detail() {
                  "%.3f of their size\n", step, rows, size);
 }
 
+// How far the filter goes is by the noise over the bursts (Burst::noise), and a clean burst has none, wherever in the
+// line a camera begins and ends it: under 0.03 of its size, where the filter begins at 0.043, and its size is what was
+// sent to 3 %. (Three cameras' bursts, and one that ends as soon as a test transmitter's.)
+static void a_bursts_edges_are_no_noise() {
+  constexpr float kSize = 0.3f;
+  struct Camera {
+    const Tv &tv;
+    double from, to;  // its burst, us after the hsync's edge
+  };
+  for (const Camera &c : {Camera{kNtscTv, 5.18, 7.51}, Camera{kNtscTv, 5.33, 7.74}, Camera{kPalTv, 5.47, 7.58},
+                          Camera{kNtscTv, 5.11, 7.25}}) {
+    const double w = 2 * M_PI * c.tv.sub_hz / kFs;
+    std::vector<float> d(4096, kBlank);
+    constexpr double kStart = 1000.3;  // the line's, in samples
+    for (size_t i = 0; i < d.size(); i++)
+      if (const double us = (static_cast<double>(i) - kStart) / kUs; us >= c.from && us < c.to)
+        d[i] += static_cast<float>(kSize * std::cos(w * static_cast<double>(i)));
+    SampleRings rings;
+    rings.put_raw(d.data(), d.size());
+    rings.n = d.size();
+    const FilterColour none(kFs);
+    const std::unique_ptr<LineSeparator> sep = LineSeparator::make(none, false);
+    sep->set_std(c.tv.std);
+    const std::optional<Burst> b = sep->take(rings, kStart, {0, 0, 0, 1}, {+1, kBlank, c.tv.std.white * (kBlank - kTip)});
+    const float size = b ? 2 * std::abs(b->mean) : 0, noise = b ? std::sqrt(b->noise) / std::abs(b->mean) : 1;
+    const bool ok = noise < 0.03f && std::fabs(size / kSize - 1) < 0.03f;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %s, a clean burst from %.2f to %.2f us: its size %.3f of what was sent, its noise %.3f of it\n",
+                   c.tv.std.name, c.from, c.to, size / kSize, noise);
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(a_signals_colour_noise_is_smoothed_where_the_picture_is_level),
     KP_CASE(a_signals_grain_is_turned_down_where_there_is_no_detail),
+    KP_CASE(a_bursts_edges_are_no_noise),
 };
 
 int main(int argc, char **argv) {

@@ -32,7 +32,8 @@ constexpr size_t kBank = 8192, kLostFrom = 500;
 static bool bank_lost(size_t bank, size_t from) {
   return bank >= from && (bank % 17 == 5 || (bank % 97 >= 50 && bank % 97 < 54));
 }
-static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom) {
+static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom,
+                          bool (*is_lost)(size_t bank, size_t from) = bank_lost) {
   Watched w;
   int next_y = 0;
   bool order_ok = true;
@@ -44,7 +45,7 @@ static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from
   Demodulated block;
   uint64_t lost = 0;
   for (size_t bank = 0; bank * kBank < s.d.size(); bank++) {
-    if (bank_lost(bank, from)) {
+    if (is_lost(bank, from)) {
       lost += kBank;
       continue;
     }
@@ -74,7 +75,9 @@ static void lost_banks_keep_the_grid() {
                                 PictureOpts{.comb = true, .smooth_lines = true, .hold_torn = true}}) {
       const Signal s = still_stripes(1.0, *tv);
       const Watched clean_w = watched(s, p), lost = banks_lost(s, p, true), joined = banks_lost(s, p, false);
-      const bool same = same_but_for_kept(clean_w.pics, lost.pics, 0, kPllJitter, p.smooth_lines);
+      // (with smooth lines a line made up may lie further off, by as much as its rows moved by that)
+      const int within = p.smooth_lines ? 3 * kPllJitter : kPllJitter;
+      const bool same = same_but_for_kept(clean_w.pics, lost.pics, 0, within, p.smooth_lines);
       const bool ok = lost.st.rephases == 0 && lost.st.acquisitions == 1 && lost.st.losses == 0 &&
                       lost.st.fields == clean_w.st.fields && lost.st.lines_lost > 0 && same && joined.st.rephases > 20;
       CHECK(ok);
@@ -103,7 +106,7 @@ static void lost_rows_keep_the_picture_before() {
       held += l.before + l.neither;
       wrong += l.neither;
     }
-    // (lines cut into: about a tenth after the losses begin, PAL a little more, the line after them held as well)
+    // (lines cut into: about a tenth after the losses begin)
     ok &= wrong == 0 && held > rows / 40 && held < rows / 5;
     CHECK(ok);
     if (shown(ok))
@@ -135,6 +138,33 @@ static void lost_banks_keep_the_colours() {
     }
 }
 
+// A noisy signal's colour runs on over the lost rows (LineSeparator::lost_row, LineDrawer::lost_row): with every third
+// bank lost, two rows running of a bar of colour are at most 1.4 times as far from each other as with none (rms). (With
+// PAL's colour starting afresh behind each hole, 1.6 times.)
+static void a_noisy_signals_colour_runs_on_over_lost_rows() {
+  const auto third = [](size_t bank, size_t from) { return bank >= from && bank % 3 == 0; };
+  for (const Tv *tv : kBothTv)
+    for (const bool comb : {false, true}) {
+      const PictureOpts pic{.comb = comb, .noise_filter = comb};
+      const Signal s = faded(bar_video(*tv, 0.8), 0, 0.8, 0.5f, 1.5f);
+      const auto apart = [&](const std::vector<Picture> &pics) {
+        double sum = 0, n = 0;
+        for (size_t i = 16; i < pics.size(); i++)
+          for (int y = 100; y < 380; y += 2) {  // (rows of one field)
+            const Stretch a = bar_drawn(pics[i], *tv, 2, y, y + 1).m, b = bar_drawn(pics[i], *tv, 2, y + 2, y + 3).m;
+            sum += std::pow(a.r - a.g - b.r + b.g, 2), n++;
+          }
+        return n ? std::sqrt(sum / n) : 1e9;
+      };
+      const double whole = apart(frames_of(s, pic)), holes = apart(banks_lost(s, pic, true, kLostFrom, third).pics);
+      const bool ok = holes < 1.5 * whole;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a noisy bar of colour with every third bank lost, comb filter %s: %.1f levels from "
+                     "row to row, %.1f with none\n", tv->std.name, comb ? "on" : "off", holes, whole);
+    }
+}
+
 // Banks lost while the decoder is acquiring are joined over (there is no grid yet to keep): it acquires all the same,
 // and keeps its grid through the holes after.
 static void lost_banks_while_acquiring() {
@@ -147,6 +177,24 @@ static void lost_banks_while_acquiring() {
     std::fprintf(stderr, "  lost from the start: %llu acquisitions, %llu losses, %llu re-phases, %llu lines lost\n",
                  (unsigned long long)lost.st.acquisitions, (unsigned long long)lost.st.losses,
                  (unsigned long long)lost.st.rephases, (unsigned long long)lost.st.lines_lost);
+}
+
+// ... and as the standard it is, at its line period, however few lines there are from one hole to the next: with a bank in
+// 10 lost it is 57 of them, with one in 3 it is 13. (The period taken from hsyncs 32 lines apart, whatever lay between them,
+// PAL came up as NTSC, and stayed that way.)
+static void many_lost_banks_while_acquiring() {
+  const auto one_in = [](size_t bank, size_t every) { return bank % every == 1; };
+  for (const Tv *tv : kBothTv) {
+    const Signal s = still_stripes(0.4, *tv);
+    for (const size_t every : {3, 5, 7, 10}) {
+      const DecoderStats st = banks_lost(s, PictureOpts{}, true, every, one_in).st;
+      const bool ok = st.acquisitions == 1 && st.losses == 0 && st.rephases <= 1 && st.std_name == tv->std.name;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a bank in %zu lost from the start: %s, %llu acquisitions, %llu re-phases\n",
+                     tv->std.name, every, st.std_name, (unsigned long long)st.acquisitions, (unsigned long long)st.rephases);
+    }
+  }
 }
 
 // The banks above handed on short instead (radio/bank_holes.h: a quarter or two of each lost on the way), every
@@ -224,7 +272,7 @@ static void a_banks_holes_while_acquiring() {
 // output outside the stretches reached() gives (to a rounding), and differ through each nearly to its ends: the
 // halfband's taps at its ends are a ten-thousandth, which the rounding allowed takes in at 40 MS/s, and so are the
 // channel filter's ends, which in or out delays the stream by half its length, and what follows the carrier behind
-// it, by CarrierTrack::kDelay more. (While that is at work a sample does tell on all that is told: kReach.) Holes at
+// it, by kTrackDelay more. (While that is at work a sample does tell on all that is told: kTrackReach.) Holes at
 // a bank's start, at its end (reaching into the next bank's output), and two.
 static void holes_reach_no_further_than_told() {
   constexpr size_t kBanks = 4, kHit = 2;  // the bank with the holes
@@ -261,7 +309,7 @@ static void holes_reach_no_further_than_told() {
         }
         const size_t at = kHit * (dx.size() / kBanks);  // the output of the bank with the holes
         const size_t ends =
-            (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 + CarrierTrack::kDelay : 0);
+            (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 + kTrackDelay : 0);
         bool ok = dx.size() == dy.size();
         for (const Demodulated::Stretch s : told) {
           size_t first = SIZE_MAX, last = 0;
@@ -330,7 +378,9 @@ static const TestCase kCases[] = {
     KP_CASE(lost_banks_keep_the_grid),
     KP_CASE(lost_rows_keep_the_picture_before),
     KP_CASE(lost_banks_keep_the_colours),
+    KP_CASE(a_noisy_signals_colour_runs_on_over_lost_rows),
     KP_CASE(lost_banks_while_acquiring),
+    KP_CASE(many_lost_banks_while_acquiring),
     KP_CASE(a_banks_holes_keep_the_grid),
     KP_CASE(a_banks_holes_while_acquiring),
     KP_CASE(holes_reach_no_further_than_told),

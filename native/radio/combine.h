@@ -40,24 +40,27 @@
 #include <optional>
 
 #include "antenna_weights.h"
+#include "bank_holes.h"
 #include "iq_block.h"
 
 namespace kp {
 
 class Combiner {
 public:
-  static constexpr size_t kBlock = 1024;
+  // A block has one look at the paths and one set of weights: 51 us at 40 MS/s. (Fades are followed as well as by blocks
+  // half as long: what the weights go by is averaged over more than a block either way.)
+  static constexpr size_t kBlock = 2048;
   static constexpr int kMaxLag = 12;  // the largest time offset between the paths looked for, in samples
 
   // Select: the statistics are over this many samples of each block; a change of path wants the other path's SNR
   // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most.
   static constexpr size_t kStat = kBlock / 8;
   static constexpr double kSwitch = 1.41, kSnrCap = 30;
-  // Select: each path's DC is the mean of this many of those samples (64 blocks: 1.6 ms at 40 MS/s, 26 lines of
-  // video), not of one block's. Over 128 samples the carrier is far from averaging out (a picture area whose
+  // Select: each path's DC is the mean of this many of those samples (32 blocks: 1.6 ms at 40 MS/s, 26 lines of
+  // video), not of one block's. Over 256 samples the carrier is far from averaging out (a picture area whose
   // frequency sits near 0 Hz is near a mean itself), and taking that out as DC takes part of the carrier with it:
   // on the tests' signal, both paths' SNR then read 16 dB where they are 27 and 21, and the choice wandered.
-  static constexpr size_t kDcSamples = 64 * kStat;
+  static constexpr size_t kDcSamples = 32 * kStat;
 
   // The stream the paths make: its sample rate, and where in it the carrier is, from its middle.
   struct Stream {
@@ -85,35 +88,27 @@ public:
   void cut();
   // a: path A, replaced by the combined stream; b: path B (DSP thread only, like take_stats). Call it with a
   // bank at a time: the time offset is measured on the start of each call, and only on calls of at least
-  // kBlock + 2 * kMaxLag samples.
-  void process(cf *a, const cf *b, size_t n);  // in blocks of kBlock (a shorter last block is fine)
-  // The two paths of a call where the caller has them in another form than laid out whole (the radio: the bank's
-  // words). fetch() is asked for the samples from .. from + n of path A (0) or path B (1) as process() gets to
-  // them, a block at a time and in rising order: combining, every sample of both; in select mode the first kStat
-  // of each path's block and the rest of the block of the path in use alone. A few are asked for a second time (a
-  // call's first sample and its last kMaxLag, a slice for the time offset's measurement).
-  class Paths {
-  public:
-    virtual void fetch(int path, size_t from, size_t n, cf *out) = 0;
-    // The same of both paths at once, as the ADC's integers: A's I into x[0] and its Q into x[1], B's into x[2] and
-    // x[3]. n: a multiple of 8.
-    virtual void fetch_both(size_t from, size_t n, int16_t *const x[4]) = 0;
+  // 1024 + 2 * kMaxLag samples.
+  // In blocks of kBlock (a shorter last block is fine). holes: the bank's quarters that never came (n is a whole bank then).
+  // What stands in their place is combined as any samples are, but nothing is learned from it: the weights, the paths' DC
+  // and Best's choice stay as the last block had them.
+  void process(cf *a, const cf *b, size_t n, BankHoles holes = {});
+  // The same stream as process(a, b, n) makes of the two paths laid out, to the bit, of n of a bank's words (bank_paths.h),
+  // into out. Each block's samples are unpacked, combined and done with while they are in the nearest cache, and select
+  // mode leaves seven eighths of the path it does not use as they are (what that is worth on a phone:
+  // Radio::watch_from_words).
+  // halves: whoever takes the stream takes it in 16-bit floats too (FrontEnd::takes_halves(): only ever on an arm64 core
+  // that has them). Combining a multiple of 8 samples is then done in those as well (combine_half.h), and the stream is
+  // the same but for their rounding. out says which kind it holds, and that no DC line is in it; the kinds may take turns
+  // from one call to the next.
+  void process(const uint8_t *words, size_t n, bool halves, IqBlock &out);
 
-  protected:
-    ~Paths() = default;
-  };
-  // The same stream as process(a, b, n) makes of the two paths laid out, to the bit, into out. Each block's samples
-  // are fetched, combined and done with while they are in the nearest cache, and select mode leaves seven eighths
-  // of the path it does not use unfetched (what that is worth on a phone: Radio::watch_from_words).
-  // halves: whoever takes the stream takes it in 16-bit floats too (FrontEnd::takes_halves()). Combining a multiple
-  // of 8 samples is then done in those as well (combine_half.h), and the stream is the same but for their rounding.
-  // out says which kind it holds; the kinds may take turns from one call to the next.
-  void process(Paths &paths, size_t n, bool halves, IqBlock &out);
-
-  // How a block's samples are combined: sample i (from 0) of both paths by the weights a + (i + 1) da and b + (i + 1) db,
-  // and k + (i + 1) dk added, which is what takes the paths' DCs out.
+  // How a block's samples are combined: by the weights a and b, with k added, which takes the paths' DCs out. The three
+  // move in a line over the block, in steps: kStill samples have the ones of their middle (at: t samples into the block).
+  static constexpr size_t kStill = 32;
   struct Ramp {
     cf a, b, k, da, db, dk;
+    Ramp at(float t) const { return {a + t * da, b + t * db, k + t * dk, {}, {}, {}}; }
   };
 
   struct Stats {
@@ -143,24 +138,20 @@ private:
   struct Moments {
     double m2a, m4a, m2b, m4b, cr, ci;
   };
-  struct Power {
-    double sa, na, sb, nb;  // each path's signal and noise
-  };
-  void block(cf *a, const cf *b, size_t n);  // one block, in the mode in use:
-  void combine_block(cf *a, const cf *b, size_t n);
+  void block(cf *a, const cf *b, size_t n, bool hole);  // one block, in the mode in use:
+  void combine_block(cf *a, const cf *b, size_t n, bool hole);
   void select_look(const cf *a, const cf *b, size_t ns);
   void select_out(cf *out, const cf *from, size_t n);
   static Moments moments(const float *x, const float *y, size_t n, const float *dc);
-  Power estimate(const Moments &m, double kn);
   std::complex<double> phase() const;
   // combining
-  void follow_dc(const std::array<float, 4> &mean);
-  template <class At>
-  Ramp weigh(size_t n, At at);
-  void read_envelopes(const AntennaWeights::Look &x, AntennaWeights::Reading &r);
-  void from_paths(Paths &paths, cf *out, size_t n);
-  void from_paths(Paths &paths, uint16_t *r, uint16_t *i, size_t n);  // (combining alone, in 16-bit floats)
-  void combine_block(const int16_t *const x[4], size_t n, uint16_t *r, uint16_t *i);
+  void follow_dc(const std::array<float, 4> &sum, size_t n);
+  void from_words(const uint8_t *words, size_t n, IqBlock &out);
+  void keep_tails(const uint8_t *words, size_t n);
+  template <class S>
+  Ramp weigh(const S *a, const S *b, size_t n, bool hole);
+  template <class S>
+  void read_envelopes(const S *a, const S *b, size_t n, AntennaWeights::Reading &r);
   void tally(double snra, double snrb, double snrc, double share, double coherence);
   void follow_on(cf a0, cf b0);
   bool slice_due(size_t n);
@@ -171,17 +162,18 @@ private:
   void remember_lag();
   bool _init = false;
   float _dc[4] = {};  // each path's DC: A's real and imaginary parts, then B's
-  // select: the running estimates
-  double _m2a = 0, _m4a = 0, _m2b = 0, _m4b = 0;
-  std::complex<double> _c{};
-  double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
+  size_t _dc_over = 0;  // combining: the samples it is the mean of, up to kDcOver
   AntennaWeights _weights;  // combining
-  // ... a stream with no room for noise by itself beside the carrier (AntennaWeights::hears_noise): the signal to noise
-  // of A, of B and of the stream out by their envelopes, for the stats alone
+  // A signal's envelope over the blocks so far: its samples' 2nd and 4th moments (without its DC), and the noise by them.
   struct Envelope {
     double m2 = 0, m4 = 0, noise = 0;
     size_t blocks = 0;
-  } _envelopes[3];
+    double follow(double block_m2, double block_m4);  // one more block's: the signal to noise after it
+  };
+  // Select: A's and B's, for the choice. Combining a stream with no room for noise by itself beside the carrier
+  // (AntennaWeights::hears_noise): A's, B's and the stream's, for the stats alone.
+  Envelope _envelopes[3];
+  std::complex<double> _c{};  // select: the paths' running cross-correlation
   // time offset between the paths
   double _fs;
   int _lag;                    // B leads A by this many samples
@@ -210,7 +202,6 @@ private:
   double _ds[4] = {};    // DC: the sums of A's and B's samples (as _dc) since the last kDcSamples ...
   size_t _dn = 0;        // ... over this many
   bool _dc_settled = false;  // one whole kDcSamples has gone into the DC (before: the mean of all so far)
-  size_t _stat_blocks = 0;   // blocks since the start (the noise's average)
   // stats
   double _sa = 0, _sb = 0, _sc = 0, _share = 0, _coh = 0;
   size_t _nb = 0, _fade = 0, _resc = 0;

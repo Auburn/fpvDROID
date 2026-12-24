@@ -52,8 +52,8 @@
 //
 // Whose the gain is, is kept here too, so that the radio only asks (for_tune) and feeds (watch):
 //   by hand           the Gain setting holds it, for a watch and for a scan alike;
-//   left to the app   AnalogGain's pick for the carrier being watched (HDZero's for an HDZero watch); a scan, a sweep
-//                     and the stream test have kScan;
+//   left to the app   AnalogGain's pick for the carrier being watched (HDZero's for an HDZero watch); a scan and a
+//                     sweep have kScan;
 //   the chip's own    never, but for the debug switch KP_APP_GAIN=0 (to see its steps beside the app's gain).
 //
 // The clock is the caller's, in ms of one steady clock. The Gain setting, the debug switch, automatic() and
@@ -96,7 +96,7 @@ private:
 
 class GainControl {
 public:
-  // A scan, a sweep and the stream test, and the adapter as it is opened: the gain the chip idles at with its own
+  // A scan, a sweep, and the adapter as it is opened: the gain the chip idles at with its own
   // control on (IGI 0x40, what wifi-sdr's bring-up leaves). Weak carriers have been found with it all along.
   static constexpr double kScan = 15;
   // A stream of this rate or more with the carrier this far or further off its 0 Hz: AnalogGain::kTop, held
@@ -128,7 +128,7 @@ public:
   // stays.
   void hdz_watch_started(double max_db) { _hdz.emplace(max_db); }
   // What the receiver is to be given: at a tune, and after watch() has said true. watching: for the carrier being
-  // watched; otherwise for a scan, a sweep or the stream test.
+  // watched (a stream test's too); otherwise for a scan or a sweep.
   Setting for_tune(bool watching);
   // A bank of the watched stream as the chip gave it: its rate, the carrier's distance from its 0 Hz (shift_hz),
   // the chip's gain stamp (< 0: none) and the stream it is of (wifi-sdr's BankMeta).
@@ -136,8 +136,8 @@ public:
     double fs, shift_hz, stamp;
     uint32_t gen;
   };
-  // Such a bank, with what LevelReading::look() made of path A, and of path B when both are in use (b: null when
-  // path A is used alone), taken at t_ms. True: the app's pick has changed, and the receiver is to be given
+  // Such a bank, with what was looked at of path A, and of path B when both are in use (b: null when path A is used
+  // alone), taken at t_ms. True: the app's pick has changed, and the receiver is to be given
   // for_tune(true), the gain alone. At kHoldFs with the carrier kHoldHz or more off, the app's pick is kTop and stays
   // there (held()); a change either way starts the reading over. The stream is read whoever has the gain (size());
   // while the gain is the app's, only banks at its pick are, and it is only then ever moved.
@@ -156,6 +156,8 @@ public:
   // The last reading's size (or the glance's that took the gain up): the stronger path's, less its DC line (counts
   // rms).
   float size() const { return _size; }
+  // ... which is where the receiver holds a stream too strong for it.
+  bool at_ceiling() const { return _size >= AnalogGain::kDown; }
 
 private:
   // The last bank given to watch() or hdz_bank() was taken at the pick `db`.

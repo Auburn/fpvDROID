@@ -54,7 +54,6 @@ void QuietFloor::read() {
 }
 
 void AntennaSelect::process(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db) {
-  prep_.process(b, pairs);
   while (pairs) {
     const int m = int(std::min<size_t>(pairs, size_t(BLOCK - fill_)));
     const int16_t *in[2] = {a, b};

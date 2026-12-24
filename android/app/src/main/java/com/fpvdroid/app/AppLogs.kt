@@ -23,8 +23,8 @@ internal object AppLogs {
     fun write(context: Context, settings: Settings, log: File, out: OutputStream) {
         val w = out.bufferedWriter()
         val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
-        w.line("fpvDROID ${pkg.versionName} ${BuildConfig.GIT_COMMIT} (${context.packageName}), ${Build.MANUFACTURER} ${Build.MODEL}, " +
-            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        w.line("fpvDROID ${pkg.versionName} ${BuildConfig.GIT_COMMIT} (${context.packageName}), ${phone()}")
+        w.line(hardware())
         w.line("saved ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
         w.line("settings: " + settings.all().entries.joinToString(", ") { "${it.key}=${it.value}" })
         w.line("")
@@ -34,6 +34,16 @@ internal object AppLogs {
         w.line("==== logcat ====")
         logcat(w)
         w.flush()
+    }
+
+    /** "LGE LG-G710, Android 10 (API 29)". */
+    fun phone() = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+    /** What the phone is built on: phones of one name differ in it (a Galaxy S's chip goes by where it was sold). */
+    fun hardware(): String {
+        val chip = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}, " else ""
+        return "hardware: $chip${Build.HARDWARE}, board ${Build.BOARD}, device ${Build.DEVICE}, " +
+            "build ${Build.DISPLAY}, security patch ${Build.VERSION.SECURITY_PATCH}, kernel ${System.getProperty("os.version")}"
     }
 
     /** The end of [log], from the first whole line of its last [TAIL] bytes. */

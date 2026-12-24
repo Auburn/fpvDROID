@@ -12,7 +12,7 @@
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 //   (HDZero: -video_size 960x720; a scan may watch either, and --frames writes what it watches)
 //   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)
-//   KP_HDZ_RESAMPLER=half|float: the HDZero resampler's arithmetic (dsp/hdz/resample.h; by default the machine's)
+//   KP_HDZ_FLOATS=16|32: what HDZero's work on the samples counts in (dsp/hdz/arithmetic.h; by default the machine's)
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -23,7 +23,7 @@
 
 #include "log.h"
 #include "radio.h"
-#include "resample.h"
+#include "arithmetic.h"
 
 using namespace kp;
 static std::atomic<bool> g_stop{false};
@@ -86,9 +86,8 @@ int main(int argc, char **argv) {
     if (const char *e = std::getenv(h.name)) radio.set_decoder_help(h.name, *e != '0');
   if (const char *e = std::getenv("KP_DC")) radio.set_blind_spot_repair_debug(*e != '0');
   if (const char *e = std::getenv("KP_HDZ_PIN")) radio.set_hdz_pin(std::atoi(e));
-  if (const char *e = std::getenv("KP_HDZ_RESAMPLER"))
-    hdz::Resampler::set_default(std::string(e) == "half" ? hdz::Resampler::Arithmetic::Half
-                                                          : hdz::Resampler::Arithmetic::Float);
+  if (const char *e = std::getenv("KP_HDZ_FLOATS"))
+    hdz::set_default_arithmetic(std::string(e) == "16" ? hdz::Arithmetic::Half : hdz::Arithmetic::Float);
   try {
     radio.open(-1);
   } catch (const std::exception &e) {

@@ -29,11 +29,19 @@ inline constexpr std::array<VU, 64> ZIGZAG = {{
     {6, 5}, {7, 4}, {7, 5}, {6, 6}, {5, 7}, {6, 7}, {7, 6}, {7, 7},
 }};
 
-// OFDM (spike/ofdm.py): FFT bin j of a symbol after fftshift carries carrier K = j - 513 (j = K + 513).
+// OFDM (spike/ofdm.py).
 constexpr int N = 1024, CP = 32, T = N + CP;  // (a frame's length is its mode's: mode.h)
+// The band: carriers -kEdge to kEdge, counted from the transmitter's centre, which sits one carrier above ours. So
+// carrier k is bin k + 1 of a symbol's FFT, those under it at the end, and entry k + 513 of the tables here (the FFT
+// after ofdm.py's fftshift).
+constexpr int kEdge = 444, kBand = 2 * kEdge + 1;
+constexpr int fft_bin(int k) { return (k + 1) & (N - 1); }
+constexpr int table_bin(int k) { return k + 513; }
 extern const std::array<int16_t, 24> PILOTS;        // continual pilots, carrier numbers (their signs: channel.h)
 extern const uint8_t XOR_PATTERN[4][N];             // 16QAM point 0..15 per pilot phase and bin (ofdm.K order)
 extern const uint8_t DATA_CELL[4][N];               // 1 = picture cell (ofdm.DATA_CELLS), per pilot phase and bin
+// 1: a picture cell in every pilot phase (the 745 carriers a symbol is judged by)
+inline uint8_t always_a_cell(int j) { return DATA_CELL[0][j] & DATA_CELL[1][j] & DATA_CELL[2][j] & DATA_CELL[3][j]; }
 
 // The data link (spike/osd.py): the 8 idle blocks as sent (16 bytes each, msb first; place 0 has the odd sync word),
 // and where each data bit of a block's 15 bytes sits in its 120 payload bits (both msb first).

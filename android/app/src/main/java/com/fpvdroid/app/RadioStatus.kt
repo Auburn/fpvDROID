@@ -82,8 +82,27 @@ class RadioStatus private constructor(s: JSONObject) {
         val seconds = o.num("seconds")
         val banks = o.optLong("banks")
         val expected = o.optLong("expected")
+        /** The radio is at the test's rate (it is only once it has let go of what it did before). */
+        val tuned = o.optBoolean("tuned")
+        /** Blocks lost, or come without their samples; and those of them that Android's resets of the port cost. */
+        val lost = o.optLong("lost")
+        val resetLost = o.optLong("reset_lost")
+        /** When a watch on Auto would have left 40 MS/s for 20, s (-1: not, or this is not 40). */
+        val autoLeavesS = o.optDouble("auto_leaves_s", -1.0)
         val seqGaps = o.optLong("seq_gaps")
         val restarts = o.optLong("restarts")
+        /** How many of its seconds something was lost in, and the longest it waited for a block (ms). */
+        val badSeconds = o.optInt("bad_seconds")
+        val longestMs = o.optLong("longest_ms")
+        /** Of the receiver's counts (wsdr::RxStatus), what the test added to them. */
+        val stale = o.optLong("stale")
+        val holed = o.optLong("holed")
+        val unwedged = o.optLong("unwedged")
+        val portResets = o.optLong("port_resets")
+        /** Blocks that came, but that one of the app's threads was too slow for. */
+        val appDropped = o.optLong("queue_dropped") + o.optLong("decode_dropped")
+        /** The core that serves the USB's interrupts (-1: not found). */
+        val usbCore = o.optInt("usb_core", -1)
         /** All of it as the radio wrote it, for the log. */
         val json: String = o.toString()
     }

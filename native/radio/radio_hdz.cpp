@@ -53,7 +53,7 @@ void Radio::handle_watch_hdz(Bank &b) {
   if (!b.tuned_to(req, kFs)) return;
   const Diversity asked = _diversity.load(), div = _paths >= 2 ? asked : Diversity::Off;
   // what this bank is to the watch's last: banks lost between the two are stood in for (HdzWatch::bank)
-  const BankOrder::Step step = _watch_order.next(b.seq, b.gen);
+  const BankOrder::Step step = watch_step(b);
   uint64_t missing = step.missing;
   if (!_hdz || _hdz->setup().shift_hz != b.shift_hz || _hdz->setup().antennas != div || _hdz->setup().band != _hdz_band) {
     end_watch();
@@ -67,11 +67,11 @@ void Radio::handle_watch_hdz(Bank &b) {
         HdzWatch::Setup{b.shift_hz, div, _fast_cores.load(), _hdz_band, fill_lost_banks()}, _hdz_settings, _gate.sink(),
         _gate.keeper());
     missing = 0;  // (a new decoder: this bank follows on from nothing of its own)
-    KP_LOGI("radio: HDZero's resampler in %s floats", made->half_floats() ? "16-bit" : "32-bit");
+    KP_LOGI("radio: HDZero's samples in %s floats", made->half_floats() ? "16-bit" : "32-bit");
     std::lock_guard<std::mutex> l(_m);
     _hdz = std::move(made);
   } else if (step.restarted) {
-    stream_restarted(b, now_ms());
+    stream_restarted(step, b.fs, now_ms());
   }
   record_bank(b);
   hdz_gain(b, _hdz->bank(b.data, b.t_sampled, missing, b.holes));

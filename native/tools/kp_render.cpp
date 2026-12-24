@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
   }
   const std::string out = argv[1];
   std::string in;
-  int fw = kp::DecoderOpts{}.width, fh = kp::kNtsc.window.frame_lines(), vw = 2400, vh = 1080;  // an NTSC frame
+  int fw = kp::kPictureWidth, fh = kp::kNtsc.window.frame_lines(), vw = 2400, vh = 1080;  // an NTSC frame
   bool feed = true;
   kp::ViewOpts o;
   kp::Scene sc;

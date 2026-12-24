@@ -4,9 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
-#include "discriminator.h"
-#include "vec.h"
+#include "turns.h"
 
 namespace kp {
 
@@ -26,13 +26,14 @@ void add_lowpass(std::vector<float> &h, double mhz, double by, double fs) {
 }
 }  // namespace
 
-CarrierTrack::CarrierTrack(double fs, bool half)
-    : _fs(fs), _strength(fs, kDelay), _zr(kMost), _zq(kMost), _freq(kMost), _narrow(half),
-      _fr(1 + kMost + EvenFir::kOver), _fq(1 + kMost + EvenFir::kOver) {
+template <class N>
+CarrierTrack<N>::CarrierTrack(double fs)
+    : _fs(fs), _strength(fs, kTrackDelay), _zr(kMost + kOver), _zq(kMost + kOver), _steps(kMost + kOver),
+      _fr(kMost + kOver), _fq(kMost + kOver) {
   for (int k = 0; k < kFilters; k++) {
     const float db = static_cast<float>(kFromDb + k) + 0.5f, open = ramp(db, kOpenDb, kOpenAllDb);
     const float colour = std::max(kLeastColour + (1 - kLeastColour) * ramp(db, kColourDb[0], kColourDb[1]), open);
-    std::vector<float> h(kTaps, 0.f);
+    std::vector<float> h(kFirTaps, 0.f);
     add_lowpass(h, 0.7 + 0.5 * ramp(db, 0, 6), 1 - open, fs);
     add_lowpass(h, 2.8, open - colour, fs);
     add_lowpass(h, 4.5 + 2.5 * ramp(db, 8, 12), colour, fs);
@@ -40,73 +41,94 @@ CarrierTrack::CarrierTrack(double fs, bool half)
   }
 }
 
-// n samples from (yr, yq) on, turned back by the frequency at each (freq), into (zr, zq).
-void CarrierTrack::turn_back(const float *yr, const float *yq, int n, const float *freq,
-                             float *__restrict zr, float *__restrict zq) {
-  // The phase, 2^32 a turn, so that it wraps by itself: the frequencies added up, four samples at a time.
-  typedef int32_t v4s __attribute__((vector_size(16)));
-  typedef uint32_t v4w __attribute__((vector_size(16)));
-  constexpr float kTurn = 4294967296.f;
-  int32_t phase[kMost];
-  uint32_t p = _phase;
-  int i = 0;
-  for (v4w at = {p, p, p, p}; i + 4 <= n; i += 4) {
-    const v4w none = {}, a = reinterpret_cast<v4w>(__builtin_convertvector(load4(freq + i) * kTurn, v4s));
-    const v4w b = a + __builtin_shufflevector(none, a, 0, 4, 5, 6),
-              d = b + __builtin_shufflevector(none, b, 0, 1, 4, 5) + at;
-    std::memcpy(phase + i, &d, sizeof d);
-    at = __builtin_shufflevector(d, d, 3, 3, 3, 3);
-  }
-  if (i > 0) p = static_cast<uint32_t>(phase[i - 1]);
-  for (; i < n; i++) {
-    p += static_cast<uint32_t>(static_cast<int32_t>(freq[i] * kTurn));
-    phase[i] = static_cast<int32_t>(p);
-  }
-  _phase = p;
-  for (int k = 0; k < n; k++) {
-    // sine and cosine: folded to a quarter turn either side, two short polynomials (to 1e-3)
-    const float x = static_cast<float>(phase[k]) * (6.28318531f / kTurn), ax = std::fabs(x);
-    const bool far = ax > 1.57079637f;
-    const float y = far ? 3.14159274f - ax : ax, y2 = y * y;
-    const float s0 = y * (1.f + y2 * (-0.16605f + y2 * 0.00761f)), c0 = 1.f + y2 * (-0.4967f + y2 * 0.03705f);
-    const float s = x < 0 ? -s0 : s0, c = far ? -c0 : c0;
-    zr[k] = yr[k] * c + yq[k] * s;
-    zq[k] = yq[k] * c - yr[k] * s;
-  }
+// n samples from y on, each turned back by all the steps up to its own, into (zr, zq). (Four vectors side by side, as the
+// discriminator has them.)
+template <class N>
+void CarrierTrack<N>::turn_back(IqAt<T> y, int n, const typename N::Whole *steps, T *zr, T *zq) {
+  using V = typename N::V;
+  using W = typename Turns<N>::W;
+  using S = typename Turns<N>::S;
+  constexpr int kN = N::kN, kSide = 4, kPass = kSide * kN;
+  static_assert(kPass <= kOver);
+  typename N::Whole ends[kPass];  // the last pass's turns
+  N::run([=, from = _phase, end = ends]() KP_LANE_FN {
+    const V s1 = N::all(1.570796f), s3 = N::all(-0.64357f), s5 = N::all(0.072775f);
+    const V one = N::all(1), c2 = N::all(-1.22556f), c4 = N::all(0.225564f);
+    const W half = W{} + Angle<N>::kSign, quarter = half / 2;
+    W at = W{} + from;
+    for (int i = 0; i < n; i += kPass) {
+      W p[kSide], size[kSide];
+      V y1[kSide], s[kSide], c[kSide];
+      std::memcpy(p, steps + i, sizeof p);
+      for (int v = 0; v < kSide; v++) p[v] = Turns<N>::running(p[v], at), at = Turns<N>::last(p[v]);
+      // each turn's sine and cosine: folded to a quarter either side, two short polynomials (to 1e-3), and their signs
+      for (int v = 0; v < kSide; v++) {
+        size[v] = reinterpret_cast<S>(p[v]) < 0 ? -p[v] : p[v];
+        const W rest = half - size[v];
+        y1[v] = Turns<N>::quarters(size[v] < rest ? size[v] : rest);
+      }
+      for (int v = 0; v < kSide; v++) {
+        const V y2 = y1[v] * y1[v];
+        s[v] = Angle<N>::signed_as(y1[v] * (s1 + y2 * (s3 + y2 * s5)), reinterpret_cast<V>(p[v]));
+        c[v] = Angle<N>::signed_as(one + y2 * (c2 + y2 * c4), reinterpret_cast<V>(quarter - size[v]));
+      }
+      for (int v = 0; v < kSide; v++) {
+        const V r = N::load(y.r + i + kN * v), q = N::load(y.q + i + kN * v);
+        N::store(zr + i + kN * v, r * c[v] + q * s[v]);
+        N::store(zq + i + kN * v, q * c[v] - r * s[v]);
+      }
+      if (i + kPass >= n) std::memcpy(end, p, sizeof p);
+    }
+  });
+  _phase = ends[(n - 1) % kPass];
 }
 
-// From here on it is followed: until now the stream (yr, yq) was as it came, turned back by nothing.
-void CarrierTrack::begin(const float *yr, const float *yq) {
+// From here on it is followed: until now the stream was as it came, turned back by nothing.
+template <class N> void CarrierTrack<N>::begin(IqAt<T> y) {
   _following = true;
   _phase = 0;
   _strength.begin();
   _lines.begin();
-  float *zr = _zr.anew(), *zq = _zq.anew(), *freq = _freq.anew();
-  for (int i = -kTaps; i < 0; i++)
-    zr[i] = yr[i - CarrierLines::kAhead], zq[i] = yq[i - CarrierLines::kAhead], freq[i] = 0;
+  constexpr int kSeen = EvenFir<N>::kFront + N::kN;  // (what the narrower filter reads)
+  static_assert(kSeen + CarrierLines::kAhead <= kKept);
+  std::copy_n(y.r - CarrierLines::kAhead - kSeen, kSeen, _zr.anew() - kSeen);
+  std::copy_n(y.q - CarrierLines::kAhead - kSeen, kSeen, _zq.anew() - kSeen);
+  std::fill_n(_steps.anew() - kKept, kKept, typename N::Whole{0});
 }
 
-void CarrierTrack::demod(const float *yr, const float *yq, const float *xr, const float *xq, int n, double period,
-                         const float taps[EvenFir::kTaps], float centre, float *out) {
-  if (!_following) begin(yr, yq);
-  _strength.measure(yr, yq, xr, xq, n, taps);
-  float *freq = _freq.next(n), *zr = _zr.next(n), *zq = _zq.next(n);
-  _lines.take(yr, yq, n, period, _strength, freq);
-  turn_back(yr - CarrierLines::kAhead, yq - CarrierLines::kAhead, n, freq, zr, zq);
-  // (n samples and the one before them, all as they are given out now: that is what the discriminator wants in front)
+template <class N>
+void CarrierTrack<N>::demod(IqAt<T> y, IqAt<T> x, int n, double period, const float taps[kFirTaps], float centre,
+                            float *out) {
+  constexpr int kN = N::kN;
+  if (!_following) begin(y);
+  _strength.measure<N>(y, x, n, taps);
+  typename N::Whole *steps = _steps.next(n);
+  T *zr = _zr.next(n), *zq = _zq.next(n);
+  _lines.take<N>(y, n, period, _strength, steps);
+  turn_back(y.back(CarrierLines::kAhead), n, steps, zr, zq);
   const float k = static_cast<float>(_fs / (2 * M_PI) / 1e6);
   if (_strength.none()) {
-    const float *r = yr - kDelay, *q = yq - kDelay;
-    discriminate(r, q, n, r[-1], q[-1], k, out);
-    for (int i = 0; i < n; i++) out[i] += centre;
-    return;
+    const IqAt<T> late = y.back(kTrackDelay);
+    return discriminate<N>(late.r, late.q, n, k, [=](int) KP_LANE_FN { return all4(centre); }, out);
   }
   _narrow.set(_bank[static_cast<size_t>(std::clamp(_strength.db() - kFromDb, 0.f, kFilters - 1.f))].data());
-  _narrow.run(zr - kTaps, n + 1, _fr.data());
-  _narrow.run(zq - kTaps, n + 1, _fq.data());
-  discriminate(_fr.data() + 1, _fq.data() + 1, n, _fr[0], _fq[0], k, out);
-  const float mhz = static_cast<float>(_fs / 1e6), *back = freq - kTaps / 2;
-  for (int i = 0; i < n; i++) out[i] += back[i] * mhz + centre;
+  // (a vector more, ahead of the chunk's: the discriminator wants the sample before, given out as these are now)
+  _narrow.run(zr - kN, n + kN, _fr.data());
+  _narrow.run(zq - kN, n + kN, _fq.data());
+  // what was taken off goes back on, each step to where the filter has put its sample
+  typedef std::make_signed_t<typename N::Whole> Four __attribute__((vector_size(4 * sizeof(typename N::Whole))));
+  const typename N::Whole *back = steps - kFirHistory / 2;
+  const float mhz = static_cast<float>(_fs / 1e6 / Turns<N>::kTurn);
+  discriminate<N>(_fr.data() + kN, _fq.data() + kN, n, k, [=](int i) KP_LANE_FN {
+    Four by;
+    std::memcpy(&by, back + i, sizeof by);
+    return __builtin_convertvector(by, v4f) * all4(mhz) + all4(centre);
+  }, out);
 }
+
+template class CarrierTrack<Lanes32>;
+#if defined(__aarch64__)
+template class CarrierTrack<Lanes16>;
+#endif
 
 }  // namespace kp

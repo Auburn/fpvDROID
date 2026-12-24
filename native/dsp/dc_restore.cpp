@@ -595,7 +595,7 @@ void DcRestore::block(float *f, int m) {
     _w = 0;
     _clip.restart();  // (the clipping measure starts over when there is something to put back again)
   } else {
-    _clip.add(s, m);
+    if (_mend) _clip.add(s, m);
     probe(f, m, cir, _size.strong && !_clip.on && _w >= 1);
 
     // The mean put back: eased in on a strong signal (once the stream's own offset and the carrier's size are

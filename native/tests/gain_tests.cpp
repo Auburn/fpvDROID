@@ -55,12 +55,14 @@ static bool g_show = false;
     }                                                                             \
   } while (0)
 
-// A bank of n samples of each path in use (b: null for path A alone) given to the watch as the radio gives it: each
-// path looked through at once (LevelReading::look), the bank as s says, at t.
+// A bank of n samples of each path in use (b: null for path A alone) given to the watch as the radio gives it: every
+// kStride-th sample of a path looked at, the bank as s says, at t.
 static bool watch_bank(GC &g, const cf *a, const cf *b, size_t n, const GC::BankSeen &s, int64_t t) {
   LR::Looked la, lb;
-  LR::look(a, n, la);
-  if (b) LR::look(b, n, lb);
+  for (size_t i = 0; i < n; i += LR::kStride) {
+    la.add(a[i]);
+    if (b) lb.add(b[i]);
+  }
   return g.watch(s, la, b ? &lb : nullptr, t);
 }
 
@@ -270,13 +272,13 @@ static void gain_reads_the_level() {
     at(-42, 15, 0, 300);
     CHECK(g.size() > 2.5f && g.size() < 4.5f);
     at(-6, 30, 302, 600);  // 627 counts: in the linear part, kept at kTop
-    CHECK(g.size() > 560 && g.size() < 700);
+    CHECK(g.size() > 560 && g.size() < 700 && !g.at_ceiling());
     at(2.7, 30, 602, 900);  // px-20-30's carrier: at the ceiling
-    CHECK(g.size() > AG::kDown && g.size() < 1350);
+    CHECK(g.at_ceiling() && g.size() < 1350);
     at(24, 30, 902, 1200);  // the close VTX: at the ceiling (the model's I and Q each at theirs: up to 1800)
-    CHECK(g.size() > AG::kDown && g.size() < 1850);
+    CHECK(g.at_ceiling() && g.size() < 1850);
     at(9, 15, 1202, 1500);  // px-20-40's carrier at 15 dB: under the line, and with no room for kTop
-    CHECK(g.size() > 540 && g.size() < AG::kDown);
+    CHECK(g.size() > 540 && !g.at_ceiling());
   }
   const double dl = down_line(), ul = up_line(), grown = std::pow(10.0, AG::kRung / 20);
   if (g_show) std::printf("down line %+.1f dB, up line %+.1f dB (over 1250 at 30 dB)\n", dl, ul);
@@ -680,40 +682,6 @@ static void gain_held_at_40_msps_off_centre() {
   }
 }
 
-// A bank looked through a stretch at a time (as it is unpacked, or as the combiner fetches it) reads as the bank
-// looked through at once, to the bit, as does one of its samples to look at picked out first; and the watch makes the
-// same of either.
-static void gain_looks_a_bank_through_in_stretches() {
-  Chain ch(23);
-  std::vector<cf> bank(8192);
-  std::mt19937 rng(24);
-  std::normal_distribution<float> nd(0, 300);
-  for (auto &x : bank) x = cf(nd(rng) - 9.4f, nd(rng) + 1.9f);  // every sample, not every kStride-th
-  LR::Looked whole, stretches;
-  LR::look(bank.data(), bank.size(), whole);
-  for (size_t at = 0; at < bank.size(); at += 1000)  // (a whole number of kStride samples each)
-    LR::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), stretches);
-  CHECK(whole.s1r == stretches.s1r && whole.s1i == stretches.s1i && whole.s2 == stretches.s2 && whole.s2 > 0);
-  CHECK(whole.n == stretches.n && whole.n == bank.size() / LR::kStride);
-  std::vector<cf> picked;
-  for (size_t i = 0; i < bank.size(); i += LR::kStride) picked.push_back(bank[i]);
-  LR::Looked of_picked;
-  LR::look(picked.data(), 500, of_picked, 1);
-  LR::look(picked.data() + 500, picked.size() - 500, of_picked, 1);
-  CHECK(whole.s1r == of_picked.s1r && whole.s1i == of_picked.s1i && whole.s2 == of_picked.s2 &&
-        whole.n == of_picked.n);
-  GC at_once, by_stretches;
-  for (int64_t t = 0; t <= 400; t += 2) {
-    ch.bank(bank, bank.size(), 3, 30);
-    LR::Looked l;
-    for (size_t at = 0; at < bank.size(); at += 1000)
-      LR::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), l);
-    const bool a = watch_bank(at_once, bank.data(), nullptr, bank.size(), stamped(30), t);
-    const bool b = by_stretches.watch(stamped(30), l, nullptr, t);
-    CHECK(a == b && at_once.size() == by_stretches.size() && at_once.picked_db() == by_stretches.picked_db());
-  }
-}
-
 // The chip's stamps as the radio reads them (StampedGain): a stamp on wifi-sdr's 0.95 dB steps is the gain asked, for
 // the rungs and every gain by hand; one far from the ask is its whole dB; a bank with none has the last stamped bank's
 // gain of its stream, and none at all in a stream not yet stamped. Then the rule fed as the radio feeds it after a
@@ -823,7 +791,6 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) g_show = g_show || std::strcmp(argv[i], "--show") == 0;
   static const TestCase cases[] = {
       KP_CASE(gain_reads_the_level),
-      KP_CASE(gain_looks_a_bank_through_in_stretches),
       KP_CASE(gain_on_steady_signals),
       KP_CASE(gain_on_a_fly_by),
       KP_CASE(gain_through_deep_fades),

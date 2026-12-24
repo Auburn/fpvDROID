@@ -1,14 +1,11 @@
-// fpvDROID front end: its two halves made (video.h), and decode()'s; demod()'s is in demod.cpp.
+// fpvDROID front end: its two halves (video.h): demod()'s is a Demodulator (demodulator.h), decode()'s is here.
+#include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <utility>
 
 #include "analog_decoder.h"
-#include "carrier_track.h"
 #include "channel_filter.h"
-#include "half.h"
-#include "half_demod.h"
-#include "log.h"
+#include "demodulator.h"
 #include "unfold.h"
 #include "video.h"
 
@@ -16,44 +13,22 @@ namespace kp {
 
 FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderOpts &o, const PictureOpts &p,
                    PictureKeeper keep)
-    : _fs_in(fs_in), _fs_out(fs_in == Unfolder::kFs ? fs_in * Unfolder::kUp : fs_in >= 40e6 ? fs_in / 2 : fs_in),
-      _decimate(fs_in >= 40e6), _picture(p) {
-  if (fs_in == Unfolder::kFs) _unfold = std::make_unique<Unfolder>(shift_hz / 1e6);
-  for (int i = 0; i < kHb; i++) {
-    const int k = i - kHb / 2;
-    const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
-    _h[i] = k == 0 ? 0.5f : static_cast<float>(std::sin(M_PI * k / 2) / (M_PI * k) * w);
-  }
-  const bool in16 = o.half_floats && half::cpu_has_fp16();  // (DecoderOpts::half_floats)
-  if (_decimate) {  // (a chunk's outputs, the halfband's reach or the channel filter's room, a pass's overrun)
-    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 4 * kHbGroups, 0.f);
-  } else {
-    _wr.assign(kHb + kTab, 0.f);
-    _wi.assign(kHb + kTab, 0.f);
-  }
-  _dec = AnalogDecoder::make(_fs_out, std::move(sink), std::move(keep), o, _picture);
-  // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold && !_unfold) {
-    _chan = std::make_unique<ChannelFilter>(_fs_out, fs_in, shift_hz, o.channel_filter_in, in16);
-    _track = std::make_unique<CarrierTrack>(_fs_out, in16);
-    static_assert(kTab <= CarrierTrack::kMost && kPast >= CarrierTrack::kKept);
-    for (auto *v : {&_past_r, &_past_q}) *v = WithHistory<float, kPast>(kTab);
-  }
-#if defined(__aarch64__)
-  if (in16 && _decimate) _half_demod = std::make_unique<HalfDemod>(_h, _chan.get(), _track.get());
-#endif
-  _half = _half_demod || (_chan && in16);
-  KP_LOGI("video: the %s in %s floats",
-          _unfold        ? "front end, unfolding a USB 2 link's stream,"
-          : !_half       ? "front end"
-          : !_half_demod ? "front end's channel filter"
-          : _chan        ? "front end's mixer, halfband, channel filter and discriminator"
-                         : "front end's mixer, halfband and discriminator",
-          _half ? "16-bit" : "32-bit");
-  set_shift(shift_hz);
+    : _shift(shift_hz), _picture(p) {
+  assert(takes(fs_in));
+  _dec = AnalogDecoder::make(std::move(sink), std::move(keep), o, _picture);
+  // (the filter goes by the hold's measure of the sync's noise: without the hold there is none. Nor is there for a
+  // folded stream)
+  if (o.channel_filter && o.hold && fs_in != Unfolder::kFs)
+    _chan = std::make_unique<ChannelFilter>(kDecoderFs, fs_in, shift_hz, o.channel_filter_in);
+  _demod = Demodulator::make(fs_in, shift_hz, o.half_floats, _chan.get());
 }
 
 FrontEnd::~FrontEnd() = default;
+
+bool FrontEnd::takes(double fs_in) {
+  static_assert(Unfolder::kFs * Unfolder::kUp == kDecoderFs);
+  return fs_in == 2 * kDecoderFs || fs_in == kDecoderFs || fs_in == Unfolder::kFs;
+}
 
 DecoderStats FrontEnd::stats() const {
   DecoderStats s = _dec->stats();
@@ -67,7 +42,7 @@ DecoderStats FrontEnd::stats() const {
 
 void FrontEnd::decode(const Demodulated &b) {
   assert(b.noisy.empty() || b.noisy.size() * Demodulated::kMark >= b.d.size());
-  if (torn_by(b.cut)) _dec->restarted();
+  if (b.cut.torn()) _dec->restarted();
   else _dec->lost(b.cut.lost);
   size_t at = 0;  // decoded up to here
   const auto decode_to = [&](size_t to) {
@@ -76,7 +51,7 @@ void FrontEnd::decode(const Demodulated &b) {
     // a moment after it, which matters to a few lines' colour when the filter changes)
     if (_chan) _dec->filtered_by(_chan->in_use());
     _dec->push_block(b, at, to);
-    if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / _fs_out);
+    if (_chan) _chan->steer(_dec->sync(), static_cast<double>(to - at) / kDecoderFs);
     _period.store(static_cast<float>(_dec->period()), std::memory_order_relaxed);
     at = to;
   };
@@ -100,23 +75,27 @@ void FrontEnd::decode(const Demodulated &b) {
   decode_to(b.d.size());
 }
 
-// At 40 MS/s output j's halfband window is the input's 2j - 22 to 2j (from where the stream's first window began, 0 or
-// 1): a sample reaches from its own half place to kHb / 2 outputs after it. The channel filter's window is the
-// kHistory outputs before each and the output itself, the discriminator's the one before, and what follows a weak
-// signal's carrier between the two has a reach of its own (CarrierTrack::kReach).
-Demodulated::Stretch FrontEnd::reached(size_t from, size_t to) const {
-  if (_unfold) return Unfolder::reached(from, to);
-  const size_t k = _decimate ? 2 : 1;
-  return {from / k, (to + k - 1) / k + (_decimate ? kHb / 2 : 0) + (_chan ? ChannelFilter::kHistory : 0) + 1 +
-                        (_track ? CarrierTrack::kReach : 0)};
+// The line period a weak signal's carrier is to be followed by (0: it is not, or there is no lock).
+float FrontEnd::follow() const {
+  return _picture.load(std::memory_order_relaxed).follow_carrier ? _period.load(std::memory_order_relaxed) : 0;
 }
 
-size_t FrontEnd::outputs(size_t n) const { return _unfold ? n * Unfolder::kUp : _decimate ? (n + 1) / 2 : n; }
+void FrontEnd::demod(const cf *x, size_t n, Demodulated &out, const StreamCut &cut) {
+  _demod->demod({x, n}, out, cut, follow());
+}
 
-double FrontEnd::late_s() const { return _unfold ? Unfolder::kLateS : 0; }
+void FrontEnd::demod(const IqBlock &x, Demodulated &out, const StreamCut &cut) { _demod->demod(x, out, cut, follow()); }
 
-void FrontEnd::feed(const cf *xs, size_t n) {
-  demod(xs, n, _fed);
+bool FrontEnd::takes_halves() const { return _demod->takes_halves(); }
+
+size_t FrontEnd::outputs(size_t n) const { return _demod->outputs(n); }
+
+Demodulated::Stretch FrontEnd::reached(size_t from, size_t to) const { return _demod->reached(from, to); }
+
+double FrontEnd::late_s() const { return _demod->late_s(); }
+
+void FrontEnd::feed(const cf *x, size_t n) {
+  demod(x, n, _fed);
   decode(_fed);
 }
 

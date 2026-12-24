@@ -2,7 +2,7 @@
 //   scan   - sweep the analog FPV bands at 40 MS/s, list pilots (humps that pass a sync check); then try HDZero's
 //            channels where the sweep saw something wide (a lock of the decoder's front end), into the same list
 //   watch  - tune to one pilot and decode its video as analog or as HDZero (frames to the FrameSink)
-//   test   - stream at a given rate and only count banks (USB/controller soak, no DSP)
+//   test   - an analog watch at a given rate that counts what of the stream comes (the USB link's test: the USB check)
 //   sweep  - the spectrum page: step across a span over and over for its spectrum alone (no sync check, no picture)
 // The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread, but for
 // what a watch does after that, on threads of its own: an analog one's demodulator and decoder (analog_watch.h), an
@@ -41,9 +41,11 @@
 #include "scan.h"
 #include "spectrum.h"
 #include "steps.h"
+#include "stream_test.h"
 #include "sweep.h"
 #include "thread_placement.h"
 #include "thread_queue.h"
+#include "usb_core.h"
 #include "video.h"
 
 namespace wsdr {
@@ -65,7 +67,7 @@ public:
   Radio &operator=(const Radio &) = delete;
 
   // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
-  // Blocking (~5 s chip bring-up). Throws std::exception with a user-presentable message.
+  // Blocking (~2 s chip bring-up). Throws std::exception with a user-presentable message.
   void open(int fd);
   void close();
   bool is_open() const;
@@ -82,6 +84,8 @@ public:
   // there. On a USB 2 link it is analog whatever `kind` says, in black and white (dsp/unfold.h): what that carries is no
   // HDZero signal.
   void watch(double hz, Kind kind = Kind::Analog);
+  // For so many seconds, count what of the stream comes at that rate (stream_test.h; the status has it as "test"), in
+  // an analog watch of the channel watched last, which does not fall back from it.
   void stream_test(int rate_sel, double seconds);
   // Sweep lo..hi at 40 MS/s until the next mode call (sweep.h: a retune every 30 MHz), each step's spectrum into the
   // band picture (spectrum_json). One pass over 300 MHz is 11 or 12 retunes. Scans add their steps to it too. Each
@@ -196,6 +200,7 @@ private:
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     BankHoles holes;   // its quarters lost on the way, zeros in their place (wifi-sdr BankMeta::holes)
+    uint32_t passed_over = 0;  // banks just before it that came, and were dropped here with the queue full
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
     // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
@@ -212,22 +217,26 @@ private:
   // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
   // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
+  void enter(Mode mode);
   void set_watch(double hz, Kind kind);  // under _m: a watch, from the next bank on
   void begin_watch();
+  void begin_analog(double hz, int rate, bool may_fall_back);
   void begin_scan();
   void begin_sweep();
   void begin_test();
-  // a watched bank of an analog watch, step by step (radio_watch.cpp)
-  void handle_watch(Bank &b);
+  // a watched bank of an analog watch, step by step (radio_watch.cpp); counted: for the stream test, whose watch it is
+  void handle_watch(Bank &b, bool counted = false);
+  BankOrder::Step watch_step(const Bank &b);
+  void count_test(const Bank &b, const BankOrder::Step &step);
   void new_analog_watch(const Bank &b);
   void end_watch();  // the watch that is on, of either system: its decoder goes, and its threads with it
-  bool stream_restarted(const Bank &b, int64_t t_ms);
+  bool stream_restarted(const BankOrder::Step &step, double fs, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void take_diversity(const Bank &b);
-  void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
-  void watch_from_words(const Bank &b, int64_t t_ms);
-  void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
+  void watch_laid_out(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms);
+  void watch_from_words(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms);
+  void watch_gain(const Bank &b, int64_t t_ms);
   double write_watch_gain();
   void record_bank(const Bank &b);
   bool snr_due(double fs, int64_t t_ms) const;
@@ -243,7 +252,6 @@ private:
   void handle_scan(Bank &b);
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
-  void handle_test(Bank &b);
   void scan_step_done();
   void finish_scan();
   bool scan_progress(const std::vector<Pilot> &found);
@@ -260,9 +268,12 @@ private:
   bool start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds);
   void handle_scan_try(Bank &b);
   void add_spectrum(const std::vector<float> &db, double centre_hz);
-  static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
+  static void unpack(const Bank &b, Path path, std::vector<cf> &out);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
+  void log_test(const wsdr::RxStatus &rs);     // under _m: the stream test, the same
+  uint64_t decode_dropped() const;             // under _m: the status's
+  StreamTest::Counts test_counts(const wsdr::RxStatus &rs) const;  // under _m: the receiver's and the app's by now
 
   // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
   // and its gain.
@@ -325,8 +336,11 @@ private:
   // DSP-thread state
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
-  uint64_t _port_resets_seen = 0;  // its count of USB port resets, as the watch's last restart (or its start) had it
-  BankOrder _watch_order;  // the watch's banks (either system's): does each follow on from the one before?
+  // the watch's banks, either system's or a stream test's (watch_step): does each follow on from the one before? The run
+  // of the last one (0: none since open()), and the receiver's count of USB port resets at that run's first
+  BankOrder _watch_order;
+  uint32_t _run_seen = 0;
+  uint64_t _port_resets_seen = 0;
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
   size_t _snr_have = 0, _snr_need = 0;
@@ -340,7 +354,7 @@ private:
   IqBlock _iq;
   std::vector<cf> _iqb;
   uint32_t _hole_seed = 1;    // the noise put in a watched bank's holes (watch_laid_out)
-  // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
+  // Blind spot repair: the adapter's DC filter undone, on each path's samples or the two's sum. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;
   // two-antenna video
@@ -367,12 +381,10 @@ private:
   std::vector<ScanTry> _tries;
   size_t _steps_before = 0;
   // test
-  uint64_t _test_banks = 0, _test_gaps = 0, _test_runs = 0;
-  BankOrder _test_order;
-  int64_t _test_t0_ms = 0;
-  std::atomic<int64_t> _test_end_ms{0};  // set by stream_test() on the caller's thread
-  double _test_fs = 0;
-  std::string _test_result;
+  int _test_rate = 1;          // as stream_test() was asked (under _m)
+  StreamTest _test;            // its count so far (under _m) ...
+  std::string _test_result;    // ... and what the status says of it once it is over (under _m)
+  UsbCore _usb_core;           // looks for the core that serves the USB's interrupts, for as long as a test runs
   // load
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;

@@ -155,7 +155,7 @@
     <string name="vsync_detail">On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency</string>
     <!-- under the heading Analog (system_analog), which shows and hides them -->
     <string name="comb_filter">Comb filter</string>
-    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
+    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail</string>
     <string name="smooth_lines">Smooth lines</string>
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
     <string name="hold_torn">Hide static rows</string>
@@ -221,6 +221,42 @@
     <string name="dev_options_hide">Hide developer options</string>
     <!-- beside the button: the app's version and the commit it was built from: "fpvDROID 1.1.0 · 0327da54" -->
     <string name="app_version" translatable="false">fpvDROID %1$s · %2$s</string>
+    <string name="usb_check">USB check</string>
+    <string name="usb_check_detail">Tests the USB link for two minutes, at 40 and then 20 MS/s, and saves a report to send with a bug report</string>
+    <!-- the button (while the check runs it says Stop) -->
+    <string name="usb_check_start">Start</string>
+    <!-- "40 MS/s: 23 of 60 s" -->
+    <string name="usb_check_progress">%1$d MS/s: %2$d of %3$d s</string>
+    <string name="usb_check_waiting">%1$d MS/s: waiting for the adapter</string>
+    <!-- what came of it: a sentence for each rate ... "40 MS/s: drops in 7 of 60 s." -->
+    <string name="usb_check_no_drops">%1$d MS/s: no drops in %2$d s.</string>
+    <string name="usb_check_drops">%1$d MS/s: drops in %2$d of %3$d s.</string>
+    <!-- nothing lost, but sent so slowly that blocks went out with old samples: "40 MS/s: too slow, 12% of the blocks had old data." -->
+    <string name="usb_check_late">%1$d MS/s: too slow, %2$d%% of the blocks had old data.</string>
+    <string name="usb_check_no_data">%1$d MS/s: no data.</string>
+    <string name="usb_check_not_tried">%1$d MS/s: not tried.</string>
+    <!-- ... then what to make of it, one or more of these -->
+    <string name="usb_check_use_40">The USB link carries 40 MS/s.</string>
+    <string name="usb_check_use_20">Set SDR sample rate to 20. HDZero always needs 40, so expect drops there.</string>
+    <!-- 40 MS/s lost too much for Auto to stay at it, and 20 lost more -->
+    <string name="usb_check_better_at_40">40 MS/s drops less than 20. Set SDR sample rate to 40, as Auto would go to 20.</string>
+    <!-- the link is fast enough, but the phone is not: with one of the two after it, or neither -->
+    <string name="usb_check_phone_slow">The phone can\'t keep up with %1$d MS/s.</string>
+    <string name="usb_check_phone_slow_rate">Set SDR sample rate to 20.</string>
+    <string name="usb_check_phone_slow_best">Set Diversity to Best.</string>
+    <string name="usb_check_neither">Neither rate holds up. Try another OTG adapter or cable with no hub, or another phone.</string>
+    <string name="usb_check_less">Neither rate holds up, but %1$d MS/s drops less. Try another OTG adapter or cable with no hub, or another phone.</string>
+    <plurals name="usb_check_breaks">
+        <item quantity="one">The USB connection broke %1$d time. Check the plug, or try another OTG adapter or cable.</item>
+        <item quantity="other">The USB connection broke %1$d times. Check the plug, or try another OTG adapter or cable.</item>
+    </plurals>
+    <string name="usb_check_hot">The phone was hot: let it cool and run the check again.</string>
+    <string name="usb_check_gone">The adapter dropped off and did not come back. Unplug it and plug it back in.</string>
+    <!-- ... or, where there was no radio to check with ("2357:0116 802.11ac NIC") -->
+    <string name="usb_check_unknown">fpvDROID doesn\'t know the USB device that is plugged in (%1$s). If it is an RTL8812BU adapter, please send this report.</string>
+    <string name="usb_check_no_start">The adapter did not start within %1$d s.</string>
+    <string name="usb_check_usb2">The link is USB 2, which carries neither 40 nor 20 MS/s. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <string name="usb_check_left">Stopped: fpvDROID has to stay on the screen until it is over</string>
     <string name="dev_capture_length">IQ capture length</string>
     <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
     <string name="dev_capture_length_detail">About %1$s at %2$d MS/s, both antennas, before packing</string>
@@ -410,7 +446,7 @@
     <string name="status_scanning_detail">Looking for video on every channel.</string>
     <string name="status_sweeping">Spectrum</string>
     <string name="status_sweeping_detail">Picture paused while sweeping.</string>
-    <string name="status_usb_test">USB test</string>
+    <string name="status_usb_test">USB check</string>
     <string name="status_usb_test_detail">%1$.0f MS/s · %2$.0f s\n%3$d of %4$d blocks · %5$d gaps · %6$d restarts</string>
     <string name="status_starting">Starting…</string>
     <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
@@ -424,10 +460,10 @@
     <string name="status_ready">Ready</string>
     <string name="status_ready_detail">Pick a channel, or scan.</string>
     <string name="status_ready_nothing_found">Scan found no video. Pick a channel or scan again.</string>
-    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
+    <string name="overload_advice">The phone can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
     <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best.</string>
     <!-- the same two with Diversity on Best already -->
-    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog).</string>
+    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog).</string>
     <string name="hdzero_overload_advice_on_best">The phone can\'t keep up with HDZero.</string>
     <!-- the analog one where it is that switch's own thread that is full: the others would not help it -->
     <string name="overload_advice_weak_signal">The phone can\'t keep up. Turn off Weak signal recovery (under Picture, Analog).</string>

@@ -205,13 +205,54 @@ static void cut_signals_whole_wide_and_slivers() {
   if (cut.size() == 2) {
     CHECK(!cut[0].cut_hi && std::fabs(cut[0].f1_hz + 11e6) < 0.3e6);  // 5741..5759: its top end
     CHECK(cut[1].cut_hi && std::fabs(cut[1].f0_hz - 11e6) < 0.3e6);   // 5781..5799: its bottom end
-    // their levels, less the chip's passband over the part inside (11..16.5 MHz off: 1.1 to 3.5 dB down), which a
-    // scan step's spectrum keeps
-    for (int k = 0; k < 2; k++) {
-      const float db = k ? 12 : 25;
-      CHECK(cut[k].snr_db > db - 3.5f && cut[k].snr_db < db + 0.5f);
-    }
+    // their levels, the chip's passband (1.1 to 3.5 dB down over the parts inside) taken out
+    for (int k = 0; k < 2; k++) CHECK(std::fabs(cut[k].snr_db - (k ? 12 : 25)) < 0.7f);
   }
+}
+
+// A weak analog VTX: only its peaks stand over the noise (the sync tips, blanking, a bright sky), none of them as wide
+// as a hump has to be. It is found where it is all the same, once, wherever in the step it lies, and cut where an edge
+// cuts it. Noise alone is nothing, two signals further apart than its peaks are two, and beside a strong signal, whole
+// or cut, nothing is found in its skirts.
+static void a_weak_vtx_is_found_by_its_peaks() {
+  std::mt19937 rng(9);
+  const auto vtx = [](double mhz, float db) {
+    return std::vector<Tx>{{mhz - 2.6, 1.6, db, false}, {mhz + 0.2, 1.6, db, false}, {mhz + 2.8, 1.6, db, false}};
+  };
+  for (double off : {-11.0, -7.0, 0.0, 3.0, 9.0, 11.0}) {
+    const StepSignals s = find_step_signals(step_db(vtx(5770 + off, 9), 5770e6, 5, rng), kFs, kUse);
+    CHECK(s.whole.size() == 1 && s.cut.empty());
+    if (s.whole.size() != 1) continue;
+    CHECK(std::fabs(s.whole[0].offset_hz / 1e6 - off) < 0.7 && std::fabs(s.whole[0].snr_db - 9) < 1.5f);
+  }
+  const StepSignals at_the_edge = find_step_signals(step_db(vtx(5785, 12), 5770e6, 5, rng), kFs, kUse);
+  CHECK(at_the_edge.whole.empty() && at_the_edge.cut.size() == 1 && at_the_edge.cut[0].cut_hi);
+  for (int k = 0; k < 200; k++) {
+    const StepSignals s = find_step_signals(step_db({}, 5770e6, 0, rng), kFs, kUse);
+    CHECK(s.whole.empty() && s.cut.empty());
+  }
+  auto two = vtx(5762, 9);
+  for (const Tx &t : vtx(5777, 9)) two.push_back(t);
+  CHECK(find_step_signals(step_db(two, 5770e6, 0, rng), kFs, kUse).whole.size() == 2);
+  for (float db : {12.f, 25.f, 45.f}) {
+    const StepSignals s = find_step_signals(step_db({{5769, 9, db, false}}, 5770e6, 0, rng), kFs, kUse);
+    CHECK(s.whole.size() == 1 && s.cut.empty());
+    const StepSignals c = find_step_signals(step_db({{5784, 9, db, false}}, 5770e6, 0, rng), kFs, kUse);
+    CHECK(c.whole.empty() && c.cut.size() == 1);
+  }
+}
+
+// A VTX next to the phone, and weak humps less than 2 MHz apart from its foot to the step's other edge (its skirts,
+// spurs and mirror image). It is found by itself, 6 dB over the floor: 4 dB over it, with dips passed over, all of them
+// are one signal that the edge cuts.
+static void a_vtx_close_by_is_found_beside_its_spurs() {
+  std::mt19937 rng(10);
+  std::vector<Tx> air = {{5777, 5, 38, false}};
+  for (double mhz = 5751.2; mhz < 5770; mhz += 3) air.push_back({mhz, 1.6, 9, false});
+  const StepSignals s = find_step_signals(step_db(air, 5770e6, 0, rng), kFs, kUse);
+  CHECK(s.whole.size() == 1 && s.cut.empty());
+  if (s.whole.size() != 1) return;
+  CHECK(std::fabs(s.whole[0].offset_hz / 1e6 - 7) < 0.3 && std::fabs(s.whole[0].snr_db - 38) < 1);
 }
 
 // The sweep's plan: steps 30 MHz apart on the 5 MHz grid across the whole span, every other pass on a grid half a
@@ -307,15 +348,6 @@ static void the_fft_is_the_dft() {
     CHECK(rel_err(windowed, dft_w) < 1e-6);
     CHECK(rel_err(planned, before) < 1e-5);
     CHECK(rel_err(inplace, planned) == 0);
-    if (n < 4) continue;
-    // ... and of two signals at once, each what it is by itself (the second: the first one backwards)
-    std::vector<v4f> both(n), of_both(n);
-    std::vector<cf> back(x.rbegin(), x.rend()), of_back(n), first(n), second(n);
-    for (int i = 0; i < n; i++) both[i] = v4f{x[i].real(), x[i].imag(), back[i].real(), back[i].imag()};
-    fft.run(both.data(), w.data(), of_both.data());
-    fft.run(back.data(), w.data(), of_back.data());
-    for (int i = 0; i < n; i++) first[i] = cf(of_both[i][0], of_both[i][1]), second[i] = cf(of_both[i][2], of_both[i][3]);
-    CHECK(rel_err(first, windowed) < 1e-6 && rel_err(second, of_back) < 1e-6);
   }
 }
 
@@ -342,11 +374,8 @@ static void time_it() {
       for (int i = 0; i < n; i++) y[i] = x[i] * w[i];
       fft_before(y.data(), n);
     });
-    std::vector<v4f> two(n), of_two(n);
-    for (int i = 0; i < n; i++) two[i] = v4f{x[i].real(), x[i].imag(), x[i].imag(), x[i].real()};
-    const double at_once = us_per(runs, [&] { fft.run(two.data(), w.data(), of_two.data()); });
-    std::printf("FFT of %4d points, windowed: planned %.2f us, before %.2f us (%.2fx), of two signals at once %.2f us\n", n,
-                planned, before, before / planned, at_once);
+    std::printf("FFT of %4d points, windowed: planned %.2f us, before %.2f us (%.2fx)\n", n, planned, before,
+                before / planned);
   }
   std::vector<cf> step(480000);
   for (auto &v : step) v = cf(nd(rng), nd(rng));
@@ -409,6 +438,8 @@ int main(int argc, char **argv) {
   forget_and_bridge();
   a_signal_between_two_steps_is_cut_in_both();
   cut_signals_whole_wide_and_slivers();
+  a_weak_vtx_is_found_by_its_peaks();
+  a_vtx_close_by_is_found_beside_its_spurs();
   a_watch_places_its_carrier();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

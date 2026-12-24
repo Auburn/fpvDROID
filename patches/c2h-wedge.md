@@ -396,8 +396,31 @@ How late banks came against the adapter's own sample clock (a test-only log line
 In normal running the queue is near empty and adds nothing. The app's picture-delay readout cannot see this
 wait: it takes a bank's arrival less the chip's shipping time.
 
-Not measured: an analog watch at 40 MS/s, the picture with a transmitter on, and the stream test, which keeps
-the 256.
+Not measured: an analog watch at 40 MS/s, the picture with a transmitter on, and the stream test, which kept
+the 256 until the USB check (at 40 MS/s it posts 768 since, so its figures from before and after do not compare).
+
+## A phone with nothing else to do wedges more
+
+LG G7+, 2026-12-23, 20 MS/s, the phone at 22 to 27 C. The app's stream test only counted the banks until then, and at
+20 MS/s it came out far worse than a watch on the same phone and adapter within the hour. A minute each:
+
+| At 20 MS/s | The stream thread's core | RX DMA pulses | Banks lost |
+|---|---|---|---|
+| Stream test that only counts, four runs | 1.2 to 2.1 GHz | 95,514 to 126,342 | 17, 23, 33 and 34 % |
+| The same, the pulse after 250 us instead of 100 | 0.7 to 1.7 GHz | 94,882 | 42 % |
+| The same, no pulse (`WSDR_WEDGE_US=0`) | | | 99 %, 16 opens |
+| A watch, no transmitter on | 2.2 to 2.6 GHz | 0 | 0 |
+| Stream test that decodes as a watch does, two runs, no transmitter on | 2.4 to 2.8 GHz | 0 | 0 |
+| The same with a picture | 2.7 to 2.8 GHz | 0 | 0.08 %, in two pauses of the phone |
+
+- **It is the work, whatever it is.** In a fifth run of the test that only counts, three cores were left alone for 10 s
+  and kept busy from outside for 10 s (loops in an `adb shell`), by turns, three times: 6,000, 4,400 and 9,800 pulses in
+  the three spells alone, and none in the log while the loops ran.
+- **40 MS/s is not touched:** the same test lost one bank in seven minutes there. So it takes the idle gap that 20 MS/s
+  leaves between the banks, too. How cores that Android has clocked down lead to the wedge is not known.
+- **A longer wait before the pulse is no help,** nor is none.
+
+So the stream test decodes now: what it says is to be true of a watch.
 
 ## The stream thread on a Pixel 8 Pro
 

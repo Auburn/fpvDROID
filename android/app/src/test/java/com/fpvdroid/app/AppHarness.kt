@@ -59,7 +59,7 @@ class FakeDevFolder : DevFolder {
     class Saved(val mime: String, val bytes: ByteArray)
 
     val files = java.util.concurrent.ConcurrentHashMap<String, Saved>()
-    /** A file of this name fails as it is written. */
+    /** A file whose name begins so fails as it is written. */
     @Volatile var failOn: String? = null
     /** A file written is not yet stored until this is let go. */
     @Volatile var slow: java.util.concurrent.CountDownLatch? = null
@@ -68,7 +68,7 @@ class FakeDevFolder : DevFolder {
         val out = java.io.ByteArrayOutputStream()
         write(out)
         slow?.await()
-        if (name == failOn) throw java.io.IOException("no room for $name")
+        if (failOn?.let { name.startsWith(it) } == true) throw java.io.IOException("no room for $name")
         files[name] = Saved(mime, out.toByteArray())
         return out.size().toLong()
     }

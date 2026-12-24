@@ -9,7 +9,6 @@
 #include <optional>
 #include <vector>
 
-#include "vec.h"
 #include "video.h"
 
 namespace kp {
@@ -23,9 +22,6 @@ public:
   void run(cf *x) const;  // in place
   // out = the FFT of in[i] * win[i] (n of each), the window put on as the samples are put in bit-reversed order
   void run(const cf *in, const float *win, cf *out) const;
-  // The same of two signals at once (n: 4 or more), in about a third of the time of the two by turns. A sample is one
-  // vector: the first signal's real and imaginary part, then the second's.
-  void run(const v4f *in, const float *win, v4f *out) const;
 
 private:
   void butterflies(cf *x) const;
@@ -79,12 +75,18 @@ std::vector<float> smooth_db(const std::vector<float> &db, double bin_hz);
 float median_of(std::vector<float> v);
 
 // A hump in the spectrum that looks like an FM video carrier: kHumpMinHz..kHumpMaxHz wide at floor + 6 dB (a VTX
-// next to the phone is about 16 MHz wide).
+// next to the phone is about 16 MHz wide). A weak VTX is not: its power sits in a few peaks (the sync tips, blanking,
+// a bright sky), none of them that wide, while the decoder still shows it. So where that look finds nothing, a second
+// one takes what stands 4 dB over the floor, dips of up to 2 MHz passed over. The second alone would lose a VTX next to
+// the phone: it joins it to its own skirts, spurs and mirror image, past the step's edge or too wide for a hump.
+// Measured 2026-12-23 on three recordings with the adapter's own noise added, 24 looks each time: at a C/N (in 10 MHz)
+// of 12, 10, 8 and 6 dB the first look finds none, both find 23, 22, 21 and 19 that are then taken for video, as many
+// as when the check is told where the VTX is. In 120 looks at noise alone, nothing.
 inline constexpr double kHumpMinHz = 3.5e6, kHumpMaxHz = 24e6;
 struct Hump {
   double offset_hz;  // centroid, relative to the stream centre
   double width_hz;
-  float peak_db, snr_db;
+  float snr_db;  // its peak over the floor
 };
 // A signal that runs on past one edge of +-edge_hz, so that it is no hump: f0..f1 the part of it inside (relative to
 // the centre, at least kHumpMinHz), snr_db that part's median over the floor.
@@ -93,9 +95,10 @@ struct CutSignal {
   bool cut_hi = false;  // it goes on past the top edge; else past the bottom one
   float snr_db = 0;
 };
-// One spectrum's signals over one floor: the humps fully inside +-edge_hz of the centre, and the signals cut by one
-// edge. One past both edges is wider than the span, no VTX, and left out. (With edge_hz over 3/8 of fs there is none:
-// it would hold over three quarters of the bins, and the floor is their lower quartile.)
+// One spectrum's signals over one floor, the chip's passband taken out (passband_out): the humps fully inside +-edge_hz
+// of the centre, and the signals cut by one edge. One past both edges is wider than the span, no VTX, and left out.
+// (With edge_hz over 3/8 of fs there is none: it would hold over three quarters of the bins, and the floor is their
+// lower quartile.)
 struct StepSignals {
   std::vector<Hump> whole;
   std::vector<CutSignal> cut;
@@ -114,8 +117,8 @@ struct CarrierReading {
   // signal reads lower.
   float snr_db = 0;
   // Where the carrier is (Hz from the stream centre), by the middle of its power, so that a watch can say how far off
-  // its channel the VTX is. Like Hump::offset_hz a centroid of power over a floor, but not that measure: each bin's
-  // power over the floor (the noise's own left out), within +-span_hz of the place as far as the band lets the span
+  // its channel the VTX is. Like Hump::offset_hz a centroid of each bin's power over a floor (the noise's own left
+  // out), but not that measure: taken within +-span_hz of the place as far as the band lets the span
   // reach both ways, with the adapter's DC (kDcNotchHz) drawn across from the bins either side and at 40 MS/s the
   // chip's passband taken out (passband_out). Left as they are, the DC and the passband would move the middle off the
   // carrier, and a span the band cuts on one side would too. The floor is the 10th percentile of the whole usable band,
@@ -198,7 +201,7 @@ struct VideoCheck {
   bool video = false;
   const char *std_name = "?";
   float lock = 0;  // locked fraction of lines at the end
-  float dev_mhz = 0;  // sync tip to white estimate
+  float depth_mhz = 0;  // the sync depth
 };
 VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, bool half_floats = true);
 
