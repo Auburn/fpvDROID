@@ -65,7 +65,7 @@ public:
   Radio &operator=(const Radio &) = delete;
 
   // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
-  // Blocking (~5 s chip bring-up). Throws std::exception with a user-presentable message.
+  // Blocking (~2 s chip bring-up). Throws std::exception with a user-presentable message.
   void open(int fd);
   void close();
   bool is_open() const;
