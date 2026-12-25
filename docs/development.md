@@ -253,9 +253,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   The other rows' work is `DevTools.kt`'s. **IQ
   capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
-  only its own files there), where the phone's file app shows it and it can be shared. The radio writes its debug
-  recording (`native/radio/recording.h`, which the `record` extra also asks for: `.pk48`, `.seq`, `.json`) into the
-  app's own folder, the quickest place for it, on three threads: the DSP thread copies each bank's words (320 MB a
+  only its own files there), where the phone's file app shows it and it can be shared. The radio makes its debug
+  recording (`native/radio/recording.h`, which the `record` extra also asks for: `.pk48`, `.seq`, `.json`), its
+  samples written straight into that zip (below), on three threads: the DSP thread copies each bank's words (320 MB a
   second at 40 MS/s) onto a queue (64 MB); a packer packs them losslessly as wifi-sdr's pk48
   (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0; 1.3 to 3.3 times
   smaller, a strong signal the least) into 4 MB chunks held in memory, up to half of the phone's free memory
@@ -284,22 +284,36 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   asks the radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`:
   the request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
   adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
-  Once it has ended (its files written out), a worker puts the `.pk48` as it is into the zip, with its `.json` (in
-  the keys `wsdr_probe` writes for pk48: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples`
-  and `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
-  for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
-  it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
-  unpacked at the sample rate set and 200 MB more.
+  The zip (`CaptureZip.kt`) is begun before the radio is asked for the recording: a file in Download/fpvDROID that
+  other apps do not see yet (MediaStore's `IS_PENDING`), with the header of its first entry, `NAME.pk48`, stored. The
+  radio is given that file and writes the samples behind the header, with their CRC-32 (`native/radio/crc32.h`: the
+  CPU's own instruction where it has one). Once the recording has ended (written out), a worker fills the header in,
+  puts the `.json` (in the keys `wsdr_probe` writes for pk48: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's
+  `bank_samples` and `samples`, the last bank being filled out), the `.seq` (these two come from the app's own folder)
+  and the logs behind the samples, then the zip's index, and publishes the file. So the samples are written once. Up
+  to 1.2.2 the recording went into the app's folder, and the zip was a second copy of it, made once it had ended: 7 to
+  29 s for 1.3 to 2.4 GB on the LG G7 (2026-12-24), with the storage's queue so full that whatever else had to read or
+  write waited behind it, up to 16 s for one of Android's own files. The app was among them: the code that closes the
+  menu, not run for the minutes the captures took, had been dropped from memory for the gigabytes going through, and
+  the menu stayed up over the full-screen picture until it had been read back. MEASURED on the G7 (2026-12-25, a
+  debug build, the app's recorder fed made-up samples of a strong signal's size, 2.4 GB a 10 s capture): from the end
+  of the recording to the zip saved 13 to 35 s with the second copy and 2 to 5 s without; the menu, closed for the
+  first time during the fourth capture of a series, gone after 0.42 and 1.03 s during the second copy, and after 0.22 to
+  0.24 s without it, also while recording.
+
+  A capture asked for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then
+  Cancel takes it back (one the radio has already begun runs to its end). It is not begun without room for the
+  recording unpacked at the sample rate set and 200 MB more. One that fails, or that the app is closed during, leaves
+  no zip behind (one that Android kills the app during does: a hidden, unfinished file, which Android clears away in time).
 
   With **Repeat captures** on, Capture begins a series (`DevTools.kt`): each capture is asked for 2 s after the one
-  before is saved, which is when its zip is published, its bytes are on the storage (`DevFolder.kt` syncs the file:
-  Android would else go on writing it from its cache into the next capture) and the recording it was made from is
-  deleted. So no capture is taken while the phone still stores another. Stop ends the series: a capture under way runs
-  to its end and is saved, one still waiting for samples is taken back (its button says Cancel). A series also ends
-  with a capture that could not be made or saved, for want of room most likely, and the row then says which it was and
-  why ("Capture 4 · Not enough room on the phone"). One cut short by the adapter closing is saved, and the next waits
-  for the adapter to be back. The app follows its captures only while it is on screen: a series left in the background
-  goes on when the app is back.
+  before is saved, which is when its zip is published and its bytes are on the storage (`DevFolder.kt` syncs the file:
+  Android would else go on writing it from its cache into the next capture). So no capture is taken while the phone
+  still stores another. Stop ends the series: a capture under way runs to its end and is saved, one still waiting for
+  samples is taken back (its button says Cancel). A series also ends with a capture that could not be made or saved,
+  for want of room most likely, and the row then says which it was and why ("Capture 4 · Not enough room on the
+  phone"). One cut short by the adapter closing is saved, and the next waits for the adapter to be back. The app
+  follows its captures only while it is on screen: a series left in the background goes on when the app is back.
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
@@ -320,8 +334,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   Download/fpvDROID) took 0.9 s for 1 s of capture on the Pixel 8 Pro (2026-12-17). Zip's deflate alone took 20 to
   28 s for 5 s and left a fifth more, its default level minutes. Deflate over the pk48 adds ~7 % for ten times the
   time: the samples are stored in the zip as packed. The comparison tool and its runs: `logs/devopts/pkcmp.cpp` in the worktree it was made
-  in (not in the repository). `--es pack NAME` makes a zip of a recording already in the app's folder (the `record`
-  extra's, say), as the capture does.
+  in (not in the repository).
 
   **Logs** saves `fpvdroid-log-YYYYMMDD-HHMMSS.txt` there: the app's version, the phone, its Android and the app's
   settings, then `fpvdroid.log` (its last 16 MB) and Android's log of the app (`logcat -d`, the app's own lines: a

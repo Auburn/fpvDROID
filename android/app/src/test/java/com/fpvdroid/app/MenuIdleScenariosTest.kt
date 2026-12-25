@@ -87,6 +87,7 @@ class MenuIdleScenariosTest : MenuScenarioSteps() {
         showTab(R.string.tab_signal)
         click(pill(R.string.dev_options))
         click(pill(R.string.dev_capture_button))
+        waitUntil("a recording asked for") { fake.recordingAsked != null }
         fake.recordingRuns(doneS = 1.0)
         fake.recordingWritesOut(0.1)
         drawFor(1000)

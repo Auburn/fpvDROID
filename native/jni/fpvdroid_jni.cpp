@@ -317,9 +317,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPreview(JNIEnv *, jclass,
   g_screen->set_preview(Preview{Rect{static_cast<float>(left), static_cast<float>(top), w, h}, std::max(0.f, radius)});
 }
 
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, jdouble seconds, jstring prefix) {
+// fd: the file the samples go into, from where it stands (-1: PREFIX.pk48; Radio::record).
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, jdouble seconds, jstring prefix, jint fd) {
   const std::string p = jstring_of(env, prefix);
-  if (g_radio) g_radio->record(seconds, p);
+  if (g_radio) g_radio->record(seconds, p, fd);
 }
 
 // How the IQ recording stands (Radio::recording_json), polled by the app's IQ capture, the radio open or not.

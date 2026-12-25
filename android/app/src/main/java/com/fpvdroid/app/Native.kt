@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.os.ParcelFileDescriptor
 import android.view.Surface
 
 /**
@@ -93,8 +94,11 @@ interface Engine {
     fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     /** What the card shown where there is no picture says: the chosen channel ("R8"), or "" for NO SIGNAL. */
     fun setCardLabel(label: String)
-    /** Save the next [seconds] of watched IQ as [prefix].pk48, .json and .seq (native/radio/recording.h). */
-    fun record(seconds: Double, prefix: String)
+    /**
+     * Save the next [seconds] of watched IQ as [prefix].pk48, .json and .seq (native/radio/recording.h). [samples]: a
+     * file that takes the .pk48 instead, from where it stands ([CaptureZip]); this one may be closed at once.
+     */
+    fun record(seconds: Double, prefix: String, samples: ParcelFileDescriptor? = null)
     /**
      * How [record]'s recordings stand, as JSON ([RecordingProgress] reads it; native Radio::recording_json): the
      * radio open or not.
@@ -202,7 +206,10 @@ object Native : Engine {
     external override fun setBackdrop(on: Boolean, now: Boolean)
     external override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     external override fun setCardLabel(label: String)
-    external override fun record(seconds: Double, prefix: String)
+    override fun record(seconds: Double, prefix: String, samples: ParcelFileDescriptor?) =
+        record(seconds, prefix, samples?.fd ?: -1)
+    /** [record] as JNI takes it: [fd] -1 for none. */
+    private external fun record(seconds: Double, prefix: String, fd: Int)
     external override fun recording(): String
     external override fun status(): String
     external override fun setSurface(surface: Surface?)

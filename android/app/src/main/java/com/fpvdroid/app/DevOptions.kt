@@ -95,7 +95,7 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
             is CaptureState.Waiting -> res.getString(R.string.dev_capture_waiting)
             is CaptureState.Capturing -> res.getString(R.string.dev_capture_progress, c.doneS, c.totalS)
             is CaptureState.WritingOut -> res.getString(R.string.dev_capture_writing, (c.share * 100).roundToInt())
-            is CaptureState.Saving -> res.getString(R.string.dev_capture_saving, DevFolder.PATH, (c.share * 100).roundToInt())
+            is CaptureState.Saving -> res.getString(R.string.dev_capture_saving, DevFolder.PATH)
             is CaptureState.Saved -> listOfNotNull(
                 res.getString(if (c.whole) R.string.dev_capture_saved else R.string.dev_capture_saved_cut, c.name, sizeWords(res, c.bytes)),
                 if (c.leftOutPercent > 0) res.getString(R.string.dev_capture_left_out, c.leftOutPercent) else null,

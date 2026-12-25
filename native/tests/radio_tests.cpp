@@ -22,6 +22,7 @@
 #include "bank_holes.h"
 #include "bank_order.h"
 #include "capture_pack.h"
+#include "crc32.h"
 #include "decoder_helps.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
@@ -763,6 +764,84 @@ static void recording_without_its_seq() {
   CHECK(rec_path(pre, 0).size() == 2 * 9765);
 }
 
+// CRC-32 as a .zip has it, in one go and in pieces of any length.
+static void crc_is_a_zips() {
+  CHECK(crc32(0, "", 0) == 0 && crc32(0, "123456789", 9) == 0xCBF43926u);
+  std::vector<uint8_t> v(1000);
+  for (size_t i = 0; i < v.size(); i++) v[i] = static_cast<uint8_t>(i * i >> 3);
+  uint32_t slow = ~0u;
+  for (const uint8_t b : v) {
+    slow ^= b;
+    for (int i = 0; i < 8; i++) slow = slow & 1 ? slow >> 1 ^ 0xEDB88320u : slow >> 1;
+  }
+  CHECK(crc32(0, v.data(), v.size()) == ~slow);
+  for (size_t cut = 0; cut <= 20; cut++)
+    CHECK(crc32(crc32(0, v.data(), cut), v.data() + cut, v.size() - cut) == ~slow);
+}
+
+// The .pk48 into a file the caller has begun and gives (the app's IQ capture: into its .zip): the same bytes, after
+// what is there, their count and CRC-32 told as it ends; no PREFIX.pk48, its .json and .seq beside the prefix as ever.
+// The caller's descriptor may be closed at once, also while the request waits. Each recording has its own count.
+static void recording_goes_into_a_file_it_is_given() {
+  uint32_t seq = 100;
+  TempDir d;
+  RecWords w;
+  Recording r;
+  const Recording::Stream s{40e6, 5770e6, -1e6, 15};
+  const auto record = [&](const std::string &pre, FILE *into) {
+    r.request(1.0 / 1024, pre, into ? fileno(into) : -1);
+    if (into) std::fclose(into);
+    for (int i = 0; i < 10; i++) r.bank(s, seq++, w.data(), kRecBank);
+    CHECK(rec_ended(r, pre));
+  };
+  record(d / "own", nullptr);
+  const std::string own = file_text(d / "own.pk48");
+  Recording::Progress g = r.progress();
+  CHECK(g.last_bytes == own.size() && g.last_crc == crc32(0, own.data(), own.size()));
+  FILE *zip = std::fopen((d / "a.zip").c_str(), "wb");
+  std::fputs("a zip's header", zip);
+  std::fflush(zip);
+  record(d / "given", zip);
+  CHECK(file_text(d / "a.zip") == "a zip's header" + own);
+  g = r.progress();
+  CHECK(g.last_end == Recording::End::Whole && g.last_bytes == own.size() && g.last_crc == crc32(0, own.data(), own.size()));
+  CHECK(file_size(d / "given.pk48") < 0 && file_size(d / "given.seq") == 40);
+  CHECK(file_text(d / "given.json").find("\"pk48\":\"given.pk48\"") != std::string::npos);
+  // one cut short after a bank: its own bytes alone
+  zip = std::fopen((d / "b.zip").c_str(), "wb");
+  r.request(1, d / "cut", fileno(zip));
+  std::fclose(zip);
+  r.bank(s, seq++, w.data(), kRecBank);
+  r.close();
+  CHECK(rec_ended(r, d / "cut"));
+  const std::string cut = file_text(d / "b.zip");
+  CHECK(!cut.empty() && cut.size() < own.size() && r.progress().last_bytes == cut.size() &&
+        r.progress().last_crc == crc32(0, cut.data(), cut.size()));
+  // a descriptor that is none: the request is dropped, and nothing written under its name
+  r.request(1, d / "none", 1 << 20);
+  r.bank(s, seq++, w.data(), kRecBank);
+  g = r.progress();
+  CHECK(g.last == d / "none" && g.last_end == Recording::End::Failed && g.last_bytes == 0 && file_size(d / "none.pk48") < 0);
+}
+
+// A write that fails partway (here a disk that is full at once): the rest is left out, and what is told of is what
+// was written.
+static void recording_onto_a_full_disk_says_what_it_wrote() {
+  FILE *full = std::fopen("/dev/full", "wb");
+  if (!full) return;  // (Linux's own)
+  uint32_t seq = 100;
+  TempDir d;
+  RecWords w;
+  Recording r;
+  r.request(1.0 / 1024, d / "full", fileno(full));
+  std::fclose(full);
+  for (int i = 0; i < 10; i++) r.bank({40e6, 5770e6, -1e6, 15}, seq++, w.data(), kRecBank);
+  CHECK(rec_ended(r, d / "full"));
+  CHECK(r.progress().last_bytes == 0 && r.progress().last_crc == 0 && r.progress().last_end == Recording::End::Whole);
+  CHECK(file_text(d / "full.json").find("\"samples\":0,") != std::string::npos);
+  CHECK(file_text(d / "full.json").find("\"left_out\":10}") != std::string::npos);
+}
+
 // The packer and the writer that have fallen behind, their memory full: a bank with no room on the queue is left out
 // of the recording (here a queue with no room at all), counted and said in the .json, and missing from the .seq; the
 // recording still ends when its seconds of the stream have gone by.
@@ -1180,6 +1259,9 @@ int main() {
   gate_offers_the_keeper_only_pictures_shown();
   recording_packs_both_paths_then_its_json();
   recording_without_its_seq();
+  crc_is_a_zips();
+  recording_goes_into_a_file_it_is_given();
+  recording_onto_a_full_disk_says_what_it_wrote();
   recording_leaves_out_what_the_queue_has_no_room_for();
   recording_requests_wait_and_close_cuts_short();
   a_capture_packs_losslessly_and_reads_back();

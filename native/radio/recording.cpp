@@ -1,18 +1,22 @@
 #include "recording.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <thread>
 #include <vector>
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-#include <fcntl.h>
 #define KP_WRITE_BACK 1
 #endif
 
 #include "capture_pack.h"
+#include "crc32.h"
 #include "log.h"
 #include "thread_queue.h"
 
@@ -50,30 +54,36 @@ struct Chunk {
   uint64_t samples = 0;        // the stream's in them
 };
 
-// PREFIX.pk48 and PREFIX.seq, the writer's: chunks appended as they come, and what is written sent on to the storage
-// and let go from Android's cache every kWriteBackBytes (write_back). Left to itself, the cache takes in all of a
-// capture (2 GB for 10 s of a strong signal on an LG G7), and the phone has to reclaim it while the stream goes on.
+// The .pk48 (`_pk`, wherever it is: Recording::request()) and PREFIX.seq, the writer's: chunks appended as they come,
+// and what is written sent on to the storage and let go from Android's cache every kWriteBackBytes (write_back). Left
+// to itself, the cache takes in all of a capture (2 GB for 10 s of a strong signal on an LG G7), and the phone has to
+// reclaim it while the stream goes on.
 class PackedFile {
+  using File = Recording::File;
+
 public:
   ~PackedFile() { close(); }
-  // The .pk48 with its file header (its banks `bank` words long), and the .seq if it can be. False: no .pk48.
-  bool open(const std::string &prefix, size_t bank) {
-    _pk = std::fopen((prefix + ".pk48").c_str(), "wb");
-    if (!_pk) return false;
-    std::setvbuf(_pk, nullptr, _IOFBF, 1 << 20);
+  // The .pk48 into `pk` with its file header (its banks `bank` words long), and the .seq if it can be. False: `pk` is
+  // no file.
+  bool open(File pk, const std::string &prefix, size_t bank) {
+    _pk = std::move(pk);
+    if (_pk.fd() < 0) return false;
+    _sent_to = _freed_to = std::max<off_t>(0, lseek(_pk.fd(), 0, SEEK_CUR));
     uint8_t header[wsdr::pk48::kFileHeader];
     capture_header(header, bank);
-    _failed = std::fwrite(header, 1, sizeof header, _pk) != sizeof header;
+    _failed = !write(header, sizeof header);
     _seq = std::fopen((prefix + ".seq").c_str(), "wb");
     _with_seq = _seq != nullptr;
     return true;
   }
   bool with_seq() const { return _with_seq; }  // (a .seq opened: it says so after close() too)
   uint64_t samples() const { return _samples; }  // the stream's written
+  uint64_t bytes() const { return _bytes; }      // the .pk48's, and their CRC-32
+  uint32_t crc() const { return _crc; }
   // False: not written, the write having failed now or before (logged once).
   bool append(const Chunk &c, const std::string &prefix) {
-    if (!_failed && std::fwrite(c.bytes.get(), 1, c.used, _pk) != c.used) {
-      KP_LOGE("record: cannot write %s.pk48: the rest of it left out", prefix.c_str());
+    if (!_failed && !write(c.bytes.get(), c.used)) {
+      KP_LOGE("record: cannot write %s.pk48 (errno %d): the rest of it left out", prefix.c_str(), errno);
       _failed = true;
     }
     if (_failed) return false;
@@ -83,20 +93,31 @@ public:
     return true;
   }
   void close() {
-    if (!_pk) return;
+    if (_pk.fd() < 0) return;
     if (!_failed) write_back(), settle(_freed_to, _sent_to);
-    std::fclose(_pk), _pk = nullptr;
+    File(std::move(_pk));  // (closed here)
     if (_seq) std::fclose(_seq), _seq = nullptr;
   }
 
 private:
+  // All n bytes, counted once they are written. False: not all of them (none counted).
+  bool write(const uint8_t *p, size_t n) {
+    for (size_t at = 0; at < n;) {
+      const ssize_t k = ::write(_pk.fd(), p + at, n - at);
+      if (k < 0 && errno == EINTR) continue;
+      if (k <= 0) return false;
+      at += static_cast<size_t>(k);
+    }
+    _bytes += n;
+    _crc = crc32(_crc, p, n);
+    return true;
+  }
   // The stretch written since the last call sent to the storage, and the one before it, waited for, let go.
   void write_back() {
 #ifdef KP_WRITE_BACK
-    if (std::fflush(_pk) != 0) return;
-    const off_t at = ftello(_pk);
+    const off_t at = lseek(_pk.fd(), 0, SEEK_CUR);
     if (at < 0) return;
-    if (at > _sent_to) sync_file_range(fileno(_pk), _sent_to, at - _sent_to, SYNC_FILE_RANGE_WRITE);
+    if (at > _sent_to) sync_file_range(_pk.fd(), _sent_to, at - _sent_to, SYNC_FILE_RANGE_WRITE);
     settle(_freed_to, _sent_to);
     _freed_to = _sent_to, _sent_to = at;
 #endif
@@ -105,7 +126,7 @@ private:
   void settle(int64_t from, int64_t to) {
 #ifdef KP_WRITE_BACK
     if (to <= from) return;
-    const int fd = fileno(_pk);
+    const int fd = _pk.fd();
     sync_file_range(fd, from, to - from,
                     SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
     posix_fadvise(fd, from, to - from, POSIX_FADV_DONTNEED);
@@ -114,9 +135,11 @@ private:
 #endif
   }
 
-  FILE *_pk = nullptr, *_seq = nullptr;
+  File _pk;
+  FILE *_seq = nullptr;
   bool _with_seq = false, _failed = false;
-  uint64_t _samples = 0;
+  uint64_t _samples = 0, _bytes = 0;
+  uint32_t _crc = 0;
   size_t _since = 0;                    // bytes appended since the last write_back()
   int64_t _sent_to = 0, _freed_to = 0;  // the .pk48 sent to the storage, and let go of, to here
 };
@@ -139,16 +162,18 @@ void write_json(const std::string &prefix, const Recording::Stream &first, uint6
 }  // namespace
 
 // One recording, from the bank that takes its request up until its files are written: the DSP thread's banks queued
-// (bank, end), packed on a thread of its own, written out on another. Its own file that cannot be opened: it ends at
+// (bank, end), packed on a thread of its own, written out on another. Its .pk48 that cannot be opened: it ends at
 // once, Failed, with no threads.
 class Recording::Take {
 public:
-  Take(std::string prefix, const Stream &first, double seconds, size_t bank, size_t raw_bytes, size_t packed_bytes)
-      : prefix(std::move(prefix)), _first(first), _bank(bank), _total(static_cast<uint64_t>(seconds * first.fs)),
+  Take(Request r, const Stream &first, size_t bank, size_t raw_bytes, size_t packed_bytes)
+      : prefix(std::move(r.prefix)), _first(first), _bank(bank), _total(static_cast<uint64_t>(r.seconds * first.fs)),
         _left(_total), _raw(raw_bytes / (8 * bank)), _raw_free(raw_bytes / (8 * bank) + 2),
         _packed(std::max<size_t>(3, packed_bytes / kChunkBytes) - 2) {
-    if (!_out.open(this->prefix, bank)) {
-      KP_LOGE("record: cannot open %s.pk48", this->prefix.c_str());
+    File pk = r.given ? std::move(r.file)
+                      : File(::open((prefix + ".pk48").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666));
+    if (!_out.open(std::move(pk), prefix, bank)) {
+      KP_LOGE("record: cannot open %s.pk48", prefix.c_str());
       _how = End::Failed;
       _finished = true;
       return;
@@ -156,8 +181,8 @@ public:
     _taking = true;
     _packer = std::thread([this] { pack_loop(); });
     _writer = std::thread([this] { write_loop(); });
-    KP_LOGI("record: %.1f s at %.0f MS/s -> %s.pk48, up to %zu MB packed held in memory", seconds, first.fs / 1e6,
-            this->prefix.c_str(), packed_bytes >> 20);
+    KP_LOGI("record: %.1f s at %.0f MS/s -> %s.pk48%s, up to %zu MB packed held in memory", r.seconds, first.fs / 1e6,
+            prefix.c_str(), r.given ? " in its zip" : "", packed_bytes >> 20);
   }
   ~Take() {
     if (_packer.joinable()) _packer.join();
@@ -198,7 +223,7 @@ public:
   // Under way: how far (recording.h); finished: the last one.
   void progress(Progress &p) const {
     if (_finished) {
-      p.last = prefix, p.last_end = _how;
+      p.last = prefix, p.last_end = _how, p.last_bytes = _out.bytes(), p.last_crc = _out.crc();
       return;
     }
     p.busy = prefix;
@@ -290,7 +315,7 @@ private:
   Pool<std::unique_ptr<uint8_t[]>> _chunk_free{2};
   size_t _most_held = 0;
   std::atomic<bool> _packed_all{false};
-  PackedFile _out;  // the writer's
+  PackedFile _out;  // the writer's (progress()'s to read once _finished is set)
   // for progress()
   std::atomic<uint64_t> _done{0};      // samples taken
   std::atomic<uint64_t> _queued{0};    // ... of them queued for the packer
@@ -299,6 +324,10 @@ private:
   std::atomic<bool> _finished{false};
   std::thread _packer, _writer;
 };
+
+Recording::File::~File() {
+  if (_fd >= 0) ::close(_fd);
+}
 
 Recording::Recording(size_t raw_bytes, size_t packed_bytes) : _raw_bytes(raw_bytes), _packed_bytes(packed_bytes) {}
 
@@ -314,10 +343,10 @@ const char *Recording::name(End how) {
   return "none";
 }
 
-void Recording::request(double seconds, const std::string &prefix) {
+void Recording::request(double seconds, const std::string &prefix, int fd) {
+  Request r{std::max(0., seconds), prefix, fd >= 0, File(fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1)};
   std::lock_guard<std::mutex> l(_m);
-  _req_s = seconds;
-  _req_prefix = prefix;
+  std::swap(_req, r);  // (the one before it, and its file, let go after the lock)
 }
 
 void Recording::bank(const Stream &s, uint32_t seq, const uint8_t *words, size_t n) {
@@ -334,24 +363,20 @@ void Recording::close() {
 bool Recording::begin(const Stream &s, size_t bank) {
   std::unique_ptr<Take> before;  // (let go after the lock: its threads are done, or never were)
   std::lock_guard<std::mutex> l(_m);
-  if (_req_s <= 0 || (_take && !_take->finished())) return false;
+  if (_req.seconds <= 0 || (_take && !_take->finished())) return false;
   if (_take) {
-    Progress p;
-    _take->progress(p);
-    _last = p.last, _last_end = p.last_end;
+    _take->progress(_before);
     before = std::move(_take);
   }
-  _take = std::make_unique<Take>(_req_prefix, s, _req_s, bank, _raw_bytes,
+  _take = std::make_unique<Take>(std::exchange(_req, {}), s, bank, _raw_bytes,
                                  _packed_bytes ? _packed_bytes : packed_budget());
-  _req_s = 0;
   return _take->taking();
 }
 
 Recording::Progress Recording::progress() {
   std::lock_guard<std::mutex> l(_m);
-  Progress p;
-  if (_req_s > 0) p.waiting = _req_prefix;
-  p.last = _last, p.last_end = _last_end;
+  Progress p = _before;
+  if (_req.seconds > 0) p.waiting = _req.prefix;
   if (_take) _take->progress(p);
   return p;
 }

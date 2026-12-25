@@ -8,6 +8,7 @@ import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -64,13 +65,33 @@ class FakeDevFolder : DevFolder {
     /** A file written is not yet stored until this is let go. */
     @Volatile var slow: java.util.concurrent.CountDownLatch? = null
 
-    override fun put(name: String, mime: String, write: (java.io.OutputStream) -> Unit): Long {
-        val out = java.io.ByteArrayOutputStream()
-        write(out)
-        slow?.await()
-        if (failOn?.let { name.startsWith(it) } == true) throw java.io.IOException("no room for $name")
-        files[name] = Saved(mime, out.toByteArray())
-        return out.size().toLong()
+    /** The files begun and neither published nor discarded, by name. */
+    val open: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** No file can be made there. */
+    @Volatile var full = false
+
+    override fun create(name: String, mime: String): DevFolder.NewFile {
+        if (full) throw java.io.IOException("the folder is full")
+        val f = java.io.File.createTempFile("folder", null)
+        open += name
+        return object : DevFolder.NewFile {
+            override val file = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_WRITE)
+            override fun publish(): Long {
+                slow?.await()
+                if (failOn?.let { name.startsWith(it) } == true) throw java.io.IOException("no room for $name")
+                file.close()
+                val bytes = f.readBytes()
+                f.delete()
+                files[name] = Saved(mime, bytes)
+                open -= name
+                return bytes.size.toLong()
+            }
+            override fun discard() {
+                file.close()
+                f.delete()
+                open -= name
+            }
+        }
     }
 
     override fun count() = files.size

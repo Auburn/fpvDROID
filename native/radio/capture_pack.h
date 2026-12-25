@@ -1,5 +1,5 @@
 // fpvDROID radio: the radio's IQ recordings (recording.h) as wifi-sdr's pk48 (pk48.h), lossless, for the Signal tab's
-// IQ capture: the app puts the .pk48 in one .zip with the .json, the .seq and the log (DevTools.kt). Packed while the
+// IQ capture: the .pk48 goes into one .zip with the .json, the .seq and the log (CaptureZip.kt). Packed while the
 // recording is made, a bank at a time, on the recording's own thread (recording.h).
 //
 // The .pk48 is wifi-sdr's (src/pk48.h, its README's "Recording format"; its tools/pk48.py and wsdr_probe unpack read

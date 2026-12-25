@@ -159,11 +159,12 @@ public:
   // does.
   void set_blind_spot_repair_debug(bool on) { _repair.set_allowed(on); }
   // Debug, and the Signal tab's IQ capture: save the next `seconds` of watched IQ, both antennas, as PREFIX.pk48 +
-  // PREFIX.json + PREFIX.seq (kp_replay reads them; recording.h).
-  void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
+  // PREFIX.json + PREFIX.seq (kp_replay reads them; recording.h). fd >= 0: the .pk48 into that file, from where it
+  // stands (Recording::request).
+  void record(double seconds, const std::string &prefix, int fd = -1) { _rec.request(seconds, prefix, fd); }
   // How record()'s recordings stand (Recording::Progress), for the app's IQ capture: any thread, the radio open or
   // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"writing_out":true,"written":0.8,
-  // "last":PREFIX or "","last_end":"none", "whole", "cut" or "failed"}.
+  // "last":PREFIX or "","last_end":"none", "whole", "cut" or "failed","last_bytes":1234,"last_crc32":5678}.
   std::string recording_json();
 
   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",

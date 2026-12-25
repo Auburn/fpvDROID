@@ -277,8 +277,8 @@
     <string name="dev_capture_progress">Capturing %1$.1f of %2$.0f s</string>
     <!-- the capture taken, the part held in memory being written to the phone's storage: "Writing to the phone, 60%" -->
     <string name="dev_capture_writing">Writing to the phone, %1$d%%</string>
-    <!-- "Saving to Download/fpvDROID, 40%" -->
-    <string name="dev_capture_saving">Saving to %1$s, %2$d%%</string>
+    <!-- "Saving to Download/fpvDROID" -->
+    <string name="dev_capture_saving">Saving to %1$s</string>
     <!-- "Saved rec-20261217-134602.zip · 590 MB" -->
     <string name="dev_capture_saved">Saved %1$s · %2$s</string>
     <string name="dev_capture_saved_cut">Cut short when the adapter closed. Saved what came: %1$s · %2$s</string>

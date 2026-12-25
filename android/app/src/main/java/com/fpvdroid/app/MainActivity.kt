@@ -174,8 +174,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * USB debugging: [--es env WSDR_URB_DEPTH=64,OTHER=1] (wifi-sdr / devourer switches, in place from the next
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
-     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.pk48, NAME.json and the rest, made into
-     * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.pack; NAME's files go once it is).
      */
     private fun handleIntent(i: Intent?) {
         i ?: return
@@ -216,10 +214,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             engine.log("debug: display refresh ${refreshOverride?.word ?: "as the settings say"}")
             asked = null
             if (::video.isInitialized) matchDisplay()
-        }
-        i.getStringExtra("pack")?.let { name ->
-            engine.log("debug: pack $name")
-            dev.pack(File(dataDir(), name).absolutePath)
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
