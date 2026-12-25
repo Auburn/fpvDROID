@@ -203,8 +203,8 @@ static void frame_rows_come_from_rest_below_the_strip() {
 
 // The input worker's sleep (DvrQueue::wait_for), with the reader on a thread of its own as on the phone: it runs
 // its whole time when nothing comes, and a picture kept, a change of standard or wake() ends it. Each sleep here is
-// a second long, so a reader that missed a wake would take a second over a picture: the bounds are far from that,
-// whatever the machine's load.
+// five seconds long, so a reader that missed a wake would take five over a picture: the bounds are far from that,
+// whatever the machine's load (and where it sleeps longer than told: 15 ms at the least on some Windows).
 static void dvr_reader_sleeps_until_offered() {
   using std::chrono::milliseconds;
   using Clock = std::chrono::steady_clock;
@@ -225,7 +225,7 @@ static void dvr_reader_sleeps_until_offered() {
         continue;
       }
       if (q.changed.load(std::memory_order_acquire)) changed_seen = true;
-      q.wait_for(std::chrono::seconds(1));
+      q.wait_for(std::chrono::seconds(5));
     }
   });
   t0 = Clock::now();
@@ -237,18 +237,18 @@ static void dvr_reader_sleeps_until_offered() {
   }
   const auto pictures = Clock::now() - t0;
   CHECK(got.load() == 20 && q.dropped == 0);
-  CHECK(pictures < milliseconds(900));
+  CHECK(pictures < milliseconds(4500));
   t0 = Clock::now();
   f.width = 2;  // another standard's picture
   q.keep(f, picture);
-  for (int k = 0; k < 900 && !changed_seen.load(); k++) std::this_thread::sleep_for(milliseconds(1));
-  CHECK(changed_seen.load() && Clock::now() - t0 < milliseconds(900));
+  for (int k = 0; k < 4500 && !changed_seen.load(); k++) std::this_thread::sleep_for(milliseconds(1));
+  CHECK(changed_seen.load() && Clock::now() - t0 < milliseconds(4500));
   std::this_thread::sleep_for(milliseconds(10));  // the reader asleep again
   t0 = Clock::now();
   stop = true;
   q.wake();
   reader.join();
-  CHECK(Clock::now() - t0 < milliseconds(900));
+  CHECK(Clock::now() - t0 < milliseconds(4500));
 }
 
 // Whose lines the render thread finds in its texture when it looks, as strips come in between its looks, and which of

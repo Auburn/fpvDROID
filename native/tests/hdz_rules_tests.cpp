@@ -57,7 +57,8 @@ static void the_channel_from_the_pilots() {
     double worst = 0, mean = 0;
   };
   const auto error = [&](double phase, double noise, unsigned heard) {
-    std::normal_distribution<double> nd(0, 40 * noise / std::sqrt(2.0));
+    const double sd = 40 * noise / std::sqrt(2.0);
+    std::normal_distribution<double> nd(0, 1);
     std::vector<std::vector<std::complex<float>>> bands;
     std::vector<hdz::PilotSymbol> symbols;
     for (int s = 0; s < 16; s++) {
@@ -65,7 +66,7 @@ static void the_channel_from_the_pilots() {
       auto &band = bands.emplace_back(889);
       for (int n = s % 4; n < 112; n += 4) {
         const double c = -444 + 8 * n, sent = n == 55 ? 0 : double(hdz::kPilotSize * hdz::kPilotSign[size_t(8 * n)]);
-        band[size_t(8 * n)] = std::complex<float>(sent * channel(c, phase) * spoilt(c) + cd(nd(rng), nd(rng)));
+        band[size_t(8 * n)] = std::complex<float>(sent * channel(c, phase) * spoilt(c) + sd * cd(nd(rng), nd(rng)));
       }
       symbols.push_back({band.data(), s % 4});
     }

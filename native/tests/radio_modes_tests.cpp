@@ -17,6 +17,7 @@
 
 #include "cases.h"
 #include "log.h"
+#include "quiet.h"
 #include "radio.h"
 #include "radio_clock.h"
 #include "receiver.h"
@@ -327,7 +328,7 @@ static const TestCase kCases[] = {
 };
 
 int main(int argc, char **argv) {
-  if (!std::getenv("KP_RADIO_MODES_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
+  if (!quiet("KP_RADIO_MODES_TESTS_LOG")) return 2;
   set_log_sink([](LogLevel, const char *line) {
     std::fprintf(stderr, "%s\n", line);
     std::lock_guard<std::mutex> l(g_log_m);

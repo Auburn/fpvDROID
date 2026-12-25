@@ -1,3 +1,22 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b321d4f..6be133f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -178,9 +178,14 @@ if(NOT DEVOURER_SANITIZE STREQUAL "")
+     message(STATUS "devourer: sanitizer build (${DEVOURER_SANITIZE})")
+ endif()
+ 
++# fpvDROID: the libusb of a project that builds its own (the target usb-1.0-static), which asks for no pkg-config.
++if(TARGET usb-1.0-static)
++    add_library(PkgConfig::libusb ALIAS usb-1.0-static)
++else()
+ # Find pkg-config and then use it to locate libusb.
+ find_package(PkgConfig REQUIRED)
+ pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
++endif()
+ 
+ add_library(devourer
+     # --- generation-agnostic core (always compiled) ---
 diff --git a/src/UsbTransport.cpp b/src/UsbTransport.cpp
 index a7447b7..dbe963f 100644
 --- a/src/UsbTransport.cpp

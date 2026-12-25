@@ -138,7 +138,7 @@ private:
 // The .json beside the .pk48 (recording.h), of what `out` has written.
 void write_json(const std::string &prefix, const Recording::Stream &first, const PackedFile &out, double gain_db,
                 size_t bank, uint64_t left_out, bool cut) {
-  FILE *j = std::fopen((prefix + ".json").c_str(), "w");
+  FILE *j = std::fopen((prefix + ".json").c_str(), "wb");  // (Windows would end its line with a CR too)
   if (!j) return;
   const std::string base = prefix.substr(prefix.find_last_of("/\\") + 1);
   std::fprintf(j, "{\"format\":\"pk48\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"

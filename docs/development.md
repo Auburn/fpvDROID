@@ -2037,6 +2037,21 @@ ctest asks the program for its cases (`--list`) each time it runs. `kp_hdz_watch
 run the radio's threads at the adapter's pace, one after another, and its 30 s are that half minute (ctest begins
 with it).
 
+On Windows the decoders, the radio, the tools and the tests build with clang++, Visual Studio's (in its installer: "C++
+Clang tools for Windows"), and need CMake and Ninja beside it, no Nix. `cl` and `clang-cl` are turned away: the first
+cannot compile the decoders' vector code, the second leaves out `-O3` and `-ffast-math`.
+
+```sh
+cmake -S native -B build/desktop -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/desktop && ctest --test-dir build/desktop -j 12 --output-on-failure
+```
+
+libusb is built from the submodule there, and the programs for the adapter's own processor are taken from
+`patches/firmware/`, already assembled ([patches/README.md](../patches/README.md)). `.github/workflows/desktop.yml` builds
+and tests it so on every pull request. `kp_live` has not been tried with an adapter there. No vector (`v4f` and the like)
+goes into a `std::array`, `std::pair` or `std::optional`: Microsoft's library puts it where it may not lie, and the
+program ends at the first use through a pointer (`Vectors`, `native/dsp/vec.h`).
+
 The app's own code runs without a phone, in JVM tests (Robolectric) against a stand-in for the native side:
 the activity and the adapter's state machine through a failed start, a radio that dies or stalls, the USB 3
 switch, unplugging, the background; every menu control down to the call it makes; and the menu itself drawn
@@ -2049,9 +2064,9 @@ cd android && gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTe
 
 ## The decoders in another project
 
-`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang) and
-nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every pull request, on
-x86-64 and on arm64.
+`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang; on Windows clang++
+or MinGW's GCC) and nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every
+pull request, on x86-64 and on arm64, and `desktop.yml` on Windows.
 
 ```sh
 cmake -S native/dsp -B build && cmake --build build -j "$(nproc)" && ctest --test-dir build -j "$(nproc)"

@@ -181,6 +181,23 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the app's USB filter
   against the table. wifi-sdr's own udev rules and studio do not have it (fpvDROID uses neither): an upstream change
   would add it there too.
+- **`WSDR_FW_PREBUILT`** (a CMake setting): a folder with the receive core's onboard programs already assembled, for a
+  computer without mipsel binutils (below).
+
+In devourer's patch, for the same: where the project builds a libusb of its own (the target `usb-1.0-static`, on Android
+and Windows: `native/cmake/libusb.cmake`), devourer links that and does not ask pkg-config for one.
+
+## The onboard programs, assembled
+
+wifi-sdr assembles its programs for the adapter's own processor with mipsel binutils, which do not exist for Windows.
+The three the receive core takes along (`stream8822b`, `stream8822c`, `txvid8822b`: 1316 bytes in all) are therefore kept
+in `firmware/` as wifi-sdr's build makes them, each under a line with the SHA-256 of the source it was made of, the patch
+applied. Only a build on Windows takes them, and it stops at the configure where a source is no longer that one. Every
+other build assembles them as before, and its ctest `firmware` compares the two (CI: `desktop.yml`). After a change to one
+of those sources, on Linux:
+
+    cmake --build build/desktop --target wsdr_fw
+    cmake -DBUILT=build/desktop/wifi-sdr/fw -DKEEP=ON -P native/cmake/firmware.cmake
 
 ## Applying
 

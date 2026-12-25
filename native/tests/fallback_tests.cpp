@@ -10,6 +10,7 @@
 
 #include "fallback_policy.h"
 #include "log.h"
+#include "quiet.h"
 
 using namespace kp;
 
@@ -234,7 +235,7 @@ static void the_policy_and_its_watches() {
 }
 
 int main() {
-  if (!std::getenv("KP_FALLBACK_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
+  if (!quiet("KP_FALLBACK_TESTS_LOG")) return 2;
   set_log_sink([](LogLevel, const char *line) { g_logged = line; });
   the_phones_watches();
   the_policy_and_its_watches();

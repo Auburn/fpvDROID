@@ -1,3 +1,28 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e1a19b1..09f343e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -29,6 +29,12 @@ add_subdirectory(${DEVOURER_DIR} devourer EXCLUDE_FROM_ALL)
+ # ---- on-chip programs: foo.S -> foo.bin (linked at the chip's load address) -> fw/foo.h (C array) ----
+ # 8822B programs run at IMEM 0x80000230 (after the vendor prologue); 8822C programs at 0x8003003c (after
+ # the vendor IMEM entry stub, src/cpu8822c.h).
++# fpvDROID: or a folder with those of wsdrcore already assembled, where there are no mipsel binutils (Windows).
++set(WSDR_FW_PREBUILT "" CACHE PATH "folder of stream8822b.h, stream8822c.h and txvid8822b.h, already assembled")
++if(WSDR_FW_PREBUILT)
++  set(WSDR_FW_OUT ${WSDR_FW_PREBUILT})
++  add_custom_target(wsdr_fw)
++else()
+ find_program(MIPS_AS mipsel-linux-gnu-as REQUIRED)
+ find_program(MIPS_LD mipsel-linux-gnu-ld REQUIRED)
+ find_program(MIPS_OBJCOPY mipsel-linux-gnu-objcopy REQUIRED)
+@@ -59,6 +65,7 @@ if(PROJECT_IS_TOP_LEVEL)
+ else()
+   add_custom_target(wsdr_fw DEPENDS ${WSDR_FW_HEADERS})
+ endif()
++endif() # WSDR_FW_PREBUILT
+ 
+ # ---- the receive core: both chips (8822B and 8822C streamers), consumed by the tools and by apps ----
+ add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
 diff --git a/src/bulkin88xx.h b/src/bulkin88xx.h
 index da4729f..065331c 100644
 --- a/src/bulkin88xx.h
