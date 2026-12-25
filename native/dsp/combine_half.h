@@ -14,12 +14,6 @@
 namespace kp::combine_half {
 using namespace half;
 
-// Eight numbers t steps up a ramp, k + t * dk.
-KP_HALF_INLINE static float16x8_t eight_at(float32x4_t t, const float *k, const float *dk) {
-  const float32x4_t lo = vfmaq_f32(vld1q_f32(k), t, vld1q_f32(dk)), hi = vfmaq_f32(vld1q_f32(k + 4), t, vld1q_f32(dk + 4));
-  return vcvt_high_f16_f32(vcvt_f16_f32(lo), hi);
-}
-
 // The block's n samples (a multiple of 8) combined as w has it (Combiner::Ramp), into r + j q: path A's of the bank's words
 // from a on, path B's of those from b on (kApart: not the same ones). Returns what path A's samples add up to, by their
 // places (adapter_lines.h), and B's. (Straight from the words: unpacked into arrays first, they are stored and loaded once
@@ -32,11 +26,11 @@ KP_HALF_CODE std::array<AdapterLines::Places, 2> weighted(const uint8_t *a, cons
   static_assert(kStill % 8 == 0 && AdapterLines::kPlaces == 8);
   const float32x4_t w0 = {w.a.real(), w.a.imag(), w.b.real(), w.b.imag()};
   const float32x4_t dw = {w.da.real(), w.da.imag(), w.db.real(), w.db.imag()};
+  const float16x8_t kr = load8f(w.k.re), ki = load8f(w.k.im);
   float32x4_t t = vdupq_n_f32(0.5f * (kStill + 1));
   int32x4_t sums[4][2] = {};  // of A's I and Q, B's: places 0 to 3, 4 to 7
   for (size_t i = 0; i < n; t = vaddq_f32(t, vdupq_n_f32(kStill))) {
     const float16x4_t v = vcvt_f16_f32(vfmaq_f32(w0, t, dw));
-    const float16x8_t kr = eight_at(t, w.k.re, w.dk.re), ki = eight_at(t, w.k.im, w.dk.im);
     for (const size_t end = std::min(i + kStill, n); i < end; i += 8) {
       const int16x8x4_t x = eight_words<kApart>(a + 8 * i, b + 8 * i);
       for (int c = 0; c < 4; c++)

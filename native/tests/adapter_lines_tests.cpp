@@ -123,21 +123,25 @@ static void a_strong_signal_there_is_not_taken_for_it() {
 }
 
 // Nor do the antennas' weights go by it: of a signal that only antenna B has, beside a clock's line that both have, A reads
-// as having none, and the stream is B's. (Not told of it, A read 12 dB under its noise, for 21.)
+// as having none, and the stream is B's. (Not told of it, A read 12 dB under its noise, for 21.) At 20 MS/s too, there
+// with a line that lies outside the stream and is folded into it.
 static void the_weights_do_not_go_by_the_clock() {
   constexpr size_t kBank = 8192, kBanks = 100;
-  std::vector<cf> a, b;
-  two_antennas(kBanks * kBank, 40e6, 5e6, 0, 10, 3.5, a, b);
-  Combiner comb({40e6, 4e6, 5e6});
-  for (size_t at = 0; at < a.size(); at += kBank) {
-    if (at == a.size() / 2) comb.take_stats();
-    comb.process(a.data() + at, b.data() + at, kBank);
+  for (const Combiner::Stream &of : {Combiner::Stream{40e6, 4e6, 5e6}, Combiner::Stream{20e6, 2e6, -15e6}}) {
+    std::vector<cf> a, b;
+    two_antennas(kBanks * kBank, of.fs, of.clock_hz, 0, 10, 3.5, a, b);
+    Combiner comb(of);
+    for (size_t at = 0; at < a.size(); at += kBank) {
+      if (at == a.size() / 2) comb.take_stats();
+      comb.process(a.data() + at, b.data() + at, kBank);
+    }
+    const Combiner::Stats s = comb.take_stats();
+    const bool ok = s.snr_a_db < -16 && std::fabs(s.snr_b_db + 5) < 2 && s.b_share > 0.9;
+    CHECK(ok);
+    if (shown(ok))
+      std::printf("%.0f MS/s, a signal on B alone beside the clock: A %.1f dB, B %.1f, B's share %.2f\n", of.fs / 1e6,
+                  s.snr_a_db, s.snr_b_db, s.b_share);
   }
-  const Combiner::Stats s = comb.take_stats();
-  const bool ok = s.snr_a_db < -16 && std::fabs(s.snr_b_db + 5) < 2 && s.b_share > 0.9;
-  CHECK(ok);
-  if (shown(ok))
-    std::printf("a signal on B alone beside the clock: A %.1f dB, B %.1f, B's share %.2f\n", s.snr_a_db, s.snr_b_db, s.b_share);
 }
 
 // A picture sent to one antenna at 20 MS/s, its carrier in the middle of the stream, with the adapter's DC and its clock's

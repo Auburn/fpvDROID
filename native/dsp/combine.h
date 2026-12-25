@@ -106,13 +106,13 @@ public:
   // take turns from one call to the next.
   void process(const uint8_t *words, size_t n, bool halves, IqBlock &out);
 
-  // How a block's samples are combined: by the weights a and b, with k added, a number for each of eight samples in turn,
-  // which takes the lines out that the adapter puts in the paths (adapter_lines.h). The three move in a line over the
-  // block, in steps: kStill samples have the ones of their middle.
+  // How a block's samples are combined: by the weights a and b, which move in a line over the block, in steps (kStill samples
+  // have the ones of their middle), and with k added, a number for each of eight samples in turn, which takes the lines out
+  // that the adapter puts in the paths (adapter_lines.h).
   static constexpr size_t kStill = 32;
   struct Ramp {
     cf a, b, da, db;
-    AdapterLines::Places k, dk;
+    AdapterLines::Places k;
   };
 
   struct Stats {
@@ -149,6 +149,7 @@ private:
   static Moments moments(const float *x, const float *y, size_t n);
   std::complex<double> phase() const;
   // combining
+  void block_over(const std::array<AdapterLines::Places, 2> &sums, size_t n, bool hole);
   void from_words(const uint8_t *words, size_t n, IqBlock &out);
   void keep_tails(const uint8_t *words, size_t n);
   template <class S>

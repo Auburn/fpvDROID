@@ -20,27 +20,20 @@
 namespace kp {
 
 namespace {
-// A chunk's samples: in 32-bit floats, and the adapter's lines to take off them; or in 16-bit ones, which come without.
-template <class N> struct FloatSamples {
-  const cf *x;
-  const typename N::T *re, *im;  // the lines by the samples' places (adapter_lines.h), twice over
-};
+// A chunk's samples: in 32-bit floats, or in 16-bit ones.
+using FloatSamples = const cf *;
 using HalfSamples = IqAt<uint16_t>;
 
 // N::kN samples of a chunk from sample i on, I and Q; and one in 32-bit floats.
 template <class N> struct Singles {
   typename N::V r, q;
 };
-template <class N> KP_LANE_FN inline Singles<N> singles(FloatSamples<N> in, int i) {
-  const float *p = reinterpret_cast<const float *>(in.x + i);
+template <class N> KP_LANE_FN inline Singles<N> singles(FloatSamples in, int i) {
+  const float *p = reinterpret_cast<const float *>(in + i);
   const typename N::V a = N::from_floats(p), b = N::from_floats(p + N::kN);
-  const int place = i % static_cast<int>(AdapterLines::kPlaces);
-  return {N::evens(a, b) - N::load(in.re + place), N::odds(a, b) - N::load(in.im + place)};
+  return {N::evens(a, b), N::odds(a, b)};
 }
-template <class N> cf single(FloatSamples<N> in, int i) {
-  const int place = i % static_cast<int>(AdapterLines::kPlaces);
-  return in.x[i] - cf(N::value(in.re[place]), N::value(in.im[place]));
-}
+cf single(FloatSamples in, int i) { return in[i]; }
 #if defined(__aarch64__)
 template <class N> KP_LANE_FN inline Singles<N> singles(HalfSamples in, int i) {
   return {N::load(in.r + i), N::load(in.q + i)};
@@ -181,15 +174,15 @@ private:
     if constexpr (N::kHalf)
       if (x.half) return chunk(HalfSamples{x.halves.r + from, x.halves.q + from}, m, out);
     const cf *in = x.iq + from;
-    constexpr size_t kPlaces = AdapterLines::kPlaces;
-    T re[2 * kPlaces] = {}, im[2 * kPlaces] = {};
-    if (x.dc) {
-      _lines.learn(AdapterLines::sum(in, static_cast<size_t>(m)), static_cast<size_t>(m));
-      for (size_t p = 0; p < 2 * kPlaces; p++)
-        re[p] = N::from(_lines.now().at(p).real()), im[p] = N::from(_lines.now().at(p).imag());
-      _lines.later(static_cast<size_t>(m));
+    if (x.adapter_lines) {
+      const size_t n = static_cast<size_t>(m);
+      _clean.resize(kTab);
+      _lines.learn(AdapterLines::sum(in, n), n);
+      _lines.now().off(in, n, _clean.data());
+      _lines.later(n);
+      in = _clean.data();
     }
-    return chunk(FloatSamples<N>{in, re, im}, m, out);
+    return chunk(in, m, out);
   }
   // (a function of its own: as a part of demod() the 32-bit mixer's loop is a twelfth longer, for want of registers)
   template <class In> [[gnu::noinline]] int chunk(In in, int m, float *out) {
@@ -320,7 +313,8 @@ private:
   double _turns = 0;    // how often it turns
   int _at = 0;          // the next sample's place in it
   float _zero_mhz = 0;  // the frequency that it brings to 0, MHz over the carrier
-  AdapterLines _lines;  // in one antenna's samples as they came
+  AdapterLines _lines;  // in one antenna's samples as they came ...
+  std::vector<cf> _clean;           // ... and a chunk of those without them
   SignalLines _follow;  // for one block, those by which the carrier is followed (without a period: it is not)
   WithHistory<T, kFront> _x[2][2];  // at 40 MS/s: the mixed samples at the even and at the odd places, I and Q
   T _h[16] = {};                    // kHbEven

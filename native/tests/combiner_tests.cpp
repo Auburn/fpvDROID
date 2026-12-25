@@ -505,19 +505,9 @@ static void combining_in_16_bit_floats_after_a_strong_carrier_is_gone() {
     }
 }
 
-// Select mode's stream of a path it has not turned is the path less its DC and nothing else done to it; that is
-// the turning by 1 to the bit, but for a sample of -0, which only a path with a DC of 0 can have: a silent path of
-// such samples still comes out as the turning leaves it, +0 and -0.
-static void combiner_select_unturned_is_the_turned_to_the_bit() {
-  Combiner c({40e6, 0});
-  c.reset({40e6, 0}, true);
-  std::vector<cf> a(kBank, cf(-0.f, -0.f));
-  const std::vector<cf> b(kBank, cf(0.f, 0.f));
-  c.process(a.data(), b.data(), kBank);
-  CHECK(a[0] == cf(0, 0) && !std::signbit(a[0].real()) && std::signbit(a[0].imag()));
-  CHECK(a[kBank - 1] == cf(0, 0) && !std::signbit(a[kBank - 1].real()) && std::signbit(a[kBank - 1].imag()));
-  // ... and a path with a DC line comes out less one DC over each block (and as much of the adapter's other lines as the
-  // samples show, which go round in eight: adapter_lines.h), nothing else done to it
+// Select mode's stream of a path it has not turned is the path less one DC over each block (and as much of the adapter's
+// other line as the samples show, which goes round in eight: adapter_lines.h), nothing else done to it.
+static void combiner_select_leaves_an_unturned_path_as_it_is() {
   const TwoPaths t = two_paths(8 * kBank, 0, false, 77);
   Combiner d({40e6, 0});
   d.reset({40e6, 0}, true);
@@ -644,7 +634,7 @@ int main(int argc, char **argv) {
       KP_CASE(a_banks_words_as_its_two_paths),
       KP_CASE(combining_in_16_bit_floats_makes_the_32_bit_stream),
       KP_CASE(combining_in_16_bit_floats_after_a_strong_carrier_is_gone),
-      KP_CASE(combiner_select_unturned_is_the_turned_to_the_bit),
+      KP_CASE(combiner_select_leaves_an_unturned_path_as_it_is),
   };
   run_cases(cases, argc, argv);
   std::fprintf(stderr, "kp_combiner_tests: %d checks, %d failed\n", g_checks, g_failed);

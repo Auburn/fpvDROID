@@ -103,7 +103,7 @@ static double apart(const std::vector<float> &a, const std::vector<float> &b, si
 
 // A carrier that stands still comes out as its distance from where the front end is tuned, in MHz: one output a
 // sample at 20 MS/s, one for every two at 40 MS/s. With the stream's own offset in it too, once the front end has
-// followed that (kDcOver).
+// followed that (AdapterLines::kOver).
 static void a_carrier_reads_its_distance() {
   for (const double fs : {20e6, 40e6}) {
     const double tuned = fs / 4e6;  // 5 MHz above the stream's centre at 20 MS/s, 10 at 40
@@ -573,7 +573,7 @@ static void a_carrier_at_the_dc_point() {
 #endif
         {
           std::fill_n(b.as_floats(8192).begin(), 8192, cf(600, -350));
-          b.dc = false;
+          b.adapter_lines = false;
         }
         fe.demod(b, d);
         for (size_t i = k ? 0 : 100; i < d.d.size(); i++) worst = std::max(worst, std::fabs(d.d[i] + tuned));

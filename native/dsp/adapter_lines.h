@@ -22,6 +22,7 @@
 // to know them, and eight numbers in turn all there is to take off.
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -38,6 +39,22 @@ public:
   struct Places {
     alignas(16) float re[kPlaces] = {}, im[kPlaces] = {};
     cf at(size_t i) const { return {re[i % kPlaces], im[i % kPlaces]}; }
+    // As samples lie: real, imaginary, real, imaginary.
+    std::array<v4f, kPlaces / 2> pairs() const {
+      std::array<v4f, kPlaces / 2> p;
+      for (size_t j = 0; j < p.size(); j++) p[j] = v4f{re[2 * j], im[2 * j], re[2 * j + 1], im[2 * j + 1]};
+      return p;
+    }
+    // The n samples at x less these, into out (which may be x).
+    void off(const cf *x, size_t n, cf *out) const {
+      const float *in = reinterpret_cast<const float *>(x);
+      float *to = reinterpret_cast<float *>(out);
+      const auto own = pairs();
+      size_t i = 0;
+      for (; i + kPlaces <= n; i += kPlaces)
+        for (size_t j = 0; j < kPlaces / 2; j++) store4(to + 2 * i + 4 * j, load4(in + 2 * i + 4 * j) - own[j]);
+      for (; i < n; i++) out[i] = x[i] - at(i);
+    }
   };
   // What the n samples at x add up to, each place's.
   static Places sum(const cf *x, size_t n) {

@@ -385,8 +385,7 @@ static void combining_takes_another_adapters_offset() {
 }
 
 // What the weights go by (antenna_look.h): each bin asked for, in the band or a group, has what a plain DFT of the block's
-// stretches (Hann window) has at that frequency, the adapter's lines taken off them; from a bank's words in 16-bit floats
-// too, on a core that has them.
+// stretches (Hann window) has at that frequency; from a bank's words in 16-bit floats too, on a core that has them.
 static void a_look_has_the_bins_of_a_dft() {
   using namespace antenna_look;
   std::mt19937 rng(7);
@@ -396,9 +395,6 @@ static void a_look_has_the_bins_of_a_dft() {
   const auto *const w = reinterpret_cast<const uint8_t *>(words.data());
   std::vector<cf> x[2];
   for (int p = 0; p < 2; p++) x[p].resize(words.size()), unpack_path(p, w, words.size(), x[p].data());
-  AdapterLines::Places lines[2];
-  for (AdapterLines::Places &path : lines)
-    for (size_t i = 0; i < AdapterLines::kPlaces; i++) path.re[i] = nd(rng), path.im[i] = nd(rng);
   constexpr int kHalf = static_cast<int>(kPoints) / 2, kBand = -3;
   Bins bins;
   for (int k = -kHalf; k < kHalf; k++) bins.groups.push_back(place_of(k));
@@ -408,12 +404,11 @@ static void a_look_has_the_bins_of_a_dft() {
       double aa = 0, bb = 0;
       std::complex<double> ab{};
       for (size_t s = 0; s < kStretches; s++) {
-        const size_t at = stretch_at(s, words.size());
         std::complex<double> y[2];
         for (size_t i = 0; i < kPoints; i++) {
           const double turn = 2 * M_PI * static_cast<double>(i) / kPoints;
           for (int p = 0; p < 2; p++)
-            y[p] += (0.5 - 0.5 * std::cos(turn)) * std::polar(1., -turn * k) * std::complex<double>(x[p][at + i] - lines[p].at(at + i));
+            y[p] += (0.5 - 0.5 * std::cos(turn)) * std::polar(1., -turn * k) * std::complex<double>(x[p][stretch_at(s, x[p].size()) + i]);
         }
         aa += std::norm(y[0]), bb += std::norm(y[1]), ab += y[0] * std::conj(y[1]);
       }
@@ -427,11 +422,11 @@ static void a_look_has_the_bins_of_a_dft() {
     }
   };
   std::vector<v4f> got(1 + bins.groups.size());
-  look(x[0].data(), x[1].data(), words.size(), lines[0], lines[1], bins, got.data());
+  look(x[0].data(), x[1].data(), words.size(), bins, got.data());
   check(got, 1e-5);
 #if defined(__aarch64__)
   if (!half::cpu_has_fp16()) return;
-  look(w, w, words.size(), lines[0], lines[1], bins, got.data());
+  look(w, w, words.size(), bins, got.data());
   check(got, 0.01);
 #endif
 }

@@ -136,7 +136,7 @@ void Radio::watch_laid_out(const Bank &b, BlindSpotRepair::At repair, int64_t t_
   if (repair == BlindSpotRepair::At::Paths) _repair.run(iq, both ? &_iqb : nullptr, b.holes);
   if (both) {
     _combiner.process(iq.data(), _iqb.data(), std::min(iq.size(), _iqb.size()), b.holes);
-    _iq.dc = false;
+    _iq.adapter_lines = false;
   }
 }
 
@@ -157,7 +157,7 @@ void Radio::take_diversity(const Bank &b) {
   const Diversity d = _diversity.load();
   if (d == _bank_diversity) return;
   _bank_diversity = d;
-  _combiner.reset({b.fs, b.shift_hz, AdapterLines::clock_from(b.centre_hz)}, d == Diversity::Best);
+  _combiner.reset(b.stream(), d == Diversity::Best);
   KP_LOGI("radio: video antennas %s", d == Diversity::Combine ? "A + B combined"
                                       : d == Diversity::Best  ? "the cleaner of A and B"
                                                               : "A only");

@@ -66,10 +66,12 @@ AntennaWeights::Cov AntennaWeights::cov(v4f s, double bins) {
   return {s[0] + kLeastNoise * bins, s[1] + kLeastNoise * bins, cd(s[2], s[3])};
 }
 
-AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _carrier(carrier_hz / 1e6) {
+AntennaWeights::AntennaWeights(double fs, double carrier_hz, double clock_hz) : _fs(fs / 1e6), _carrier(carrier_hz / 1e6) {
   const double step = _fs / kN;  // MHz a bin
+  // The bins the clock's line is in: three, as the DC's. (None but the DC's own where that is all it is.)
+  const auto clocks = [&](int i) { return std::fabs(std::remainder(i - clock_hz / 1e6 / step, kN)) < 1.5; };
   for (int i = -kN / 2; i < kN / 2; i++)
-    if (std::fabs(i * step - _carrier) <= kBandMhz && std::fabs(i * step) >= kDcMhz && std::abs(i) > 1)
+    if (std::fabs(i * step - _carrier) <= kBandMhz && std::fabs(i * step) >= kDcMhz && std::abs(i) > 1 && !clocks(i))
       _bins.band.push_back(antenna_look::place_of(i));
   // the groups, from the lowest frequency up, one beside the other wherever there is room
   const bool wide = _fs > kWideFs;
@@ -77,7 +79,8 @@ AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _c
   const int size = std::max(1, static_cast<int>(std::lround(kGroupMhz / step * (wide ? 1 : 0.5))));
   for (int i = -kN / 2; i + size <= kN / 2 && _groups.size() < kMostGroups; i++) {
     const double lo = i * step, hi = (i + size - 1) * step;
-    const bool noise_alone = (hi <= _carrier - clear || lo >= _carrier + clear) && (hi <= -kDcNoiseMhz || lo >= kDcNoiseMhz);
+    const bool noise_alone = (hi <= _carrier - clear || lo >= _carrier + clear) && (hi <= -kDcNoiseMhz || lo >= kDcNoiseMhz) &&
+                             !clocks(i) && !clocks(i + size - 1);
     if (!noise_alone || std::max(-lo, hi) > kEdge * _fs || lo < _carrier - kReachMhz || hi > _carrier + kReachMhz) continue;
     _groups.push_back({(lo + hi) / 2 - _carrier, v4f{}, {}});
     for (int k = i; k < i + size; k++) _bins.groups.push_back(antenna_look::place_of(k));
@@ -86,15 +89,15 @@ AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _c
   _bins.a_group = static_cast<size_t>(size);
 }
 
-void AntennaWeights::next(const cf *a, const cf *b, size_t n, const Lines &in_a, const Lines &in_b) {
+void AntennaWeights::next(const cf *a, const cf *b, size_t n) {
   Sums s;
-  antenna_look::look(a, b, n, in_a, in_b, _bins, s.data());
+  antenna_look::look(a, b, n, _bins, s.data());
   looked(s);
 }
 #if defined(__aarch64__)
-void AntennaWeights::next(const uint8_t *a, const uint8_t *b, size_t n, const Lines &in_a, const Lines &in_b) {
+void AntennaWeights::next(const uint8_t *a, const uint8_t *b, size_t n) {
   Sums s;
-  antenna_look::look(a, b, n, in_a, in_b, _bins, s.data());
+  antenna_look::look(a, b, n, _bins, s.data());
   looked(s);
 }
 #endif

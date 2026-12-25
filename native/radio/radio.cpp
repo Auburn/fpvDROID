@@ -521,10 +521,10 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
   AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
-  setup.opts.clock_hz = AdapterLines::clock_from(b.centre_hz);
+  setup.opts.clock_hz = b.stream().clock_hz;
   _helps.fill(setup.opts);
   auto made = std::make_unique<AnalogWatch>(setup, _picture, _gate, _cores_back);
-  _combiner.reset({b.fs, b.shift_hz, setup.opts.clock_hz});
+  _combiner.reset(b.stream());
   _repair.new_stream();
   _live_snr.restart();
   std::lock_guard<std::mutex> l(_m);
@@ -688,7 +688,7 @@ void Radio::scan_step_done() {
   const auto humps = _humps;
   std::vector<Pilot> found;
   for (const auto &h : humps) {
-    const auto vc = check_video(x.data(), x.size(), kFs, h.offset_hz);
+    const auto vc = check_video(x.data(), x.size(), kFs, h.offset_hz, {.clock_hz = AdapterLines::clock_from(centre)});
     KP_LOGI("scan: %.1f MHz hump %+.2f MHz (%.1f MHz wide, %.1f dB) -> %s %s lock %.2f", centre / 1e6,
             h.offset_hz / 1e6, h.width_hz / 1e6, h.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
     if (vc.video) found.push_back(pilot_of(centre + h.offset_hz, h, vc));

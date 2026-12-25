@@ -205,6 +205,8 @@ private:
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
     // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
     GainControl::BankSeen seen() const { return {fs, shift_hz, gain_db, gen}; }
+    // As the combiner knows the stream of its two antennas
+    Combiner::Stream stream() const { return {fs, shift_hz, AdapterLines::clock_from(centre_hz)}; }
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at

@@ -320,6 +320,9 @@ int main(int argc, char **argv) {
     return n;
   };
 
+  // (what went through the chip has its clock's line in it, where it was; --mix moves that with the rest)
+  if (meta.from_app && mix == 0) dec.clock_hz = AdapterLines::clock_from(meta.centre);
+
   // ---- scanner view of the first 25 ms: humps + sync check ----
   {
     const uint64_t pos = f.tell();
@@ -336,7 +339,8 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
                  meta.centre / 1e6);
     for (const auto &h : humps) {
-      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, {.half_floats = dec.half_floats});
+      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz,
+                                  {.clock_hz = dec.clock_hz, .half_floats = dec.half_floats});
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f sync %.2f MHz\n",
@@ -357,8 +361,6 @@ int main(int argc, char **argv) {
   }
 
   // ---- decode ----
-  // (what went through the chip has its clock's line in it, where it was; --mix moves that with the rest)
-  if (meta.from_app && mix == 0) dec.clock_hz = AdapterLines::clock_from(meta.centre);
   Adapter20 adapter20;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {

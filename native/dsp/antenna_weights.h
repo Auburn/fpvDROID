@@ -31,7 +31,6 @@
 #include <optional>
 #include <vector>
 
-#include "adapter_lines.h"
 #include "antenna_look.h"
 #include "iq_block.h"
 #include "vec.h"
@@ -45,21 +44,21 @@ public:
     cf a{0.5f, 0}, b{0.5f, 0};
   };
 
-  // A block has so many samples or more: that many are looked at (antenna_look.h).
+  // A block has so many samples or more: that many are looked at (antenna_look.h). (With the adapter's lines in the paths:
+  // the bins those reach are not used.)
   static constexpr size_t kLeast = antenna_look::kPoints * antenna_look::kStretches;
 
-  // fs: the stream's sample rate; carrier_hz: where in it the carrier is, from its middle
-  AntennaWeights(double fs, double carrier_hz);
+  // fs: the stream's sample rate; carrier_hz, clock_hz: where in it the carrier is, and the line of the adapter's clock
+  // (adapter_lines.h), from its middle
+  AntennaWeights(double fs, double carrier_hz, double clock_hz = 0);
 
-  // The weights at the end of the next block of n samples: path A's at a, path B's at b, with the adapter's own lines in
-  // them (in_a, in_b), which are no signal. Together they are of one size, and turned to be as near the last ones as they
-  // can be: the stream's size and phase do not step from block to block.
-  using Lines = AdapterLines::Places;
-  void next(const cf *a, const cf *b, size_t n, const Lines &in_a, const Lines &in_b);
+  // The weights at the end of the next block of n samples: path A's at a, path B's at b. Together they are of one size, and
+  // turned to be as near the last ones as they can be: the stream's size and phase do not step from block to block.
+  void next(const cf *a, const cf *b, size_t n);
 #if defined(__aarch64__)
   // The same from a bank's words, path A's of those from a on, B's of those from b on (bank_paths.h), in 16-bit floats
   // (half.h).
-  void next(const uint8_t *a, const uint8_t *b, size_t n, const Lines &in_a, const Lines &in_b);
+  void next(const uint8_t *a, const uint8_t *b, size_t n);
 #endif
   // Those of the last one.
   const Pair &now() const { return _w; }

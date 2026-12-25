@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <vector>
 
-#include "adapter_lines.h"
 #include "half.h"
 #include "iq_block.h"
 #include "vec.h"
@@ -32,15 +31,12 @@ struct Bins {
   size_t a_group = 1;
 };
 
-// The look at a block of n samples, path A's at a and path B's at b, less the adapter's lines in them: into out[0] A's
-// power over the band, B's, and the real and the imaginary part of A times the conjugate of B, of all stretches together;
-// the same of each group behind it.
-void look(const cf *a, const cf *b, size_t n, const AdapterLines::Places &in_a, const AdapterLines::Places &in_b,
-          const Bins &bins, v4f *out);
+// The look at a block of n samples, path A's at a and path B's at b: into out[0] A's power over the band, B's, and the real
+// and the imaginary part of A times the conjugate of B, of all stretches together; the same of each group behind it.
+void look(const cf *a, const cf *b, size_t n, const Bins &bins, v4f *out);
 #if defined(__aarch64__)
 // The same from a bank's words (path A's of those from a on, B's of those from b on: bank_paths.h), in 16-bit floats.
-KP_HALF_CODE void look(const uint8_t *a, const uint8_t *b, size_t n, const AdapterLines::Places &in_a,
-                       const AdapterLines::Places &in_b, const Bins &bins, v4f *out);
+KP_HALF_CODE void look(const uint8_t *a, const uint8_t *b, size_t n, const Bins &bins, v4f *out);
 #endif
 
 }  // namespace kp::antenna_look

@@ -38,19 +38,10 @@ constexpr double kLagClear = 0.8;
 // The offset in use stays while it is nearer than kLagStay to where the correlation is centred. kLagBeside: one of the
 // noise's this near to that is believed.
 constexpr double kLagStay = 0.75, kLagBeside = 1.75;
-
-// The n samples at x, less the adapter's lines in them, into out.
-void less(const cf *x, size_t n, const AdapterLines::Places &lines, cf *out) {
-  constexpr size_t kPlaces = AdapterLines::kPlaces;
-  size_t i = 0;
-  for (; i + kPlaces <= n; i += kPlaces)
-    for (size_t p = 0; p < kPlaces; p++) out[i + p] = x[i + p] - lines.at(p);
-  for (; i < n; i++) out[i] = x[i] - lines.at(i);
-}
 }  // namespace
 
 Combiner::Combiner(Stream s)
-    : _no_lines(s.fs, s.clock_hz), _lines{_no_lines, _no_lines}, _weights(s.fs, s.carrier_hz), _fs(s.fs), _lag(0) {}
+    : _no_lines(s.fs, s.clock_hz), _lines{_no_lines, _no_lines}, _weights(s.fs, s.carrier_hz, s.clock_hz), _fs(s.fs), _lag(0) {}
 
 void Combiner::reset(Stream s, bool select) {
   const Kept kept = _kept;
@@ -148,7 +139,7 @@ void Combiner::process(const uint8_t *words, size_t n, bool halves, IqBlock &out
     measure_lag(a, b);
   }
   if (halves && !_kept.select && n % 8 == 0) out.as_halves(n);
-  else out.as_floats(n), out.dc = false;
+  else out.as_floats(n), out.adapter_lines = false;
   from_words(words, n, out);
   keep_tails(words, n);
 }
@@ -171,8 +162,7 @@ void Combiner::from_words(const uint8_t *words, size_t n, IqBlock &out) {
     if (out.half) {
       const Ramp w = weigh(a, b, m, false);
       const auto weighted = a == b ? combine_half::weighted<false> : combine_half::weighted<true>;
-      const std::array<AdapterLines::Places, 2> sums = weighted(a, b, m, w, &out.r[at], &out.i[at]);
-      for (const int p : {0, 1}) _lines[p].learn(sums[p], m), _lines[p].later(m);
+      block_over(weighted(a, b, m, w, &out.r[at], &out.i[at]), m, false);
       continue;
     }
 #endif
@@ -218,13 +208,14 @@ void Combiner::measure_lag(const cf *a, const cf *b) {
   // Each path without its lines, as they are over the slice: the adapter puts them in both, and they would correlate at
   // every lag.
   float xr[kSpan], xi[kSpan], yr[kSlice], yi[kSlice];
-  b += kMaxLag;
-  AdapterLines la = _no_lines, lb = _no_lines;
-  la.learn(AdapterLines::sum(a, kSpan), kSpan), lb.learn(AdapterLines::sum(b, kSlice), kSlice);
-  const auto apart = [](const cf *x, size_t n, const AdapterLines::Places &lines, float *re, float *im) {
-    for (size_t i = 0; i < n; i++) re[i] = x[i].real() - lines.at(i).real(), im[i] = x[i].imag() - lines.at(i).imag();
+  const auto without = [](AdapterLines lines, const cf *x, size_t n, float *re, float *im) {
+    lines.learn(AdapterLines::sum(x, n), n);
+    for (size_t i = 0; i < n; i++) {
+      const cf v = x[i] - lines.now().at(i);
+      re[i] = v.real(), im[i] = v.imag();
+    }
   };
-  apart(a, kSpan, la.now(), xr, xi), apart(b, kSlice, lb.now(), yr, yi);
+  without(_no_lines, a, kSpan, xr, xi), without(_no_lines, b + kMaxLag, kSlice, yr, yi);
   float pa = 0, pb = 0;
   for (size_t i = 0; i < kSlice; i++) {
     pa += xr[kMaxLag + i] * xr[kMaxLag + i] + xi[kMaxLag + i] * xi[kMaxLag + i];
@@ -408,46 +399,50 @@ void Combiner::read_envelopes(const S *a, const S *b, size_t n, AntennaWeights::
 
 // Combining: what a block of n samples is weighed by: in a line from the last block's weights to those after a look at this
 // one, which goes into the statistics too. (Nothing is learned from a hole, nor from a block too short to look at, which
-// only a call's last can be: the weights stay.) What the adapter's lines in the paths come to by those weights moves as
-// evenly, and goes in as one number a sample.
+// only a call's last can be: the weights stay.) What the adapter's lines in the paths come to by the weights half way goes
+// in as one number a sample: they are small, and the weights move little in a block.
 template <class S>
 inline Combiner::Ramp Combiner::weigh(const S *a, const S *b, size_t n, bool hole) {
   _init = true;
   const AntennaWeights::Pair was = _weights.now();
   if (!hole && n >= AntennaWeights::kLeast) {
-    _weights.next(a, b, n, _lines[0].now(), _lines[1].now());
+    _weights.next(a, b, n);
     AntennaWeights::Reading r = _weights.reading();
     if (!_weights.hears_noise()) read_envelopes(a, b, n, r);
     tally(r.snr_a, r.snr_b, r.snr, r.b_share, r.coherence);
   }
   const AntennaWeights::Pair &now = _weights.now();
   const float per = 1 / static_cast<float>(n);
-  Ramp w = {was.a, was.b, (now.a - was.a) * per, (now.b - was.b) * per, {}, {}};
-  const auto less_lines = [&](cf wa, cf wb, AdapterLines::Places &k) {
-    const AdapterLines::Places &x = _lines[0].now(), &y = _lines[1].now();
-    for (size_t p = 0; p < AdapterLines::kPlaces; p++) {
-      k.re[p] = wa.imag() * x.im[p] - wa.real() * x.re[p] + wb.imag() * y.im[p] - wb.real() * y.re[p];
-      k.im[p] = -(wa.real() * x.im[p] + wa.imag() * x.re[p] + wb.real() * y.im[p] + wb.imag() * y.re[p]);
-    }
-  };
-  less_lines(w.a, w.b, w.k), less_lines(w.da, w.db, w.dk);
+  Ramp w = {was.a, was.b, (now.a - was.a) * per, (now.b - was.b) * per, {}};
+  const cf wa = 0.5f * (was.a + now.a), wb = 0.5f * (was.b + now.b);
+  for (size_t p = 0; p < AdapterLines::kPlaces; p++) {
+    const cf k = -(wa * _lines[0].now().at(p) + wb * _lines[1].now().at(p));
+    w.k.re[p] = k.real(), w.k.im[p] = k.imag();
+  }
   return w;
 }
 
-// Combining: both paths, each without its lines, by the weights (Ramp). What the block shows of those counts from the next
-// one on. (hole: nothing is learned from the block.)
+// Combining: a block of n samples is done with, each path's adding up to `sums`: what they show of the lines counts from the
+// next one on. (hole: nothing is learned from them.)
+void Combiner::block_over(const std::array<AdapterLines::Places, 2> &sums, size_t n, bool hole) {
+  for (const int p : {0, 1}) {
+    if (!hole) _lines[p].learn(sums[p], n);
+    _lines[p].later(n);
+  }
+}
+
+// Combining: both paths, each without its lines, by the weights (Ramp).
 void Combiner::combine_block(cf *a, const cf *b, size_t n, bool hole) {
   float *x = reinterpret_cast<float *>(a);  // (real, imaginary, real, ...)
   const float *y = reinterpret_cast<const float *>(b);
   const Ramp w = weigh(a, b, n, hole);
-  const AdapterLines::Places sums[2] = {AdapterLines::sum(a, n), AdapterLines::sum(b, n)};
+  const std::array<AdapterLines::Places, 2> sums = {AdapterLines::sum(a, n), AdapterLines::sum(b, n)};
   static_assert(kStill % AdapterLines::kPlaces == 0);
+  const v4f krs[2] = {load4(w.k.re), load4(w.k.re + 4)}, kis[2] = {load4(w.k.im), load4(w.k.im + 4)};
   for (size_t from = 0; from < n; from += kStill) {
     const float t = static_cast<float>(from) + 0.5f * (kStill + 1);
     const cf va = w.a + t * w.da, vb = w.b + t * w.db;
     const float ar = va.real(), ai = va.imag(), br = vb.real(), bi = vb.imag();
-    const v4f krs[2] = {load4(w.k.re) + t * load4(w.dk.re), load4(w.k.re + 4) + t * load4(w.dk.re + 4)};
-    const v4f kis[2] = {load4(w.k.im) + t * load4(w.dk.im), load4(w.k.im + 4) + t * load4(w.dk.im + 4)};
     const size_t end = std::min(from + kStill, n);
     size_t i = from;
     for (; i + 4 <= end; i += 4) {  // (written out: the compilers made less of the samples one by one)
@@ -459,12 +454,9 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n, bool hole) {
       store4(x + 2 * i, __builtin_shufflevector(re, im, 0, 4, 1, 5));  // real, imaginary, real, ...
       store4(x + 2 * i + 4, __builtin_shufflevector(re, im, 2, 6, 3, 7));
     }
-    for (; i < end; i++) a[i] = va * a[i] + vb * b[i] + cf(krs[i / 4 % 2][i % 4], kis[i / 4 % 2][i % 4]);
+    for (; i < end; i++) a[i] = va * a[i] + vb * b[i] + w.k.at(i);
   }
-  for (const int p : {0, 1}) {
-    if (!hole) _lines[p].learn(sums[p], n);
-    _lines[p].later(n);
-  }
+  block_over(sums, n, hole);
 }
 
 // Select: the statistics over the block's first kStat samples (a, b: those ns of each path), and the change of path they
@@ -473,7 +465,7 @@ void Combiner::select_look(const cf *a, const cf *b, size_t ns) {
   _lines[0].learn(AdapterLines::sum(a, ns), ns, 2 * kDcSamples);
   _lines[1].learn(AdapterLines::sum(b, ns), ns, 2 * kDcSamples);
   float x[2 * kStat], y[2 * kStat];  // (floats: nothing fills them first, as it would samples)
-  less(a, ns, _lines[0].now(), reinterpret_cast<cf *>(x)), less(b, ns, _lines[1].now(), reinterpret_cast<cf *>(y));
+  _lines[0].now().off(a, ns, reinterpret_cast<cf *>(x)), _lines[1].now().off(b, ns, reinterpret_cast<cf *>(y));
   const Moments m = moments(x, y, ns);
   const double snra = _envelopes[0].follow(m.m2a, m.m4a), snrb = _envelopes[1].follow(m.m2b, m.m4b);
   _c += (std::complex<double>(m.cr, m.ci) - _c) * (_init ? 0.5 : 1);  // (as the envelopes' moments)
@@ -497,40 +489,29 @@ void Combiner::select_look(const cf *a, const cf *b, size_t ns) {
 // out. Two samples at a time (real, imaginary, real, imaginary): path A is written in place, each group read before
 // it is written.
 void Combiner::select_out(cf *out, const cf *from, size_t n) {
-  float *x = reinterpret_cast<float *>(out);
-  const float *in = reinterpret_cast<const float *>(from);
-  constexpr size_t kPlaces = AdapterLines::kPlaces;
   const AdapterLines::Places &own = _lines[_sel].now();
-  v4f lines[kPlaces / 2];
-  bool some = true;  // (none of them is 0)
-  for (size_t p = 0; p < kPlaces; p += 2) {
-    lines[p / 2] = v4f{own.re[p], own.im[p], own.re[p + 1], own.im[p + 1]};
-    for (int j = 0; j < 4; j++) some = some && lines[p / 2][j] != 0;
-  }
   const float wr = _turn.real(), wi = _turn.imag();
-  const v4f w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
-  size_t i = 0;
-  // Not turned at all: the path less its lines is the stream as it is. Turning it by 1 + 0j below gives the same to
-  // the bit, but for making 0 of a -0, and a sample less a line that is not 0 is never -0. The turn is 1 + 0j while
-  // path A has been in use ever since reset(), and not again after the first change of path. So this is for a
-  // signal that stays clean on antenna A (read above kSnrCap / kSwitch, 13 dB, path A is never left) or is the
-  // cleaner there throughout, and it does nothing for a weak one (MEASURED on 35 two-antenna recordings: 4 never
-  // changed path, 26 did in their first 13 ms). Where it holds, it is two thirds of this pass's work for nothing
-  // (MEASURED on an LG G7: 3.1 cycles a sample turned, 1.5 not).
-  if (wr == 1 && wi == 0 && some) {
-    for (; i + kPlaces <= n; i += kPlaces)
-      for (size_t j = 0; j < kPlaces / 2; j++) store4(x + 2 * i + 4 * j, load4(in + 2 * i + 4 * j) - lines[j]);
-    for (; i < n; i++) out[i] = from[i] - own.at(i);
+  // Not turned at all: the path less its lines is the stream as it is. Turning it by 1 + 0j below gives the same, but for
+  // the sign of a 0. The turn is 1 + 0j while path A has been in use ever since reset(), and not again after the first
+  // change of path. So this is for a signal that stays clean on antenna A (read above kSnrCap / kSwitch, 13 dB, path A is
+  // never left) or is the cleaner there throughout, and it does nothing for a weak one (MEASURED on 35 two-antenna
+  // recordings: 4 never changed path, 26 did in their first 13 ms). Where it holds, it is two thirds of this pass's work
+  // for nothing (MEASURED on an LG G7: 3.1 cycles a sample turned, 1.5 not).
+  if (wr == 1 && wi == 0) {
+    own.off(from, n, out);
   } else {
+    constexpr size_t kPlaces = AdapterLines::kPlaces;
+    float *x = reinterpret_cast<float *>(out);
+    const float *in = reinterpret_cast<const float *>(from);
+    const auto lines = own.pairs();
+    const v4f w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
+    size_t i = 0;
     for (; i + kPlaces <= n; i += kPlaces)
       for (size_t j = 0; j < kPlaces / 2; j++) {
         const v4f u = load4(in + 2 * i + 4 * j) - lines[j];
         store4(x + 2 * i + 4 * j, w * u + v * __builtin_shufflevector(u, u, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
       }
-    for (; i < n; i++) {
-      const cf u = from[i] - own.at(i);
-      out[i] = cf(wr * u.real() - wi * u.imag(), wr * u.imag() + wi * u.real());
-    }
+    for (; i < n; i++) out[i] = _turn * (from[i] - own.at(i));
   }
   for (AdapterLines &path : _lines) path.later(n);
 }

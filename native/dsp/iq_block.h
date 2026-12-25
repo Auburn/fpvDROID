@@ -22,17 +22,17 @@ struct IqBlock {
   // antenna's samples as they came. The combiner takes off each antenna's. (Looked for again in its stream, it is the
   // carrier's own mean that is found and taken off, what Blind spot repair has just put back of it too. MEASURED at 20 MS/s
   // against a stream that never lost any, behind the discriminator: 4.6 kHz rms off for 3.6, in Best 7.2 for 2.8.)
-  bool dc = true;
+  bool adapter_lines = true;
 
   // For whoever fills it, first of all: n samples, of the one kind or the other. (What was there is not cleared, and
   // both keep their storage: the kinds may take turns from one bank to the next. 16-bit ones are the combiner's alone.)
   std::vector<cf> &as_floats(size_t n) {
-    half = false, dc = true;
+    half = false, adapter_lines = true;
     iq.resize(n);
     return iq;
   }
   void as_halves(size_t n) {
-    half = true, dc = false;
+    half = true, adapter_lines = false;
     r.resize(n);
     i.resize(n);
   }
@@ -48,12 +48,13 @@ template <class T> struct IqAt {
 // n samples of either kind, wherever they are kept: one antenna's in 32-bit floats as they came, or a block's.
 struct IqSamples {
   IqSamples(const cf *x, size_t count) : n(count), iq(x) {}
-  IqSamples(const IqBlock &b) : n(b.size()), iq(b.iq.data()), halves{b.r.data(), b.i.data()}, half(b.half), dc(b.dc) {}
+  IqSamples(const IqBlock &b)
+      : n(b.size()), iq(b.iq.data()), halves{b.r.data(), b.i.data()}, half(b.half), adapter_lines(b.adapter_lines) {}
   size_t n;
   const cf *iq;             // in 32-bit floats; or, where `half` says so,
   IqAt<uint16_t> halves{};  // in 16-bit ones
   bool half = false;
-  bool dc = true;  // IqBlock::dc
+  bool adapter_lines = true;  // IqBlock::adapter_lines
 };
 
 }  // namespace kp

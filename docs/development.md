@@ -2292,8 +2292,8 @@ that wants the paths laid out (a bank with holes) or the sum in 32 bits (Blind s
 20 MS/s), the samples go from the bank's words into a 16-bit combiner and on into the mixer, with no 32-bit stream
 between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which. It says too whether the adapter's own
 lines are in the samples still, its DC and its clock's (`native/dsp/adapter_lines.h`): the combiner has taken each
-antenna's off, in either kind, and `demod()` looks for them in one antenna's samples alone (`IqBlock::dc`; both take them
-for the mean of 32768 samples).
+antenna's off, in either kind, and `demod()` looks for them in one antenna's samples alone (`IqBlock::adapter_lines`; both
+take them for the mean of 32768 samples).
 Best and every other machine combine in 32-bit, by the same rules: the test
 `combining_in_16_bit_floats_makes_the_32_bit_stream` holds the one to 60 dB under the other (on an arm64 core only, where
 the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples
