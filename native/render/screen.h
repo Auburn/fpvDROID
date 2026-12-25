@@ -374,10 +374,8 @@ private:
     _tex_stale = true;
     _gl.forget_drawn();
     _threads.driver_changed();
-    // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up; otherwise make sure
-    // a window reused from front-buffer mode does not keep its single-buffered / auto-refresh state.
+    // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
     if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _timing)) _timing.stop_frame_times();
-    else if (!_front_built) FrontBuffer::leave(_dpy, _surf, _cfg, false);
   }
 
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
@@ -388,8 +386,7 @@ private:
     _gl_ready = false;
     ANativeWindow *keep = _win;
     if (keep) ANativeWindow_acquire(keep);
-    if (context_alive && _front.on() && _surf != EGL_NO_SURFACE)
-      FrontBuffer::leave(_dpy, _surf, _cfg, true);
+    if (context_alive) _front.leave(_dpy, _surf);
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
       if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);

@@ -41,9 +41,9 @@ public:
   // is on, and the surface shows black. Where the device cannot (no EGL_KHR_mutable_render_buffer, or the surface
   // stays double-buffered), the log says so and the picture goes up as without it.
   bool start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConfig cfg, const DisplayTiming &timing);
-  // Undo single-buffered / auto-refresh state on a surface (and its ANativeWindow) when switching back to normal
-  // drawing. With swap true, submits once so EGL applies EGL_BACK_BUFFER before the surface is destroyed.
-  static void leave(EGLDisplay dpy, EGLSurface surf, EGLConfig cfg, bool swap);
+  // Where it is on: off again, before the surface goes and its window gets another (Vsync switched on). The window
+  // would keep the one shared buffer, and auto refresh, for that next surface.
+  void leave(EGLDisplay dpy, EGLSurface surf);
   // The surface is gone.
   void stop() {
     _on = _lost = false;

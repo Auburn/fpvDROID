@@ -45,8 +45,8 @@ void main() {
 // weights shares one bilinear fetch, all from the full-size level (the card has smaller ones, for the preview), and
 // the four corners, 1/64 of the whole at most, are left out: at most 4 levels of 255 off with them, 55 to 65 dB PSNR on
 // received pictures. MEASURED on an LG G7's GPU, 720p60 at 3120 x 1440 (2026-12-23): 7.0 -> 5.3 ms a whole picture.
-// Its window may have round corners (the menu's preview): outside them nothing, along them a pixel's blend.
-// Premultiplied: u_alpha 1 lays it over what is there, 0 adds it (the second half of a cross-fade).
+// Its window may have round corners (the menu's preview): outside them nothing, along them a pixel's share of it, for
+// the black it is drawn on.
 // With LAYERED, a program of its own: what lies over the picture (HDZero's OSD, a PictureLayer) laid on it, one more
 // sample a pixel. The program without it is the one every other picture is drawn with, as it was.
 const char *kVideoFs = R"(
@@ -55,7 +55,6 @@ in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform vec2 u_size;      // texture size in texels
 uniform float u_gain;
-uniform float u_alpha;
 uniform int u_bicubic;
 uniform vec4 u_clip;      // the window, in framebuffer pixels from the bottom left: x0 y0 x1 y1
 uniform float u_radius;   // its corners' radius, pixels
@@ -97,7 +96,7 @@ void main() {
   vec4 l = texture(u_layer, v_uv);
   c = c * (1.0 - l.a) + l.rgb;
 #endif
-  o_col = vec4(c * (u_gain * a), u_alpha * a);
+  o_col = vec4(c * (u_gain * a), 1.0);
 }
 )";
 
@@ -119,7 +118,7 @@ VideoRenderer::Program VideoRenderer::make_program(bool layered) {
   p.id = gl_program(kQuadVs, layered ? "#define LAYERED\n" : "", kVideoFs);
   if (!p.id) return p;
   const auto at = [&](const char *name) { return glGetUniformLocation(p.id, name); };
-  p.rect = at("u_rect"), p.size = at("u_size"), p.gain = at("u_gain"), p.alpha = at("u_alpha");
+  p.rect = at("u_rect"), p.size = at("u_size"), p.gain = at("u_gain");
   p.bicubic = at("u_bicubic"), p.clip = at("u_clip"), p.radius = at("u_radius");
   glUseProgram(p.id);
   glUniform1i(at("u_tex"), 0);
@@ -222,7 +221,7 @@ void VideoRenderer::ensure_card(float aspect, const std::string &label) {
 }
 
 // One texture into its window (the scissor already set).
-void VideoRenderer::quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, float alpha,
+void VideoRenderer::quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain,
                          bool bicubic) {
   glUseProgram(p.id);
   glUniform4fv(p.rect, 1, at.rect);
@@ -231,14 +230,13 @@ void VideoRenderer::quad(const Program &p, const Place &at, unsigned tex, int te
   glBindTexture(GL_TEXTURE_2D, tex);
   glUniform2f(p.size, static_cast<float>(tex_w), static_cast<float>(tex_h));
   glUniform1f(p.gain, gain);
-  glUniform1f(p.alpha, alpha);
   glUniform1i(p.bicubic, bicubic ? 1 : 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 void VideoRenderer::draw(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s) {
   paint(target, view_w, view_h, o, s, nullptr);
-  _drawn = Drawn{true, _plain.id && _have && s.gain >= 1 && (s.inset <= 0 || s.inset >= 1), target, view_w, view_h, o, s};
+  _drawn = Drawn{true, _plain.id && _have && s.gain >= 1, target, view_w, view_h, o, s};
 }
 
 bool VideoRenderer::draw_band(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s, int y0,
@@ -281,13 +279,10 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   const bool layered = _layered.id && _layer_tex.bind(_layer, kLayerUnit);  // what lies over the picture
   glActiveTexture(GL_TEXTURE0);
   glBindVertexArray(_vao);
-  // A band (draw_band) is of the picture alone, whose alpha is 1: drawn without blending, the same pixels, but what
-  // is under them is not read. With front-buffer drawing that is the buffer the display shows, and on a Galaxy Tab
-  // S9+ (Adreno 740) blending over it laid a layer of static over the picture (issue #65). The same holds for a
-  // full draw of the picture alone over the black clear (including the menu preview's rounded corners, whose alpha
-  // is premultiplied over black). Only a cross-fade with the card needs blending.
-  if (!part && card) glEnable(GL_BLEND);
-  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  // Drawn without blending, so that what is under it is not read. With front-buffer drawing that is the buffer the
+  // display shows, and on a Galaxy Tab S9+ (Adreno 740) blending over it laid a layer of static over the picture (issue
+  // #65). Only a picture that cross-fades with the card is added to it.
+  glBlendFunc(GL_ONE, GL_ONE);
   glEnable(GL_SCISSOR_TEST);
   // in the preview: the picture as the screen would show it at its own size, one of it
   const Rect small = layout(box, o.aspect, o.fit, 1);
@@ -319,14 +314,15 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     const Place at{{2 * r.x / vw - 1, 1 - 2 * r.y / vh, 2 * (r.x + r.w) / vw - 1, 1 - 2 * (r.y + r.h) / vh},
                    {win.x, vh - win.y - win.h, win.x + win.w, vh - win.y},
                    std::min(s.preview.radius * t, 0.5f * std::min(win.w, win.h))};
-    // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then
-    // the picture over it, or added to it while the two cross-fade
-    if (card) quad(_plain, at, _card, _card_w, _card_h, (1 - g) * card_level, 1, r.w >= _card_w);
-    if (g > 0)
-      quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), card ? 0 : 1, true);
+    // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then the
+    // picture, added to the card while the two cross-fade
+    if (card) quad(_plain, at, _card, _card_w, _card_h, (1 - g) * card_level, r.w >= _card_w);
+    if (g <= 0) continue;
+    if (card) glEnable(GL_BLEND);
+    quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), true);
+    glDisable(GL_BLEND);
   }
   glDisable(GL_SCISSOR_TEST);
-  glDisable(GL_BLEND);
 }
 
 

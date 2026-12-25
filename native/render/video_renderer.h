@@ -86,8 +86,8 @@ public:
   // Front-buffer drawing (front_buffer.h), where what was drawn before is still on the screen: only the part of
   // the viewport that shows the picture's rows [y0, y1), and nothing cleared. Only where that is all that can have
   // changed: the last draw() was into the same target at the same size, with the same view and scene, and of the
-  // picture alone (no card, no fade; full size or settled in the menu's preview, whose rounded corners are
-  // premultiplied over black). False, and nothing drawn: it was not. Then draw().
+  // picture alone (no card, no fade), full size or in the menu's preview. False, and nothing drawn: it was not. Then
+  // draw().
   bool draw_band(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, int y0, int y1);
   // What draw() drew is not there any more (a new surface): draw_band() refuses until the next draw().
   void forget_drawn() { _drawn.any = false; }
@@ -97,15 +97,14 @@ private:
   // A shader program and its uniforms
   struct Program {
     unsigned id = 0;
-    int rect = -1, size = -1, gain = -1, alpha = -1, bicubic = -1, clip = -1, radius = -1;
+    int rect = -1, size = -1, gain = -1, bicubic = -1, clip = -1, radius = -1;
   };
   // Where a picture goes: its rectangle in clip space, its window in framebuffer pixels, the window's corners
   struct Place {
     float rect[4], clip[4], radius;
   };
   static Program make_program(bool layered);
-  void quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, float alpha,
-            bool bicubic);
+  void quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, bool bicubic);
   // draw() and draw_band(): the scene, the whole viewport (cleared first) or only what shows the picture's rows
   // between band[0] and band[1] (fractions of its height, top first).
   void paint(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, const float *band);
@@ -113,7 +112,7 @@ private:
   // the last draw()
   struct Drawn {
     bool any = false;      // there was one (forget_drawn)
-    bool picture = false;  // ... of the picture alone, at its full size
+    bool picture = false;  // ... of the picture alone
     unsigned target = 0;
     int w = 0, h = 0;
     ViewOpts view;
