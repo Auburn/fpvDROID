@@ -238,7 +238,7 @@ void VideoRenderer::quad(const Program &p, const Place &at, unsigned tex, int te
 
 void VideoRenderer::draw(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s) {
   paint(target, view_w, view_h, o, s, nullptr);
-  _drawn = Drawn{true, _plain.id && _have && s.gain >= 1 && s.inset <= 0, target, view_w, view_h, o, s};
+  _drawn = Drawn{true, _plain.id && _have && s.gain >= 1 && (s.inset <= 0 || s.inset >= 1), target, view_w, view_h, o, s};
 }
 
 bool VideoRenderer::draw_band(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s, int y0,
@@ -283,8 +283,10 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   glBindVertexArray(_vao);
   // A band (draw_band) is of the picture alone, whose alpha is 1: drawn without blending, the same pixels, but what
   // is under them is not read. With front-buffer drawing that is the buffer the display shows, and on a Galaxy Tab
-  // S9+ (Adreno 740) blending over it laid a layer of static over the picture (issue #65).
-  if (!part) glEnable(GL_BLEND);
+  // S9+ (Adreno 740) blending over it laid a layer of static over the picture (issue #65). The same holds for a
+  // full draw of the picture alone over the black clear (including the menu preview's rounded corners, whose alpha
+  // is premultiplied over black). Only a cross-fade with the card needs blending.
+  if (!part && card) glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glEnable(GL_SCISSOR_TEST);
   // in the preview: the picture as the screen would show it at its own size, one of it

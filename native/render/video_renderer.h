@@ -86,8 +86,8 @@ public:
   // Front-buffer drawing (front_buffer.h), where what was drawn before is still on the screen: only the part of
   // the viewport that shows the picture's rows [y0, y1), and nothing cleared. Only where that is all that can have
   // changed: the last draw() was into the same target at the same size, with the same view and scene, and of the
-  // picture alone at its full size (no card, no fade; not in the preview, whose rounded corners are blended into
-  // what is under them). False, and nothing drawn: it was not. Then draw().
+  // picture alone (no card, no fade; full size or settled in the menu's preview, whose rounded corners are
+  // premultiplied over black). False, and nothing drawn: it was not. Then draw().
   bool draw_band(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, int y0, int y1);
   // What draw() drew is not there any more (a new surface): draw_band() refuses until the next draw().
   void forget_drawn() { _drawn.any = false; }
