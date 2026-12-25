@@ -305,8 +305,15 @@ private:
   GainControl _gain;
   std::atomic<PictureOpts> _picture{PictureOpts{}};  // set_picture(); the DSP thread hands it to the decoder
   bool _offset = false;      // off-centre tuning
-  bool _dead = false;        // the DSP thread exited because the receiver stopped (cleared by open())
-  bool _wedged = false;      // ... because the chip's C2H path wedged: only open() again recovers (RxGaveUp::Wedged)
+  // Whether the DSP thread has exited because the receiver stopped, and what that came of (No again with open()).
+  // Wedged: the chip's C2H path, which only open() again frees. Usb2TooSlow: on this USB 2 link no bank comes in time, nor
+  // would after another open().
+  enum class Stopped { No, Wedged, Usb2TooSlow, Other };
+  static const char *name(Stopped s);  // as the status has it ("": No)
+  // ship_us: how long the link takes to ship a bank (wsdr::RxCaps)
+  static Stopped why_stopped(const wsdr::RxStatus &st, double ship_us);
+  Stopped _stopped = Stopped::No;
+  double _usb2_mb_s = 0;     // what a USB 2 link carries, as open() measured it (0: USB 3, or not measured)
   Recording _rec;  // record(): the DSP thread hands it the banks, the request is for any thread
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)

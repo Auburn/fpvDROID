@@ -483,6 +483,8 @@
     <string name="link_not_answering">The adapter stopped answering.</string>
     <string name="link_radio_stopped">The radio stopped.</string>
     <string name="link_no_data">The adapter stopped sending data.</string>
+    <!-- the adapter is on USB 2, and not one block of samples comes through in time. %1$d: MB a second it carries -->
+    <string name="link_usb2_too_slow">The USB 2 link is too slow for video: about %1$d MB/s, and it takes 40. Try another OTG adapter or cable with no hub, or a phone with USB 3.</string>
     <string name="link_froze">The adapter\'s USB link froze.</string>
     <!-- %1$d times (3 or more) in %2$d minutes -->
     <plurals name="link_froze_often">

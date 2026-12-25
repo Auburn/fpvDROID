@@ -14,9 +14,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.fpvdroid.app.RadioStatus.Stopped
 import org.xmlpull.v1.XmlPullParser
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /** The adapters Android starts the app for, as res/xml/device_filter.xml lists them: the ids the app opens. */
 internal fun usbFilterIds(res: Resources): Set<Pair<Int, Int>> = buildSet {
@@ -31,8 +33,9 @@ internal fun usbFilterIds(res: Resources): Set<Pair<Int, Int>> = buildSet {
 
 /**
  * The adapter's whole life: found, permitted, switched to USB 3, opened, watched over while it runs, and
- * brought back when anything goes wrong. Nothing here waits for the user: a failed start is tried again by
- * itself, a radio that stops delivering is closed and reopened, and every wait has an end.
+ * brought back when anything goes wrong. Nothing here waits for the user where trying again may help: a failed
+ * start is tried again by itself, a radio that stops delivering is closed and reopened, and every wait has an end.
+ * What would only go the same way again is left, with the reason said ([State.FAILED]).
  *
  * All of it runs on the main thread except the native calls that block (open, close, the USB 3 switch), which
  * go through one worker thread, in order.
@@ -358,6 +361,13 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         ui.postDelayed(retry, if (failures <= 1) FIRST_RETRY_MS else if (persistent) SLOW_RETRY_MS else RETRY_MS)
     }
 
+    /** The same, but for what would only go wrong again: left until the adapter is plugged in again, or [retryNow]. */
+    private fun failForGood(msg: String, why: String) {
+        engine.log("link: $msg ($why) (not opened again)")
+        giveUpAdapter()
+        set(State.FAILED, msg, why)
+    }
+
     /**
      * Stop using the adapter in hand. The connection closes after the native side has let go of its fd, and the
      * native radio is closed only if it is this link's: an earlier activity's link, stopping late, must not
@@ -379,10 +389,11 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     // ---------------------------------------------------------------------------------------- watching over it
     /**
      * Once per status poll while [State.RUNNING]: is the radio still alive? A radio whose receiver has ended
-     * ("dead", or "lost": the adapter no longer answers), one that has been closed underneath us, or one that says
+     * ("stopped", or "lost": the adapter no longer answers), one that has been closed underneath us, or one that says
      * it is streaming while no samples have arrived for [STALL_MS], is closed and reopened; [Events.onRadioUp] then
      * tunes the channel again. Reopened after a wait, as a failure, but for the two cases that opening the adapter
-     * again is known to cure: those are reopened at once ([reopenAfterWedge], [reopenAfterLoss]).
+     * again is known to cure: those are reopened at once ([reopenAfterWedge], [reopenAfterLoss]). And not at all on a
+     * USB 2 link too slow for video, which no reopen makes faster ([failForGood]).
      *
      * The receiver's other states are not verdicts. It reads "closed" from the moment it is opened until its
      * own thread first runs, and "error" for a fifth of a second before it tries a failed retune again: a poll
@@ -399,14 +410,15 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             lastBanks = status.banks
             banksMovedAt = now
         }
-        if (status.wedged) {
-            reopenAfterWedge(status)
-            return
+        when (status.stopped) {
+            Stopped.WEDGED -> return reopenAfterWedge(status)
+            Stopped.USB2_TOO_SLOW ->
+                return failForGood(ctx.getString(R.string.link_usb2_too_slow, status.usb2MBs.roundToInt()), status.fault)
+            Stopped.OTHER, null -> if (status.rxState == "lost" && reopenAfterLoss(status)) return
         }
-        if (status.rxState == "lost" && reopenAfterLoss(status)) return
         val (msg, why) = when {
-            status.rxState == "lost" -> ctx.getString(R.string.link_not_answering) to status.rxError.ifEmpty { status.lastFault }
-            status.dead -> ctx.getString(R.string.link_radio_stopped) to status.rxError.ifEmpty { status.lastFault }
+            status.rxState == "lost" -> ctx.getString(R.string.link_not_answering) to status.fault
+            status.stopped != null -> ctx.getString(R.string.link_radio_stopped) to status.fault
             !status.open -> ctx.getString(R.string.link_radio_stopped) to "closed under the app"   // nothing will come
             now - banksMovedAt > STALL_MS -> ctx.getString(R.string.link_no_data) to "no samples for ${STALL_MS / 1000} s"
             else -> {
@@ -460,8 +472,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         }
         losses.addLast(now)
         engine.log("link: the adapter stopped answering while still plugged in (${losses.size} in " +
-            "${WEDGE_WINDOW_MS / 60000} min): opening the adapter again at once; " +
-            status.rxError.ifEmpty { status.lastFault })
+            "${WEDGE_WINDOW_MS / 60000} min): opening the adapter again at once; ${status.fault}")
         reopenAtOnce(ctx.getString(R.string.link_not_answering))
         return true
     }

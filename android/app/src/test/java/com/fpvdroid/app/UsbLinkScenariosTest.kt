@@ -682,6 +682,37 @@ class UsbLinkScenariosTest : AppHarness() {
         assertEquals(1, fake.count("scan"))
     }
 
+    /** No block comes through in time (a moto g56 5G): said once and left, not opened again and again for ever. */
+    @Test
+    fun aUsb2LinkTooSlowForVideoSaysSoAndIsLeftUntilAskedOrPluggedInAgain() {
+        val d = backAtUsb2AfterTheSwitch()
+        val says = str(R.string.link_usb2_too_slow, 6)
+        fun fails(opens: Int) {
+            fake.usb2TooSlowMBs = 6.2
+            fake.rxError = "stream keeps failing: framing: bank 185: 31 banks lost in a row"
+            advance(1000)
+            assertEquals(State.FAILED, link.state)
+            assertEquals(says, detail)
+            assertEquals(fake.rxError, link.cause)
+            advance(60000)
+            assertEquals("left alone", listOf(opens, opens), listOf(fake.count("open"), fake.count("close")))
+            assertEquals(State.FAILED, link.state)
+        }
+        fails(opens = 1)
+        assertEquals("Try again", action)
+        link.retryNow()
+        settle()
+        assertEquals(State.RUNNING, link.state)
+        fails(opens = 2)
+        unplug(d)
+        settle()
+        assertEquals(State.NO_ADAPTER, link.state)
+        plug(adapter())
+        settle()
+        assertEquals("plugged in again, it is tried again", State.RUNNING, link.state)
+        assertEquals(3, fake.count("open"))
+    }
+
     /** An HDZero channel on USB 2 says what is missing, whatever else is on the air there. */
     @Test
     fun anHdzeroChannelOnUsb2SaysItNeedsUsb3AndShowsNoAnalogPicture() {

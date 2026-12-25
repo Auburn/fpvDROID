@@ -50,6 +50,12 @@ std::vector<float> spectrum_db(const std::vector<cf> &x) {
   return psd.db();
 }
 
+// The longest a USB 2 link may take to ship a bank for any to come whole at 5 MS/s: two banks' time, when the ADC is back
+// at the bank's end (wifi-sdr's BankAssembler::in_time). Slower than that every bank is late, start after start. (The
+// chip's slowest rate, 2.5 MS/s, would give it twice as long, but no picture: unfold.h.) Seen on a Motorola moto g56 5G
+// (2026-12-25): 8.5 ms a bank, 7.7 MB/s of the 40 it takes, 14 opens of 14 without one bank.
+constexpr double kUsb2ShipMostUs = 2 * wsdr::Stream8822b::kBankSamples / Unfolder::kFs * 1e6;
+
 // The receiver's reason for stopping, as the fallback rules know it (they build without wifi-sdr).
 FallbackPolicy::Stopped stopped_of(wsdr::RxGaveUp g) {
   switch (g) {
@@ -63,6 +69,14 @@ FallbackPolicy::Stopped stopped_of(wsdr::RxGaveUp g) {
   return FallbackPolicy::Stopped::Other;
 }
 }  // namespace
+
+// Too slow: start after start without a bank (StreamFailing), on a link measured too slow for one. The measure alone does
+// not say so: it is the slowest bank of a few, and a link with a slow one now and then makes a picture.
+Radio::Stopped Radio::why_stopped(const wsdr::RxStatus &st, double ship_us) {
+  if (st.gave_up == wsdr::RxGaveUp::Wedged) return Stopped::Wedged;
+  if (st.gave_up == wsdr::RxGaveUp::StreamFailing && ship_us > kUsb2ShipMostUs) return Stopped::Usb2TooSlow;
+  return Stopped::Other;
+}
 
 Radio::Radio(FrameSink frames, PictureKeeper keep) : _gate(std::move(frames), std::move(keep)) {}
 
@@ -80,7 +94,7 @@ bool Radio::superspeed() const {
 
 bool Radio::dead() const {
   std::lock_guard<std::mutex> l(_m);
-  return _dead;
+  return _stopped != Stopped::No;
 }
 
 void Radio::open(int fd) {
@@ -122,8 +136,8 @@ void Radio::open(int fd) {
     _req_hz = s.freq;
     _req_rate = s.rate_sel;
     _fb.adapter_opened();
-    _dead = false;
-    _wedged = false;
+    _stopped = Stopped::No;
+    _usb2_mb_s = caps.ship_us > 0 ? wsdr::Stream8822b::kBankBytes / caps.ship_us : 0;
   }
   _banks = 0;
   _q.reset_dropped();
@@ -351,12 +365,11 @@ void Radio::dsp_loop() {
       if (_stop) break;  // close() got in between: it stopped the receiver itself
       note_faults(st);
       if (!st.running) {
-        const bool wedged = st.gave_up == wsdr::RxGaveUp::Wedged;
         KP_LOGE("radio: receiver stopped (%s): %s", wsdr::rx_gave_up_name(st.gave_up), st.error.c_str());
-        // nothing restarts it from here: say so, so the app can reopen the adapter (at once, if it wedged)
+        // nothing restarts it from here: say so, and why, so the app can reopen the adapter (at once, if it wedged), or
+        // leave it, where that is no help
         std::lock_guard<std::mutex> m(_m);
-        _dead = true;
-        _wedged = wedged;
+        _stopped = why_stopped(st, _rx->caps().ship_us);
         _fb.receiver_stopped(stopped_of(st.gave_up), _mode == Mode::Watch, wsdr::Receiver::rate_of(_req_rate));
         break;
       }
