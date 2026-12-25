@@ -87,15 +87,17 @@ KP_LANE_FN inline void sums(const Signals<T> &x, const Bins &bins, float scale, 
 
 }  // namespace
 
-void look(const cf *a, const cf *b, size_t n, const Bins &bins, v4f *out) {
+void look(const cf *a, const cf *b, size_t n, const AdapterLines::Places &in_a, const AdapterLines::Places &in_b,
+          const Bins &bins, v4f *out) {
   const Tables<Lanes32> &t = tables<Lanes32>();
   Signals<float> x;
   for (size_t s = 0; s < kStretches; s++) {
-    const cf *const pa = a + stretch_at(s, n), *const pb = b + stretch_at(s, n);
+    const size_t at = stretch_at(s, n);
     for (size_t k = 0; k < kPoints; k++) {
       const float w = t.window[k];
-      x.re[k][s] = w * pa[k].real(), x.im[k][s] = w * pa[k].imag();
-      x.re[k][s + kStretches] = w * pb[k].real(), x.im[k][s + kStretches] = w * pb[k].imag();
+      const cf pa = a[at + k] - in_a.at(at + k), pb = b[at + k] - in_b.at(at + k);
+      x.re[k][s] = w * pa.real(), x.im[k][s] = w * pa.imag();
+      x.re[k][s + kStretches] = w * pb.real(), x.im[k][s + kStretches] = w * pb.imag();
     }
   }
   transform<Lanes32>(x, 0, t), transform<Lanes32>(x, kStretches, t);
@@ -113,11 +115,22 @@ KP_HALF_INLINE static void columns(const int16x8_t (&x)[kSignals], int16x8_t (&y
 
 // A sample goes in as 1/512 of its count: what a carrier at the ADC's full scale adds up to over a band is then still within
 // a 16-bit float, and the ADC's own steps are hundreds of its smallest ones.
-KP_HALF_CODE void look(const uint8_t *a, const uint8_t *b, size_t n, const Bins &bins, v4f *out) {
+KP_HALF_CODE void look(const uint8_t *a, const uint8_t *b, size_t n, const AdapterLines::Places &in_a,
+                       const AdapterLines::Places &in_b, const Bins &bins, v4f *out) {
   constexpr int kDown = 13;  // (1/512 of a count that is in the top 12 bits of 16)
   constexpr float kUp = 512.f * 512;
   const Tables<Lanes16> &t = tables<Lanes16>();
   Signals<uint16_t> x;
+  static_assert(AdapterLines::kPlaces == 8);
+  float16x8_t line_re[8], line_im[8];  // the lines in eight rows
+  for (size_t j = 0; j < 8; j++) {
+    float re[kSignals], im[kSignals];
+    for (size_t s = 0; s < kSignals; s++) {
+      const cf line = (s < kStretches ? in_a : in_b).at(stretch_at(s % kStretches, n) + j);
+      re[s] = line.real() / 512, im[s] = line.imag() / 512;
+    }
+    line_re[j] = half::load8f(re), line_im[j] = half::load8f(im);
+  }
   for (size_t k = 0; k < kPoints; k += 8) {
     int16x8_t re[kSignals], im[kSignals], r[8], i[8];
     for (size_t s = 0; s < kStretches; s++) {
@@ -128,8 +141,8 @@ KP_HALF_CODE void look(const uint8_t *a, const uint8_t *b, size_t n, const Bins 
     columns(re, r), columns(im, i);
     for (size_t j = 0; j < 8; j++) {
       const float16x8_t w = vreinterpretq_f16_u16(vdupq_n_u16(t.window[k + j]));
-      half::store8h(x.re[k + j], vmulq_f16(vcvtq_n_f16_s16(r[j], kDown), w));
-      half::store8h(x.im[k + j], vmulq_f16(vcvtq_n_f16_s16(i[j], kDown), w));
+      half::store8h(x.re[k + j], vmulq_f16(vsubq_f16(vcvtq_n_f16_s16(r[j], kDown), line_re[j]), w));
+      half::store8h(x.im[k + j], vmulq_f16(vsubq_f16(vcvtq_n_f16_s16(i[j], kDown), line_im[j]), w));
     }
   }
   transform<Lanes16>(x, 0, t);

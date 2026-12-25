@@ -1934,11 +1934,12 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   colour filters, line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames
   (`frame_comb.cpp`), the noise filter (`noise_filter.cpp`) and a noisy signal's colour in cells followed from row to
   row and from field to field (`colour_cells.cpp`), and
-  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), two antennas made
-  one stream (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
-  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the spectra
-  `antenna_look.cpp` takes of both), spectrum +
-  pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
+  deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), the lines the
+  adapter puts in the stream itself taken off (`adapter_lines.h`: its DC, and its 40 MHz clock's, at 5920 MHz 3 MHz over
+  R8), two antennas made one stream (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as
+  `bank_paths.h` reads them; its weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the
+  spectra `antenna_look.cpp` takes of both), spectrum + pilot finding,
+  the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
   once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)), and its OSD, a layer over the picture
@@ -2289,9 +2290,10 @@ switches on, ms of decode() per second of signal; strong, at 5 dB, in a deep fad
 `native/dsp/combine_half.h`, `native/dsp/bank_paths.h`): with both antennas combined on such a core, and nothing
 that wants the paths laid out (a bank with holes) or the sum in 32 bits (Blind spot repair at work, so nearly always at
 20 MS/s), the samples go from the bank's words into a 16-bit combiner and on into the mixer, with no 32-bit stream
-between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which. It says too whether the adapter's DC
-line is in the samples still: the combiner has taken each antenna's off, in either kind, and `demod()` looks for it in one
-antenna's samples alone (`IqBlock::dc`; both take it for the mean of 32768 samples).
+between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which. It says too whether the adapter's own
+lines are in the samples still, its DC and its clock's (`native/dsp/adapter_lines.h`): the combiner has taken each
+antenna's off, in either kind, and `demod()` looks for them in one antenna's samples alone (`IqBlock::dc`; both take them
+for the mean of 32768 samples).
 Best and every other machine combine in 32-bit, by the same rules: the test
 `combining_in_16_bit_floats_makes_the_32_bit_stream` holds the one to 60 dB under the other (on an arm64 core only, where
 the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples

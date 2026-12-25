@@ -39,17 +39,18 @@ constexpr double kLagClear = 0.8;
 // noise's this near to that is believed.
 constexpr double kLagStay = 0.75, kLagBeside = 1.75;
 
-// Each path's samples summed over the first n, for its DC: A's real and imaginary parts, then B's.
-// This and the other steps taken once a block (tally() in either mode, follow() and phase() in select mode) are
-// always_inline: left to the compiler, which calls them, the combiner took up to 4 % longer on the PC (g++).
-__attribute__((always_inline)) inline std::array<float, 4> sums(const float *x, const float *y, size_t n) {
-  float ar = 0, ai = 0, br = 0, bi = 0;
-  for (size_t i = 0; i < n; i++) ar += x[2 * i], ai += x[2 * i + 1], br += y[2 * i], bi += y[2 * i + 1];
-  return {ar, ai, br, bi};
+// The n samples at x, less the adapter's lines in them, into out.
+void less(const cf *x, size_t n, const AdapterLines::Places &lines, cf *out) {
+  constexpr size_t kPlaces = AdapterLines::kPlaces;
+  size_t i = 0;
+  for (; i + kPlaces <= n; i += kPlaces)
+    for (size_t p = 0; p < kPlaces; p++) out[i + p] = x[i + p] - lines.at(p);
+  for (; i < n; i++) out[i] = x[i] - lines.at(i);
 }
 }  // namespace
 
-Combiner::Combiner(Stream s) : _weights(s.fs, s.carrier_hz), _fs(s.fs), _lag(0) {}
+Combiner::Combiner(Stream s)
+    : _no_lines(s.fs, s.clock_hz), _lines{_no_lines, _no_lines}, _weights(s.fs, s.carrier_hz), _fs(s.fs), _lag(0) {}
 
 void Combiner::reset(Stream s, bool select) {
   const Kept kept = _kept;
@@ -170,7 +171,8 @@ void Combiner::from_words(const uint8_t *words, size_t n, IqBlock &out) {
     if (out.half) {
       const Ramp w = weigh(a, b, m, false);
       const auto weighted = a == b ? combine_half::weighted<false> : combine_half::weighted<true>;
-      follow_dc(weighted(a, b, m, w, &out.r[at], &out.i[at]), m);
+      const std::array<AdapterLines::Places, 2> sums = weighted(a, b, m, w, &out.r[at], &out.i[at]);
+      for (const int p : {0, 1}) _lines[p].learn(sums[p], m), _lines[p].later(m);
       continue;
     }
 #endif
@@ -213,17 +215,18 @@ bool Combiner::slice_due(size_t n) {
 // One more slice of the measurement of the time offset between the paths, from the first kSpan samples of a call's
 // path A and the kSlice in the middle of them of its path B; after the last, the verdict.
 void Combiner::measure_lag(const cf *a, const cf *b) {
-  // Each path without its mean over the slice: the adapter's DC line is on both and would correlate at every lag.
+  // Each path without its lines, as they are over the slice: the adapter puts them in both, and they would correlate at
+  // every lag.
   float xr[kSpan], xi[kSpan], yr[kSlice], yi[kSlice];
-  cf ma{}, mb{};
-  for (size_t i = 0; i < kSpan; i++) ma += a[i];
-  for (size_t i = 0; i < kSlice; i++) mb += b[kMaxLag + i];
-  ma /= static_cast<float>(kSpan);
-  mb /= static_cast<float>(kSlice);
-  for (size_t i = 0; i < kSpan; i++) xr[i] = a[i].real() - ma.real(), xi[i] = a[i].imag() - ma.imag();
+  b += kMaxLag;
+  AdapterLines la = _no_lines, lb = _no_lines;
+  la.learn(AdapterLines::sum(a, kSpan), kSpan), lb.learn(AdapterLines::sum(b, kSlice), kSlice);
+  const auto apart = [](const cf *x, size_t n, const AdapterLines::Places &lines, float *re, float *im) {
+    for (size_t i = 0; i < n; i++) re[i] = x[i].real() - lines.at(i).real(), im[i] = x[i].imag() - lines.at(i).imag();
+  };
+  apart(a, kSpan, la.now(), xr, xi), apart(b, kSlice, lb.now(), yr, yi);
   float pa = 0, pb = 0;
   for (size_t i = 0; i < kSlice; i++) {
-    yr[i] = b[kMaxLag + i].real() - mb.real(), yi[i] = b[kMaxLag + i].imag() - mb.imag();
     pa += xr[kMaxLag + i] * xr[kMaxLag + i] + xi[kMaxLag + i] * xi[kMaxLag + i];
     pb += yr[i] * yr[i] + yi[i] * yi[i];
   }
@@ -308,13 +311,11 @@ void Combiner::block(cf *a, const cf *b, size_t n, bool hole) {
   }
 }
 
-// Select: the moments of n samples, each path without its DC (dc: as _dc).
-Combiner::Moments Combiner::moments(const float *x, const float *y, size_t n, const float *dc) {
-  const float dcar = dc[0], dcai = dc[1], dcbr = dc[2], dcbi = dc[3];
+// Select: the moments of n samples of each path.
+Combiner::Moments Combiner::moments(const float *x, const float *y, size_t n) {
   float s2a = 0, s4a = 0, s2b = 0, s4b = 0, scr = 0, sci = 0;
   for (size_t i = 0; i < n; i++) {
-    const float xr = x[2 * i] - dcar, xi = x[2 * i + 1] - dcai;
-    const float yr = y[2 * i] - dcbr, yi = y[2 * i + 1] - dcbi;
+    const float xr = x[2 * i], xi = x[2 * i + 1], yr = y[2 * i], yi = y[2 * i + 1];
     const float pa = xr * xr + xi * xi, pb = yr * yr + yi * yi;
     s2a += pa;
     s4a += pa * pa;
@@ -328,9 +329,12 @@ Combiner::Moments Combiner::moments(const float *x, const float *y, size_t n, co
   return m;
 }
 
+// (The steps taken once a block, tally() in either mode, follow() and phase() in select mode, are inlined by force: left to
+// the compiler, which calls them, the combiner took up to 4 % longer on the PC (g++).)
+//
 // A path's signal and noise by the moments of its samples: M2M4, as it is known and as Play RX has it. An FM carrier has a
 // constant envelope and noise has not, so a path's carrier power S and noise power N can be told apart by the 2nd and 4th
-// moments of its samples (the means of |x|^2 and |x|^4, the DC taken out first). On Gaussian noise
+// moments of its samples (the means of |x|^2 and |x|^4, the lines taken out first). On Gaussian noise
 //     M2 = S + N   and   M4 = S^2 + 4 S N + 2 N^2,   so   S = sqrt(2 M2^2 - M4),
 // none where M4 is twice M2^2 or more. (The noise floored at the 12-bit quantisation and 40 dB SNR.)
 static inline void split(double m2, double m4, double &s, double &nz) {
@@ -374,13 +378,6 @@ __attribute__((always_inline)) inline void Combiner::tally(double snra, double s
   _nb++;
 }
 
-// Combining: each path's DC, by one more block of n samples, which add up to `sum`: the mean of all so far until there are
-// kDcOver, then over about as many.
-__attribute__((always_inline)) inline void Combiner::follow_dc(const std::array<float, 4> &sum, size_t n) {
-  _dc_over = std::min(_dc_over + n, kDcOver);
-  for (int j = 0; j < 4; j++) _dc[j] += (sum[j] - static_cast<float>(n) * _dc[j]) / static_cast<float>(_dc_over);
-}
-
 // One of the stretches the weights go by, of path 0 (A) or 1 (B), from sample `at` of a block.
 static void stretch_of(int, const cf *x, size_t at, cf *out) { std::copy_n(x + at, antenna_look::kPoints, out); }
 #if defined(__aarch64__)
@@ -394,13 +391,13 @@ static void stretch_of(int path, const uint8_t *words, size_t at, cf *out) {
 template <class S>
 void Combiner::read_envelopes(const S *a, const S *b, size_t n, AntennaWeights::Reading &r) {
   const AntennaWeights::Pair &w = _weights.now();
-  const cf dc_a(_dc[0], _dc[1]), dc_b(_dc[2], _dc[3]);
   double m2[3] = {}, m4[3] = {};
   for (size_t s = 0; s < antenna_look::kStretches; s++) {
     cf xa[antenna_look::kPoints], xb[antenna_look::kPoints];
-    stretch_of(0, a, antenna_look::stretch_at(s, n), xa), stretch_of(1, b, antenna_look::stretch_at(s, n), xb);
+    const size_t at = antenna_look::stretch_at(s, n);
+    stretch_of(0, a, at, xa), stretch_of(1, b, at, xb);
     for (size_t i = 0; i < antenna_look::kPoints; i++) {
-      const cf ya = xa[i] - dc_a, yb = xb[i] - dc_b;
+      const cf ya = xa[i] - _lines[0].now().at(at + i), yb = xb[i] - _lines[1].now().at(at + i);
       const double p[3] = {std::norm(ya), std::norm(yb), std::norm(w.a * ya + w.b * yb)};
       for (int j = 0; j < 3; j++) m2[j] += p[j], m4[j] += p[j] * p[j];
     }
@@ -411,37 +408,50 @@ void Combiner::read_envelopes(const S *a, const S *b, size_t n, AntennaWeights::
 
 // Combining: what a block of n samples is weighed by: in a line from the last block's weights to those after a look at this
 // one, which goes into the statistics too. (Nothing is learned from a hole, nor from a block too short to look at, which
-// only a call's last can be: the weights stay.) What the DCs come to is such a line as well, and goes in as one number a
-// sample.
+// only a call's last can be: the weights stay.) What the adapter's lines in the paths come to by those weights moves as
+// evenly, and goes in as one number a sample.
 template <class S>
 inline Combiner::Ramp Combiner::weigh(const S *a, const S *b, size_t n, bool hole) {
   _init = true;
   const AntennaWeights::Pair was = _weights.now();
   if (!hole && n >= AntennaWeights::kLeast) {
-    _weights.next(a, b, n);
+    _weights.next(a, b, n, _lines[0].now(), _lines[1].now());
     AntennaWeights::Reading r = _weights.reading();
     if (!_weights.hears_noise()) read_envelopes(a, b, n, r);
     tally(r.snr_a, r.snr_b, r.snr, r.b_share, r.coherence);
   }
   const AntennaWeights::Pair &now = _weights.now();
   const float per = 1 / static_cast<float>(n);
-  const cf ca(_dc[0], _dc[1]), cb(_dc[2], _dc[3]), da = (now.a - was.a) * per, db = (now.b - was.b) * per;
-  return {was.a, was.b, -(was.a * ca + was.b * cb), da, db, -(da * ca + db * cb)};
+  Ramp w = {was.a, was.b, (now.a - was.a) * per, (now.b - was.b) * per, {}, {}};
+  const auto less_lines = [&](cf wa, cf wb, AdapterLines::Places &k) {
+    const AdapterLines::Places &x = _lines[0].now(), &y = _lines[1].now();
+    for (size_t p = 0; p < AdapterLines::kPlaces; p++) {
+      k.re[p] = wa.imag() * x.im[p] - wa.real() * x.re[p] + wb.imag() * y.im[p] - wb.real() * y.re[p];
+      k.im[p] = -(wa.real() * x.im[p] + wa.imag() * x.re[p] + wb.real() * y.im[p] + wb.imag() * y.re[p]);
+    }
+  };
+  less_lines(w.a, w.b, w.k), less_lines(w.da, w.db, w.dk);
+  return w;
 }
 
-// Combining: both paths, each without its DC, by the weights (Ramp). The block's own DC counts from the next one on. (hole:
-// nothing is learned from the block.)
+// Combining: both paths, each without its lines, by the weights (Ramp). What the block shows of those counts from the next
+// one on. (hole: nothing is learned from the block.)
 void Combiner::combine_block(cf *a, const cf *b, size_t n, bool hole) {
   float *x = reinterpret_cast<float *>(a);  // (real, imaginary, real, ...)
   const float *y = reinterpret_cast<const float *>(b);
   const Ramp w = weigh(a, b, n, hole);
-  const std::array<float, 4> dc = sums(x, y, n);
+  const AdapterLines::Places sums[2] = {AdapterLines::sum(a, n), AdapterLines::sum(b, n)};
+  static_assert(kStill % AdapterLines::kPlaces == 0);
   for (size_t from = 0; from < n; from += kStill) {
-    const Ramp v = w.at(static_cast<float>(from) + 0.5f * (kStill + 1));
-    const float ar = v.a.real(), ai = v.a.imag(), br = v.b.real(), bi = v.b.imag(), kr = v.k.real(), ki = v.k.imag();
+    const float t = static_cast<float>(from) + 0.5f * (kStill + 1);
+    const cf va = w.a + t * w.da, vb = w.b + t * w.db;
+    const float ar = va.real(), ai = va.imag(), br = vb.real(), bi = vb.imag();
+    const v4f krs[2] = {load4(w.k.re) + t * load4(w.dk.re), load4(w.k.re + 4) + t * load4(w.dk.re + 4)};
+    const v4f kis[2] = {load4(w.k.im) + t * load4(w.dk.im), load4(w.k.im + 4) + t * load4(w.dk.im + 4)};
     const size_t end = std::min(from + kStill, n);
     size_t i = from;
     for (; i + 4 <= end; i += 4) {  // (written out: the compilers made less of the samples one by one)
+      const v4f kr = krs[i / 4 % 2], ki = kis[i / 4 % 2];
       const v4f x0 = load4(x + 2 * i), x1 = load4(x + 2 * i + 4), y0 = load4(y + 2 * i), y1 = load4(y + 2 * i + 4);
       const v4f xr = __builtin_shufflevector(x0, x1, 0, 2, 4, 6), xi = __builtin_shufflevector(x0, x1, 1, 3, 5, 7);
       const v4f yr = __builtin_shufflevector(y0, y1, 0, 2, 4, 6), yi = __builtin_shufflevector(y0, y1, 1, 3, 5, 7);
@@ -449,30 +459,22 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n, bool hole) {
       store4(x + 2 * i, __builtin_shufflevector(re, im, 0, 4, 1, 5));  // real, imaginary, real, ...
       store4(x + 2 * i + 4, __builtin_shufflevector(re, im, 2, 6, 3, 7));
     }
-    for (; i < end; i++) a[i] = v.a * a[i] + v.b * b[i] + v.k;
+    for (; i < end; i++) a[i] = va * a[i] + vb * b[i] + cf(krs[i / 4 % 2][i % 4], kis[i / 4 % 2][i % 4]);
   }
-  if (!hole) follow_dc(dc, n);
+  for (const int p : {0, 1}) {
+    if (!hole) _lines[p].learn(sums[p], n);
+    _lines[p].later(n);
+  }
 }
 
 // Select: the statistics over the block's first kStat samples (a, b: those ns of each path), and the change of path they
 // may call for.
 void Combiner::select_look(const cf *a, const cf *b, size_t ns) {
-  const float *x = reinterpret_cast<const float *>(a), *y = reinterpret_cast<const float *>(b);
-  // DC: over kDcSamples (see there), the mean of all so far until the first of them is whole
-  const std::array<float, 4> s = sums(x, y, ns);
-  for (int j = 0; j < 4; j++) _ds[j] += s[j];
-  _dn += ns;
-  const bool whole = _dn >= kDcSamples;
-  if (!_dc_settled || whole) {
-    const float k = _dc_settled ? 0.5f : 1.f;
-    for (int j = 0; j < 4; j++) _dc[j] += (static_cast<float>(_ds[j] / _dn) - _dc[j]) * k;
-  }
-  if (whole) {
-    _dc_settled = true;
-    std::fill(std::begin(_ds), std::end(_ds), 0.0);
-    _dn = 0;
-  }
-  const Moments m = moments(x, y, ns, _dc);
+  _lines[0].learn(AdapterLines::sum(a, ns), ns, 2 * kDcSamples);
+  _lines[1].learn(AdapterLines::sum(b, ns), ns, 2 * kDcSamples);
+  float x[2 * kStat], y[2 * kStat];  // (floats: nothing fills them first, as it would samples)
+  less(a, ns, _lines[0].now(), reinterpret_cast<cf *>(x)), less(b, ns, _lines[1].now(), reinterpret_cast<cf *>(y));
+  const Moments m = moments(x, y, ns);
   const double snra = _envelopes[0].follow(m.m2a, m.m4a), snrb = _envelopes[1].follow(m.m2b, m.m4b);
   _c += (std::complex<double>(m.cr, m.ci) - _c) * (_init ? 0.5 : 1);  // (as the envelopes' moments)
   _init = true;
@@ -480,7 +482,7 @@ void Combiner::select_look(const cf *a, const cf *b, size_t ns) {
   // phase: onto B by rot, back onto A by its opposite; with no correlation at all there is no phase, and no turn).
   // Not before the first kDcSamples are in: until then the DC, and with it both SNRs, are not sure enough to go by.
   const double q[2] = {std::min(snra, kSnrCap), std::min(snrb, kSnrCap)};
-  if (_dc_settled && q[1 - _sel] > kSwitch * q[_sel]) {
+  if (_lines[0].over() >= kDcSamples && q[1 - _sel] > kSwitch * q[_sel]) {
     const cf rot(phase());
     _turn *= _sel ? std::conj(rot) : rot;
     _turn /= std::abs(_turn);
@@ -491,36 +493,46 @@ void Combiner::select_look(const cf *a, const cf *b, size_t ns) {
   tally(snra, snrb, _sel ? snrb : snra, _sel, both > 0 ? std::abs(_c) / both : 0);
 }
 
-// Select: the block's n samples of the path in use (from: where they are), without its DC and turned, as the stream
+// Select: the block's n samples of the path in use (from: where they are), without its lines and turned, as the stream
 // out. Two samples at a time (real, imaginary, real, imaginary): path A is written in place, each group read before
 // it is written.
 void Combiner::select_out(cf *out, const cf *from, size_t n) {
   float *x = reinterpret_cast<float *>(out);
   const float *in = reinterpret_cast<const float *>(from);
-  const float dr = _dc[2 * _sel], di = _dc[2 * _sel + 1], wr = _turn.real(), wi = _turn.imag();
-  const v4f dc = {dr, di, dr, di}, w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
+  constexpr size_t kPlaces = AdapterLines::kPlaces;
+  const AdapterLines::Places &own = _lines[_sel].now();
+  v4f lines[kPlaces / 2];
+  bool some = true;  // (none of them is 0)
+  for (size_t p = 0; p < kPlaces; p += 2) {
+    lines[p / 2] = v4f{own.re[p], own.im[p], own.re[p + 1], own.im[p + 1]};
+    for (int j = 0; j < 4; j++) some = some && lines[p / 2][j] != 0;
+  }
+  const float wr = _turn.real(), wi = _turn.imag();
+  const v4f w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
   size_t i = 0;
-  // Not turned at all: the path less its DC is the stream as it is. Turning it by 1 + 0j below gives the same to
-  // the bit, but for making 0 of a -0, and a sample less a DC that is not 0 is never -0. The turn is 1 + 0j while
+  // Not turned at all: the path less its lines is the stream as it is. Turning it by 1 + 0j below gives the same to
+  // the bit, but for making 0 of a -0, and a sample less a line that is not 0 is never -0. The turn is 1 + 0j while
   // path A has been in use ever since reset(), and not again after the first change of path. So this is for a
   // signal that stays clean on antenna A (read above kSnrCap / kSwitch, 13 dB, path A is never left) or is the
   // cleaner there throughout, and it does nothing for a weak one (MEASURED on 35 two-antenna recordings: 4 never
   // changed path, 26 did in their first 13 ms). Where it holds, it is two thirds of this pass's work for nothing
   // (MEASURED on an LG G7: 3.1 cycles a sample turned, 1.5 not).
-  if (wr == 1 && wi == 0 && dr != 0 && di != 0) {
-    for (; i + 2 <= n; i += 2) store4(x + 2 * i, load4(in + 2 * i) - dc);
-    for (; i < n; i++) x[2 * i] = in[2 * i] - dr, x[2 * i + 1] = in[2 * i + 1] - di;
-    return;
+  if (wr == 1 && wi == 0 && some) {
+    for (; i + kPlaces <= n; i += kPlaces)
+      for (size_t j = 0; j < kPlaces / 2; j++) store4(x + 2 * i + 4 * j, load4(in + 2 * i + 4 * j) - lines[j]);
+    for (; i < n; i++) out[i] = from[i] - own.at(i);
+  } else {
+    for (; i + kPlaces <= n; i += kPlaces)
+      for (size_t j = 0; j < kPlaces / 2; j++) {
+        const v4f u = load4(in + 2 * i + 4 * j) - lines[j];
+        store4(x + 2 * i + 4 * j, w * u + v * __builtin_shufflevector(u, u, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
+      }
+    for (; i < n; i++) {
+      const cf u = from[i] - own.at(i);
+      out[i] = cf(wr * u.real() - wi * u.imag(), wr * u.imag() + wi * u.real());
+    }
   }
-  for (; i + 2 <= n; i += 2) {
-    const v4f u = load4(in + 2 * i) - dc;
-    store4(x + 2 * i, w * u + v * __builtin_shufflevector(u, u, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
-  }
-  for (; i < n; i++) {
-    const float pr = in[2 * i] - dr, pi = in[2 * i + 1] - di;
-    x[2 * i] = wr * pr - wi * pi;
-    x[2 * i + 1] = wr * pi + wi * pr;
-  }
+  for (AdapterLines &path : _lines) path.later(n);
 }
 
 Combiner::Stats Combiner::take_stats() {

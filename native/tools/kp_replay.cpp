@@ -73,6 +73,7 @@
 #include <string>
 #include <vector>
 
+#include "adapter_lines.h"
 #include "bank_holes.h"
 #include "dc_restore.h"
 #include "iq_file.h"
@@ -356,6 +357,8 @@ int main(int argc, char **argv) {
   }
 
   // ---- decode ----
+  // (what went through the chip has its clock's line in it, where it was; --mix moves that with the rest)
+  if (meta.from_app && mix == 0) dec.clock_hz = AdapterLines::clock_from(meta.centre);
   Adapter20 adapter20;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {

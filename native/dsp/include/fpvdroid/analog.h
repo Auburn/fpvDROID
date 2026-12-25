@@ -12,6 +12,8 @@
 // that takes a picture in parts.
 // carrier_hz: where the carrier is from the stream's centre. Psd and find_humps show what there is (at 40 MS/s they allow
 // for the slope of an RTL8812BU's filter), and check_video, with the same DecoderOpts, whether one of them is video.
+// An RTL8812BU's stream has a line of its clock's in it, which a weak signal is taken for: DecoderOpts::clock_hz, or with two
+// antennas Combiner::Stream::clock_hz, is AdapterLines::clock_from(the frequency the chip is tuned to).
 // Two antennas: a Combiner ahead of the decoder makes one stream of both. It wants the adapter's counts, 2048 at full
 // scale: the least noise it reckons with is that of their steps.
 #pragma once

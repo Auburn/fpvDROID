@@ -55,6 +55,8 @@ kp_test(leaning_edges CASES)
 kp_test(half_lines)
 
 # ---- the adapter's samples, ahead of the decoder ----
+# its DC line and its clock's, taken off (dsp/adapter_lines.h)
+kp_test(adapter_lines CASES)
 # its DC filter undone, on a carrier the test makes itself and puts through a model of the chip
 kp_test(dc_restore)
 # its two antennas made one stream, from the banks' words; and the antennas' weights where part of their noise is shared

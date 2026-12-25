@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "adapter_lines.h"
 #include "analog_watch.h"
 #include "bank_clock.h"
 #include "bank_holes.h"

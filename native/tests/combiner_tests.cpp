@@ -516,7 +516,8 @@ static void combiner_select_unturned_is_the_turned_to_the_bit() {
   c.process(a.data(), b.data(), kBank);
   CHECK(a[0] == cf(0, 0) && !std::signbit(a[0].real()) && std::signbit(a[0].imag()));
   CHECK(a[kBank - 1] == cf(0, 0) && !std::signbit(a[kBank - 1].real()) && std::signbit(a[kBank - 1].imag()));
-  // ... and a path with a DC line comes out less one DC over each block, nothing else done to it
+  // ... and a path with a DC line comes out less one DC over each block (and as much of the adapter's other lines as the
+  // samples show, which go round in eight: adapter_lines.h), nothing else done to it
   const TwoPaths t = two_paths(8 * kBank, 0, false, 77);
   Combiner d({40e6, 0});
   d.reset({40e6, 0}, true);
@@ -527,7 +528,8 @@ static void combiner_select_unturned_is_the_turned_to_the_bit() {
     const std::vector<cf> in = x;
     d.process(x.data(), t.b.data() + at, kBank);
     for (size_t i = 0; i < kBank; i++) {
-      const cf dc = in[i - i % Combiner::kBlock] - x[i - i % Combiner::kBlock];
+      const size_t first = i - i % Combiner::kBlock + i % AdapterLines::kPlaces;
+      const cf dc = in[first] - x[first];
       flat = flat && std::abs(in[i] - x[i] - dc) < 1e-3f;
     }
   }

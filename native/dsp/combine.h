@@ -26,8 +26,8 @@
 //
 // Select (Diversity "Best", as kepyur has it): the cleaner path alone instead of the weighted sum, for less work.
 // Each path's signal and noise power come from the first kStat samples of each block (the M2M4 estimator, combine.cpp), the
-// phase between the paths from their cross-correlation there, and the stream out is one path without its DC, turned by
-// one angle. It changes over at the start of a block, when the other path's SNR (each counted up to
+// phase between the paths from their cross-correlation there, and the stream out is one path without the adapter's lines,
+// turned by one angle. It changes over at the start of a block, when the other path's SNR (each counted up to
 // kSnrCap, so that two clean paths count alike and nothing changes between them) is kSwitch times the one in use;
 // the angle then turns by the phase between the two paths, so the carrier's phase runs on through the change and
 // the demodulator sees no step. The time offset between the paths is measured and undone as for combining, so a
@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "adapter_lines.h"
 #include "antenna_weights.h"
 #include "bank_holes.h"
 #include "iq_block.h"
@@ -56,18 +57,21 @@ public:
   // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most.
   static constexpr size_t kStat = kBlock / 8;
   static constexpr double kSwitch = 1.41, kSnrCap = 30;
-  // Select: each path's DC is the mean of this many of those samples (32 blocks: 1.6 ms at 40 MS/s, 26 lines of
-  // video), not of one block's. Over 256 samples the carrier is far from averaging out (a picture area whose
-  // frequency sits near 0 Hz is near a mean itself), and taking that out as DC takes part of the carrier with it:
-  // on the tests' signal, both paths' SNR then read 16 dB where they are 27 and 21, and the choice wandered.
+  // Select: the adapter's lines in each path (adapter_lines.h) are sure enough to go by once they are the mean of this many
+  // of those samples, and then that of twice as many (64 blocks: 3.3 ms at 40 MS/s, 52 lines of video), not of one
+  // block's. Over 256 samples the carrier is far from averaging out (a picture area whose frequency sits near 0 Hz is near
+  // a mean itself), and taking that out as DC takes part of the carrier with it: on the tests' signal, both paths' SNR
+  // then read 16 dB where they are 27 and 21, and the choice wandered.
   static constexpr size_t kDcSamples = 32 * kStat;
 
-  // The stream the paths make: its sample rate, and where in it the carrier is, from its middle.
+  // The stream the paths make: its sample rate, and where in it the carrier is, from its middle, and the line of the
+  // adapter's clock (AdapterLines::clock_from).
   struct Stream {
-    double fs, carrier_hz;
+    double fs, carrier_hz, clock_hz = 0;
   };
   // (The paths are combined without a time offset until one has been measured.)
-  explicit Combiner(Stream s = {40e6, 0});
+  Combiner() : Combiner(Stream{40e6, 0}) {}
+  explicit Combiner(Stream s);
   // Start afresh: a new carrier, another sample rate, or combining switched on. The time offset last measured at
   // each sample rate is kept, and the stream starts from the one measured at its rate (none yet: 0). An adapter's
   // offset does not change with the carrier, and a picture with little in it may not let it be measured again.
@@ -90,24 +94,25 @@ public:
   // bank at a time: the time offset is measured on the start of each call, and only on calls of at least
   // 1024 + 2 * kMaxLag samples.
   // In blocks of kBlock (a shorter last block is fine). holes: the bank's quarters that never came (n is a whole bank then).
-  // What stands in their place is combined as any samples are, but nothing is learned from it: the weights, the paths' DC
-  // and Best's choice stay as the last block had them.
+  // What stands in their place is combined as any samples are, but nothing is learned from it: the weights, the adapter's
+  // lines and Best's choice stay as the last block had them.
   void process(cf *a, const cf *b, size_t n, BankHoles holes = {});
   // The same stream as process(a, b, n) makes of the two paths laid out, to the bit, of n of a bank's words (bank_paths.h),
   // into out. Each block's samples are unpacked, combined and done with while they are in the nearest cache, and select
   // mode leaves seven eighths of the path it does not use as they are.
   // halves: whoever takes the stream takes it in 16-bit floats too (FrontEnd::takes_halves(): only ever on an arm64 core
   // that has them). Combining a multiple of 8 samples is then done in those as well (combine_half.h), and the stream is
-  // the same but for their rounding. out says which kind it holds, and that no DC line is in it; the kinds may take turns
-  // from one call to the next.
+  // the same but for their rounding. out says which kind it holds, and that the adapter's lines are off it; the kinds may
+  // take turns from one call to the next.
   void process(const uint8_t *words, size_t n, bool halves, IqBlock &out);
 
-  // How a block's samples are combined: by the weights a and b, with k added, which takes the paths' DCs out. The three
-  // move in a line over the block, in steps: kStill samples have the ones of their middle (at: t samples into the block).
+  // How a block's samples are combined: by the weights a and b, with k added, a number for each of eight samples in turn,
+  // which takes the lines out that the adapter puts in the paths (adapter_lines.h). The three move in a line over the
+  // block, in steps: kStill samples have the ones of their middle.
   static constexpr size_t kStill = 32;
   struct Ramp {
-    cf a, b, k, da, db, dk;
-    Ramp at(float t) const { return {a + t * da, b + t * db, k + t * dk, {}, {}, {}}; }
+    cf a, b, da, db;
+    AdapterLines::Places k, dk;
   };
 
   struct Stats {
@@ -132,8 +137,8 @@ public:
 
 private:
   static constexpr int kLags = 2 * kMaxLag + 1;
-  // A block's moments over the samples its statistics are taken on, each path without its DC: the 2nd and 4th of
-  // A's and of B's, and the cross-correlation a * conj(b), as means.
+  // A block's moments over the samples its statistics are taken on, each path without its lines: the 2nd and 4th
+  // of A's and of B's, and the cross-correlation a * conj(b), as means.
   struct Moments {
     double m2a, m4a, m2b, m4b, cr, ci;
   };
@@ -141,10 +146,9 @@ private:
   void combine_block(cf *a, const cf *b, size_t n, bool hole);
   void select_look(const cf *a, const cf *b, size_t ns);
   void select_out(cf *out, const cf *from, size_t n);
-  static Moments moments(const float *x, const float *y, size_t n, const float *dc);
+  static Moments moments(const float *x, const float *y, size_t n);
   std::complex<double> phase() const;
   // combining
-  void follow_dc(const std::array<float, 4> &sum, size_t n);
   void from_words(const uint8_t *words, size_t n, IqBlock &out);
   void keep_tails(const uint8_t *words, size_t n);
   template <class S>
@@ -160,10 +164,12 @@ private:
   void take_lag(int lag, bool by_noise);
   void remember_lag();
   bool _init = false;
-  float _dc[4] = {};  // each path's DC: A's real and imaginary parts, then B's
-  size_t _dc_over = 0;  // combining: the samples it is the mean of, up to kDcOver
+  AdapterLines _no_lines;  // of this stream, with nothing known yet ...
+  // ... and those in path A's samples and in B's, each path as it is delayed (a change of that moves the clock's line
+  // against the stream: it is learned anew, in about a millisecond)
+  AdapterLines _lines[2];
   AntennaWeights _weights;  // combining
-  // A signal's envelope over the blocks so far: its samples' 2nd and 4th moments (without its DC), and the noise by them.
+  // A signal's envelope over the blocks so far: its samples' 2nd and 4th moments (without its lines), and the noise by them.
   struct Envelope {
     double m2 = 0, m4 = 0, noise = 0;
     size_t blocks = 0;
@@ -198,9 +204,6 @@ private:
   // select
   int _sel = 0;          // the path in use (0 = A, 1 = B)
   cf _turn{1, 0};        // the angle it is turned by (unit size)
-  double _ds[4] = {};    // DC: the sums of A's and B's samples (as _dc) since the last kDcSamples ...
-  size_t _dn = 0;        // ... over this many
-  bool _dc_settled = false;  // one whole kDcSamples has gone into the DC (before: the mean of all so far)
   // stats
   double _sa = 0, _sb = 0, _sc = 0, _share = 0, _coh = 0;
   size_t _nb = 0, _fade = 0, _resc = 0;

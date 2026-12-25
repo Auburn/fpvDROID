@@ -23,7 +23,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   // folded stream)
   if (o.channel_filter && o.hold && fs_in != Unfolder::kFs)
     _chan = std::make_unique<ChannelFilter>(kDecoderFs, fs_in, shift_hz, o.channel_filter_in);
-  _demod = Demodulator::make(fs_in, shift_hz, o.full_scale, o.half_floats, _chan.get());
+  _demod = Demodulator::make(fs_in, shift_hz, o.clock_hz, o.full_scale, o.half_floats, _chan.get());
 }
 
 FrontEnd::~FrontEnd() = default;

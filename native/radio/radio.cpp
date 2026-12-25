@@ -521,9 +521,10 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
   AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
+  setup.opts.clock_hz = AdapterLines::clock_from(b.centre_hz);
   _helps.fill(setup.opts);
   auto made = std::make_unique<AnalogWatch>(setup, _picture, _gate, _cores_back);
-  _combiner.reset({b.fs, b.shift_hz});
+  _combiner.reset({b.fs, b.shift_hz, setup.opts.clock_hz});
   _repair.new_stream();
   _live_snr.restart();
   std::lock_guard<std::mutex> l(_m);

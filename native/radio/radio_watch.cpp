@@ -157,7 +157,7 @@ void Radio::take_diversity(const Bank &b) {
   const Diversity d = _diversity.load();
   if (d == _bank_diversity) return;
   _bank_diversity = d;
-  _combiner.reset({b.fs, b.shift_hz}, d == Diversity::Best);
+  _combiner.reset({b.fs, b.shift_hz, AdapterLines::clock_from(b.centre_hz)}, d == Diversity::Best);
   KP_LOGI("radio: video antennas %s", d == Diversity::Combine ? "A + B combined"
                                       : d == Diversity::Best  ? "the cleaner of A and B"
                                                               : "A only");

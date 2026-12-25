@@ -86,15 +86,15 @@ AntennaWeights::AntennaWeights(double fs, double carrier_hz) : _fs(fs / 1e6), _c
   _bins.a_group = static_cast<size_t>(size);
 }
 
-void AntennaWeights::next(const cf *a, const cf *b, size_t n) {
+void AntennaWeights::next(const cf *a, const cf *b, size_t n, const Lines &in_a, const Lines &in_b) {
   Sums s;
-  antenna_look::look(a, b, n, _bins, s.data());
+  antenna_look::look(a, b, n, in_a, in_b, _bins, s.data());
   looked(s);
 }
 #if defined(__aarch64__)
-void AntennaWeights::next(const uint8_t *a, const uint8_t *b, size_t n) {
+void AntennaWeights::next(const uint8_t *a, const uint8_t *b, size_t n, const Lines &in_a, const Lines &in_b) {
   Sums s;
-  antenna_look::look(a, b, n, _bins, s.data());
+  antenna_look::look(a, b, n, in_a, in_b, _bins, s.data());
   looked(s);
 }
 #endif

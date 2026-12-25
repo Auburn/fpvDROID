@@ -141,6 +141,9 @@ struct DecoderOpts {
   // for an int16 as a float, 1 for samples of -1 to 1, and a std::invalid_argument beyond those two. (Wrong, a PC shows
   // the picture all the same, and a core that counts in 16-bit floats (half_floats) may have none.)
   float full_scale = 2048;
+  // Where the clock of the adapter puts its line in the stream, Hz from the middle (adapter_lines.h: clock_from; 0: none),
+  // to be taken off one antenna's samples as they came. (The combiner takes it off each path itself.)
+  double clock_hz = 0;
   bool fields = true;          // true: every field, line-doubled (60/50 Hz, no combing); false: woven frames
   int std_force = 0;           // 0 auto, 1 NTSC, 2 PAL
   bool force_invert = false;   // only try sync at the high-frequency end

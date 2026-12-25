@@ -231,6 +231,45 @@ static void the_stream_cut_anywhere() {
   }
 }
 
+// What the adapter adds to one antenna's samples itself (adapter_lines.h), its DC line and its clock's, is taken off them:
+// of a faint carrier the same comes out with them in it as without, in whole banks and in calls of any length, wherever
+// the clock's line is and however large the samples are.
+static void the_adapters_lines_are_taken_off() {
+  struct Case {
+    double fs, clock_mhz, tuned;  // (the clock's line 6 or 7 MHz from the carrier: the halving leaves that in)
+    float full_scale = 2048;
+  };
+  for (const Case &c : {Case{40e6, 5, 12}, Case{40e6, 10, 4}, Case{40e6, -15, -8}, Case{20e6, 5, -2}, Case{20e6, -5, 2},
+                        Case{40e6, 10, 4, 32768}}) {
+    const size_t n = 60 * 8192;
+    auto x = carrier(c.fs, n, c.tuned, [&](size_t i) { return 1.5 * std::sin(2 * M_PI * 15.7e3 * static_cast<double>(i) / c.fs); });
+    for (cf &v : x) v *= static_cast<float>(20 / kSize);
+    auto with = x;
+    add_carrier(with, c.fs, c.clock_mhz, 3 / kSize);
+    for (cf &v : with) v += cf(6, -4);
+    for (auto *const samples : {&x, &with})
+      for (cf &v : *samples) v *= c.full_scale / 2048;
+    for (const bool whole : {true, false}) {
+      const auto run = [&](const std::vector<cf> &samples) {
+        DecoderOpts o;
+        o.channel_filter = false, o.half_floats = g_half, o.full_scale = c.full_scale, o.clock_hz = c.clock_mhz * 1e6;
+        FrontEnd fe(c.fs, c.tuned * 1e6, [](const Frame &) {}, o);
+        Random cuts{0x9e3779b97f4a7c15ull};
+        return demod(fe, samples, [&] { return whole ? size_t(8192) : size_t(1 + cuts.uniform() * 5000); });
+      };
+      const auto bare = run(x), d = run(with);
+      double sq = 0;
+      for (size_t i = d.size() / 2; i < d.size(); i++) sq += (double(d[i]) - bare[i]) * (double(d[i]) - bare[i]);
+      const double rms = std::sqrt(sq / static_cast<double>(d.size() - d.size() / 2));
+      const bool ok = d.size() == bare.size() && rms < 0.01;
+      CHECK(ok);
+      if (shown(ok))
+        std::printf("%2.0f MS/s, the clock's line at %+.0f MHz, full scale %.0f, calls of %s: %.6f MHz RMS from what comes without\n",
+                    c.fs / 1e6, c.clock_mhz, double(c.full_scale), whole ? "8192" : "any length", rms);
+    }
+  }
+}
+
 // The stream upside down (every Q negated, the tuning the other side) comes out as the negative, to the bit, in noise as
 // large as the carrier. But for a sample exactly half a turn from the one before it, which 16-bit floats have now and
 // then: that is half the rate, up or down.
@@ -559,6 +598,7 @@ int main() {
     a_tuning_between_the_tables_frequencies();
     a_moving_carrier_is_followed();
     the_stream_cut_anywhere();
+    the_adapters_lines_are_taken_off();
     a_carrier_at_the_dc_point();
     a_stream_upside_down();
     if (!in16) the_channel_filter_cut_anywhere<Lanes32>();
