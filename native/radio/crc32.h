@@ -4,40 +4,31 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #if defined(__aarch64__) && defined(__clang__) && defined(__linux__)
 #include <asm/hwcap.h>
 #include <sys/auxv.h>
+
+#include <cstring>
 #define KP_CRC32_ARM 1
 #endif
 
 namespace kp {
 
 namespace crc32_detail {
-// kTable[k][b]: byte b's share of the CRC, k bytes before the end of the eight taken at once.
-constexpr std::array<std::array<uint32_t, 256>, 8> make_table() {
-  std::array<std::array<uint32_t, 256>, 8> t{};
+constexpr std::array<uint32_t, 256> make_table() {
+  std::array<uint32_t, 256> t{};
   for (uint32_t b = 0; b < 256; b++) {
-    uint32_t c = b;
-    for (int i = 0; i < 8; i++) c = c & 1 ? c >> 1 ^ 0xEDB88320u : c >> 1;
-    t[0][b] = c;
+    t[b] = b;
+    for (int i = 0; i < 8; i++) t[b] = t[b] & 1 ? t[b] >> 1 ^ 0xEDB88320u : t[b] >> 1;
   }
-  for (size_t k = 1; k < 8; k++)
-    for (size_t b = 0; b < 256; b++) t[k][b] = t[k - 1][b] >> 8 ^ t[0][t[k - 1][b] & 255];
   return t;
 }
 inline constexpr auto kTable = make_table();
 
-// c: the CRC's register (the CRC's complement); little-endian, as every machine this runs on is.
+// c: the CRC's register (the CRC's complement). A byte at a time: only the PC's tools and tests come here, and a phone
+// whose CPU has no instruction for it.
 inline uint32_t by_table(uint32_t c, const uint8_t *p, size_t n) {
-  for (; n >= 8; p += 8, n -= 8) {
-    uint64_t v;
-    std::memcpy(&v, p, 8);
-    v ^= c;
-    c = 0;
-    for (size_t k = 0; k < 8; k++) c ^= kTable[7 - k][v >> (8 * k) & 255];
-  }
-  for (; n; p++, n--) c = c >> 8 ^ kTable[0][(c ^ *p) & 255];
+  for (; n; p++, n--) c = c >> 8 ^ kTable[(c ^ *p) & 255];
   return c;
 }
 

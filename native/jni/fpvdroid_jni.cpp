@@ -1,6 +1,7 @@
 // fpvDROID JNI: the Kotlin app's view of the radio and the screen (com.fpvdroid.app.Native).
 #include <android/log.h>
 #include <android/native_window_jni.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <unistd.h>
 
@@ -317,10 +318,14 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPreview(JNIEnv *, jclass,
   g_screen->set_preview(Preview{Rect{static_cast<float>(left), static_cast<float>(top), w, h}, std::max(0.f, radius)});
 }
 
-// fd: the file the samples go into, from where it stands (-1: PREFIX.pk48; Radio::record).
+// fd: the file the samples go into, from where it stands (-1: PREFIX.pk48; Radio::record). The radio has a descriptor of
+// its own: the app may close this one at once.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_record(JNIEnv *env, jclass, jdouble seconds, jstring prefix, jint fd) {
   const std::string p = jstring_of(env, prefix);
-  if (g_radio) g_radio->record(seconds, p, fd);
+  if (!g_radio) return;
+  if (fd < 0) return g_radio->record(seconds, p);
+  const int own = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+  g_radio->record(seconds, p, Recording::File(own >= 0 ? fdopen(own, "wb") : nullptr));
 }
 
 // How the IQ recording stands (Radio::recording_json), polled by the app's IQ capture, the radio open or not.

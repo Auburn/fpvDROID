@@ -9,7 +9,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileOutputStream
-import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
@@ -32,9 +31,9 @@ class CaptureZipTest {
             val zip = CaptureZip("rec-1.pk48", file.fd)
             FileOutputStream(file.fd).write(written)   // the radio, from where the file stands
             zip.end(samples.size.toLong(), crc(samples), listOf(
-                "rec-1.json" to { out: OutputStream -> out.write("{}\n".toByteArray()) },
-                "rec-1.seq" to { _: OutputStream -> },
-                "rec-1-log.txt" to { out: OutputStream -> for (c in log.chunked(7)) out.write(c.toByteArray()) }))
+                CaptureZip.Part("rec-1.json") { out -> out.write("{}\n".toByteArray()) },
+                CaptureZip.Part("rec-1.seq") {},
+                CaptureZip.Part("rec-1-log.txt") { out -> for (c in log.chunked(7)) out.write(c.toByteArray()) }))
         }
         return f
     }

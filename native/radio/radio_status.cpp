@@ -114,7 +114,7 @@ std::string Radio::recording_json() {
   o << "{\"waiting\":" << jstr(p.waiting) << ",\"busy\":" << jstr(p.busy) << ",\"done_s\":" << num(p.done_s)
     << ",\"total_s\":" << num(p.total_s) << ",\"writing_out\":" << (p.writing_out ? "true" : "false")
     << ",\"written\":" << num(p.written) << ",\"last\":" << jstr(p.last) << ",\"last_end\":\""
-    << Recording::name(p.last_end) << "\",\"last_bytes\":" << p.last_bytes << ",\"last_crc32\":" << p.last_crc << "}";
+    << Recording::name(p.last_end) << "\"}";
   return o.str();
 }
 

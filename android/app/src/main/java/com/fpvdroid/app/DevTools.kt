@@ -7,7 +7,6 @@ import com.fpvdroid.app.RecordingProgress.End
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
-import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,8 +71,7 @@ data class Series(val seconds: Double, val nth: Int = 1, val goesOn: Boolean = t
  * The radio's IQ recordings as [Engine.recording] says them (native/radio/recording.h, Recording::Progress), each by
  * its prefix (a path without endings; "": none): the request [waiting] for a watch's samples, the one under way
  * ([busy]) [doneS] of [totalS] seconds in, or [writingOut] the rest of it with [written] of it (0..1) written, and the
- * last one to end ([last]) and how ([lastEnd]), with its samples' length and CRC-32 as a .zip has it ([lastBytes],
- * [lastCrc]).
+ * last one to end ([last]) and how ([lastEnd]).
  */
 class RecordingProgress(o: JSONObject) {
     enum class End { NONE, WHOLE, CUT, FAILED }
@@ -86,27 +84,25 @@ class RecordingProgress(o: JSONObject) {
     val written = o.optDouble("written", 0.0)
     val last: String = o.optString("last")
     val lastEnd = End.entries.firstOrNull { it.name.equals(o.optString("last_end"), ignoreCase = true) } ?: End.NONE
-    val lastBytes = o.optLong("last_bytes")
-    val lastCrc = o.optLong("last_crc32")
 }
 
 /**
  * The Signal tab's Developer options, the app's side: an IQ capture, and the logs, each saved to [DevFolder.PATH].
  *
- * A capture is the radio's debug recording ([Engine.record]: its samples, PREFIX.seq and PREFIX.json): the next
+ * A capture is the radio's debug recording ([Engine.record]: its samples, NAME.seq and NAME.json): the next
  * seconds of the watched channel's samples, both antennas, as they come off the adapter, packed losslessly as
  * wifi-sdr's pk48 while they come (1.6 to 3.3 times smaller than the 320 MB a second of them at 40 MS/s; zip's own
  * deflate took 20 to 28 s for 5 s of capture and left it a fifth bigger). The radio writes the samples straight into
- * the capture's one file, PREFIX.zip in [DevFolder.PATH] ([CaptureZip]), which other apps do not see before it is
+ * the capture's one file, NAME.zip in [DevFolder.PATH] ([CaptureZip]), which other apps do not see before it is
  * whole, and its .seq and .json into the app's own folder ([dataDir]); it leaves out of the recording what the phone
  * cannot store as fast as it comes (native/radio/recording.h), the live picture going on. The activity has this follow
  * the radio's recording at each refresh ([poll]), whatever the adapter is doing: one is cut short by the adapter
- * closing. Once it has ended, a worker ends the zip ([save]): behind the samples the .json (in wifi-sdr's keys for
- * pk48: kp_replay and hdz_replay read it, and wifi-sdr's tools), the .seq and the logs ([AppLogs]). One at a time; or
- * a series of them, one after another until [stopCapture], each asked for [PAUSE_S] after the one before is wholly
- * saved, so that none is taken while the phone is still storing another. A series also ends with a capture that could
- * not be made or saved (no room left, say); one cut short by the adapter closing is saved and the series goes on, the
- * next waiting for the adapter to be back.
+ * closing. Once it has ended, a worker ends the zip ([CaptureFiles.save]): behind the samples the .json (in
+ * wifi-sdr's keys for pk48: kp_replay and hdz_replay read it, and wifi-sdr's tools), the .seq and the logs
+ * ([AppLogs]). One at a time; or a series of them, one after another until [stopCapture], each asked for [PAUSE_S]
+ * after the one before is wholly saved, so that none is taken while the phone is still storing another. A series also
+ * ends with a capture that could not be made or saved (no room left, say); one cut short by the adapter closing is
+ * saved and the series goes on, the next waiting for the adapter to be back.
  *
  * Saving the logs puts one text file there ([AppLogs]): the app's log, Android's log of the app, and what phone,
  * version and settings they are of.
@@ -127,17 +123,7 @@ internal class DevTools(
     private val offUi = OffUi(ui)
 
     // ------------------------------------------------------------------------------------------ IQ capture
-    /** A capture asked of the radio: its files' [prefix] (a path without endings), and its .zip, which the radio writes
-     * the samples into. */
-    private class Making(val prefix: String, val file: DevFolder.NewFile, val zip: CaptureZip) {
-        val name = File(prefix).name
-        /** What the radio writes beside the samples. */
-        val json = File("$prefix.json")
-        val seq = File("$prefix.seq")
-    }
-
-    private var making: Making? = null  // the capture asked for, until the radio's recording of it ends
-    private var takenBack = false       // the one being made ready for the radio is not wanted any more
+    private var making: CaptureFiles? = null  // the capture under way, until the radio's recording of it ends
     private var captureState: CaptureState = CaptureState.Idle
     private val names = HashSet<String>()  // the captures' so far
     private var overAt = 0L             // when the last capture was over, saved or not (elapsedRealtime)
@@ -169,44 +155,27 @@ internal class DevTools(
         val stamp = "rec-${stamp()}"
         val name = generateSequence(1) { it + 1 }.map { if (it == 1) stamp else "$stamp-$it" }.first { it !in names }
         names += name
-        takenBack = false
         captureState = CaptureState.Waiting(name)
         engine.log("dev: IQ capture of ${seconds.toInt()} s -> $name" + (series?.let { ", number ${it.nth} of a series" } ?: ""))
-        var why = ""
-        offUi.run<Making?>("IQ capture file", {
-            val file = shelf.create("$name.zip", "application/zip")
-            try {
-                Making(File(dir, name).absolutePath, file, CaptureZip("$name.pk48", file.file.fileDescriptor))
-            } catch (e: Exception) {
-                file.discard()
-                throw e
-            }
-        }, { e ->
-            engine.log("dev: no $name.zip ($e)")
-            why = e.message ?: e.toString()
-            null
-        }) { ready ->
-            when {
-                ready == null -> over(CaptureState.Failed(res.getString(R.string.dev_capture_not_saved, why)))
-                takenBack -> drop(ready, CaptureState.Idle)
-                else -> {
-                    making = ready
-                    engine.record(seconds, ready.prefix, ready.file.file)
-                }
-            }
+        val m = CaptureFiles(shelf, dir, name)
+        making = m
+        offUi.run("IQ capture file", { Result.success(m.begin()) }, { Result.failure(it) }) { begun ->
+            if (making === m) begun.fold({ samples ->
+                m.asked = true
+                engine.record(seconds, m.prefix, samples)
+            }) { e -> drop(m, notSaved(name, e)) }
         }
     }
 
     /**
      * No more captures: a series ends with the one under way, which runs to its end and is saved. One still waiting for
-     * samples is taken back: [poll] says so, or that the radio had begun it already.
+     * samples is taken back: if the radio has been asked for it, [poll] says so, or that the radio had begun it already.
      */
     fun stopCapture() {
         series = series?.copy(goesOn = false)
         if (captureState !is CaptureState.Waiting) return
         engine.log("dev: IQ capture taken back")
-        if (making == null) takenBack = true   // (the radio has not been asked for it yet)
-        else engine.record(0.0, "")
+        making?.let { if (it.asked) engine.record(0.0, "") else drop(it, CaptureState.Idle) }
     }
 
     /**
@@ -215,6 +184,7 @@ internal class DevTools(
      */
     fun poll() {
         val m = making ?: return goOn()
+        if (!m.asked) return   // (its zip is being begun)
         val rec = try {
             RecordingProgress(JSONObject(engine.recording()))
         } catch (e: JSONException) {
@@ -223,7 +193,7 @@ internal class DevTools(
         when (m.prefix) {
             rec.last ->
                 if (rec.lastEnd == End.FAILED) drop(m, CaptureState.Failed(res.getString(R.string.dev_capture_not_written)))
-                else save(m, rec.lastBytes, rec.lastCrc)
+                else save(m)
             rec.busy -> captureState =
                 if (rec.writingOut) CaptureState.WritingOut(m.name, rec.written)
                 else CaptureState.Capturing(m.name, rec.doneS, rec.totalS)
@@ -248,45 +218,27 @@ internal class DevTools(
     }
 
     /** Nothing of [m] is kept, and that is [how] the capture is over. */
-    private fun drop(m: Making, how: CaptureState) {
+    private fun drop(m: CaptureFiles, how: CaptureState) {
         making = null
         over(how)
-        offUi.run("IQ capture dropped", { m.file.discard() }, { e -> engine.log("dev: ${m.name}.zip not deleted ($e)") }) {}
+        offUi.run("IQ capture dropped", m::drop, { e -> engine.log("dev: ${m.name}.zip not deleted ($e)") }) {}
     }
 
-    /**
-     * The radio has written all of [m]'s samples into its zip, [bytes] of them with the CRC-32 [crc]: the zip ended and
-     * published, off the UI thread, and the radio's own files beside it deleted. If that fails, nothing is kept.
-     */
-    private fun save(m: Making, bytes: Long, crc: Long) {
+    /** The radio has written all of [m]: it is saved, off the UI thread. */
+    private fun save(m: CaptureFiles) {
         making = null
         captureState = CaptureState.Saving(m.name)
-        val zipName = "${m.name}.zip"
         offUi.run<CaptureState>("IQ capture save", {
-            try {
-                // the radio's own account of it (recording.h): its samples, its banks, whether it was cut short, the
-                // banks it left out
-                val meta = JSONObject(m.json.readText())
-                val whole = !meta.optBoolean("cut_short")
-                val leftOut = meta.optLong("left_out")
-                val rest = listOf(m.json, m.seq).filter { it.exists() }
-                    .map { f -> f.name to { out: OutputStream -> f.inputStream().use { it.copyTo(out) }; Unit } }
-                m.zip.end(bytes, crc, rest + ("${m.name}-log.txt" to { out -> AppLogs.write(context, settings, logFile, out) }))
-                val size = m.file.publish()
-                engine.log("dev: $zipName saved to ${DevFolder.PATH}, ${size / 1_000_000} MB" +
-                    (if (whole) "" else ", cut short") + if (leftOut > 0) ", $leftOut banks left out" else "")
-                CaptureState.Saved(zipName, size, whole, leftOutPercent(meta))
-            } catch (e: Exception) {
-                m.file.discard()
-                throw e
-            } finally {
-                m.json.delete()
-                m.seq.delete()
+            m.save { out -> AppLogs.write(context, settings, logFile, out) }.also {
+                engine.log("dev: ${it.name} saved to ${DevFolder.PATH}, ${it.bytes / 1_000_000} MB" +
+                    (if (it.whole) "" else ", cut short") + if (it.leftOutPercent > 0) ", ${it.leftOutPercent}% left out" else "")
             }
-        }, { e ->
-            engine.log("dev: $zipName not saved ($e)")
-            CaptureState.Failed(res.getString(R.string.dev_capture_not_saved, e.message ?: e.toString()))
-        }) { over(it) }
+        }, { e -> notSaved(m.name, e) }) { over(it) }
+    }
+
+    private fun notSaved(name: String, e: Throwable): CaptureState {
+        engine.log("dev: $name.zip not saved ($e)")
+        return CaptureState.Failed(res.getString(R.string.dev_capture_not_saved, e.message ?: e.toString()))
     }
 
     // ------------------------------------------------------------------------------------------ logs

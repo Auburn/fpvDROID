@@ -1,11 +1,11 @@
 package com.fpvdroid.app
 
+import java.io.ByteArrayOutputStream
 import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.FileChannel
 import java.time.LocalDateTime
 import java.util.zip.CRC32
 import java.util.zip.CheckedOutputStream
@@ -14,41 +14,40 @@ import java.util.zip.DeflaterOutputStream
 
 /**
  * An IQ capture's .zip, made in [file] as the capture is recorded: its first entry, [first], is the samples, which the
- * radio writes into the file itself (native/radio/recording.h, [Engine.record]), stored as they are, behind the header
- * put there now. [end] fills that header in and puts the small entries and the zip's index behind them. So the
- * gigabytes are written once. ZipOutputStream cannot: every byte of an entry has to go through it, which took a second
- * copy of the recording, made once it had ended; that filled the phone's storage queue, and an app that had to read
- * code of its own back from there stood still meanwhile (an LG G7's menu stayed up over the full-screen picture until
- * the save was over, 2026-12-24).
+ * radio writes into the file itself (native/radio/recording.h, [Engine.record]), stored as they are, from where the
+ * file stands once this is made: behind the room for their header. [end] writes that header, the small entries behind
+ * the samples, and the zip's index. So the gigabytes are written once. ZipOutputStream cannot: every byte of an entry
+ * has to go through it, which took a second copy of the recording, made once it had ended; that filled the phone's
+ * storage queue, and an app that had to read code of its own back from there stood still meanwhile (an LG G7's menu
+ * stayed up over the full-screen picture until the save was over, 2026-12-24).
  */
-internal class CaptureZip(first: String, file: FileDescriptor) {
-    /** [at]: where its header is. [size], [packed] and [crc]: known once it is written. */
-    private class Entry(name: String, val at: Long, val method: Int) {
-        val name = name.toByteArray()
-        var crc = 0L
-        var packed = 0L
-        var size = 0L
-        val bodyAt get() = at + HEADER_BYTES + name.size
-    }
+internal class CaptureZip(private val first: String, file: FileDescriptor) {
+    /** One of the small entries: its [name], and what writes it. */
+    class Part(val name: String, val write: (OutputStream) -> Unit)
+
+    /** An entry as its header and its line in the index have it; [at]: where its header is. */
+    private class Entry(val name: ByteArray, val at: Long, val method: Int, val crc: Long, val packed: Long, val size: Long)
 
     private val out = FileOutputStream(file)   // (the file is its owner's to close)
-    private val channel: FileChannel = out.channel
+    private val channel = out.channel
     private val made = LocalDateTime.now()
-    private val samples = begin(first, STORED)
+    private val samplesAt = HEADER_BYTES + first.toByteArray().size.toLong()
+
+    init {
+        channel.position(samplesAt)
+    }
 
     /**
      * The samples are written, [bytes] of them with the CRC-32 [crc] (whatever is behind them is not theirs: a write
-     * that failed partway): [rest] behind them, each entry's name and what writes it, and the index. The zip is whole
-     * then.
+     * that failed partway): their header, [rest] behind them, and the index. The zip is whole then.
      */
-    fun end(bytes: Long, crc: Long, rest: List<Pair<String, (OutputStream) -> Unit>>) {
+    fun end(bytes: Long, crc: Long, rest: List<Part>) {
         check(bytes <= MOST_BYTES) { "$bytes bytes are too many for a .zip" }   // (a capture's most is 3.2 GB)
-        samples.crc = crc
-        samples.packed = bytes
-        samples.size = bytes
-        fillIn(samples)
-        channel.position(samples.bodyAt + bytes)
-        val entries = listOf(samples) + rest.map { (name, write) -> add(name, write) }
+        val samples = Entry(first.toByteArray(), 0, STORED, crc, bytes, bytes)
+        channel.position(0)
+        header(samples)
+        channel.position(samplesAt + bytes)
+        val entries = listOf(samples) + rest.map(::deflated)
         val indexAt = channel.position()
         for (e in entries) put(INDEX_BYTES + e.name.size) {
             putInt(0x02014b50).putShort(VERSION)
@@ -64,46 +63,24 @@ internal class CaptureZip(first: String, file: FileDescriptor) {
         channel.truncate(channel.position())
     }
 
-    /** An entry [name] from here on: its header, still without what is known only once it is written. */
-    private fun begin(name: String, method: Int) =
-        Entry(name, channel.position(), method).also { e -> put(HEADER_BYTES + e.name.size) { header(e) } }
-
-    /** ... deflated, [write] giving its bytes. */
-    private fun add(name: String, write: (OutputStream) -> Unit): Entry {
-        val e = begin(name, DEFLATED)
+    /** [part] written here, deflated: in memory first (the log, the biggest, is a few MB then), for its header has its
+     * sizes and comes before it. */
+    private fun deflated(part: Part): Entry {
+        val sum = CRC32()
+        val packed = ByteArrayOutputStream()
         val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)   // (without zlib's own header: a zip has none)
         try {
-            val sum = CRC32()
-            val packed = DeflaterOutputStream(out, deflater, 1 shl 16)
-            val body = CheckedOutputStream(packed, sum).buffered()
-            write(body)
-            body.flush()
-            packed.finish()
-            e.crc = sum.value
-            e.size = deflater.bytesRead
-            e.packed = channel.position() - e.bodyAt
+            CheckedOutputStream(DeflaterOutputStream(packed, deflater), sum).buffered().use(part.write)
+            val e = Entry(part.name.toByteArray(), channel.position(), DEFLATED, sum.value, packed.size().toLong(), deflater.bytesRead)
+            header(e)
+            packed.writeTo(out)
+            return e
         } finally {
             deflater.end()
         }
-        fillIn(e)
-        return e
     }
 
-    private fun fillIn(e: Entry) {
-        val b = bytes(HEADER_BYTES + e.name.size) { header(e) }
-        var at = e.at
-        while (b.hasRemaining()) at += channel.write(b, at)
-    }
-
-    private fun put(size: Int, fill: ByteBuffer.() -> Unit) {
-        val b = bytes(size, fill)
-        while (b.hasRemaining()) channel.write(b)
-    }
-
-    private fun bytes(size: Int, fill: ByteBuffer.() -> Unit): ByteBuffer =
-        ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply(fill).apply { flip() }
-
-    private fun ByteBuffer.header(e: Entry) {
+    private fun header(e: Entry) = put(HEADER_BYTES + e.name.size) {
         putInt(0x04034b50)
         described(e)
         put(e.name)
@@ -117,6 +94,9 @@ internal class CaptureZip(first: String, file: FileDescriptor) {
         putShort((t.year - 1980 shl 9 or (t.monthValue shl 5) or t.dayOfMonth).toShort())
         putInt(e.crc.toInt()).putInt(e.packed.toInt()).putInt(e.size.toInt()).putShort(e.name.size.toShort()).putShort(0)
     }
+
+    private fun put(size: Int, fill: ByteBuffer.() -> Unit) =
+        out.write(ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply(fill).array())
 
     companion object {
         /** The most the samples may take: without the zip64 extension sizes and places are 32 bits (and the log and the

@@ -3,10 +3,11 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
-#include <utility>
 
 namespace kp {
 
@@ -14,13 +15,15 @@ namespace kp {
 // losslessly as wifi-sdr's pk48 (capture_pack.h). Then PREFIX.json beside it, in the keys wsdr_probe writes for pk48
 // (wifi-sdr's README, "Recording format"), which kp_replay reads the rate and the centre from, on one line:
 //   {"format":"pk48","sample_rate":40000000,"centre_hz":5770000000,"shift_hz":-1000000,"samples":40000000,
-//    "source":"fpvDROID watch","gain_db":15,"pk48":"PREFIX.pk48","path":"ab","dma":4,"seq":"PREFIX.seq",
-//    "bank_samples":8192,"left_out":0}
-// (the names without the folder: the files are beside it; the .pk48 may be in a file the caller gives instead, where
-// it is an entry of a .zip: request()). samples: the instants the .pk48 holds (its last bank is
-// filled out with zeros); bank_samples: its banks'. And PREFIX.seq: the number of every bank in it (BankMeta::seq,
-// 4 bytes each as the machine has them), so that the recording shows where the stream lost banks while it was made:
-// their samples are not in it, and the numbers step over them (a number going back: the stream restarted).
+//    "source":"fpvDROID watch","gain_db":15,"pk48":"PREFIX.pk48","pk48_bytes":196608016,
+//    "pk48_crc32":3421780262,"path":"ab","dma":4,"seq":"PREFIX.seq","bank_samples":8192,"left_out":0}
+// (the names without the folder: the files are beside it; the .pk48 may be in a file the caller gives instead:
+// request()). samples: the instants the .pk48 holds (its last bank is filled out with zeros); bank_samples: its
+// banks'; pk48_bytes, pk48_crc32: its length and its CRC-32 as a .zip has it (crc32.h), of what was written whole (a
+// write that failed partway may have left more behind it in a file given). And PREFIX.seq: the number of every bank in
+// it (BankMeta::seq, 4 bytes each as the machine has them), so that the recording shows where the stream lost banks
+// while it was made: their samples are not in it, and the numbers step over them (a number going back: the stream
+// restarted).
 // kp_replay and hdz_replay --seq stand placeholders in for the lost banks, as the app's watches do.
 //
 // Three threads share the work, so that the DSP thread never waits for the storage. 320 MB a second of words at
@@ -43,8 +46,8 @@ namespace kp {
 //    the same file, unmarked); its gain is the one the receiver had last been given when the last bank came.
 //  - A request made while a recording is under way (its file still being written) waits for it to end. Of several
 //    waiting, the last counts, and seconds <= 0 takes back the one waiting.
-//  - PREFIX.pk48 cannot be opened, or the file given is none: the request is dropped (logged). PREFIX.seq cannot: none, and the .json does not
-//    name one. A write that fails: the banks from there on are left out.
+//  - PREFIX.pk48 cannot be opened, or the file given is none: the request is dropped (logged). PREFIX.seq cannot:
+//    none, and the .json does not name one. A write that fails: the banks from there on are left out.
 //  - close() (the radio closing, and the destructor): a recording cut short keeps what was taken, and its .json says
 //    so: ...,"cut_short":true} (its gain the one of the last bank taken). A request still waiting stays for the next
 //    watch. It does not wait for what is held in memory to be written out (seconds of it, where the storage is slow):
@@ -53,8 +56,8 @@ namespace kp {
 //
 // progress() says how the recordings stand, for the app (Radio::recording_json, the Signal tab's IQ capture): the
 // request waiting, the recording under way and how far it has got (its seconds of the stream taken; then, once all
-// are, the share of them written out), and how the last one ended, with the .pk48's length and CRC-32. A recording is
-// under way until its files are written and closed.
+// are, the share of them written out), and how the last one ended. A recording is under way until its files are
+// written and closed.
 //
 // request() and progress() are for any thread; bank() and close() are the DSP thread's (close() once it has stopped).
 class Recording {
@@ -87,26 +90,13 @@ public:
     double written = 0;              // ... the share of what was taken that is written out (0..1)
     std::string last;                // the last recording to end ("": none yet)
     End last_end = End::None;        // ... and how
-    uint64_t last_bytes = 0;         // ... its .pk48's bytes (a write that failed partway leaves others behind them)
-    uint32_t last_crc = 0;           // ... and their CRC-32, as a .zip has it (crc32.h)
   };
 
-  // A file open for writing, closed with this (-1: none).
-  class File {
-  public:
-    File() = default;
-    explicit File(int fd) : _fd(fd) {}
-    File(File &&o) noexcept : _fd(std::exchange(o._fd, -1)) {}
-    File &operator=(File &&o) noexcept {
-      std::swap(_fd, o._fd);
-      return *this;
-    }
-    ~File();
-    int fd() const { return _fd; }
-
-  private:
-    int _fd = -1;
+  // A file open for writing, closed with this.
+  struct Close {
+    void operator()(std::FILE *f) const { std::fclose(f); }
   };
+  using File = std::unique_ptr<std::FILE, Close>;
 
   // The tests' own limits: raw_bytes, the most of the words queued; packed_bytes, the packed budget (0: half of the
   // phone's free memory, as above).
@@ -115,11 +105,11 @@ public:
   Recording(const Recording &) = delete;
   Recording &operator=(const Recording &) = delete;
 
-  // Save the next `seconds` of the watch as PREFIX.pk48 and the rest (prefix: a path without the extension). fd >= 0:
-  // the .pk48 goes into that file instead, from where it stands (the recording takes a descriptor of its own: the
-  // caller may close its own at once): the app's IQ capture has it written straight into its .zip (CaptureZip.kt), so
-  // that no second copy of gigabytes is made afterwards.
-  void request(double seconds, const std::string &prefix, int fd = -1);
+  // Save the next `seconds` of the watch as PREFIX.pk48 and the rest (prefix: a path without the extension). `into`:
+  // the .pk48 goes into that file instead, from where it stands (one that could not be opened, null: the recording
+  // fails as it would for a PREFIX.pk48 that cannot be): the app's IQ capture has it written straight into its .zip
+  // (CaptureZip.kt), so that no second copy of gigabytes is made afterwards.
+  void request(double seconds, const std::string &prefix, std::optional<File> into = {});
   // A watched bank: s, its stream; seq, its number in the stream; words, its n instants as the stream gave them, a
   // 64-bit LA word each (capture_pack.h).
   void bank(const Stream &s, uint32_t seq, const uint8_t *words, size_t n);
@@ -130,10 +120,9 @@ public:
 private:
   class Take;  // one recording: its files, its queues, its packer and writer (recording.cpp)
   struct Request {
-    double seconds = 0;  // (0: none)
+    double seconds = 0;  // (0 or less: none)
     std::string prefix;
-    bool given = false;  // the .pk48 goes into `file` ...
-    File file;           // ... (none: it could not be taken)
+    std::optional<File> into;  // the file the .pk48 goes into (nullopt: PREFIX.pk48)
   };
   bool begin(const Stream &s, size_t bank);
 

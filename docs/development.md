@@ -285,12 +285,13 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   the request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
   adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
   The zip (`CaptureZip.kt`) is begun before the radio is asked for the recording: a file in Download/fpvDROID that
-  other apps do not see yet (MediaStore's `IS_PENDING`), with the header of its first entry, `NAME.pk48`, stored. The
-  radio is given that file and writes the samples behind the header, with their CRC-32 (`native/radio/crc32.h`: the
-  CPU's own instruction where it has one). Once the recording has ended (written out), a worker fills the header in,
+  other apps do not see yet (MediaStore's `IS_PENDING`), with room for the header of its first entry, `NAME.pk48`,
+  stored. The radio is given that file, writes the samples behind that room, and counts their CRC-32 as it goes
+  (`native/radio/crc32.h`: with the CPU's own instruction where it has one), which its `.json` then says with their
+  length (`"pk48_bytes"`, `"pk48_crc32"`). Once the recording has ended (written out), a worker writes the header,
   puts the `.json` (in the keys `wsdr_probe` writes for pk48: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's
   `bank_samples` and `samples`, the last bank being filled out), the `.seq` (these two come from the app's own folder)
-  and the logs behind the samples, then the zip's index, and publishes the file. So the samples are written once. Up
+  and the logs behind the samples, then the zip's index, and publishes the file (`CaptureFiles.kt`). So the samples are written once. Up
   to 1.2.2 the recording went into the app's folder, and the zip was a second copy of it, made once it had ended: 7 to
   29 s for 1.3 to 2.4 GB on the LG G7 (2026-12-24), with the storage's queue so full that whatever else had to read or
   write waited behind it, up to 16 s for one of Android's own files. The app was among them: the code that closes the
@@ -304,7 +305,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   A capture asked for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then
   Cancel takes it back (one the radio has already begun runs to its end). It is not begun without room for the
   recording unpacked at the sample rate set and 200 MB more. One that fails, or that the app is closed during, leaves
-  no zip behind (one that Android kills the app during does: a hidden, unfinished file, which Android clears away in time).
+  no zip behind (one that Android kills the app during does: a hidden, unfinished file, which Android clears away in
+  time); the `.json` and `.seq` that the radio ends after the app has closed go when the next capture begins.
 
   With **Repeat captures** on, Capture begins a series (`DevTools.kt`): each capture is asked for 2 s after the one
   before is saved, which is when its zip is published and its bytes are on the storage (`DevFolder.kt` syncs the file:

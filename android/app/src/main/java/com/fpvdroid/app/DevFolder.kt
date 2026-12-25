@@ -23,7 +23,7 @@ interface DevFolder {
     fun put(name: String, mime: String, write: (OutputStream) -> Unit): Long {
         val new = create(name, mime)
         try {
-            write(FileOutputStream(new.file.fileDescriptor))
+            write(FileOutputStream(new.descriptor.fileDescriptor))
             return new.publish()
         } catch (e: Throwable) {
             new.discard()
@@ -34,9 +34,9 @@ interface DevFolder {
     /** A new file there named [name], of type [mime], open for writing: other apps see it once it is published. */
     fun create(name: String, mime: String): NewFile
 
-    /** One of the two ends it, and closes [file]. */
+    /** [publish] or [discard] ends it, and closes [descriptor]. */
     interface NewFile {
-        val file: ParcelFileDescriptor
+        val descriptor: ParcelFileDescriptor
         /** All there is of it: visible to other apps. Its bytes, all of them on the phone's storage by then, none still
          * to be written from Android's cache. If this throws, the file is still to be [discard]ed. */
         fun publish(): Long
@@ -65,18 +65,18 @@ private class PhoneDevFolder(private val context: Context) : DevFolder {
             throw e
         }
         return object : DevFolder.NewFile {
-            override val file = open
+            override val descriptor = open
 
             override fun publish(): Long {
-                file.fileDescriptor.sync()   // (throws where the storage has not taken all of it)
-                val bytes = file.statSize
-                file.close()
+                descriptor.fileDescriptor.sync()   // (throws where the storage has not taken all of it)
+                val bytes = descriptor.statSize
+                descriptor.close()
                 shared.publish()
                 return bytes
             }
 
             override fun discard() {
-                file.close()
+                descriptor.close()
                 shared.discard()
             }
         }

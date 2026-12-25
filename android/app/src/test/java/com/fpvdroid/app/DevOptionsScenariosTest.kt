@@ -229,11 +229,14 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
     fun aCaptureTakenBackBeforeItsZipIsBegunIsNeverAskedFor() {
         running()
         openDevOptions()
-        // (one press after the other, before anything brought back to the UI thread is looked at)
-        control(R.string.dev_capture).performClick()
-        control(R.string.dev_capture).performClick()
-        waitForWords(R.string.dev_capture, "taken back") { it == str(R.string.dev_capture_detail) }
-        waitUntil("its zip gone") { folder.open.isEmpty() }
+        val begun = java.util.concurrent.CountDownLatch(1)
+        folder.slowToCreate = begun
+        click(pill(R.string.dev_capture_button))
+        click(pill(R.string.cancel))
+        assertEquals(str(R.string.dev_capture_detail), words(R.string.dev_capture))   // at once
+        begun.countDown()
+        waitUntil("the zip begun, and gone") { folder.created == 1 && folder.open.isEmpty() }
+        advance(300)
         assertEquals(0, askedFor())
         assertTrue(folder.files.isEmpty())
     }
@@ -250,17 +253,45 @@ class DevOptionsScenariosTest : MenuScenarioSteps() {
         assertTrue(control(R.string.dev_capture).isEnabled)
     }
 
-    /** The app closed for good during a capture: nothing of its zip is left on the phone. */
+    /** The app closed for good during a capture: nothing of its zip is left on the phone, nor, from the next capture on,
+     * what the radio wrote beside it, which it ends only as it closes, after the app. */
     @Test
     fun aCaptureUnderWayWhenTheAppClosesLeavesNothing() {
         running()
         openDevOptions()
         click(pill(R.string.dev_capture_button))
-        asked()
+        val name = File(asked()).name
         fake.recordingRuns(doneS = 1.0)
         advance(300)
+        val dir = activity.dataDir()
+        // not a capture's of now: the "record" debug extra's, and one that 1.2.2 kept
+        val kept = listOf("rec-134602.json", "rec-20261224-120000.pk48", "rec-20261224-120000.json").map { File(dir, it) }
+        kept.forEach { it.writeText("x") }
         controller.pause().stop().destroy()
         waitUntil("its zip gone") { folder.open.isEmpty() }
+        assertTrue(folder.files.isEmpty())
+        settle()
+
+        running()
+        openDevOptions()
+        click(pill(R.string.dev_capture_button))
+        asked()
+        assertTrue(dir.listFiles()!!.none { it.name.startsWith(name) })
+        assertTrue(kept.all { it.delete() })
+    }
+
+    /** The app closed for good while a capture's zip was still being begun: it goes once it has been. */
+    @Test
+    fun aCaptureWhoseZipIsBeingBegunWhenTheAppClosesLeavesNothing() {
+        running()
+        openDevOptions()
+        val begun = java.util.concurrent.CountDownLatch(1)
+        folder.slowToCreate = begun
+        control(R.string.dev_capture).performClick()
+        controller.pause().stop().destroy()
+        begun.countDown()
+        waitUntil("the zip begun, and gone") { folder.created == 1 && folder.open.isEmpty() }
+        assertEquals(0, askedFor())
         assertTrue(folder.files.isEmpty())
     }
 

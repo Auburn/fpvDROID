@@ -405,8 +405,7 @@ class FakeEngine : Engine, Recorder {
     // samples' files, and ends it; [close] cuts it short, as the radio's closing does)
     private var recAsked: Pair<Double, String>? = null   // seconds, prefix
     private var recInto: ParcelFileDescriptor? = null    // the file its samples go into (null: PREFIX.pk48)
-    private var recBytes = 0L
-    private val recCrc = java.util.zip.CRC32()
+    private var recSamples = ByteArray(0)                // ... those of the recording under way
     /** The prefix of the request waiting for samples (null: none). */
     val recordingAsked: String? @Synchronized get() = recAsked?.second
     private var recBusy = ""
@@ -434,9 +433,7 @@ class FakeEngine : Engine, Recorder {
         java.io.File("$prefix.seq").writeBytes(b)
         // (into the file it was given from where that stands, as the radio does)
         recInto?.let { java.io.FileOutputStream(it.fileDescriptor).write(b) } ?: java.io.File("$prefix.pk48").writeBytes(b)
-        recBytes = bytes.toLong()
-        recCrc.reset()
-        recCrc.update(b)
+        recSamples = b
     }
 
     /**
@@ -459,7 +456,8 @@ class FakeEngine : Engine, Recorder {
         val name = java.io.File(recBusy).name
         java.io.File("$recBusy.json").writeText("{\"format\":\"pk48\",\"sample_rate\":40000000," +
             "\"centre_hz\":5770000000,\"shift_hz\":-1000000,\"samples\":$samples,\"source\":\"fpvDROID watch\"," +
-            "\"gain_db\":30,\"pk48\":\"$name.pk48\",\"path\":\"ab\",\"dma\":4,\"seq\":\"$name.seq\"," +
+            "\"gain_db\":30,\"pk48\":\"$name.pk48\",\"pk48_bytes\":${recSamples.size}," +
+            "\"pk48_crc32\":${java.util.zip.CRC32().apply { update(recSamples) }.value},\"path\":\"ab\",\"dma\":4,\"seq\":\"$name.seq\"," +
             "\"bank_samples\":4096,\"left_out\":$leftOut" + (if (end == "cut") ",\"cut_short\":true" else "") + "}\n")
         recLast = recBusy
         recLastEnd = end
@@ -474,15 +472,13 @@ class FakeEngine : Engine, Recorder {
     @Synchronized fun recordingFails() {
         recLast = checkNotNull(recAsked) { "recordingFails: nothing asked for" }.second
         recLastEnd = "failed"
-        recBytes = 0
-        recCrc.reset()
         recAsked = null
     }
 
     @Synchronized override fun recording(): String = JSONObject().apply {
         put("waiting", recAsked?.second ?: ""); put("busy", recBusy); put("done_s", recDoneS); put("total_s", recTotalS)
         put("writing_out", recWritingOut); put("written", recWritten)
-        put("last", recLast); put("last_end", recLastEnd); put("last_bytes", recBytes); put("last_crc32", recCrc.value)
+        put("last", recLast); put("last_end", recLastEnd)
     }.toString()
     @Synchronized override fun setSurface(surface: Surface?) = rec("setSurface", surface != null)
     @Synchronized override fun redraw() = rec("redraw")
