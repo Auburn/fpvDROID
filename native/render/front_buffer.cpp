@@ -64,6 +64,15 @@ bool FrontBuffer::start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConf
   return _on;
 }
 
+void FrontBuffer::leave(EGLDisplay dpy, EGLSurface surf, EGLConfig cfg, bool swap) {
+  if (available(dpy) && config_can(dpy, cfg)) eglSurfaceAttrib(dpy, surf, EGL_RENDER_BUFFER, EGL_BACK_BUFFER);
+  if (egl_has(dpy, kAutoRefresh)) eglSurfaceAttrib(dpy, surf, EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID, EGL_FALSE);
+  if (swap) {
+    eglSwapBuffers(dpy, surf);
+    KP_LOGI("screen: front-buffer drawing off");
+  }
+}
+
 void FrontBuffer::swapped(const DisplayTiming &timing) {
   if (_unchecked == 0) return;
   const uint64_t f = timing.frame_number();
