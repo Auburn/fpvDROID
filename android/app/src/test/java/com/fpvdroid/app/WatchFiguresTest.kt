@@ -172,8 +172,6 @@ class WatchFiguresTest {
     fun eachFigureTurnsAmberThenRedWhereItShould() {
         assertEquals(listOf(Level.OK, Level.LOW, Level.LOW, Level.BAD), listOf(90, 89, 50, 49).map(Levels::lock))
         assertEquals(listOf(Level.OK, Level.LOW, Level.LOW, Level.BAD), listOf(0.009, 0.01, 0.099, 0.1).map(Levels::corrupt))
-        assertEquals("the info section's percentage", listOf("0", "<1", "<1", "1", "10", "15"),
-            listOf(0.0, 0.0004, 0.0049, 0.005, 0.0996, 0.15).map(InfoLine::percent))
         assertEquals(listOf(Level.OK, Level.LOW, Level.LOW, Level.BAD), listOf(100, 98, 95, 94).map(Levels::usb))
         assertEquals(listOf(Level.OK, Level.LOW, Level.BAD), listOf(84, 85, 95).map(Levels::load))
         assertEquals(listOf(Level.OK, Level.LOW, Level.LOW), listOf(1.9, 2.0, -2.4).map(Levels::offset))

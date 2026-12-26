@@ -283,7 +283,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         val r = info?.reception
         signal.say(when (r) {
             is Reception.Lock -> Words(whole(r.percent), R.string.info_lock)
-            is Reception.Corrupt -> Words(percent(r.share), R.string.info_corrupt)
+            is Reception.Corrupt -> Words(whole(r.share * 100), R.string.info_corrupt)
             null -> null
         }, level = r?.let(Levels::reception))
         usb.say(info?.usb?.let { Words(whole(it), R.string.info_usb) }, level = info?.usb?.let(Levels::usb))
@@ -513,16 +513,6 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         /** A whole number as the phone's language writes it. */
         private fun whole(n: Int) = String.format(Locale.getDefault(), "%d", n)
         private fun whole(x: Double) = String.format(Locale.getDefault(), "%.0f", x)
-
-        /** A share (0..1) as a whole percentage, without the sign: "12"; "<1" for some that would read as none, "0" for none. */
-        fun percent(share: Double): String {
-            val p = share * 100
-            return when {
-                p <= 0 -> "0"
-                p < 0.5 -> "<1"
-                else -> p.roundToInt().toString()
-            }
-        }
 
         /** A signed offset to a tenth: "+1.3", "−0.4" (a minus sign), "±0.0". */
         fun signed(mhz: Double): String {

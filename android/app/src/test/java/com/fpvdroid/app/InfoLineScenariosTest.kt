@@ -298,10 +298,11 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertEquals(listOf("F2", "5760 MHz", "HDZero 720p60"), channelFigures())
         fake.hdzBlocks = 11 * 21600L to 120L   // 10 frames more, 12 corrupt blocks a frame: 1 in 1800
         advance(300)
-        assertTrue(figures().toString(), "Corrupt <1%" in figures())
+        assertTrue(figures().toString(), "Corrupt 0%" in figures())
         assertEquals(Skin.TEXT, info.signal.currentTextColor)
         fake.hdzBlocks = 21 * 21600L to 120L + 10 * 432   // 432 a frame: 1 in 50
         advance(300)
+        assertTrue(figures().toString(), "Corrupt 1%" in figures())
         assertEquals(Skin.WARN, info.signal.currentTextColor)
         fake.hdzBlocks = 31 * 21600L to 120L + 10 * 432 + 10 * 10800   // half of them: 1 in 6 of the window's
         advance(300)
