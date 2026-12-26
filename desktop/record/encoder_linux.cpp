@@ -325,6 +325,8 @@ private:
     const std::string ticks = std::to_string(f.rate.num);
     a.insert(a.end(), {"-b:v", rate, "-maxrate", most, "-bufsize", most, "-g", key, "-bf", "0"});
     a.insert(a.end(), {"-enc_time_base", std::to_string(f.rate.den) + ":" + ticks});
+    // Each picture once, at its own time: ffmpeg 6 fills what is missing in an MP4 with copies of the one before
+    a.insert(a.end(), {"-fps_mode", "passthrough"});
     a.insert(a.end(), {"-color_range", "tv", "-colorspace", "smpte170m", "-color_primaries", "bt470bg"});
     a.insert(a.end(), {"-color_trc", "smpte170m"});
     if (path.empty()) {

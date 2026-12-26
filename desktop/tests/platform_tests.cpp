@@ -5,6 +5,7 @@
 
 #include <windows.h>
 
+#include <timeapi.h>
 #include <tlhelp32.h>
 #undef NEAR
 #endif
@@ -300,11 +301,24 @@ void process() {
   CHECK(p.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
   SAME(p.StateMask, ULONG{0});
   // A wait of 1 ms is one of about that, not of a 15.6 ms tick
-  const auto t0 = std::chrono::steady_clock::now();
-  for (int i = 0; i < 50; i++) Sleep(1);
-  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 50;
+  const auto wait_ms = [] {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 50; i++) Sleep(1);
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 50;
+  };
+  const double ms = wait_ms();
   std::printf("  Sleep(1): %.2f ms\n", ms);
-  CHECK(ms < 5);
+  if (ms >= 5) {
+    // Some Windows gives nobody shorter ones (GitHub's Windows Server 2025, 2026-12): asked here again, all of it
+    p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    p.StateMask = 0;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
+    timeBeginPeriod(1);
+    const double again = wait_ms();
+    timeEndPeriod(1);
+    std::printf("  ... and %.2f ms when the test asks for it\n", again);
+    CHECK(again >= 5);  // else it was to be had, and process_starts() did not get it
+  }
   std::thread([] {
     present_thread_starts();
     const int now = GetThreadPriority(GetCurrentThread());

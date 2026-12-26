@@ -392,7 +392,8 @@ int run() {
     nap(0.04);
     const double at = double(d->shown_at(p.id)) * 1e-9;  // (below 0: not known yet, or never shown)
     if (at < 0 && rate.busy) continue;
-    CHECK(at > p.t && (at < p.t + 0.04 || rate.busy), "a present shown %.1f ms after it was handed over",
+    // (p.t is taken once the commit is made: this thread held up in between, the compositor may have shown it by then)
+    CHECK(at > p.t - 2e-3 && (at < p.t + 0.04 || rate.busy), "a present shown %.1f ms after it was handed over",
           (at - p.t) * 1e3);
     as_expected += std::abs(p.expected - (at + kRefresh / 2)) < 1e-3;
   }
