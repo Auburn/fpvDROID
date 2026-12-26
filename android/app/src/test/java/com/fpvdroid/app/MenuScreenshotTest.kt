@@ -101,17 +101,9 @@ class MenuScreenshotTest {
         format = "NTSC", snrA = 9.0, snrB = 13.0, using = 1, reception = Reception.Lock(71), usb = 93,
         rateMsps = 20, fellBack = true, gainDb = 36, load = 96, phone = PhoneReading(15, 39.2)))
 
-    /** A bare activity that draws larger on a tablet, as [MainActivity] does. */
-    class MenuActivity : Activity() {
-        override fun attachBaseContext(base: Context) {
-            super.attachBaseContext(base)
-            drawLargerOnATablet()
-        }
-    }
-
     private fun shoot(name: String, tab: Tab, state: MenuState, w: Int, h: Int, setup: Settings.() -> Unit = {},
                       then: (MenuView) -> Unit = {}) {
-        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val prefs = activity.getSharedPreferences("t-$name", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         val settings = Settings(prefs).apply(setup)
@@ -367,7 +359,8 @@ class MenuScreenshotTest {
         layout(menu, w, h)
         shadowOf(Looper.getMainLooper()).idle()
         val page = button.parent.parent as View   // the button is in a row with the version
-        val scroller = page.parent as android.widget.ScrollView
+        val fittingPage = page.parent as FittingPage
+        val scroller = fittingPage.parent as android.widget.ScrollView
         scroller.scrollTo(0, if (foot) page.height - scroller.height else (button.parent as View).top)
     }
 
@@ -545,26 +538,25 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = SMALL_TABLET)
     fun smallTabletWidePicture() = shoot("small_tablet_wide_picture", Tab.PICTURE, live, 1920, 1200, tuned)
 
-    /** A phone draws at the sizes given; a tablet a little larger, and the rail's tabs as much as they have room for. */
+    /** Rail tab sizing remains screen-aware; settings-page scale is now measured from its own content. */
     @Test
-    fun scaleOfEachScreen() {
-        fun check(what: String, w: Int, h: Int, ui: Float, tabs: Float) {
+    fun tabScaleOfEachScreen() {
+        fun check(what: String, w: Int, h: Int, tabs: Float) {
             val screen = Configuration().apply {
                 screenWidthDp = w
                 screenHeightDp = h
                 smallestScreenWidthDp = minOf(w, h)
             }
-            assertEquals(what, ui, uiScale(screen), 1e-4f)
-            assertEquals("$what: its tabs", tabs, tabScale(screen), 1e-4f)
+            assertEquals(what, tabs, tabScale(screen), 1e-4f)
         }
-        check("a small phone", 800, 360, 1f, 1f)
-        check("a large one", 997, 448, 1f, 1f)
-        check("the smallest tablet", 960, 600, 1f, 568f / 470f)
-        check("one in between", 1080, 675, 1.125f, 643f / 470f)
-        check("a tablet: the tabs by its height", 1280, 800, 1.2f, 768f / 470f)
-        check("a 4:3 tablet: by its width", 1024, 768, 1.2f, 1024f / 760f)
-        check("a foldable, nearly square: by its width", 883, 851, 1.2f, 883f / 760f)
-        check("a television: no more than twice", 1920, 1080, 1.2f, 2f)
+        check("a small phone", 800, 360, 1f)
+        check("a large one", 997, 448, 1f)
+        check("the smallest tablet", 960, 600, 568f / 470f)
+        check("one in between", 1080, 675, 643f / 470f)
+        check("a tablet: the tabs by its height", 1280, 800, 768f / 470f)
+        check("a 4:3 tablet: by its width", 1024, 768, 1024f / 760f)
+        check("a foldable, nearly square: by its width", 883, 851, 883f / 760f)
+        check("a television: no more than twice", 1920, 1080, 2f)
     }
 
     /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
@@ -596,7 +588,7 @@ class MenuScreenshotTest {
     fun previewFollowsTheSlide() {
         ShadowChoreographer.setPaused(true)   // frames come as the clock moves on, so the slide can be stepped through
         ShadowChoreographer.setFrameDelay(FRAME)
-        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val told = ArrayList<Int>()
         val menu = MenuView(activity, Settings(activity), object : MenuView.Listener by Quiet() {
             override fun onPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float) { told += top }
@@ -637,7 +629,7 @@ class MenuScreenshotTest {
     fun aMenuLeftAloneIsNotLaidOut() {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(FRAME)
-        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val menu = MenuView(activity, Settings(activity), Quiet())
         activity.setContentView(menu)
         var layouts = 0
@@ -660,7 +652,7 @@ class MenuScreenshotTest {
     /** A foldable opened and shut with the menu up: the menu takes each screen's shape, whichever it began with. */
     @Test @Config(qualifiers = PHONE)
     fun aFoldablesMenuTakesTheShapeOfEachScreen() {
-        val on = Robolectric.buildActivity(MenuActivity::class.java).setup()
+        val on = Robolectric.buildActivity(Activity::class.java).setup()
         val menu = MenuView(on.get(), Settings(on.get()), Quiet())
         on.get().setContentView(menu)
         fun rows(v: View): List<View> = if (v is SettingRow) listOf(v)

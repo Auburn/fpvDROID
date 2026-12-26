@@ -7,10 +7,9 @@ import android.widget.LinearLayout
 import android.widget.Toast
 
 /**
- * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD and the phone's microphone in the clips, the bitrate, the
+ * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD and the audio source in the clips, the bitrate, the
  * space kept for the clips and their folder, with the space free on the phone (docs/guide.md's DVR tab). It changes
- * [Settings] itself (a clip takes them as they stand when it starts), all but the microphone's: [micOn] has the app ask
- * Android for it, and [sync] shows what came of that. The clips are [DvrControl]'s, and [countAgain] has it keep
+ * [Settings] itself (a clip takes them as they stand when it starts), when Device is selected, [micOn] has the app ask Android for microphone permission, and [sync] shows the selected source. The clips are [DvrControl]'s, and [countAgain] has it keep
  * them within a new limit and count them. [standard]: the analog standard or HDZero mode the menu's status last said a
  * clip would be, or is, recorded in (null: none), for the bitrates the encoder can do for it.
  */
@@ -18,8 +17,23 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
                        private val micOn: () -> Unit, private val standard: () -> VideoStd?) {
     private val ctx = page.context
     private val bitrateButton = PillButton(ctx, ctx.getString(s.dvrQuality.title)).apply { setOnClickListener { chooseQuality() } }
-    // Off is the page's own to do; on waits for Android's permission, and shows as on while that is asked for
-    private val micToggle = Toggle(ctx, s.dvrMic) { if (it) micOn() else s.dvrMic = false }
+    // Put VTX before Device so keyboard and screen-reader users can reach it without microphone permission.
+    private val audioChoices = listOf(DvrAudioSource.OFF, DvrAudioSource.VTX, DvrAudioSource.DEVICE, DvrAudioSource.BOTH)
+    private val audioPicker = Segmented(ctx, audioChoices.map(::audioLabel),
+        audioChoices.indexOf(s.dvrAudioSource)) { index -> chooseAudio(index) }
+        .apply { layoutParams = LinearLayout.LayoutParams(page.dpi(240f), page.dpi(38f)) }
+    private val deviceGainRow: SettingRow = SettingRow(ctx, ctx.getString(R.string.dvr_device_gain),
+        gainDetail(s.dvrDeviceGain), Slider(ctx, 0f, 2f, s.dvrDeviceGain, 1f) { value, _ ->
+            s.dvrDeviceGain = value.coerceIn(0f, 2f)
+            deviceGainRow.detailView.text = gainDetail(s.dvrDeviceGain)
+        })
+    private val deviceGainDivider = divider(ctx)
+    private val vtxGainRow: SettingRow = SettingRow(ctx, ctx.getString(R.string.dvr_vtx_gain),
+        gainDetail(s.dvrVtxGain), Slider(ctx, 0f, 2f, s.dvrVtxGain, 1f) { value, _ ->
+            s.dvrVtxGain = value.coerceIn(0f, 2f)
+            vtxGainRow.detailView.text = gainDetail(s.dvrVtxGain)
+        })
+    private val vtxGainDivider = divider(ctx)
     /** The hardware encoders by picture format, once the app has asked the phone (null: not yet). */
     var formats: Map<DvrFormat, List<DvrEncoder>>? = null
         set(value) {
@@ -39,7 +53,13 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_record_osd), ctx.getString(R.string.dvr_record_osd_detail),
             Toggle(ctx, s.dvrOsd) { s.dvrOsd = it }))
         page.addView(divider(ctx))
-        page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_mic), ctx.getString(R.string.dvr_mic_detail), micToggle))
+        page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_audio), ctx.getString(R.string.dvr_audio_detail), audioPicker))
+        (deviceGainRow.control as Slider).spoken = ::gainWords
+        (vtxGainRow.control as Slider).spoken = ::gainWords
+        page.addView(deviceGainDivider)
+        page.addView(deviceGainRow)
+        page.addView(vtxGainDivider)
+        page.addView(vtxGainRow)
         page.addView(divider(ctx))
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_quality), ctx.getString(R.string.dvr_quality_detail), bitrateButton))
         page.addView(divider(ctx))
@@ -102,10 +122,38 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         }
     }
 
-    /** The microphone's switch as it is set, and the bitrate button's words, for the standard now. */
+    /** The selected audio source and bitrate, for the standard now. */
     fun sync() {
-        micToggle.set(s.dvrMic)
+        audioPicker.select(audioChoices.indexOf(s.dvrAudioSource), animate = false)
+        (deviceGainRow.control as Slider).set(s.dvrDeviceGain)
+        deviceGainRow.detailView.text = gainWords(s.dvrDeviceGain)
+        (vtxGainRow.control as Slider).set(s.dvrVtxGain)
+        vtxGainRow.detailView.text = gainWords(s.dvrVtxGain)
+        val effectiveSource = effectiveDvrAudioSource(s.dvrAudioSource, standard()?.hdzero ?: s.hdzero)
+        val usesDevice = effectiveSource.usesDevice
+        val usesVtx = effectiveSource.usesVtx
+        deviceGainDivider.visibility = if (usesDevice) android.view.View.VISIBLE else android.view.View.GONE
+        deviceGainRow.visibility = if (usesDevice) android.view.View.VISIBLE else android.view.View.GONE
+        vtxGainDivider.visibility = if (usesVtx) android.view.View.VISIBLE else android.view.View.GONE
+        vtxGainRow.visibility = if (usesVtx) android.view.View.VISIBLE else android.view.View.GONE
         bitrateButton.text = bitrateLabel(s.recordingBitrate)
+    }
+
+    private fun gainWords(gain: Float) = ctx.getString(R.string.percent, (gain * 100f).roundToInt())
+    private fun gainDetail(gain: Float) = ctx.getString(R.string.dvr_gain_detail, gainWords(gain))
+
+    private fun audioLabel(source: DvrAudioSource): String = ctx.getString(when (source) {
+        DvrAudioSource.OFF -> R.string.dvr_audio_off
+        DvrAudioSource.DEVICE -> R.string.dvr_audio_device
+        DvrAudioSource.VTX -> R.string.dvr_audio_vtx
+        DvrAudioSource.BOTH -> R.string.dvr_audio_both
+    })
+
+    private fun chooseAudio(index: Int) {
+        val selected = audioChoices[index]
+        s.dvrAudioSource = selected
+        if (selected.usesDevice && !s.dvrMic) micOn()
+        sync()
     }
 
     private fun saveQuality(quality: DvrQuality, custom: Int = s.dvrBitrate) {

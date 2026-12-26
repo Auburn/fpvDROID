@@ -23,7 +23,7 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE)
 endif()
 
 add_library(fpvdroid_fourier STATIC EXCLUDE_FROM_ALL fourier.cpp)  # what the two below share
-add_library(fpvdroid_dsp STATIC EXCLUDE_FROM_ALL video.cpp acquire.cpp burst_lock.cpp carrier_lines.cpp
+add_library(fpvdroid_dsp STATIC EXCLUDE_FROM_ALL video.cpp audio.cpp acquire.cpp burst_lock.cpp carrier_lines.cpp
             carrier_span.cpp carrier_strength.cpp carrier_track.cpp colour_cells.cpp channel_filter.cpp dc_restore.cpp
             deinterlace.cpp drawn_levels.cpp even_fir.cpp field_rhythm.cpp filter_colour.cpp fold.cpp frame_comb.cpp
             front_end.cpp line_clock.cpp line_draw.cpp line_hold.cpp line_separator.cpp noise_filter.cpp

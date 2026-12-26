@@ -51,10 +51,23 @@ abstract class MenuScenarioSteps : AppHarness() {
     protected val decor: View get() = activity.window.decorView
 
     /** Where ([fx], [fy]) of [v] (fractions of its size) is in the window. */
+    private fun scaleToWindow(v: View, horizontal: Boolean): Float {
+        var scale = 1f
+        var current: View? = v
+        while (current != null) {
+            scale *= if (horizontal) current.scaleX else current.scaleY
+            current = current.parent as? View
+        }
+        return scale
+    }
+
     protected fun at(v: View, fx: Float = 0.5f, fy: Float = 0.5f): FloatArray {
         val loc = IntArray(2)
         v.getLocationInWindow(loc)
-        return floatArrayOf(loc[0] + v.width * fx, loc[1] + v.height * fy)
+        return floatArrayOf(
+            loc[0] + v.width * fx * scaleToWindow(v, horizontal = true),
+            loc[1] + v.height * fy * scaleToWindow(v, horizontal = false),
+        )
     }
 
     protected fun finger(action: Int, x: Float, y: Float, down: Long) = touch(decor, action, x, y, down)
@@ -71,7 +84,7 @@ abstract class MenuScenarioSteps : AppHarness() {
     }
 
     /** The window x of [value] on a laid-out slider. */
-    protected fun xOf(s: Slider, value: Float) = at(s, 0f, 0f)[0] + s.xOf(value)
+    protected fun xOf(s: Slider, value: Float) = at(s, 0f, 0f)[0] + s.xOf(value) * scaleToWindow(s, horizontal = true)
 
     protected fun midY(v: View) = at(v)[1]
 

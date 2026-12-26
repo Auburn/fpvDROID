@@ -23,6 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 import java.time.Duration
+import kotlin.math.roundToInt
 
 /** The menu's sliders, switches and choices, under a finger and a screen reader. Against the fake native side. */
 @RunWith(RobolectricTestRunner::class)
@@ -124,12 +125,13 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         running()
         layOut(w = 1600, h = 640)
         val recordingTab = tab(R.string.tab_dvr)
-        val rail = recordingTab.parent.parent as android.widget.ScrollView
+        val fittingPage = recordingTab.parent.parent as FittingPage
+        val rail = fittingPage.parent as android.widget.ScrollView
         assertTrue(rail.canScrollVertically(1))
-        rail.scrollTo(0, recordingTab.bottom)
+        rail.scrollTo(0, (recordingTab.bottom * fittingPage.contentScale).roundToInt())
         val visible = android.graphics.Rect()
         assertTrue(recordingTab.getGlobalVisibleRect(visible))
-        assertEquals(recordingTab.height, visible.height())
+        assertEquals((recordingTab.height * fittingPage.contentScale).roundToInt(), visible.height())
         assertTrue(preview().getGlobalVisibleRect(visible))
         val centre = at(recordingTab)
         val down = SystemClock.uptimeMillis()
@@ -441,55 +443,105 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fades()
     }
 
+    private fun dvrAudioButton(): Segmented {
+        val row = views(menu).filterIsInstance<SettingRow>().first { row ->
+            row.control is Segmented && views(row).filterIsInstance<TextView>().any { it.text.toString() == str(R.string.dvr_audio) }
+        }
+        return row.control as Segmented
+    }
+
+    private fun chooseDvrAudio(label: String) {
+        val row = views(menu).filterIsInstance<SettingRow>().first { it.control === dvrAudioButton() }
+        var parent = row.parent
+        while (parent != null && parent !is ScrollView) parent = parent.parent
+        (parent as? ScrollView)?.scrollTo(0, row.top)
+        layOut()
+        val labels = listOf(R.string.dvr_audio_off, R.string.dvr_audio_vtx,
+            R.string.dvr_audio_device, R.string.dvr_audio_both).map(::str)
+        val index = labels.indexOf(label)
+        check(index >= 0) { "Unknown DVR audio option: $label" }
+        pick(dvrAudioButton(), index, DvrAudioSource.entries.size)
+    }
+
     @Test
-    fun theMicrophoneIsOffAndNotAskedForUntilItsSwitchIsTurnedOn() {
+    fun dvrAudioDefaultsOffAndDeviceAsksForPermissionOnlyWhenSelected() {
         running()
         fake.locked = true
-        assertFalse(savedSettings().dvrMic)
+        assertEquals(DvrAudioSource.OFF, savedSettings().dvrAudioSource)
         recordAClip()
-        assertFalse(fake.clipMic)
+        assertEquals(DvrAudioSource.OFF, fake.clipAudio)
         showTab(R.string.tab_dvr)
-        click(control(R.string.dvr_record_osd))   // the tab's other switches ask for nothing either
-        click(control(R.string.dvr_record_osd))
-        assertNull(micRequest())
 
-        click(control(R.string.dvr_mic))
+        chooseDvrAudio("Device")
         assertNotNull(micRequest())
         assertFalse("on before Android allows it", savedSettings().dvrMic)
         answerMic(allowed = true)
         assertTrue(savedSettings().dvrMic)
-        assertTrue((control(R.string.dvr_mic) as Toggle).isOn)
+        assertEquals(DvrAudioSource.DEVICE, savedSettings().dvrAudioSource)
         recordAClip()
-        assertTrue(fake.clipMic)
+        assertEquals(DvrAudioSource.DEVICE, fake.clipAudio)
 
         showTab(R.string.tab_dvr)
-        click(control(R.string.dvr_mic))
-        assertFalse(savedSettings().dvrMic)
+        chooseDvrAudio("Off")
         recordAClip()
-        assertFalse(fake.clipMic)
+        assertEquals(DvrAudioSource.OFF, fake.clipAudio)
+    }
+
+        showTab(R.string.tab_dvr)
+        chooseDvrAudio("Device")
+        answerMic(allowed = false)
+        assertFalse(savedSettings().dvrMic)
+        assertEquals(DvrAudioSource.OFF, savedSettings().dvrAudioSource)
+        assertEquals(str(R.string.dvr_mic_not_allowed), ShadowToast.getTextOfLatestToast())
+        recordAClip()
+        assertEquals(DvrAudioSource.OFF, fake.clipAudio)
     }
 
     @Test
-    fun aMicrophoneRefusedLeavesItsSwitchOff() {
+    fun aDeniedDevicePermissionStillLetsAccessiblePickerReachVtx() {
         running()
         fake.locked = true
         showTab(R.string.tab_dvr)
-        click(control(R.string.dvr_mic))
+        val picker = dvrAudioButton()
+
+        // Off -> VTX is the first non-pointer action and needs no microphone permission.
+        picker.performClick()
+        assertEquals(DvrAudioSource.VTX, savedSettings().dvrAudioSource)
+        assertNull(micRequest())
+
+        // Device still asks for permission. After denial returns to Off, the next action reaches VTX.
+        picker.performClick()
+        val deniedRequest = checkNotNull(micRequest())
+        answerMic(allowed = false)
+        assertEquals(DvrAudioSource.OFF, savedSettings().dvrAudioSource)
+        picker.performClick()
+        assertEquals(DvrAudioSource.VTX, savedSettings().dvrAudioSource)
+        assertEquals(deniedRequest.requestCode, checkNotNull(micRequest()).requestCode)
+    }
+
+    @Test
+    fun aDeniedDevicePermissionKeepsVtxWhenBothWasSelected() {
+        running()
+        fake.locked = true
+        showTab(R.string.tab_dvr)
+        chooseDvrAudio("Both")
         answerMic(allowed = false)
         assertFalse(savedSettings().dvrMic)
-        assertFalse((control(R.string.dvr_mic) as Toggle).isOn)
-        assertEquals(str(R.string.dvr_mic_not_allowed), ShadowToast.getTextOfLatestToast())
+        assertEquals(DvrAudioSource.VTX, savedSettings().dvrAudioSource)
         recordAClip()
-        assertFalse(fake.clipMic)
+        assertEquals(DvrAudioSource.VTX, fake.clipAudio)
     }
 
     /** Allowed "only this time", or taken back in Android's settings: said when the app opens, and not asked for again. */
     @Test
-    fun aMicrophoneTakenBackTurnsItsSwitchOffWhenTheAppOpens() {
+    fun aMicrophoneTakenBackTurnsDeviceAudioOffWhenTheAppOpens() {
         savedSettings().dvrMic = true
+        savedSettings().dvrAudioSource = DvrAudioSource.DEVICE
         running()
         assertFalse(savedSettings().dvrMic)
-        assertFalse((control(R.string.dvr_mic) as Toggle).isOn)
+        assertEquals(DvrAudioSource.OFF, savedSettings().dvrAudioSource)
+        showTab(R.string.tab_dvr)
+        assertEquals(DvrAudioSource.OFF.ordinal, dvrAudioButton().selected)
         assertEquals(str(R.string.dvr_mic_not_allowed), ShadowToast.getTextOfLatestToast())
         assertNull(micRequest())
     }
@@ -498,8 +550,11 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun aMicrophoneStillAllowedStaysOnWithoutAsking() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         savedSettings().dvrMic = true
+        savedSettings().dvrAudioSource = DvrAudioSource.DEVICE
         running()
         assertTrue(savedSettings().dvrMic)
+        showTab(R.string.tab_dvr)
+        assertEquals(2, (shownRow(R.string.dvr_audio).control as Segmented).selected)
         assertNull(micRequest())
     }
 
@@ -874,17 +929,24 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
             showTab(tab)
             val row = control().parent as View
             val page = row.parent as ViewGroup
-            val scroller = page.parent as ScrollView
+            val fittingPage = page.parent as FittingPage
+            val scroller = fittingPage.parent as ScrollView
             val before = page.children().filter { it.isShown }
             click(control())
             scrolls()
             val name = str(tab)
             val last = page.children().last { it.isShown && it !in before }
-            assertTrue("$name: the page has moved", scroller.scrollY > 0)
-            val top = row.top - scroller.scrollY
-            assertTrue("$name: the row tapped is clear of the fade at the top: $top", top >= scroller.verticalFadingEdgeLength)
+            val scale = fittingPage.contentScale
+            val top = (row.top * scale).roundToInt() - scroller.scrollY
+            val lastBottom = (last.bottom * scale).roundToInt()
+            val expandedContentFits = lastBottom <= scroller.height
+            assertTrue("$name: scrolling occurs only when the expanded content needs it",
+                scroller.scrollY > 0 || expandedContentFits)
+            assertTrue("$name: the row tapped is clear of the fade at the top: $top",
+                top >= scroller.verticalFadingEdgeLength)
             // all of the rows, or where they are too many as much of them as fits under the row tapped
-            assertTrue("$name: the last row", last.bottom <= scroller.scrollY + scroller.height || top == scroller.verticalFadingEdgeLength)
+            assertTrue("$name: the last row", lastBottom <= scroller.scrollY + scroller.height ||
+                top == scroller.verticalFadingEdgeLength)
         }
         opened(R.string.tab_picture) { control(R.string.system_hdzero) }
         opened(R.string.tab_picture) { control(R.string.system_analog) }

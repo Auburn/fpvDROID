@@ -78,7 +78,10 @@ Radio::Stopped Radio::why_stopped(const wsdr::RxStatus &st, double ship_us) {
   return Stopped::Other;
 }
 
-Radio::Radio(FrameSink frames, PictureKeeper keep) : _gate(std::move(frames), std::move(keep)) {}
+Radio::Radio(FrameSink frames, PictureKeeper keep, std::function<void(const float *, size_t)> audio_sink,
+             std::function<void()> audio_reset)
+    : _gate(std::move(frames), std::move(keep)), _audio_sink(std::move(audio_sink)),
+      _audio_reset(std::move(audio_reset)) {}
 
 Radio::~Radio() { close(); }
 
@@ -520,7 +523,7 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 // and the paths' time offset is measured again (it is a number of samples, so it depends on the rate).
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
-  AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
+  AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores, _audio_sink, &_audio_enabled, &_audio_rate_ppm};
   setup.opts.clock_hz = b.stream().clock_hz;
   _helps.fill(setup.opts);
   auto made = std::make_unique<AnalogWatch>(setup, _picture, _gate, _cores_back);
@@ -535,11 +538,18 @@ void Radio::new_analog_watch(const Bank &b) {
 void Radio::end_watch() {
   std::unique_ptr<AnalogWatch> analog;
   std::unique_ptr<HdzWatch> hdz;
-  std::lock_guard<std::mutex> l(_m);
-  if (_analog) _watch_lost += _analog->lost();
-  if (_hdz) _watch_lost += _hdz->lost();
-  analog = std::move(_analog);
-  hdz = std::move(_hdz);
+  {
+    std::lock_guard<std::mutex> l(_m);
+    if (_analog) _watch_lost += _analog->lost();
+    if (_hdz) _watch_lost += _hdz->lost();
+    analog = std::move(_analog);
+    hdz = std::move(_hdz);
+  }
+  // Join the old decoder threads before advancing the live-audio generation. Otherwise an in-flight
+  // demod callback can enqueue old-channel PCM after the JNI-side mode-change flush.
+  analog.reset();
+  hdz.reset();
+  if (_audio_reset) _audio_reset();
 }
 
 // What a bank of the watch is to the one before it. The first of each run of the stream is where the receiver's count of

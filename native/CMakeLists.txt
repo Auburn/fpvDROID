@@ -101,6 +101,8 @@ if(NOT ANDROID)
   kp_test(stream_test CASES WITH radio/stream_test.cpp radio/fallback_policy.cpp)
   # ... and the queues between its threads
   kp_test(queue LINK Threads::Threads)
+  # Live audio may shed stale backlog; DVR must preserve continuity.
+  kp_test(pcm_queue LINK Threads::Threads)
   # ... one analog watch's decoder as the radio runs it: banks in, pictures out of its threads
   kp_test(analog_watch CASES WITH radio/analog_watch.cpp radio/frame_gate.cpp radio/thread_placement.cpp
           LINK Threads::Threads)

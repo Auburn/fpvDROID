@@ -10,6 +10,8 @@
 // GPL-2.0), a Windows receiver built on kepyur. HDZero is kepyur's own (its decoder is dsp/hdz, its half of the radio
 // hdz_watch.h).
 #pragma once
+#include <algorithm>
+#include <functional>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -58,7 +60,10 @@ public:
   // frames: the watched channel's pictures, on the decode thread, past the FrameGate; in strips while
   // PictureOpts::strips is on (low latency: Frame::y0, y1). Their LineTimes say when the adapter took them.
   // keep: offered each picture shown, analog or HDZero, after frames has had it (PictureKeeper: the DVR).
-  explicit Radio(FrameSink frames, PictureKeeper keep = {});
+  explicit Radio(FrameSink frames, PictureKeeper keep = {}, std::function<void(const float *, size_t)> audio_sink = {},
+                std::function<void()> audio_reset = {});
+  void set_audio_enabled(bool on) { _audio_enabled.store(on, std::memory_order_relaxed); }
+  void set_audio_rate_ppm(double ppm) { _audio_rate_ppm.store(std::clamp(ppm, -500.0, 500.0), std::memory_order_relaxed); }
   ~Radio();
   Radio(const Radio &) = delete;
   Radio &operator=(const Radio &) = delete;
@@ -404,6 +409,10 @@ private:
   // The decoder of the analog watch that is on (analog_watch.h): made by the DSP thread with the watch's first bank,
   // replaced under _m (the status reads it there).
   std::unique_ptr<AnalogWatch> _analog;
+  std::function<void(const float *, size_t)> _audio_sink;
+  std::function<void()> _audio_reset;  // called after the old watch's demod/decode threads have joined
+  std::atomic<bool> _audio_enabled{false};
+  std::atomic<double> _audio_rate_ppm{0};
   // HDZero: what the app has set for every watch of it, and the decoder of the one that is on (hdz_watch.h),
   // made and replaced like _analog.
   HdzWatch::Settings _hdz_settings;

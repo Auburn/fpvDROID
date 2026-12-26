@@ -13,6 +13,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <mutex>
 #include <string>
@@ -31,6 +32,9 @@ public:
     double fs, shift_hz;  // the stream's rate, and where the carrier is in it, from its centre
     DecoderOpts opts;
     bool fast_cores;      // its threads kept off the slowest cores (thread_placement.h)
+    std::function<void(const float *, size_t)> audio_sink;
+    const std::atomic<bool> *audio_enabled = nullptr;
+    const std::atomic<double> *audio_rate_ppm = nullptr;
   };
   // The watch as the status and the log show it. As made: a watch before its first bank.
   struct Status {

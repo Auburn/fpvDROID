@@ -28,6 +28,11 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
 
 FrontEnd::~FrontEnd() = default;
 
+void FrontEnd::set_audio_sink(std::function<void(const float *, size_t)> sink, const AudioOpts &opts,
+                              const std::atomic<bool> *enabled, const std::atomic<double> *rate_ppm) {
+  _demod->set_audio_sink(std::move(sink), opts, enabled, rate_ppm);
+}
+
 bool FrontEnd::takes(double fs_in) {
   static_assert(Unfolder::kFs * Unfolder::kUp == kDecoderFs);
   return fs_in == 2 * kDecoderFs || fs_in == kDecoderFs || fs_in == Unfolder::kFs;

@@ -15,6 +15,7 @@
 #include <cstring>
 #include <vector>
 
+#include "audio.h"
 #include "demodulated.h"
 #include "iq_block.h"
 #include "picture_layer.h"
@@ -249,6 +250,8 @@ public:
   double shift() const { return _shift; }  // carrier offset from the stream centre (Hz) brought to 0
   // Any thread. decode() takes the new set at the next line of video.
   void set_picture(const PictureOpts &p) { _picture.store(p, std::memory_order_relaxed); }
+  void set_audio_sink(std::function<void(const float *, size_t)> sink, const AudioOpts &opts = {},
+                      const std::atomic<bool> *enabled = nullptr, const std::atomic<double> *rate_ppm = nullptr);
   void feed(const cf *x, size_t n);  // demod + decode
   // The two halves, for running them on two threads, each half on one: demod() makes a block of discriminator output,
   // decode() frames of that. What the one has found of the block goes with it (demodulated.h).

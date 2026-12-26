@@ -20,8 +20,11 @@ AnalogWatch::AnalogWatch(const Setup &setup, const std::atomic<PictureOpts> &pic
                          std::atomic<uint64_t> &cores_back)
     : _setup(setup), _picture(picture), _gate(gate), _cores_back(cores_back),
       _fe(setup.fs, setup.shift_hz, gate.sink(), setup.opts, picture.load(), gate.keeper()),
-      _banks(_fe.outputs(BankHoles::kBank), Backlog::kMostPassing), _blocks(_fe.outputs(BankHoles::kBank)),
-      _demod([this] { demod_loop(); }), _decode([this] { decode_loop(); }) {}
+      _banks(_fe.outputs(BankHoles::kBank), Backlog::kMostPassing), _blocks(_fe.outputs(BankHoles::kBank)) {
+  if (setup.audio_sink) _fe.set_audio_sink(setup.audio_sink, {}, setup.audio_enabled, setup.audio_rate_ppm);
+  _demod = std::thread([this] { demod_loop(); });
+  _decode = std::thread([this] { decode_loop(); });
+}
 
 AnalogWatch::~AnalogWatch() {
   _stop = true;

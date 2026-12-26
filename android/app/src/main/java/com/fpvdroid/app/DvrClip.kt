@@ -74,12 +74,12 @@ internal fun <T : Any> startDvrCandidate(candidates: List<DvrCandidate>, start: 
 }
 
 /** One foreground recording. The main thread starts and stops it, the input worker (native: [DvrInput.run]) puts
- * the pictures into the encoder, and a second worker drains the encoder to disk, with the phone's microphone as the
- * clip's sound if [mic] ([MicSound]). A full codec surface can block its submitter: draining on a separate thread lets
+ * the pictures into the encoder, and a second worker drains the encoder to disk, with the selected stereo audio source ([DvrAudioInput]). A full codec surface can block its submitter: draining on a separate thread lets
  * the encoder keep returning output even during a slow swap.
  */
 internal class DvrClip(private val context: Context, private val std: VideoStd, private val wide: Boolean,
-                       private val osd: Boolean, private val mic: Boolean, private val policy: DvrBitrate) : Clip {
+                       private val osd: Boolean, private val audio: DvrAudioSource, private val policy: DvrBitrate,
+                       private val deviceGain: Float = 1f, private val vtxGain: Float = 1f) : Clip {
     @Volatile private var abandoned = false   // the encoder failed or the file could not be written: no end of stream
     @Volatile private var inputError: Exception? = null
     @Volatile private var eosAt = 0L
@@ -121,7 +121,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     private fun saveClip(): String {
         checkRoom()
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
-        val sound = if (mic) MicSound.start() else null   // (first: it takes a moment to be heard)
+        val sound = DvrAudioInput.start(context, Engine.get(), audio, deviceGain, vtxGain)   // capture starts before the first picture
         val cut = try {
             DvrFolder.shared.put(context, name, "video/mp4") { uri ->
                 checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor, sound) }
@@ -130,7 +130,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         val path = "${DvrFolder.PATH}/$name"
         val said = if (cut == null) context.getString(R.string.dvr_saved, path)
             else context.getString(R.string.dvr_cut_short, cut, path)
-        return if (mic && (sound == null || sound.failed)) context.getString(R.string.dvr_mic_failed, said) else said
+        return if (audio != DvrAudioSource.OFF && (sound == null || sound.failed)) context.getString(R.string.dvr_audio_failed, said) else said
     }
 
     /** Throws where there is too little room left to go on: a clip must end, and be finalized, while there is still some.
@@ -162,9 +162,8 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         } ?: error(str(R.string.dvr_no_encoder))
     }
 
-    /** The clip into [fd]; [drain]'s answer. It takes pictures once the microphone is heard, or was not in time. */
-    private fun encode(fd: FileDescriptor, mic: MicSound?): String? {
-        val sound = mic?.takeIf { it.ready() }
+    /** The clip into [fd]; [drain]'s answer. It takes pictures once the audio encoder is ready, or was not in time. */
+    private fun encode(fd: FileDescriptor, sound: DvrAudioTrack?): String? {
         val (codec, surface, input) = startEncoder()
         try {
             val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -203,7 +202,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
      * written is kept: an error after the first picture, or the phone's storage running low, only ends the clip there.
      * The answer says why it did (null: it was stopped).
      */
-    internal fun drain(codec: MediaCodec, mux: MediaMuxer, sound: MicSound?): String? {
+    internal fun drain(codec: MediaCodec, mux: MediaMuxer, sound: DvrAudioTrack?): String? {
         val info = MediaCodec.BufferInfo()
         var track = -1
         var lastUs = -1L   // when the last picture written was captured (-1: none yet)

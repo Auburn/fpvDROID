@@ -29,7 +29,7 @@ enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 /** The menu's tabs, in the rail's order. [title]: its name (a string resource). */
 enum class Tab(val title: Int) {
     CHANNEL(R.string.tab_channel), SPECTRUM(R.string.tab_spectrum), VIEW(R.string.tab_view),
-    PICTURE(R.string.tab_picture), SIGNAL(R.string.tab_signal), DVR(R.string.tab_dvr)
+    PICTURE(R.string.tab_picture), SIGNAL(R.string.tab_signal), AUDIO(R.string.tab_audio), DVR(R.string.tab_dvr)
 }
 
 /** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
@@ -106,6 +106,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onPicture()
         /** A signal setting changed. */
         fun onSignal()
+        /** A live audio setting changed; no radio retune is needed. */
+        fun onAudio() {}
         /**
          * A view slider is being dragged ([on]) or was let go: while it is, the menu steps aside (all but that
          * slider) so the picture can be seen changing, and the picture should be shown full size.
@@ -121,8 +123,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** The DVR tab wants the clips kept within the space set for them and counted ([setDvrClips]): it was opened,
          * or that space ([Settings.dvrKeepGb]) was changed. */
         fun onDvrCount() {}
-        /** The DVR tab's Record microphone was turned on: [Settings.dvrMic] is to be set if Android allows it, which may
-         * mean asking the user, and [syncDvr] to show what came of it. */
+        /** The DVR tab requested Device audio: [Settings.dvrMic] is set if Android grants microphone permission, and [syncDvr]
+         * shows the result. */
         fun onDvrMic() {}
         /** Developer options: capture the next [seconds] of the watched channel's IQ, and [again] and again until
          * [onStopCapture] ([DevTools.startCapture]). */
@@ -247,6 +249,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> page().also { picturePage = PicturePage(it, s, on::onPicture) }
             Tab.SIGNAL -> buildSignalPage()
+            Tab.AUDIO -> buildAudioPage()
             Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount, on::onDvrMic) { state.record.std } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
@@ -453,7 +456,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val room = height - rail.paddingTop - rail.paddingBottom - dpi(PREVIEW_GAP_DP) -
             (tabViews.size - 1) * dpi(TAB_GAP_DP)   // the tabs' and the preview's
         val screen = resources.configuration
-        val most = dpi(TAB_DP * tabScale(screen) / uiScale(screen))   // (dp are uiScale times larger already)
+        val most = dpi(TAB_DP * tabScale(screen))
         val tab = ((room - shape) / tabViews.size).coerceIn(dpi(TAB_MIN_DP), most)
         val tile = (room - tabViews.size * tab).coerceIn(least, shape)
         val words = TAB_SP * max(1f, tab.toFloat() / dpi(TAB_DP))
@@ -629,7 +632,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * known). */
     fun setDvrClips(clips: DvrClips, free: Long?) = dvrPage.counted(clips, free)
 
-    /** The DVR tab shows [Settings.dvrMic] as it is now. */
+    /** The DVR tab shows the selected audio source and permission state. */
     fun syncDvr() = dvrPage.sync()
 
     /**
@@ -759,6 +762,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The screen's refresh rate for the Picture tab ([PicturePage.showScreenHz]). */
     fun showScreenHz(now: Float, flying: Float) = picturePage.showScreenHz(now, flying)
+
+    // ------------------------------------------------------------------------------------------ audio
+    private fun buildAudioPage(): View {
+        val p = page()
+        p.addView(SettingRow(context, str(R.string.audio_enabled), str(R.string.audio_enabled_detail),
+            Toggle(context, s.audioEnabled) { enabled -> s.audioEnabled = enabled; on.onAudio() }))
+        p.addView(divider(context))
+        p.addView(SettingRow(context, str(R.string.audio_fill_gaps), str(R.string.audio_fill_gaps_detail),
+            Toggle(context, s.audioFillGaps) { enabled -> s.audioFillGaps = enabled; on.onAudio() }))
+        return p
+    }
 
     // ------------------------------------------------------------------------------------------ signal
     private fun buildSignalPage(): View {
