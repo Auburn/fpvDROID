@@ -385,6 +385,7 @@ class FakeEngine : Engine, Recorder {
     }
 
     @Synchronized override fun setPicture(picture: PictureOpts) = rec("setPicture", picture)
+    @Synchronized override fun setAdjust(adjust: PictureAdjust) = rec("setAdjust", adjust)
 
     // HDZero's OSD is kept apart from the calls: the switch is sent again with every picture setting, and the font
     // comes from a thread of its own at launch

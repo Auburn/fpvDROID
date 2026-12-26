@@ -10,6 +10,7 @@
 #include <string>
 
 #include "layer_texture.h"
+#include "picture_adjust_gl.h"
 #include "picture_layout.h"
 
 namespace kp {
@@ -45,6 +46,7 @@ struct Scene {
   float gain = 1;      // how much of the picture: 1 = all of it, 0 = none (the NO SIGNAL card in its place, e.g. a
                        // stale picture faded out), in between the two cross-faded
   float bright = 1;    // the picture's own brightness (a stale one, held over a reopen, is dimmed)
+  PictureAdjust adjust;  // the picture's adjustments, as the menu has them (not the card's)
   std::string label;   // what the card says: the chosen channel ("R8"), or "" for NO SIGNAL
   bool operator==(const Scene &) const = default;
 };
@@ -83,13 +85,15 @@ private:
   struct Program {
     unsigned id = 0;
     int rect = -1, size = -1, gain = -1, bicubic = -1, clip = -1, radius = -1;
+    AdjustUniforms adjust;
   };
   // Where a picture goes: its rectangle in clip space, its window in framebuffer pixels, the window's corners
   struct Place {
     float rect[4], clip[4], radius;
   };
   static Program make_program(bool layered);
-  void quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, bool bicubic);
+  void quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain, bool bicubic,
+            const AdjustTerms &adjust);
   // draw() and draw_band(): the scene, the whole viewport (cleared first) or only what shows the picture's rows
   // between band[0] and band[1] (fractions of its height, top first).
   void paint(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene, const float *band);

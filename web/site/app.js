@@ -68,7 +68,10 @@ worker.onmessage = ({ data: m }) => {
       waiting.delete(e.cmd);
     }
   } else if (m.t === 'log') log(m.text);
-  else if (m.t === 'ready') moduleReady = true;
+  else if (m.t === 'ready') {
+    moduleReady = true;
+    sendAdjust(); // what was set last time
+  }
   else if (m.t === 'fatal') fail(`The receiver could not start in this browser (${m.msg}).`);
 };
 async function untilReady() {
@@ -301,6 +304,44 @@ $('pilots').addEventListener('click', (e) => {
 $('scan').onclick = () => startScan('settings');
 $('rescan').onclick = () => startScan('card');
 $('connect').onclick = () => connect(true);
+
+// ---- the picture's adjustments (native/render/picture_adjust.h): drawn into each frame by the worker ----
+const ADJUST = [ // key, label, lowest (the highest is 1; 0 is the picture as it came)
+  ['brightness', 'Brightness', -1], ['contrast', 'Contrast', -1], ['saturation', 'Saturation', -1],
+  ['hue', 'Hue', -1], ['gamma', 'Gamma', -1], ['sharpness', 'Sharpness', 0],
+];
+const adjust = store.get('adjust', {});
+const signed = (v) => (v > 0 ? '+' : '') + Math.round(v * 100);
+function sendAdjust() {
+  cmd(`adjust ${ADJUST.map(([k]) => Number(adjust[k]) || 0).join(' ')}`);
+  store.set('adjust', adjust);
+}
+$('adjust').innerHTML = ADJUST.map(([k, label, lo]) =>
+  `<label class="adjust-row"><span>${label}</span><input type="range" data-k="${k}" min="${lo * 100}" max="100" ` +
+  `step="1" value="${Math.round((Number(adjust[k]) || 0) * 100)}"><output>${signed(Number(adjust[k]) || 0)}</output></label>`).join('');
+$('adjust').addEventListener('input', (e) => {
+  const k = e.target.dataset.k;
+  if (!k) return;
+  let v = Number(e.target.value);
+  if (Math.abs(v) <= 2) v = 0; // a detent at 0, as the app's sliders have
+  adjust[k] = v / 100;
+  e.target.nextElementSibling.value = signed(adjust[k]);
+  sendAdjust();
+});
+$('adjust').addEventListener('dblclick', (e) => { // a slider's own reset
+  const k = e.target.dataset?.k;
+  if (!k) return;
+  e.target.value = 0;
+  e.target.dispatchEvent(new Event('input', { bubbles: true }));
+});
+$('adjust-reset').onclick = () => {
+  for (const input of $('adjust').querySelectorAll('input')) {
+    input.value = 0;
+    adjust[input.dataset.k] = 0;
+    input.nextElementSibling.value = '0';
+  }
+  sendAdjust();
+};
 
 // ---- dialogs ----
 function openDialog(id) {

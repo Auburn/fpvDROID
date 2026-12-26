@@ -12,6 +12,8 @@
 //   scan [MHZ]           scan, then watch MHZ if found (or anyway), else the pilot being watched / the strongest
 //   watch MHZ
 //   test RATE_SEL SECS   stream test (?debug)
+//   adjust B C S H G SH  the picture's adjustments (native/render/picture_adjust.h): brightness, contrast, saturation,
+//                        hue, gamma (each -1..1) and sharpness (0..1), drawn into each frame before it goes to the page
 #include <emscripten.h>
 #include <emscripten/threading.h>
 #include <libusb.h>
@@ -27,7 +29,9 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include "picture_adjust.h"
 #include "radio.h"
 #include "receiver.h"
 #include "usbmode.h"
@@ -40,6 +44,8 @@ std::condition_variable g_cv;
 std::deque<std::string> g_cmds;
 std::atomic<bool> g_frame_busy{false};
 std::atomic<uint64_t> g_sent{0}, g_skipped{0};
+std::mutex g_adjust_m;
+kp::AdjustTerms g_adjust;  // under g_adjust_m: the "adjust" command's
 
 void to_page(const std::string &json) {
   char *p = strdup(json.c_str());
@@ -71,6 +77,15 @@ void on_frame(const kp::Frame &f) {
   auto *p = static_cast<uint32_t *>(std::malloc(px * 4));
   const auto *s = reinterpret_cast<const uint32_t *>(f.data);
   for (size_t i = 0; i < px; i++) p[i] = s[i] | 0xff000000u;  // RGBX -> opaque RGBA
+  // the picture's adjustments, on this thread (the page's canvas draws what it is given): only a frame that goes
+  // to the page, and nothing at all with neutral settings
+  kp::AdjustTerms adjust;
+  {
+    std::lock_guard<std::mutex> l(g_adjust_m);
+    adjust = g_adjust;
+  }
+  static thread_local std::vector<uint8_t> scratch;
+  kp::adjust_picture(adjust, reinterpret_cast<uint8_t *>(p), f.width, f.height, scratch);
   g_sent++;
   // Date.now(): the same clock on every thread and on the page (performance.now() is per thread)
   MAIN_THREAD_ASYNC_EM_ASM({ Module.onFrame(HEAPU8.slice($0, $0 + $1 * $2 * 4), $1, $2, $3); _free($0); }, p,
@@ -139,6 +154,15 @@ void run(const std::string &line) {
       in >> mhz;
       g_radio->watch(mhz * 1e6);
       reply(op, true, "watching");
+    } else if (op == "adjust") {
+      kp::PictureAdjust a;
+      in >> a.brightness >> a.contrast >> a.saturation >> a.hue >> a.gamma >> a.sharpness;
+      const kp::AdjustTerms t = kp::adjust_terms(a);
+      {
+        std::lock_guard<std::mutex> l(g_adjust_m);
+        g_adjust = t;
+      }
+      reply(op, true, t.on ? "adjusted" : "as received");
     } else if (op == "test") {
       int r = 2;
       double secs = 20;

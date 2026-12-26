@@ -1,6 +1,6 @@
 // The picture on the screen (render/video_renderer.h) on an actual ES 3 context, off screen: a strip drawn by itself
 // (draw_band, front-buffer drawing) leaves what a whole draw would, and is refused where it would not; the picture and
-// the NO SIGNAL card cross-faded. Exit 77: no EGL here.
+// the NO SIGNAL card cross-faded; the picture's adjustments. Exit 77: no EGL here.
 #include <EGL/egl.h>
 
 #include <algorithm>
@@ -120,6 +120,64 @@ void a_fade_is_so_much_of_each(kp::VideoRenderer &r) {
     CHECK_IN(p.name, worst(card, whole) > 100);
   }
 }
+
+// The picture's adjustments (picture_adjust.h) as the shader draws them, at the picture's own size, against
+// adjust_pixel() on each pixel and the four beside it: within a level or two of 255 (the GPU's own rounding, its
+// pow()). The NO SIGNAL card, and what lies over the picture, are not adjusted.
+void adjustments_are_drawn_as_set(kp::VideoRenderer &r) {
+  const Bytes picture = noise(W, H, 3);
+  const kp::PictureAdjust sets[] = {
+      {.brightness = 0.4f, .contrast = -0.3f},
+      {.saturation = 0.7f, .hue = -0.5f},
+      {.gamma = 0.6f},
+      {.brightness = -0.1f, .contrast = 0.3f, .saturation = -0.4f, .hue = 0.3f, .gamma = -0.5f, .sharpness = 0.8f},
+  };
+  const kp::ViewOpts one{.aspect = float(W) / H};
+  const auto at = [&](int x, int y, int k) {
+    return picture[(size_t(std::clamp(y, 0, H - 1)) * W + std::clamp(x, 0, W - 1)) * 4 + k] / 255.f;
+  };
+  r.upload(picture.data(), W, H);
+  for (const kp::PictureAdjust &a : sets) {
+    kp::Scene s;
+    s.adjust = a;
+    Target t(W, H);
+    r.draw(t.fbo, W, H, one, s);
+    const Bytes got = t.read();
+    const kp::AdjustTerms terms = kp::adjust_terms(a);
+    int off = 0;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++) {
+        kp::Rgb c, around;
+        for (int k = 0; k < 3; k++)
+          c[k] = at(x, y, k), around[k] = (at(x - 1, y, k) + at(x + 1, y, k) + at(x, y - 1, k) + at(x, y + 1, k)) / 4;
+        const kp::Rgb want = kp::adjust_pixel(terms, c, around);
+        const size_t o = (size_t(H - 1 - y) * W + x) * 4;  // (the framebuffer's bottom row first)
+        for (int k = 0; k < 3; k++) off = std::max(off, std::abs(int(got[o + k]) - int(std::lround(want[k] * 255))));
+      }
+    CHECK_IN("adjusted", off <= 2);
+  }
+  // the card as it is, however the picture is set
+  r.clear();
+  kp::Scene plain, set;
+  set.adjust = sets[3];
+  CHECK_IN("the card", drawn(r, {}, plain) == drawn(r, {}, set));
+  // the OSD over the picture as it is: a white pixel stays white at the darkest settings
+  const auto osd = std::make_shared<kp::PictureLayer>(W, H);
+  osd->draw(0, H, [](uint8_t *px, int lo, int hi) {
+    for (int y = lo; y < hi; y++) std::fill_n(px + size_t(y) * W * 4, 4, 255);  // each row's first pixel
+  });
+  r.upload(picture.data(), W, H);
+  r.set_layer(osd);
+  kp::Scene dark;
+  dark.adjust = {.brightness = -1, .contrast = -1};
+  Target t(W, H);
+  r.draw(t.fbo, W, H, one, dark);
+  const Bytes got = t.read();
+  bool white = true;
+  for (int y = 0; y < H; y++) white &= got[size_t(y) * W * 4] == 255 && got[size_t(y) * W * 4 + 1] == 255;
+  CHECK_IN("the OSD", white);
+  r.set_layer(nullptr);
+}
 }  // namespace
 
 int main() {
@@ -141,6 +199,7 @@ int main() {
     strips_are_the_whole_picture(renderer);
     a_strip_is_refused_over_anything_else(renderer);
     a_fade_is_so_much_of_each(renderer);
+    adjustments_are_drawn_as_set(renderer);
     renderer.destroy();
   }
   CHECK(glGetError() == GL_NO_ERROR);

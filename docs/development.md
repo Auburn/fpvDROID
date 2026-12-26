@@ -123,8 +123,17 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
-- **Picture** (`PicturePage.kt`) — Max screen Hz and Vsync, then what is for one system only, under a heading each
-  that a tap opens (`SectionArrow`; both closed to begin with): Analog, and HDZero. Analog's first two are the comb
+- **Picture** (`PicturePage.kt`) — Max screen Hz and Vsync, then the picture's **Adjustments**, then what is for one
+  system only, under a heading each that a tap opens (`SectionArrow`; all closed to begin with): Analog, and HDZero.
+  Adjustments are a camera's picture settings, set by hand and the same for both systems: brightness, contrast,
+  saturation, hue, gamma (each -1..1) and sharpness (0..1), 0 the picture as it came, and Reset. Dragging one has
+  the menu step aside as the View tab's sliders do. The sums are `native/render/picture_adjust.h`, once for every
+  place that draws the picture: an unsharp mask a pixel wide, then hue and saturation on the BT.601 chroma, contrast
+  about mid grey and brightness (one 3 x 3 matrix and an offset), then gamma after a clamp. The screen's shader
+  (`video_renderer.cpp`) and the DVR's (`dvr_resample.h`, so clips have them) share their GLSL
+  (`picture_adjust_gl.h`); neither touches the NO SIGNAL card or HDZero's OSD, and neutral settings skip it all. The
+  web version draws them into each frame on the CPU (`adjust_picture`). ctest `picture_adjust` checks the sums, and
+  `video_renderer` and `dvr_resample` hold each shader against them on a GPU. Analog's first two are the comb
   filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
   lines next to each line, PAL with the lines two away, and each first with the same line a frame ago, PAL's two ago

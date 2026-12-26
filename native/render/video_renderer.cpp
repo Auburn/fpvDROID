@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "gl_program.h"
 #include "log.h"
 #include "no_signal.h"
+#include "picture_adjust_gl.h"
 
 namespace kp {
 
@@ -36,8 +38,12 @@ void main() {
 // the black it is drawn on.
 // With LAYERED, a program of its own: what lies over the picture (HDZero's OSD, a PictureLayer) laid on it, one more
 // sample a pixel. The program without it is the one every other picture is drawn with, as it was.
-const char *kVideoFs = R"(
+// The picture's adjustments (picture_adjust_gl.h) before that, not on the card (adj_on 0); sharpened, four more samples
+// a pixel, bilinear, a texel away each way.
+const char *kVideoFsHead = R"(
 precision highp float;
+)";
+const char *kVideoFs = R"(
 in vec2 v_uv;
 uniform sampler2D u_tex;
 uniform vec2 u_size;      // texture size in texels
@@ -79,6 +85,13 @@ void main() {
   float a = inside();
   if (a <= 0.0) discard;
   vec3 c = u_bicubic != 0 ? bicubic(v_uv) : texture(u_tex, v_uv).rgb;
+  vec3 around = c;
+  if (adj_on != 0 && adj_sharpen > 0.0) {
+    vec2 t = 1.0 / u_size;
+    around = 0.25 * (texture(u_tex, v_uv - vec2(t.x, 0.0)).rgb + texture(u_tex, v_uv + vec2(t.x, 0.0)).rgb +
+                     texture(u_tex, v_uv - vec2(0.0, t.y)).rgb + texture(u_tex, v_uv + vec2(0.0, t.y)).rgb);
+  }
+  c = adjust(c, around);
 #ifdef LAYERED
   vec4 l = texture(u_layer, v_uv);
   c = c * (1.0 - l.a) + l.rgb;
@@ -102,8 +115,10 @@ Rect lerp(const Rect &a, const Rect &b, float t) {
 
 VideoRenderer::Program VideoRenderer::make_program(bool layered) {
   Program p;
-  p.id = gl_program(kQuadVs, layered ? "#define LAYERED\n" : "", kVideoFs);
+  const std::string fs = std::string(kVideoFsHead) + kAdjustGlsl + kVideoFs;
+  p.id = gl_program(kQuadVs, layered ? "#define LAYERED\n" : "", fs.c_str());
   if (!p.id) return p;
+  p.adjust.find(p.id);
   const auto at = [&](const char *name) { return glGetUniformLocation(p.id, name); };
   p.rect = at("u_rect"), p.size = at("u_size"), p.gain = at("u_gain");
   p.bicubic = at("u_bicubic"), p.clip = at("u_clip"), p.radius = at("u_radius");
@@ -209,8 +224,9 @@ void VideoRenderer::ensure_card(float aspect, const std::string &label) {
 
 // One texture into its window (the scissor already set).
 void VideoRenderer::quad(const Program &p, const Place &at, unsigned tex, int tex_w, int tex_h, float gain,
-                         bool bicubic) {
+                         bool bicubic, const AdjustTerms &adjust) {
   glUseProgram(p.id);
+  p.adjust.set(adjust);
   glUniform4fv(p.rect, 1, at.rect);
   glUniform4fv(p.clip, 1, at.clip);
   glUniform1f(p.radius, at.radius);
@@ -264,6 +280,7 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   const float card_level = 1 - (1 - kCardInPreview) * t;
   const float vw = static_cast<float>(view_w), vh = static_cast<float>(view_h);
   const bool layered = _layered.id && _layer_tex.bind(_layer, kLayerUnit);  // what lies over the picture
+  const AdjustTerms adjust = adjust_terms(s.adjust), none;
   glActiveTexture(GL_TEXTURE0);
   glBindVertexArray(_vao);
   // Drawn without blending, so that what is under it is not read. With front-buffer drawing that is the buffer the
@@ -303,10 +320,10 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
                    std::min(s.preview.radius * t, 0.5f * std::min(win.w, win.h))};
     // the card where the picture is not (bicubic only where it is enlarged: smaller, its levels do better), then the
     // picture, added to the card while the two cross-fade
-    if (card) quad(_plain, at, _card, _card_w, _card_h, (1 - g) * card_level, r.w >= _card_w);
+    if (card) quad(_plain, at, _card, _card_w, _card_h, (1 - g) * card_level, r.w >= _card_w, none);
     if (g <= 0) continue;
     if (card) glEnable(GL_BLEND);
-    quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), true);
+    quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), true, adjust);
     glDisable(GL_BLEND);
   }
   glDisable(GL_SCISSOR_TEST);

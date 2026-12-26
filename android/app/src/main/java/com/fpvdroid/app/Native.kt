@@ -68,6 +68,8 @@ interface Engine {
     fun setBlindSpotRepair(on: Boolean)
     /** The decoder's picture switches. At once. */
     fun setPicture(picture: PictureOpts)
+    /** The picture's adjustments, on the screen and in the DVR's clips. At once. */
+    fun setAdjust(adjust: PictureAdjust)
     /**
      * How old the picture is on screen, over the last second, as JSON (native/render/latency.h, Screen::latency_json):
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
@@ -149,6 +151,16 @@ data class PictureOpts(
 )
 
 /**
+ * The picture's adjustments, as a camera's menu has them (PictureAdjust in native/render/picture_adjust.h): each
+ * -1..1, [sharpness] 0..1, and 0 the picture as it came. Drawn on the screen and into the DVR's clips, after the
+ * decoder (so on top of Auto levels), for analog and HDZero alike; not on HDZero's OSD.
+ */
+data class PictureAdjust(
+    val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f, val hue: Float = 0f,
+    val gamma: Float = 0f, val sharpness: Float = 0f,
+)
+
+/**
  * How the picture is laid out on the Surface (ViewOpts in native/render/video_renderer.h): [aspect] the shape it is
  * shown at, [fit] Settings.FIT, STRETCH or CROP, [scale] its size against what [fit] gives. With [goggles], twice,
  * side by side; without, once.
@@ -192,6 +204,13 @@ object Native : Engine {
     private external fun setPicture(
         comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean, autoLevels: Boolean,
         noiseFilter: Boolean, weakSignal: Boolean,
+    )
+    override fun setAdjust(adjust: PictureAdjust) = with(adjust) {
+        setAdjust(brightness, contrast, saturation, hue, gamma, sharpness)
+    }
+    /** [setAdjust] as JNI takes it. */
+    private external fun setAdjust(
+        brightness: Float, contrast: Float, saturation: Float, hue: Float, gamma: Float, sharpness: Float,
     )
     external override fun latency(): String
     external override fun pictureGeneration(): Long

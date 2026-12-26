@@ -389,6 +389,54 @@ class MainActivityScenariosTest : AppHarness() {
             noiseFilter = false, weakSignal = false)))
     }
 
+    /**
+     * The picture's adjustments: none sent at the start of an install that never set any (the engine's own are
+     * none), each slider's value to the engine and kept, the picture shown full while one is held, and Reset putting
+     * them all back.
+     */
+    @Test
+    fun pictureAdjustmentsReachTheEngine() {
+        running()
+        assertEquals("none to send", 0, fake.count("setAdjust"))
+        showTab(R.string.tab_picture)
+        click(control(R.string.adjustments))   // the section opened
+        layOut()
+        val adjusted = { fake.last("setAdjust")!!.args.single() as PictureAdjust }
+
+        fake.clearCalls()
+        slide(control(R.string.adjust_brightness) as Slider, 0.5f)
+        assertEquals(0.5f, adjusted().brightness, 0.03f)
+        assertEquals(PictureAdjust(brightness = adjusted().brightness), adjusted())
+        assertEquals(0.5f, savedSettings().adjBrightness, 0.03f)
+        // the picture is shown full while the slider is held, the backdrop back when it is let go
+        assertEquals(listOf(call("setBackdrop", false, false), call("setBackdrop", true, false)), fake.calls("setBackdrop"))
+        assertEquals(0, fake.count("setPicture"))
+
+        slide(control(R.string.adjust_contrast) as Slider, -0.4f)
+        slide(control(R.string.adjust_saturation) as Slider, 0.8f)
+        slide(control(R.string.adjust_hue) as Slider, -0.2f)
+        slide(control(R.string.adjust_gamma) as Slider, 0.3f)
+        slide(control(R.string.adjust_sharpness) as Slider, 0.6f)
+        with(adjusted()) {
+            assertEquals(-0.4f, contrast, 0.03f)
+            assertEquals(0.8f, saturation, 0.03f)
+            assertEquals(-0.2f, hue, 0.03f)
+            assertEquals(0.3f, gamma, 0.03f)
+            assertEquals(0.6f, sharpness, 0.03f)
+        }
+        assertEquals(adjusted(), savedSettings().adjust)
+        // its value under its words
+        val words = { id: Int -> views(menu).filterIsInstance<SettingRow>().first { it.control === control(id) }.detailView.text.toString() }
+        assertTrue(words(R.string.adjust_contrast), Regex("\\n-(39|40|41)$").containsMatchIn(words(R.string.adjust_contrast)))
+
+        fake.clearCalls()
+        click(control(R.string.adjust_reset))
+        assertChanges(call("setAdjust", PictureAdjust()))
+        assertEquals(PictureAdjust(), savedSettings().adjust)
+        assertEquals(0f, (control(R.string.adjust_gamma) as Slider).value)
+        assertEquals(str(R.string.adjust_gamma_detail), words(R.string.adjust_gamma))
+    }
+
     @Test
     fun vsyncShowsWholePicturesAndWithoutItStripsGoUp() {
         running()

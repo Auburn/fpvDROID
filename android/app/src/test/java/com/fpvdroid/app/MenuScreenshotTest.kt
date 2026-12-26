@@ -58,6 +58,7 @@ class MenuScreenshotTest {
         override fun onRecord() {}
         override fun onView() {}
         override fun onPicture() {}
+        override fun onAdjust() {}
         override fun onSignal() {}
         override fun onPeek(on: Boolean) { peeking = on }
         override fun onStatusAction() {}
@@ -304,6 +305,11 @@ class MenuScreenshotTest {
 
     @Test @Config(qualifiers = PHONE)
     fun pictureAnalog() = shoot("picture_analog", Tab.PICTURE, live, 2400, 1080, tuned) { section(it, R.string.system_analog) }
+
+    @Test @Config(qualifiers = PHONE)
+    fun pictureAdjustments() = shoot("picture_adjustments", Tab.PICTURE, live, 2400, 1080, {
+        tuned(); adjContrast = 0.25f; adjSaturation = 0.4f; adjSharpness = 0.3f
+    }) { section(it, R.string.adjustments) }
 
     @Test @Config(qualifiers = PHONE)
     fun pictureHdzero() = shoot("picture_hdzero", Tab.PICTURE, live, 2400, 1080, hdzeroF4) { section(it, R.string.system_hdzero) }
