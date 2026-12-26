@@ -300,25 +300,20 @@ void process() {
   CHECK(GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p));
   CHECK(p.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
   SAME(p.StateMask, ULONG{0});
-  // A wait of 1 ms is one of about that, not of a 15.6 ms tick
-  const auto wait_ms = [] {
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 50; i++) Sleep(1);
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 50;
-  };
-  const double ms = wait_ms();
-  std::printf("  Sleep(1): %.2f ms\n", ms);
-  if (ms >= 5) {
-    // Some Windows gives nobody shorter ones (GitHub's Windows Server 2025, 2026-12): asked here again, all of it
-    p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-    p.StateMask = 0;
-    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
-    timeBeginPeriod(1);
-    const double again = wait_ms();
-    timeEndPeriod(1);
-    std::printf("  ... and %.2f ms when the test asks for it\n", again);
-    CHECK(again >= 5);  // else it was to be had, and process_starts() did not get it
-  }
+  // (the timers': where Windows has it, from 11 on, which taking the same again shows)
+  PROCESS_POWER_THROTTLING_STATE timers = p;
+  timers.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+  if (SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &timers, sizeof timers))
+    CHECK(p.ControlMask & PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION);
+
+  // Waits of 1 ms are asked for: Windows takes that back only from a program that has asked. How long they then are is the
+  // machine's doing and no test: GitHub's Windows Server 2025 (2026-12) has ticks of 15.6 ms most of the time.
+  SAME(timeEndPeriod(1), MMRESULT{TIMERR_NOERROR});
+  timeBeginPeriod(1);
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 20; i++) Sleep(1);
+  std::printf("  Sleep(1): %.2f ms\n",
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20);
   std::thread([] {
     present_thread_starts();
     const int now = GetThreadPriority(GetCurrentThread());
