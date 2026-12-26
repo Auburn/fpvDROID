@@ -6,7 +6,7 @@
 #include <cmath>
 #include <vector>
 
-#include "adapter_lines.h"
+#include "audio.h"
 #include "carrier_track.h"
 #include "channel_filter.h"
 #include "discriminator.h"
@@ -56,7 +56,7 @@ template <class N> class Stages final : public Demodulator {
   static constexpr int kN = N::kN;
 
 public:
-  Stages(double fs_in, double shift_hz, double clock_hz, double full_scale, ChannelFilter *chan)
+  Stages(double fs_in, double shift_hz, double full_scale, ChannelFilter *chan, std::atomic<bool> *sparkle_repair)
       : _fs_in(fs_in), _shift(shift_hz), _scale(kFullScale / full_scale), _decimate(fs_in > kDecoderFs),
         _k(static_cast<float>(kDecoderFs / (2 * M_PI) / 1e6)), _chan(chan), _lines(fs_in, clock_hz, full_scale),
         _track(kDecoderFs) {
@@ -73,6 +73,15 @@ public:
 
   void demod(const IqSamples &x, Demodulated &out, const StreamCut &cut, SignalLines lines) override {
     assert(!x.half || N::kHalf);  // (takes_halves())
+    const bool audio_on = _audio && (!_audio_enabled || _audio_enabled->load(std::memory_order_relaxed));
+    if (_audio && audio_on != _audio_was_enabled) _audio->reset();
+    _audio_was_enabled = audio_on;
+    if (audio_on && (cut.gap || cut.lost)) {
+      _audio_pcm.clear();
+      _audio->gap(_audio_pcm, _decimate ? (cut.lost + 1) / 2 : cut.lost);
+      if (_audio_sink && !_audio_pcm.empty()) _audio_sink(_audio_pcm.data(), _audio_pcm.size());
+    }
+    if (audio_on && _audio_rate_ppm) _audio->set_rate_ppm(_audio_rate_ppm->load(std::memory_order_relaxed));
     begin(x.n, out, cut, lines);
     size_t done = 0;  // outputs so far
     for (size_t from = 0; from < x.n; from += kTab) {
@@ -80,6 +89,21 @@ public:
       const int n = chunk(x, from, m, out.d.data() + done);
       mark(done, n, out);
       done += static_cast<size_t>(n);
+    }
+  }
+
+  void set_audio_sink(std::function<void(const float *, size_t)> sink, const AudioOpts &opts,
+                      const std::atomic<bool> *enabled, const std::atomic<double> *rate_ppm) override {
+    _audio_sink = std::move(sink);
+    _audio_enabled = enabled;
+    _audio_rate_ppm = rate_ppm;
+    _audio.reset();
+    _audio_iq.clear();
+    _audio_pcm.clear();
+    if (_audio_sink) {
+      _audio = std::make_unique<AudioDemod>(kDecoderFs, opts);
+      _audio_iq.reserve(kTab);
+      _audio_pcm.reserve(1024);
     }
   }
 
@@ -276,7 +300,30 @@ private:
   // From the mixed stream at 20 MS/s to its frequency: n samples at y, with kBefore of what came before them in front.
   // With a channel filter to come in, the output is late by as much as that and what follows the carrier behind it make
   // it, whether they are in or not: so the picture does not step sideways when they come in.
-  void detect(IqAt<T> y, int n, float *out) {
+  void evidence(IqAt<T> x, IqAt<T> envelope, int n, size_t offset, const float *plain_slip = nullptr) {
+    if (!_repair) return;
+    // The channel FIR can spread a short amplitude collapse across neighbouring samples. Keep
+    // envelope evidence from the pre-FIR stream, while measuring phase on the filtered stream
+    // that feeds the carrier follower. Both views have the same output-sample alignment.
+    for (int i = 0; i < n; ++i) {
+      const float r = N::value(envelope.r[i]), q = N::value(envelope.q[i]);
+      _env[offset + static_cast<size_t>(i)] = r * r + q * q;
+    }
+    if (plain_slip) std::copy_n(plain_slip, n, _slip.data() + offset);
+    else {
+      const float zero_mhz = _zero_mhz;
+      discriminate<N>(x.r, x.q, n, _k, [=](int) KP_LANE_FN { return all4(zero_mhz); }, _slip.data() + offset);
+    }
+  }
+
+  void detect(IqAt<T> y, int n, float *out, size_t offset) {
+    if (_audio && (!_audio_enabled || _audio_enabled->load(std::memory_order_relaxed))) {
+      _audio_iq.resize(static_cast<size_t>(n));
+      for (int i = 0; i < n; ++i) _audio_iq[static_cast<size_t>(i)] = cf(N::value(y.r[i]), N::value(y.q[i]));
+      _audio_pcm.clear();
+      _audio->feed(_audio_iq.data(), _audio_iq.size(), _audio_pcm);
+      if (_audio_sink && !_audio_pcm.empty()) _audio_sink(_audio_pcm.data(), _audio_pcm.size());
+    }
     const float zero_mhz = _zero_mhz;
     const auto plain = [=, this](IqAt<T> x) {
       discriminate<N>(x.r, x.q, n, _k, [=](int) KP_LANE_FN { return all4(zero_mhz); }, out);
@@ -302,11 +349,24 @@ private:
     else plain(f.back(kTrackDelay));
   }
 
+  std::unique_ptr<AudioDemod> _audio;
+  std::function<void(const float *, size_t)> _audio_sink;
+  const std::atomic<bool> *_audio_enabled = nullptr;
+  const std::atomic<double> *_audio_rate_ppm = nullptr;
+  bool _audio_was_enabled = false;
+  std::vector<cf> _audio_iq;
+  std::vector<float> _audio_pcm;
   const double _fs_in, _shift;
   const double _scale;  // of the mixer's table
   const bool _decimate;
   const float _k;  // the discriminator's output, rad a sample, in MHz
   ChannelFilter *const _chan;
+  std::atomic<bool> *const _sparkle_repair;
+  bool _repair = false;
+  float _env_ref = 0;
+  float _env_dips = 0;
+  bool _heavy = false;
+  std::vector<float> _env, _slip;
   // The mixer's table, I and Q of each entry: at 20 MS/s all of them, at 40 MS/s those at the even places and those at
   // the odd ones (at half their size). Twice over, for a chunk that starts anywhere in it.
   std::vector<T> _table[2][2];
@@ -328,7 +388,8 @@ private:
 // A USB 2 link's folded stream.
 class Unfolding final : public Demodulator {
 public:
-  explicit Unfolding(double shift_hz) : _shift_mhz(static_cast<float>(shift_hz / 1e6)), _unfold(shift_hz / 1e6) {}
+  explicit Unfolding(double shift_hz, std::atomic<bool> *sparkle_repair)
+      : _shift_mhz(static_cast<float>(shift_hz / 1e6)), _sparkle_repair(sparkle_repair), _unfold(shift_hz / 1e6) {}
 
   // Samples lost are stood in for here: the unfolder is late, and where they were comes out some blocks on, a hole in
   // its output. After a cut nothing runs on over, it starts anew.
@@ -348,12 +409,17 @@ public:
 
 private:
   const float _shift_mhz;
+  std::atomic<bool> *const _sparkle_repair;
+  float _env_ref = 0;
+  float _env_dips = 0;
+  bool _heavy = false;
+  std::vector<float> _env, _slip;
   Unfolder _unfold;
 };
 }  // namespace
 
-std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, double clock_hz, double full_scale,
-                                               bool half, ChannelFilter *chan) {
+std::unique_ptr<Demodulator> Demodulator::make(double fs_in, double shift_hz, double full_scale, bool half,
+                                               ChannelFilter *chan, std::atomic<bool> *sparkle_repair) {
   if (fs_in == Unfolder::kFs) {
     KP_LOGI("video: the front end unfolds a USB 2 link's stream");
     return std::make_unique<Unfolding>(shift_hz);
