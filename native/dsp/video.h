@@ -15,6 +15,7 @@
 #include <cstring>
 #include <vector>
 
+#include "audio.h"
 #include "demodulated.h"
 #include "iq_block.h"
 #include "picture_layer.h"
@@ -263,6 +264,8 @@ public:
   // instead, the grid moves by their length less whole lines, and the decoder finds it again a few lines later, the
   // picture torn meanwhile.) So through the holes in the block itself. But not over a cut that tears the picture
   // (StreamCut::torn).
+  void set_audio_sink(std::function<void(const float *, size_t)> sink, const AudioOpts &opts = {},
+                      const std::atomic<bool> *enabled = nullptr, const std::atomic<double> *rate_ppm = nullptr);
   void decode(const Demodulated &b);
   // How many samples of discriminator output n samples of the stream make.
   size_t outputs(size_t n) const;
@@ -282,6 +285,7 @@ private:
   SignalLines follow() const;
   const double _shift;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
+  std::atomic<bool> _sparkle_repair{false};  // demodulator: read once per block, no UI-thread lock
   std::unique_ptr<AnalogDecoder> _dec;
   std::unique_ptr<ChannelFilter> _chan;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
   std::unique_ptr<Demodulator> _demod;   // demod()'s half
