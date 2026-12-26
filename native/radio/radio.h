@@ -63,9 +63,10 @@ public:
   Radio(const Radio &) = delete;
   Radio &operator=(const Radio &) = delete;
 
-  // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
+  // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop), or, of several,
+  // the one on that bus (>= 0) at that port ("1.2", as libusb has them).
   // Blocking (~2 s chip bring-up). Throws std::exception with a user-presentable message.
-  void open(int fd);
+  void open(int fd, int bus = -1, const std::string &port = {});
   void close();
   bool is_open() const;
   bool superspeed() const;
@@ -92,6 +93,10 @@ public:
   // DJI, HDZero or another digital system (digital.h) and where Wi-Fi networks are (wifi.h); scans do not judge that.
   void sweep(double lo_hz, double hi_hz);
   void idle();
+  // Whose rules say that 40 MS/s does not hold, in a watch that may fall back and in what a stream test says of one,
+  // and how long a fallback lasts (FallbackPolicy): a phone's (the default) or a computer's. From the next watch or
+  // test on.
+  void set_fallback_rule(FallbackRule rule) { _fb.set_rule(rule); }
   // The three setters below only take effect at the next watch() (the next tune). Each returns true when it
   // changed something, so that a watch already running has to be started again (watch()) to have it.
   //
@@ -300,9 +305,10 @@ private:
   Kind _resume_kind = Kind::Analog;  // what the scan's _resume_hz is
   double _gain_max = 0;              // the receiver's top gain (HDZero's Auto goes no higher, nor past HdzGain::kTop)
   int _paths = 1;                    // the adapter's paths (2: antenna B is there)
-  // 40 MS/s giving way to 20 MS/s in a watch. One for the process, like this Radio: open() clears a fallback, but
-  // not its "no more falling back", nor a fallback because 40 MS/s never streamed. Locks for itself (taken inside
-  // _m where both are needed, never the reverse).
+  // 40 MS/s giving way to 20 MS/s in a watch. One for the process, like this Radio: open() clears a fallback (and by a
+  // computer's rules a new watch may), but not its "no more falling back", nor a fallback because 40 MS/s never
+  // streamed (by a computer's rules it does, in another port). Locks for itself (taken inside _m where both are needed,
+  // never the reverse).
   FallbackPolicy _fb;
   // The adapter's gain: whose it is (set_gain(), set_app_gain()), and the app's pick for the carrier being watched.
   // Its setters and what the status reads of it are for any thread, the rest is the DSP thread's (gain_control.h).

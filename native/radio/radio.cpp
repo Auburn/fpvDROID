@@ -97,7 +97,7 @@ bool Radio::dead() const {
   return _stopped != Stopped::No;
 }
 
-void Radio::open(int fd) {
+void Radio::open(int fd, int bus, const std::string &port) {
   close();
   auto log = std::make_shared<Logger>();
   auto rx = std::make_unique<wsdr::Receiver>(log);
@@ -111,7 +111,7 @@ void Radio::open(int fd) {
   // USB 2: however slow the link measures. What is under 5 MS/s makes no picture (unfold.h), blocks lost on the way do.
   rx->need_continuous(Unfolder::kFs);
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
-  rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
+  rx->open(wsdr::kPid8812bu, s, bus, port, fd);
   const auto caps = rx->caps();
   KP_LOGI("radio: %s, USB %s, fastest continuous rate %.1f MS/s", caps.chip.c_str(), caps.superspeed ? "3" : "2",
           wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6);
@@ -135,7 +135,7 @@ void Radio::open(int fd) {
     _watch_lost = 0;
     _req_hz = s.freq;
     _req_rate = s.rate_sel;
-    _fb.adapter_opened();
+    _fb.adapter_opened(fd >= 0 ? "" : std::to_string(bus) + ":" + port);
     _stopped = Stopped::No;
     _usb2_mb_s = caps.ship_us > 0 ? wsdr::Stream8822b::kBankBytes / caps.ship_us : 0;
   }
@@ -303,7 +303,7 @@ void Radio::stream_test(int rate_sel, double seconds) {
   _mode = Mode::Test;
   _mode_epoch++;
   _test_rate = rate_sel;
-  _test.start(wsdr::Receiver::rate_of(rate_sel), seconds, test_counts(rs), now_ms());
+  _test.start(wsdr::Receiver::rate_of(rate_sel), seconds, test_counts(rs), now_ms(), _fb.rule());
   _test_result.clear();
 }
 
@@ -445,6 +445,7 @@ void Radio::begin_watch() {
     // the rate asked for, or 20 MS/s after a fallback where the watch may fall back. All on a 40 MHz channel
     // (wifi-sdr RxSettings::wide).
     may_fall_back = _watch_may_fall_back && _superspeed;
+    _fb.watch_begins(hz, may_fall_back && kind == Kind::Analog);
     rate = !_superspeed ? kFoldedSel : may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate;
     _snr_db = -1;
     _carrier_hz = 0;

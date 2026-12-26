@@ -1,8 +1,17 @@
 #include "fallback_policy.h"
 
+#include <cmath>
+
 #include "log.h"
 
 namespace kp {
+
+void RateEvidence::new_stream(int64_t now_ms) {
+  LossKeptUpRule kept_up = _kept_up;
+  kept_up.new_stream();
+  *this = RateEvidence(now_ms, _rule);
+  _kept_up = kept_up;
+}
 
 bool RateEvidence::restarted(int64_t now_ms) {
   if (!past_grace(now_ms)) return false;
@@ -18,7 +27,19 @@ bool RateEvidence::poll_due(int64_t now_ms) {
 }
 
 LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total) {
-  return _spells.poll(now_ms, lost_total, past_grace(now_ms));
+  using Says = LostBlocksRule::Says;
+  if (_rule == FallbackRule::Phone) return _spells.poll(now_ms, lost_total, past_grace(now_ms));
+  return _kept_up.poll(now_ms, lost_total, past_grace(now_ms)) ? Says::FallBack : Says::Nothing;
+}
+
+void FallbackPolicy::set_rule(FallbackRule rule) {
+  std::lock_guard<std::mutex> l(_m);
+  _rule = rule;
+}
+
+FallbackRule FallbackPolicy::rule() const {
+  std::lock_guard<std::mutex> l(_m);
+  return _rule;
 }
 
 bool FallbackPolicy::active() const {
@@ -36,14 +57,23 @@ int FallbackPolicy::rate_for(int asked) const {
   return _fb != Fallback::None && asked == 1 ? 2 : asked;
 }
 
-void FallbackPolicy::adapter_opened() {
+void FallbackPolicy::adapter_opened(const std::string &port) {
   std::lock_guard<std::mutex> l(_m);
+  if (_rule == FallbackRule::Computer && port != _port) {
+    _fb = Fallback::None;
+    _disabled = false;
+    _in_a_row = 0;
+    _evidence.forget_seconds();
+  }
+  _port = port;
   if (_fb == Fallback::Evidence) _fb = Fallback::None;
 }
 
 void FallbackPolicy::watch_rate_set() {
   std::lock_guard<std::mutex> l(_m);
   _fb = Fallback::None;
+  _in_a_row = 0;
+  _evidence.forget_seconds();
 }
 
 uint64_t FallbackPolicy::late_busy(int64_t now_ms) const {
@@ -62,8 +92,19 @@ void FallbackPolicy::forget_marks() {
 }
 
 void FallbackPolicy::new_stream(int64_t now_ms) {
-  _evidence = RateEvidence(now_ms);
+  if (_evidence.rule() == _rule) _evidence.new_stream(now_ms);
+  else _evidence = RateEvidence(now_ms, _rule);
   forget_marks();
+}
+
+void FallbackPolicy::watch_begins(double hz, bool may_fall_back) {
+  std::lock_guard<std::mutex> l(_m);
+  // (HDZero's watch and the stream test may not fall back: neither is the watch that did, nor goes on as it)
+  const bool same = _watching && _may_fall_back && may_fall_back && std::fabs(hz - _hz) <= kSameHz;
+  _hz = hz;
+  if (_rule != FallbackRule::Computer || same || _fb != Fallback::Evidence || _in_a_row >= kInARow) return;
+  KP_LOGI("radio: a new watch: the fallback to 20 MS/s is over");
+  _fb = Fallback::None;
 }
 
 void FallbackPolicy::watch_started(int64_t now_ms, bool may_fall_back) {
@@ -91,14 +132,22 @@ bool FallbackPolicy::counts(double fs) const { return fs == RateEvidence::kFs &&
 
 void FallbackPolicy::fall_back(Fallback to) {
   if (_fb != Fallback::Held) _fb = to;  // a held fallback stays held, whatever else is seen
+  if (to == Fallback::Evidence) _in_a_row++;
+  _evidence.forget_seconds();
   forget_marks();
+}
+
+const char *FallbackPolicy::until() const {  // (asked before fall_back())
+  return _rule != FallbackRule::Computer ? "from now on"
+         : _in_a_row + 1 < kInARow       ? "until the next channel or scan"
+                                         : "until the adapter is opened again (it is not the first time in a row)";
 }
 
 bool FallbackPolicy::stream_restarted(int64_t now_ms, double fs) {
   std::lock_guard<std::mutex> l(_m);
   if (!counts(fs) || !_evidence.restarted(now_ms)) return false;
-  KP_LOGW("radio: 40 MS/s restarted %d times in %lld s: watching at 20 MS/s from now on", kFaults,
-          static_cast<long long>(kWindowMs / 1000));
+  KP_LOGW("radio: 40 MS/s restarted %d times in %lld s: watching at 20 MS/s %s", kFaults,
+          static_cast<long long>(kWindowMs / 1000), until());
   fall_back(Fallback::Evidence);
   return true;
 }
@@ -122,14 +171,21 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   if (!counts(fs)) return false;
   using Says = LostBlocksRule::Says;
   const Says says = _evidence.lost(now_ms, lost_total);
+  if (says != Says::FallBack && _evidence.age_ms(now_ms) >= kHoldsMs) _in_a_row = 0;
   if (says == Says::Nothing) return false;
   const bool fall = says == Says::FallBack;
   const Mark &from = _marks.front();
-  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", static_cast<unsigned long long>(lost_total - from.lost),
-          static_cast<double>(now_ms - from.ms) / 1000.0,
-          fall                    ? "watching at 20 MS/s from now on"
-          : says == Says::InGrace ? "a spell in the watch's first 10 s, noted"
-                                  : "one spell, let pass (another within 40 s goes to 20 MS/s)");
+  const auto lost = static_cast<unsigned long long>(lost_total - from.lost);
+  const double in_s = static_cast<double>(now_ms - from.ms) / 1000.0;
+  if (_evidence.rule() == FallbackRule::Computer)
+    KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s, %d or more in %d of the last %d s: watching at 20 MS/s %s", lost,
+            in_s, static_cast<int>(LossKeptUpRule::kManyLost), _evidence.kept_up().bad_seconds(),
+            LossKeptUpRule::kSeconds, until());
+  else
+    KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", lost, in_s,
+            fall                    ? "watching at 20 MS/s from now on"
+            : says == Says::InGrace ? "a spell in the watch's first 10 s, noted"
+                                    : "one spell, let pass (another within 40 s goes to 20 MS/s)");
   if (fall) fall_back(Fallback::Evidence);
   return fall;
 }

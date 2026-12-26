@@ -32,8 +32,8 @@ class StreamTest {
     Over,     // the time is up
   };
 
-  // Asked for now, with the counts as they are by then.
-  void start(double fs, double seconds, const Counts &now, int64_t t_ms);
+  // Asked for now, with the counts as they are by then. rule: whose Auto it is to judge as (auto_leaves_s).
+  void start(double fs, double seconds, const Counts &now, int64_t t_ms, FallbackRule rule = FallbackRule::Phone);
   void tuned(int64_t t_ms);  // the radio goes to its rate
   // A bank has come at t_ms, that many quarters of it holes, and what it is to the one before. passed_over: so many of
   // those missing before it did come, but the app was behind and had no room for them: a slow phone's, and none of what is
@@ -48,8 +48,8 @@ class StreamTest {
   double lost() const;        // banks
   double reset_lost() const { return _reset_lost; }  // ... those of them that port resets cost
   int bad_seconds() const;    // those with a whole bank or more lost
-  // When a watch at 40 MS/s on Auto would have gone to 20 (RateEvidence), s after the first bank; -1: not, or this is a
-  // slower rate, which is not left.
+  // When a watch at 40 MS/s on Auto would have gone to 20 (RateEvidence, by the rule start() was given), s after the
+  // first bank; -1: not, or this is a slower rate, which is not left.
   double auto_leaves_s() const { return _leaves_ms < 0 ? -1 : static_cast<double>(_leaves_ms) / 1000; }
   // For the status ("test") and the log, as of t_ms. usb_core: the core that serves the USB (-1: not known).
   std::string json(const Counts &now, int64_t t_ms, int usb_core, bool done) const;

@@ -15,8 +15,9 @@ constexpr double kBankSamples = 8192;  // (wsdr::Stream8822b::kBankSamples)
 constexpr double kClocks = 2e-4, kOnTheWay = 0.05;
 }  // namespace
 
-void StreamTest::start(double fs, double seconds, const Counts &now, int64_t t_ms) {
+void StreamTest::start(double fs, double seconds, const Counts &now, int64_t t_ms, FallbackRule rule) {
   *this = StreamTest();
+  _auto = RateEvidence(0, rule);
   _fs = fs;
   _for_ms = static_cast<int64_t>(seconds * 1000);
   _before = now;
@@ -47,7 +48,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
     lose(banks, before, t);
     if (step.port_reset) {
       _reset_lost += banks;
-      _auto = RateEvidence(t);
+      _auto.new_stream(t);
     }
     leaves = _auto.restarted(t);
   } else if (step.missing > passed_over) {

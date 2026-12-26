@@ -10,6 +10,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+
+#include <avrt.h>
+#pragma comment(lib, "avrt")
 #elif defined(__APPLE__)
 #include <pthread.h>
 #else
@@ -384,7 +387,17 @@ bool thread_cost(ThreadCost *out) {
 
 StreamThread::StreamThread() {
   boost_thread("usb stream");
-#if defined(__linux__)
+#if defined(_WIN32)
+  // Windows has one priority for what is "ahead of the others", and the decoder's threads have it too. This one goes
+  // ahead of those as well, and of a desktop app's thread that draws (the multimedia class "Playback"). MEASURED
+  // 2026-12-25, a thread that waits for 0.5 ms at a time, on four cores busy with five threads like the decoder's and
+  // one that draws: it woke 3.5 ms late one time in a hundred, and up to 12, where 256 transfers hold 10.5 ms; in this
+  // class 0.6 ms, and up to 1. Only for this thread: the class holds up for some milliseconds in every ten a thread that
+  // uses most of a core, as the decoder's may.
+  DWORD task = 0;
+  const bool audio = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task) != nullptr;  // (until the thread ends)
+  KP_LOGI("radio: usb stream thread in the multimedia class Pro Audio: %s", audio ? "ok" : "refused");
+#elif defined(__linux__)
   const char *name = std::getenv("KP_STREAM_CPUS");
   if (!name || !*name) return;
   std::vector<int> cores = cores_named(core_capacities(), name);
