@@ -1,0 +1,4 @@
+# What Linux and the Mac read or run keeps their line ends in a checkout on Windows too: a package may be built from one
+# in WSL, and their shells take no others.
+linux/** text=auto eol=lf
+mac/** text=auto eol=lf

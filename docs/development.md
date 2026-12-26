@@ -196,7 +196,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
   at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching (one
-  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`),
+  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`; on a computer only a loss
+  that is kept up counts, `LossKeptUpRule` there, and the next channel tries 40 again, once),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
@@ -2005,6 +2006,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
+- `desktop/` — the app for Windows, Linux and macOS, in C++: [desktop.md](desktop.md) has how to build it and what its
+  folders are.
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
 
 ## Build
@@ -2085,8 +2088,10 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
-published as the latest release. Only builds signed with the release key ask: it could not install over any other.
+gives the new APK. The desktop app's packages come into the draft some minutes after the APK
+([desktop.md](desktop.md#packages-and-releases)): publish it once they are there. Installed apps with a lower version
+tell of it at their next start (`UpdatePopup`), once it is published as the latest release. Only builds signed with the
+release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,

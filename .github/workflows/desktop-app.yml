@@ -1,0 +1,123 @@
+# The desktop app (desktop/, docs/desktop.md) on Windows, Linux and a Mac: built, tested and packed on every pull request
+# and push to main, by the script that does it by hand too (scripts/build-desktop-app.sh). At the foot of the run's page are
+# the packages (fpvdroid-...), what the places in a crash log are read with (symbols-...), and a picture of the window
+# (window-...). desktop.yml tests what the app stands on, native/, by itself; desktop-release.yml puts what was built of
+# main on the releases page.
+#
+# macOS has not been tried on a Mac yet: until it has, its job may fail and the run is a good one all the same. The job
+# still ends red, with what went wrong on the run's page.
+name: desktop-app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request ends the run of the one before. On main every commit's run goes to its end: a release
+# may be waiting for its packages.
+concurrency:
+  group: desktop-app-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-2025  # it has Inno Setup, Visual Studio's clang, CMake and Ninja
+          # The oldest Ubuntu GitHub has that will last (22.04 goes in April 2027): the packages run on nothing with an
+          # older C library than the one they were built on.
+          - name: linux-x64
+            os: ubuntu-24.04
+          - name: macos-arm64
+            os: macos-15
+            may_fail: true
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.may_fail || false }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # (only a build that can be on the releases page asks there for a newer one)
+      FPVDROID_RELEASE: ${{ github.event_name == 'push' && 'ON' || 'OFF' }}
+    steps:
+      - uses: actions/checkout@v4
+      # devourer only: its own submodules are vendor driver trees the build does not use
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+      # The first two lines: what it is built with. The last two: ffmpeg and a renderer without a graphics card, for the
+      # tests, and a screen for the window.
+      - name: Libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl-dev libgles-dev libwayland-dev libxkbcommon-dev libdecor-0-dev libdbus-1-dev libx11-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+            libegl-mesa0 libgl1-mesa-dri ffmpeg \
+            xvfb
+      # With it recorder_tests makes clips with the Mac's encoder and looks at them; without it that test skips itself.
+      - name: ffmpeg
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Build
+        id: build
+        run: bash scripts/build-desktop-app.sh build 2>&1 | tee build.log
+      - name: Test
+        run: bash scripts/build-desktop-app.sh test 2>&1 | tee test.log
+      # The app itself, with its test picture in a real window for a few seconds. A look at it and no test: what graphics a
+      # runner has is not known, so the job goes on whatever comes of it. (The log says "read back" of a picture that is
+      # what the window had. OpenGL ES gives none back: there it is worked out, as it should have been.)
+      - name: Window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FPVDROID_LOG: '-'
+        run: |
+          mkdir window
+          ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24"' || '' }} \
+            build/desktop-app/fpvdroid_sim --test-card --shot window/window.png 4 --quit-after 8 > window/log.txt 2>&1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: window-${{ matrix.name }}
+          path: window/*
+          overwrite: true
+      # (after a test that failed too, for a look at it: under another name, which goes to no release)
+      - name: Package
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash scripts/build-desktop-app.sh package 2>&1 | tee package.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: ${{ job.status == 'success' && 'fpvdroid' || 'failed' }}-${{ matrix.name }}
+          path: build/desktop-app/packages/*
+          overwrite: true
+      # (for no release: desktop-release.yml takes what is called fpvdroid-...)
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
+        with:
+          name: symbols-${{ matrix.name }}
+          path: build/desktop-app/symbols/*
+          overwrite: true
+      - name: What went wrong
+        if: failure()
+        run: |
+          {
+            echo "### ${{ matrix.name }}"
+            echo '```'
+            cat build.log test.log package.log 2> /dev/null |
+              grep -E 'error:|Error|FAILED|\*\*\*|checks failed|build-desktop-app:' | head -80 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,63 @@
+; fpvDROID: gives Realtek RTL8812BU adapters to WinUSB, Microsoft's driver for USB devices that a program drives by
+; itself. It is an INF alone: the driver is Windows' own winusb.sys, and no code of anybody else's runs in the kernel.
+; fpvdroid_driver.exe makes the catalog named below on the PC, signs it there and installs the two.
+;
+; How an INF for WinUSB is to be written is told in Windows' own winusb.inf. That a FeatureScore keeps these adapters
+; from going back to Wi-Fi drivers was found by FPV-PitScope (docs/windows-usb.md there, GPL-2.0).
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider    = %Provider%
+CatalogFile = fpvdroid_winusb.cat
+DriverVer   = 12/01/2026,1.0.0.0
+PnpLockdown = 1
+
+[Manufacturer]
+%Provider% = Adapters,NTamd64
+
+; By vendor and product alone. The full hardware ID has the revision in it, which is another one once the adapter has
+; gone over to USB 3 (REV_0210, REV_0300).
+[Adapters.NTamd64]
+%Adapter_0BDA_B812% = WinUsb_Install, USB\VID_0BDA&PID_B812
+%Adapter_2357_0115% = WinUsb_Install, USB\VID_2357&PID_0115
+%Adapter_2357_0116% = WinUsb_Install, USB\VID_2357&PID_0116
+%Adapter_2357_012D% = WinUsb_Install, USB\VID_2357&PID_012D
+%Adapter_2357_0138% = WinUsb_Install, USB\VID_2357&PID_0138
+
+; Windows takes the driver of the lowest rank, and the feature score is the part of it that weighs most after the
+; signature: before how well the ID fits, before the date. A driver that names none has FF (Windows' own for these
+; adapters, and the packages Zadig makes); Realtek's from Windows Update has FE, and took adapters back from Zadig's
+; WinUSB weeks after it was put in.
+[WinUsb_Install.NT]
+Include      = winusb.inf
+Needs        = WINUSB.NT
+FeatureScore = 0x80
+
+[WinUsb_Install.NT.HW]
+Include = winusb.inf
+Needs   = WINUSB.NT.HW
+AddReg  = Device_AddReg
+
+[WinUsb_Install.NT.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Device_AddReg]
+; what a program finds and opens the adapter by
+HKR,,DeviceInterfaceGUIDs,0x00010000,"{483DD47F-7FBD-4180-A5B4-E8C407C8D7ED}"
+; Never suspended while it is idle: the chip streams a block every 0.2 ms, and does not wait for a port to wake up.
+; (WinUSB suspends nothing that does not ask for it here; said out loud, as an earlier package may have asked.)
+HKR,,DeviceIdleEnabled,0x00010001,0
+HKR,,DefaultIdleState,0x00010001,0
+HKR,,UserSetDeviceIdleEnabled,0x00010001,0
+HKR,,SystemWakeEnabled,0x00010001,0
+
+[Strings]
+Provider          = "fpvDROID"
+Adapter_0BDA_B812 = "RTL8812BU video receiver (fpvDROID)"
+Adapter_2357_0115 = "TP-Link Archer T4U v3 video receiver (fpvDROID)"
+Adapter_2357_0116 = "TP-Link Archer T5U Plus video receiver (fpvDROID)"
+Adapter_2357_012D = "TP-Link Archer T3U video receiver (fpvDROID)"
+Adapter_2357_0138 = "TP-Link Archer T3U Plus video receiver (fpvDROID)"

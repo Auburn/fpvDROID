@@ -47,6 +47,8 @@ To try changes before they are released, get `fpvdroid-main.apk` from the
 [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest). You can swap between it and the
 releases without losing your settings.
 
+There is an early version for Windows, Linux and macOS too: [fpvDROID on a computer](docs/desktop.md).
+
 ## Watching
 
 1. Plug the adapter into the phone and open fpvDROID. When Android asks whether the app may use the adapter,
