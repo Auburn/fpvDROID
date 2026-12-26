@@ -166,6 +166,7 @@ struct AppState {
   // the DVR tab's line on what the clips are encoded with; none: it is still being looked for (where the computer has
   // no encoder, the one line says so)
   std::vector<std::string> encoders;
+  bool h265 = false;               // ... in H.265, else in H.264: what a quality comes to in Mb/s depends on it
   std::optional<WatchInfo> info;   // none: no watch
   DevState dev;
   UsbCheckState usb_check;

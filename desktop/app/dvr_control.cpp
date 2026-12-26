@@ -44,7 +44,7 @@ void DvrControl::carry_out(const DvrRule::Order &o) {
   clip.std = *o.start;
   clip.wide = shown_wide(s, *o.start);
   clip.osd = s.dvr_osd;
-  clip.bitrate_bps = dvr_bitrate(s.dvr_quality, s.dvr_bitrate_bps, *o.start, clip.wide);
+  clip.bitrate = dvr_bitrate(s.dvr_quality, s.dvr_bitrate_bps, *o.start, clip.wide);
   clip.folder = folder(s);
   _making = true;  // (done() may be on its way before start() is back)
   const std::string why = _recorder.start(clip, [post = _post, this](bool, std::string words) {
@@ -137,12 +137,14 @@ void DvrControl::open_folder() {
 
 void DvrControl::find_encoder() {
   _finding = true;
-  const auto found = std::make_shared<std::string>();
+  const auto found = std::make_shared<ClipEncoder>();
   _asks.run("video encoder", [found, &recorder = _recorder] { *found = recorder.encoder(); },
             [this, found] {
               _finding = false;
-              _engine.log("DVR: encoder: " + (found->empty() ? "none" : *found));
-              _encoders = {found->empty() ? tr(Txt::dvr_encoder_none) : *found};
+              const std::string &name = found->name;
+              _engine.log("DVR: encoder: " + (name.empty() ? "none" : name));
+              _encoders = {name.empty() ? tr(Txt::dvr_encoder_none) : name};
+              _h265 = found->h265;
             });
 }
 

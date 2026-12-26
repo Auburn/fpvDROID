@@ -17,7 +17,8 @@ using namespace ui;
 void DvrPage::ask_quality(Context &c, std::optional<VideoStd> locked) {
   constexpr int kCustom = static_cast<int>(DvrQuality::Custom);
   std::vector<std::string> labels;
-  for (int q = 0; q < kCustom; q++) labels.push_back(quality_words(c.s, static_cast<DvrQuality>(q), locked));
+  for (int q = 0; q < kCustom; q++)
+    labels.push_back(quality_words(c.s, static_cast<DvrQuality>(q), locked, c.state.h265));
   labels.push_back(tr(Txt::dvr_quality_custom_choice));
   ask_choice(tr(Txt::dvr_bitrate_title), labels, static_cast<int>(c.s.dvr_quality), [store = &c.store](int i) {
     const auto take = [store](DvrQuality q) { store->update([&](Settings &s) { s.dvr_quality = q; }); };
@@ -103,7 +104,8 @@ void DvrPage::draw(Context &c, const Box &at, const std::function<void()> &pick_
   p.line();
   const RecordState &rec = c.state.record;
   const auto locked = rec.kind == RecordState::Kind::Off ? std::nullopt : std::optional(rec.std);
-  if (button(p, tr(Txt::dvr_quality), tr(Txt::dvr_quality_detail), quality_words(c.s, c.s.dvr_quality, locked)))
+  if (button(p, tr(Txt::dvr_quality), tr(Txt::dvr_quality_detail),
+             quality_words(c.s, c.s.dvr_quality, locked, c.state.h265)))
     ask_quality(c, locked);
   p.line();
   if (button(p, tr(Txt::dvr_keep), tr(Txt::dvr_keep_detail), keep_words(keep_in_force(c.s)))) ask_keep(c);

@@ -35,12 +35,13 @@ inline std::string printed(const char *format, ...) {
 class FakeRecorder : public Recorder {
 public:
   std::string name = "H.264, a test's", refuses;
+  bool h265 = false;
   ClipSpec spec;       // of the last clip begun
   int begun = 0;
   bool stopped = false;
   bool by_itself = false;  // a clip told to stop is saved at once
 
-  std::string encoder() override { return name; }
+  ClipEncoder encoder() override { return {name, h265}; }
   std::string start(const ClipSpec &s, std::function<void(bool, std::string)> done) override {
     const std::lock_guard l(_m);
     if (!refuses.empty()) return refuses;

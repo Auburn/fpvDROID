@@ -309,7 +309,7 @@ void a_clip_is_of_the_shape_the_rate_and_in_the_folder_the_settings_say() {
   d.settings.update([](Settings &s) { s.wide = true, s.dvr_quality = DvrQuality::Best, s.dvr_osd = false; });
   d.by_hand();
   CHECK(d.recorder.spec.wide && !d.recorder.spec.osd);
-  SAME(d.recorder.spec.bitrate_bps, dvr_bitrate(DvrQuality::Best, 0, VideoStd::Ntsc, true));
+  CHECK(d.recorder.spec.bitrate == dvr_bitrate(DvrQuality::Best, 0, VideoStd::Ntsc, true));
   SAME(d.recorder.spec.folder, d.system.clips());
   d.press();
   d.recorder.finish();
@@ -499,6 +499,13 @@ void the_encoder_is_asked_for_off_the_sessions_thread() {
   d.asks.held = false;
   d.pass(100);
   SAME(d.state().encoders, std::vector<std::string>{"H.264, a test's"});
+  CHECK(!d.state().h265);
+  Dvr h265;
+  h265.recorder.name = "H.265, a test's", h265.recorder.h265 = true;
+  h265.start();
+  h265.pass(100);
+  SAME(h265.state().encoders, std::vector<std::string>{"H.265, a test's"});
+  CHECK(h265.state().h265);
   Dvr none;
   none.recorder.name = "";
   none.start();

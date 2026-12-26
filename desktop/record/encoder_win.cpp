@@ -1,6 +1,7 @@
-// Windows' encoder: Media Foundation's sink writer, which puts a graphics chip's H.264 encoder (or Microsoft's own, on
-// the processor) and an MP4 file together. Its functions are looked up when they are wanted: the N editions of Windows
-// come without Media Foundation, and the app must start there all the same.
+// Windows' encoder: Media Foundation's sink writer, which puts a graphics chip's encoder (or Microsoft's own for H.264,
+// on the processor) and an MP4 file together. In H.265 it hands the encoded pictures over instead, and the file is
+// written here (clip_fragments.h): Windows writes fragments of H.264 alone. Its functions are looked up when they are
+// wanted: the N editions of Windows come without Media Foundation, and the app must start there all the same.
 #include <windows.h>
 
 #include <codecapi.h>
@@ -16,9 +17,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 #include "clip_file.h"
+#include "clip_fragments.h"
 #include "encoder.h"
 #include "log.h"
 
@@ -27,9 +31,6 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
-
-// HEVC in place of H.264: smaller for the same picture, but Windows plays it only with an extension from its store.
-constexpr bool kHevc = false;
 
 struct Mf {
   decltype(&::MFStartup) startup = nullptr;
@@ -41,6 +42,8 @@ struct Mf {
   decltype(&::MFCreateTempFile) temporary = nullptr;
   decltype(&::MFCreateDXGIDeviceManager) device_manager = nullptr;
   decltype(&::MFCreateSinkWriterFromURL) writer = nullptr;
+  decltype(&::MFCreateSinkWriterFromMediaSink) writer_into = nullptr;
+  decltype(&::MFCreateSampleGrabberSinkActivate) grabber = nullptr;
   bool ok = false;
 
   static const Mf &get() {
@@ -52,12 +55,14 @@ private:
   Mf() {
     const HMODULE plat = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     const HMODULE rw = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!plat || !rw) return;
+    const HMODULE mf = LoadLibraryExW(L"mf.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!plat || !rw || !mf) return;
     ok = find(plat, "MFStartup", startup) && find(plat, "MFShutdown", shutdown) &&
          find(plat, "MFCreateAttributes", attributes) && find(plat, "MFCreateMediaType", media_type) &&
          find(plat, "MFCreateSample", sample) && find(plat, "MFCreateMemoryBuffer", buffer) &&
          find(plat, "MFCreateTempFile", temporary) && find(plat, "MFCreateDXGIDeviceManager", device_manager) &&
-         find(rw, "MFCreateSinkWriterFromURL", writer);
+         find(rw, "MFCreateSinkWriterFromURL", writer) && find(rw, "MFCreateSinkWriterFromMediaSink", writer_into) &&
+         find(mf, "MFCreateSampleGrabberSinkActivate", grabber);
   }
   template <class F>
   static bool find(HMODULE m, const char *name, F &f) {
@@ -103,12 +108,68 @@ private:
   std::atomic<HRESULT> _hr{E_PENDING};
 };
 
+// Where the encoded H.265 pictures come, one after another on Media Foundation's threads: into the clip's file.
+class Encoded : public IMFSampleGrabberSinkCallback {
+public:
+  Encoded(const ClipFormat &f, bool bt709, const std::filesystem::path &path)
+      : _rate(f.rate), _file(std::make_unique<H265Fragments>(f, bt709, path)) {}
+  // One could not be written, or is not what the file takes
+  bool failed() const { return _failed; }
+  // The file's end: no picture is taken after it. False: it is not whole.
+  bool end() {
+    const std::lock_guard l(_m);
+    const bool ok = _file && _file->end();
+    _file.reset();
+    return ok && !_failed;
+  }
+
+  STDMETHODIMP QueryInterface(REFIID id, void **out) override {
+    if (id != __uuidof(IUnknown) && id != __uuidof(IMFClockStateSink) &&
+        id != __uuidof(IMFSampleGrabberSinkCallback)) {
+      *out = nullptr;
+      return E_NOINTERFACE;
+    }
+    *out = static_cast<IMFSampleGrabberSinkCallback *>(this);
+    AddRef();
+    return S_OK;
+  }
+  STDMETHODIMP_(ULONG) AddRef() override { return ++_refs; }
+  STDMETHODIMP_(ULONG) Release() override {
+    const ULONG left = --_refs;
+    if (!left) delete this;
+    return left;
+  }
+  STDMETHODIMP OnProcessSample(REFGUID, DWORD, LONGLONG time, LONGLONG, const BYTE *bytes, DWORD size) override {
+    const std::lock_guard l(_m);
+    // (time_of() the other way round: the place it had)
+    const int64_t n = (time * _rate.num + int64_t(5000000) * _rate.den) / (int64_t(10000000) * _rate.den);
+    if (_file && !_failed && !_file->add(bytes, size, n)) _failed = true;
+    return S_OK;
+  }
+  STDMETHODIMP OnSetPresentationClock(IMFPresentationClock *) override { return S_OK; }
+  STDMETHODIMP OnShutdown() override { return S_OK; }
+  STDMETHODIMP OnClockStart(MFTIME, LONGLONG) override { return S_OK; }
+  STDMETHODIMP OnClockStop(MFTIME) override { return S_OK; }
+  STDMETHODIMP OnClockPause(MFTIME) override { return S_OK; }
+  STDMETHODIMP OnClockRestart(MFTIME) override { return S_OK; }
+  STDMETHODIMP OnClockSetRate(MFTIME, float) override { return S_OK; }
+
+private:
+  virtual ~Encoded() = default;
+  std::atomic<ULONG> _refs{1};
+  const ClipRate _rate;
+  std::mutex _m;
+  std::unique_ptr<H265Fragments> _file;  // none: it has ended
+  std::atomic<bool> _failed{false};
+};
+
 class MfEncoder : public Encoder {
 public:
-  explicit MfEncoder(bool hardware) : _hardware(hardware) {}
+  explicit MfEncoder(EncoderKind kind)
+      : _hardware(kind != EncoderKind::Processor), _h265(kind == EncoderKind::ChipH265) {}
   ~MfEncoder() override {
     _held.Reset();
-    _writer.Reset();  // (closes the file)
+    let_go();
     _finished.Reset();
     if (_started) _mf.shutdown();
     if (_com) CoUninitialize();
@@ -140,7 +201,7 @@ public:
           chosen.store(id);
           return true;
         }
-        _writer.Reset();
+        let_go();
       }
     }
     return false;
@@ -175,6 +236,7 @@ public:
     HRESULT hr = _writer->Finalize();
     if (SUCCEEDED(hr)) hr = _finished->wait(kFinishMs) ? _finished->result() : MF_E_TIMEOUT_;
     if (FAILED(hr)) return failed("the end of the file", hr);
+    if (_encoded && !_encoded->end()) return failed("the clip's file", E_FAIL);
     return true;
   }
 
@@ -185,7 +247,8 @@ private:
   // MEASURED 2026-12-25: told that a clip's colours are BT.601's, an NVIDIA chip's encoder leaves them to the MP4,
   // which says so, and an AMD chip's writes "unspecified" into the pictures' own stream, which players go by first:
   // they then take 720 lines for BT.709's. That one it writes, so it has its pictures in that; and so have the chips
-  // not tried (Intel's, Qualcomm's), as every encoder knows it.
+  // not tried (Intel's, Qualcomm's), as every encoder knows it. (In H.265 both say in the stream what they are told,
+  // 2026-12-26.)
   static constexpr UINT kNvidia = 0x10DE;
   static constexpr DWORD kFinishMs = 30000;  // (a slow disk has much of a clip still to write)
   static constexpr UINT64 kAhead = 24;       // pictures the encoder may be behind before frame() waits for it
@@ -209,9 +272,31 @@ private:
     t.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
   }
 
+  // The writer and what it writes to. (A clip that was not finished keeps the pictures that had come by then.)
+  void let_go() {
+    _writer.Reset();  // (closes the file)
+    if (_sink) _sink->Shutdown();
+    _sink.Reset();
+    if (_encoded) _encoded->end();
+    _encoded.Reset();
+  }
+
   // The writer on the file, with the encoder of that graphics chip (null: Microsoft's own).
   bool begin(const std::string &path, IDXGIAdapter1 *chip) {
     HRESULT hr;
+    ComPtr<IMFMediaType> out, in;
+    if (FAILED(hr = _mf.media_type(&out)) || FAILED(hr = _mf.media_type(&in))) return no("media types", hr);
+    describe(*out.Get(), _h265 ? MFVideoFormat_HEVC : MFVideoFormat_H264);
+    out->SetUINT32(MF_MT_AVG_BITRATE, _format.bitrate_bps);
+    out->SetUINT32(MF_MT_MPEG2_PROFILE,
+                   _h265 ? UINT32(eAVEncH265VProfile_Main_420_8) : UINT32(eAVEncH264VProfile_High));
+    out->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, key_every());
+    describe(*in.Get(), MFVideoFormat_NV12);
+    in->SetUINT32(MF_MT_DEFAULT_STRIDE, _format.width);
+    in->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
+    in->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    in->SetUINT32(MF_MT_SAMPLE_SIZE, static_cast<UINT32>(_format.bytes()));
+
     ComPtr<IMFAttributes> how;
     if (FAILED(hr = _mf.attributes(&how, 5))) return no("attributes", hr);
     // In fragments, a third of a second each: what is on the disk is a clip at any moment, whatever ends the app or
@@ -235,7 +320,15 @@ private:
       if (FAILED(hr = manager->ResetDevice(device.Get(), token))) return no("the graphics chip", hr);
       how->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, manager.Get());
     }
-    if (path.empty()) {
+    if (_h265) {
+      ComPtr<IMFActivate> grabber;
+      _encoded.Attach(new Encoded(_format, _bt709, path.empty() ? std::filesystem::path() : path_of(path)));
+      if (FAILED(hr = _mf.grabber(out.Get(), _encoded.Get(), &grabber)) ||
+          FAILED(hr = grabber->SetUINT32(MF_SAMPLEGRABBERSINK_IGNORE_CLOCK, TRUE)) ||  // (as fast as they come)
+          FAILED(hr = grabber->ActivateObject(IID_PPV_ARGS(&_sink))))
+        return no("what takes the pictures", hr);
+      hr = _mf.writer_into(_sink.Get(), how.Get(), &_writer);
+    } else if (path.empty()) {
       ComPtr<IMFByteStream> nowhere;  // (a file in the system's temporary folder that is gone when it is closed)
       if (FAILED(hr = _mf.temporary(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, &nowhere)))
         return no("a temporary file", hr);
@@ -244,20 +337,8 @@ private:
       hr = _mf.writer(path_of(path).c_str(), nullptr, how.Get(), &_writer);
     }
     if (FAILED(hr)) return no("the MP4 writer", hr);
-
-    ComPtr<IMFMediaType> out, in;
-    if (FAILED(hr = _mf.media_type(&out)) || FAILED(hr = _mf.media_type(&in))) return no("media types", hr);
-    describe(*out.Get(), kHevc ? MFVideoFormat_HEVC : MFVideoFormat_H264);
-    out->SetUINT32(MF_MT_AVG_BITRATE, _format.bitrate_bps);
-    out->SetUINT32(MF_MT_MPEG2_PROFILE,
-                   kHevc ? UINT32(eAVEncH265VProfile_Main_420_8) : UINT32(eAVEncH264VProfile_High));
-    out->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, key_every());
-    describe(*in.Get(), MFVideoFormat_NV12);
-    in->SetUINT32(MF_MT_DEFAULT_STRIDE, _format.width);
-    in->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
-    in->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
-    in->SetUINT32(MF_MT_SAMPLE_SIZE, static_cast<UINT32>(_format.bytes()));
-    if (FAILED(hr = _writer->AddStream(out.Get(), &_stream))) return no("the clip's format", hr);
+    // (what takes the pictures has its one stream already, number 0)
+    if (!_h265 && FAILED(hr = _writer->AddStream(out.Get(), &_stream))) return no("the clip's format", hr);
     // The rate held on average, with room above it for a second that needs more
     ComPtr<IMFAttributes> control;
     if (FAILED(hr = _mf.attributes(&control, 5))) return no("attributes", hr);
@@ -276,7 +357,7 @@ private:
 
   // Which encoder the writer took. False: a hardware one was asked for, and it is none.
   bool look_who() {
-    const char *codec = kHevc ? "HEVC, " : "H.264, ";
+    const char *codec = _h265 ? "H.265, " : "H.264, ";
     _name = std::string(codec) + "software";
     ComPtr<IMFSinkWriterEx> ex;
     if (FAILED(_writer.As(&ex))) return !_hardware;
@@ -312,6 +393,7 @@ private:
 
   // Waits while the encoder is more than kAhead pictures behind; false when it stands still.
   bool keeps_up() {
+    if (_encoded && _encoded->failed()) return failed("the clip's file", E_FAIL);
     UINT64 done = 0;
     for (auto since = Clock::now();; std::this_thread::sleep_for(std::chrono::milliseconds(2))) {
       MF_SINK_WRITER_STATISTICS s{};
@@ -326,7 +408,8 @@ private:
   }
 
   bool no(const char *what, HRESULT hr) const {
-    KP_LOGW("DVR: Media Foundation, %s%s: %08lx", _hardware ? "hardware, " : "", what, static_cast<unsigned long>(hr));
+    KP_LOGW("DVR: Media Foundation, %s%s: %08lx", _h265 ? "H.265, " : _hardware ? "hardware, " : "", what,
+            static_cast<unsigned long>(hr));
     return false;
   }
   bool failed(const char *what, HRESULT hr) {
@@ -335,12 +418,14 @@ private:
   }
 
   const Mf &_mf = Mf::get();
-  const bool _hardware;
+  const bool _hardware, _h265;
   bool _com = false, _started = false, _failed = false, _bt709 = false;
   ClipFormat _format;
   std::string _name;
   ComPtr<Finished> _finished;
   ComPtr<IMFSinkWriter> _writer;
+  ComPtr<IMFMediaSink> _sink;  // H.265: what hands the encoded pictures over, and where they go
+  ComPtr<Encoded> _encoded;
   DWORD _stream = 0;
   ComPtr<IMFSample> _held;  // the newest picture, not handed over yet
   int64_t _held_n = 0;
@@ -348,6 +433,6 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Encoder> make_encoder(bool hardware) { return std::make_unique<MfEncoder>(hardware); }
+std::unique_ptr<Encoder> make_encoder(EncoderKind kind) { return std::make_unique<MfEncoder>(kind); }
 
 }  // namespace kp::desk

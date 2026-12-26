@@ -46,6 +46,7 @@ public:
   // The encoder, asked for once: that takes seconds the first time.
   void find_encoder();
   const std::vector<std::string> &encoders() const { return _encoders; }
+  bool h265() const { return _h265; }  // ... encodes in that
 
 private:
   void carry_out(const DvrRule::Order &o);
@@ -66,6 +67,7 @@ private:
   std::string _unusable;  // the folder chosen that is not there and cannot be made (a disk unplugged)
   bool _finding = false;
   std::vector<std::string> _encoders;
+  bool _h265 = false;
 };
 
 }  // namespace kp::desk
