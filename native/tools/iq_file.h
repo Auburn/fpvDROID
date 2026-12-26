@@ -69,25 +69,25 @@ public:
     const std::string base = file.substr(0, file.size() - 5);
     std::ifstream m(base + ".json");
     const std::string txt((std::istreambuf_iterator<char>(m)), {});
-    long first = 0;  // where the banks begin
+    int64_t first = 0;  // where the banks begin
     uint8_t fh[wsdr::pk48::kFileHeader];
     if (std::fread(fh, 1, sizeof fh, _f) == sizeof fh && std::memcmp(fh, "PK48", 4) == 0) {
       const uint32_t n = wsdr::pk48::read_file_header(fh, sizeof fh, &_layout);
       if (!n) return close(), false;  // a version or layout this wifi-sdr does not know
       _bank = n;
-      first = static_cast<long>(sizeof fh);
+      first = static_cast<int64_t>(sizeof fh);
     } else if (const double bs = json_number(txt, "bank_samples"); bs > 0) {
       _bank = static_cast<size_t>(bs);
     }
     // (layout 1, an 8812CU's words, has path B elsewhere: no capture is of one)
     if (_layout != 0 || _bank % wsdr::pk48::kBlock) return close(), false;
     // each bank's header, as pk48.py finds them: a bank cut short at the end (an interrupted write) is not read
-    const long size = size_of(_f);
+    const int64_t size = size_of(_f);
     uint8_t h[4];
-    for (long at = first; std::fseek(_f, at, SEEK_SET) == 0 && std::fread(h, 1, 4, _f) == 4;) {
+    for (int64_t at = first; to(_f, at, SEEK_SET) && std::fread(h, 1, 4, _f) == 4;) {
       uint32_t v;
       std::memcpy(&v, h, 4);
-      const long next = at + 4 + static_cast<long>(v & ~wsdr::pk48::kRaw);
+      const int64_t next = at + 4 + static_cast<int64_t>(v & ~wsdr::pk48::kRaw);
       if (next > size) break;
       _banks.push_back(at);
       at = next;
@@ -114,29 +114,44 @@ public:
 
   // To pair `at` from the start. False: past the end, or the file cannot seek.
   bool seek(uint64_t at) {
-    if (!_pk48) return _f && std::fseek(_f, static_cast<long>(at * 4), SEEK_SET) == 0;
+    if (!_pk48) return _f && to(_f, static_cast<int64_t>(at * 4), SEEK_SET);
     if (at > _pairs) return false;
     _at = at;
     return true;
   }
-  uint64_t tell() const { return _pk48 ? _at : (_f ? static_cast<uint64_t>(std::ftell(_f)) / 4 : 0); }
+  uint64_t tell() const { return _pk48 ? _at : (_f ? static_cast<uint64_t>(where(_f)) / 4 : 0); }
   // The pairs in it.
   uint64_t pairs() const { return _pk48 ? _pairs : (_f ? static_cast<uint64_t>(size_of(_f)) / 4 : 0); }
 
 private:
-  static long size_of(FILE *f) {
-    const long at = std::ftell(f);
-    std::fseek(f, 0, SEEK_END);
-    const long n = std::ftell(f);
-    std::fseek(f, at, SEEK_SET);
+  // (Windows' long is 32 bits, and a capture of 10 s can be more than 2 GB)
+  static bool to(FILE *f, int64_t at, int from) {
+#ifdef _WIN32
+    return _fseeki64(f, at, from) == 0;
+#else
+    return fseeko(f, static_cast<off_t>(at), from) == 0;
+#endif
+  }
+  static int64_t where(FILE *f) {
+#ifdef _WIN32
+    return _ftelli64(f);
+#else
+    return static_cast<int64_t>(ftello(f));
+#endif
+  }
+  static int64_t size_of(FILE *f) {
+    const int64_t at = where(f);
+    to(f, 0, SEEK_END);
+    const int64_t n = where(f);
+    to(f, at, SEEK_SET);
     return n;
   }
 
   bool unpack(size_t b) {
     if (b >= _banks.size()) return false;
-    const long at = _banks[b], end = b + 1 < _banks.size() ? _banks[b + 1] : size_of(_f);
+    const int64_t at = _banks[b], end = b + 1 < _banks.size() ? _banks[b + 1] : size_of(_f);
     _raw.resize(static_cast<size_t>(end - at));
-    if (std::fseek(_f, at, SEEK_SET) != 0 || std::fread(_raw.data(), 1, _raw.size(), _f) != _raw.size()) return false;
+    if (!to(_f, at, SEEK_SET) || std::fread(_raw.data(), 1, _raw.size(), _f) != _raw.size()) return false;
     if (!wsdr::pk48::decode(_raw.data(), _raw.size(), _bank, reinterpret_cast<uint8_t *>(_words.data()), _layout))
       return false;
     _in_hand = b;
@@ -157,7 +172,7 @@ private:
   int _path = 0;                 // 0: A, 1: B (the fields 24 bits up)
   size_t _bank = kRadioBank;     // words a bank (NAME.json's bank_samples; the radio's where it says none)
   uint16_t _layout = 0;          // wsdr::pk48's layout of the words (0: the 8812BU's)
-  std::vector<long> _banks;      // each bank's header, from the file's start
+  std::vector<int64_t> _banks;   // each bank's header, from the file's start
   uint64_t _pairs = 0, _at = 0;  // the samples in it, and where it is
   size_t _in_hand = SIZE_MAX;    // the bank in _words
   std::vector<uint64_t> _words;

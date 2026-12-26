@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=fpvDROID
+GenericName=FPV video receiver
+Comment=Watch analog FPV and HDZero video with a USB Wi-Fi adapter
+Exec=fpvdroid
+Icon=fpvdroid
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=FPV;drone;quad;HDZero;analog;5.8 GHz;VRX;
+StartupWMClass=fpvdroid

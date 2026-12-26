@@ -61,6 +61,7 @@
 
 #include "band.h"
 #include "blocks.h"
+#include "examples/binary_stdio.h"
 #include "hdz.h"
 #include "iq_file.h"
 #include "osd_draw.h"
@@ -201,6 +202,7 @@ int replay(const Args &a) {
   std::vector<uint8_t> last;  // the last frame written, its OSD drawn (repeated while none comes)
   const hdz::Mode *last_mode = nullptr;
   uint64_t pairs = 0, last_at = 0, repeats = 0;
+  if (a.frames) binary_stdio();
   const auto out_frame = [&](const uint8_t *rgbx, size_t bytes) {
     if (std::fwrite(rgbx, 1, bytes, stdout) != bytes) die("cannot write frames");
   };

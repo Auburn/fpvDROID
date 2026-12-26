@@ -144,9 +144,9 @@ template <typename N> void NoiseFilter<N>::colour(T *u, T *v, const T *yl, LineN
   N::each(
       _n / 2,
       [=](int x) KP_LANE_FN {
-        return std::array<V, 2>{N::load(u + x) + drawn_out_halved<N>(du, x), N::load(v + x) + drawn_out_halved<N>(dv, x)};
+        return Vectors<V, 2>{N::load(u + x) + drawn_out_halved<N>(du, x), N::load(v + x) + drawn_out_halved<N>(dv, x)};
       },
-      [=](int x, const std::array<V, 2> &q) KP_LANE_FN {
+      [=](int x, const Vectors<V, 2> &q) KP_LANE_FN {
         N::store(u + x, q[0]);
         N::store(v + x, q[1]);
       });

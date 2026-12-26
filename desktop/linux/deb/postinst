@@ -1,0 +1,12 @@
+#!/bin/sh
+# The .deb's, after its files are in place: the adapter's udev rule and the kernel drivers left alone, which are put in
+# /etc by the app's own script, so that the app can take them away again ("Give back").
+set -e
+if [ "$1" = configure ]; then
+  # A newer version leaves an adapter that was given back to Wi-Fi where it is.
+  if [ -z "${2:-}" ] || [ -e /etc/udev/rules.d/70-fpvdroid.rules ]; then
+    # (5: only a restart is wanting, which it has said)
+    /usr/lib/fpvdroid/fpvdroid-setup-adapter install || [ $? = 5 ] ||
+      echo "fpvDROID: the adapter is not set up. The app offers it again when it finds one."
+  fi
+fi

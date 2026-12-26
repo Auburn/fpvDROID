@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- fpvDROID.app's, with bundle.sh's @...@ filled in. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.fpvdroid.desktop</string>
+	<key>CFBundleName</key>
+	<string>fpvDROID</string>
+	<key>CFBundleDisplayName</key>
+	<string>fpvDROID</string>
+	<key>CFBundleExecutable</key>
+	<string>fpvdroid</string>
+	<key>CFBundleIconFile</key>
+	<string>fpvDROID</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>@MINOS@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<!-- The window in the screen's own pixels: without this it is drawn at half of them and blown up -->
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- On an Intel Mac with two GPUs the one in the processor will do -->
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<!-- In full screen macOS then holds back what runs in the background: the second key's name before macOS 26 -->
+	<key>LSSupportsGameMode</key>
+	<true/>
+	<key>GCSupportsGameMode</key>
+	<true/>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Recordings of the radio signal, logs and reports that you ask for are saved in Downloads.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Clips are saved in the folder you have chosen for them.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>GPL-2.0. The source: github.com/Auburn/fpvDROID</string>
+</dict>
+</plist>

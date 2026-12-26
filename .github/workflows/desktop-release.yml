@@ -1,0 +1,98 @@
+# The desktop app's packages on the releases page. android.yml makes the releases: "main", anew on every push to main, and
+# a draft for a new version. This adds to them the packages desktop-app.yml has built of the same commit.
+#
+# It runs as either of the two ends, and has something to do once both have: whichever comes last. Run again, android.yml
+# makes "main" anew without the packages, and this puts them in again.
+#
+# Of desktop-app.yml's run it takes each system's packages by themselves, whatever came of the others: they are called
+# fpvdroid-... only where that system's job went well. GitHub does not always have a Mac free, and that fails the run. The
+# Mac's are added when its job has been run again.
+name: desktop-release
+
+on:
+  workflow_run:
+    workflows: [android, desktop-app]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: desktop-release-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  attach:
+    # (by its name alone, a branch "main" in somebody's fork is one of the branches above)
+    if: >-
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.name == 'desktop-app') &&
+      contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read  # the packages are another workflow's
+      contents: write  # the releases
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Packages
+        id: packages
+        run: |
+          # WORKFLOW STATUS: its newest run on this commit of main that is so; nothing: there is none (yet)
+          run_of() {
+            gh api "repos/$GH_REPO/actions/workflows/$1/runs?head_sha=$COMMIT&branch=main&status=$2" \
+              --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
+          }
+          android=$(run_of android.yml success)
+          app=$(run_of desktop-app.yml completed)
+          if [ -z "$android" ] || [ -z "$app" ]; then
+            echo "Only one of the two is there so far. This runs again as the other ends."
+            exit 0
+          fi
+          there=$(gh api "repos/$GH_REPO/actions/runs/$app/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not) | .name | select(startswith("fpvdroid-"))] | join(", ")')
+          if [ -z "$there" ]; then  # (the download would fail)
+            echo "Not one system's packages came of run $app"
+            exit 0
+          fi
+          echo "There are: $there"
+          gh run download "$app" --pattern 'fpvdroid-*' --dir packages
+          ls -l packages/*
+          echo "there=true" >> "$GITHUB_OUTPUT"
+
+      # A release is spoken to by its number throughout. By its name, "main" may by now be a newer commit's.
+      - name: Attach
+        if: steps.packages.outputs.there == 'true'
+        run: |
+          attach() {  # RELEASE TAG OUT FILE NAME
+            local old
+            old=$(gh api --paginate "repos/$GH_REPO/releases/$1/assets" --jq ".[] | select(.name == \"$5\") | .id") || return 1
+            if [ -n "$old" ] && [ "$3" = true ]; then
+              echo "$2 is out and has $5: left as it is"
+              return 0
+            fi
+            if [ -n "$old" ]; then  # of an earlier go at this, and maybe half a file
+              gh api --method DELETE "repos/$GH_REPO/releases/assets/$old" || return 1
+            fi
+            gh api --method POST -H 'Content-Type: application/octet-stream' --input "$4" --silent \
+              "https://uploads.github.com/repos/$GH_REPO/releases/$1/assets?name=$5" || return 1
+            echo "$2: $5"
+          }
+
+          # out: published as a version, not a draft and not the rolling build
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.target_commitish == \"$COMMIT\") |
+            [.id, .tag_name, (.draft or .prerelease | not)] | @tsv" > releases.tsv
+          [ -s releases.tsv ] || echo "No release is of this commit (any more): a newer one has taken its place"
+          while IFS=$'\t' read -r -u 3 release tag out; do
+            for file in packages/*/*; do
+              name=$(basename "$file")
+              [ "$tag" != main-latest ] || name=${name/#fpvdroid-/fpvdroid-main-}
+              attach "$release" "$tag" "$out" "$file" "$name" && continue
+              # Replaced by a newer commit's while this was at work? Then that one's packages come by themselves.
+              ! gh api "repos/$GH_REPO/releases/$release" --silent 2> /dev/null || exit 1
+              echo "$tag has been made anew meanwhile"
+              break
+            done
+          done 3< releases.tsv

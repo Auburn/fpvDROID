@@ -678,7 +678,9 @@ would be news, since nothing on record comes near nine in ten.
 ## One spell, or loss kept up: what the lost-blocks fallback goes by
 
 2026-12-10, from the logs of the evening before; the app goes by it since 2026-12-23 (`LostBlocksRule` in
-`native/radio/fallback_policy.h`), after two weeks of only saying in the log what it would have done.
+`native/radio/fallback_policy.h`), after two weeks of only saying in the log what it would have done. This is the phones'
+rule. The desktop app has another, `LossKeptUpRule` there: a computer loses a few blocks all the time, which would add up
+to spells.
 
 The rule before: 10 blocks lost within 5 s, past the first 10 s of a watch, however they came. What it fell back
 on in the analog watches at 40 MS/s of 2026-12-09 (768 transfers posted), each go of lost blocks timed by the

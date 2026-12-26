@@ -11,6 +11,7 @@
 // of a watch outlives it: the radio makes one with the watch's first bank, another when the stream becomes another
 // (40 MS/s given up for 20), and lets it go with the watch (HdzWatch is the same for HDZero).
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <iosfwd>
@@ -38,6 +39,7 @@ public:
     float fps = 0;
     double load_demod = 0, load_decode = 0;           // each thread's share of its time
     uint64_t dropped_demod = 0, dropped_decode = 0;   // blocks lost to each full queue
+    double load() const { return std::max(load_demod, load_decode); }  // the busier thread's
     // The keys every watch has in the radio's status that are its own to fill ("decode_load": the busier of its
     // threads; "video"; the rest is the Radio's), and "demod_load", the thread "Weak signal recovery" fills. Each
     // begins with a comma.

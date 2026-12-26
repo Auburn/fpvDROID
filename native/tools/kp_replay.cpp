@@ -76,6 +76,7 @@
 #include "adapter_lines.h"
 #include "bank_holes.h"
 #include "dc_restore.h"
+#include "examples/binary_stdio.h"
 #include "iq_file.h"
 #include "log.h"
 #include "recording_meta.h"
@@ -361,6 +362,7 @@ int main(int argc, char **argv) {
   }
 
   // ---- decode ----
+  if (frames) binary_stdio();
   Adapter20 adapter20;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {

@@ -22,6 +22,7 @@
 #include <string>
 #include <thread>
 
+#include "examples/binary_stdio.h"
 #include "log.h"
 #include "radio.h"
 #include "arithmetic.h"
@@ -70,9 +71,12 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
+  if (frames) binary_stdio();
   std::signal(SIGINT, [](int) { g_stop = true; });
   std::signal(SIGTERM, [](int) { g_stop = true; });
+#ifdef SIGPIPE  // (Windows has none)
   std::signal(SIGPIPE, [](int) { g_stop = true; });
+#endif
   Radio radio([&](const Frame &f) {
     if (frames && f.finished()) {  // (with --strips: once a picture's last strip is in)
       std::fwrite(f.data, 1, static_cast<size_t>(f.width) * f.height * 4, stdout);

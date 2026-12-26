@@ -109,6 +109,13 @@ public:
     // its timing alone, which comes and goes on a transmitter a channel away with no frame decoded, and of a VTX in a
     // mode the decoder does not take the front end gives no frame.)
     bool picture() const { return fe.locked && fps > 0 && !undecoded; }
+    // The decoder's reading of the antenna in use, or of the better of two combined (dB); none: it has no lock.
+    std::optional<double> snr() const {
+      if (!fe.locked) return std::nullopt;
+      return std::max(fe.ant_snr_db[0], fe.ant_snr_db[1]);
+    }
+    // The busiest of its threads.
+    double load() const { return std::max({load_b, load_fe, load_eq, load_decode}); }
     // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
     const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
     // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (mode_name)

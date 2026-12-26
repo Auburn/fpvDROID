@@ -108,7 +108,7 @@ public:
   // Save the next `seconds` of the watch as PREFIX.pk48 and the rest (prefix: a path without the extension). `into`:
   // the .pk48 goes into that file instead, from where it stands (one that could not be opened, null: the recording
   // fails as it would for a PREFIX.pk48 that cannot be): the app's IQ capture has it written straight into its .zip
-  // (CaptureZip.kt), so that no second copy of gigabytes is made afterwards.
+  // (CaptureZip.kt, desktop/app/zip.h), so that no second copy of gigabytes is made afterwards.
   void request(double seconds, const std::string &prefix, std::optional<File> into = {});
   // A watched bank: s, its stream; seq, its number in the stream; words, its n instants as the stream gave them, a
   // 64-bit LA word each (capture_pack.h).

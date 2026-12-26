@@ -1,3 +1,28 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e1a19b1..09f343e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -29,6 +29,12 @@ add_subdirectory(${DEVOURER_DIR} devourer EXCLUDE_FROM_ALL)
+ # ---- on-chip programs: foo.S -> foo.bin (linked at the chip's load address) -> fw/foo.h (C array) ----
+ # 8822B programs run at IMEM 0x80000230 (after the vendor prologue); 8822C programs at 0x8003003c (after
+ # the vendor IMEM entry stub, src/cpu8822c.h).
++# fpvDROID: or a folder with those of wsdrcore already assembled, where there are no mipsel binutils (Windows).
++set(WSDR_FW_PREBUILT "" CACHE PATH "folder of stream8822b.h, stream8822c.h and txvid8822b.h, already assembled")
++if(WSDR_FW_PREBUILT)
++  set(WSDR_FW_OUT ${WSDR_FW_PREBUILT})
++  add_custom_target(wsdr_fw)
++else()
+ find_program(MIPS_AS mipsel-linux-gnu-as REQUIRED)
+ find_program(MIPS_LD mipsel-linux-gnu-ld REQUIRED)
+ find_program(MIPS_OBJCOPY mipsel-linux-gnu-objcopy REQUIRED)
+@@ -59,6 +65,7 @@ if(PROJECT_IS_TOP_LEVEL)
+ else()
+   add_custom_target(wsdr_fw DEPENDS ${WSDR_FW_HEADERS})
+ endif()
++endif() # WSDR_FW_PREBUILT
+ 
+ # ---- the receive core: both chips (8822B and 8822C streamers), consumed by the tools and by apps ----
+ add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
 diff --git a/src/bulkin88xx.h b/src/bulkin88xx.h
 index da4729f..065331c 100644
 --- a/src/bulkin88xx.h
@@ -674,7 +699,7 @@ index f338067..7cc591f 100644
 +
  } // namespace wsdr
 diff --git a/src/session.cpp b/src/session.cpp
-index 81d8a5a..9b49993 100644
+index 81d8a5a..35e25df 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
 @@ -1,7 +1,9 @@
@@ -687,14 +712,27 @@ index 81d8a5a..9b49993 100644
  #include <stdexcept>
  
  #include "UsbOpen.h"
-@@ -55,10 +57,24 @@ static void check_width(bool j3, int bw) {
+@@ -52,13 +54,37 @@ static void check_width(bool j3, int bw) {
+     throw std::invalid_argument("5 / 10 MHz widths: RTL8822B only");
+ }
+ 
++// fpvDROID: on a computer the 8822B refuses the USB 3 link's sleep from before the bring-up on, and goes on refusing it
++// after the session. MEASURED on a Windows PC with two hubs in between (2026-12-25): with the sleep allowed the idle
++// adapter left the bus and came back 90 to 120 times a minute, no program open, and 1 opening of 31 got through;
++// refused, it stayed. (A laptop's battery pays a little for it, a phone's much more.)
++#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
++static constexpr bool kComputer = false; // (not tried there: refused after the bring-up, allowed after the session)
++#else
++static constexpr bool kComputer = true;
++#endif
++
  Session::Session(Logger_t logger) : _log(std::move(logger)), _s(_log) {}
  
  Session::~Session() {
 +  // fpvDROID: the USB 3 link may sleep again once the session is over (open() has the chip refuse U1 and U2,
 +  // below): an adapter left plugged into a phone otherwise holds its idle link awake. Best effort: the adapter
 +  // may be gone. devourer then powers the chip down as the device goes (fpvDROID's devourer patch).
-+  if (_reg) {
++  if (_reg && !kComputer) {
 +    try {
 +      allow_link_sleep(true);
 +    } catch (...) {
@@ -712,7 +750,7 @@ index 81d8a5a..9b49993 100644
  void Session::open(const OpenOpts &o) {
    if (!o.pid)
      throw std::invalid_argument("pid required");
-@@ -118,8 +134,8 @@ void Session::open(const OpenOpts &o) {
+@@ -118,14 +144,23 @@ void Session::open(const OpenOpts &o) {
    }
    std::shared_ptr<devourer::UsbDeviceLock> lock;
    // (never a USB reset on a granted fd: it can re-enumerate the device and invalidate the fd)
@@ -723,7 +761,22 @@ index 81d8a5a..9b49993 100644
      _s.adopt_handle(h);
      throw OpenError(OpenError::Busy, "claim failed (adapter busy?)");
    }
-@@ -135,13 +151,27 @@ void Session::open(const OpenOpts &o) {
+   _s.adopt_handle(h);
+   _s.adopt_lock(lock);
+   _ss = superspeed_link(h);
++  // fpvDROID: by the USB id, for the chip's name is not known yet. Best effort: a chip that does not answer here fails
++  // the bring-up too, which asks again and says so.
++  if (kComputer && _ss && realtek_pid(o.vid, o.pid) == kPid8812bu) {
++    try {
++      Reg(h, _ss).m8(0xFF08, 0x18, 0);
++    } catch (const UsbError &e) {
++      std::fprintf(stderr, "session: the link's sleep not refused before the bring-up: %s\n", e.what());
++    }
++  }
+ 
+   devourer::DeviceConfig cfg;
+   cfg.tuning.thermal_track = o.thermal_track;
+@@ -135,13 +170,27 @@ void Session::open(const OpenOpts &o) {
    // users own bulk-IN and want fixed gain. The switch (tuning.j3_runtime_thread, OpenIPC/devourer#498)
    // is required: the pinned devourer (external/devourer) has it, and a build without it must fail.
    cfg.tuning.j3_runtime_thread = false;
@@ -752,7 +805,7 @@ index 81d8a5a..9b49993 100644
    _bw = o.bw;
    _offset = o.offset;
    // Before any streamer runs (host register traffic is only safe then). The 8822C reads it with an efuse
-@@ -161,8 +191,9 @@ void Session::open(const OpenOpts &o) {
+@@ -161,8 +210,9 @@ void Session::open(const OpenOpts &o) {
    // 40 MS/s, a bank ships in up to 194 us in place of 181. One U2 exit in ~2400 fails and the port is reset.
    // With the bits clear the chip refuses and the link stays in U0. (A USB reset sets them again, so this goes
    // after the bring-up at every open. FINDINGS "USB 3 link sleep".)
@@ -764,7 +817,7 @@ index 81d8a5a..9b49993 100644
  }
  
  void Session::tune(int channel, int bw, int offset) {
-@@ -182,4 +213,41 @@ void Session::hop(int channel, int bw, int offset) {
+@@ -182,4 +232,41 @@ void Session::hop(int channel, int bw, int offset) {
    _offset = offset;
  }
  
@@ -807,7 +860,7 @@ index 81d8a5a..9b49993 100644
 +
  } // namespace wsdr
 diff --git a/src/session.h b/src/session.h
-index 75c6874..cf54543 100644
+index 75c6874..35abc38 100644
 --- a/src/session.h
 +++ b/src/session.h
 @@ -34,6 +34,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
@@ -859,7 +912,7 @@ index 75c6874..cf54543 100644
    bool _j3 = false; // 8822C / 8822E: no narrowband widths (Stream8822c keeps the full LA clock)
    bool _thermal = true;
 +  // fpvDROID: 0xFF08 bits 3-4, the 8822B's acceptance of the host's U1 / U2 requests on a USB 3 link: refused
-+  // by open() (why: there), allowed again by the destructor. Nothing on other chips or at USB 2.
++  // by open() (why: there), allowed again by the destructor, but not on a computer. Nothing on other chips or at USB 2.
 +  void allow_link_sleep(bool allow);
  };
  

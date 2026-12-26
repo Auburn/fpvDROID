@@ -112,7 +112,7 @@ AnalogWatch::Status AnalogWatch::status() const {
 void AnalogWatch::Status::json(std::ostream &o) const {
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   const auto yes = [](bool b) { return b ? "true" : "false"; };
-  o << ",\"decode_load\":" << num(std::max(load_demod, load_decode)) << ",\"demod_load\":" << num(load_demod);
+  o << ",\"decode_load\":" << num(load()) << ",\"demod_load\":" << num(load_demod);
   o << ",\"video\":{\"locked\":" << yes(video.picture())
     << ",\"holding\":" << yes(video.holding) << ",\"lock\":" << num(video.lock_recent) << ",\"std\":\"" << video.std_name
     << "\",\"rate\":" << num(video.std_field_hz) << ",\"fps\":" << num(fps)

@@ -22,10 +22,10 @@
 // to know them, and eight numbers in turn all there is to take off.
 #pragma once
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <numbers>
 
 #include "vec.h"
 
@@ -40,9 +40,9 @@ public:
     alignas(16) float re[kPlaces] = {}, im[kPlaces] = {};
     cf at(size_t i) const { return {re[i % kPlaces], im[i % kPlaces]}; }
     // As samples lie: real, imaginary, real, imaginary.
-    std::array<v4f, kPlaces / 2> pairs() const {
-      std::array<v4f, kPlaces / 2> p;
-      for (size_t j = 0; j < p.size(); j++) p[j] = v4f{re[2 * j], im[2 * j], re[2 * j + 1], im[2 * j + 1]};
+    Vectors<v4f, kPlaces / 2> pairs() const {
+      Vectors<v4f, kPlaces / 2> p;
+      for (size_t j = 0; j < kPlaces / 2; j++) p[j] = v4f{re[2 * j], im[2 * j], re[2 * j + 1], im[2 * j + 1]};
       return p;
     }
     // The n samples at x less these, into out (which may be x).
@@ -89,8 +89,9 @@ public:
       : _most(static_cast<float>(kMost * full_scale)) {
     const double turns = clock_hz / fs * kPlaces, whole = std::round(turns);  // (in eight samples)
     _clocked = std::fabs(turns - whole) < 1e-6 && std::fmod(whole, kPlaces) != 0;
+    constexpr double k2Pi = 2 * std::numbers::pi;  // (no M_PI: other projects' code comes by this file, fpvdroid/analog.h)
     for (size_t p = 0; p < kPlaces; p++)
-      _turn[p] = cf(std::polar(1., 2 * M_PI * std::remainder(whole * static_cast<double>(p), kPlaces) / kPlaces));
+      _turn[p] = cf(std::polar(1., k2Pi * std::remainder(whole * static_cast<double>(p), kPlaces) / kPlaces));
   }
 
   // The lines in the stretch of the stream in hand.

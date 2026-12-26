@@ -1,0 +1,48 @@
+diff --git a/src/bulkin88xx.h b/src/bulkin88xx.h
+index 065331c..cc07fed 100644
+--- a/src/bulkin88xx.h
++++ b/src/bulkin88xx.h
+@@ -6,7 +6,9 @@
+ #include <libusb.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <chrono>
++#include <cstdio>
+ #include <deque>
+ #include <stdexcept>
+ #include <string>
+@@ -56,12 +58,33 @@ public:
+       : _h(h), _ctx(ctx), _want(static_cast<size_t>(std::max(depth, 1))), _bytes(bytes) {}
+   ~InOrderReader() { stop(); }
+ 
++  // fpvDROID, Windows: has the reads go straight to the USB driver (WinUSB's RAW_IO). WinUSB else hands on the reads
++  // that wait one at a time, each when the one before it is back, and at 40 MS/s, 24,000 a second, the chip loses banks
++  // in between. It takes reads of whole USB packets only, up to a size of its own, and refuses all others. It is set for
++  // the pipe, not for a read, and with none under way: so at every start, either way, as a reader of another size may
++  // have had the pipe before this one, and selecting the interface again (Session::relink) may undo it. Where it is
++  // refused (another driver than WinUSB), the reads go as they did.
++  void raw_io() {
++#if defined(_WIN32) && defined(LIBUSB_API_VERSION) && LIBUSB_API_VERSION >= 0x0100010C // (libusb 1.0.30)
++    const int packet = libusb_get_max_packet_size(libusb_get_device(_h), 0x84);
++    const int most = libusb_get_max_raw_io_transfer_size(_h, 0x84);
++    const int size = static_cast<int>(_bytes);
++    const bool fits = packet > 0 && size % packet == 0 && size <= most;
++    const int rc = libusb_endpoint_set_raw_io(_h, 0x84, fits);
++    static std::atomic<int> said{-1}; // (once, and again only if it changes: a scan starts a stream at every step)
++    if (const int now = rc == 0 && fits; said.exchange(now) != now)
++      std::fprintf(stderr, "bulk-IN: raw I/O %s (libusb %d; reads of %d bytes, packets of %d, at most %d)\n",
++                   now ? "on" : "not to be had: 40 MS/s may lose blocks", rc, size, packet, most);
++#endif
++  }
++
+   // Posts the ring. The kernel caps the memory of all posted usbfs transfers system-wide
+   // (usbcore.usbfs_memory_mb, 16 MiB by default: ~1000 of these, shared by every adapter); past it
+   // the submit fails with NO_MEM, and the ring runs with what it got, if that is kMinDepth or more
+   // (MEASURED: depth 1200 alone, or 768 next to an 8812CU streaming with 256, hit it).
+   void start() {
+     _slots.resize(_want); // (after stop(): no transfer points into _slots any more)
++    raw_io();
+     for (size_t i = 0; i < _slots.size(); i++) {
+       Slot &s = _slots[i];
+       s.buf.resize(_bytes);

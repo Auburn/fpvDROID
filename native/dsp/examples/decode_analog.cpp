@@ -6,7 +6,10 @@
 #include <cstdlib>
 #include <vector>
 
+#include "binary_stdio.h"
+
 int main(int argc, char **argv) {
+  binary_stdio();
   const double carrier_hz = argc > 1 ? std::atof(argv[1]) : 0;
   const auto on_frame = [](const kp::Frame &f) { std::fwrite(f.data, 4, size_t(f.width) * f.height, stdout); };
   kp::FrontEnd decoder(40e6, carrier_hz, on_frame, {.full_scale = 32768},

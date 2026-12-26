@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What the desktop app says otherwise than the phone's (android/app/src/main/res/values/strings.xml, which has every
+  other word and the rules for writing them), and what only it says. tools/gen_text.cpp lays these over those when the
+  app is built: the same name replaces the text, a new one adds it. What only a phone shows (goggles, the screen's
+  brightness, the battery, Android's permissions, the microphone) is left as it is there: the desktop never says it.
+-->
+<resources>
+    <!-- ######################################################################## in place of the phone's words -->
+
+    <!-- ======================================================================== a newer release -->
+    <string name="update_detail">You have %1$s. Your settings are kept.\nUpdate opens its page in your browser: download it there.</string>
+    <string name="update_no_browser">Can\'t open a browser. The new version is at %1$s.</string>
+
+    <!-- ======================================================================== View tab -->
+    <string name="scaling_stretch_detail">Stretch to fill the window</string>
+    <string name="scaling_crop_detail">Crop edges to fill the window</string>
+    <string name="size_detail">%1$d%% of the window</string>
+    <string name="info_detail">Info beside the picture</string>
+    <string name="info_detail_detail">Stats shown while the menu is hidden</string>
+
+    <!-- ======================================================================== Picture tab -->
+    <string name="screen_hz_now">Monitor now %1$s</string>
+    <string name="vsync_detail">On: Show only complete video frames, in step with the monitor\nOff: Draw rows of each frame as they arrive, minimises latency</string>
+
+    <!-- ======================================================================== Signal tab -->
+    <string name="usb_check_phone_slow">The computer can\'t keep up with %1$d MS/s.</string>
+    <string name="usb_check_neither">Neither rate holds up. Plug the adapter straight into another USB 3 port, with no hub, or try another cable.</string>
+    <string name="usb_check_less">Neither rate holds up, but %1$d MS/s drops less. Plug the adapter straight into another USB 3 port, with no hub, or try another cable.</string>
+    <plurals name="usb_check_breaks">
+        <item quantity="one">The USB connection broke %1$d time. Check the plug, or try another USB port or cable.</item>
+        <item quantity="other">The USB connection broke %1$d times. Check the plug, or try another USB port or cable.</item>
+    </plurals>
+    <string name="usb_check_usb2">The link is USB 2, which carries neither 40 nor 20 MS/s. Unplug the adapter and plug it into a USB 3 port. If it is USB 2 again, the port, the cable or a hub does not carry USB 3.</string>
+    <string name="dev_capture_writing">Writing to the disk, %1$d%%</string>
+    <string name="dev_capture_left_out">%1$d%% of it left out: the disk stored it too slowly</string>
+    <string name="dev_capture_no_room">Not enough room on the disk: %1$s needed, %2$s free</string>
+    <string name="dev_cannot_publish">Cannot finish the file</string>
+    <string name="dev_logs_detail">The app\'s log and its settings, in one text file</string>
+    <string name="dev_no_folder_app">Can\'t open the folder. The files are in %1$s.</string>
+
+    <!-- ======================================================================== DVR tab -->
+    <!-- under Recordings, on a line of its own: "412.0 GB free on this disk" -->
+    <string name="dvr_free">%1$s free on this disk</string>
+    <string name="dvr_no_folder_app">Can\'t open the folder. The clips are in %1$s.</string>
+    <!-- under the bitrate asked for, in Mb/s: "0.5", "200" -->
+    <string name="dvr_bitrate_unsupported">Enter a bitrate from %1$s to %2$s Mb/s</string>
+    <string name="dvr_no_encoder">No video encoder could start for this picture and bitrate setting</string>
+    <string name="dvr_cannot_publish">Cannot finish DVR file</string>
+    <string name="dvr_storage_low">The disk is almost full</string>
+
+    <!-- ======================================================================== the status -->
+    <string name="status_no_adapter_detail">Plug the Wi-Fi adapter into a USB 3 port.</string>
+    <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it into a USB 3 port. If it is USB 2 again, the port, the cable or a hub does not carry USB 3.</string>
+    <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it into a USB 3 port. If it is USB 2 again, the port, the cable or a hub does not carry USB 3.</string>
+    <string name="overload_advice">The computer can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
+    <string name="hdzero_overload_advice">The computer can\'t keep up with HDZero. Set Diversity to Best.</string>
+    <string name="overload_advice_on_best">The computer can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog).</string>
+    <string name="hdzero_overload_advice_on_best">The computer can\'t keep up with HDZero.</string>
+    <string name="overload_advice_weak_signal">The computer can\'t keep up. Turn off Weak signal recovery (under Picture, Analog).</string>
+    <string name="link_in_use">Another program may have the adapter. Close it, or unplug the adapter and plug it back in.</string>
+    <string name="link_usb2_too_slow">The USB link is too slow for video: about %1$d MB/s, and it takes 40. Plug the adapter straight into a USB 3 port, with no hub, or try another cable.</string>
+    <plurals name="link_froze_often">
+        <item quantity="one">The USB link froze %1$d time in %2$d minutes. Another USB port or adapter may do better.</item>
+        <item quantity="other">The USB link froze %1$d times in %2$d minutes. Another USB port or adapter may do better.</item>
+    </plurals>
+
+    <!-- ######################################################################## the desktop's own -->
+    <!-- the window's title, and the status line's words while there is nothing to say -->
+    <string name="app_name" translatable="false">fpvDROID</string>
+    <string name="menu_show">Show menu</string>
+    <string name="menu_hide">Hide menu</string>
+    <string name="open_folder">Open folder</string>
+
+    <!-- ======================================================================== the window and the monitor -->
+    <string name="full_screen">Full screen</string>
+    <string name="full_screen_detail">The picture straight to the monitor, for the lowest latency</string>
+    <string name="full_screen_leave">Leave full screen</string>
+    <!-- over the picture for a moment, as full screen begins -->
+    <string name="full_screen_hint">Press Esc to leave full screen</string>
+    <!-- how the picture reaches the monitor: a row's heading, and what it is now ... -->
+    <string name="picture_path">Picture path</string>
+    <string name="picture_path_direct">Direct</string>
+    <string name="picture_path_composited">Through the desktop</string>
+    <string name="picture_path_unknown">Not known yet</string>
+    <!-- ... with what that means and what to do about it: in a window, and in full screen -->
+    <string name="picture_path_unknown_detail">This shows a few seconds after the window changes. Some desktops never say</string>
+    <string name="picture_path_direct_detail">Drawn straight to the monitor, for the lowest latency</string>
+    <string name="picture_path_window_detail">The desktop draws this window with all the others, one or two refreshes later. Full screen avoids that</string>
+    <string name="picture_path_full_detail">The desktop still draws the picture, one or two refreshes later. Close what may lie over it (an overlay, a screen recorder)</string>
+    <!-- under Monitor now 60 Hz, where the monitor is a slow one or runs slowly -->
+    <string name="monitor_hz_advice">A faster refresh rate lowers latency. If the monitor has one, set it in the system\'s display settings</string>
+    <!-- the status, where nothing can be drawn at all; %1$s: why, in the system's words -->
+    <string name="status_display">No picture can be drawn</string>
+    <string name="status_display_detail">The graphics card can\'t be used (%1$s). A newer driver for it may help.</string>
+
+    <!-- ======================================================================== Signal tab -->
+    <!-- in place of sample_rate_detail while Auto has gone from 40 to 20: data got lost at 40, or none came -->
+    <string name="sample_rate_fell_back">Running at 20: the USB link could not keep up with 40. Plug the adapter straight into another USB 3 port, with no hub, or choose 40 to stay at 40</string>
+    <!-- in its place while 40 was chosen and so much gets lost that the picture shows it, and the same for HDZero, which is
+         always at 40; and the status line's second line meanwhile, under "NTSC · 60 fps · 27 dB" -->
+    <string name="usb_loses">The USB link is losing data. Plug the adapter straight into another USB 3 port, with no hub, try another cable, or choose 20</string>
+    <string name="usb_loses_hdzero">The USB link is losing data. Plug the adapter straight into another USB 3 port, with no hub, or try another cable</string>
+    <string name="status_usb_loses">Losing USB data: what helps is under Signal</string>
+    <!-- the last of the figures: when no data came for as long as a picture takes, or longer, and for how long: "0.3",
+         "14:02:11" -->
+    <string name="usb_stopped">USB data stopped for %1$s s at %2$s</string>
+    <!-- the status in place of overload_advice and its like, where another program takes up much of a processor that is
+         nearly full: "ffmpeg" -->
+    <string name="overload_by">The computer can\'t keep up: %1$s is using %2$d%% of the processor.</string>
+    <!-- the USB check, after usb_check_use_40 where a few blocks were lost all the same -->
+    <string name="usb_check_small_drops">Drops this small hardly show in the picture.</string>
+    <!-- ... and after what it says to do where 40 drops too much -->
+    <string name="usb_check_programs">To see if another program adds to the drops, close the busy ones and run this check again.</string>
+
+    <!-- ======================================================================== the adapter -->
+    <!-- on the Signal tab, where more than one is plugged in, or one was chosen before -->
+    <string name="adapter">Adapter</string>
+    <string name="adapter_detail">Which one to use when more than one is plugged in</string>
+    <string name="adapter_any">Any</string>
+    <!-- "RTL8812BU, port 1.4" -->
+    <string name="adapter_on_port">%1$s, port %2$s</string>
+    <!-- the one chosen, away: "Port 1.4, not plugged in" -->
+    <string name="adapter_away">Port %1$s, not plugged in</string>
+    <!-- the status, with another plugged in than the one chosen -->
+    <string name="status_other_adapter_detail">The adapter chosen under Signal is not plugged in. Plug it in, or choose another.</string>
+    <!-- the status while another program has the adapter open: its headline, and under it which one, "Google Chrome", where the
+         system says so. It is tried again by itself -->
+    <string name="status_in_use">Adapter in use</string>
+    <string name="link_in_use_by">%1$s is using the adapter. Once you close it, the radio starts by itself.</string>
+    <!-- the status, with Trying again: as soon as it is opened it is gone and back, over and over -->
+    <string name="link_keeps_dropping">The adapter keeps dropping off USB. Plug it straight into a USB 3 port of the computer, with no hub.</string>
+
+    <!-- set-up on Windows: the adapter has Windows' own Wi-Fi driver, or Realtek's -->
+    <string name="status_driver">Driver needed</string>
+    <string name="status_driver_detail">Windows uses the adapter for Wi-Fi. For fpvDROID it needs another driver, WinUSB.</string>
+    <string name="status_driver_action">Install driver</string>
+    <!-- set-up on Linux: a user may not open the adapter, or Linux's own Wi-Fi driver has it -->
+    <string name="status_access">Set-up needed</string>
+    <string name="status_access_detail">Linux doesn\'t let fpvDROID open the adapter. A rule for it changes that.</string>
+    <string name="status_held_detail">Linux uses the adapter for Wi-Fi. A rule for it leaves it to fpvDROID.</string>
+    <string name="status_access_action">Add rule</string>
+    <!-- either of them under way: the system asks for the administrator's leave first -->
+    <string name="status_setting_up">Setting up the adapter</string>
+    <string name="status_setting_up_detail">Allow it when the system asks. This takes a few seconds.</string>
+    <!-- in the menu's card for it, after what is missing (status_driver_detail, status_access_detail): what will happen -->
+    <string name="setup_driver_what">Windows will ask for your permission. After that the adapter is no longer a Wi-Fi adapter, until you give it back under Channel.</string>
+    <string name="setup_access_what">The system will ask for the administrator\'s password. After that the adapter is no longer a Wi-Fi adapter, until you give it back under Channel.</string>
+    <!-- on the card's button while it is being done -->
+    <string name="setup_busy">Setting up</string>
+    <!-- %1$s: why: one of those below, or the system's own words -->
+    <string name="setup_failed">The adapter was not set up: %1$s</string>
+    <string name="setup_refused">it was not allowed</string>
+    <string name="setup_files_missing">a part of fpvDROID is missing, install it again</string>
+    <string name="setup_cannot_ask">the system can\'t ask for the administrator\'s password. The guide says how to add the rule by hand</string>
+    <string name="setup_too_long">it took too long</string>
+    <!-- done, but for what the system does only as it starts -->
+    <string name="setup_restart">restart the computer to finish</string>
+    <!-- the set-up undone: what of fpvDROID's goes, on Windows a driver, on Linux a rule -->
+    <string name="give_back">Use the adapter for Wi-Fi</string>
+    <string name="give_back_driver_detail">Removes fpvDROID\'s driver, so that it is a normal Wi-Fi adapter again</string>
+    <string name="give_back_rule_detail">Removes fpvDROID\'s rule for it, so that it is a normal Wi-Fi adapter again</string>
+    <string name="give_back_button">Give back</string>
+    <string name="give_back_confirm_title">Give the adapter back to Wi-Fi?</string>
+    <string name="give_back_driver_confirm">This removes fpvDROID\'s driver for it. fpvDROID can\'t use the adapter after that, until you install the driver again.</string>
+    <string name="give_back_rule_confirm">This removes fpvDROID\'s rule for it. fpvDROID can\'t use the adapter after that, until you add the rule again.</string>
+    <!-- what came of it: with the adapter plugged in, with none, and where a restart is needed -->
+    <string name="give_back_done">The adapter is a Wi-Fi adapter again. If the computer doesn\'t see it, unplug it and plug it back in</string>
+    <string name="give_back_done_away">The next time the adapter is plugged in, it is a Wi-Fi adapter again</string>
+    <string name="give_back_restart">Restart the computer to finish giving the adapter back to Wi-Fi</string>
+    <!-- ... after the first: another program's driver of the same kind is on the computer. And in place of the second -->
+    <string name="give_back_others">Another program\'s driver for it (Zadig\'s or Play RX\'s) is still on this computer, and the adapter may get that one in another USB port. If it doesn\'t work for Wi-Fi there, give it back again</string>
+    <string name="give_back_others_away">fpvDROID\'s driver is gone. Another program\'s driver for the adapter (Zadig\'s or Play RX\'s) is still on this computer, and the adapter may get that one. If it doesn\'t work for Wi-Fi when you plug it in, give it back again while it is plugged in</string>
+    <string name="give_back_failed">The adapter was not given back: %1$s</string>
+    <!-- Windows: the Start menu's "Give the adapter back to Wi-Fi", which asks the question above in a box of its own. While
+         it is being done, with status_setting_up_detail; where the app is open; and where there is nothing to do -->
+    <string name="give_back_busy">Giving the adapter back to Wi-Fi</string>
+    <string name="give_back_app_open">fpvDROID is open. Give the adapter back there, under Channel, or close it and try again.</string>
+    <string name="give_back_nothing">fpvDROID\'s driver is not on this computer: there is nothing to give back. If the adapter doesn\'t work for Wi-Fi, plug it in and try this again.</string>
+
+    <!-- ======================================================================== Spectrum tab -->
+    <!-- on the Sweep button while it sweeps: the picture comes back -->
+    <string name="sweep_stop">Stop</string>
+    <!-- in place of spectrum_hint while there is a picture, which a sweep would interrupt -->
+    <string name="spectrum_hint_picture">Press Sweep to look at the band. The picture pauses meanwhile</string>
+    <!-- beside Sweep: the graph is not of now -->
+    <string name="spectrum_last_sweep">From the last sweep</string>
+    <!-- under the pointer: "5769 MHz · 27 dB" -->
+    <string name="spectrum_pointer">%1$.0f MHz · %2$.0f dB</string>
+
+    <!-- ======================================================================== DVR tab -->
+    <string name="dvr_folder">Save clips in</string>
+    <!-- opens the system's dialog for a folder; and its way back to the one clips go to by themselves -->
+    <string name="dvr_folder_choose">Choose...</string>
+    <string name="dvr_folder_default">Use the default folder</string>
+    <string name="dvr_folder_unusable">Clips can\'t be saved in %1$s. Choose another folder</string>
+    <string name="dvr_encoder">Encoder</string>
+    <string name="dvr_encoder_none">No video encoder found: this computer can\'t record clips</string>
+    <!-- after "DVR:", on Linux, where clips are made with that program -->
+    <string name="dvr_no_ffmpeg">Recording needs the ffmpeg program: install the package ffmpeg</string>
+
+    <!-- ======================================================================== the start -->
+    <!-- fpvdroid with "help" asked for, in a terminal. (In quotes, so that the columns stay.) -->
+    <string name="command_help">"fpvdroid [options]\n\n  --fullscreen      Start in full screen\n  --channel NAME    Watch this channel from the start: R4\n  --test-card       Show a moving test picture in place of video\n  --version         Print the version\n  --help            Print this"</string>
+    <!-- %1$s: what was typed -->
+    <string name="command_unknown">fpvdroid knows no option %1$s. Its options: fpvdroid --help</string>
+    <string name="command_no_value">What comes after %1$s is missing, or is not what it takes</string>
+    <string name="command_no_channel">There is no channel \"%1$s\". A channel is named like R4</string>
+    <!-- in a box of the system's, as nothing else can be shown; %1$s: why, in the system's words -->
+    <string name="no_window">fpvDROID can\'t open its window (%1$s).</string>
+
+    <!-- ======================================================================== keyboard shortcuts
+         What each does, and its keys. %1$s: the key held down, Ctrl or (on a Mac) Cmd. -->
+    <string name="key_ctrl" translatable="false">Ctrl</string>
+    <string name="key_cmd" translatable="false">Cmd</string>
+    <string name="shortcut_full_screen_keys">F11, or double-click the picture</string>
+    <!-- ... on a Mac, whose own F11 is another thing -->
+    <string name="shortcut_full_screen_keys_mac">Ctrl+Cmd+F, or double-click the picture</string>
+    <string name="shortcut_back_keys">Esc</string>
+    <string name="shortcut_menu_keys">M</string>
+    <string name="shortcut_tabs">Go to a tab of the menu</string>
+    <string name="shortcut_tabs_keys">%1$s+1 to %1$s+6</string>
+    <string name="shortcut_channel">Tune to a channel</string>
+    <string name="shortcut_channel_keys">Type its name: R 4</string>
+    <string name="shortcut_record_keys">%1$s+R</string>
+    <string name="shortcut_info">More or fewer stats beside the picture</string>
+    <string name="shortcut_info_keys">I</string>
+</resources>
