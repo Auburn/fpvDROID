@@ -636,7 +636,7 @@ std::string release(const std::string &version, const std::string &file = "") {
 #if defined(_WIN32)
   const std::string mine = "fpvdroid-windows-x64.zip";
 #elif defined(__APPLE__)
-  const std::string mine = "fpvdroid-macos-arm64.dmg";
+  const std::string mine = "fpvdroid-macos-universal.dmg";
 #else
   const std::string mine = "fpvdroid-linux-x64.tar.gz";
 #endif

@@ -50,9 +50,15 @@ jobs:
           test $(($(stat -c %s analog.rgbx) % (720 * 484 * 4))) = 0
           test $(($(stat -c %s hdzero.rgbx) % (960 * 720 * 4))) = 0
 
+  # Both kinds of Mac that the app is for. (There are few of either: a job that finds none within a quarter of an hour is
+  # ended by GitHub, and can be run again.)
   macos:
-    runs-on: macos-15  # arm64
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]  # arm64, x86-64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Submodule  # (for the IQ capture's packing alone, a header of wifi-sdr's)

@@ -34,7 +34,7 @@ jobs:
           # older C library than the one they were built on.
           - name: linux-x64
             os: ubuntu-24.04
-          - name: macos-arm64
+          - name: macos-universal  # (tested as what the runner is, arm64; the job below has an Intel Mac)
             os: macos-15
             may_fail: true
     name: ${{ matrix.name }}
@@ -121,3 +121,22 @@ jobs:
               grep -E 'error:|Error|FAILED|\*\*\*|checks failed|build-desktop-app:' | head -80 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The Mac package on an Intel Mac: that it is for one, and starts. (The decoders are tested on one by desktop.yml.)
+  intel-mac:
+    needs: app
+    if: ${{ !cancelled() }}
+    runs-on: macos-15-intel
+    continue-on-error: true  # (as the Mac's job above; and there is no package where that one failed)
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fpvdroid-macos-universal
+      - name: Start
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/image" fpvdroid-macos-universal.dmg
+          lipo -archs image/fpvDROID.app/Contents/MacOS/fpvdroid
+          codesign --verify --strict --verbose=2 image/fpvDROID.app
+          image/fpvDROID.app/Contents/MacOS/fpvdroid --version
+          hdiutil detach image

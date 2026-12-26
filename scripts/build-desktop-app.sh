@@ -7,7 +7,7 @@
 #   scripts/build-desktop-app.sh package    the packages, in build/desktop-app/packages:
 #       Windows    fpvdroid-windows-x64.zip, and where Inno Setup is installed fpvdroid-windows-x64-setup.exe
 #       Linux      fpvdroid-linux-x64.tar.gz and .deb
-#       macOS      fpvdroid-macos-arm64.dmg (signed as desktop/mac/bundle.sh says)
+#       macOS      fpvdroid-macos-universal.dmg, for Apple silicon and Intel (signed as desktop/mac/bundle.sh says)
 #     and in build/desktop-app/symbols, for no package: what the places in a crash log are read with (docs/desktop.md)
 #   scripts/build-desktop-app.sh            all three
 #
@@ -44,6 +44,7 @@ case "$(uname -m)" in
   arm64 | aarch64) ARCH=arm64 ;;
   *) ARCH=$(uname -m) ;;
 esac
+[ $SYSTEM != macos ] || ARCH=universal
 NAME=fpvdroid-$SYSTEM-$ARCH
 
 if [ $SYSTEM = windows ]; then
@@ -63,7 +64,8 @@ build() {
   # SDL3 from source and linked in: an installed one is on nobody else's computer
   args+=(-DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON)
   if [ $SYSTEM = macos ]; then
-    args+=(-DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0)
+    # (twice the compiling. While working on it: CMAKE_ARGS=-DCMAKE_OSX_ARCHITECTURES=arm64)
+    args+=("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0)
   elif [ $SYSTEM = windows ]; then
     # (by its whole path: with the name alone, a `cmake --build` by hand in a shell that has no clang on its path spoils
     # the folder, and from then on nothing in it links: "undefined symbol: itoa")
@@ -206,7 +208,10 @@ package_linux() {
 }
 
 package_macos() {
+  local archs
   starts "$BUILD/fpvdroid"
+  archs=$(lipo -archs "$BUILD/fpvdroid")
+  [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] || lacking "fpvdroid is for $archs alone, not universal"
   bash "$ROOT/desktop/mac/bundle.sh" "$BUILD" "$VERSION" "$BUILD/stage"
   mv "$BUILD/stage/fpvDROID-$VERSION.dmg" "$OUT/$NAME.dmg"
 }

@@ -23,7 +23,7 @@ has been tested so far, which is little: [What has been tested](#what-has-been-t
 - A USB 3 port, best one on the computer itself, with no hub. The adapter sends up to 320 MB a second, so give it a port
   whose neighbours are not busy. On USB 2 there is analog in black and white, and no HDZero.
 - Windows 10 or 11 (64-bit, Intel or AMD), a Linux with glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39, or later),
-  or a Mac with an Apple chip and macOS 13 or later.
+  or a Mac with macOS 13 or later, with an Apple chip or an Intel one.
 
 Releases later than 1.3.0 have the desktop packages, on the
 [releases page](https://github.com/Auburn/fpvDROID/releases/latest) beside the APK. The
@@ -104,7 +104,7 @@ Recording needs the `ffmpeg` program. The .deb brings it along; elsewhere instal
 
 ## macOS
 
-1. Open `fpvdroid-macos-arm64.dmg` and drag fpvDROID to Applications.
+1. Open `fpvdroid-macos-universal.dmg` and drag fpvDROID to Applications.
 2. It is not signed by a developer Apple knows, so macOS won't open it at first. Try once, then go to **System Settings →
    Privacy & Security** and press **Open Anyway**.
 
@@ -239,7 +239,8 @@ What has to be there:
     libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev
   ```
 
-- **macOS**: Xcode or its command line tools, CMake and Ninja.
+- **macOS**: Xcode or its command line tools, CMake and Ninja. The script builds for Apple silicon and Intel at once; with
+  `CMAKE_ARGS=-DCMAKE_OSX_ARCHITECTURES=arm64` ahead of it, for one alone in half the time.
 
 By hand it is one line and the build, on Windows in an "x64 Native Tools" prompt with Visual Studio's `VC\Tools\Llvm\x64\bin`
 on the path. `--target fpvdroid fpvdroid_driver` leaves the tests out:
@@ -294,8 +295,11 @@ USB data" goes by the same rule (`desktop/app/usb_loss.h`).
 ## Packages and releases
 
 `.github/workflows/desktop-app.yml` builds, tests and packs the app on all three systems, on every pull request and push to
-`main`. The packages are at the foot of the run's page, and a picture of the app's window (`window-...`). Its Mac job may
-fail without failing the run until the app has been seen to work on a Mac.
+`main`. The packages are at the foot of the run's page, and a picture of the app's window (`window-...`). Its Mac jobs may
+fail without failing the run, as GitHub does not always have a Mac free. Look at them before a release: without them it has
+no Mac package.
+
+The Mac package is universal: one program with the code for Apple silicon and for Intel in it.
 
 A release is made as [development.md](development.md#releases) says. `android.yml` drafts it, and
 `.github/workflows/desktop-release.yml` adds the desktop packages to the draft, and to the main pre-release, once both builds of
@@ -335,8 +339,9 @@ As of December 2026:
   desktop (GNOME, KDE, Sway), an adapter, the set-up with its password, recording with a native ffmpeg.
 - **macOS**: on one MacBook Pro (M1 Pro, macOS 27), from the build folder, the adapter in a port of its own: a real analog
   picture (NTSC, a transmitter in the same room) in a window and full screen, at 40 and 20 MS/s, with no block lost in the
-  minute and a half it ran, and recorded with Apple's encoder. HDZero from a simulated receiver. Its tests pass there. **Not**
-  tested: the downloaded .dmg and its **Open Anyway**, an older macOS, another Mac, a second monitor, HDZero off the air,
-  hours of it, a link that loses data.
+  minute and a half it ran, and recorded with Apple's encoder. HDZero from a simulated receiver. Its tests pass there. The Intel
+  half of the package on the same Mac, by Rosetta: its tests, and the same picture at 40 MS/s with no block lost. **Not**
+  tested: a Mac with an Intel chip, the downloaded .dmg and its **Open Anyway**, an older macOS, a second monitor, HDZero
+  off the air, hours of it, a link that loses data.
 
 Reports are welcome, good ones too.

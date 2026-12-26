@@ -49,7 +49,8 @@ int main() {
   const std::string line = system_line();
   std::printf("%s\n", line.c_str());
   CHECK(line.starts_with("macOS 1") || line.starts_with("macOS 2"));
-  CHECK(line.find(", ,") == std::string::npos && line.find("()") == std::string::npos && line.ends_with(" GB"));
+  CHECK(line.find(", ,") == std::string::npos && line.find("()") == std::string::npos);
+  CHECK(line.ends_with(" GB") || line.ends_with(" GB, under Rosetta"));  // (this test's Intel half, on Apple silicon)
 
   keep_screen_on(true), keep_screen_on(true), keep_screen_on(false), keep_screen_on(false);
   present_thread_starts();
