@@ -270,6 +270,23 @@ class AutoRecordScenariosTest : MenuScenarioSteps() {
 
     /** With Auto-record off a clip waits for as long as it takes. */
     @Test
+    fun manualRecordingPassesIndependentConfiguredAudioGainsToRecorder() {
+        savedSettings().apply {
+            dvrAudioSource = DvrAudioSource.BOTH
+            dvrDeviceGain = 0.65f
+            dvrVtxGain = 1.75f
+        }
+        running()
+        fake.locked = true
+        advance(300)
+        closeTheMenu()
+        tapOn(recordButton(R.string.record))
+        assertEquals(DvrAudioSource.BOTH, fake.clipAudio)
+        assertEquals(0.65f, fake.clipDeviceGain, 0f)
+        assertEquals(1.75f, fake.clipVtxGain, 0f)
+    }
+
+    @Test
     fun aClipFromTheRecordButtonHasNoWait() {
         val clip = recordingByHand()
         pictureGoes()

@@ -101,7 +101,7 @@ class DvrClipTest {
     @get:Rule val folder = TemporaryFolder()
     private val app get() = RuntimeEnvironment.getApplication()
     private val clip by lazy {
-        DvrClip(app, VideoStd.NTSC, wide = false, osd = false, mic = false,
+        DvrClip(app, VideoStd.NTSC, wide = false, osd = false, audio = DvrAudioSource.OFF,
             DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE))
     }
     private val codec = MediaCodec.createByCodecName("test")   // (Robolectric's: what goes in comes out)

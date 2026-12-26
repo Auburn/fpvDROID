@@ -34,7 +34,8 @@ class FakeEngine : Engine, Recorder {
     var clipStd: VideoStd? = null
     var clipWide = false
     var clipOsd = false
-    var clipMic = false
+    var clipAudio = DvrAudioSource.OFF
+    val clipMic get() = clipAudio.usesDevice
     var clipBitrate = 0
     override fun formats() = DvrFormat.all
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
@@ -49,12 +50,14 @@ class FakeEngine : Engine, Recorder {
         return true
     }
     override fun free() = free
-    override fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate,
-                       done: (String) -> Unit): Clip {
+    override fun start(std: VideoStd, wide: Boolean, osd: Boolean, audio: DvrAudioSource, bitrate: DvrBitrate,
+                       deviceGain: Float, vtxGain: Float, done: (String) -> Unit): Clip {
         clipStd = std
         clipWide = wide
         clipOsd = osd
-        clipMic = mic
+        clipAudio = audio
+        clipDeviceGain = deviceGain
+        clipVtxGain = vtxGain
         clipBitrate = DvrEncoders.candidates(formats(), std, wide, bitrate).first().bitrate
         clipStopped = false
         clipDone = done
