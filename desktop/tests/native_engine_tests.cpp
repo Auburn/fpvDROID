@@ -211,6 +211,13 @@ void the_picture_comes_and_goes() {
   s.adjust.contrast = 0.4f;
   r.engine.set_picture(s);
   CHECK(r.clips.adjust == s.adjust);
+  // Apply to DVR off: the clips have the picture as it came
+  s.adjust_dvr = false;
+  r.engine.set_picture(s);
+  CHECK(r.clips.adjust.neutral());
+  s.adjust_dvr = true;
+  r.engine.set_picture(s);
+  CHECK(r.clips.adjust == s.adjust);
   // (the field under way may still end in strips)
   CHECK(wait_for([&] {
     const int whole = r.seen.whole;

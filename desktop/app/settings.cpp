@@ -66,6 +66,7 @@ void each(S &s, V &&v) {
   v.number("adj_hue", s.adjust.hue, -1.f, 1.f);
   v.number("adj_gamma", s.adjust.gamma, -1.f, 1.f);
   v.number("adj_sharpness", s.adjust.sharpness, 0.f, 1.f);
+  v.flag("adj_dvr", s.adjust_dvr);
   // signal
   v.name("sample_rate", s.sample_rate, kRate);
   v.name("diversity_mode", s.diversity, kDiversity);

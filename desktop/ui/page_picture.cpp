@@ -55,6 +55,8 @@ void PicturePage::draw(Context &c, const Box &at) {
     adjuster(Txt::adjust_gamma, Txt::adjust_gamma_detail, -1, &PictureAdjust::gamma);
     adjuster(Txt::adjust_sharpness, Txt::adjust_sharpness_detail, 0, &PictureAdjust::sharpness);
     p.line();
+    changed |= toggle(p, c, Txt::adjust_dvr, tr(Txt::adjust_dvr_detail), &Settings::adjust_dvr);
+    p.line();
     if (p.button(tr(Txt::adjust_reset), tr(Txt::adjust_reset_detail), tr(Txt::adjust_reset_button),
                  !c.s.adjust.neutral())) {
       c.set([](Settings &s) { s.adjust = {}; });

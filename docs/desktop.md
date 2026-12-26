@@ -169,7 +169,7 @@ If fpvDROID crashes while it records, the clip up to then is kept, and after a p
 already. It is among the others once fpvDROID has been started again. On a Mac it is lost.
 
 The picture's adjustments (**Picture → Adjustments**: brightness, contrast, saturation, hue, gamma, sharpness) are in the
-clips as they are on the screen, as on a phone.
+clips as they are on the screen, as on a phone. Turn off **Apply to DVR** there to record the picture as it came.
 
 ## When something goes wrong
 

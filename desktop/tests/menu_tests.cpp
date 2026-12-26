@@ -598,8 +598,10 @@ void the_picture_tab() {
   CHECK(d.type(raw(Txt::adjust_sharpness), Key::Right));
   CHECK(d.s().adjust.sharpness > 0);
   SAME(d.took(), Calls{"picture"});
+  turns(Txt::adjust_dvr, &Settings::adjust_dvr);  // (on by default, and a picture setting)
   CHECK(d.click(Txt::adjust_reset));
   CHECK(d.s().adjust.neutral());
+  CHECK(d.s().adjust_dvr);  // (Reset leaves it as it is)
   SAME(d.took(), Calls{"picture"});
 }
 

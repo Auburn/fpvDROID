@@ -58,6 +58,7 @@ Settings all_changed() {
   s.osd = s.hdz_hide = false;
   s.adjust = {.brightness = 0.25f, .contrast = -0.5f, .saturation = 0.75f, .hue = -0.125f, .gamma = 0.375f,
               .sharpness = 0.625f};  // (each a value a float keeps as it is written)
+  s.adjust_dvr = false;
   s.sample_rate = RateChoice::R20;
   s.diversity = DiversityChoice::Best;
   s.offset_tune = s.blind_spot_repair = false;
