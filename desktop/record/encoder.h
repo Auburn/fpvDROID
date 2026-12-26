@@ -60,6 +60,7 @@ public:
 // What a clip can be encoded with, in the order it is tried: as on the phone the graphics chip's H.265 encoder, then
 // its H.264 one; then the processor's, in H.264 alone, as H.265 would take several times the work.
 enum class EncoderKind { ChipH265, ChipH264, Processor };
+constexpr Codec codec_of(EncoderKind k) { return k == EncoderKind::ChipH265 ? Codec::H265 : Codec::H264; }
 inline constexpr EncoderKind kEncoderKinds[] = {EncoderKind::ChipH265, EncoderKind::ChipH264, EncoderKind::Processor};
 
 // This system's of the kind, whose open() fails where there is none. Null: this system has none of the kind.

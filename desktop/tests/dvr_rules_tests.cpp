@@ -352,11 +352,9 @@ void bitrates_are_the_android_apps() {
     if (at != std::string::npos)
       std::sscanf(kt.c_str() + at + std::string(key).size(), "%d, %d, %d), Rates(%d, %d, %d)", &theirs[0], &theirs[1],
                   &theirs[2], &theirs[3], &theirs[4], &theirs[5]);
-    for (const bool h265 : {true, false})
-      for (const DvrQuality q : {DvrQuality::Low, DvrQuality::Balanced, DvrQuality::Best}) {
-        const ClipBitrate b = dvr_bitrate(q, 7, c.std, c.wide);
-        ours.push_back((h265 ? b.h265 : b.h264) / 1'000'000);
-      }
+    for (const Codec codec : {Codec::H265, Codec::H264})
+      for (const DvrQuality q : {DvrQuality::Low, DvrQuality::Balanced, DvrQuality::Best})
+        ours.push_back(dvr_bitrate(q, 7, c.std, c.wide).of(codec) / 1'000'000);
     SAME(ours, theirs);
   }
   CHECK((dvr_bitrate(DvrQuality::Custom, 7'250'000, Ntsc, false) == ClipBitrate{7'250'000, 7'250'000}));
@@ -382,17 +380,17 @@ void bitrates_in_words() {
     SAME(parsed(none), -1);
 
   Settings s;
-  SAME(quality_words(s, DvrQuality::Balanced, std::nullopt, false), "Balanced · NTSC 8, PAL 9 Mb/s");
-  SAME(quality_words(s, DvrQuality::Balanced, std::nullopt, true), "Balanced · NTSC 7, PAL 8 Mb/s");
-  SAME(quality_words(s, DvrQuality::Balanced, VideoStd::Pal, false), "Balanced · PAL 9 Mb/s");
+  SAME(quality_words(s, DvrQuality::Balanced, std::nullopt, Codec::H264), "Balanced · NTSC 8, PAL 9 Mb/s");
+  SAME(quality_words(s, DvrQuality::Balanced, std::nullopt, Codec::H265), "Balanced · NTSC 7, PAL 8 Mb/s");
+  SAME(quality_words(s, DvrQuality::Balanced, VideoStd::Pal, Codec::H264), "Balanced · PAL 9 Mb/s");
   s.wide = true;
-  SAME(quality_words(s, DvrQuality::Low, std::nullopt, false), "Low · NTSC/PAL 5 Mb/s");
+  SAME(quality_words(s, DvrQuality::Low, std::nullopt, Codec::H264), "Low · NTSC/PAL 5 Mb/s");
   s.hdzero = true;
-  SAME(quality_words(s, DvrQuality::Best, std::nullopt, false), "Best · HDZero 16–29 Mb/s");
+  SAME(quality_words(s, DvrQuality::Best, std::nullopt, Codec::H264), "Best · HDZero 16–29 Mb/s");
   // (4:3: the VTX's shape, not the analog camera's)
-  SAME(quality_words(s, DvrQuality::Best, VideoStd::Hdz720p60, false), "Best · HDZero 720p60 22 Mb/s");
+  SAME(quality_words(s, DvrQuality::Best, VideoStd::Hdz720p60, Codec::H264), "Best · HDZero 720p60 22 Mb/s");
   s.dvr_bitrate_bps = 7'250'000;
-  SAME(quality_words(s, DvrQuality::Custom, std::nullopt, true), "Custom bitrate · 7.25 Mb/s");
+  SAME(quality_words(s, DvrQuality::Custom, std::nullopt, Codec::H265), "Custom bitrate · 7.25 Mb/s");
 }
 
 // ---------------------------------------------------------------------------------------- which clips go

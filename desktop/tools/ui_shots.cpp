@@ -97,7 +97,7 @@ AppState ready() {
   s.adapters = {{"1:1.4", "RTL8812BU, port 1.4"}};
   s.can_give_back = true;
   s.clips = {true, 3, 412'000'000, 552, 412'000'000'000};
-  s.encoders = {"H.265, NVIDIA"}, s.h265 = true;
+  s.encoder = {"H.265, NVIDIA", Codec::H265};
   s.dev.folder = "Downloads\\fpvDROID";
   return s;
 }

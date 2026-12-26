@@ -36,7 +36,7 @@ NSString *name_of(CFStringRef key) { return (__bridge NSString *)key; }
 class AvEncoder final : public Encoder {
 public:
   explicit AvEncoder(EncoderKind kind)
-      : _hardware(kind != EncoderKind::Processor), _h265(kind == EncoderKind::ChipH265) {}
+      : _hardware(kind != EncoderKind::Processor), _codec(codec_of(kind)) {}
   ~AvEncoder() override {
     @autoreleasepool {
       // (cancelWriting deletes what was written; one whose end was asked for is left to come to it)
@@ -73,7 +73,7 @@ public:
 #else
     const char *chip = "hardware";  // (Intel's, or that of Apple's T2)
 #endif
-    return std::string(_h265 ? "H.265, " : "H.264, ") + (_hardware ? chip : "software");
+    return std::string(name_of(_codec)) + ", " + (_hardware ? chip : "software");
   }
 
 private:
@@ -114,8 +114,8 @@ private:
     const double hz = _format.rate.hz();
     NSDictionary *compression = @{
       AVVideoAverageBitRateKey : @(_format.bitrate_bps),
-      AVVideoProfileLevelKey : _h265 ? name_of(kVTProfileLevel_HEVC_Main_AutoLevel)
-                                     : AVVideoProfileLevelH264HighAutoLevel,
+      AVVideoProfileLevelKey : _codec == Codec::H265 ? name_of(kVTProfileLevel_HEVC_Main_AutoLevel)
+                                                     : AVVideoProfileLevelH264HighAutoLevel,
       AVVideoAllowFrameReorderingKey : @NO,
       AVVideoMaxKeyFrameIntervalKey : @(std::lround(hz * kKeyFrameSeconds)),
       AVVideoMaxKeyFrameIntervalDurationKey : @(kKeyFrameSeconds),
@@ -136,7 +136,7 @@ private:
         _hardware ? @{name_of(kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder) : @YES}
                   : @{name_of(kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder) : @NO};
     NSDictionary *settings = @{
-      AVVideoCodecKey : _h265 ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
+      AVVideoCodecKey : _codec == Codec::H265 ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264,
       AVVideoWidthKey : @(_format.width),
       AVVideoHeightKey : @(_format.height),
       AVVideoPixelAspectRatioKey : square,
@@ -233,7 +233,7 @@ private:
 
   bool no(const char *what, NSString *why) const {
     const char *said = why.UTF8String;
-    KP_LOGW("DVR: AVFoundation, %s%s: %s", _h265 ? "H.265, " : _hardware ? "hardware, " : "", what,
+    KP_LOGW("DVR: AVFoundation, %s%s, %s: %s", name_of(_codec), _hardware ? "" : " software", what,
             said ? said : "no reason given");
     return false;
   }
@@ -242,7 +242,8 @@ private:
     return no(what, why);
   }
 
-  const bool _hardware, _h265;
+  const bool _hardware;
+  const Codec _codec;
   bool _failed = false;
   bool _ending = false;  // finish() has asked for the end of the file
   ClipFormat _format;

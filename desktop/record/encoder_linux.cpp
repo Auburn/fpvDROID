@@ -42,11 +42,12 @@ struct Way {
 };
 const std::vector<Way> &ways() {
   using enum EncoderKind;
+  // (hvc1: Apple's players open H.265 under this name alone; ffmpeg's own for it is another)
   static const std::vector<Way> all = {
-      {"H.265, NVIDIA", ChipH265, {}, {"-c:v", "hevc_nvenc", "-rc", "vbr"}},
+      {"H.265, NVIDIA", ChipH265, {}, {"-c:v", "hevc_nvenc", "-rc", "vbr", "-tag:v", "hvc1"}},
       {"H.265, VA-API", ChipH265, {"-vaapi_device", "/dev/dri/renderD128"},
-       {"-vf", "format=nv12,hwupload", "-c:v", "hevc_vaapi"}},
-      {"H.265, Intel", ChipH265, {}, {"-c:v", "hevc_qsv"}},
+       {"-vf", "format=nv12,hwupload", "-c:v", "hevc_vaapi", "-tag:v", "hvc1"}},
+      {"H.265, Intel", ChipH265, {}, {"-c:v", "hevc_qsv", "-tag:v", "hvc1"}},
       {"H.264, NVIDIA", ChipH264, {}, {"-c:v", "h264_nvenc", "-rc", "vbr"}},
       {"H.264, VA-API", ChipH264, {"-vaapi_device", "/dev/dri/renderD128"},
        {"-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi"}},
@@ -339,8 +340,6 @@ private:
       a.insert(a.end(), {"-f", "null", "-"});
     } else {  // (file: whatever is in its name)
       // in fragments, a second each, as Windows' (encoder_win.cpp): ffmpeg may be killed too
-      // (Apple's players open H.265 under this name alone; ffmpeg's own for it is another)
-      if (w.kind == EncoderKind::ChipH265) a.insert(a.end(), {"-tag:v", "hvc1"});
       a.insert(a.end(), {"-video_track_timescale", ticks, "-movflags", "+frag_keyframe+empty_moov+default_base_moof"});
       a.insert(a.end(), {"-f", "mp4", "file:" + path});
     }

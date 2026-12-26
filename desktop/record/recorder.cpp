@@ -103,8 +103,7 @@ public:
     if (!_first) return nullptr;
     for (const EncoderKind kind : kEncoderKinds) {
       if (kind < *_first) continue;
-      f.bitrate_bps = std::clamp(kind == EncoderKind::ChipH265 ? bitrate.h265 : bitrate.h264, ClipSpec::kLeastBps,
-                                 ClipSpec::kMostBps);
+      f.bitrate_bps = std::clamp(bitrate.of(codec_of(kind)), ClipSpec::kLeastBps, ClipSpec::kMostBps);
       for (const Raster &r : rasters) {
         f.width = r.w, f.height = r.h;
         if (auto e = _make(kind); e && e->open(f, path)) {
@@ -145,7 +144,7 @@ private:
   }
   void it_is(const Encoder &e, EncoderKind kind) {
     std::lock_guard l(_which_m);
-    _which = {e.name(), kind == EncoderKind::ChipH265};
+    _which = {e.name(), codec_of(kind)};
   }
 
   const EncoderMaker _make;

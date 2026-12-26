@@ -140,13 +140,10 @@ std::optional<int> parse_mbps(std::string_view text) {
   return static_cast<int>(bps);
 }
 
-std::string quality_words(const Settings &s, DvrQuality quality, std::optional<VideoStd> locked, bool h265) {
+std::string quality_words(const Settings &s, DvrQuality quality, std::optional<VideoStd> locked, Codec codec) {
   const std::string title = quality_title(quality);
   if (quality == DvrQuality::Custom) return tr(Txt::dvr_quality_rates, {title, mbps_words(s.dvr_bitrate_bps)});
-  const auto rate = [&](VideoStd std) {
-    const ClipBitrate b = dvr_bitrate(quality, 0, std, shown_wide(s, std));
-    return h265 ? b.h265 : b.h264;
-  };
+  const auto rate = [&](VideoStd std) { return dvr_bitrate(quality, 0, std, shown_wide(s, std)).of(codec); };
   const auto of = [&](VideoStd std) { return std::string(info(std).title) + " " + mbps_words(rate(std)); };
   std::string figures;
   if (locked) {

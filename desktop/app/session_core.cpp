@@ -320,8 +320,7 @@ void SessionCore::look() {
   a.usb_stop = _usb_stop;
   a.record = _dvr.state();
   a.clips = _dvr.clips();
-  a.encoders = _dvr.encoders();
-  a.h265 = _dvr.h265();
+  a.encoder = _dvr.encoder();
   a.dev = _dev->state();
   a.usb_check = _check->state();
   a.adapters = _link.choices();

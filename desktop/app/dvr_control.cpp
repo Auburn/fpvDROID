@@ -50,6 +50,7 @@ void DvrControl::carry_out(const DvrRule::Order &o) {
   const std::string why = _recorder.start(clip, [post = _post, this](bool, std::string words) {
     post([this, words = std::move(words)] {
       _making = false;
+      if (_encoder) _encoder = _recorder.encoder();  // (the clip may have had to take another; known by now: no wait)
       _rule.ended();
       _engine.log(words);
       _say(words);
@@ -141,10 +142,8 @@ void DvrControl::find_encoder() {
   _asks.run("video encoder", [found, &recorder = _recorder] { *found = recorder.encoder(); },
             [this, found] {
               _finding = false;
-              const std::string &name = found->name;
-              _engine.log("DVR: encoder: " + (name.empty() ? "none" : name));
-              _encoders = {name.empty() ? tr(Txt::dvr_encoder_none) : name};
-              _h265 = found->h265;
+              _engine.log("DVR: encoder: " + (found->name.empty() ? "none" : found->name));
+              _encoder = *found;
             });
 }
 

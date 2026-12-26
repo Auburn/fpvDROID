@@ -495,22 +495,22 @@ void the_encoder_is_asked_for_off_the_sessions_thread() {
   Dvr d;
   d.asks.held = true;
   d.run();
-  CHECK(d.state().encoders.empty());  // (it takes seconds: the adapter is not kept waiting)
+  CHECK(!d.state().encoder);  // (it takes seconds: the adapter is not kept waiting)
   d.asks.held = false;
   d.pass(100);
-  SAME(d.state().encoders, std::vector<std::string>{"H.264, a test's"});
-  CHECK(!d.state().h265);
-  Dvr h265;
-  h265.recorder.name = "H.265, a test's", h265.recorder.h265 = true;
-  h265.start();
-  h265.pass(100);
-  SAME(h265.state().encoders, std::vector<std::string>{"H.265, a test's"});
-  CHECK(h265.state().h265);
+  CHECK(d.state().encoder == d.recorder.with);
+  // a clip had to take another: the DVR tab says that one from then on
+  d.recording();
+  d.recorder.with = {"H.265, a test's", Codec::H265};
+  d.press();
+  d.recorder.finish();
+  d.pass(100);
+  CHECK(d.state().encoder == d.recorder.with);
   Dvr none;
-  none.recorder.name = "";
+  none.recorder.with.name = "";
   none.start();
   none.pass(100);
-  SAME(none.state().encoders, std::vector<std::string>{tr(Txt::dvr_encoder_none)});
+  CHECK(none.state().encoder && none.state().encoder->name.empty());
 }
 }  // namespace
 

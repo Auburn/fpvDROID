@@ -45,8 +45,7 @@ public:
   void open_folder();
   // The encoder, asked for once: that takes seconds the first time.
   void find_encoder();
-  const std::vector<std::string> &encoders() const { return _encoders; }
-  bool h265() const { return _h265; }  // ... encodes in that
+  const std::optional<ClipEncoder> &encoder() const { return _encoder; }  // none: not found out yet
 
 private:
   void carry_out(const DvrRule::Order &o);
@@ -66,8 +65,7 @@ private:
   bool _counting = false, _count_again = false;
   std::string _unusable;  // the folder chosen that is not there and cannot be made (a disk unplugged)
   bool _finding = false;
-  std::vector<std::string> _encoders;
-  bool _h265 = false;
+  std::optional<ClipEncoder> _encoder;
 };
 
 }  // namespace kp::desk

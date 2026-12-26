@@ -17,6 +17,7 @@ namespace kp::desk {
 // A clip's bitrate, which depends on what it turns out to be encoded in: H.265 needs less for the same picture.
 struct ClipBitrate {
   int h265 = 0, h264 = 0;  // bits a second
+  int of(Codec c) const { return c == Codec::H265 ? h265 : h264; }
   bool operator==(const ClipBitrate &) const = default;
 };
 
@@ -34,12 +35,6 @@ struct ClipFile {
   int64_t bytes = 0;
   double seconds = 0;     // 0: not known
   int64_t modified = 0;   // s since 1970
-};
-
-// What this computer's clips are encoded with
-struct ClipEncoder {
-  std::string name;  // for the DVR tab: "H.265, NVIDIA"; "": there is none, no recording here
-  bool h265 = false;  // else H.264
 };
 
 class Recorder {

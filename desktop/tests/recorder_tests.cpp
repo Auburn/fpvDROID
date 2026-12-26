@@ -913,9 +913,10 @@ void write_bytes(const fs::path &p, const std::string &bytes) { std::ofstream(p,
 size_t lines_in(const std::string &text) { return size_t(std::count(text.begin(), text.end(), '\n')); }
 
 // Every picture in a file as ffprobe reads it, a line each: its times, its size, whether it is a key frame, and a sum
-// over its bytes. The same lines from two files: the same clip.
+// over its bytes. The same lines from two files: the same clip. (Not for how long it stands: of fragments ffmpeg 6 does
+// not say. The next one's time does, and for the last the clip's length.)
 std::string packets_of(const fs::path &p) {
-  return output_of("ffprobe -v error -select_streams v -show_entries packet=pts,dts,duration,size,flags,data_hash "
+  return output_of("ffprobe -v error -select_streams v -show_entries packet=pts,dts,size,flags,data_hash "
                    "-show_data_hash md5 -of csv=p=0 " + quoted(p));
 }
 
@@ -1087,8 +1088,8 @@ void a_clip_that_plays(Recorder &rec, const Real &c, const Folder &f) {
   const auto is = [&](const char *key, const std::string &want) {
     CHECK(value(head, key) == want, "%s: %s is %s, not %s", what.c_str(), key, value(head, key).c_str(), want.c_str());
   };
-  is("codec_name", rec.encoder().h265 ? "hevc" : "h264");
-  is("codec_tag_string", rec.encoder().h265 ? "hvc1" : "avc1");  // (Apple's players know H.265 by that name alone)
+  is("codec_name", rec.encoder().codec == Codec::H265 ? "hevc" : "h264");
+  is("codec_tag_string", rec.encoder().codec == Codec::H265 ? "hvc1" : "avc1");  // (Apple's players know H.265 by that name alone)
   is("width", std::to_string(c.w));
   is("height", std::to_string(c.h));
   is("sample_aspect_ratio", "1:1");
@@ -1304,7 +1305,7 @@ void ffmpeg_as_a_program() {
     const size_t before = saved();
     Done d;
     clip(*r, 40, d);
-    CHECK(d.ok && r->encoder().name == "H.264, NVIDIA" && !r->encoder().h265 && saved() == before + 1, "%s, by %s: %s",
+    CHECK(d.ok && r->encoder().name == "H.264, NVIDIA" && r->encoder().codec == Codec::H264 && saved() == before + 1, "%s, by %s: %s",
           refused, r->encoder().name.c_str(), d.words.c_str());
   }
   {  // Its encoder fails after a few pictures; ffmpeg ends the file with those and says so by its exit code: kept
@@ -1512,12 +1513,12 @@ void h265_in_fragments() {
     return;
   }
   const ClipFormat format{646, 484, {60000, 1001}, 7000000};
-  const auto add = [](H265Fragments &h, const std::string &p, int64_t n) {
+  const auto add = [](ClipFragments &h, const std::string &p, int64_t n) {
     return h.add(reinterpret_cast<const uint8_t *>(p.data()), p.size(), n);
   };
   const auto place = [](size_t i) { return int64_t(i < 70 ? i : i + 25); };  // (25 the decoder did not have)
   {
-    H265Fragments h(format, false, as_written);
+    ClipFragments h(format, Codec::H265, false, as_written);
     for (size_t i = 0; i < pictures.size(); i++) CHECK(add(h, pictures[i], place(i)), "picture %zu", i);
     CHECK(h.end(), "the end");
   }
@@ -1551,7 +1552,8 @@ void h265_in_fragments() {
   CHECK(md5.starts_with("MD5=") && md5 == decoded(stream), "decoded it is another: %s", md5.c_str());
   cut_short_anywhere(f, written, packets, "H.265's fragments");
   // What is no such picture is refused, and nothing after it is taken; what came before it is a clip
-  H265Fragments late(format, false, {}), none(format, false, {}), again(format, false, f.p / "again.mp4");
+  ClipFragments late(format, Codec::H265, false, {}), none(format, Codec::H265, false, {}),
+      again(format, Codec::H265, false, f.p / "again.mp4");
   CHECK(!add(late, pictures[1], 0) && !add(late, pictures[0], 1) && !late.end(), "begun without a key frame");
   CHECK(!none.end(), "a clip of no picture");
   CHECK(add(again, pictures[0], 0) && add(again, pictures[1], 1) && !add(again, pictures[2], 1) && !again.end() &&
