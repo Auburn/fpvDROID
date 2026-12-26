@@ -7,7 +7,7 @@ fpvDROID turns an Android phone or a computer into an FPV VRX. Plug a cheap USB 
 
 Get it for [Android](#android), or try the early version for [Windows, Linux and macOS](#windows-linux-and-macos).
 
-Glass to glass latency, measured with a 240fps camera:
+Glass to glass latency on a phone, measured with a 240fps camera:
 - 8ms first pixel
 - 12ms average
 
