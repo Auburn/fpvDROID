@@ -78,7 +78,8 @@ Radio::Stopped Radio::why_stopped(const wsdr::RxStatus &st, double ship_us) {
   return Stopped::Other;
 }
 
-Radio::Radio(FrameSink frames, PictureKeeper keep) : _gate(std::move(frames), std::move(keep)) {}
+Radio::Radio(FrameSink frames, PictureKeeper keep, std::function<void(const float *, size_t)> audio_sink)
+    : _gate(std::move(frames), std::move(keep)), _audio_sink(std::move(audio_sink)) {}
 
 Radio::~Radio() { close(); }
 
@@ -520,7 +521,7 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 // and the paths' time offset is measured again (it is a number of samples, so it depends on the rate).
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
-  AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
+  AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores, _audio_sink, &_audio_enabled, &_audio_rate_ppm};
   setup.opts.clock_hz = b.stream().clock_hz;
   _helps.fill(setup.opts);
   auto made = std::make_unique<AnalogWatch>(setup, _picture, _gate, _cores_back);
