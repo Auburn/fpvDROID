@@ -239,7 +239,7 @@ int main(int argc, char **argv) {
     else if (k == "--woven") dec.fields = false;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
-    else if (k == "--hold-torn") pic.hold_torn = true;
+    else if (k == "--hold-torn") pic.hold_frames = 2;  // (as the app comes)
     else if (k == "--noise-filter") pic.noise_filter = true;
     else if (k == "--follow") pic.follow_carrier = true;
     else if (k == "-v") set_log_debug(true);
@@ -567,7 +567,7 @@ int main(int argc, char **argv) {
   }
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
                t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.takes_halves() ? "16-bit" : "32-bit");
-  if (pic.hold_torn)
+  if (pic.hold_frames)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);
   if (lost_holes)

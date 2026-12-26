@@ -125,7 +125,7 @@ struct DecoderStats {
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
   float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
-  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as the picture before had
+  // Hold torn lines (PictureOpts::hold_frames): rows drawn torn, and rows shown as the picture before had
   // them
   uint64_t rows_torn = 0, rows_held = 0;
   // Lines with samples of theirs lost on the way (Demodulated::cut, holes): not drawn, their rows as the picture before had
@@ -206,11 +206,11 @@ struct PictureOpts {
   bool strips : 1 = false;
   // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
   // blanking and across a stretch of its picture, is shown as the picture before had it (FieldFrames, deinterlace.h),
-  // two frames in a row at most, while such lines are rare: a weak signal's noise is shown as it is. A line that is
-  // noise from end to end (a dropout) is held the same way, however many there are, so a dropout of a frame or two
-  // shows the picture before instead of snow. After an idea of tinkerglass's analog mod for DJI Goggles 3
-  // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
-  bool hold_torn : 1 = false;
+  // while such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a
+  // dropout) is held the same way, however many there are, so a dropout that short shows the picture before instead
+  // of snow. This is how many frames in a row a line is held at most, 1 or 2; 0: off. After an idea of tinkerglass's
+  // analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
+  uint8_t hold_frames : 2 = 0;
   // Auto levels: the picture's black and white points at the camera's range, learned from the picture
   // (picture_levels.h); off, black at blanking and white where the standard has it (VideoStd::white). Takes
   // effect at once: off, the standard's levels from the next line; on, the range as learned so far (learning goes on
@@ -226,6 +226,7 @@ struct PictureOpts {
   // as much while it is at work (radio/analog_watch.h).
   bool follow_carrier : 1 = false;
 };
+static_assert(sizeof(PictureOpts) == 1);
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
 // 9 PAL.

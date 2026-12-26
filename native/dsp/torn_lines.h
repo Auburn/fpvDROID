@@ -1,4 +1,4 @@
-// fpvDROID decoder: Hold torn lines (PictureOpts::hold_torn). Which lines a burst of interference has torn, and
+// fpvDROID decoder: Hold torn lines (PictureOpts::hold_frames). Which lines a burst of interference has torn, and
 // which rows of the picture are held for it: left as the picture before had them.
 //
 // A line torn by a burst of interference has, for a stretch of it, samples beyond anything the video reaches (more
@@ -6,9 +6,10 @@
 // such blocks of ~4.2 us (a few samples out in each, or known to the front end to be noise more than signal:
 // Demodulated::noisy); a line whose tip and back porch are both clean (each within a
 // depth of its mean) is no torn line however busy its picture (a bright sky, a lamp shone into the camera), and
-// gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to
-// kHoldMax frames in a row, while fewer than kBurstLines of the last few hundred rows were torn: more is a weak
-// signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever the count.
+// gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to as
+// many frames in a row as the setting says, while fewer than kBurstLines of the last few hundred rows were torn: more
+// is a weak signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever
+// the count.
 //
 // The decoder draws a held row beside the picture and not into it (Decoder::row_to_draw), so this keeps no pixels:
 // the rows of the picture before are the frames' own to keep (FieldFrames, deinterlace.h).
@@ -43,15 +44,16 @@ public:
   // where that has the output as it is (keep).
   void line(int64_t k, const SampleRings &R, double ls, double T, float sign, LevelPair lv);
   // Row k of a field (0 or 1) is about to be drawn; lag: how many rows away the lines it is combed with are (the
-  // comb filter; 0: with none). True: it is held, and is to keep what it has. False: it is drawn, and counts as
-  // shown. (Once for each row that is drawn: the rule goes by the rows before it.)
-  bool hold_row(int field, int64_t k, int lag);
+  // comb filter; 0: with none); most: how many frames in a row a row is held at most (PictureOpts::hold_frames).
+  // True: it is held, and is to keep what it has. False: it is drawn, and counts as shown. (Once for each row that is
+  // drawn: the rule goes by the rows before it.)
+  bool hold_row(int field, int64_t k, int lag, int most);
   // Rows that were torn as they were drawn, and rows held.
   uint64_t rows_torn() const { return _torn; }
   uint64_t rows_held() const { return _held; }
 
 private:
-  static constexpr uint8_t kCleanMost = 2, kBurstBegin = 5, kBurstGoesOn = 3, kHoldMax = 2;
+  static constexpr uint8_t kCleanMost = 2, kBurstBegin = 5, kBurstGoesOn = 3;
   static constexpr int kBurstLines = 32;
   static constexpr double kBlockUs = 4.2;
   // The ring of the discriminator's output: a line is measured as it ends, a piece of samples already kept past it,

@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-fallback") may_fall_back = false;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
-    else if (k == "--hold-torn") pic.hold_torn = true;
+    else if (k == "--hold-torn") pic.hold_frames = 2;  // (as the app comes)
     else if (k == "--auto-levels") pic.auto_levels = true;
     else if (k == "--noise-filter") pic.noise_filter = true;
     else if (k == "--follow") pic.follow_carrier = true;

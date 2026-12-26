@@ -132,7 +132,7 @@ public:
       snap = filt;
       snap_at = n;
       piece_rings = rings_due(pn);
-      if (pic.hold_torn) torn.keep(n, b, to - cnt, pn, comb && piece_rings);
+      if (pic.hold_frames) torn.keep(n, b, to - cnt, pn, comb && piece_rings);
       float *const mb = sync_ring.piece(n);  // the sync path
       filt.run(R, d, pn, mb, comb, piece_rings);
       sync_ring.written(n, pn);
@@ -244,7 +244,7 @@ private:
   int cur_field = -1;
   int64_t field_line0 = 0;
   uint64_t fields_seen = 0;
-  // Hold torn lines (PictureOpts::hold_torn): which lines are torn and which rows are held for it (torn_lines.h)
+  // Hold torn lines (PictureOpts::hold_frames): which lines are torn and which rows are held for it (torn_lines.h)
   TornLines torn;
   // The levels a noisy signal's lines are drawn against, in place of the sync levels (DecoderOpts::hold)
   DrawnLevels drawn;
@@ -495,9 +495,9 @@ private:
 
   // The picture switches as they now stand, for the line that begins.
   void refresh_switches() {
-    const bool held_before = pic.hold_torn;
+    const bool held_before = pic.hold_frames > 0;
     pic = picture.load(std::memory_order_relaxed);
-    if (pic.hold_torn != held_before) torn.forget();  // (what it kept until now is not the picture's that comes)
+    if ((pic.hold_frames > 0) != held_before) torn.forget();  // (what it kept until now is not the picture's that comes)
     pic_levels.set_on(pic.auto_levels);
     if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
@@ -681,7 +681,7 @@ private:
     // (torn by the sync levels, also where the line is drawn against others. Those are no better at it: the same by a
     // clean replay with fades and noise added, and in field fades more rows held in some frames and fewer in others,
     // where rows of noise and slipped pieces of the picture were shown that the shrunken sync levels had held.)
-    if (pic.hold_torn) torn.line(l.k, R, l.ls, T, levels.sign, {levels.tip, levels.blank});
+    if (pic.hold_frames) torn.line(l.k, R, l.ls, T, levels.sign, {levels.tip, levels.blank});
     pic_levels.line(R, l.ls, l.scale, locked, clean());
   }
 
@@ -726,7 +726,7 @@ private:
   // Row k of the field being drawn, as pixels. Held (Hold torn lines has it so: torn_lines.h), the line is drawn beside
   // the picture all the same, for what the drawers carry on from one row into the next (DrawnRow).
   uint32_t *row_to_draw(int64_t k) {
-    return out.row(k, pic.hold_torn && torn.hold_row(cur_field, k, comb ? sep->lag() : 0));
+    return out.row(k, pic.hold_frames && torn.hold_row(cur_field, k, comb ? sep->lag() : 0, pic.hold_frames));
   }
 
   // Row k of the field has been drawn: the newest sample it was drawn from is the newest taken, that far before the
