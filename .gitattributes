@@ -1,0 +1,2 @@
+# Shell scripts keep their line ends in a checkout on Windows too: bash in WSL takes no others.
+*.sh text eol=lf

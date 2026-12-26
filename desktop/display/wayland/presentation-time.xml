@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="presentation_time">
+
+  <copyright>
+    Copyright © 2013-2014 Collabora, Ltd.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <!-- The interfaces of wayland-protocols' stable/presentation-time/presentation-time.xml, for wayland-scanner; the descriptions are shortened here.
+       The whole text: https://gitlab.freedesktop.org/wayland/wayland-protocols -->
+
+  <interface name="wp_presentation" version="3">
+    <description summary="when a surface's content was on the screen"/>
+
+    <enum name="error">
+      <entry name="invalid_timestamp" value="0" summary="invalid value in tv_nsec"/>
+      <entry name="invalid_flag" value="1" summary="invalid flag"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="unbind; feedback objects already made stay as they are"/>
+    </request>
+
+    <request name="feedback">
+      <description summary="ask when the content of the surface's next commit is shown"/>
+      <arg name="surface" type="object" interface="wl_surface" summary="target surface"/>
+      <arg name="callback" type="new_id" interface="wp_presentation_feedback" summary="new feedback object"/>
+    </request>
+
+    <event name="clock_id">
+      <description summary="the clock of the times given (clock_gettime's number), sent once at the bind"/>
+      <arg name="clk_id" type="uint" summary="platform clock identifier"/>
+    </event>
+  </interface>
+
+  <interface name="wp_presentation_feedback" version="3">
+    <description summary="the answer about one commit: presented or discarded, then the object is gone"/>
+
+    <event name="sync_output">
+      <description summary="the output whose refresh the time is of, before presented"/>
+      <arg name="output" type="object" interface="wl_output" summary="presentation output"/>
+    </event>
+
+    <enum name="kind" bitfield="true">
+      <description summary="how it was presented"/>
+      <entry name="vsync" value="0x1" summary="with the display's vertical retrace: no tearing"/>
+      <entry name="hw_clock" value="0x2" summary="the time is the display hardware's"/>
+      <entry name="hw_completion" value="0x4" summary="the display hardware said that it had begun"/>
+      <entry name="zero_copy" value="0x8" summary="the client's own buffer was scanned out"/>
+      <entry name="fixed_rate" value="0x10" since="3" summary="the output has a fixed refresh rate"/>
+      <entry name="variable_rate" value="0x20" since="3" summary="the output's refresh follows its content"/>
+    </enum>
+
+    <event name="presented" type="destructor">
+      <description summary="the content was on the screen first at this time"/>
+      <arg name="tv_sec_hi" type="uint" summary="high 32 bits of the seconds"/>
+      <arg name="tv_sec_lo" type="uint" summary="low 32 bits of the seconds"/>
+      <arg name="tv_nsec" type="uint" summary="nanoseconds"/>
+      <arg name="refresh" type="uint" summary="nanoseconds to the next refresh; 0: not known"/>
+      <arg name="seq_hi" type="uint" summary="high 32 bits of the refresh counter"/>
+      <arg name="seq_lo" type="uint" summary="low 32 bits of the refresh counter"/>
+      <arg name="flags" type="uint" enum="kind" summary="combination of kind values"/>
+    </event>
+
+    <event name="discarded" type="destructor">
+      <description summary="the content was never on the screen"/>
+    </event>
+  </interface>
+
+</protocol>

@@ -37,8 +37,8 @@ struct Stream {
   int holes = 0;       // quarters of each bank that are holes
   double pace = 1;     // so much of the rate comes, with nothing missing in the numbers
 
-  explicit Stream(double seconds, double fs = k20) : _fs(fs) {
-    test.start(fs, seconds, counts, kBegin - StreamTest::kSettleMs - 200);
+  explicit Stream(double seconds, double fs = k20, FallbackRule rule = FallbackRule::Phone) : _fs(fs) {
+    test.start(fs, seconds, counts, kBegin - StreamTest::kSettleMs - 200, rule);
     test.tuned(kBegin - StreamTest::kSettleMs);
   }
   // ms of it. lost: with nothing of it coming.
@@ -64,7 +64,7 @@ struct Stream {
     _sent = static_cast<double>(t - kBegin) / 1000 * _fs / 8192;
   }
   bool said(const std::string &what) const {
-    const std::string j = test.json(counts, t, /*usb_core=*/1, over);
+    const std::string j = test.result(counts, t, /*usb_core=*/1, over).json();
     if (j.find(what) != std::string::npos) return true;
     std::fprintf(stderr, "no %s in %s\n", what.c_str(), j.c_str());
     return false;
@@ -229,11 +229,66 @@ static void when_auto_would_leave() {
   }
 }
 
+// By a computer's rule it is for a loss that is kept up, and not for the spells that a phone's goes by; after a port
+// reset by the same rule as before it.
+static void when_a_computers_auto_would_leave() {
+  // `banks` lost in the middle of each second from the 5th on
+  const auto lose = [](Stream &s, uint64_t banks, int seconds) {
+    for (int i = 0; i < seconds; i++) {
+      s.run(500);
+      s.skip(banks);
+      s.run(500);
+    }
+  };
+  for (const FallbackRule rule : {FallbackRule::Phone, FallbackRule::Computer}) {
+    const bool computer = rule == FallbackRule::Computer;
+    Stream few(60, k40, rule);  // 0.2 %
+    few.run(5000);
+    lose(few, 10, 50);
+    CHECK((few.test.auto_leaves_s() < 0) == computer && few.test.lost() == 500);
+    Stream many(60, k40, rule);  // 0.6 %
+    many.run(5000);
+    lose(many, 30, 50);
+    const double left = many.test.auto_leaves_s();
+    CHECK(computer ? left >= 14.9 && left < 16.3 : left >= 10 && left < 12);
+    Stream reset(60, k40, rule);
+    reset.run(5000);
+    lose(reset, 10, 4);
+    reset.restart(100, /*by_reset=*/true);
+    lose(reset, 10, 40);
+    CHECK((reset.test.auto_leaves_s() < 0) == computer);
+    Stream resets(60, k40, rule);  // 0.6 % again, and never 14 s in a row
+    for (int i = 0; i < 4; i++) {
+      lose(resets, 30, 13);
+      resets.restart(100, /*by_reset=*/true);
+    }
+    CHECK(resets.test.auto_leaves_s() >= 10);
+    Stream slow(60, k20, rule);  // (20 MS/s is not left)
+    lose(slow, 1000, 50);
+    CHECK(slow.test.auto_leaves_s() < 0);
+  }
+}
+
 // ... which is when a watch would have left it: the same stream, given to the count and to the policy.
 static void auto_and_a_watch_agree() {
-  for (const int64_t every_ms : {700, 2400, 2600, 9000, 41000}) {  // 20 banks lost, and every other time a restart
-    Stream s(1000, k40);
-    FallbackPolicy p;
+  constexpr FallbackRule kPhone = FallbackRule::Phone, kComputer = FallbackRule::Computer;
+  struct Case {
+    FallbackRule rule;
+    int64_t every_ms;  // so many banks lost
+    uint64_t banks;
+    bool restarts;     // ... or, every other time, a restart
+    bool leaves;
+  };
+  for (const Case &c : {Case{kPhone, 700, 20, true, true}, Case{kPhone, 2400, 20, true, true},
+                        Case{kPhone, 2600, 20, true, true}, Case{kPhone, 9000, 20, true, true},
+                        Case{kPhone, 41000, 20, true, false},
+                        Case{kComputer, 700, 20, true, true},     // for the restarts
+                        Case{kComputer, 2600, 20, true, false},   // two within 5 s
+                        Case{kComputer, 930, 26, false, true},    // for the banks lost
+                        Case{kComputer, 930, 24, false, false},
+                        Case{kComputer, 9000, 400, false, false}}) {
+    Stream s(1000, k40, c.rule);
+    FallbackPolicy p(c.rule);
     p.watch_started(0);
     uint64_t lost = 0;
     int64_t left = -1;
@@ -245,15 +300,15 @@ static void auto_and_a_watch_agree() {
       }
     };
     for (int i = 0; s.t < Stream::kBegin + 119000; i++) {
-      both(every_ms);
-      if (i % 2) {
+      both(c.every_ms);
+      if (c.restarts && i % 2) {
         s.restart(0);
         if (left < 0 && p.stream_restarted(s.t - Stream::kBegin, k40)) left = s.t - Stream::kBegin;
       } else {
-        s.skip(20), lost += 20;
+        s.skip(c.banks), lost += c.banks;
       }
     }
-    CHECK((left < 0) == (every_ms == 41000));
+    CHECK((left < 0) == !c.leaves);
     // (to the few ms that a hole in the banks puts off the count's poll)
     CHECK(std::fabs(s.test.auto_leaves_s() - (left < 0 ? -1 : static_cast<double>(left) / 1000)) < 0.005);
   }
@@ -289,6 +344,7 @@ static const TestCase kCases[] = {
     KP_CASE(banks_with_holes),
     KP_CASE(a_stream_that_comes_too_slowly),
     KP_CASE(when_auto_would_leave),
+    KP_CASE(when_a_computers_auto_would_leave),
     KP_CASE(auto_and_a_watch_agree),
     KP_CASE(a_slow_phone),
 };

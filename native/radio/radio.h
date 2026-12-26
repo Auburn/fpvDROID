@@ -58,14 +58,17 @@ public:
   // frames: the watched channel's pictures, on the decode thread, past the FrameGate; in strips while
   // PictureOpts::strips is on (low latency: Frame::y0, y1). Their LineTimes say when the adapter took them.
   // keep: offered each picture shown, analog or HDZero, after frames has had it (PictureKeeper: the DVR).
-  explicit Radio(FrameSink frames, PictureKeeper keep = {});
+  // rule: whose rules say that 40 MS/s does not hold, in a watch that may fall back and in what a stream test says of
+  // one, and how long a fallback lasts (FallbackPolicy).
+  explicit Radio(FrameSink frames, PictureKeeper keep = {}, FallbackRule rule = FallbackRule::Phone);
   ~Radio();
   Radio(const Radio &) = delete;
   Radio &operator=(const Radio &) = delete;
 
-  // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
+  // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop), or, of several,
+  // the one on that bus (>= 0) at that port ("1.2", as libusb has them).
   // Blocking (~2 s chip bring-up). Throws std::exception with a user-presentable message.
-  void open(int fd);
+  void open(int fd, int bus = -1, const std::string &port = {});
   void close();
   bool is_open() const;
   bool superspeed() const;
@@ -167,15 +170,64 @@ public:
   // How record()'s recordings stand (Recording::Progress), for the app's IQ capture: any thread, the radio open or
   // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"writing_out":true,"written":0.8,
   // "last":PREFIX or "","last_end":"none", "whole", "cut" or "failed"}.
+  Recording::Progress recording() { return _rec.progress(); }
   std::string recording_json();
 
-  // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",
-  // "hdzero"). A watch has its "kind" too, and says of itself in the same keys whichever it is: "decode_load",
-  // "snr_db", "video", "antennas". An HDZero watch fills those its own way and adds its detail under "hdz" and
-  // "link" (HdzWatch::Status::json). "decode_dropped" counts what both systems' queues after the DSP thread lost
-  // since open().
-  std::string status_json();
-  // The band picture over lo..hi, for the spectrum page (polled while it is shown):
+  enum class Mode { Idle, Scan, Watch, Test, Sweep };
+  // Whether the DSP thread has exited because the receiver stopped, and what that came of (No again with open()).
+  // Wedged: the chip's C2H path, which only open() again frees. Usb2TooSlow: on this USB 2 link no bank comes in time, nor
+  // would after another open().
+  enum class Stopped { No, Wedged, Usb2TooSlow, Other };
+
+  // What the radio says of itself at one look: what the app polls, as figures (status()), or as text for one written in
+  // another language (json()).
+  struct Status {
+    int64_t at_ms = 0;  // when it was looked at (steady clock: Pilot::seen_ms's)
+    bool open = false, superspeed = false;
+    std::string chip;
+    // the receiver's, of the adapter's stream; what it counts is since open() (wsdr::RxStatus)
+    std::string rx_state, rx_error, last_fault;
+    double fs = 0, centre_hz = 0;
+    uint64_t stream_dropped = 0, restarts = 0, unwedged = 0, holed = 0;
+    unsigned gain_retries = 0;
+    // of stream_dropped, those of the watch now running and of its last FallbackPolicy::kWindowMs that were lost while
+    // a processing thread was busy: the host is not keeping up when they add up
+    uint64_t late_busy = 0;
+    // the radio's own since then: the banks that came, those lost before the DSP thread, and what both systems' queues
+    // after that thread lost
+    uint64_t banks = 0, queue_dropped = 0, decode_dropped = 0, cores_back = 0;
+    double dsp_load = 0;  // the DSP thread's, 0..1
+    Mode mode = Mode::Idle;
+    Stopped stopped = Stopped::No;
+    double usb2_mb_s = 0;  // what a USB 2 link carries (0: USB 3, or not measured)
+    double req_hz = 0;     // what the stream was last tuned to
+    bool offset_tuning = false, gain_auto = false;
+    double gain_db = 0;
+    // the watch that is on, or was last asked for
+    double watch_hz = 0;
+    double watch_msps = 0;  // (0: none is on)
+    Kind kind = Kind::Analog;
+    bool fallback = false;           // watches asked for at 40 MS/s run at 20 (FallbackPolicy)
+    std::optional<double> snr_db;    // none: not measured, or no watch is on
+    double carrier_hz = 0;           // where its VTX is, as measured: an HDZero one's by its carrier loop, an analog
+                                     // one's by the middle of its power (carrier_centre). 0: it is not
+    std::optional<HdzWatch::Status> hdz;  // an HDZero watch is on; else:
+    AnalogWatch::Status analog;
+    ComboStatus combined;
+    // the scan under way: its steps done, of how many (0 of 0: none is); and what it, or the last one, found
+    size_t scan_step = 0, scan_steps = 0;
+    std::vector<Pilot> pilots;
+    // the last stream test over, or the one under way as it is now: also while no bank comes, which is news itself
+    std::optional<StreamTest::Result> test;
+
+    // Its "pilots" each have their "kind" ("analog", "hdzero"). A watch has its "kind" too, and says of itself in the
+    // same keys whichever it is: "decode_load", "snr_db", "video", "antennas". An HDZero watch fills those its own way
+    // and adds its detail under "hdz" and "link" (HdzWatch::Status::json).
+    std::string json() const;
+  };
+  Status status();
+  std::string status_json() { return status().json(); }
+  // The band picture over lo..hi, for the spectrum page (polled while it is shown); as text:
   //   {"first_mhz", "bin_mhz", "db": [dB over the noise floor, null where nothing has been seen],
   //    "carriers": [{"mhz", "width", "snr", "kind"}], "at_mhz": the step being taken now (0: not sweeping or scanning),
   //    "at_width_mhz", "sweeps": passes finished since sweep() (0 while the first is under way),
@@ -189,10 +241,10 @@ public:
   //   last time a sweep saw it (a quiet one is caught about one pass in eight), and after the sweep stops.
   // Other kinds may join the list (a reader skips one it does not know): "active" says in use, false on the air but
   // idle. A carrier on a signal has that signal's "kind"; one with none is not recognised (analog, or not judged).
-  std::string spectrum_json(double lo_hz, double hi_hz);
+  BandPicture::Look spectrum(double lo_hz, double hi_hz);
+  std::string spectrum_json(double lo_hz, double hi_hz) { return spectrum(lo_hz, hi_hz).json(); }
 
 private:
-  enum class Mode { Idle, Scan, Watch, Test, Sweep };
   struct Bank {
     std::vector<uint8_t> data;
     uint64_t seq;
@@ -286,7 +338,7 @@ private:
   void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
 
   std::unique_ptr<wsdr::Receiver> _rx;
-  std::mutex _rxm;  // _rx itself (open and close replace it; status_json reads it from another thread)
+  std::mutex _rxm;  // _rx itself (open and close replace it; status() reads it from another thread)
   mutable std::mutex _m;  // mode, pilots, status fields below
   Mode _mode = Mode::Idle;
   // bumped, under _m, on every mode change: the DSP thread, which looks at it with each bank, restarts its state
@@ -300,19 +352,16 @@ private:
   Kind _resume_kind = Kind::Analog;  // what the scan's _resume_hz is
   double _gain_max = 0;              // the receiver's top gain (HDZero's Auto goes no higher, nor past HdzGain::kTop)
   int _paths = 1;                    // the adapter's paths (2: antenna B is there)
-  // 40 MS/s giving way to 20 MS/s in a watch. One for the process, like this Radio: open() clears a fallback, but
-  // not its "no more falling back", nor a fallback because 40 MS/s never streamed. Locks for itself (taken inside
-  // _m where both are needed, never the reverse).
+  // 40 MS/s giving way to 20 MS/s in a watch. One for the process, like this Radio: open() clears a fallback (and by a
+  // computer's rules a new watch may), but not its "no more falling back", nor a fallback because 40 MS/s never
+  // streamed (by a computer's rules it does, in another port). Locks for itself (taken inside _m where both are needed,
+  // never the reverse).
   FallbackPolicy _fb;
   // The adapter's gain: whose it is (set_gain(), set_app_gain()), and the app's pick for the carrier being watched.
   // Its setters and what the status reads of it are for any thread, the rest is the DSP thread's (gain_control.h).
   GainControl _gain;
   std::atomic<PictureOpts> _picture{PictureOpts{}};  // set_picture(); the DSP thread hands it to the decoder
   bool _offset = false;      // off-centre tuning
-  // Whether the DSP thread has exited because the receiver stopped, and what that came of (No again with open()).
-  // Wedged: the chip's C2H path, which only open() again frees. Usb2TooSlow: on this USB 2 link no bank comes in time, nor
-  // would after another open().
-  enum class Stopped { No, Wedged, Usb2TooSlow, Other };
   static const char *name(Stopped s);  // as the status has it ("": No)
   // ship_us: how long the link takes to ship a bank (wsdr::RxCaps)
   static Stopped why_stopped(const wsdr::RxStatus &st, double ship_us);
@@ -380,7 +429,7 @@ private:
   // scan, and sweep
   Steps _steps;  // the retunes of the scan or of the sweep's pass, and the capture of the one under way
   ScanPlan _scan;  // the scan's plan, and its extra steps for signals its steps see cut by an edge
-  // The scan's progress as status_json() shows it (steps done, of how many: the plan's and the extra steps given so
+  // The scan's progress as status() shows it (steps done, of how many: the plan's and the extra steps given so
   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
   // back to the start by scan() for the status to show until that thread takes the new scan up.
   std::atomic<size_t> _step{0}, _plan_n{0};
@@ -396,7 +445,7 @@ private:
   // test
   int _test_rate = 1;          // as stream_test() was asked (under _m)
   StreamTest _test;            // its count so far (under _m) ...
-  std::string _test_result;    // ... and what the status says of it once it is over (under _m)
+  std::optional<StreamTest::Result> _test_result;  // ... and what came of it once it is over (under _m)
   // load
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;

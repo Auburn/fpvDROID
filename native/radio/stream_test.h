@@ -32,8 +32,8 @@ class StreamTest {
     Over,     // the time is up
   };
 
-  // Asked for now, with the counts as they are by then.
-  void start(double fs, double seconds, const Counts &now, int64_t t_ms);
+  // Asked for now, with the counts as they are by then. rule: whose Auto it is to judge as (auto_leaves_s).
+  void start(double fs, double seconds, const Counts &now, int64_t t_ms, FallbackRule rule = FallbackRule::Phone);
   void tuned(int64_t t_ms);  // the radio goes to its rate
   // A bank has come at t_ms, that many quarters of it holes, and what it is to the one before. passed_over: so many of
   // those missing before it did come, but the app was behind and had no room for them: a slow phone's, and none of what is
@@ -48,11 +48,24 @@ class StreamTest {
   double lost() const;        // banks
   double reset_lost() const { return _reset_lost; }  // ... those of them that port resets cost
   int bad_seconds() const;    // those with a whole bank or more lost
-  // When a watch at 40 MS/s on Auto would have gone to 20 (RateEvidence), s after the first bank; -1: not, or this is a
-  // slower rate, which is not left.
+  // When a watch at 40 MS/s on Auto would have gone to 20 (RateEvidence, by the rule start() was given), s after the
+  // first bank; -1: not, or this is a slower rate, which is not left.
   double auto_leaves_s() const { return _leaves_ms < 0 ? -1 : static_cast<double>(_leaves_ms) / 1000; }
-  // For the status ("test") and the log, as of t_ms. usb_core: the core that serves the USB (-1: not known).
-  std::string json(const Counts &now, int64_t t_ms, int usb_core, bool done) const;
+  // How far it has got as of some moment, or with `done` what came of it: for the status ("test") and the log.
+  struct Result {
+    double rate_msps = 0, seconds = 0;
+    bool tuned = false, done = false;
+    uint64_t banks = 0, expected = 0, lost = 0, reset_lost = 0;  // (the banks lost rounded up)
+    int bad_seconds = 0;
+    double auto_leaves_s = -1;
+    uint64_t gaps = 0, missing = 0, runs = 0;  // holes in the banks' numbers, the banks lost in them; the stream's runs
+    int64_t longest_ms = 0;                    // the longest time without a bank, the wait under way with it
+    Counts since;                              // what was counted since its first bank
+    uint64_t passed_over = 0;                  // banks that came, but that the app had no room for
+    int usb_core = -1;                         // the core that serves the USB (-1: not known)
+    std::string json() const;
+  };
+  Result result(const Counts &now, int64_t t_ms, int usb_core, bool done) const;
 
  private:
   void lose(double banks, int64_t from_ms, int64_t to_ms);  // between those times after the first bank

@@ -1,6 +1,10 @@
 // One clip's decoded pictures (analog or HDZero), between the decode thread and the DVR's input worker.
 #pragma once
+#if defined(_WIN32) || defined(__APPLE__)
+#include <semaphore>
+#else
 #include <semaphore.h>
+#endif
 
 #include <array>
 #include <atomic>
@@ -12,6 +16,43 @@
 #include "video.h"
 
 namespace kp {
+
+// What wakes the reader: a semaphore, whose post is an atomic add, with a futex wake only while someone sleeps on it.
+// The C++ library's own is for the systems without sem_timedwait (which run the tests alone): in Android's, libc++, a
+// timed wait is no sleep until the post but short sleeps with looks between them.
+class Wake {
+public:
+#if defined(_WIN32) || defined(__APPLE__)
+  void post() { _s.release(); }
+  bool taken() { return _s.try_acquire(); }
+  void wait_for(std::chrono::nanoseconds left) { (void)_s.try_acquire_for(left); }
+
+private:
+  std::counting_semaphore<> _s{0};
+#else
+  Wake() { sem_init(&_s, 0, 0); }
+  ~Wake() { sem_destroy(&_s); }
+  Wake(const Wake &) = delete;
+  Wake &operator=(const Wake &) = delete;
+  void post() { sem_post(&_s); }
+  // One post taken back, if there is one.
+  bool taken() { return sem_trywait(&_s) == 0; }
+  // Asleep until a post, taken back too, or until `left` has passed.
+  void wait_for(std::chrono::nanoseconds left) {
+    // (sem_timedwait counts on the wall clock: a jump in it makes this one sleep shorter or longer)
+    timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    const long long ns = left.count() + t.tv_nsec;
+    t.tv_sec += static_cast<time_t>(ns / 1000000000);
+    t.tv_nsec = static_cast<long>(ns % 1000000000);
+    while (sem_timedwait(&_s, &t) != 0 && errno == EINTR) {
+    }
+  }
+
+private:
+  sem_t _s;
+#endif
+};
 
 // A ring of pictures, one writer (the decoder's PictureKeeper: keep()) and one reader (front(), release()). The
 // pictures move, they are not copied: keep() swaps the decoder's finished picture for a slot's spare storage.
@@ -27,32 +68,20 @@ public:
   };
 
   DvrQueue(int width, int height) : _width(width), _height(height) {
-    sem_init(&_wake, 0, 0);
     for (auto &p : _slots) p.rgbx = std::make_shared<std::vector<uint8_t>>(size_t(width) * height * 4);
   }
-  ~DvrQueue() { sem_destroy(&_wake); }
   DvrQueue(const DvrQueue &) = delete;
   DvrQueue &operator=(const DvrQueue &) = delete;
 
   // The reader asleep until keep() publishes a picture or a change of standard, someone calls wake(), or `left`
   // has passed. What woke it is for the reader to look at (front(), changed): a wake that comes between its look and
-  // its sleep cuts the sleep short instead of being lost. wake() is a semaphore's post, an atomic add with a futex
-  // wake only while the reader sleeps: the decode thread never waits in it.
+  // its sleep cuts the sleep short instead of being lost. The decode thread never waits in wake() (Wake).
   void wait_for(std::chrono::nanoseconds left) {
-    if (left > std::chrono::nanoseconds::zero()) {
-      // (sem_timedwait counts on the wall clock: a jump in it makes this one sleep shorter or longer)
-      timespec t;
-      clock_gettime(CLOCK_REALTIME, &t);
-      const long long ns = left.count() + t.tv_nsec;
-      t.tv_sec += static_cast<time_t>(ns / 1000000000);
-      t.tv_nsec = static_cast<long>(ns % 1000000000);
-      while (sem_timedwait(&_wake, &t) != 0 && errno == EINTR) {
-      }
-    }
-    while (sem_trywait(&_wake) == 0) {  // the wakes so far are all answered by the reader's next look
+    if (left > std::chrono::nanoseconds::zero()) _wake.wait_for(left);
+    while (_wake.taken()) {  // the wakes so far are all answered by the reader's next look
     }
   }
-  void wake() { sem_post(&_wake); }
+  void wake() { _wake.post(); }
 
   // The decoder's finished picture (PictureKeeper), its storage swapped for the next slot's when that slot is free;
   // a picture of another size (another standard, or HDZero mode) ends the clip instead (changed).
@@ -100,6 +129,6 @@ private:
   const int _width, _height;
   std::array<Picture, kSlots> _slots;
   std::atomic<unsigned> _read{0}, _write{0};
-  sem_t _wake;
+  Wake _wake;
 };
 }  // namespace kp

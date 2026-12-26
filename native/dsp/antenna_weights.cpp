@@ -2,6 +2,7 @@
 #include "antenna_weights.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "antenna_look.h"

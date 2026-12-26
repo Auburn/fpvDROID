@@ -1,0 +1,183 @@
+#!/bin/sh
+# fpvdroid-setup-adapter: lets fpvDROID have the RTL8812BU adapters of this computer, or gives them back to Wi-Fi.
+#
+#   fpvdroid-setup-adapter install    puts a udev rule and a list of kernel drivers to be left alone in /etc, and takes
+#                                     an adapter that is plugged in from its kernel driver. No Wi-Fi stick with this
+#                                     chip has a driver any more, of whatever make
+#   fpvdroid-setup-adapter remove     takes the two away again, and gives the adapter back to the kernel
+#   fpvdroid-setup-adapter status     says what is there; needs no rights
+#
+# Run by root: fpvDROID starts it through pkexec, which asks for the password. All it needs is in this one file, for
+# fpvDROID also hands it to the shell as a text, where the file itself lies in a place root cannot read (an AppImage).
+# The last line it writes to stderr is why it failed. Exit code 5: done, but for a restart of the computer.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+# (a root folder of the tests' own; pkexec and sudo hand no variable on)
+root=${FPVDROID_TEST_ROOT:-}
+rule=$root/etc/udev/rules.d/70-fpvdroid.rules
+list=$root/etc/modprobe.d/fpvdroid.conf
+usb=$root/sys/bus/usb
+drivers="rtw88_8822bu rtw_8822bu 88x2bu rtl88x2bu"
+[ -z "$root" ] || modprobe() { if [ "$1" = -R ]; then cat "$root/drivers/$2"; else echo "$*" >> "$root/modprobe"; fi; }
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+write_rule() {
+  cat <<'END'
+# fpvDROID: whoever sits at this computer may open the adapters it receives with, at USB 2 and at USB 3 alike (the ids
+# are the same). fpvdroid-setup-adapter puts this in /etc/udev/rules.d. Numbered before 73-seat-late.rules, where the
+# uaccess tag is acted on: a later rule never gets it.
+SUBSYSTEM!="usb", GOTO="fpvdroid_end"
+ENV{DEVTYPE}!="usb_device", GOTO="fpvdroid_end"
+# Realtek RTL8812BU
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="b812", TAG+="uaccess"
+# TP-Link Archer T4U v3
+ATTR{idVendor}=="2357", ATTR{idProduct}=="0115", TAG+="uaccess"
+# TP-Link Archer T5U Plus
+ATTR{idVendor}=="2357", ATTR{idProduct}=="0116", TAG+="uaccess"
+# TP-Link Archer T3U
+ATTR{idVendor}=="2357", ATTR{idProduct}=="012d", TAG+="uaccess"
+# TP-Link Archer T3U Plus
+ATTR{idVendor}=="2357", ATTR{idProduct}=="0138", TAG+="uaccess"
+LABEL="fpvdroid_end"
+END
+}
+
+write_list() {
+  cat <<'END'
+# fpvDROID: the kernel's Wi-Fi drivers do not take the RTL8812BU adapters it receives with (they would load their own
+# firmware into them and switch them to USB 3 by themselves). fpvdroid-setup-adapter puts this in /etc/modprobe.d.
+# The kernel's own, the same built from its author's repository, and Realtek's:
+blacklist rtw88_8822bu
+blacklist rtw_8822bu
+blacklist 88x2bu
+blacklist rtl88x2bu
+END
+}
+
+# The adapters plugged in, as sysfs has them: "/sys/bus/usb/devices/2-1.4", one a line.
+adapters() {
+  for d in "$usb"/devices/*; do
+    [ -r "$d/idVendor" ] && [ -r "$d/idProduct" ] || continue
+    case "$(cat "$d/idVendor"):$(cat "$d/idProduct")" in
+      0bda:b812 | 2357:0115 | 2357:0116 | 2357:012d | 2357:0138) echo "$d" ;;
+    esac
+  done
+}
+
+# The Wi-Fi driver that has one of a device's interfaces: "1-2:1.0 rtw88_8822bu", one a line.
+held() {
+  for i in "$1"/*:*; do
+    [ -e "$i/driver" ] || continue
+    driver=$(basename "$(readlink "$i/driver")")
+    case " $drivers " in *" $driver "*) echo "$(basename "$i") $driver" ;; esac
+  done
+}
+
+# The other Wi-Fi sticks that those drivers have, as `adapters` gives its own. fpvDROID cannot use these, but the
+# drivers go by the chip, and are left alone for all of them or for none.
+others() {
+  ours=" $(adapters | tr '\n' ' ')"
+  for d in "$usb"/devices/*; do
+    case "$ours" in *" $d "*) continue ;; esac
+    [ -z "$(held "$d")" ] || echo "$d"
+  done
+}
+
+# Whether an interface is one that those drivers take, by what it is ("usb:v0BDApB812d0210...").
+theirs() {
+  for m in $(modprobe -R "$1" 2> /dev/null); do
+    case " $drivers " in *" $m "*) return 0 ;; esac
+  done
+  return 1
+}
+
+# The network that this computer is on through a device: "wlan0". Empty: none.
+network_of() {
+  for n in "$1"/*:*/net/*; do
+    if [ -r "$n/operstate" ] && [ "$(cat "$n/operstate")" = up ]; then basename "$n"; fi
+  done
+}
+
+# A file put in place whole: half a rule would be read as it is.
+put() {
+  mkdir -p "$(dirname "$1")" && "$2" > "$1.new" && chmod 644 "$1.new" && mv -f "$1.new" "$1" ||
+    fail "cannot write $1"
+}
+
+reload() {
+  command -v udevadm > /dev/null 2>&1 || return 0
+  [ -z "$root" ] || return 0
+  udevadm control --reload || fail "udev did not take the new rules"
+  # for an adapter that is plugged in already: as if it had just come
+  for d in $(adapters); do udevadm trigger --action=add "$d"; done
+  udevadm settle --timeout=5 || true
+}
+
+case "${1:-}" in
+  install)
+    echo "fpvDROID takes this computer's RTL8812BU adapters: they are no Wi-Fi adapters any more until that is undone."
+    for d in $(adapters); do
+      n=$(network_of "$d")
+      [ -z "$n" ] ||
+        fail "this computer is on a network through the adapter ($n). Disconnect it from the Wi-Fi first"
+    done
+    other=$(others)
+    for d in $other; do
+      n=$(network_of "$d")
+      [ -z "$n" ] ||
+        fail "this computer is on a network through another Wi-Fi stick with the same chip ($n)," \
+          "which would lose its driver too. Disconnect it from the Wi-Fi first"
+    done
+    for d in $other; do
+      echo "The Wi-Fi stick $(cat "$d/idVendor"):$(cat "$d/idProduct") has the same chip: it loses its driver too."
+    done
+    put "$rule" write_rule
+    put "$list" write_list
+    restart=
+    for d in $(adapters); do
+      held "$d" | while read -r interface driver; do  # (one: a Wi-Fi adapter has no second)
+        echo "$interface" > "$usb/drivers/$driver/unbind" || { echo "$driver keeps $interface"; false; }
+      done || restart=yes
+    done
+    # A driver that is loaded already takes an adapter whatever the list says, and the adapter comes back to the bus
+    # as a new one when it goes over to USB 3. (A network does not keep a driver from being unloaded: hence the
+    # questions above.)
+    for m in $drivers; do
+      [ ! -d "$root/sys/module/$m" ] || modprobe -r "$m" || { echo "$m is in use"; restart=yes; }
+    done
+    reload
+    [ -z "$restart" ] || { echo "Restart the computer to finish."; exit 5; }
+    ;;
+  remove)
+    echo "This computer's RTL8812BU adapters are Wi-Fi adapters again."
+    rm -f "$rule" "$list" || fail "cannot delete $rule and $list"
+    # The kernel finds the driver by itself for a stick that is plugged in later; for one that is there it is asked to,
+    # whatever its make. Not for what else has no driver: that may be so on purpose.
+    for d in "$usb"/devices/*; do
+      [ -r "$d/idVendor" ] || continue
+      for i in "$d"/*:*; do
+        [ -e "$i" ] && [ ! -e "$i/driver" ] && theirs "$(cat "$i/modalias")" || continue
+        # by what it is, as when it is plugged in: a driver that the user's own blacklist names is not taken
+        modprobe -qb "$(cat "$i/modalias")" || true
+        [ -e "$i/driver" ] || basename "$i" > "$usb/drivers_probe" || true
+      done
+    done
+    reload
+    ;;
+  status)
+    for f in "$rule" "$list"; do [ -e "$f" ] && echo "$f: there" || echo "$f: not there"; done
+    for d in $(adapters); do
+      echo "$(basename "$d"): $(held "$d" | sed 's/^[^ ]* /held by /' | grep . || echo "no Wi-Fi driver has it")"
+    done
+    ;;
+  *)
+    sed -n '2,8p' "$0" 2> /dev/null | cut -c3-
+    exit 2
+    ;;
+esac

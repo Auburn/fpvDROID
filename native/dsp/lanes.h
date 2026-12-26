@@ -9,7 +9,6 @@
 // reference every pointer and constant would be loaded again after every store.
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -66,7 +65,7 @@ struct Lanes32 {
   KP_LANE_FN static V all(float x) { return all4(x); }
   KP_LANE_FN static V over(V v) { return all4(1.f) / v; }
   // 3 kN 32-bit floats from p on: every third from the first on, from the second, from the third
-  KP_LANE_FN static std::array<V, 3> thirds(const float *p) {
+  KP_LANE_FN static Vectors<V, 3> thirds(const float *p) {
 #if defined(__aarch64__)
     const float32x4x3_t t = vld3q_f32(p);
     return {t.val[0], t.val[1], t.val[2]};
@@ -171,7 +170,7 @@ struct Lanes16 {
     const float16x8_t x = reinterpret_cast<float16x8_t>(v), e = vrecpeq_f16(x);
     return reinterpret_cast<V>(vmulq_f16(e, vrecpsq_f16(x, e)));
   }
-  KP_LANE_FN static std::array<V, 3> thirds(const float *p) {
+  KP_LANE_FN static Vectors<V, 3> thirds(const float *p) {
     const float32x4x3_t a = vld3q_f32(p), b = vld3q_f32(p + 12);
     const auto half = [=](int i) KP_LANE_FN {
       return reinterpret_cast<V>(vcvt_high_f16_f32(vcvt_f16_f32(a.val[i]), b.val[i]));

@@ -24,7 +24,6 @@
 // Decoded, 34 recordings of two antennas, strong and weak: 81.6 of 100 lines find their hsync for 62.1 before, and none of
 // them has fewer.
 #pragma once
-#include <array>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -104,7 +103,8 @@ private:
   };
   static Best best(const Cov &t, const Cov &n);
   // A block's look: the band's sums, then each group's.
-  using Sums = std::array<v4f, 1 + kMostGroups>;
+  using Sums = Vectors<v4f, 1 + kMostGroups>;
+  static_assert(alignof(Sums) == sizeof(v4f));  // (antenna_look::look() writes whole vectors into it)
   // ... of so many bins, with the least noise a path can have in each.
   static Cov cov(v4f sum, double bins);
   // A stretch of the spectrum with nothing in it but noise (it does not reach over 0 Hz).

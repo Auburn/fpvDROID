@@ -62,32 +62,36 @@ void BandPicture::add_levels(const std::vector<float> &sm, double fs, double cen
   _band.add(sm, fs, centre_hz, edge_hz, now_ms);
 }
 
-std::string BandPicture::json(double lo_hz, double hi_hz, double at_hz, double at_width_hz, uint64_t sweeps) const {
-  double first_hz = 0;
-  const std::vector<float> db = _band.get(lo_hz, hi_hz, &first_hz);
-  const auto carriers = find_carriers(db, first_hz, _band.bin_hz());
-  std::vector<const char *> kind(carriers.size(), nullptr);  // the kind of the signal each carrier is on, if any
-  std::vector<Signal> signals;
+BandPicture::Look BandPicture::look(double lo_hz, double hi_hz, double at_hz, double at_width_hz,
+                                    uint64_t sweeps) const {
+  Look l;
+  l.at_hz = at_hz, l.at_width_hz = at_width_hz, l.sweeps = sweeps;
+  l.bin_hz = _band.bin_hz();
+  l.db = _band.get(lo_hz, hi_hz, &l.first_hz);
+  for (const Carrier &c : find_carriers(l.db, l.first_hz, l.bin_hz)) l.carriers.push_back({c, nullptr});
   // digital video: each verdict's block, and the carrier digital_for gives it to
   for (const auto &d : _digital.all()) {
     const double lo = d.centre_hz - d.width_hz / 2, hi = d.centre_hz + d.width_hz / 2;
     // A video link sends all the time it is on (DJI's frame with no goggles linked, which upstream measured too, is
     // not told apart from its frame with video).
-    if (hi > lo_hz && lo < hi_hz) signals.push_back(Signal{lo, hi, digital_code(d.kind), digital_label(d.kind), true});
+    if (hi > lo_hz && lo < hi_hz) l.signals.push_back({lo, hi, digital_code(d.kind), digital_label(d.kind), true});
   }
-  for (size_t i = 0; i < carriers.size(); i++)
-    if (const DigitalSignal *d = digital_for(_digital.all(), carriers[i])) kind[i] = digital_code(d->kind);
+  for (Look::Seen &c : l.carriers)
+    if (const DigitalSignal *d = digital_for(_digital.all(), c.carrier)) c.kind = digital_code(d->kind);
   // Wi-Fi: each network that reaches into lo..hi, active once seen in use, and the carrier a busy one makes
   const std::vector<WifiNet> nets = _wifi.networks(lo_hz, hi_hz);
-  for (const auto &n : nets) signals.push_back(Signal{n.lo_mhz * 1e6, n.hi_mhz * 1e6, "wifi", n.label(), n.busy});
-  for (size_t i = 0; i < carriers.size(); i++)
-    if (!kind[i] && wifi_for(nets, carriers[i])) kind[i] = "wifi";
-  std::sort(signals.begin(), signals.end(), [](const Signal &a, const Signal &b) { return a.lo_hz < b.lo_hz; });
+  for (const auto &n : nets) l.signals.push_back({n.lo_mhz * 1e6, n.hi_mhz * 1e6, "wifi", n.label(), n.busy});
+  for (Look::Seen &c : l.carriers)
+    if (!c.kind && wifi_for(nets, c.carrier)) c.kind = "wifi";
+  std::sort(l.signals.begin(), l.signals.end(), [](const Signal &a, const Signal &b) { return a.lo_hz < b.lo_hz; });
+  return l;
+}
 
+std::string BandPicture::Look::json() const {
   std::ostringstream o;
   o.setf(std::ios::fixed);
   o.precision(1);
-  o << "{\"first_mhz\":" << first_hz / 1e6 << ",\"bin_mhz\":" << _band.bin_hz() / 1e6 << ",\"at_mhz\":" << at_hz / 1e6
+  o << "{\"first_mhz\":" << first_hz / 1e6 << ",\"bin_mhz\":" << bin_hz / 1e6 << ",\"at_mhz\":" << at_hz / 1e6
     << ",\"at_width_mhz\":" << at_width_hz / 1e6 << ",\"sweeps\":" << sweeps << ",\"db\":[";
   for (size_t i = 0; i < db.size(); i++) {
     if (i) o << ',';
@@ -96,9 +100,9 @@ std::string BandPicture::json(double lo_hz, double hi_hz, double at_hz, double a
   }
   o << "],\"carriers\":[";
   for (size_t i = 0; i < carriers.size(); i++) {
-    const auto &c = carriers[i];
+    const auto &[c, kind] = carriers[i];
     o << (i ? "," : "") << "{\"mhz\":" << c.mhz << ",\"width\":" << c.width_mhz << ",\"snr\":" << c.snr_db;
-    if (kind[i]) o << ",\"kind\":\"" << kind[i] << "\"";
+    if (kind) o << ",\"kind\":\"" << kind << "\"";
     o << "}";
   }
   o << "],\"signals\":[";

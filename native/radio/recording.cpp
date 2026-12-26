@@ -12,6 +12,12 @@
 #include <fcntl.h>
 #define KP_WRITE_BACK 1
 #endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "capture_pack.h"
 #include "crc32.h"
@@ -23,9 +29,15 @@ namespace kp {
 namespace {
 double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-// Half of the memory the phone has free (/proc/meminfo's MemAvailable), kPackedMost at most; kPackedUnknown where it
-// cannot be read.
+// Half of the memory the phone (or the computer) has free (/proc/meminfo's MemAvailable), kPackedMost at most;
+// kPackedUnknown where it cannot be read.
 size_t packed_budget() {
+#ifdef _WIN32
+  MEMORYSTATUSEX m{};
+  m.dwLength = sizeof m;
+  if (GlobalMemoryStatusEx(&m))
+    return static_cast<size_t>(std::min<unsigned long long>(m.ullAvailPhys / 2, Recording::kPackedMost));
+#endif
   FILE *f = std::fopen("/proc/meminfo", "r");
   if (!f) return Recording::kPackedUnknown;
   char line[128];
@@ -138,7 +150,7 @@ private:
 // The .json beside the .pk48 (recording.h), of what `out` has written.
 void write_json(const std::string &prefix, const Recording::Stream &first, const PackedFile &out, double gain_db,
                 size_t bank, uint64_t left_out, bool cut) {
-  FILE *j = std::fopen((prefix + ".json").c_str(), "w");
+  FILE *j = std::fopen((prefix + ".json").c_str(), "wb");  // (Windows would end its line with a CR too)
   if (!j) return;
   const std::string base = prefix.substr(prefix.find_last_of("/\\") + 1);
   std::fprintf(j, "{\"format\":\"pk48\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"

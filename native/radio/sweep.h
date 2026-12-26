@@ -4,7 +4,7 @@
 //
 // Everything the sweep recognises on the air plugs in at four places: a field of StepFindings (what one step says), its
 // measure in StepAnalysers::step (from the step's spectrum or its StepGrid), what is kept of it in BandPicture (added
-// in add, forgotten in sweep_started), and its spans in BandPicture::json's "signals" (with the carriers on them
+// in add, forgotten in sweep_started), and its spans in BandPicture::Look's signals (with the carriers on them
 // tagged with its kind). Radio::handle_sweep and the tests take every step the same way: StepAnalysers::step, then
 // BandPicture::add.
 #pragma once
@@ -85,7 +85,7 @@ private:
   DigitalScan _digital;
 };
 
-// Something the sweep has recognised on the air: a span of the band and what it is (spectrum_json's "signals").
+// Something the sweep has recognised on the air: a span of the band and what it is (BandPicture::Look).
 struct Signal {
   double lo_hz = 0, hi_hz = 0;
   const char *kind = "";  // digital_code() for digital video, "wifi" for a Wi-Fi network
@@ -109,11 +109,22 @@ public:
   void add(const StepFindings &f, int64_t now_ms);
   // A scan step: its spectrum through smooth_db, into the levels alone (a scan judges nothing).
   void add_levels(const std::vector<float> &sm, double fs, double centre_hz, double edge_hz, int64_t now_ms);
-  // The picture over lo..hi, as Radio::spectrum_json gives it (radio.h has the format): at_hz the step being taken now
-  // (0: none), at_width_hz what a step covers, sweeps the passes finished. Its carriers are found here (find_carriers),
-  // each tagged with the kind of the signal it is on, if any: a busy Wi-Fi network is a carrier of its own in the
-  // levels, which the network's signal names.
-  std::string json(double lo_hz, double hi_hz, double at_hz, double at_width_hz, uint64_t sweeps) const;
+  // The picture over a span: its carriers are found here (find_carriers), each tagged with the kind of the signal it is
+  // on, if any: a busy Wi-Fi network is a carrier of its own in the levels, which the network's signal names.
+  struct Look {
+    double first_hz = 0, bin_hz = 0;
+    std::vector<float> db;  // over the noise floor; BandMap::kNone where nothing has been seen
+    struct Seen {
+      Carrier carrier;
+      const char *kind;  // of the signal it is on (Signal::kind); nullptr: on none
+    };
+    std::vector<Seen> carriers;
+    std::vector<Signal> signals;         // by where they begin
+    double at_hz = 0, at_width_hz = 0;   // the step being taken now (0: none), and what a step covers
+    uint64_t sweeps = 0;                 // passes finished
+    std::string json() const;            // as Radio::spectrum_json gives it (radio.h has the format)
+  };
+  Look look(double lo_hz, double hi_hz, double at_hz, double at_width_hz, uint64_t sweeps) const;
 
   const BandMap &band() const { return _band; }
   const DigitalMap &digital() const { return _digital; }

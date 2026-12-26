@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
-#include <utility>
 
 #include "../lanes.h"
 #include "vec.h"
@@ -66,7 +65,10 @@ KP_LANE_FN inline w8 to_halves(f4 a, f4 b) {
   return __builtin_shufflevector(x, y, 0, 2, 4, 6, 8, 10, 12, 14);
 #endif
 }
-KP_LANE_FN inline std::pair<f4, f4> from_halves(w8 v) {
+struct TwoFours {  // (no std::pair: ../vec.h, Vectors)
+  f4 a, b;
+};
+KP_LANE_FN inline TwoFours from_halves(w8 v) {
 #if defined(__aarch64__)
   const float16x8_t h = reinterpret_cast<float16x8_t>(v);
   return {vcvt_f32_f16(vget_low_f16(h)), vcvt_high_f32_f16(h)};

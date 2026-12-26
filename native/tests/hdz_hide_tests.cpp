@@ -411,7 +411,8 @@ static void the_carrier_noise_is_its_cells() {
   CHECK(std::count(c.begin(), c.end(), uint8_t(0)) == NB - 1);
 }
 
-// The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden. On a
+// The decoder with hiding on (Decoder::Options::hide) gives a clean signal's frames as without: nothing is hidden. (To a
+// level: the blocks are drawn by other code then, whose sums clang rounds otherwise on arm64, for 1 pixel in 45.) On a
 // weak one (12 dB) its pictures are far nearer the ones sent: of the 8 x 8 blocks that are off by more than 24 levels
 // without, fewer than one in five are left.
 static void a_clean_picture_and_a_weak_one() {
@@ -454,7 +455,8 @@ static void a_clean_picture_and_a_weak_one() {
     };
     int other = 0, wrong[2] = {};
     for (size_t f = 0; f < frames[0].size() && f < frames[1].size(); f++) {
-      other += frames[1][f] != frames[0][f];
+      const std::vector<uint8_t> &a = frames[0][f], &b = frames[1][f];
+      other += a.size() != b.size() || !std::equal(a.begin(), a.end(), b.begin(), [](int p, int q) { return std::abs(p - q) <= 1; });
       if (snr < 20) wrong[0] += off(frames[0][f]), wrong[1] += off(frames[1][f]);
     }
     if (g_verbose)

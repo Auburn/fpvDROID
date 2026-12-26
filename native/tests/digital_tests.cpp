@@ -489,7 +489,7 @@ static void kinds_come_out_with_the_band_picture() {
                                 narrow(5917)};
   Swept s;
   for (int pass = 0; pass < 4; pass++) s.pass(air, true, true);
-  const std::string json = s.picture.json(5635e6, 5955e6, 0, 2 * kEdge, 4);
+  const std::string json = s.picture.look(5635e6, 5955e6, 0, 2 * kEdge, 4).json();
   const auto cs = carriers_in(json);
   for (const auto &c : cs) std::printf("carrier %.1f MHz, %.1f MHz wide: %s\n", c.mhz, c.width, c.kind.empty() ? "-" : c.kind.c_str());
   const JsonCarrier *h = near(cs, 5658), *d = near(cs, 5735), *a = near(cs, 5806), *w = near(cs, 5865),
@@ -510,7 +510,7 @@ static void kinds_come_out_with_the_band_picture() {
     CHECK(sig[3].kind == "hdzero_narrow" && sig[3].label == "HDZero narrow" && sig[3].lo < 5917 && sig[3].hi > 5917);
     CHECK(sig[0].active && sig[1].active && sig[2].active && sig[3].active);
   }
-  CHECK(signals_in(s.picture.json(5800e6, 5955e6, 0, 2 * kEdge, 4)).size() == 2);  // the ones reaching into the span
+  CHECK(signals_in(s.picture.look(5800e6, 5955e6, 0, 2 * kEdge, 4).json()).size() == 2);  // the ones reaching into the span
 
   // A scan's steps judge nothing: the same air seen by them alone gives the carriers with no "kind", and no signals.
   BandPicture scanned;
@@ -519,7 +519,7 @@ static void kinds_come_out_with_the_band_picture() {
     const StepFindings f = measure.step(step_samples(c, air, true), kFs, c, kEdge);
     scanned.add_levels(f.spectrum, f.fs, f.centre_hz, f.edge_hz, s.t);
   }
-  const std::string bare = scanned.json(5635e6, 5955e6, 0, 2 * kEdge, 0);
+  const std::string bare = scanned.look(5635e6, 5955e6, 0, 2 * kEdge, 0).json();
   CHECK(!carriers_in(bare).empty());
   CHECK(bare.find("\"kind\"") == std::string::npos && bare.find("\"signals\":[]") != std::string::npos);
 }
@@ -571,7 +571,7 @@ static void time_it() {
     BandPicture p;
     int64_t t = 1000;
     const double add = ms_per(kRuns, [&] { p.add(f, t += 180); });
-    const double json = ms_per(kRuns, [&] { p.json(5635e6, 5955e6, c.centre, 2 * kEdge, 1); });
+    const double json = ms_per(kRuns, [&] { p.look(5635e6, 5955e6, c.centre, 2 * kEdge, 1).json(); });
     std::printf("%-32s %8.2f %8.2f %8.2f %8.2f | %8.2f %8.2f %8.2f\n", c.name, spectrum, smooth, grid, digital, step, add,
                 json);
   }

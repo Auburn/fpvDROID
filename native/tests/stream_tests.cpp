@@ -17,8 +17,13 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <io.h>  // dup, dup2, close
+#else
 #include <unistd.h>
+#endif
 
+#include "quiet.h"
 #include "receiver.h"
 #include "bank_clock.h"
 #include "stream88xx.h"
@@ -1760,7 +1765,7 @@ static void banks_that_come_late() {
 }
 
 int main() {
-  if (!std::getenv("KP_STREAM_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
+  if (!quiet("KP_STREAM_TESTS_LOG")) return 2;
   whole_stream();
   synthetic_pattern();
   short_bank();

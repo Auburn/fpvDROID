@@ -1,0 +1,16 @@
+# fpvDROID: whoever sits at this computer may open the adapters it receives with, at USB 2 and at USB 3 alike (the ids
+# are the same). fpvdroid-setup-adapter puts this in /etc/udev/rules.d. Numbered before 73-seat-late.rules, where the
+# uaccess tag is acted on: a later rule never gets it.
+SUBSYSTEM!="usb", GOTO="fpvdroid_end"
+ENV{DEVTYPE}!="usb_device", GOTO="fpvdroid_end"
+# Realtek RTL8812BU
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="b812", TAG+="uaccess"
+# TP-Link Archer T4U v3
+ATTR{idVendor}=="2357", ATTR{idProduct}=="0115", TAG+="uaccess"
+# TP-Link Archer T5U Plus
+ATTR{idVendor}=="2357", ATTR{idProduct}=="0116", TAG+="uaccess"
+# TP-Link Archer T3U
+ATTR{idVendor}=="2357", ATTR{idProduct}=="012d", TAG+="uaccess"
+# TP-Link Archer T3U Plus
+ATTR{idVendor}=="2357", ATTR{idProduct}=="0138", TAG+="uaccess"
+LABEL="fpvdroid_end"

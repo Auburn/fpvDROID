@@ -196,7 +196,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
   at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching (one
-  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`),
+  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`; on a computer only a loss
+  that is kept up counts, `LossKeptUpRule` there, and the next channel tries 40 again, once),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
@@ -2005,6 +2006,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
+- `desktop/` — the app for Windows, Linux and macOS, in C++: [desktop.md](desktop.md) has how to build it and what its
+  folders are.
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
 
 ## Build
@@ -2037,6 +2040,21 @@ ctest asks the program for its cases (`--list`) each time it runs. `kp_hdz_watch
 run the radio's threads at the adapter's pace, one after another, and its 30 s are that half minute (ctest begins
 with it).
 
+On Windows the decoders, the radio, the tools and the tests build with clang++, Visual Studio's (in its installer: "C++
+Clang tools for Windows"), and need CMake and Ninja beside it, no Nix. `cl` and `clang-cl` are turned away: the first
+cannot compile the decoders' vector code, the second leaves out `-O3` and `-ffast-math`.
+
+```sh
+cmake -S native -B build/desktop -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/desktop && ctest --test-dir build/desktop -j 12 --output-on-failure
+```
+
+libusb is built from the submodule there, and the programs for the adapter's own processor are taken from
+`patches/firmware/`, already assembled ([patches/README.md](../patches/README.md)). `.github/workflows/desktop.yml` builds
+and tests it so on every pull request. `kp_live` has not been tried with an adapter there. No vector (`v4f` and the like)
+goes into a `std::array`, `std::pair` or `std::optional`: Microsoft's library puts it where it may not lie, and the
+program ends at the first use through a pointer (`Vectors`, `native/dsp/vec.h`).
+
 The app's own code runs without a phone, in JVM tests (Robolectric) against a stand-in for the native side:
 the activity and the adapter's state machine through a failed start, a radio that dies or stalls, the USB 3
 switch, unplugging, the background; every menu control down to the call it makes; and the menu itself drawn
@@ -2049,9 +2067,9 @@ cd android && gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTe
 
 ## The decoders in another project
 
-`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang) and
-nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every pull request, on
-x86-64 and on arm64.
+`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang; on Windows clang++
+or MinGW's GCC) and nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every
+pull request, on x86-64 and on arm64, and `desktop.yml` on Windows.
 
 ```sh
 cmake -S native/dsp -B build && cmake --build build -j "$(nproc)" && ctest --test-dir build -j "$(nproc)"
@@ -2070,8 +2088,10 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
-published as the latest release. Only builds signed with the release key ask: it could not install over any other.
+gives the new APK. The desktop app's packages come into the draft some minutes after the APK
+([desktop.md](desktop.md#packages-and-releases)): publish it once they are there. Installed apps with a lower version
+tell of it at their next start (`UpdatePopup`), once it is published as the latest release. Only builds signed with the
+release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,
