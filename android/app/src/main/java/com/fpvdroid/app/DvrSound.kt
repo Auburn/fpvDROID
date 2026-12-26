@@ -20,16 +20,26 @@ private const val BLOCK = 1024    // samples: an AAC frame's
 private fun lengthNs(samples: Long) = samples * 1_000_000_000L / RATE
 
 /**
- * The phone's microphone as a clip's sound (the DVR tab's Record microphone): mono AAC. It listens from when it is made
+ * Legacy mono microphone-only AAC helper retained for focused clock/failure tests. Production DVR audio uses
+ * [DvrAudioInput] and a stereo AAC track. This helper listens from when it is made
  * until [close], or until something fails. A thread of its own puts what the microphone hears into the encoder;
  * everything else is called by the clip's output worker, which writes the file: [ready], [joinTo], [upTo] and [end].
  *
  * It never costs the clip its pictures or its file: nothing here throws. A failure turns the microphone off and sets
  * [failed], and the clip goes on without (more) sound.
  */
-internal class MicSound private constructor(private val record: AudioRecord, private val codec: MediaCodec) {
+internal interface DvrAudioTrack {
+    val failed: Boolean
+    fun ready(): Boolean
+    fun joinTo(mux: MediaMuxer)
+    fun upTo(pictureUs: Long)
+    fun end(pictureUs: Long)
+    fun close()
+}
+
+internal class MicSound private constructor(private val record: AudioRecord, private val codec: MediaCodec) : DvrAudioTrack {
     /** Sound is missing from the clip (logcat has why). */
-    @Volatile var failed = false
+    @Volatile override var failed = false
         private set
     @Volatile private var listening = true
     private val clock = SoundClock()
@@ -108,7 +118,7 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
      * Asked before the clip takes pictures, as the MP4 needs both tracks before its first picture, and a track that
      * then stays empty would fail the whole file ([SoundFrames] always has a frame to write).
      */
-    fun ready(): Boolean {
+    override fun ready(): Boolean {
         orFail {
             val until = SystemClock.elapsedRealtime() + START_MS
             while (listening && frames.none) {
@@ -120,7 +130,7 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
     }
 
     /** The sound's track in [mux], beside the pictures' and before its start. */
-    fun joinTo(mux: MediaMuxer) = orFail {
+    override fun joinTo(mux: MediaMuxer) = orFail {
         track = mux.addTrack(codec.outputFormat)
         this.mux = mux
     }
@@ -129,20 +139,20 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
      * What was heard up to the last picture in the file, captured at [pictureUs] (-1: there is none yet), goes there too.
      * Also to be called while no picture comes: an encoder that nobody empties takes no more sound.
      */
-    fun upTo(pictureUs: Long) {
+    override fun upTo(pictureUs: Long) {
         if (listening) orFail { while (take(0)) { } }
         if (pictureUs >= 0) orFail { frames.upTo(pictureUs, ::write) }
     }
 
     /** The clip is over, its last picture captured at [pictureUs]: the rest of its sound to the file, and [close]. */
-    fun end(pictureUs: Long) {
+    override fun end(pictureUs: Long) {
         upTo(pictureUs)
         orFail { frames.end(pictureUs, ::write) }
         close()
     }
 
     /** The microphone let go of. Again: nothing more. */
-    fun close() {
+    override fun close() {
         hush()
         listener.join(STOP_MS)
         runCatching { record.release() }
@@ -193,7 +203,8 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
  * The encoder is given the count, and what comes out of it gets this added. It cannot be given the sum: from Android 11
  * on, Android's own moves a block that begins before the last one's end to there, so sound that was late stayed late.
  */
-internal class SoundClock {
+internal class SoundClock(blockSamples: Long = BLOCK.toLong()) {
+    private val stepNs = lengthNs(blockSamples) / 1000
     /** (Read as a frame leaves the encoder, a block or two behind: too new by 21 us each, and a gap opens that much early.) */
     @Volatile var aheadNs = 0L
         private set
@@ -201,13 +212,12 @@ internal class SoundClock {
     /** The block at [countedNs] was heard at [atNs]. (The first one's reading is far ahead of 0: the phone's uptime.) */
     fun heard(countedNs: Long, atNs: Long) {
         val off = atNs - countedNs - aheadNs
-        aheadNs += if (off > JUMP_NS) off else off.coerceIn(-STEP_NS, STEP_NS)
+        aheadNs += if (off > JUMP_NS) off else off.coerceIn(-stepNs, stepNs)
     }
 
     companion object {
         /** Sound this far from its picture begins to be noticed. */
         const val JUMP_NS = 40_000_000L
-        private val STEP_NS = lengthNs(BLOCK.toLong()) / 1000
     }
 }
 

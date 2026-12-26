@@ -35,6 +35,10 @@ sealed interface RecordState {
  * camera, or as an HDZero VTX last said ([Settings.hdzWide]). */
 internal fun Settings.wideFor(std: VideoStd) = if (std.hdzero) hdzWide else wide
 
+/** HDZero has no VTX audio input: retain Device when Both was selected, otherwise record silence. */
+internal fun effectiveDvrAudioSource(source: DvrAudioSource, hdzero: Boolean): DvrAudioSource =
+    if (hdzero && source.usesVtx) if (source.usesDevice) DvrAudioSource.DEVICE else DvrAudioSource.OFF else source
+
 /**
  * When the DVR records: the Record button and Auto-record (README's Recording), a clip at a time, made by the
  * [Recorder]. The activity tells it at each status poll what the decoder has locked to (an analog standard or an
@@ -122,7 +126,7 @@ internal class DvrControl(
     fun findEncoders() = offUi.run("DVR formats", recorder::formats, {
         engine.log("DVR: encoder discovery failed ($it)")
         emptyMap()
-    }, encodersFound)
+    }, then = encodersFound)
 
     /** The clips kept within the space set for them ([Settings.dvrKeepGb]: the oldest beyond it deleted), then
      * counted: when the app comes back (the file app may have deleted some), when the DVR tab opens, when a clip has
@@ -150,8 +154,9 @@ internal class DvrControl(
     private fun start(s: VideoStd) {
         recorded = s
         try {
-            making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, settings.dvrMic,
-                settings.recordingBitrate) { result ->
+            val audio = effectiveDvrAudioSource(settings.dvrAudioSource, s.hdzero)
+            making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, audio,
+                settings.recordingBitrate, settings.dvrDeviceGain, settings.dvrVtxGain) { result ->
                 making = null
                 engine.log(result)
                 if (!offUi.closed) {

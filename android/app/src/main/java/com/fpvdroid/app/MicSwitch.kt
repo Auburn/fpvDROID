@@ -30,8 +30,11 @@ internal class MicSwitch(private val activity: Activity, private val settings: S
 
     private fun follow() {
         settings.dvrMic = allowed
+        if (!allowed && settings.dvrAudioSource.usesDevice) {
+            settings.dvrAudioSource = if (settings.dvrAudioSource.usesVtx) DvrAudioSource.VTX else DvrAudioSource.OFF
+        }
         show()
-        log("DVR: microphone ${if (allowed) "on" else "not allowed"}")
+        log("DVR: Device microphone ${if (allowed) "available" else "not allowed"}")
         if (!allowed) Toast.makeText(activity, R.string.dvr_mic_not_allowed, Toast.LENGTH_LONG).show()
     }
 
