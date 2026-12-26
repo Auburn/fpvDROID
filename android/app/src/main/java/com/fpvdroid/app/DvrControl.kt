@@ -126,7 +126,7 @@ internal class DvrControl(
     fun findEncoders() = offUi.run("DVR formats", recorder::formats, {
         engine.log("DVR: encoder discovery failed ($it)")
         emptyMap()
-    }, then = encodersFound)
+    }, encodersFound)
 
     /** The clips kept within the space set for them ([Settings.dvrKeepGb]: the oldest beyond it deleted), then
      * counted: when the app comes back (the file app may have deleted some), when the DVR tab opens, when a clip has

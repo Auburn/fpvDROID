@@ -124,7 +124,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         val sound = DvrAudioInput.start(context, Engine.get(), audio, deviceGain, vtxGain)   // capture starts before the first picture
         val cut = try {
             DvrFolder.shared.put(context, name, "video/mp4") { uri ->
-                checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor, sound?.takeIf { it.ready() }) }
+                checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor, sound) }
             }
         } finally { sound?.close() }
         val path = "${DvrFolder.PATH}/$name"

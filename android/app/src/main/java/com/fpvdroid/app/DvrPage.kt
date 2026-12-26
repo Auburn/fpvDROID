@@ -5,7 +5,6 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
-import kotlin.math.roundToInt
 
 /**
  * The menu's DVR tab, on [page]: Auto-record, HDZero's OSD and the audio source in the clips, the bitrate, the
@@ -67,7 +66,6 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_keep), ctx.getString(R.string.dvr_keep_detail), keepButton))
         page.addView(divider(ctx))
         page.addView(folderRow)
-        sync()
     }
 
     /** The clips in the folder as the app has counted them, and the bytes [free] on the phone (null: not known). */
