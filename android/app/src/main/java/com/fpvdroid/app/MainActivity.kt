@@ -116,11 +116,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     /** Debug ("mode" extra: "usbtest"): the check is to begin as soon as the radio is up. */
     private var testRequested = false
 
-    override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(base)
-        drawLargerOnATablet()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)

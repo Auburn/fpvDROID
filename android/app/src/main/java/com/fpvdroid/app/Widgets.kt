@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -19,15 +18,16 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
-import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -59,14 +59,72 @@ object Skin {
 }
 
 /**
- * Draws what this activity shows [uiScale] times larger, by raising its density: every dp and sp in it is then so
- * much larger, the words' and the dialogs' too. On a phone nothing is changed. It has to be called from the activity's
- * attachBaseContext (later, its sizes have been read), and the scale is then that for as long as the activity lives.
+ * A page whose contents are measured at a logical width adjusted for [contentScale], then drawn at that scale.
+ * The wrapper reports the scaled height to its ScrollView, so scrolling follows the visible content rather than
+ * the unscaled layout bounds.
  */
-fun ContextThemeWrapper.drawLargerOnATablet() {
-    val screen = baseContext.resources.configuration
-    val scale = uiScale(screen)
-    if (scale > 1f) applyOverrideConfiguration(Configuration().apply { densityDpi = (screen.densityDpi * scale).roundToInt() })
+internal class FittingPage(ctx: Context, private val content: View) : FrameLayout(ctx) {
+    var contentScale: Float = 1f
+        private set
+    private var viewportHeight = 0
+
+    init {
+        clipChildren = false
+        clipToPadding = false
+        addView(content, LayoutParams(-1, -2))
+    }
+
+    fun setViewportHeight(height: Int) {
+        viewportHeight = height.coerceAtLeast(0)
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+        fun measureContent(scale: Float): Int {
+            val logicalWidth = (width / scale).roundToInt().coerceAtLeast(1)
+            content.measure(MeasureSpec.makeMeasureSpec(logicalWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            return content.measuredHeight
+        }
+
+        val scale = if (viewportHeight > 0) {
+            fittingPageScale(viewportHeight, MIN_MENU_PAGE_SCALE, ::measureContent)
+        } else 1f
+        val naturalHeight = measureContent(scale)
+        // Match ScrollView's fillViewport behavior: when the page fits, give weighted rows the spare height.
+        val measuredHeight = if (viewportHeight > 0 && naturalHeight * scale < viewportHeight) {
+            val logicalHeight = (viewportHeight / scale).roundToInt().coerceAtLeast(1)
+            content.measure(MeasureSpec.makeMeasureSpec((width / scale).roundToInt().coerceAtLeast(1), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(logicalHeight, MeasureSpec.EXACTLY))
+            content.measuredHeight
+        } else naturalHeight
+        contentScale = scale
+        content.pivotX = 0f
+        content.pivotY = 0f
+        content.scaleX = scale
+        content.scaleY = scale
+        val scaledHeight = (measuredHeight * scale).roundToInt()
+        setMeasuredDimension(resolveSize(width, widthMeasureSpec), max(viewportHeight, scaledHeight))
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        content.layout(0, 0, content.measuredWidth, content.measuredHeight)
+    }
+}
+
+/** A ScrollView that lets its page shrink only as far as the minimum readable text size. */
+internal class FittingScrollView(ctx: Context) : ScrollView(ctx) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val page = getChildAt(0) as? FittingPage
+        val heightMode = MeasureSpec.getMode(heightMeasureSpec)
+        val viewportHeight = if (heightMode == MeasureSpec.UNSPECIFIED) 0 else
+            (MeasureSpec.getSize(heightMeasureSpec) - paddingTop - paddingBottom).coerceAtLeast(0)
+        // Set the viewport before ScrollView measures its child; measuring it again with identical specs would
+        // hit View's measurement cache and leave the page at its previous scale.
+        page?.setViewportHeight(viewportHeight)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
 }
 
 fun View.dp(v: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -855,11 +913,15 @@ fun showRows(on: Boolean, views: List<View>) {
     for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
     if (!appearing) return
     val page = last.parent as LinearLayout
-    val scroller = page.parent as ScrollView
+    val fittingPage = page.parent as FittingPage
+    val scroller = fittingPage.parent as ScrollView
     val above = page.getChildAt(page.indexOfChild(views.first()) - 1)
     scroller.post {
-        val foot = last.bottom + page.paddingBottom
+        val scale = fittingPage.contentScale
+        val foot = ((last.bottom + page.paddingBottom) * scale).roundToInt()
+        val aboveTop = (above.top * scale).roundToInt()
         if (foot > scroller.scrollY + scroller.height)   // (the row above clear of the fade along the top edge)
-            scroller.smoothScrollTo(0, min(foot - scroller.height, above.top - scroller.verticalFadingEdgeLength))
+            scroller.smoothScrollTo(0, min(foot - scroller.height,
+                aboveTop - scroller.verticalFadingEdgeLength))
     }
 }

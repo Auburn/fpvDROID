@@ -24,10 +24,6 @@ enum class MenuShape(val maxWidth: Float, val maxHeight: Float, val railShare: F
     }
 }
 
-/** How much larger than on a phone everything is drawn on [screen] ([drawLargerOnATablet]): up to 1.2 on a tablet. */
-fun uiScale(screen: Configuration): Float =
-    (screen.smallestScreenWidthDp.toFloat() / MenuShape.TABLET_FROM_DP).coerceIn(1f, 1.2f)
-
 /**
  * How much larger than on a phone the rail's tabs may be on [screen], where the preview leaves them the room: as much
  * as has the phone's menu fill the screen, with some room above and below, up to twice.
@@ -36,3 +32,32 @@ fun tabScale(screen: Configuration): Float = min(
     (screen.smallestScreenWidthDp - 32f) / MenuShape.PHONE.maxHeight,
     max(screen.screenWidthDp, screen.screenHeightDp) / MenuShape.LEAST_WIDTH_DP,
 ).coerceIn(1f, 2f)
+
+
+/** Minimum page scale: 12.5sp setting details remain at least 10sp. */
+internal const val MIN_MENU_PAGE_SCALE = 0.8f
+
+/**
+ * Find the largest scale that removes vertical scrolling. [contentHeightAtScale] measures the page at the
+ * corresponding logical width; at smaller scales the logical width grows, so text can reflow before the
+ * visible content is scaled down. If even [minScale] cannot fit, keep that minimum and allow scrolling.
+ */
+internal fun fittingPageScale(
+    availableHeight: Int,
+    minScale: Float = MIN_MENU_PAGE_SCALE,
+    contentHeightAtScale: (Float) -> Int,
+): Float {
+    if (availableHeight <= 0) return 1f
+    fun fits(scale: Float) = contentHeightAtScale(scale) * scale <= availableHeight
+    if (fits(1f)) return 1f
+    val floor = minScale.coerceIn(0.1f, 1f)
+    if (!fits(floor)) return floor
+
+    var low = floor
+    var high = 1f
+    repeat(10) {
+        val middle = (low + high) / 2f
+        if (fits(middle)) low = middle else high = middle
+    }
+    return low
+}

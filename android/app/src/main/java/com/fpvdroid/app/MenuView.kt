@@ -456,7 +456,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val room = height - rail.paddingTop - rail.paddingBottom - dpi(PREVIEW_GAP_DP) -
             (tabViews.size - 1) * dpi(TAB_GAP_DP)   // the tabs' and the preview's
         val screen = resources.configuration
-        val most = dpi(TAB_DP * tabScale(screen) / uiScale(screen))   // (dp are uiScale times larger already)
+        val most = dpi(TAB_DP * tabScale(screen))
         val tab = ((room - shape) / tabViews.size).coerceIn(dpi(TAB_MIN_DP), most)
         val tile = (room - tabViews.size * tab).coerceIn(least, shape)
         val words = TAB_SP * max(1f, tab.toFloat() / dpi(TAB_DP))
