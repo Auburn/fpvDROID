@@ -1,0 +1,115 @@
+diff --git a/include/birriasdr.h b/include/birriasdr.h
+index 1ef3bbd..1f8d6ff 100644
+--- a/include/birriasdr.h
++++ b/include/birriasdr.h
+@@ -163,6 +163,13 @@ int birriasdr_get_device_info(uint32_t index, struct birriasdr_device_info *info
+  */
+ int birriasdr_open(birriasdr_dev_t **dev, uint32_t index);
+ 
++/** Claim the receiver behind an already open usbfs file descriptor, for systems
++ * where another process opens USB devices (Android's UsbManager). The same rules
++ * as birriasdr_open. The descriptor stays the caller's: keep it open until
++ * birriasdr_close has returned, then close it.
++ */
++int birriasdr_open_fd(birriasdr_dev_t **dev, int fd);
++
+ /** Release the handle. Returns BUSY during a read; cancel and join it first.
+  * The Wi-Fi kernel driver is not rebound (that could load vendor firmware).
+  */
+diff --git a/src/device.c b/src/device.c
+index ed15058..a2e0971 100644
+--- a/src/device.c
++++ b/src/device.c
+@@ -60,7 +60,7 @@ int birriasdr_get_device_info(uint32_t index, struct birriasdr_device_info *info
+ /* Allocate one independent context, then claim a qualified interface. Booting
+  * is delayed until read so setters configure the next acquisition atomically.
+  */
+-int birriasdr_open(birriasdr_dev_t **out, uint32_t index)
++static int open_device(birriasdr_dev_t **out, uint32_t index, int fd)
+ {
+     birriasdr_dev_t *dev;
+     int result;
+@@ -79,7 +79,7 @@ int birriasdr_open(birriasdr_dev_t **out, uint32_t index)
+         return BIRRIASDR_ERROR_NO_MEMORY;
+     }
+     dev->gain = (struct birriasdr_gain){1, 4, 0};
+-    result = bs_usb_discover(index, NULL, dev);
++    result = fd >= 0 ? bs_usb_wrap(fd, dev) : bs_usb_discover(index, NULL, dev);
+     if (result < 0) {
+         bs_usb_close(dev);
+         pthread_mutex_destroy(&dev->control_mutex);
+@@ -90,6 +90,19 @@ int birriasdr_open(birriasdr_dev_t **out, uint32_t index)
+     return 0;
+ }
+ 
++int birriasdr_open(birriasdr_dev_t **out, uint32_t index)
++{
++    return open_device(out, index, -1);
++}
++
++/* The descriptor names the device, so there is no enumeration to index. */
++int birriasdr_open_fd(birriasdr_dev_t **out, int fd)
++{
++    if (out)
++        *out = NULL;
++    return fd < 0 ? BIRRIASDR_ERROR_INVALID : open_device(out, 0, fd);
++}
++
+ /* A read owns every outstanding transfer. Requiring it to return before close
+  * prevents transfer callbacks from dereferencing a freed device/context.
+  */
+diff --git a/src/internal.h b/src/internal.h
+index 6602399..76fd478 100644
+--- a/src/internal.h
++++ b/src/internal.h
+@@ -127,6 +127,7 @@ extern const struct bs_backend bs_mt7925_backend;
+ const struct bs_usb_id *bs_lookup_id(uint16_t vid, uint16_t pid);
+ int bs_usb_discover(uint32_t index, struct birriasdr_device_info *info,
+                     birriasdr_dev_t *open_device);
++int bs_usb_wrap(int fd, birriasdr_dev_t *dev);
+ void bs_usb_close(birriasdr_dev_t *dev);
+ int bs_usb_error(int error);
+ int bs_control(birriasdr_dev_t *dev, uint8_t type, uint8_t request,
+diff --git a/src/usb.c b/src/usb.c
+index 925c293..433d7e8 100644
+--- a/src/usb.c
++++ b/src/usb.c
+@@ -231,8 +231,10 @@ static int claim_device(birriasdr_dev_t *dev, libusb_device *usb, const struct b
+     dev->max_frequency = id->max_frequency;
+     dev->frequency = dev->backend->default_frequency;
+     dev->rate = dev->backend->default_rate;
+-    BS_TRY(lock_device(dev, id, usb));
+-    BS_TRY(bs_usb_error(libusb_open(usb, &dev->handle)));
++    if (!dev->handle) { /* A wrapped descriptor is open already, and its opener's alone. */
++        BS_TRY(lock_device(dev, id, usb));
++        BS_TRY(bs_usb_error(libusb_open(usb, &dev->handle)));
++    }
+     BS_TRY(find_interface(dev, usb));
+     result = libusb_kernel_driver_active(dev->handle, dev->interface_number);
+     if (result == 1)
+@@ -295,6 +297,25 @@ int bs_usb_discover(uint32_t index, struct birriasdr_device_info *info, birriasd
+     return result;
+ }
+ 
++/* Android lets no app walk the bus: discovery is off there, or libusb_init fails.
++ * The option is process-wide in libusb, as is the restriction it answers.
++ */
++int bs_usb_wrap(int fd, birriasdr_dev_t *dev)
++{
++    struct libusb_device_descriptor descriptor;
++    const struct bs_usb_id *id;
++    libusb_device *usb;
++#ifdef __ANDROID__
++    libusb_set_option(NULL, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
++#endif
++    BS_TRY(bs_usb_error(libusb_init(&dev->usb)));
++    BS_TRY(bs_usb_error(libusb_wrap_sys_device(dev->usb, (intptr_t)fd, &dev->handle)));
++    usb = libusb_get_device(dev->handle);
++    BS_TRY(bs_usb_error(libusb_get_device_descriptor(usb, &descriptor)));
++    id = bs_lookup_id(descriptor.idVendor, descriptor.idProduct);
++    return id ? claim_device(dev, usb, id) : BIRRIASDR_ERROR_NO_DEVICE;
++}
++
+ /* Cleanup is valid after any partial open. Releasing a libusb interface does
+  * not request automatic kernel reattachment, so it cannot load stock firmware.
+  */

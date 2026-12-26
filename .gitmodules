@@ -6,3 +6,7 @@
 [submodule "third_party/libusb"]
 	path = third_party/libusb
 	url = https://github.com/libusb/libusb.git
+[submodule "third_party/birriasdr"]
+	path = third_party/birriasdr
+	url = https://github.com/luigifcruz/BirriaSDR.git
+	ignore = dirty

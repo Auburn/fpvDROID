@@ -154,7 +154,7 @@ void Radio::watch_from_words(const Bank &b, BlindSpotRepair::At repair, int64_t 
 // The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
 // by the same. A change starts the combiner afresh.
 void Radio::take_diversity(const Bank &b) {
-  const Diversity d = _diversity.load();
+  const Diversity d = _paths >= 2 ? _diversity.load() : Diversity::Off;  // (one antenna's samples: nothing to combine)
   if (d == _bank_diversity) return;
   _bank_diversity = d;
   _combiner.reset(b.stream(), d == Diversity::Best);

@@ -1,0 +1,29 @@
+diff --git a/src/chips/mt7921_gain.c b/src/chips/mt7921_gain.c
+index e44adc1..ca0109d 100644
+--- a/src/chips/mt7921_gain.c
++++ b/src/chips/mt7921_gain.c
+@@ -46,6 +46,14 @@
+ #include "mt7921.h"
+ #include <string.h>
+ 
++/* With this bit set the receiver zeroes the I/Q tap for 7 and 53 samples (at
++ * 40 MSps) whenever a strong signal comes up, up to tens of thousands of times a
++ * second, manual gain or not. Found by flipping single bits on an EDUP AX3000;
++ * the field's name is not known. Clearing it leaves level and signal as they were.
++ */
++#define MT_MUTE_ADDRESS 0x83088218u
++#define MT_MUTE_BIT (1u << 15)
++
+ static const uint32_t gain_addresses[] = {0x830000c4, 0x83000108, 0x83000150, 0x768};
+ static const uint32_t gain_masks[] = {0xf7f7f707, 0x3f3f0000, 0x8070f000, 0xff800000};
+ 
+@@ -131,6 +139,9 @@ int mt_apply_gain(birriasdr_dev_t *dev)
+         return BIRRIASDR_ERROR_STATE;
+     memcpy(dev->mt7921.gain_baseline, before, sizeof(before));
+     dev->mt7921.gain_saved = true;
++    /* WFSYS reset restores the bit, so automatic mode and the next read have it. */
++    if (dev->manual)
++        BS_TRY(bs_update32(dev, BS_MMIO, MT_MUTE_ADDRESS, MT_MUTE_BIT, 0));
+     return dev->manual ? gain_transaction(dev, before, values, true) : 0;
+ }
+ 

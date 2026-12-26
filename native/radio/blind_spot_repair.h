@@ -51,6 +51,9 @@ public:
   void set_wanted(bool on) { _wanted.store(on, std::memory_order_relaxed); }
   void set_allowed(bool on) { _allowed.store(on, std::memory_order_relaxed); }
 
+  // Whether the adapter's filter is one this can undo (Radio::open, before the receiver starts).
+  void set_adapter(bool repairable) { _repairable.store(repairable, std::memory_order_relaxed); }
+
   // ---- the DSP thread
   // The next bank is of a new stream.
   void new_stream() { _at = At::None, _ceiling_ms = -kCeilingMs; }
@@ -75,7 +78,7 @@ public:
 private:
   void log_news(const DcRestore::Stats &s);
 
-  std::atomic<bool> _wanted{true}, _allowed{true};
+  std::atomic<bool> _wanted{true}, _allowed{true}, _repairable{true};
   DcRestore _path[2];     // path A's (or the sum's), path B's
   At _at = At::None;      // where the last bank was repaired
   int64_t _ceiling_ms = -kCeilingMs;  // when the stream was last at the receiver's ceiling

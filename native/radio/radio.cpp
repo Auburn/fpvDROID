@@ -100,18 +100,24 @@ bool Radio::dead() const {
 void Radio::open(int fd) {
   close();
   auto log = std::make_shared<Logger>();
-  auto rx = std::make_unique<wsdr::Receiver>(log);
+  std::unique_ptr<Adapter> rx = _find ? _find(fd) : nullptr;
+  if (!rx) rx = std::make_unique<RealtekAdapter>(log);
+  const Adapter::Traits traits = rx->traits();
+  _gain.set_adapter(traits.scan_db, traits.limits_softly);
+  _repair.set_adapter(traits.dc_repairable);
+  set_passband(traits.passband);
+  _folds = traits.folds;
   wsdr::RxSettings s;
   s.freq = 5769e6;
   s.rate_sel = 1;  // 40 MS/s
   s.wide = true;
   s.agc = false;  // never the chip's own gain control (gain_control.h)
-  s.gain_db = GainControl::kScan;
+  s.gain_db = traits.scan_db;
   s.depth = posted_transfers(false);  // (no watch's stream yet)
   // USB 2: however slow the link measures. What is under 5 MS/s makes no picture (unfold.h), blocks lost on the way do.
   rx->need_continuous(Unfolder::kFs);
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
-  rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
+  rx->open(s, fd);
   const auto caps = rx->caps();
   KP_LOGI("radio: %s, USB %s, fastest continuous rate %.1f MS/s", caps.chip.c_str(), caps.superspeed ? "3" : "2",
           wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6);
@@ -168,7 +174,7 @@ void Radio::close() {
   _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
   // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
-  std::unique_ptr<wsdr::Receiver> rx;
+  std::unique_ptr<Adapter> rx;
   {
     std::lock_guard<std::mutex> l(_rxm);
     rx = std::move(_rx);
@@ -463,6 +469,7 @@ void Radio::begin_analog(double hz, int rate, bool may_fall_back) {
 
 void Radio::begin_scan() {
   auto plan = _scan.start();
+  _fold.start();
   _plan_n = plan.size();
   _step = 0;
   {
@@ -634,6 +641,7 @@ void Radio::handle_scan(Bank &b) {
     const std::vector<float> db = spectrum_db(_steps.iq());
     add_spectrum(db, _steps.centre_hz());
     StepSignals s = find_step_signals(db, kFs, ScanPlan::kEdge);
+    if (_folds) _fold.step(_steps.centre_hz(), s.whole, s.cut, ScanPlan::kEdge);
     add_extra_steps(_scan.step(_steps.centre_hz(), s.whole, s.cut));  // now, while the next retune is still to come
     _humps.clear();
     if (_superspeed) _humps = std::move(s.whole);
@@ -775,6 +783,13 @@ std::vector<Radio::ScanTry> Radio::folded_scan_tries() {
 void Radio::finish_scan() {
   std::lock_guard<std::mutex> l(_m);
   if (_mode_epoch != _epoch_seen) return;
+  if (_folds)
+    for (const auto &g : _pilots.drop_ghosts(
+             [&](const Pilot &p, const Pilot &of) {
+               return _fold.ghost(p.mhz * 1e6, p.snr_db, of.mhz * 1e6, of.snr_db, kFs);
+             },
+             _resume_hz / 1e6))
+      KP_LOGI("scan: %.1f MHz taken as a ghost of %.1f MHz", g.mhz, g.of_mhz);
   const WatchPick w = _pilots.watch_after_scan(_resume_hz / 1e6, _resume_kind);
   KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s), %zu place(s) tried by themselves%s", _pilots.list().size(),
           _scan.given(), _tries.size(), w.mhz > 0 ? (w.kind == Kind::Hdz ? ", watching HDZero" : ", watching") : "");

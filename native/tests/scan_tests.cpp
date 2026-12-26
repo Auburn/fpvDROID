@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "fold_check.h"
 #include "pilots.h"
 #include "scan.h"
 #include "spectrum.h"
@@ -495,7 +496,44 @@ static void candidates_of_a_scan_in_bursts() {
   CHECK(c.pick().empty());
 }
 
+// A strong VTX an adapter's filter folds into its span shows 40 MHz off, in the step near it and not in the one further
+// away (the measured scan: 5863 and 5821 MHz). A VTX of its own at that place is as strong in both, and stays.
+static void a_ghost_is_told_from_a_vtx() {
+  const auto scan = [](float near_db, float far_db, bool cut) {
+    FoldCheck f;
+    f.step(5790e6, {}, {}, ScanPlan::kEdge);
+    std::vector<Hump> whole;
+    std::vector<CutSignal> cuts;
+    if (far_db > 0 && cut) cuts.push_back({7e6, 16.5e6, true, far_db});
+    if (far_db > 0 && !cut) whole.push_back({11.5e6, 8e6, far_db});
+    f.step(5810e6, whole, cuts, ScanPlan::kEdge);
+    f.step(5830e6, {{-8.5e6, 9e6, near_db}}, {}, ScanPlan::kEdge);
+    f.step(5850e6, {}, {{7e6, 16.5e6, true, 45}}, ScanPlan::kEdge);
+    f.step(5870e6, {{-7e6, 17e6, 50}}, {}, ScanPlan::kEdge);
+    return f;
+  };
+  const auto ghost = [](const FoldCheck &f, double p, float db, double of = 5863, float of_db = 50) {
+    return f.ghost(p * 1e6, db, of * 1e6, of_db, 40e6);
+  };
+  CHECK(ghost(scan(30, 0, false), 5821.5, 30));      // nothing there in the further step
+  CHECK(ghost(scan(30, 12, true), 5821.5, 30));      // or much less
+  CHECK(!ghost(scan(30, 29, false), 5821.5, 30));    // a VTX: as strong in both
+  CHECK(!ghost(scan(30, 24, true), 5821.5, 30));     // ... cut by the step's edge
+  CHECK(!ghost(scan(30, 0, false), 5821.5, 30, 5863, 33));  // no weaker than another VTX may be
+  CHECK(!ghost(scan(30, 0, false), 5821.5, 30, 5843));      // not 40 MHz apart
+  Pilots l;
+  l.add({seen(5863, 50), seen(5821.5, 30), seen(5769, 20)}, 0);
+  const FoldCheck f = scan(30, 0, false);
+  const auto is = [&](const Pilot &p, const Pilot &of) { return ghost(f, p.mhz, p.snr_db, of.mhz, of.snr_db); };
+  Pilots kept = l;
+  CHECK(kept.drop_ghosts(is, 5822).empty() && kept.list().size() == 3);  // the channel the user is on stays
+  const auto gone = l.drop_ghosts(is, 0);
+  CHECK(gone.size() == 1 && gone[0].mhz == 5821.5 && gone[0].of_mhz == 5863);
+  CHECK(mhz_of(l) == Mhz({5863, 5769}));
+}
+
 int main() {
+  a_ghost_is_told_from_a_vtx();
   pilots_seen_again();
   pilots_a_scan_starts_empty();
   pilots_a_copy_is_not_another_pilot();

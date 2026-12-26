@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "adapter.h"
 #include "adapter_lines.h"
 #include "analog_watch.h"
 #include "bank_clock.h"
@@ -34,6 +35,7 @@
 #include "diversity.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
+#include "fold_check.h"
 #include "gain_control.h"
 #include "hdz_scan.h"
 #include "hdz_watch.h"
@@ -63,7 +65,9 @@ public:
   Radio(const Radio &) = delete;
   Radio &operator=(const Radio &) = delete;
 
-  // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
+  // Adapters besides the RTL8812BU (adapter.h), asked first at every open(). Before the first open().
+  void set_other_adapters(FindAdapter find) { _find = std::move(find); }
+  // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first one on the bus (desktop).
   // Blocking (~2 s chip bring-up). Throws std::exception with a user-presentable message.
   void open(int fd);
   void close();
@@ -285,7 +289,8 @@ private:
   void handle_watch_hdz(Bank &b);
   void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
 
-  std::unique_ptr<wsdr::Receiver> _rx;
+  FindAdapter _find;  // set_other_adapters()
+  std::unique_ptr<Adapter> _rx;
   std::mutex _rxm;  // _rx itself (open and close replace it; status_json reads it from another thread)
   mutable std::mutex _m;  // mode, pilots, status fields below
   Mode _mode = Mode::Idle;
@@ -379,6 +384,8 @@ private:
   ComboStatus _comb_status;  // under _m
   // scan, and sweep
   Steps _steps;  // the retunes of the scan or of the sweep's pass, and the capture of the one under way
+  FoldCheck _fold;      // which of the scan's pilots are ghosts, on an adapter that shows them (_folds: open()'s)
+  bool _folds = false;
   ScanPlan _scan;  // the scan's plan, and its extra steps for signals its steps see cut by an edge
   // The scan's progress as status_json() shows it (steps done, of how many: the plan's and the extra steps given so
   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set

@@ -24,6 +24,25 @@ own, is wifi-sdr's alias table (`kUsbAliases`, through [the patch](../patches/RE
 adapter as "not the requested adapter". ctest `adapter_ids` checks that the two agree. The web version lists the IDs
 itself: `ADAPTERS` in `web/site/app.js`, and the Zadig and udev steps in `web/site/index.html`.
 
+A MediaTek MT7921AU (`0e8d:7961`) comes in beside wifi-sdr: `native/radio/adapter.h` is what the radio asks of an
+adapter, `RealtekAdapter` passes it to wifi-sdr, and `native/radio/mt7921_adapter.h` has it from
+[BirriaSDR](https://github.com/luigifcruz/BirriaSDR) (what the chip does differently, with the measurements, is at that
+file's top). It has one antenna, 40 or 20 MS/s, USB 3 only, a gain of six steps (0 to 30 dB). Near a strong transmitter
+the chip mutes its samples for moments: a bit of the chip's turns that off (`patches/birriasdr-0002-no-mutes.patch`), and
+`native/radio/mute_repair.h` bridges any that still come. Its filter also lets a strong transmitter show a second time,
+40 MHz off, which a scan leaves out (`native/radio/fold_check.h`). The web version does not have this adapter.
+
+On Linux the chip's Wi-Fi driver must not have the adapter, and must not have started it since it was plugged in: its
+firmware stays on the chip. As root, then plug the adapter in again:
+
+```sh
+echo 'blacklist mt7921u' > /etc/modprobe.d/fpvdroid-mt7921.conf
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="7961", TAG+="uaccess"' > /etc/udev/rules.d/70-fpvdroid-mt7921.rules
+udevadm control --reload; modprobe -r mt7921u
+```
+
+`kp_live` takes an MT7921AU before an RTL8812BU when both are there; `KP_ADAPTER=realtek` passes it over.
+
 CI (`.github/workflows/android.yml`) puts two kinds of APK on the releases page, both release builds signed with
 the project's key ([Releases](#releases)): a release for each version, and the rolling **main** pre-release (tag
 `main-latest`), rebuilt on every push to `main`. A locally built fpvDROID is signed with your own debug key: to
@@ -2003,7 +2022,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` + `DvrSound` (the encoders and the MP4), `DvrPage`
   (its tab), `MicSwitch` (the microphone's permission), `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup`
   (a newer release told of at the start).
-- `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
+- `patches/` — Play RX's changes to wifi-sdr and devourer, and one to BirriaSDR, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
 
@@ -2013,7 +2032,7 @@ Everything comes from `shell.nix`:
 
 ```sh
 git clone https://github.com/Auburn/fpvDROID && cd fpvDROID
-git submodule update --init third_party/libusb third_party/wifi-sdr
+git submodule update --init third_party/libusb third_party/wifi-sdr third_party/birriasdr
 git -C third_party/wifi-sdr submodule update --init external/devourer
 nix-shell
 scripts/build-desktop.sh      # build/desktop/kp_replay, kp_live, kp_sim, kp_gen (+ kp_render with EGL / GLES 3)

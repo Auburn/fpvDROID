@@ -1,6 +1,6 @@
 # Patches to the submodules
 
-Changes to `third_party/wifi-sdr` and its `external/devourer` that are not (yet) upstream. They come from
+Changes to `third_party/wifi-sdr`, its `external/devourer` and `third_party/birriasdr` that are not (yet) upstream. They come from
 [Play RX](https://github.com/scerstt/PlayRX) (GPL-2.0, like fpvDROID), a Windows receiver built on kepyur, and from
 fpvDROID itself, and are regenerated against the submodule commits this repository pins.
 
@@ -8,6 +8,8 @@ fpvDROID itself, and are regenerated against the submodule commits this reposito
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | Play RX's: `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's own** are listed below |
 | `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the RTL8812BU's chip powered down (RX filter closed, TRX off, card-disable) as the device goes, on USB too: devourer leaves it powered there, and an adapter left plugged into a phone after a session kept drawing from its battery (an LG G7's figures: the USB 3 link sleep entry below); the 8822B's radio tables wait 100 us at a `0xfe` entry, as the vendor's driver does, not 50 ms, which took 0.3 s of every open |
+| `birriasdr-0001-open-fd.patch` | `third_party/birriasdr` | fpvDROID's: `birriasdr_open_fd`, a receiver on a USB device that is open already, by its file descriptor (libusb's `libusb_wrap_sys_device`): on Android the system opens it and hands the app that. |
+| `birriasdr-0002-no-mutes.patch` | `third_party/birriasdr` | fpvDROID's: at a manual gain the chip no longer zeroes its I/Q for moments when a strong signal comes up (one bit, `0x83088218[15]`). On an EDUP AX3000 on an empty band at full gain: 20,400 mutes a second before, none after; with a VTX half a metre away 23,500 and none. |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 

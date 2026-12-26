@@ -45,6 +45,17 @@ constexpr double kDcNotchHz = 0.75e6;
 // the same to 0.3 dB.
 float bw40_passband_db(double offset_hz);
 
+// Whose passband passband_out() takes out: one adapter is open at a time, and Radio::open says which.
+enum class Passband {
+  Rtl8812bu,  // bw40_passband_db
+  Mt7921,     // mt7921_passband_db
+};
+void set_passband(Passband p);  // any thread
+// The MT7921AU's at 40 MS/s, dB against its level at 10 MHz: an empty band's floor rises from -1.2 dB in the middle to
+// +1 at the edges. Measured 2026-12-26 on five empty-band recordings of one adapter (an EDUP AX3000, 5640-5920 MHz),
+// alike to 0.2 dB, and the two sides too. The dip at the DC point (its DC filter: 3 dB at some 80 kHz) is left out.
+float mt7921_passband_db(double offset_hz);
+
 // A spectrum (Psd::db(), bins of bin_hz) median-smoothed over +-0.3 MHz: the DC line and narrow spurs taken out. What
 // every measure of a retune's spectrum reads: a sweep step smooths its spectrum once for all of them.
 std::vector<float> smooth_db(const std::vector<float> &db, double bin_hz);
