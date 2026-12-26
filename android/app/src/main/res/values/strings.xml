@@ -85,7 +85,7 @@
     <!-- how much of the picture arrived lately: an analog picture's lines that found their sync ... -->
     <string name="info_lock">Lock %1$s%%</string>
     <!-- ... the share of an HDZero picture's blocks received corrupt lately (with HDZero's Hide bad blocks on): a whole
-         number the app writes ("0", "<1", "12") -->
+         number the app writes ("0", "12") -->
     <string name="info_corrupt">Corrupt %1$s%%</string>
     <!-- how much of the adapter's stream arrived over USB lately -->
     <string name="info_usb">USB %1$s%%</string>
