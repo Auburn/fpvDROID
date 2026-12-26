@@ -15,6 +15,7 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
     private val ctx = page.context
     private val res = ctx.resources
     private var open = false
+    val isOpen: Boolean get() = open
     private var seconds = LENGTHS_S[1]
     private var again = false   // captures one after another, until stopped
 

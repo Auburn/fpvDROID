@@ -306,11 +306,11 @@ class RecordButton(ctx: Context) : View(ctx) {
         val cx = width / 2f
         val cy = height / 2f
         paint.style = Paint.Style.FILL
-        paint.color = if (isPressed) Color.argb(190, 70, 72, 76) else Color.argb(150, 10, 12, 15)
+        paint.color = if (isPressed) Color.argb(190, 70, 72, 76) else BACKGROUND_COLOR
         c.drawCircle(cx, cy, d / 2, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
-        paint.color = Color.argb(70, 255, 255, 255)
+        paint.color = OUTLINE_COLOR
         c.drawCircle(cx, cy, d / 2 - dp(0.5f), paint)
         paint.style = Paint.Style.FILL
         when (state) {
@@ -331,6 +331,9 @@ class RecordButton(ctx: Context) : View(ctx) {
         /** Its side as a touch target, and the disc drawn in it (dp). */
         const val SIZE_DP = 56f
         const val DISC_DP = 40f
+        /** Shared by the fullscreen IQ control so both outlines have identical opacity and colour. */
+        val BACKGROUND_COLOR = Color.argb(150, 10, 12, 15)
+        val OUTLINE_COLOR = Color.argb(70, 255, 255, 255)
     }
 }
 
