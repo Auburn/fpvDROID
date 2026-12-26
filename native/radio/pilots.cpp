@@ -46,6 +46,22 @@ std::vector<PilotCopy> Pilots::drop_copies(double keep_mhz) {
   return copies;
 }
 
+std::vector<PilotCopy> Pilots::drop_ghosts(const std::function<bool(const Pilot &p, const Pilot &of)> &is_ghost,
+                                           double keep_mhz) {
+  std::vector<Pilot> out;  // (strongest first, so what a pilot can be a ghost of is before it)
+  std::vector<PilotCopy> ghosts;
+  for (const auto &p : _list) {
+    const auto of = std::find_if(out.begin(), out.end(), [&](const Pilot &k) {
+      return p.kind == Kind::Analog && k.kind == Kind::Analog && is_ghost(p, k);
+    });
+    const bool chosen = keep_mhz > 0 && std::fabs(p.mhz - keep_mhz) < kSameMhz;
+    if (of == out.end() || chosen) out.push_back(p);
+    else ghosts.push_back({p.mhz, of->mhz});
+  }
+  _list.swap(out);
+  return ghosts;
+}
+
 WatchPick Pilots::watch_after_scan(double resume_mhz, Kind resume_kind) const {
   WatchPick same, other;
   if (resume_mhz > 0)

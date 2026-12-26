@@ -83,3 +83,9 @@ kp_apply_patch(${FPVDROID_ROOT}/third_party/wifi-sdr ${FPVDROID_ROOT}/patches/wi
 kp_apply_patch(${FPVDROID_ROOT}/third_party/wifi-sdr/external/devourer
                ${FPVDROID_ROOT}/patches/devourer-0001-playrx-usb.patch
                src/UsbTransport.h "kCtrlDeadAfter")
+if(EXISTS ${FPVDROID_ROOT}/third_party/birriasdr/include/birriasdr.h)  # (the web version does without it)
+  kp_apply_patch(${FPVDROID_ROOT}/third_party/birriasdr ${FPVDROID_ROOT}/patches/birriasdr-0001-open-fd.patch
+                 include/birriasdr.h "birriasdr_open_fd")
+  kp_apply_patch(${FPVDROID_ROOT}/third_party/birriasdr ${FPVDROID_ROOT}/patches/birriasdr-0002-no-mutes.patch
+                 src/chips/mt7921_gain.c "MT_MUTE_BIT")
+endif()

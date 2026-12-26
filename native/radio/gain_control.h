@@ -119,6 +119,10 @@ public:
   bool automatic() const { return _hand_db.load() < 0; }  // the Gain setting leaves it to the app
   double asked_db() const { return _asked_db.load(); }    // the gain the receiver was last given (for_tune)
 
+  // Before the receiver starts: the adapter's own. scan_db: the gain of a scan and a sweep. holds: a stream over its
+  // ceiling is limited softly, so that kTop can be held at 40 MS/s (above); false: its converter clips.
+  void set_adapter(double scan_db, bool holds) { _scan_db = scan_db, _holds = holds, _held = false; }
+
   // ---- the DSP thread
   // An analog watch of the carrier at hz begins. Another carrier than the last one watched: AnalogGain::kTop again,
   // and nothing known of its level. The same one: the rung it had.
@@ -170,6 +174,8 @@ private:
   std::atomic<double> _hand_db{-1};        // set_by_hand()
   std::atomic<bool> _enabled{true};        // set_enabled()
   std::atomic<double> _asked_db{kScan};    // for_tune()
+  double _scan_db = kScan;  // set_adapter()
+  bool _holds = true;
   AnalogGain _rule;      // the pick for the carrier being watched,
   LevelReading _level;   // its stream's size as it is read,
   float _size = 0;       // and the last size the rule was given

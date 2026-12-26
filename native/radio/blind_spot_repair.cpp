@@ -10,6 +10,7 @@ namespace kp {
 BlindSpotRepair::At BlindSpotRepair::next(const Stream &s, int64_t t_ms) {
   if (s.at_ceiling) _ceiling_ms = t_ms;
   const bool wanted = _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
+                      _repairable.load(std::memory_order_relaxed) &&
                       std::fabs(s.shift_hz) < DcRestore::kNearHz && s.fs != Unfolder::kFs;
   const At at = !wanted ? At::None : s.combined && t_ms - _ceiling_ms >= kCeilingMs ? At::Sum : At::Paths;
   if (at != _at) {

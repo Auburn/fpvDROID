@@ -25,6 +25,9 @@
 #include "log.h"
 #include "radio.h"
 #include "arithmetic.h"
+#ifdef FPVDROID_MT7921
+#include "mt7921_adapter.h"
+#endif
 
 using namespace kp;
 static std::atomic<bool> g_stop{false};
@@ -79,6 +82,9 @@ int main(int argc, char **argv) {
       std::fflush(stdout);
     }
   });
+#ifdef FPVDROID_MT7921
+  radio.set_other_adapters(find_mt7921);
+#endif
   // the radio's debug switches (radio.h), as environment variables here: read once, before the radio has any threads
   if (const char *e = std::getenv("KP_CONCEAL")) radio.set_conceal(*e != '0');
   if (const char *e = std::getenv("KP_FAST_CPUS")) radio.set_fast_cores(*e != '0');

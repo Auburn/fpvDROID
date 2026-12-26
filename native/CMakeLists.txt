@@ -52,6 +52,10 @@ if(FPVDROID_RADIO)
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
   target_compile_options(fpvdroid_radio PRIVATE -O2 -Wall -Wextra)
+  include(cmake/birriasdr.cmake)  # the MT7921AU's driver
+  add_library(fpvdroid_mt7921 STATIC radio/mt7921_adapter.cpp radio/mute_repair.cpp)
+  target_link_libraries(fpvdroid_mt7921 PUBLIC fpvdroid_radio PRIVATE birriasdr)
+  target_compile_options(fpvdroid_mt7921 PRIVATE -O2 -Wall -Wextra)
 endif()
 
 # wifi-sdr's pk48 (header only: src/pk48.h), the IQ capture's packing (radio/capture_pack.h) and its reading back
@@ -78,7 +82,8 @@ if(NOT ANDROID)
   endif()
   if(FPVDROID_RADIO)
     add_executable(kp_live tools/kp_live.cpp)
-    target_link_libraries(kp_live PRIVATE fpvdroid_radio Threads::Threads)
+    target_link_libraries(kp_live PRIVATE fpvdroid_mt7921 Threads::Threads)
+    target_compile_definitions(kp_live PRIVATE FPVDROID_MT7921)  # (not kp_sim: it has no adapter)
     target_compile_options(kp_live PRIVATE -O2 -Wall)
     # kp_live with a simulated receiver that plays a recording back as a tunable adapter (KP_SIM_FILE):
     # the scan -> pick -> watch flow end to end without hardware. sim_receiver.o supplies every
@@ -110,7 +115,7 @@ if(NOT ANDROID)
   kp_test(gain CASES WITH radio/analog_gain.cpp radio/gain_control.cpp)
   # the scan's rules: its plan and extra steps, what it lists, less a strong transmitter's copy, and what it watches
   # after
-  kp_test(scan WITH radio/pilots.cpp radio/scan.cpp radio/steps.cpp LINK hdz_dsp)  # (hdz_dsp: Pilot::band, band.h)
+  kp_test(scan WITH radio/pilots.cpp radio/fold_check.cpp radio/scan.cpp radio/steps.cpp LINK hdz_dsp)  # (hdz_dsp: Pilot::band, band.h)
   # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h), and the core that
   # serves the USB's interrupts (radio/usb_core.h)
   kp_test(placement WITH radio/thread_placement.cpp radio/usb_core.cpp LINK Threads::Threads)
@@ -128,6 +133,9 @@ if(NOT ANDROID)
     # the Radio taking up its modes, and its stream test, with a receiver of the test's own (its object supplies every
     # wsdr::Receiver symbol, as kp_sim's does)
     kp_test(radio_modes CASES LINK fpvdroid_radio Threads::Threads)
+    # the MT7921AU's stream made into the radio's banks (radio/mt7921_adapter.h), from a driver of the test's own
+    kp_test(mt7921 CASES WITH radio/mt7921_adapter.cpp radio/mute_repair.cpp radio/thread_placement.cpp LINK wsdrcore Threads::Threads)
+    target_include_directories(kp_mt7921_tests PRIVATE ${FPVDROID_ROOT}/third_party/birriasdr/include)
     # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
     # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out; and when the
     # banks were sampled (radio/bank_clock.h)
@@ -152,6 +160,6 @@ endif()
 # ---- Android JNI ----
 if(ANDROID)
   add_library(fpvdroid SHARED jni/fpvdroid_jni.cpp jni/dvr.cpp)
-  target_link_libraries(fpvdroid PRIVATE fpvdroid_radio fpvdroid_render android log)
+  target_link_libraries(fpvdroid PRIVATE fpvdroid_mt7921 fpvdroid_render android log)
   target_compile_options(fpvdroid PRIVATE -O2 -Wall)
 endif()

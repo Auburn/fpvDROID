@@ -12,4 +12,6 @@
     <usb-device vendor-id="0x2357" product-id="0x0138" />
     <!-- Realtek RTL8812BU -->
     <usb-device vendor-id="0x0bda" product-id="0xb812" />
+    <!-- MediaTek MT7921AU (EDUP AX3000; native/radio/mt7921_adapter.h) -->
+    <usb-device vendor-id="0x0e8d" product-id="0x7961" />
 </resources>

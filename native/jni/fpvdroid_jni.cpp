@@ -24,6 +24,7 @@
 #include "radio.h"
 #include "screen.h"
 #include "test_card.h"
+#include "mt7921_adapter.h"
 #include "usbmode.h"
 #include "video.h"
 #include "video_renderer.h"
@@ -159,6 +160,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
     static std::atomic<uint64_t> posted{0};
     g_radio = std::make_unique<Radio>([](const Frame &f) { posted = g_screen->post(f); },
                                       [](const Frame &f, PictureBuffer &p) { keep_dvr_picture(f, p, posted); });
+    g_radio->set_other_adapters(find_mt7921);
     // (after the radio, which its thread asks; no picture comes before the radio is opened)
     g_screen = std::make_unique<Screen>([] { return g_radio->usb_core(); });
   });

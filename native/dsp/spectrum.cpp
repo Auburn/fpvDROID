@@ -1,6 +1,7 @@
 #include "spectrum.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace kp {
@@ -54,6 +55,21 @@ float bw40_passband_db(double offset_hz) {
   const float f = static_cast<float>(x - i);
   return kDb[i] + (kDb[i + 1] - kDb[i]) * f;
 }
+
+float mt7921_passband_db(double offset_hz) {
+  // 0, 2, .. 20 MHz
+  static constexpr float kDb[] = {-1.2f, -1.0f, -0.9f, -0.7f, -0.4f, 0.f, 0.3f, 0.6f, 0.8f, 0.9f, 1.0f};
+  constexpr int kLast = static_cast<int>(std::size(kDb)) - 1;
+  const double x = std::fabs(offset_hz) / 2e6;
+  const int i = static_cast<int>(x);
+  if (i >= kLast) return kDb[kLast];
+  return kDb[i] + (kDb[i + 1] - kDb[i]) * static_cast<float>(x - i);
+}
+
+namespace {
+std::atomic<Passband> g_passband{Passband::Rtl8812bu};
+}
+void set_passband(Passband p) { g_passband = p; }
 
 std::vector<float> smooth_db(const std::vector<float> &db, double bin_hz) {
   const int n = static_cast<int>(db.size());
@@ -152,7 +168,8 @@ std::vector<float> passband_out(std::vector<float> db, double fs) {
   if (fs != 40e6) return db;
   const int n = static_cast<int>(db.size());
   const double bin = fs / n;
-  for (int i = 0; i < n; i++) db[i] -= bw40_passband_db((i - n / 2) * bin);
+  const auto passband_db = g_passband == Passband::Mt7921 ? mt7921_passband_db : bw40_passband_db;
+  for (int i = 0; i < n; i++) db[i] -= passband_db((i - n / 2) * bin);
   return db;
 }
 

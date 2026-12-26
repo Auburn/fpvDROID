@@ -18,7 +18,7 @@ GainControl::Setting GainControl::for_tune(bool watching) {
   const double hand = _hand_db.load();
   Setting s;
   s.chip = hand < 0 && !_enabled.load();
-  s.db = hand >= 0 ? hand : watching ? picked_db() : kScan;
+  s.db = hand >= 0 ? hand : watching ? picked_db() : _scan_db;
   _asked_db = s.db;
   return s;
 }
@@ -26,7 +26,7 @@ GainControl::Setting GainControl::for_tune(bool watching) {
 // Held at kTop from the bank whose stream is of kHoldFs with the carrier kHoldHz or more off its 0 Hz; a change either
 // way starts the reading over.
 void GainControl::hold_for(double fs, double shift_hz) {
-  const bool held = fs >= kHoldFs && std::fabs(shift_hz) >= kHoldHz;
+  const bool held = _holds && fs >= kHoldFs && std::fabs(shift_hz) >= kHoldHz;
   if (held == _held) return;
   _held = held;
   changed();

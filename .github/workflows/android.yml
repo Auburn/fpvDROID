@@ -34,7 +34,7 @@ jobs:
       # devourer only: its own submodules are vendor driver trees the build does not use
       - name: Submodules
         run: |
-          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git submodule update --init third_party/libusb third_party/wifi-sdr third_party/birriasdr
           git -C third_party/wifi-sdr submodule update --init external/devourer
 
       - uses: cachix/install-nix-action@v31

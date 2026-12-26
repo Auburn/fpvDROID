@@ -1,6 +1,7 @@
 // fpvDROID radio: the pilots a scan finds, less a strong transmitter's copy, and the one it watches after.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,9 @@ public:
   void begin_scan() { _list.clear(); }
   // A step's pilots into the list (merge), then the copies out of it (drop_copies). Returns those copies.
   std::vector<PilotCopy> add(const std::vector<Pilot> &found, double keep_mhz);
+  // Analog pilots that `is_ghost` says are one of a stronger pilot leave the list, but for keep_mhz's (FoldCheck).
+  std::vector<PilotCopy> drop_ghosts(const std::function<bool(const Pilot &p, const Pilot &of)> &is_ghost,
+                                     double keep_mhz);
   // What to watch once the scan has ended: the listed pilot of resume_kind within kSameMhz of resume_mhz (the channel
   // watched before, or asked for; 0: none), else one of the other kind there (the VTX on that channel was changed),
   // the last in the list if several are; else the strongest listed; else resume_mhz as resume_kind all the same.

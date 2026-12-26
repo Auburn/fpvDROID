@@ -21,7 +21,7 @@ Glass to glass latency, measured with a 240fps camera:
 ## What you need
 
 - A phone with Android 10 or later and a USB-C port, best one that does USB 3.
-- A USB 3 Wi-Fi adapter with the Realtek RTL8812BU chip.
+- A USB 3 Wi-Fi adapter with the Realtek RTL8812BU chip, or a [MediaTek MT7921AU](#mediatek-mt7921au) one.
 - A USB 3 OTG adapter or cable between the two.
 
 Colour and HDZero need USB 3 all the way. Where the phone, adapter or cable only does USB 2, the app shows analog in
@@ -33,6 +33,15 @@ are welcome.
 
 I'd recommend the TP-Link Archer T4U if possible since its antennas are connected via ufl connectors so the antennas
 can be upgraded fairly easily.
+
+### MediaTek MT7921AU
+
+Adapters that report MediaTek's own USB ID for this chip (`0e8d:7961`) work too, analog tested on an EDUP AX3000. Next to
+an RTL8812BU:
+
+- It uses one antenna, so there is no diversity.
+- It needs USB 3: over USB 2 there is no picture at all.
+- HDZero is untested, reports are welcome.
 
 ## Install
 
@@ -187,6 +196,8 @@ kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and of the OSD's layout.
 - [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer) make the
   adapter deliver raw radio samples.
+- [BirriaSDR](https://github.com/luigifcruz/BirriaSDR) does so for the MediaTek MT7921AU (MIT and Clear BSD:
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## Building
 
