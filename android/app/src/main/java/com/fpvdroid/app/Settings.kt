@@ -129,6 +129,7 @@ class Settings(private val prefs: SharedPreferences) {
     var adjHue by pref("adj_hue", 0f)
     var adjGamma by pref("adj_gamma", 0f)
     var adjSharpness by pref("adj_sharpness", 0f)
+    var adjDvr by pref("adj_dvr", true)                      // the DVR's clips with them; off: as the picture came
     // signal
     // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
     var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
@@ -166,8 +167,8 @@ class Settings(private val prefs: SharedPreferences) {
         PictureOpts(comb, smoothLines, holdTorn, strips = !vsync, autoLevels = autoLevels, noiseFilter = noiseFilter,
             weakSignal = weakSignal)
     /** The picture's adjustments ([Engine.setAdjust]). */
-    val adjust get() = PictureAdjust(adjBrightness, adjContrast, adjSaturation, adjHue, adjGamma, adjSharpness)
-    /** The adjustments all back to 0: the picture as it came. */
+    val adjust get() = PictureAdjust(adjBrightness, adjContrast, adjSaturation, adjHue, adjGamma, adjSharpness, adjDvr)
+    /** The adjustments all back to 0: the picture as it came. Whether the DVR records them stays as it is. */
     fun resetAdjust() {
         adjBrightness = 0f; adjContrast = 0f; adjSaturation = 0f; adjHue = 0f; adjGamma = 0f; adjSharpness = 0f
     }

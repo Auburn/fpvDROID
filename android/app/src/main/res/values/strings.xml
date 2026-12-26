@@ -170,7 +170,9 @@
     <!-- a slider's value under its words, when it is not 0: "+20", "-35" -->
     <string name="adjust_value">%1$+d</string>
     <string name="adjust_reset">Reset adjustments</string>
-    <string name="adjust_reset_detail">All back to 0. Adjustments are recorded with the picture</string>
+    <string name="adjust_dvr">Apply to DVR</string>
+    <string name="adjust_dvr_detail">On: DVR clips are recorded with the adjustments\nOff: DVR clips have the picture as it came</string>
+    <string name="adjust_reset_detail">All back to 0</string>
     <string name="adjust_reset_button">Reset</string>
     <!-- under the heading Analog (system_analog), which shows and hides them -->
     <string name="comb_filter">Comb filter</string>

@@ -437,6 +437,31 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(str(R.string.adjust_gamma_detail), words(R.string.adjust_gamma))
     }
 
+    /** Apply to DVR: on by default; off, the engine is told to keep the clips as the picture came, and it is kept. */
+    @Test
+    fun pictureAdjustmentsCanBeLeftOutOfTheDvr() {
+        running()
+        assertTrue(savedSettings().adjDvr)
+        showTab(R.string.tab_picture)
+        click(control(R.string.adjustments))
+        layOut()
+        slide(control(R.string.adjust_contrast) as Slider, 0.5f)
+        assertTrue((fake.last("setAdjust")!!.args.single() as PictureAdjust).dvr)
+
+        fake.clearCalls()
+        click(control(R.string.adjust_dvr))
+        val sent = fake.last("setAdjust")!!.args.single() as PictureAdjust
+        assertFalse(sent.dvr)
+        assertEquals(0.5f, sent.contrast, 0.03f)   // the screen keeps them
+        assertFalse(savedSettings().adjDvr)
+        assertEquals(0, fake.count("setPicture"))
+
+        // Reset puts the sliders back, not this
+        click(control(R.string.adjust_reset))
+        assertEquals(PictureAdjust(dvr = false), fake.last("setAdjust")!!.args.single())
+        assertFalse(savedSettings().adjDvr)
+    }
+
     @Test
     fun vsyncShowsWholePicturesAndWithoutItStripsGoUp() {
         running()
