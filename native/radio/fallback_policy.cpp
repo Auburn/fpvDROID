@@ -17,8 +17,9 @@ bool RateEvidence::poll_due(int64_t now_ms) {
   return true;
 }
 
-LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total) {
-  return _spells.poll(now_ms, lost_total, past_grace(now_ms));
+LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total, bool picture) {
+  if (picture) _picture_ms = now_ms;
+  return _spells.poll(now_ms, lost_total, past_grace(now_ms), _picture_ms >= 0 && now_ms - _picture_ms <= kPictureMs);
 }
 
 bool FallbackPolicy::active() const {
@@ -63,6 +64,7 @@ void FallbackPolicy::forget_marks() {
 
 void FallbackPolicy::new_stream(int64_t now_ms) {
   _evidence = RateEvidence(now_ms);
+  _told_unseen = false;
   forget_marks();
 }
 
@@ -108,7 +110,7 @@ bool FallbackPolicy::poll_due(int64_t now_ms) {
   return _evidence.poll_due(now_ms);
 }
 
-bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load) {
+bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load, bool picture) {
   std::lock_guard<std::mutex> l(_m);
   if (_first_ms < 0) _first_ms = now_ms;
   // the blocks lost since the poll before are the host's doing only if it is busy (the stream's first poll: none)
@@ -121,15 +123,17 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
   if (!counts(fs)) return false;
   using Says = LostBlocksRule::Says;
-  const Says says = _evidence.lost(now_ms, lost_total);
+  const Says says = _evidence.lost(now_ms, lost_total, picture);
   if (says == Says::Nothing) return false;
+  if (says == Says::NoPicture && std::exchange(_told_unseen, true)) return false;  // (it may go on for minutes)
   const bool fall = says == Says::FallBack;
   const Mark &from = _marks.front();
   KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", static_cast<unsigned long long>(lost_total - from.lost),
           static_cast<double>(now_ms - from.ms) / 1000.0,
-          fall                    ? "watching at 20 MS/s from now on"
-          : says == Says::InGrace ? "a spell in the watch's first 10 s, noted"
-                                  : "one spell, let pass (another within 40 s goes to 20 MS/s)");
+          fall                      ? "watching at 20 MS/s from now on"
+          : says == Says::InGrace   ? "a spell in the watch's first 10 s, noted"
+          : says == Says::NoPicture ? "there is no picture, so that is not held against it"
+                                    : "one spell, let pass (another within 40 s goes to 20 MS/s)");
   if (fall) fall_back(Fallback::Evidence);
   return fall;
 }

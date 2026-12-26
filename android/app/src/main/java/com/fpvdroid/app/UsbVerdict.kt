@@ -24,9 +24,13 @@ internal class UsbVerdict(private val res: Resources, private val rates: List<Ra
         else -> res.getString(R.string.usb_check_no_drops, r.msps, r.saidSeconds)
     }
 
-    /** Which rate to use. Nothing, where the check did not get to both, or could not tell of one that matters. */
+    /**
+     * Which rate to use, or that this takes a picture to say. Nothing, where the check did not get to both, or could not tell of
+     * one that matters.
+     */
     private fun rateAdvice(): String? {
         if (rates.size < UsbCheck.RATES.size || rates.any { !it.tried }) return null
+        if (rates.any { it.unsure }) return res.getString(R.string.usb_check_no_picture)
         val (at40, at20) = rates
         fun less(a: RateCheck, b: RateCheck) = a.seconds > 0 && (b.seconds <= 0 || b.badSeconds > 0 && a.badSeconds * 2 <= b.badSeconds)
         return when {

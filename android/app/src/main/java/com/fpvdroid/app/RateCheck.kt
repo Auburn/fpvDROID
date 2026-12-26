@@ -139,6 +139,11 @@ internal class RateCheck(
     val fails = freezes > 0 || autoLeavesS != null || share > MOST_LOST || late || tried && seconds <= 0 && breaks == 0
     /** ... or it does: for long enough to tell. */
     val carries = !fails && parts.sumOf { it.seconds } >= ENOUGH_S
+    /**
+     * Something was lost, and there was no picture for most of the time: that says little of a watch with one. A Galaxy Tab
+     * S8+ lost blocks in 56 of 60 s at 40 MS/s with the transmitter off, and none with its picture there.
+     */
+    val unsure = (badSeconds > 0 || fails) && parts.sumOf { it.pictureS } * 2 < parts.sumOf { it.seconds }
 
     companion object {
         /** A rate has to have streamed for so long to be called good (s): Auto's rule is not asked in the first 10. */

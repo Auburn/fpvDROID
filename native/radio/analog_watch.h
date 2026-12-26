@@ -64,6 +64,7 @@ public:
   // Blocks its full queues have lost since it was made. Any thread.
   uint64_t lost() const { return _banks.dropped() + _blocks.dropped(); }
   double load() const;  // its busier thread's share of its time. Any thread.
+  bool picture() const;  // the decoder has one (as of the last 0.2 s). Any thread.
   // Blocks waiting in its queues now. A caller that can hold its banks back while they are many loses nothing to a full
   // queue: the tests do, on a computer slower than the adapter. Any thread.
   size_t queued() const { return _banks.size() + _blocks.size(); }
