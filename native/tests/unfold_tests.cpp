@@ -222,6 +222,34 @@ static void every_second_bank_lost() {
     }
 }
 
+// The lines elsewhere from one moment on, as after a switch of cameras, with or without a bare carrier between: they are
+// looked for anew. (Where a smooth picture has the porch's place it is as level as a broad pulse. So all lines were taken for
+// the field sync's, which the lines are not followed by, and the wrong place was kept for good.)
+static void lines_elsewhere_are_found() {
+  for (const Tv *tv : kBothTv)
+    for (const double carrier_s : {0.0, 0.1})
+      for (const double off_us : {17.0, 40.0}) {
+        const auto smooth = [&](double seconds) {  // (brighter from left to right)
+          return soft(video(seconds, on_the_grid, [](Signal &g, int64_t, double start) {
+            for (int k = 0; k < 50; k++) g.put(start + (11 + k) * kUs, start + (12 + k) * kUs, 0.8f + 0.056f * static_cast<float>(k));
+          }, *tv, Edges::exact));
+        };
+        Signal s = smooth(0.2);
+        s.d.insert(s.d.end(), static_cast<size_t>(carrier_s * kFs + off_us * kUs), kGrey);
+        const size_t again = s.d.size() / kUp;
+        const Signal after = smooth(0.3);
+        s.d.insert(s.d.end(), after.d.begin(), after.d.end());
+        const Folded f = folded(s, 1.9, 25);
+        const Out o = unfold(f.x);
+        const double w = wrong(o.d, f, again + static_cast<size_t>(0.1 * Unfolder::kFs), any);
+        const bool ok = o.st.locked && o.st.found == 2 && w < 1;
+        if (shown(ok))
+          std::printf("%s, %.0f us off after %.1f s of carrier: found %llu, wrong %.1f %%\n", tv->std.name, off_us, carrier_s,
+                      static_cast<unsigned long long>(o.st.found), w);
+        CHECK(ok);
+      }
+}
+
 // Noise by itself, and a bare carrier in it, are no lines.
 static void no_lines_where_there_are_none() {
   Noise noise{5};
@@ -360,7 +388,7 @@ static void a_front_end_makes_pictures_of_it() {
 static const TestCase kCases[] = {
     KP_CASE(every_level_comes_back),    KP_CASE(noise_costs_few),          KP_CASE(an_osds_strokes_stay_white),
     KP_CASE(under_black_stays_black),   KP_CASE(levels_that_move),         KP_CASE(every_second_bank_lost),
-    KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
+    KP_CASE(lines_elsewhere_are_found), KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
     KP_CASE(lost_samples_are_a_hole),   KP_CASE(no_sample_is_left_out),    KP_CASE(a_hole_costs_the_same_anywhere),
     KP_CASE(a_front_end_takes_three_rates), KP_CASE(a_front_end_makes_pictures_of_it),
 };

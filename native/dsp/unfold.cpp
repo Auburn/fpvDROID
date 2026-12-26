@@ -67,21 +67,20 @@ void Unfolder::restart() {
 }
 
 // lines from `from` on averaged a period apart, and the sync looked for in that: everywhere (reach < 0), or up to `reach`
-// samples from `around`. each: the lines, by themselves: only those of use, and each from its own level (the tip found is
-// then what is left); none: all as they are. A place in the line is the mean of the samples there that were not lost.
+// samples from `around`. each: the lines, by themselves: those of use are taken, each from its own level, so the tip found
+// is what is left. A place in the line is the mean of the samples there that were not lost.
 Unfolder::Found Unfolder::survey(size_t from, double period, int lines, double around, int reach, const Line *each) const {
   const int n = static_cast<int>(period);
   std::vector<cf> m(2 * n + 1);  // twice over, as sums up to each place
   std::vector<float> there(2 * n + 1);
   for (int l = 0; l < lines; l++) {
-    if (each && !each[l].use) continue;
+    if (!each[l].use) continue;
     const size_t at = from - _base + static_cast<size_t>(std::lround(l * period));
-    const cf off = each ? std::conj(turn(each[l].tip)) : cf(1, 0);
-    for (int i = 0; i < n; i++) m[i + 1] += cf(_zr[at + i], _zi[at + i]) * off;
-    if (lost(at + _base, n))
-      for (int i = 0; i < n; i++) there[i + 1] += _zr[at + i] != 0 || _zi[at + i] != 0;
-    else
-      for (int i = 0; i < n; i++) there[i + 1] += 1;
+    const cf off = std::conj(turn(each[l].tip));
+    for (int i = 0; i < n; i++) {
+      const cf z(_zr[at + i], _zi[at + i]);
+      m[i + 1] += z * off, there[i + 1] += std::norm(z);  // (1 long, a lost one 0)
+    }
   }
   for (int i = 0; i < n; i++) m[n + i + 1] = m[i + 1], there[n + i + 1] = there[i + 1];
   for (int i = 0; i < 2 * n; i++) m[i + 1] += m[i], there[i + 1] += there[i];
@@ -128,13 +127,14 @@ bool Unfolder::acquire() {
   const size_t from = end - kLook;
   _tried = end - kLook / 2;
   _st.surveys++;
+  static const Line as_they_are[kLines];
   double best = 0;
   for (const double nominal : {kNtscLine, kPalLine}) {
     Found f[kParts];
     const size_t part = static_cast<size_t>(std::lround(nominal * kLines));
     float sure = 1;
     for (int i = 0; i < kParts; i++) {
-      f[i] = survey(from + i * part, nominal, kLines, 0, -1);
+      f[i] = survey(from + i * part, nominal, kLines, 0, -1, as_they_are);
       sure = std::min(sure, f[i].sure);
     }
     const double a = std::remainder(f[1].at - f[0].at, nominal), b = std::remainder(f[2].at - f[1].at, nominal);
@@ -165,9 +165,15 @@ void Unfolder::track() {
   const double back = _at - kLast * _period - 40;
   if (back < static_cast<double>(_base)) return;
   const size_t from = static_cast<size_t>(back);
-  int came = 0;  // (of those that are of use)
-  for (int l = 0; l < kLast; l++) came += _last[l].use && !lost(from + static_cast<size_t>(l * _period), static_cast<size_t>(_period));
-  if (came * 3 < kLast) return;  // too few to say anything
+  int whole = 0, use = 0;  // of them
+  for (int l = 0; l < kLast; l++)
+    if (!lost(from + static_cast<size_t>(l * _period), static_cast<size_t>(_period))) whole++, use += _last[l].use;
+  if (use * 3 < kLast) {  // too few to say anything
+    // ... but for where most are whole: the field sync has no more than ten that are of no use. A smooth picture or a bare
+    // carrier has, at a wrong place: it is as level there as a broad pulse (broad()).
+    if (whole * 3 >= kLast * 2) _poor++;
+    return;
+  }
   const Found f = survey(from, _period, kLast, _at, 6, _last);
   if (f.sure < 0.3f) {
     _poor++;

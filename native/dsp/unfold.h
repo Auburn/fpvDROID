@@ -76,7 +76,7 @@ private:
     float tip = 0, up = 0;  // the tip's place in the fold, and blank over it, MHz
     float sure = 0;         // 0..1
   };
-  Found survey(size_t from, double period, int lines, double around, int reach, const Line *each = nullptr) const;
+  Found survey(size_t from, double period, int lines, double around, int reach, const Line *each) const;
   bool acquire();
   void track();
   bool lost(size_t from, size_t n) const;
@@ -104,7 +104,7 @@ private:
   float _noise = 0.1f;     // of the sync tip, MHz
   Line _last[kLast];       // the last lines, the latest last
   int _since = 0;          // lines since track()
-  int _poor = 0;           // track()s in a row that found nothing plain
+  int _poor = 0;           // track()s in a row that found nothing plain, or lines of no use
   size_t _tried = 0;       // acquire() has looked as far as here
   uint32_t _broad = 0;     // broad() of the lines up to kAhead after the next one, the last of them lowest
   float _fir[kUp][kTaps];
