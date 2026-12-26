@@ -240,8 +240,6 @@
     <!-- ... then what to make of it, one or more of these -->
     <string name="usb_check_use_40">The USB link carries 40 MS/s.</string>
     <string name="usb_check_use_20">Set SDR sample rate to 20. HDZero always needs 40, so expect drops there.</string>
-    <!-- in place of these where there were drops but no picture, which some phones' USB is steadier with -->
-    <string name="usb_check_no_picture">There was no picture, and some phones only drop data without one. Turn the VTX on, wait for its picture and run the check again.</string>
     <!-- 40 MS/s lost too much for Auto to stay at it, and 20 lost more -->
     <string name="usb_check_better_at_40">40 MS/s drops less than 20. Set SDR sample rate to 40, as Auto would go to 20.</string>
     <!-- the link is fast enough, but the phone is not: with one of the two after it, or neither -->

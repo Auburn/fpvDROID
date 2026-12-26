@@ -81,23 +81,17 @@ class UsbVerdictTest {
             str(R.string.usb_check_neither), words(rate(40) { put("stale", 100_000) }, rate(20) { put("stale", 10_000) }))
     }
 
-    // Drops without a picture say little of a watch with one, so neither rate is advised, whatever Auto's rule makes of them.
-    // The first is a Galaxy Tab S8+'s with the transmitter off (2026-12-26); with it on, the same link lost nothing.
+    // A few drops without a picture, which Auto lets pass (LostBlocksRule), are no reason to leave 40; many are, picture or not:
+    // an HDZero transmitter has none in this check. The first is a Galaxy Tab S8+'s with the transmitter off (2026-12-26);
+    // with it on, the same link lost nothing.
     @Test
     fun dropsWithoutAPicture() {
-        val again = " " + str(R.string.usb_check_no_picture)
-        fun at40(pictureS: Int, also: JSONObject.() -> Unit = {}) = rate(40, badSeconds = 56, lost = 202) { put("picture_s", pictureS).also() }
-        assertEquals("40 MS/s: drops in 56 of 60 s. 20 MS/s: no drops in 60 s.$again", words(at40(0), rate(20)))
-        assertEquals("40 MS/s: drops in 56 of 60 s. 20 MS/s: no drops in 60 s.$again", words(at40(29), rate(20)))
-        assertEquals("40 MS/s: drops in 56 of 60 s. 20 MS/s: no drops in 60 s. The USB link carries 40 MS/s.", words(at40(31), rate(20)))
-        assertEquals(listOf("0", "60"), figures("Seconds with a picture", at40(0), rate(20)))
-        // the rate that failed, or the slower one alone
-        assertEquals("40 MS/s: drops in 56 of 60 s. 20 MS/s: no drops in 60 s.$again", words(at40(0) { put("auto_leaves_s", 17.6) }, rate(20)))
-        assertEquals("40 MS/s: no drops in 60 s. 20 MS/s: drops in 50 of 60 s.$again",
-            words(rate(40), rate(20, badSeconds = 50, lost = 40_000) { put("picture_s", 0) }))
-        // nothing lost: no picture is needed to say so
-        assertEquals("40 MS/s: no drops in 60 s. 20 MS/s: no drops in 60 s. The USB link carries 40 MS/s.",
-            words(rate(40) { put("picture_s", 0) }, rate(20) { put("picture_s", 0) }))
+        val none: JSONObject.() -> Unit = { put("picture_s", 0) }
+        val few = rate(40, badSeconds = 56, lost = 202, also = none)
+        assertEquals("40 MS/s: drops in 56 of 60 s. 20 MS/s: no drops in 60 s. The USB link carries 40 MS/s.", words(few, rate(20, also = none)))
+        assertEquals(listOf("0", "60"), figures("Seconds with a picture", few, rate(20)))
+        assertEquals("40 MS/s: drops in 60 of 60 s. 20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20),
+            words(rate(40, badSeconds = 60, lost = 60_000) { none(); put("auto_leaves_s", 10.2) }, rate(20, also = none)))
     }
 
     @Test

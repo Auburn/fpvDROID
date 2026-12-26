@@ -744,7 +744,7 @@ battery saver on):
 
 Auto would have left 40 MS/s after 17.6 s, and for the session: with the transmitter turned on later the picture came at 20.
 So since 2026-12-26 spells count only beside a picture (there until a second after it was last seen); 100 blocks within 5 s,
-and restarts, count as before. The log has one line a stream for what is not counted ("there is no picture"). A phone that
+and restarts, count as before. What is not counted is in the log's status lines alone ("dropped stream"). A phone that
 does lose blocks with a picture, like the LG G7, leaves 40 a spell later than it did, on the second one beside the picture.
 Why the link is worse without one is not known. The phone does less then ("A phone with nothing else to do wedges more"), but
 at 40 MS/s the stream thread's core ran at the same 1.8 GHz both times.

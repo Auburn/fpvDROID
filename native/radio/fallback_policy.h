@@ -49,7 +49,6 @@ public:
     Nothing,   // no spell but the last one noted
     InGrace,   // a spell of the watch's grace (fewer than kDrops of its blocks are past it): noted
     LetPass,   // one spell: noted, and let pass
-    NoPicture, // as many blocks as a spell has, lost without a picture: none
     FallBack,  // another within kAgainMs, or no spell but a heavy loss: fall back now
   };
   // One poll: the receiver's count of lost blocks, which only ever rises, every 200 ms or so (FallbackPolicy's
@@ -69,13 +68,8 @@ public:
       _spent = lost_total;
       return Says::Nothing;
     }
-    if (picture && _unseen > _spent) _spent = _unseen;
-    if (!picture) _unseen = lost_total;
+    if (!picture) _spent = lost_total;
     if (lost_since(_spent) < static_cast<uint64_t>(kDrops)) return Says::Nothing;
-    if (!picture) {
-      _spent = lost_total;
-      return Says::NoPicture;
-    }
     const bool again = _spell_ms >= 0 && now_ms - _spell_ms <= kAgainMs;
     const bool past_grace = acting && lost_since(_spent > _grace_lost ? _spent : _grace_lost) >=
                                           static_cast<uint64_t>(kDrops);
@@ -91,8 +85,8 @@ private:
   };
   std::deque<Poll> _polls;    // the last kWindowMs of them
   int64_t _spell_ms = -1;     // when the last spell was noted (-1: none yet)
-  uint64_t _spent = 0;        // the count that spell took up: its own blocks do not make the next one
-  uint64_t _unseen = 0;       // the count when there last was no picture: what was lost till then makes none either
+  uint64_t _spent = 0;        // the count that spell took up, its own blocks do not make the next one; or what was
+                              // lost by when there last was no picture
   bool _acting = false;
   uint64_t _grace_lost = 0;   // the count at the first poll past the grace
 };
@@ -241,7 +235,6 @@ private:
   bool _disabled = false, _watching = false;
   bool _may_fall_back = true;                         // the current watch's (watch_started)
   RateEvidence _evidence;                             // against its stream (fed where that counts())
-  bool _told_unseen = false;                          // the log has it that its stream loses blocks without a picture
   int64_t _first_ms = -1;                             // the first poll of this watch's stream (-1: none yet)
   std::deque<Mark> _marks;                            // each poll's, the last kWindowMs of them
 };

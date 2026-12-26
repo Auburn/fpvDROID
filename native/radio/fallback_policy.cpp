@@ -64,7 +64,6 @@ void FallbackPolicy::forget_marks() {
 
 void FallbackPolicy::new_stream(int64_t now_ms) {
   _evidence = RateEvidence(now_ms);
-  _told_unseen = false;
   forget_marks();
 }
 
@@ -125,15 +124,13 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   using Says = LostBlocksRule::Says;
   const Says says = _evidence.lost(now_ms, lost_total, picture);
   if (says == Says::Nothing) return false;
-  if (says == Says::NoPicture && std::exchange(_told_unseen, true)) return false;  // (it may go on for minutes)
   const bool fall = says == Says::FallBack;
   const Mark &from = _marks.front();
   KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: %s", static_cast<unsigned long long>(lost_total - from.lost),
           static_cast<double>(now_ms - from.ms) / 1000.0,
-          fall                      ? "watching at 20 MS/s from now on"
-          : says == Says::InGrace   ? "a spell in the watch's first 10 s, noted"
-          : says == Says::NoPicture ? "there is no picture, so that is not held against it"
-                                    : "one spell, let pass (another within 40 s goes to 20 MS/s)");
+          fall                    ? "watching at 20 MS/s from now on"
+          : says == Says::InGrace ? "a spell in the watch's first 10 s, noted"
+                                  : "one spell, let pass (another within 40 s goes to 20 MS/s)");
   if (fall) fall_back(Fallback::Evidence);
   return fall;
 }

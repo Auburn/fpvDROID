@@ -244,9 +244,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   of the rate is kept out and said by itself: the adapter pulled or no longer answering, its port reset by Android, and
   the blocks that came but that one of the app's threads was too slow for, the DSP thread (`Bank::passed_over`) or those
   after it (`decode_dropped`). A rate that streamed for less than 30 s has not shown that it holds, and then no rate is
-  advised. Nor where a rate had drops and there was no picture for half of its time (`RateCheck.unsure`): some phones drop
-  blocks only then, so the check asks for the VTX to be turned on and to be run again. No capture runs beside the check:
-  it would load the phone that is being measured.
+  advised. The report has how many of its seconds had a picture (`picture_s`), as some phones drop blocks only without one.
+  An HDZero transmitter never has: the watch is an analog one. No capture runs beside the check: it would load the phone
+  that is being measured.
 
   The banks are decoded as in any watch, whether or not a transmitter is on, because the link depends on it: a phone
   clocks its cores by their work, and the thread that collects the adapter's transfers is slower with them. With the banks
