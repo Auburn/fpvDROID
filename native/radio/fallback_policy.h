@@ -31,6 +31,11 @@ namespace kp {
 // thousands in 5 s.
 // Spells are noted from the stream's first poll on, the grace of a watch included: the grace only keeps a spell
 // from falling back (`acting`), and what was lost in it does not make up the blocks of a spell that does.
+// Without a picture there are none: there is nothing for them to spoil, and they say nothing of the stream there will be
+// with one. MEASURED on a Galaxy Tab S8+ (2026-12-26): a minute at 40 MS/s with the transmitter off lost 202 blocks, one
+// at a time in 56 of its seconds, and the minute with its picture none. With those held against it, a watch begun before
+// the transmitter was on went to 20 MS/s after 17.6 s, for the session. A heavy loss still counts then: a stream that falls
+// apart shows no picture.
 class LostBlocksRule {
 public:
   static constexpr int kDrops = 10;
@@ -44,12 +49,13 @@ public:
     Nothing,   // no spell but the last one noted
     InGrace,   // a spell of the watch's grace (fewer than kDrops of its blocks are past it): noted
     LetPass,   // one spell: noted, and let pass
+    NoPicture, // as many blocks as a spell has, lost without a picture: none
     FallBack,  // another within kAgainMs, or no spell but a heavy loss: fall back now
   };
   // One poll: the receiver's count of lost blocks, which only ever rises, every 200 ms or so (FallbackPolicy's
   // kPollMs).
-  // acting: the watch is past its grace and may fall back.
-  Says poll(int64_t now_ms, uint64_t lost_total, bool acting) {
+  // acting: the watch is past its grace and may fall back. picture: there is one.
+  Says poll(int64_t now_ms, uint64_t lost_total, bool acting, bool picture) {
     _polls.push_back({now_ms, lost_total});
     while (now_ms - _polls.front().ms > kWindowMs) _polls.pop_front();
     const uint64_t before = _polls.front().lost;  // the count as the window began
@@ -63,7 +69,13 @@ public:
       _spent = lost_total;
       return Says::Nothing;
     }
+    if (picture && _unseen > _spent) _spent = _unseen;
+    if (!picture) _unseen = lost_total;
     if (lost_since(_spent) < static_cast<uint64_t>(kDrops)) return Says::Nothing;
+    if (!picture) {
+      _spent = lost_total;
+      return Says::NoPicture;
+    }
     const bool again = _spell_ms >= 0 && now_ms - _spell_ms <= kAgainMs;
     const bool past_grace = acting && lost_since(_spent > _grace_lost ? _spent : _grace_lost) >=
                                           static_cast<uint64_t>(kDrops);
@@ -80,6 +92,7 @@ private:
   std::deque<Poll> _polls;    // the last kWindowMs of them
   int64_t _spell_ms = -1;     // when the last spell was noted (-1: none yet)
   uint64_t _spent = 0;        // the count that spell took up: its own blocks do not make the next one
+  uint64_t _unseen = 0;       // the count when there last was no picture: what was lost till then makes none either
   bool _acting = false;
   uint64_t _grace_lost = 0;   // the count at the first poll past the grace
 };
@@ -94,6 +107,8 @@ public:
   static constexpr int64_t kWindowMs = LostBlocksRule::kWindowMs;
   static constexpr int64_t kGraceMs = 10000;
   static constexpr int64_t kPollMs = 200;  // how often the count of lost blocks is wanted
+  static constexpr int64_t kPictureMs = 1000;  // a picture counts as there so long after it was last seen: a weak one
+                                               // comes and goes
 
   // The stream begins now, and its grace.
   explicit RateEvidence(int64_t now_ms = 0) : _t0_ms(now_ms), _next_poll_ms(now_ms) {}
@@ -101,12 +116,14 @@ public:
   bool restarted(int64_t now_ms);
   // The count of lost blocks is due (at once, then every kPollMs): lost() is to be called with it.
   bool poll_due(int64_t now_ms);
-  LostBlocksRule::Says lost(int64_t now_ms, uint64_t lost_total);
+  // picture: the decoder has one now.
+  LostBlocksRule::Says lost(int64_t now_ms, uint64_t lost_total, bool picture);
 
 private:
   bool past_grace(int64_t now_ms) const { return now_ms - _t0_ms >= kGraceMs; }
 
   int64_t _t0_ms, _next_poll_ms;
+  int64_t _picture_ms = -1;       // when there last was a picture (-1: not yet)
   std::deque<int64_t> _restarts;  // those that count, the last kWindowMs of them
   LostBlocksRule _spells;
 };
@@ -119,7 +136,7 @@ private:
 //    RxStatus::drops, which also has the few a run may drop among its first banks, after a restart that counts
 //    above as well), a second spell of them or a heavy one (LostBlocksRule). At 40 MS/s a bank is 205 us, ~4900 of
 //    them a second, and each one lost takes 3 lines out of the picture. A host that stalls now and then loses one to
-//    three a minute, at most four at one go: left alone.
+//    three a minute, at most four at one go: left alone. So are spells while there is no picture.
 // Neither counts in the first kGraceMs of a watch. On some hosts a fresh stream starts badly for a while: a
 // Pixel 8 Pro loses the run at bank 51-55 for one to four seconds, a restart each time, before it keeps up for
 // good. A link that cannot carry 40 MS/s goes on restarting past the grace, and still falls back.
@@ -192,9 +209,9 @@ public:
   // The receiver's count of lost blocks is due: read it and call blocks_lost(). Asked with every bank of a watch.
   bool poll_due(int64_t now_ms);
   // lost_total: the receiver's count, which only ever rises. load: the busier processing thread's share of its
-  // time, as last measured (for late_busy(); the fallback goes by every block lost, busy or not). True: fall back
-  // now (active() from here on).
-  bool blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load);
+  // time, as last measured (for late_busy(); the fallback goes by every block lost, busy or not). picture: the decoder
+  // has one. True: fall back now (active() from here on).
+  bool blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load, bool picture);
   // The receiver stopped by itself; watching: the radio was in a watch, asked for at fs (none if that watch may not
   // fall back).
   //  - Wedged after a fallback on evidence: 20 MS/s is the worse rate on this host, so no more falling back
@@ -224,6 +241,7 @@ private:
   bool _disabled = false, _watching = false;
   bool _may_fall_back = true;                         // the current watch's (watch_started)
   RateEvidence _evidence;                             // against its stream (fed where that counts())
+  bool _told_unseen = false;                          // the log has it that its stream loses blocks without a picture
   int64_t _first_ms = -1;                             // the first poll of this watch's stream (-1: none yet)
   std::deque<Mark> _marks;                            // each poll's, the last kWindowMs of them
 };

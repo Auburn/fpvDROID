@@ -11,8 +11,10 @@ namespace kp {
 namespace {
 constexpr float kFold = 5.f;       // MHz: what a sample's frequency is known but for multiples of
 constexpr double kNtscLine = kNtsc.T_us * 1e-6 * Unfolder::kFs, kPalLine = kPal.T_us * 1e-6 * Unfolder::kFs;  // samples
-// acquire() wants the sync on one line of places, at one level, in kParts stretches of kLines lines each
+// acquire() wants the sync on one line of places in kParts stretches of kLines lines each, and its level no further from
+// one to the next than kSlide, MHz: levels that slide with the picture move 0.8 in as many lines
 constexpr int kLines = 48, kParts = 3;
+constexpr float kSlide = 1.25f;
 constexpr size_t kLook = static_cast<size_t>(kPalLine * kLines * kParts) + 400;  // samples it looks at
 // What settle() goes by, MHz and what each costs (what they are worth: native/tests/unfold_tests.cpp, and
 // docs/development.md, "Video over a USB 2 link")
@@ -26,6 +28,10 @@ constexpr float kMost = 5.4f;                    // white is so far over blank a
 constexpr float kText = 0.3f;                    // brighter than the camera's white (100 IRE to the sync's 40), as an
                                                  // OSD's strokes are, two or three samples each: so much a sample
 constexpr float kBright = 0.01f;                 // the higher of the two, a sample
+// What look() goes by: how alike the samples of a line's sync, and of each porch, are for them to show its level, and
+// how far that is from the lines before for it to have moved, sync depths (as sync_levels.cpp has it)
+constexpr float kPlain = 0.7f, kJump = 0.25f;
+constexpr float kFollow = 0.25f;                 // so much of the way there a line is followed where it has not
 // x into [lo, lo + kFold)
 float into(float x, float lo) { return x - kFold * std::floor((x - lo) / kFold); }
 cf turn(float mhz) { return std::polar(1.f, static_cast<float>(2 * M_PI) * mhz / kFold); }
@@ -61,13 +67,15 @@ void Unfolder::restart() {
 }
 
 // lines from `from` on averaged a period apart, and the sync looked for in that: everywhere (reach < 0), or up to `reach`
-// samples from `around`.
-Unfolder::Found Unfolder::survey(size_t from, double period, int lines, double around, int reach) const {
+// samples from `around`. level: each line's, as turn() has it, which is taken off it first (the tip found is then what is
+// left); none: they are averaged as they are.
+Unfolder::Found Unfolder::survey(size_t from, double period, int lines, double around, int reach, const cf *level) const {
   const int n = static_cast<int>(period);
   std::vector<cf> m(2 * n + 1);  // twice over, as sums up to each place
   for (int l = 0; l < lines; l++) {
     const size_t at = from - _base + static_cast<size_t>(std::lround(l * period));
-    for (int i = 0; i < n; i++) m[i + 1] += cf(_zr[at + i], _zi[at + i]);
+    const cf off = level ? std::conj(level[l]) : cf(1, 0);
+    for (int i = 0; i < n; i++) m[i + 1] += cf(_zr[at + i], _zi[at + i]) * off;
   }
   for (int i = 0; i < n; i++) m[n + i + 1] = m[i + 1];
   for (int i = 0; i < 2 * n; i++) m[i + 1] = m[i] + m[i + 1] / static_cast<float>(lines);
@@ -122,7 +130,7 @@ bool Unfolder::acquire() {
     const double a = std::remainder(f[1].at - f[0].at, nominal), b = std::remainder(f[2].at - f[1].at, nominal);
     const auto level = [&](int i, int j) { return std::fabs(std::remainder(f[i].tip - f[j].tip, kFold)); };
     if (sure < 0.35f || sure <= best) continue;
-    if (std::fabs(a) > 4 || std::fabs(a - b) > 2 || level(0, 1) > 0.5f || level(1, 2) > 0.5f) continue;
+    if (std::fabs(a) > 4 || std::fabs(a - b) > 2 || level(0, 1) > kSlide || level(1, 2) > kSlide) continue;
     best = sure;
     _period = nominal + (a + b) / 2 / kLines;
     _at = f[2].at;
@@ -134,18 +142,22 @@ bool Unfolder::acquire() {
   while (_at - _period >= static_cast<double>(_done) + 8) _at -= _period;
   _since = _poor = 0;
   _broad = 0;
+  _level = _tip;
+  _tips.assign(kLast, _tip);
   _st.found++;
   KP_LOGI("unfold: lines found, %.3f us each, tip %.2f MHz, blank %.2f over it, sure %.2f", _period / 5, _tip, _up, best);
   return true;
 }
 
-// The lines followed: the last ones' average again, near where they are thought to be.
+// The lines followed: the last ones' average again, near where they are thought to be. Each is taken from its own level
+// (look), so that what is averaged is how far those are off, and lines at different levels are as good as alike ones.
 void Unfolder::track() {
-  constexpr int kLast = 24;
   const double back = _at - (kLast - 1) * _period - 40;
   if (back < static_cast<double>(_base)) return;
   const size_t from = static_cast<size_t>(back);
-  const Found f = survey(from, _period, kLast, _at, 6);
+  cf level[kLast];  // (the last of them is the next line, which has not been looked at)
+  for (int l = 0; l < kLast; l++) level[l] = turn(l + 1 < kLast ? _tips[_tips.size() - kLast + 1 + l] : _tip);
+  const Found f = survey(from, _period, kLast, _at, 6, level);
   if (f.sure < 0.3f) {
     _poor++;
     return;
@@ -155,32 +167,49 @@ void Unfolder::track() {
   const double off = std::remainder(f.at - _at, _period);
   _at += 0.5 * off;
   _period += 0.02 * off / 8;
-  _tip += 0.3f * static_cast<float>(std::remainder(f.tip - _tip, kFold));
+  _tip += 0.3f * f.tip;
   _up += 0.3f * (f.up - _up);
   // the tip's noise, by how far the angles there lie apart
   float r = 0;
   int cnt = 0;
-  const cf t = std::conj(turn(_tip));
   for (int l = 0; l < kLast; l += 2) {
     const size_t at = static_cast<size_t>(f.at + l * _period) - _base + 4;
     if (at + kSync - 8 > _d.size()) break;
-    for (int i = 0; i < kSync - 8; i++, cnt++) r += _zr[at + i] * t.real() - _zi[at + i] * t.imag();
+    for (int i = 0; i < kSync - 8; i++, cnt++) r += _zr[at + i] * level[l].real() + _zi[at + i] * level[l].imag();
   }
   if (!cnt) return;
   const float alike = std::clamp(r / static_cast<float>(cnt), 0.05f, 1.f);
   _noise = std::sqrt(std::max(0.f, -2 * std::log(alike))) * kFold / static_cast<float>(2 * M_PI);
 }
 
-// A line of the field sync: at the tip where its back porch would be.
+// The mean of the stream's samples [from, to), as vectors: 1 long where all are of one frequency.
+cf Unfolder::mean(size_t from, size_t to) const {
+  cf m = 0;
+  for (size_t i = from - _base; i < to - _base; i++) m += cf(_zr[i], _zi[i]);
+  return m / static_cast<float>(to - from);
+}
+
+// The level of the line whose sync is at `sync`. Some transmitters' whole signal moves up or down from one line to the
+// next, with the picture's brightness or once a field (sync_levels.h), further than unfolding by the lines before it
+// allows. So a line that shows its sync and porches plainly, as far apart as ever, is at the level these say.
+void Unfolder::look(size_t sync) {
+  const cf t = mean(sync + 2, sync + kSync - 2), b = mean(sync + kSync + 4, sync + kSync + 20), f = mean(sync - 6, sync - 1);
+  if (std::min({std::abs(t), std::abs(b), std::abs(f)}) < kPlain) return;
+  if (std::fabs(into(mhz_of(b * std::conj(t)), 0) - _up) > kJump * _up || std::fabs(mhz_of(f * std::conj(b))) > 0.6f) return;
+  const float moved = mhz_of(t * std::conj(turn(_tip)));
+  _tip += std::fabs(moved) > kJump * _up ? moved : kFollow * moved;
+}
+
+// A line of the field sync: at the tip where its back porch would be. (The tip is the lines' before it, unless this
+// line's own, as long as the shortest pulses are, is plainly another: look() has not come to it yet.)
 bool Unfolder::broad(double at) const {
-  const size_t a = static_cast<size_t>(at) - _base + kSync + 4;
-  const cf t = turn(_tip), b = turn(_tip + _up);
-  float is_tip = 0, is_blank = 0;
-  for (size_t i = a; i < a + 17; i++) {
-    is_tip += _zr[i] * t.real() + _zi[i] * t.imag();
-    is_blank += _zr[i] * b.real() + _zi[i] * b.imag();
-  }
-  return is_tip > 17 * 0.4f && is_tip > is_blank + 17 * 0.6f;
+  const size_t sync = static_cast<size_t>(at);
+  const cf kept = turn(_tip), own = mean(sync + 2, sync + 11), porch = mean(sync + kSync + 4, sync + kSync + 21);
+  const float size = std::abs(own);
+  const bool moved = size > kPlain && std::fabs(mhz_of(own * std::conj(kept))) > kJump * _up;
+  const cf rel = porch * std::conj(moved ? own / size : kept);
+  const float is_tip = rel.real(), is_blank = (rel * std::conj(turn(_up))).real();
+  return is_tip > 0.4f && is_tip > is_blank + 0.6f;
 }
 
 // The next line, from where the last one ended (its sync may have moved since: track()) to where the one after it begins.
@@ -188,9 +217,12 @@ void Unfolder::line() {
   const size_t sync = static_cast<size_t>(std::lround(_at));
   const size_t end = static_cast<size_t>(std::lround(_at + _period)) - kFront;
   const size_t length = end + kFront - sync, half = sync - kFront + length / 2;
-  const float low = _tip - (kFold - 1.6f * _up) / 2;  // for what lies between the tip and a little over blank
+  look(sync);
+  _tips.erase(_tips.begin());
+  _tips.push_back(_tip);
+  const float low = -(kFold - 1.6f * _up) / 2;  // over the tip: for what lies between that and a little over blank
   const auto sync_range = [&](size_t from, size_t to) {
-    for (size_t i = from; i < to; i++) _v[i - _base] = into(_d[i - _base], low);
+    for (size_t i = from; i < to; i++) _v[i - _base] = _level + into(_d[i - _base] - _tip, low);
   };
   // The picture's part of it: none in the field sync, whose equalizing pulses are the three lines and a half before its
   // broad ones and after them
@@ -210,7 +242,7 @@ void Unfolder::line() {
 // samples before which the line before has the same place.
 void Unfolder::settle(size_t from, size_t to, size_t length) {
   if (from >= to) return;
-  const float blank = _tip + _up, room = std::clamp(kMargin + 3 * _noise, 0.6f, 1.2f);
+  const float blank = _up, room = std::clamp(kMargin + 3 * _noise, 0.6f, 1.2f);  // (all of it over the line's tip)
   const float lo = blank - room, white = blank + kMost, camera = blank + 2.7f * _up;
   const size_t n = to - from;
   _back.resize(4 * n);
@@ -221,15 +253,16 @@ void Unfolder::settle(size_t from, size_t to, size_t length) {
   float g1 = blank, g2 = blank;           // the lower values of the two samples before
   const float black = blank - kMargin - kNoisy * _noise;
   for (size_t i = 0; i < n; i++) {
-    const float g = into(d[i], lo);
+    const float g = into(d[i] - _tip, lo);
     float own[2];
     for (int k = 0; k < 2; k++) {
       const float x = g + kFold * k;
       own[k] = std::max(0.f, black - x) * kUnder + std::max(0.f, x - white - _noise) * kOver + (x > camera ? kText : 0) +
                kBright * static_cast<float>(k);
       if (up) {
-        const float off = std::min({std::fabs(x - up[i]), std::fabs(x - up[i - 1]),
-                                    i + 1 < length ? std::fabs(x - up[i + 1]) : 1e9f});
+        const float y = _level + x;
+        const float off = std::min({std::fabs(y - up[i]), std::fabs(y - up[i - 1]),
+                                    i + 1 < length ? std::fabs(y - up[i + 1]) : 1e9f});
         own[k] += kLine * std::min(off, kLineMost);
       }
     }
@@ -254,7 +287,7 @@ void Unfolder::settle(size_t from, size_t to, size_t length) {
   int q = cost[0] <= cost[2] ? 0 : 2;  // it ends at black
   for (size_t i = n; i-- > 0;) {
     const int k = q & 1, b = q >> 1;
-    v[i] = into(d[i], lo) + kFold * static_cast<float>(k);
+    v[i] = _level + into(d[i] - _tip, lo) + kFold * static_cast<float>(k);
     q = _back[4 * i + q] * 2 + b;
   }
 }

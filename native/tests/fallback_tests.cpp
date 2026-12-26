@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,22 +42,27 @@ static uint64_t lost_by(const Losses &l, int64_t ms) {
 }
 
 static std::string g_logged;  // FallbackPolicy's last log line
+static int g_unseen = 0;       // ... and how many in the last watch said that there was no picture
+static bool always(int64_t) { return true; }
 
 // When FallbackPolicy falls back on these losses (-1: not by end_ms), fed as the radio feeds it in a watch at 40 MS/s that
 // may fall back. Its log has a line for each spell, by which a phone's log is read: that it falls back, that the spell is of
-// the watch's first 10 s, or that it was let pass and another within 40 s will not be.
-static int64_t falls(const Losses &l, int64_t end_ms) {
+// the watch's first 10 s, or that it was let pass and another within 40 s will not be; or, once, that there is no picture.
+// picture: whether there is one, by the ms.
+static int64_t falls(const Losses &l, int64_t end_ms, const std::function<bool(int64_t)> &picture = always) {
   FP p;
   p.watch_started(0);
+  g_unseen = 0;
   int64_t let_pass = -1;  // when the last one was
   for (int64_t t = 0; t <= end_ms + FP::kPollMs; t += FP::kPollMs) {
     g_logged.clear();
-    const bool fell = p.poll_due(t) && p.blocks_lost(t, 40e6, lost_by(l, t), 0.0);
+    const bool fell = p.poll_due(t) && p.blocks_lost(t, 40e6, lost_by(l, t), 0.0, picture(t));
     CHECK(p.active() == fell);
     const auto says = [](const char *words) { return g_logged.find(words) != std::string::npos; };
-    const bool noted = says("first 10 s"), passed = says("let pass");
+    const bool noted = says("first 10 s"), passed = says("let pass"), unseen = says("no picture");
+    g_unseen += unseen;
     CHECK(g_logged.empty() || g_logged.find("radio: 40 MS/s lost ") == 0);
-    CHECK(says("watching at 20 MS/s") == fell && fell + noted + passed == !g_logged.empty());
+    CHECK(says("watching at 20 MS/s") == fell && fell + noted + passed + unseen == !g_logged.empty());
     CHECK(!passed || (t >= FP::kGraceMs && (let_pass < 0 || t - let_pass > Rule::kAgainMs)));
     if (passed) let_pass = t;
     if (fell) return t;
@@ -194,13 +200,44 @@ static void loss_kept_up() {
   }
 }
 
+// Galaxy Tab S8+, 2026-12-26, a watch and then the USB check on an empty channel: the blocks lost in each 5 s, by the status
+// lines (one at a time). With the transmitter on it lost none in the two minutes of the next check. By the rule before, a
+// watch would have left 40 MS/s after 17.6 s, as the check says, with no picture yet.
+static void lost_without_a_picture() {
+  Losses l;
+  int64_t t = 0;
+  for (const int n : {14, 18, 15, 12, 19, 9, 23, 11, 10, 17, 20, 17, 16, 13, 8}) {
+    for (int i = 0; i < n; i++) l.push_back({t + (2 * i + 1) * 5000 / (2 * n), 1});
+    t += 5000;
+  }
+  const auto never = [](int64_t) { return false; };
+  const auto from = [](int64_t ms) { return [=](int64_t now) { return now >= ms; }; };
+  const int64_t with = falls(l, t);
+  CHECK(with > kG && with < 25000 && g_unseen == 0);
+  CHECK(falls(l, t + 60000, never) < 0 && g_unseen == 1);  // (one line of the log, not one every 5 s)
+  CHECK(falls(l, t + 60000, from(t)) < 0);
+  // the picture comes while it goes on: spells count from then on, one let pass and one not
+  const int64_t late = falls(l, t, from(40000));
+  CHECK(late > 40000 + 2000 && late < 40000 + 15000);
+  // ... and what was lost just before it came does not make one up
+  CHECK(falls({{kG + 20000, 9}, {kG + 22000, 9}, {kG + 40000, 9}, {kG + 42000, 9}}, kG + 90000, from(kG + 21000)) < 0);
+  // a spell with a picture is remembered while there is none
+  CHECK(falls({{kG + 20000, 12}, {kG + 30000, 12}, {kG + 45000, 12}}, kG + 90000,
+              [](int64_t now) { return now < kG + 25000 || now >= kG + 40000; }) == kG + 45000);
+  // a picture that is gone for a moment (a weak signal) is one still
+  const auto weak = [](int64_t now) { return now % 1000 == 0; };
+  CHECK(falls({{kG + 20100, 12}, {kG + 32500, 12}}, kG + 90000, weak) == kG + 32600);
+  // a stream that falls apart shows no picture, and falls back all the same
+  CHECK(falls({{kG + 20000, Rule::kHeavy}}, kG + 90000, never) == kG + 20000);
+}
+
 // What FallbackPolicy does with the rule besides polling it: a spell of the grace is remembered into the watch,
 // each watch begins with nothing noted, and a watch that may not fall back does not, whatever it loses.
 static void the_policy_and_its_watches() {
   const int64_t g = FP::kGraceMs;
   const auto lose = [](FP &p, int64_t t0, int64_t t1, uint64_t total) {  // polls of that count; true: it fell back
     for (int64_t t = t0; t <= t1; t += FP::kPollMs)
-      if (p.poll_due(t) && p.blocks_lost(t, 40e6, total, 0.0)) return true;
+      if (p.poll_due(t) && p.blocks_lost(t, 40e6, total, 0.0, true)) return true;
     return false;
   };
   // a spell in the grace, then one past it: it falls back
@@ -243,6 +280,7 @@ int main() {
   the_grace_remembers();
   heavy_is_no_spell();
   loss_kept_up();
+  lost_without_a_picture();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

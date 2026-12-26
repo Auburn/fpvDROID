@@ -28,7 +28,8 @@ void StreamTest::tuned(int64_t t_ms) {
   _from_ms = t_ms + kSettleMs;
 }
 
-StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms) {
+StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms,
+                                  bool picture) {
   if (t_ms < _from_ms) return Says::Nothing;
   if (_banks++ == 0) {
     _t0_ms = _last_ms = t_ms;
@@ -38,6 +39,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
   const int64_t before = _last_ms - _t0_ms, t = t_ms - _t0_ms;
   _last_ms = t_ms;
   _longest_ms = std::max(_longest_ms, t - before);
+  if (picture) _picture_ms += t - before;
   if (quarters > 0) lose(quarters / 4.0, t, t);
   _passed_over += passed_over;
   bool leaves = false;
@@ -56,7 +58,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
     _missing += n;
     lose(static_cast<double>(n), before, t);
   }
-  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing) == LostBlocksRule::Says::FallBack;
+  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing, picture) == LostBlocksRule::Says::FallBack;
   if (leaves && _leaves_ms < 0 && _fs == RateEvidence::kFs) _leaves_ms = t;
   return t >= _for_ms ? Says::Over : Says::Nothing;
 }
@@ -97,7 +99,8 @@ std::string StreamTest::json(const Counts &now, int64_t t_ms, int usb_core, bool
     << ",\"seconds\":" << seconds() << ",\"banks\":" << _banks
     << ",\"expected\":" << expected() << ",\"lost\":" << static_cast<uint64_t>(std::ceil(lost()))
     << ",\"reset_lost\":" << static_cast<uint64_t>(std::ceil(_reset_lost))
-    << ",\"bad_seconds\":" << bad_seconds() << ",\"auto_leaves_s\":" << auto_leaves_s() << ",\"seq_gaps\":" << _gaps
+    << ",\"bad_seconds\":" << bad_seconds() << ",\"picture_s\":" << _picture_ms / 1000
+    << ",\"auto_leaves_s\":" << auto_leaves_s() << ",\"seq_gaps\":" << _gaps
     << ",\"missing\":" << _missing << ",\"stream_runs\":" << _runs << ",\"longest_ms\":" << std::max(_longest_ms, waiting)
     << ",\"stale\":" << since(&Counts::stale) << ",\"holed\":" << since(&Counts::holed)
     << ",\"unwedged\":" << since(&Counts::unwedged) << ",\"restarts\":" << since(&Counts::restarts)

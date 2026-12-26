@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -152,6 +153,40 @@ static void under_black_stays_black() {
   CHECK(w < 1);
 }
 
+// A transmitter whose whole signal moves with the picture's brightness (its video input is AC-coupled), or once a field: on
+// USB 3 the decoder follows its levels line by line, and here it is the unfolder that has to, for the multiples go by them.
+// (By the average of the lines before, the lock was at 0.4 to 0.95 with these, and real recordings had dark bands across them.)
+// The lines come out all at one level, with nothing left for the decoder to follow.
+static void levels_that_move() {
+  struct Move {
+    const char *name;
+    std::function<double(double, double)> by;  // MHz, by the seconds into a field and its length
+  };
+  const Move moves[] = {
+      {"up at each field", [](double t, double) { return 1.7 * std::exp(-t / 4e-3); }},
+      {"down at each field", [](double t, double) { return -1.7 * std::exp(-t / 4e-3); }},
+      {"slides", [](double t, double field) { return -1.9 * (t < 0.45 * field ? t / field / 0.45 : (1 - t / field) / 0.55); }},
+  };
+  for (const Tv *tv : kBothTv)
+    for (const Move &m : moves)
+      for (const double cnr : {25.0, 12.0}) {
+        const double field = tv->line_us * 1e-6 * tv->per_field / 2, pulses = tv->line_us * 1e-6 * (tv->eq + tv->broad / 2.0);
+        const Signal s = moved(steps(0.8, *tv), [&](double t) { return m.by(std::fmod(t + field - pulses, field), field); });
+        const Folded f = folded(s, 1.9, cnr);
+        size_t frames = 0;
+        FrontEnd fe(Unfolder::kFs, 1.9e6, [&](const Frame &fr) { frames += fr.finished(); });
+        for (size_t i = 0; i < f.x.size(); i += 8192) fe.feed(&f.x[i], std::min<size_t>(8192, f.x.size() - i));
+        const DecoderStats st = fe.stats();
+        const bool ok = !st.acquiring && st.lock_recent > 0.95f && st.losses == 0 && st.rephases == 0 && st.level_jumps < 5 &&
+                        static_cast<double>(frames) > tv->fields(0.8 - 0.2);
+        if (shown(ok))
+          std::printf("%s, %s, %.0f dB: %zu frames, lock %.2f, %llu losses, %llu re-phases, %llu level jumps\n", tv->std.name,
+                      m.name, cnr, frames, st.lock_recent, static_cast<unsigned long long>(st.losses),
+                      static_cast<unsigned long long>(st.rephases), static_cast<unsigned long long>(st.level_jumps));
+        CHECK(ok);
+      }
+}
+
 // Noise by itself, and a bare carrier in it, are no lines.
 static void no_lines_where_there_are_none() {
   Noise noise{5};
@@ -289,7 +324,8 @@ static void a_front_end_makes_pictures_of_it() {
 
 static const TestCase kCases[] = {
     KP_CASE(every_level_comes_back),    KP_CASE(noise_costs_few),          KP_CASE(an_osds_strokes_stay_white),
-    KP_CASE(under_black_stays_black),   KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
+    KP_CASE(under_black_stays_black),   KP_CASE(levels_that_move),
+    KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
     KP_CASE(lost_samples_are_a_hole),   KP_CASE(no_sample_is_left_out),    KP_CASE(a_hole_costs_the_same_anywhere),
     KP_CASE(a_front_end_takes_three_rates), KP_CASE(a_front_end_makes_pictures_of_it),
 };
