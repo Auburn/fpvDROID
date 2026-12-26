@@ -18,6 +18,12 @@ void TornLines::set_std(const VideoStd &s) {
   forget();
 }
 
+void TornLines::set_frames(int most) {
+  const bool was_on = on();
+  _most = most;
+  if (on() != was_on) forget();
+}
+
 void TornLines::forget() {
   std::fill(_noise.begin(), _noise.end(), LineNoise{});
   for (std::vector<Row> &rows : _rows) std::fill(rows.begin(), rows.end(), Row{});
@@ -110,7 +116,7 @@ uint8_t TornLines::run_of(const SampleRings &R, double ls, double T, float sign,
   return static_cast<uint8_t>(std::min(longest, 255));
 }
 
-bool TornLines::hold_row(int field, int64_t k, int lag, int most) {
+bool TornLines::hold_row(int field, int64_t k, int lag) {
   const size_t r = static_cast<size_t>(k), apart = static_cast<size_t>(lag);
   const LineNoise noise = _noise[r];
   // (with the comb filter a row is combed with the lines lag above and below it: torn, they tear it too)
@@ -123,7 +129,7 @@ bool TornLines::hold_row(int field, int64_t k, int lag, int most) {
   _leak += (torn ? 256 : 0) - (_leak >> 8);
   _torn += torn;
   Row &row = _rows[field][r];
-  if ((torn || after || beside >= kBurstBegin) && row.shown && row.held < most &&
+  if ((torn || after || beside >= kBurstBegin) && row.shown && row.held < _most &&
       (_leak < kBurstLines * 256 || noise.whole)) {
     row.held++;
     _held++;

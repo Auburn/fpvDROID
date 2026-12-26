@@ -2364,7 +2364,7 @@ picture's delay.
 build/desktop/kp_gen rec/r4 --mhz 5769 --label R4 --cnr 12   # a synthetic transmitter: rec/r4.cs16 + .json
 build/desktop/kp_gen rec/cp --mhz 5764 --centre 5770 --dev 5 --cnr 35 --copy 5776 4   # + a copy at 5776, 4 dB under (--mirror DB: its mirror image)
 KP_SIM_FILE=rec/cp.cs16 build/desktop/kp_sim --scan   # "5776.2 MHz taken as a copy of 5764.2 MHz": one pilot found
-build/desktop/kp_replay rec/r4.cs16 --comb --smooth --hold-torn   # the picture switches
+build/desktop/kp_replay rec/r4.cs16 --comb --smooth --hold-torn   # the picture switches (--hold-frames 1: torn lines held for one frame, not two)
 build/desktop/kp_replay rec-1.cs16 --no-undc   # one of the app's own recordings as the chip gave it (its DC filter is undone by default, as in the app; --undc: for any other recording too)
 build/desktop/kp_replay rec-1_b.cs16   # its path B: rate and centre from rec-1.json; a carrier too weak for the scanner is taken where the app watched it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware

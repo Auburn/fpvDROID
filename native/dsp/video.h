@@ -183,7 +183,7 @@ struct DecoderOpts {
 // takes effect within a line of video, without rebuilding the decoder, and none of the switches holds the
 // picture back (no added delay). All off by default. Smooth lines is from Play RX (github.com/scerstt/PlayRX,
 // GPL-2.0), where it was tuned on RTL8812BU adapters.
-// One byte, so that a set is stored and read whole (std::atomic<PictureOpts>).
+// Bit fields, so that a set is small enough to be stored and read whole, with no lock (std::atomic<PictureOpts>).
 struct PictureOpts {
   // Comb filter: how colour is kept out of the picture's brightness.
   //  on:  the whole-line separator (line_separator.h): one 3-line comb for brightness and colour. The fine
@@ -226,7 +226,7 @@ struct PictureOpts {
   // as much while it is at work (radio/analog_watch.h).
   bool follow_carrier : 1 = false;
 };
-static_assert(sizeof(PictureOpts) == 1);
+static_assert(std::atomic<PictureOpts>::is_always_lock_free);  // (one byte or two are, on every machine)
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
 // 9 PAL.

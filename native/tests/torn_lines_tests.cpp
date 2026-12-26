@@ -270,8 +270,10 @@ struct Rule {
   std::function<std::vector<uint8_t>(int)> noisy;  // the marks of line(row) (Demodulated::noisy); none: not known
   SampleRings R;                                   // the decoder's rings, and is piece i of a field's in them?
   std::function<bool(int)> in_rings = [](int) { return false; };
-  int most = 2;                                    // the frames in a row a row is held at most
-  Rule() { torn.set_std(kNtsc); }
+  Rule() {
+    torn.set_std(kNtsc);
+    torn.set_frames(2);
+  }
   // A field (0 or 1) of the lines line(row): how many of its rows are held
   int field(int which, const std::function<std::vector<float>(int)> &line) {
     torn.begin_field();
@@ -288,7 +290,7 @@ struct Rule {
         R.put_raw(in ? d.data() + i : others.data(), n);
       }
       torn.line(k, R, static_cast<double>(at), static_cast<double>(d.size()), +1.f, {kTip, kBlank});
-      held += torn.hold_row(which, k, 0, most);
+      held += torn.hold_row(which, k, 0);
       at += d.size();
     }
     return held;
@@ -414,7 +416,7 @@ static void rows_are_held_as_long_as_is_set() {
     for (int f = 0; f < 2; f++) r.field(f, clean);
     std::vector<int> n;
     for (int f = 0; f < 6; f++) {
-      r.most = f < 2 ? most : then;
+      r.torn.set_frames(f < 2 ? most : then);
       n.push_back(r.field(f % 2, lost));
     }
     return n;

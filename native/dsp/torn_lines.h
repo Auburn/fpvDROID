@@ -30,9 +30,10 @@ public:
   explicit TornLines(double fs);
   // The standard's rows; nothing is kept of what went before (forget).
   void set_std(const VideoStd &s);
-  // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
-  // (The switch has gone on or off: what was kept until then is not the picture's that comes.)
-  void forget();
+  // For how many frames in a row a row is held at most (PictureOpts::hold_frames; 0, as it is made: off). Gone on or
+  // off, nothing is kept: it is not the picture's that comes. Cheap to call for every line.
+  void set_frames(int most);
+  bool on() const { return _most > 0; }
   // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds): those of b from
   // `from` on, the first being sample `at` of the stream. Every one while the switch is on, for line() to measure.
   // in_rings: they go into the decoder's own rings as they are (SampleRings::put_raw), and are read there.
@@ -44,10 +45,9 @@ public:
   // where that has the output as it is (keep).
   void line(int64_t k, const SampleRings &R, double ls, double T, float sign, LevelPair lv);
   // Row k of a field (0 or 1) is about to be drawn; lag: how many rows away the lines it is combed with are (the
-  // comb filter; 0: with none); most: how many frames in a row a row is held at most (PictureOpts::hold_frames).
-  // True: it is held, and is to keep what it has. False: it is drawn, and counts as shown. (Once for each row that is
-  // drawn: the rule goes by the rows before it.)
-  bool hold_row(int field, int64_t k, int lag, int most);
+  // comb filter; 0: with none). True: it is held, and is to keep what it has. False: it is drawn, and counts as
+  // shown. (Once for each row that is drawn: the rule goes by the rows before it.)
+  bool hold_row(int field, int64_t k, int lag);
   // Rows that were torn as they were drawn, and rows held.
   uint64_t rows_torn() const { return _torn; }
   uint64_t rows_held() const { return _held; }
@@ -72,9 +72,12 @@ private:
     bool shown = false;
   };
 
+  // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
+  void forget();
   uint8_t run_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
 
   double _fs;
+  int _most = 0;  // set_frames()
   int _block, _need;  // a block, in samples, and how many of them out of range make it a noisy one
   // The discriminator's output by sample index: samples [_from, _w) of it, the last kMask + 1 at most, while
   // _keeping: here, or with _in_rings in the decoder's rings. (_wrap: a line of it in one piece, where it runs over the

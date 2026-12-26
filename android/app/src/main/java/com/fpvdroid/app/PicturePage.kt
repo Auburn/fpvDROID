@@ -41,7 +41,7 @@ internal class PicturePage(private val page: LinearLayout, private val s: Settin
             s.holdFrames) { frames ->
             s.holdFrames = frames
             changed()
-        }.apply { layoutParams = LinearLayout.LayoutParams(page.dpi(216f), page.dpi(38f)) })
+        }.sized(page.dpi(216f)))
 
     /** After a line, a heading that shows and hides [rows], set in a little under it. Closed to begin with. */
     private fun addSection(title: Int, vararg rows: SettingRow) {
