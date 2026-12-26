@@ -1,8 +1,12 @@
 # The desktop app's packages on the releases page. android.yml makes the releases: "main", anew on every push to main, and
 # a draft for a new version. This adds to them the packages desktop-app.yml has built of the same commit.
 #
-# It runs as either of the two ends, and has something to do once both have ended well: whichever comes last. Run again,
-# android.yml makes "main" anew without the packages, and this puts them in again.
+# It runs as either of the two ends, and has something to do once both have: whichever comes last. Run again, android.yml
+# makes "main" anew without the packages, and this puts them in again.
+#
+# Of desktop-app.yml's run it takes each system's packages by themselves, whatever came of the others: they are called
+# fpvdroid-... only where that system's job went well. GitHub does not always have a Mac free, and that fails the run. The
+# Mac's are added when its job has been run again.
 name: desktop-release
 
 on:
@@ -20,7 +24,7 @@ jobs:
   attach:
     # (by its name alone, a branch "main" in somebody's fork is one of the branches above)
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.name == 'desktop-app') &&
       contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event) &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -36,17 +40,24 @@ jobs:
       - name: Packages
         id: packages
         run: |
-          # the newest run of a workflow on this commit of main that went well; nothing: there is none (yet)
+          # WORKFLOW STATUS: its newest run on this commit of main that is so; nothing: there is none (yet)
           run_of() {
-            gh api "repos/$GH_REPO/actions/workflows/$1/runs?head_sha=$COMMIT&branch=main&status=success" \
+            gh api "repos/$GH_REPO/actions/workflows/$1/runs?head_sha=$COMMIT&branch=main&status=$2" \
               --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].id // empty'
           }
-          android=$(run_of android.yml)
-          app=$(run_of desktop-app.yml)
+          android=$(run_of android.yml success)
+          app=$(run_of desktop-app.yml completed)
           if [ -z "$android" ] || [ -z "$app" ]; then
-            echo "Only one of the two has ended well so far. This runs again as the other ends."
+            echo "Only one of the two is there so far. This runs again as the other ends."
             exit 0
           fi
+          there=$(gh api "repos/$GH_REPO/actions/runs/$app/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not) | .name | select(startswith("fpvdroid-"))] | join(", ")')
+          if [ -z "$there" ]; then  # (the download would fail)
+            echo "Not one system's packages came of run $app"
+            exit 0
+          fi
+          echo "There are: $there"
           gh run download "$app" --pattern 'fpvdroid-*' --dir packages
           ls -l packages/*
           echo "there=true" >> "$GITHUB_OUTPUT"

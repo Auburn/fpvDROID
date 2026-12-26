@@ -296,17 +296,17 @@ USB data" goes by the same rule (`desktop/app/usb_loss.h`).
 ## Packages and releases
 
 `.github/workflows/desktop-app.yml` builds, tests and packs the app on all three systems, on every pull request and push to
-`main`. The packages are at the foot of the run's page, and a picture of the app's window (`window-...`). Its Mac jobs may
-fail without failing the run, as GitHub does not always have a Mac free. Look at them before a release: without them it has
-no Mac package.
+`main`. The packages are at the foot of the run's page, and a picture of the app's window (`window-...`). GitHub does not
+always have a Mac free, and then the Mac jobs are cancelled and the run counts as failed. Look at them before a release:
+without them it has no Mac package until they have been run again.
 
 The Mac package is universal: one program with the code for Apple silicon and for Intel in it.
 
 A release is made as [development.md](development.md#releases) says. `android.yml` drafts it, and
 `.github/workflows/desktop-release.yml` adds the desktop packages to the draft, and to the main pre-release, once both builds of
-that commit are done. **Wait for them before you publish the draft**: it takes longer than the APK. If they don't come,
-the `desktop-app` run of that commit has failed; run it again and they are added when it ends. A release that is out already gets
-those it lacks, and none it has is replaced.
+that commit are done. **Wait for them before you publish the draft**: it takes longer than the APK. Each system's come by
+themselves: if one's are missing, its job in the `desktop-app` run of that commit has failed or was cancelled; run it again and
+they are added when it ends. A release that is out already gets those it lacks, and none it has is replaced.
 
 The version is the Android app's `versionName`. Nothing is signed on Windows. For a Mac, `desktop/mac/bundle.sh` signs and
 notarises with a Developer ID, which the project does not have. The icons are made from the Android app's drawing by
