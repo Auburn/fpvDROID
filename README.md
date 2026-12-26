@@ -95,6 +95,8 @@ The [guide](docs/guide.md#full-screen-figures) explains each one.
 
 ### On a computer
 
+![The desktop window, with the Channel tab beside the live picture](https://github.com/user-attachments/assets/6fa9bf43-2a16-40e4-b7b5-d669270c6b1d)
+
 The tabs and settings are the same as on a phone, with the menu beside the picture. The video keeps playing while you use
 the menu or work in another window.
 
