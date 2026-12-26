@@ -121,8 +121,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** The DVR tab wants the clips kept within the space set for them and counted ([setDvrClips]): it was opened,
          * or that space ([Settings.dvrKeepGb]) was changed. */
         fun onDvrCount() {}
-        /** The DVR tab's Record microphone was turned on: [Settings.dvrMic] is to be set if Android allows it, which may
-         * mean asking the user, and [syncDvr] to show what came of it. */
+        /** The DVR tab requested Device audio: [Settings.dvrMic] is set if Android grants microphone permission, and [syncDvr]
+         * shows the result. */
         fun onDvrMic() {}
         /** Developer options: capture the next [seconds] of the watched channel's IQ, and [again] and again until
          * [onStopCapture] ([DevTools.startCapture]). */
@@ -182,7 +182,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         ellipsize = TextUtils.TruncateAt.END
     }
     internal val statusLine = StatusLine(ctx) { on.onStatusAction() }
-    internal val infoLine = InfoLine(ctx) { on.onRecord() }
+    internal val infoLine = InfoLine(ctx, { on.onRecord() }, { on.onCapture(5.0, false) }, { on.onStopCapture() })
 
     // rail
     private val tabViews = ArrayList<TextView>()
@@ -629,7 +629,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * known). */
     fun setDvrClips(clips: DvrClips, free: Long?) = dvrPage.counted(clips, free)
 
-    /** The DVR tab shows [Settings.dvrMic] as it is now. */
+    /** The DVR tab shows the selected audio source and permission state. */
     fun syncDvr() = dvrPage.sync()
 
     /**
@@ -763,6 +763,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ signal
     private fun buildSignalPage(): View {
         val p = page()
+        p.addView(SettingRow(context, str(R.string.audio_enabled), str(R.string.audio_enabled_detail),
+            Toggle(context, s.audioEnabled) { enabled -> s.audioEnabled = enabled; on.onSignal() }))
+        p.addView(divider(context))
         p.addView(SettingRow(context, str(R.string.sample_rate), str(R.string.sample_rate_detail),
             Segmented(context, SampleRate.entries.map { str(it.label) }, s.sampleRate.ordinal) { i ->
                 s.sampleRate = SampleRate.entries[i]
@@ -880,7 +883,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)
-        infoLine.render(state, isOpen, s.goggles, s.infoDetail)
+        // The IQ shortcut follows the Developer options toggle, not the selected tab. The info line
+        // is already hidden while the menu is open; keep the shortcut available after closing the menu,
+        // even if the user has since moved away from Signal.
+        infoLine.render(state, isOpen, s.goggles, s.infoDetail, devOptions.isOpen)
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 

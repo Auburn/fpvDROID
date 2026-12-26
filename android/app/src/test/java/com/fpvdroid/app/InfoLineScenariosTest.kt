@@ -1,6 +1,7 @@
 package com.fpvdroid.app
 
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.os.BatteryManager
 import android.view.View
 import android.widget.TextView
@@ -39,6 +40,17 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
     /** ... the channel's, and the link's. */
     private fun channelFigures() = shown().filter { it in channelSide }.words()
     private fun linkFigures() = shown().filter { it !in channelSide }.words()
+
+    /** F2 watched with Developer options expanded, then the menu closed. */
+    private fun watchingFullScreenWithDevOptions() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        fake.locked = true
+        advance(300)
+        closeTheMenu()
+        advance(WatchFigures.WINDOW_MS + 300)
+    }
 
     /** F2 watched with a picture, the menu closed, for long enough that the figures are of the picture alone. */
     private fun watchingFullScreen() {
@@ -340,6 +352,171 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertTrue("against the screen's right edge", boxOf(record)[2] >= root.width - record.dpi(24f))
         assertOffThePicture()
     }
+
+    /** The fullscreen IQ shortcut is hidden while Developer options are collapsed. */
+    @Test
+    fun theFullscreenIqControlIsHiddenByDefault() {
+        running()
+        closeTheMenu()
+        advance(300)
+        layOut()
+        assertTrue(info.children().filterIsInstance<TextView>().none { it.contentDescription == str(R.string.info_iq_capture) && it.visibility == View.VISIBLE })
+    }
+
+    /** IQ capture is available while a channel is watched, independent of DVR state or decoder lock. */
+    @Test
+    fun theFullscreenIqControlStartsAndCancelsACapture() {
+        watchingFullScreenWithDevOptions()
+        layOut()
+        val iq = info.children().filterIsInstance<TextView>().single { it.contentDescription == str(R.string.info_iq_capture) }
+        assertTrue("visible while the channel is watched", iq.isShown)
+        assertTrue("at least a 48 dp touch target", iq.width >= info.dpi(48f))
+        assertTrue("below the DVR button", boxOf(iq)[1] >= boxOf(info.record)[3])
+        fake.clearCalls()
+
+        tapOn(iq)
+        advance(300)
+        layOut()
+        assertEquals(5.0, fake.last("record")!!.args[0])
+        assertEquals(str(R.string.info_iq_cancel), iq.text.toString())
+
+        tapOn(iq)
+        assertEquals(0.0, fake.last("record")!!.args[0])
+    }
+
+    /** The idle shortcut follows the selected Signal tab, not a stale expanded Developer options state. */
+    @Test
+    fun theFullscreenIqControlTracksTheSignalTab() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        advance(300)
+
+        menu.showTab(Tab.VIEW, animate = false)
+        closeTheMenu()
+        advance(300)
+        layOut()
+        val iq = info.children().filterIsInstance<TextView>().single {
+            it.contentDescription == str(R.string.info_iq_capture)
+        }
+        assertFalse("hidden after leaving the Signal tab", iq.isShown)
+
+        activity.onBackPressed()
+        fades()
+        menu.showTab(Tab.SIGNAL, animate = false)
+        closeTheMenu()
+        advance(300)
+        layOut()
+        assertTrue("visible again when Signal is selected and Developer options remain expanded", iq.isShown)
+    }
+
+    /** A fullscreen control can stop a repeating series while a capture is in progress. */
+    @Test
+    fun theFullscreenIqControlStopsARepeatingCaptureSeries() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        click(control(R.string.dev_capture_again))
+        click(pill(R.string.dev_capture_button))
+        fake.recordingRuns(doneS = 0.5)
+        advance(300)
+        closeTheMenu()
+        advance(300)
+        layOut()
+
+        val iq = info.children().filterIsInstance<TextView>().single { it.text.toString() == str(R.string.info_iq_stop) }
+        assertTrue("series stop remains available while the capture runs", iq.isEnabled)
+        tapOn(iq)
+        advance(300)
+        assertEquals(str(R.string.info_iq_busy), iq.text.toString())
+        assertFalse("the in-flight capture finishes, but no next capture can be started", iq.isEnabled)
+    }
+
+    /** A failed IQ capture is visible in the fullscreen overlay instead of looking like an idle button. */
+    @Test
+    fun theFullscreenIqControlShowsCaptureFailure() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        click(pill(R.string.dev_capture_button))
+        fake.recordingFails()
+        advance(300)
+        closeTheMenu()
+        advance(300)
+        layOut()
+
+        val iq = info.children().filterIsInstance<TextView>().single { it.text.toString() == str(R.string.info_iq_failed) }
+        assertTrue(iq.isShown)
+        assertEquals(str(R.string.dev_capture_not_written), iq.contentDescription.toString())
+        assertTrue("a failed capture can be retried", iq.isEnabled)
+    }
+
+    /** The IQ control has the intended O-shaped ends and shares the DVR Record disc's exact outline. */
+    @Test
+    fun theFullscreenIqControlHasRoundedEndsAndMatchesRecordOutline() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        fake.locked = false
+        advance(300)
+        closeTheMenu()
+        advance(300)
+        layOut()
+
+        val iq = info.children().filterIsInstance<TextView>()
+            .single { it.contentDescription == str(R.string.info_iq_capture) }
+        val background = iq.background as GradientDrawable
+        assertEquals(iq.dpi(24f).toFloat(), background.cornerRadius, 0.5f)
+        assertEquals(RecordButton.BACKGROUND_COLOR, background.color?.defaultColor)
+        assertEquals(RecordButton.OUTLINE_COLOR, background.getStrokeColor()?.defaultColor)
+        assertEquals(iq.dpi(1f), background.getStrokeWidth())
+    }
+
+    /** IQ capture remains available on a watched channel when the decoder has no lock. */
+    @Test
+    fun theFullscreenIqControlRemainsAvailableWithoutDecoderLock() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        fake.locked = false
+        advance(300)
+        closeTheMenu()
+        advance(300)
+        layOut()
+
+        val iq = info.children().filterIsInstance<TextView>().single { it.contentDescription == str(R.string.info_iq_capture) }
+        assertTrue("the watch is active even though the picture is unlocked", iq.isShown)
+    }
+
+    /** A completed IQ capture has a distinct saved state in fullscreen. */
+    @Test
+    fun theFullscreenIqControlShowsSavedConfirmation() {
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        click(pill(R.string.dev_capture_button))
+        fake.recordingRuns(doneS = 5.0)
+        fake.recordingEnds()
+        waitUntil("IQ capture saved") {
+            advance(50)
+            folder.files.keys.any { it.endsWith(".zip") }
+        }
+        closeTheMenu()
+        advance(300)
+        layOut()
+
+        val iq = info.children().filterIsInstance<TextView>().single { it.text.toString() == str(R.string.info_iq_saved) }
+        assertTrue(iq.isShown)
+        assertTrue(iq.contentDescription.toString().startsWith("Saved "))
+
+        advance(5_100)
+        layOut()
+        assertEquals("the success message returns to the normal action after five seconds",
+            str(R.string.info_iq_capture), iq.text.toString())
+        assertEquals(str(R.string.info_iq_capture), iq.contentDescription.toString())
+    }
+
+    private fun InfoLine.children() = (0 until childCount).map(::getChildAt)
 
     /** A 16:9 picture leaves a phone 91 dp either side: the columns still fit, a figure on two lines where it must. */
     @Test
