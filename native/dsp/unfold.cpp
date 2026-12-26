@@ -22,7 +22,7 @@ constexpr float kStep = 0.8f, kStepMost = 2.5f;  // a step from sample to sample
 constexpr float kBend = 0.2f, kBendMost = 6.f;   // a change of that step
 constexpr float kLine = 0.1f, kLineMost = 3.f;   // off the line before
 constexpr float kUnder = 2.4f, kOver = 0.8f;     // under black, over white (each by the MHz)
-constexpr float kMargin = 0.2f;                  // black is let go so far under blank
+constexpr float kMargin = 0.25f;                 // black is let go so far under blank
 constexpr float kNoisy = 0.75f;                  // ... and by this much of the sync tip's noise
 constexpr float kMost = 5.4f;                    // white is so far over blank at most: an OSD's, not the camera's
 constexpr float kText = 0.3f;                    // brighter than the camera's white (100 IRE to the sync's 40), as an
@@ -67,19 +67,29 @@ void Unfolder::restart() {
 }
 
 // lines from `from` on averaged a period apart, and the sync looked for in that: everywhere (reach < 0), or up to `reach`
-// samples from `around`. level: each line's, as turn() has it, which is taken off it first (the tip found is then what is
-// left); none: they are averaged as they are.
-Unfolder::Found Unfolder::survey(size_t from, double period, int lines, double around, int reach, const cf *level) const {
+// samples from `around`. each: the lines, by themselves: only those of use, and each from its own level (the tip found is
+// then what is left); none: all as they are. A place in the line is the mean of the samples there that were not lost.
+Unfolder::Found Unfolder::survey(size_t from, double period, int lines, double around, int reach, const Line *each) const {
   const int n = static_cast<int>(period);
   std::vector<cf> m(2 * n + 1);  // twice over, as sums up to each place
+  std::vector<float> there(2 * n + 1);
   for (int l = 0; l < lines; l++) {
+    if (each && !each[l].use) continue;
     const size_t at = from - _base + static_cast<size_t>(std::lround(l * period));
-    const cf off = level ? std::conj(level[l]) : cf(1, 0);
+    const cf off = each ? std::conj(turn(each[l].tip)) : cf(1, 0);
     for (int i = 0; i < n; i++) m[i + 1] += cf(_zr[at + i], _zi[at + i]) * off;
+    if (lost(at + _base, n))
+      for (int i = 0; i < n; i++) there[i + 1] += _zr[at + i] != 0 || _zi[at + i] != 0;
+    else
+      for (int i = 0; i < n; i++) there[i + 1] += 1;
   }
-  for (int i = 0; i < n; i++) m[n + i + 1] = m[i + 1];
-  for (int i = 0; i < 2 * n; i++) m[i + 1] = m[i] + m[i + 1] / static_cast<float>(lines);
-  const auto mean = [&](int a, int b) { return (m[b] - m[a]) / static_cast<float>(b - a); };
+  for (int i = 0; i < n; i++) m[n + i + 1] = m[i + 1], there[n + i + 1] = there[i + 1];
+  for (int i = 0; i < 2 * n; i++) m[i + 1] += m[i], there[i + 1] += there[i];
+  // (of a quarter of the lines at the least)
+  const auto mean = [&](int a, int b) {
+    const float k = there[b] - there[a];
+    return k * 4 < static_cast<float>((b - a) * lines) ? cf(0, 0) : (m[b] - m[a]) / k;
+  };
   Found best;
   for (int p = 0; p < n; p++) {
     if (reach >= 0) {
@@ -101,7 +111,7 @@ Unfolder::Found Unfolder::survey(size_t from, double period, int lines, double a
   const int s = p0 < 8 ? p0 + n : p0;
   float last = 0;
   for (int i = s - 4; i <= s + 4; i++) {
-    const float over = mhz_of((m[i + 1] - m[i]) * std::conj(half));
+    const float over = mhz_of(mean(i, i + 1) * std::conj(half));
     if (i > s - 4 && last > 0 && over <= 0 && last - over < kFold / 2) {
       best.at += i - s - over / (over - last) + 0.5;
       break;
@@ -143,7 +153,7 @@ bool Unfolder::acquire() {
   _since = _poor = 0;
   _broad = 0;
   _level = _tip;
-  _tips.assign(kLast, _tip);
+  std::fill(std::begin(_last), std::end(_last), Line{_tip, true});
   _st.found++;
   KP_LOGI("unfold: lines found, %.3f us each, tip %.2f MHz, blank %.2f over it, sure %.2f", _period / 5, _tip, _up, best);
   return true;
@@ -152,12 +162,13 @@ bool Unfolder::acquire() {
 // The lines followed: the last ones' average again, near where they are thought to be. Each is taken from its own level
 // (look), so that what is averaged is how far those are off, and lines at different levels are as good as alike ones.
 void Unfolder::track() {
-  const double back = _at - (kLast - 1) * _period - 40;
+  const double back = _at - kLast * _period - 40;
   if (back < static_cast<double>(_base)) return;
   const size_t from = static_cast<size_t>(back);
-  cf level[kLast];  // (the last of them is the next line, which has not been looked at)
-  for (int l = 0; l < kLast; l++) level[l] = turn(l + 1 < kLast ? _tips[_tips.size() - kLast + 1 + l] : _tip);
-  const Found f = survey(from, _period, kLast, _at, 6, level);
+  int came = 0;  // (of those that are of use)
+  for (int l = 0; l < kLast; l++) came += _last[l].use && !lost(from + static_cast<size_t>(l * _period), static_cast<size_t>(_period));
+  if (came * 3 < kLast) return;  // too few to say anything
+  const Found f = survey(from, _period, kLast, _at, 6, _last);
   if (f.sure < 0.3f) {
     _poor++;
     return;
@@ -175,11 +186,18 @@ void Unfolder::track() {
   for (int l = 0; l < kLast; l += 2) {
     const size_t at = static_cast<size_t>(f.at + l * _period) - _base + 4;
     if (at + kSync - 8 > _d.size()) break;
-    for (int i = 0; i < kSync - 8; i++, cnt++) r += _zr[at + i] * level[l].real() + _zi[at + i] * level[l].imag();
+    if (!_last[l].use || lost(at + _base, kSync - 8)) continue;
+    const cf t = turn(_last[l].tip);
+    for (int i = 0; i < kSync - 8; i++, cnt++) r += _zr[at + i] * t.real() + _zi[at + i] * t.imag();
   }
   if (!cnt) return;
   const float alike = std::clamp(r / static_cast<float>(cnt), 0.05f, 1.f);
   _noise = std::sqrt(std::max(0.f, -2 * std::log(alike))) * kFold / static_cast<float>(2 * M_PI);
+}
+
+// Whether any of the stream's n samples from `from` on is missing.
+bool Unfolder::lost(size_t from, size_t n) const {
+  return std::any_of(_holes.begin(), _holes.end(), [&](const auto &h) { return h.from < from + n && from < h.to; });
 }
 
 // The mean of the stream's samples [from, to), as vectors: 1 long where all are of one frequency.
@@ -191,13 +209,15 @@ cf Unfolder::mean(size_t from, size_t to) const {
 
 // The level of the line whose sync is at `sync`. Some transmitters' whole signal moves up or down from one line to the
 // next, with the picture's brightness or once a field (sync_levels.h), further than unfolding by the lines before it
-// allows. So a line that shows its sync and porches plainly, as far apart as ever, is at the level these say.
+// allows. So a line that shows its sync and porches plainly, as far apart as ever, is at the level these say: at once where
+// it has moved far, or the line before is lost and with it how it got there.
 void Unfolder::look(size_t sync) {
   const cf t = mean(sync + 2, sync + kSync - 2), b = mean(sync + kSync + 4, sync + kSync + 20), f = mean(sync - 6, sync - 1);
   if (std::min({std::abs(t), std::abs(b), std::abs(f)}) < kPlain) return;
   if (std::fabs(into(mhz_of(b * std::conj(t)), 0) - _up) > kJump * _up || std::fabs(mhz_of(f * std::conj(b))) > 0.6f) return;
   const float moved = mhz_of(t * std::conj(turn(_tip)));
-  _tip += std::fabs(moved) > kJump * _up ? moved : kFollow * moved;
+  const bool anew = std::fabs(moved) > kJump * _up || lost(sync - static_cast<size_t>(_period), static_cast<size_t>(_period));
+  _tip += anew ? moved : kFollow * moved;
 }
 
 // A line of the field sync: at the tip where its back porch would be. (The tip is the lines' before it, unless this
@@ -218,8 +238,6 @@ void Unfolder::line() {
   const size_t end = static_cast<size_t>(std::lround(_at + _period)) - kFront;
   const size_t length = end + kFront - sync, half = sync - kFront + length / 2;
   look(sync);
-  _tips.erase(_tips.begin());
-  _tips.push_back(_tip);
   const float low = -(kFold - 1.6f * _up) / 2;  // over the tip: for what lies between that and a little over blank
   const auto sync_range = [&](size_t from, size_t to) {
     for (size_t i = from; i < to; i++) _v[i - _base] = _level + into(_d[i - _base] - _tip, low);
@@ -229,11 +247,18 @@ void Unfolder::line() {
   const auto is_broad = [&](int l) { return (_broad >> (kAhead - l) & 1) != 0; };  // the line l after this one
   bool field_sync = false;
   for (int l = -3; l <= 3; l++) field_sync |= is_broad(l);
-  const size_t from = field_sync ? end : is_broad(-4) ? half : sync + kSync + 2;
+  std::copy(_last + 1, _last + kLast, _last);
+  _last[kLast - 1] = {_tip, !field_sync && !is_broad(-4)};
+  const size_t from = field_sync ? end : is_broad(-4) ? half : sync + kPorch;
   const size_t to = !field_sync && is_broad(4) ? half : end;
   sync_range(_done, from);
   settle(from, to, length);
   sync_range(to, end);
+  // What is lost is a line of black with its sync: the decoder is told not to draw it, but while it looks for the lines it
+  // takes them all, and goes by the levels it finds.
+  for (const auto &h : _holes)
+    for (size_t i = std::max(h.from, _done); i < std::min(h.to, end); i++)
+      _v[i - _base] = _level + (i >= sync && i < sync + kSync ? 0 : _up);
   _done = end;
 }
 
@@ -248,7 +273,7 @@ void Unfolder::settle(size_t from, size_t to, size_t length) {
   _back.resize(4 * n);
   const float *d = &_d[from - _base];
   float *v = &_v[from - _base];
-  const float *up = from >= _base + length + 1 ? v - length : nullptr;
+  const float *up = from >= _base + length + 1 && !lost(from - length - 1, n + 2) ? v - length : nullptr;
   float cost[4] = {0, 1e9f, 1e9f, 1e9f};  // of the last two samples' choices: before * 2 + now
   float g1 = blank, g2 = blank;           // the lower values of the two samples before
   const float black = blank - kMargin - kNoisy * _noise;

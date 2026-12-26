@@ -14,6 +14,8 @@
 //  - Each line is unfolded from its own sync tip (look). Some transmitters' whole signal moves up or down with the picture's
 //    brightness, by a sync depth and more within a field: by the average of the lines before, the sync itself came out at
 //    the wrong multiple. The lines come out all at one level.
+//  - What is lost on the way is in none of the averages, and comes out as black lines with their sync. On a link a little too
+//    slow that is every second bank.
 //  - The field sync's lines, whose broad pulses are at the tip where a line has its picture, are known by the back porch
 //    they do not have.
 // What comes out is the discriminator's output as the decoder wants it, MHz from the stream's centre, at four times
@@ -60,18 +62,24 @@ public:
 
 private:
   static constexpr int kSync = 24;   // the sync, samples (4.7 us)
+  static constexpr int kPorch = 40;  // no picture before so many from the sync's edge (8 us): the burst swings under black
   static constexpr int kFront = 3;   // a line is taken from so many samples before its sync
   static constexpr int kAhead = 4;   // lines read before one is unfolded: the field sync is seen coming
   static constexpr int kLast = 24;   // track() goes by so many lines
+  struct Line {
+    float tip = 0;    // its level: _tip as it was
+    bool use = true;  // it has a sync and a back porch as most have: it is none of the field sync's
+  };
   static constexpr int kTaps = 17;   // the interpolator's, for each of a sample's kUp outputs, from kTaps / 2 before it
   struct Found {
     double at = 0;          // the sync's first sample
     float tip = 0, up = 0;  // the tip's place in the fold, and blank over it, MHz
     float sure = 0;         // 0..1
   };
-  Found survey(size_t from, double period, int lines, double around, int reach, const cf *level = nullptr) const;
+  Found survey(size_t from, double period, int lines, double around, int reach, const Line *each = nullptr) const;
   bool acquire();
   void track();
+  bool lost(size_t from, size_t n) const;
   cf mean(size_t from, size_t to) const;
   void look(size_t sync);
   bool broad(double at) const;
@@ -94,7 +102,7 @@ private:
   float _tip = 0, _up = 2.2f;
   float _level = 0;        // where the tip of every line comes out: as the lines were found
   float _noise = 0.1f;     // of the sync tip, MHz
-  std::vector<float> _tips;  // _tip as it was for each of the last kLast lines, the latest last
+  Line _last[kLast];       // the last lines, the latest last
   int _since = 0;          // lines since track()
   int _poor = 0;           // track()s in a row that found nothing plain
   size_t _tried = 0;       // acquire() has looked as far as here

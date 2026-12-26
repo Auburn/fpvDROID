@@ -436,9 +436,21 @@ the same recordings at 20 MS/s beside them:
 | `led-7hz`, a light flashing in the picture | 91.0 % | 96.6 % | 96.4 % | 0.7 %, 0.6 % |
 
 The first had a dark band across the picture, some 80 of its 484 rows, which is gone. Recordings whose levels keep still, and
-the weak flight, came out as before. The unfolder takes some 2 % longer. What led to it: a Galaxy Tab S8+ owner's PAL
-transmitter, whose levels jump once a field by its log of a USB 3 link, and whose picture over USB 2 they call unusable.
-There is no log or recording of theirs over USB 2, so whether this was all of it is not known.
+the weak flight, came out as before or a little better, in about the same time.
+
+**Every second bank lost.** A link has to ship a bank in the 1.64 ms that the next one takes to fill. One that is a little too
+slow loses not a few banks but every second one: the chip skips a bank it cannot begin in time. A Samsung Galaxy A72 (USB 2
+only) takes 2.01 ms, 33 of the 40 MB/s, by its owner's log of v1.3.0 (2026-12-26): 305 of the 610 banks a second lost, none
+stale or with holes. Their clip of it shows it: half of the rows are refreshed in each field, 25.6 lines and a gap of as many
+by turns, across bars of black and bands of other brightness. Lost banks went into the unfolder's averages as samples of
+nothing, and field sync lines, a few among 24, were most of those that were left. Since then it goes by the lines that came,
+and by none of the field sync's. On a PAL recording with its levels made to jump once a field, as that transmitter's do, and
+every second bank dropped: 57 black rows a picture before, 2 after (the picture's own two), and brightness off by 33 of 255
+from row to row before, 3 after. The picture moves in steps, as each row is new only half of the time.
+
+Not explained: in that clip up to 4 % of the pixels in the first and the last quarter of each bank are short black or white
+dashes, 0.3 % in the middle. The same loss made from recordings has none of that, so they come with the samples. An IQ capture
+from such a phone would show how.
 
 Measured against the same signal's own frequency at 40 MS/s (samples at the wrong multiple): 0.1 % on two camera
 recordings with noise added to 10 dB; 0.2 % on a clean PAL one with an OSD, 2.8 % on that with noise added to 10 dB; 6 % in a
