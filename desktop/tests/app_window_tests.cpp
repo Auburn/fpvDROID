@@ -243,8 +243,9 @@ void use(SettingsStore &s, const std::string &name) {
   wait(0.5);
   CHECK(s.get().menu_open && !full_screen());
   key(SDLK_M), wait(0.3), move(float(w) / 2 + 9, float(h) / 2);
-  click("full screen", 2);
-  wait(0.5);
+  click("full screen", 2);  // (there, and not back with the second click; macOS takes most of a second to go there)
+  CHECK(is([](const Settings &k) { return k.fullscreen; }));
+  wait(1);
   CHECK(s.get().fullscreen && full_screen());
   key(SDLK_F11), key(SDLK_M);
   CHECK(is([](const Settings &k) { return !k.fullscreen && k.menu_open; }));

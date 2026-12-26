@@ -4,8 +4,8 @@
 # (window-...). desktop.yml tests what the app stands on, native/, by itself; desktop-release.yml puts what was built of
 # main on the releases page.
 #
-# macOS has not been tried on a Mac yet: until it has, its job may fail and the run is a good one all the same. The job
-# still ends red, with what went wrong on the run's page.
+# The Mac's job may fail, and the run is a good one all the same: GitHub does not always have a Mac free (2026-12-26:
+# none within 15 minutes). The job still ends red, with what went wrong on the run's page.
 name: desktop-app
 
 on:

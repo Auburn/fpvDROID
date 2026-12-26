@@ -301,6 +301,25 @@ bool shows(Display &d, const std::vector<uint8_t> &want, const Composition &c, c
   return o.off <= kOff;
 }
 
+// Is the window what `px` has, in all of r?
+bool has(Display &d, const std::vector<uint8_t> &px, const RectI &r) {
+  std::vector<uint8_t> got;
+  int w = 0, h = 0;
+  if (!d.read_back(got, w, h) || got.size() != px.size()) return false;
+  for (int y = r.y0; y < r.y1; y++)
+    for (size_t i = (size_t(y) * w + r.x0) * 4; i < (size_t(y) * w + r.x1) * 4; i++)
+      if (i % 4 != 3 && std::abs(int(got[i]) - int(px[i])) > kOff) return false;
+  return true;
+}
+// r of `from` into `to`, two windows of c's size
+void copy(std::vector<uint8_t> &to, const std::vector<uint8_t> &from, const RectI &part, const Composition &c) {
+  const RectI r = part.cut({0, 0, c.width, c.height});
+  for (int y = r.y0; !r.empty() && y < r.y1; y++) {
+    const size_t at = (size_t(y) * c.width + r.x0) * 4;
+    std::memcpy(&to[at], &from[at], size_t(r.width()) * 4);
+  }
+}
+
 void parts(intptr_t gpu) {
   std::string why;
   auto d = off_screen(331, 217, gpu, why);
@@ -323,12 +342,9 @@ void parts(intptr_t gpu) {
   const RectI said[] = {{70, 40, 150, 48}, {140, 44, 200, 60}, {300, 200, 900, 900}, {5, 5, 5, 90}};
   d->present(s.c, said, 4);
   std::vector<uint8_t> want = before;
-  for (int y = 0; y < s.c.height; y++)
-    for (int x = 0; x < s.c.width; x++) {
-      // the first two lie over each other, and may be drawn as the one rectangle that holds both
-      const bool drawn = (x >= 70 && x < 200 && y >= 40 && y < 60) || (x >= 300 && y >= 200);
-      if (drawn) std::memcpy(&want[(size_t(y) * s.c.width + x) * 4], &after[(size_t(y) * s.c.width + x) * 4], 4);
-    }
+  for (const RectI &r : said) copy(want, after, r, s.c);
+  // The first two lie over each other: they may be drawn as the one rectangle that holds both (Metal draws each)
+  if (has(*d, after, {75, 50, 135, 58})) copy(want, after, {70, 40, 200, 60}, s.c);
   shows(*d, want, s.c, "only the parts named are drawn");
   d->present(s.c, nullptr, 0);
   shows(*d, want, s.c, "a present of nothing changes nothing");
@@ -344,7 +360,8 @@ void parts(intptr_t gpu) {
   many.push_back({0, 0, s.c.width, 1});
   many.push_back({s.c.width - 1, 0, s.c.width, s.c.height});
   d->present(s.c, many.data(), int(many.size()));
-  shows(*d, after, s.c, "many parts");
+  for (const RectI &r : many) copy(want, after, r, s.c);
+  shows(*d, has(*d, after, {0, 0, s.c.width, s.c.height}) ? after : want, s.c, "many parts");  // (all of it, or each)
 
   // Another size: all of it is drawn, whatever is said to have changed
   CHECK(d->resize(240, 180), "resize");

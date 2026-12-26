@@ -1,5 +1,5 @@
 # What neither the app's build (android.yml) nor the decoders' (decoders.yml) compiles, on every pull request and push to
-# main: the decoders, the radio, the tools and the tests on Windows; the same less the driver of the adapter on a Mac; and
+# main: the decoders, the radio, the tools and the tests on Windows; the same less the adapter's own part on a Mac; and
 # the adapter's programs kept assembled for Windows (patches/firmware) held against their sources. The APK does not wait
 # for any of it: its workflow is one of its own.
 name: desktop
@@ -61,6 +61,9 @@ jobs:
         run: |
           cmake -S native -B build -DFPVDROID_RADIO=OFF
           cmake --build build -j "$(sysctl -n hw.ncpu)"
+      # (without those that go by the clock, as on Windows)
+      - name: Test
+        run: ctest --test-dir build -j "$(sysctl -n hw.ncpu)" --timeout 600 --output-on-failure -E '^(queue|hdz_watch)$'
 
   firmware:
     runs-on: ubuntu-24.04

@@ -652,8 +652,8 @@ void window(User &u) {
   if (away) SAME(u.frames(), frames);
   else std::printf("  the window was not put away\n");
   u.on_main([](SDL_Window *w) { SDL_RestoreWindow(w); });
-  wait(1.5);
-  CHECK(u.state()->locked && u.screen()->status().presents > 20);
+  u.until("drawn again", [&] { return u.screen()->status().presents > 20; });  // (they are counted once a second)
+  CHECK(u.state()->locked);
 }
 
 // Whether clips can be made here (on Linux they take the ffmpeg program).

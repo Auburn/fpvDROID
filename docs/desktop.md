@@ -108,8 +108,7 @@ Recording needs the `ffmpeg` program. The .deb brings it along; elsewhere instal
 2. It is not signed by a developer Apple knows, so macOS won't open it at first. Try once, then go to **System Settings →
    Privacy & Security** and press **Open Anyway**.
 
-The adapter needs no driver and no set-up. Nobody has tried fpvDROID on a Mac yet: please
-[say how it goes](https://github.com/Auburn/fpvDROID/issues).
+The adapter needs no driver and no set-up.
 
 ## Watching
 
@@ -152,7 +151,9 @@ close what lies over the picture: an overlay, a screen recorder.
 
 What it costs, on one Windows PC with simulated reception: from a strip being ready to when Windows expected it on the
 screen, about 2.3 ms on the direct path of a 240 Hz monitor, and about 19.5 ms through the desktop on a 60 Hz one. Those are
-Windows' own figures. The delay on the glass has not been measured with a camera, as the phone's has.
+Windows' own figures. On a MacBook Pro (M1 Pro, its own 120 Hz screen) with a real analog picture, from a line's samples to
+when macOS says it was on the screen: 5 to 8 ms in full screen, 17 to 19 ms in a window. The delay on the glass has not been
+measured with a camera, as the phone's has.
 
 A faster refresh rate helps on either path: if your monitor has one, set it in the system's display settings.
 
@@ -332,6 +333,10 @@ As of December 2026:
   virtual machine having it, a link that goes on losing data.
 - **Linux**: only under WSL on that PC. It builds, its tests pass, and it draws on WSL's Wayland and X11. **Not** tested: a real
   desktop (GNOME, KDE, Sway), an adapter, the set-up with its password, recording with a native ffmpeg.
-- **macOS**: nothing. It was written without a Mac, and the first machine to compile it is GitHub's.
+- **macOS**: on one MacBook Pro (M1 Pro, macOS 27), from the build folder, the adapter in a port of its own: a real analog
+  picture (NTSC, a transmitter in the same room) in a window and full screen, at 40 and 20 MS/s, with no block lost in the
+  minute and a half it ran, and recorded with Apple's encoder. HDZero from a simulated receiver. Its tests pass there. **Not**
+  tested: the downloaded .dmg and its **Open Anyway**, an older macOS, another Mac, a second monitor, HDZero off the air,
+  hours of it, a link that loses data.
 
 Reports are welcome, good ones too.
