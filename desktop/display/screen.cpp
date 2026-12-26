@@ -539,6 +539,7 @@ struct Screen::Impl {
     c.picture = c.card = layout(c.clip, _view.aspect, _view.fit, std::max(_view.scale, 0.01f));
     c.gain = _fade.gain;
     c.bright = c.gain > 0 ? _fade.bright : 1;
+    c.adjust = _adjust;
     c.ui = _ui_on && _ui_ready;
     return c;
   }
@@ -800,6 +801,7 @@ struct Screen::Impl {
   double _frame_t = 0;                      // when the latest frame came; 0: none since clear()
   double _quiet_until = 0, _hold_until = 0;
   ViewOpts _view;
+  PictureAdjust _adjust;                    // set_adjust
   Rect _stage;                              // empty: all of the window
   std::string _label;
   bool _ui_on = false, _ui_new = false;     // there is a menu; it has changed
@@ -944,6 +946,11 @@ void Screen::set_vsync(bool on) {
 
 void Screen::set_view(const ViewOpts &v) {
   _i->tell([&] { return std::exchange(_i->_view, v) != v; });
+}
+
+void Screen::set_adjust(const PictureAdjust &a) {
+  const PictureAdjust in = a.clamped();
+  _i->tell([&] { return std::exchange(_i->_adjust, in) != in; });
 }
 
 void Screen::set_stage(const Rect &stage) {

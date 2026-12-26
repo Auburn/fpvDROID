@@ -1,5 +1,8 @@
-// fpvDROID desktop: the menu's Picture tab: Vsync with the monitor's refresh rate, then what is for one kind of video only,
-// in a section each. The Android app's PicturePage.kt; its Max screen Hz is the monitor's own setting here.
+// fpvDROID desktop: the menu's Picture tab: Vsync with the monitor's refresh rate, the picture's adjustments, then what is
+// for one kind of video only, in a section each. The Android app's PicturePage.kt; its Max screen Hz is the monitor's own
+// setting here.
+#include <cmath>
+
 #include "pages.h"
 
 namespace kp::desk::pages {
@@ -31,6 +34,34 @@ void PicturePage::draw(Context &c, const Box &at) {
     }
     p.set_in(0);
   };
+
+  // the picture's adjustments: each its value under its words where it is not 0, and a double click puts it back there
+  p.line();
+  if (p.section(tr(Txt::adjustments), &_adjust)) {
+    p.set_in(16);
+    const auto adjuster = [&](Txt title, Txt detail, float lo, float PictureAdjust::*what) {
+      p.line();
+      float v = c.s.adjust.*what;
+      const long shown = std::lround(v * 100);
+      const std::string words = tr(detail) + (shown == 0 ? "" : "\n" + tr(Txt::adjust_value, {shown}));
+      if (!p.slider(tr(title), words, {lo, 1, 0, true, 0.05f}, &v).changed) return;
+      c.set([&](Settings &s) { s.adjust.*what = v; });
+      changed = true;
+    };
+    adjuster(Txt::adjust_brightness, Txt::adjust_brightness_detail, -1, &PictureAdjust::brightness);
+    adjuster(Txt::adjust_contrast, Txt::adjust_contrast_detail, -1, &PictureAdjust::contrast);
+    adjuster(Txt::adjust_saturation, Txt::adjust_saturation_detail, -1, &PictureAdjust::saturation);
+    adjuster(Txt::adjust_hue, Txt::adjust_hue_detail, -1, &PictureAdjust::hue);
+    adjuster(Txt::adjust_gamma, Txt::adjust_gamma_detail, -1, &PictureAdjust::gamma);
+    adjuster(Txt::adjust_sharpness, Txt::adjust_sharpness_detail, 0, &PictureAdjust::sharpness);
+    p.line();
+    if (p.button(tr(Txt::adjust_reset), tr(Txt::adjust_reset_detail), tr(Txt::adjust_reset_button),
+                 !c.s.adjust.neutral())) {
+      c.set([](Settings &s) { s.adjust = {}; });
+      changed = true;
+    }
+    p.set_in(0);
+  }
   section(Txt::system_analog, &_analog,
           {{Txt::comb_filter, Txt::comb_filter_detail, &Settings::comb},
            {Txt::smooth_lines, Txt::smooth_lines_detail, &Settings::smooth_lines},

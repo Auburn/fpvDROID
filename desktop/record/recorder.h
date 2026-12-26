@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/state.h"
+#include "picture_adjust.h"
 #include "video.h"
 
 namespace kp::desk {
@@ -48,6 +49,9 @@ public:
   virtual void keep(const Frame &f, PictureBuffer &storage) = 0;
   // The picture is another one from here on (another channel, the radio closed): a clip being made ends.
   virtual void feed_ends() = 0;
+  // The picture's adjustments (native/render/picture_adjust.h), drawn into the clips as the screen draws them: from the
+  // next picture made into the clip's on. Any thread.
+  virtual void set_adjust(const PictureAdjust &a) = 0;
 };
 std::unique_ptr<Recorder> make_recorder();
 

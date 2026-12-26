@@ -56,6 +56,8 @@ Settings all_changed() {
   s.comb = s.smooth_lines = s.hold_torn = s.auto_levels = s.noise_filter = s.weak_signal = false;
   s.vsync = true;
   s.osd = s.hdz_hide = false;
+  s.adjust = {.brightness = 0.25f, .contrast = -0.5f, .saturation = 0.75f, .hue = -0.125f, .gamma = 0.375f,
+              .sharpness = 0.625f};  // (each a value a float keeps as it is written)
   s.sample_rate = RateChoice::R20;
   s.diversity = DiversityChoice::Best;
   s.offset_tune = s.blind_spot_repair = false;
@@ -96,7 +98,8 @@ void nonsense_gives_the_default_or_the_nearest() {
   const Settings s =
       settings_from_text(R"({"scale": 9, "gain_db": -3, "fit": 7, "tab": 60, "menu_width": 1, "dji_model": 3,
     "band": "Q", "channel_mhz": "5769", "vsync": 1, "comb": false, "luma_comb": null, "sample_rate": "R80",
-    "diversity_mode": 2, "window_w": -5, "dvr_keep_gb": 1e300, "dvr_bitrate_bps": nan, "info_detail": "MINIMAL"})");
+    "diversity_mode": 2, "window_w": -5, "dvr_keep_gb": 1e300, "dvr_bitrate_bps": nan, "info_detail": "MINIMAL",
+    "adj_brightness": 4, "adj_hue": -2, "adj_sharpness": -0.5, "adj_gamma": "lighter"})");
   Settings want;
   want.scale = Settings::kScaleMax;
   want.gain_db = 0;
@@ -107,6 +110,7 @@ void nonsense_gives_the_default_or_the_nearest() {
   want.window_w = 1;
   want.dvr_keep_gb = 10000;
   want.info_detail = InfoDetail::Minimal;
+  want.adjust.brightness = 1, want.adjust.hue = -1;  // (sharpness 0 already, gamma unread)
   SAME(to_text(s), to_text(want));
 }
 

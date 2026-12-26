@@ -2,7 +2,8 @@
 // encoder, takes the decoder's pictures from the clip's queue in order, brings each to the clip's shape and colours
 // (clip_picture.h) and gives it to the encoder at its place in time (clip_places.h). The decode thread only swaps a
 // picture's storage for a spare (native/render/dvr_queue.h) and waits for nobody: when the encoder is behind, pictures
-// are left out and counted.
+// are left out and counted. The picture's adjustments (set_adjust) are drawn into a copy of each picture on that thread,
+// before it is brought to the clip's shape, as the screen draws them (native/render/picture_adjust.h adjust_picture).
 #include "recorder.h"
 
 #include <algorithm>
@@ -208,6 +209,10 @@ public:
 
   void stop() override { end_clip(); }
   void feed_ends() override { end_clip(); }
+  void set_adjust(const PictureAdjust &a) override {
+    std::lock_guard l(_adjust_m);
+    _adjust = adjust_terms(a);
+  }
   bool stopping() override {
     std::lock_guard l(_m);
     return _clip && (_clip->stopping.load() || _clip->ending.load());
@@ -296,6 +301,7 @@ private:
 
     ClipPlaces places(format.rate.hz());
     std::vector<uint8_t> nv12(format.bytes());
+    std::vector<uint8_t> adjusted, scratch;  // a picture with the adjustments drawn in, and what that needs
     int64_t pictures = 0;
     std::string cut;  // why it ended by itself
     for (auto look = Clock::now() + std::chrono::seconds(1); cut.empty();) {
@@ -305,7 +311,13 @@ private:
       if (changed) c.stopping.store(true);
       if (const auto *p = c.queue->front()) {
         const int64_t n = places.next(p->captured_ns);
-        picture.make(p->rgbx->data(), c.spec.osd ? p->layer : nullptr, nv12.data());
+        const uint8_t *rgbx = p->rgbx->data();
+        if (const AdjustTerms t = adjust(); t.on) {  // (the queue's picture stays as it was: it is the decoder's spare next)
+          adjusted.assign(p->rgbx->begin(), p->rgbx->end());
+          adjust_picture(t, adjusted.data(), in.width, in.height, scratch);
+          rgbx = adjusted.data();
+        }
+        picture.make(rgbx, c.spec.osd ? p->layer : nullptr, nv12.data());
         c.queue->release();
         if (encoder->frame(nv12.data(), n)) pictures++;
         else cut = tr(Txt::dvr_encoder_refused);
@@ -360,6 +372,12 @@ private:
   std::mutex _gate;
   Clip *_begun = nullptr;  // begun and not ended yet, taking pictures or not
   std::atomic<Clip *> _taking{nullptr};
+  std::mutex _adjust_m;  // for the next; a clip's worker takes it once a picture
+  AdjustTerms _adjust;   // set_adjust's
+  AdjustTerms adjust() {
+    std::lock_guard l(_adjust_m);
+    return _adjust;
+  }
 };
 
 }  // namespace

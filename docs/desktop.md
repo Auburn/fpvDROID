@@ -168,6 +168,9 @@ program does it. The DVR tab says which encoder is in use.
 If fpvDROID crashes while it records, the clip up to then is kept, and after a power cut as much of it as was on the disk
 already. It is among the others once fpvDROID has been started again. On a Mac it is lost.
 
+The picture's adjustments (**Picture → Adjustments**: brightness, contrast, saturation, hue, gamma, sharpness) are in the
+clips as they are on the screen, as on a phone.
+
 ## When something goes wrong
 
 The line at the top of the menu says what is wrong and what to do about it. Beyond that:
@@ -270,7 +273,8 @@ Each folder in it is a library:
   words. The Android app's Kotlin, written again in C++, on a thread of its own.
 - `display/`: the picture on the screen. A render thread takes the decoder's strips and presents each as it comes, through
   Direct3D 11, Metal, or OpenGL ES on Wayland and X11. The menu is one more image in the same pass, so nothing lies over the
-  window that would cost it the direct path.
+  window that would cost it the direct path. The picture's adjustments are made in the same pass, after the decoder, with the
+  phone's numbers (`native/render/picture_adjust.h`); `reference.cpp` is what each way of drawing is tested against.
 - `ui/`: the menu, laid out by Dear ImGui and drawn by the processor into that image.
 - `record/`: the DVR, on Media Foundation, AVFoundation or the ffmpeg program.
 - `platform/`: what each system does its own way: folders, the log, thread priorities, the adapters on the bus and their

@@ -139,6 +139,8 @@ void NativeEngine::set_picture(const Settings &s) {
   _i->radio.set_osd_shown(s.osd);
   _i->radio.set_hdz_hide(s.hdz_hide);
   _i->screen.set_vsync(s.vsync);
+  _i->screen.set_adjust(s.adjust);  // (the picture's adjustments: on the screen and in the clips)
+  _i->recorder.set_adjust(s.adjust);
 }
 
 void NativeEngine::set_view(const Settings &s) {

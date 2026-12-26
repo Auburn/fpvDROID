@@ -29,6 +29,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -91,6 +92,10 @@ cbuffer Scene : register(b0) {
   float u_pic_level, u_card_level;
   uint u_pic_cubic, u_card_cubic;
   uint u_layer, u_ui;
+  // the picture's adjustments (native/render/picture_adjust.h AdjustTerms): the matrix's rows, then offset, power,
+  // sharpen, and on (0 or 1)
+  float4 u_adj_r0, u_adj_r1, u_adj_r2;
+  float4 u_adj;
 };
 Texture2D t_pic : register(t0);
 Texture2D t_card : register(t1);
@@ -125,6 +130,21 @@ float3 cubic(Texture2D t, float2 uv, float2 size) {
 
 bool within(float2 at, float4 box) { return all(at >= box.xy) && all(at < box.zw); }
 
+// picture_adjust.h adjust_pixel; around: the mean of the four beside, read only when sharpened
+float3 adjusted(float3 c, float2 uv) {
+  float2 t = 1.0 / u_pic_size;
+  [branch] if (u_adj.z > 0) {
+    float3 around = 0.25 * (t_pic.SampleLevel(s_linear, uv - float2(t.x, 0), 0).rgb +
+                            t_pic.SampleLevel(s_linear, uv + float2(t.x, 0), 0).rgb +
+                            t_pic.SampleLevel(s_linear, uv - float2(0, t.y), 0).rgb +
+                            t_pic.SampleLevel(s_linear, uv + float2(0, t.y), 0).rgb);
+    c += u_adj.z * (c - around);
+  }
+  c = saturate(float3(dot(u_adj_r0.xyz, c), dot(u_adj_r1.xyz, c), dot(u_adj_r2.xyz, c)) + u_adj.x);
+  [branch] if (u_adj.y != 1) c = pow(c, u_adj.y);
+  return c;
+}
+
 float4 ps(float4 pos : SV_Position) : SV_Target {
   float2 at = pos.xy;  // the pixel's middle
   float4 over = 0;
@@ -143,6 +163,7 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
       float3 p;
       [branch] if (u_pic_cubic) p = cubic(t_pic, uv, u_pic_size);
       else p = t_pic.SampleLevel(s_linear, uv, 0).rgb;
+      [branch] if (u_adj.w != 0) p = adjusted(p, uv);
       [branch] if (u_layer) {
         float4 l = t_layer.SampleLevel(s_linear, uv, 0);
         p = p * (1 - l.a) + l.rgb;
@@ -159,9 +180,12 @@ struct Scene {  // the shader's
   float pic_size[2], card_size[2];
   float pic_level, card_level;
   uint32_t pic_cubic, card_cubic, layer, ui;
-  uint32_t pad[2];
+  uint32_t pad[2];      // (a float4 starts at a multiple of 16 bytes)
+  float adj_r[3][4];    // the adjustments' matrix by rows, the fourth of each unused
+  float adj[4];         // offset, power, sharpen, on
 };
 static_assert(sizeof(Scene) % 16 == 0);
+static_assert(offsetof(Scene, adj_r) == 112 && sizeof(Scene) == 176);
 
 // ---- an image on the GPU ----
 struct Texture {
@@ -694,6 +718,11 @@ void D3d11Display::draw(const Composition &c, const std::vector<RectI> &parts) {
   if (place(_card, c.card, s.card, s.card_in, s.card_size, s.card_cubic)) s.card_level = 1 - gain;
   s.layer = _layer && _layer_tex;
   s.ui = c.ui && _ui;
+  if (const AdjustTerms t = adjust_terms(c.adjust); t.on) {
+    for (int r = 0; r < 3; r++)
+      for (int k = 0; k < 3; k++) s.adj_r[r][k] = t.m[k * 3 + r];
+    s.adj[0] = t.offset, s.adj[1] = t.power, s.adj[2] = t.sharpen, s.adj[3] = 1;
+  }
   if (!_scene_set || std::memcmp(&s, &_scene_now, sizeof s) != 0) {
     _ctx->UpdateSubresource(_scene.Get(), 0, nullptr, &s, 0, 0);
     _scene_now = s;

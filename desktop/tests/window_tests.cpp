@@ -280,6 +280,7 @@ struct NoClips final : Recorder {
   bool making() override { return false; }
   void keep(const kp::Frame &, kp::PictureBuffer &) override {}
   void feed_ends() override {}
+  void set_adjust(const kp::PictureAdjust &) override {}
 };
 
 // (at a place on the bus where no adapter is, so that one that is plugged in is left alone)

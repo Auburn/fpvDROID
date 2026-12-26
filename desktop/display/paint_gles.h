@@ -11,6 +11,7 @@
 
 #include "display.h"
 #include "layer_texture.h"
+#include "picture_adjust_gl.h"
 
 namespace kp::desk {
 
@@ -38,6 +39,7 @@ private:
   struct Uniforms {
     GLint height, clip, picture, card, levels, cubic, over;
   } _at{};
+  AdjustUniforms _adjust;
   GLuint _program = 0;
   Image _picture, _card, _ui;
   std::shared_ptr<const PictureLayer> _layer;

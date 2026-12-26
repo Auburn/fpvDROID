@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "picture_adjust.h"
 
 namespace kp::desk {
 
@@ -38,6 +39,7 @@ struct Settings {
   bool comb = true, smooth_lines = true, hold_torn = true, auto_levels = true, noise_filter = true, weak_signal = true;
   bool vsync = false;                   // each picture shown whole; off: in strips as it is decoded, torn
   bool osd = true, hdz_hide = true;
+  PictureAdjust adjust;                 // the picture's adjustments: each -1..1, sharpness 0..1, 0 as it came
   // signal
   RateChoice sample_rate = RateChoice::Auto;
   DiversityChoice diversity = DiversityChoice::Combine;

@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -72,6 +73,10 @@ struct Scene {
   float pic_level, card_level;
   uint pic_cubic, card_cubic;
   uint with_layer, with_ui;
+  // the picture's adjustments (native/render/picture_adjust.h AdjustTerms): the matrix's rows, then offset, power,
+  // sharpen, and on (0 or 1)
+  float4 adj_r0, adj_r1, adj_r2;
+  float4 adj;
 };
 
 struct Corner {
@@ -113,6 +118,21 @@ static float3 image(texture2d<float> t, float2 uv, float2 size, bool enlarged) {
 
 static bool within(float2 at, float4 box) { return all(at >= box.xy) && all(at < box.zw); }
 
+// picture_adjust.h adjust_pixel; the mean of the four beside is read only when sharpened
+static float3 adjusted(constant Scene &s, texture2d<float> t, float3 c, float2 uv) {
+  if (s.adj.z > 0.0) {
+    const float2 d = 1.0 / s.pic_size;
+    const float3 around = 0.25 * (t.sample(smooth_sampler, uv - float2(d.x, 0.0), level(0)).rgb +
+                                  t.sample(smooth_sampler, uv + float2(d.x, 0.0), level(0)).rgb +
+                                  t.sample(smooth_sampler, uv - float2(0.0, d.y), level(0)).rgb +
+                                  t.sample(smooth_sampler, uv + float2(0.0, d.y), level(0)).rgb);
+    c += s.adj.z * (c - around);
+  }
+  c = saturate(float3(dot(s.adj_r0.xyz, c), dot(s.adj_r1.xyz, c), dot(s.adj_r2.xyz, c)) + s.adj.x);
+  if (s.adj.y != 1.0) c = powr(c, float3(s.adj.y));
+  return c;
+}
+
 fragment float4 composed(Corner in [[stage_in]], constant Scene &s [[buffer(0)]],
                          texture2d<float> pic [[texture(0)]], texture2d<float> card [[texture(1)]],
                          texture2d<float> over_pic [[texture(2)]], texture2d<float> ui [[texture(3)]]) {
@@ -129,6 +149,7 @@ fragment float4 composed(Corner in [[stage_in]], constant Scene &s [[buffer(0)]]
     if (s.pic_level > 0.0 && within(at, s.pic_in)) {
       const float2 uv = (at - s.pic.xy) * s.pic.zw;
       float3 p = image(pic, uv, s.pic_size, s.pic_cubic != 0);
+      if (s.adj.w != 0.0) p = adjusted(s, pic, p, uv);
       if (s.with_layer != 0) {
         const float4 l = over_pic.sample(smooth_sampler, uv, level(0));
         p = p * (1.0 - l.a) + l.rgb;
@@ -145,8 +166,11 @@ struct alignas(16) Scene {  // the shader's, member for member
   float pic_size[2], card_size[2];
   float pic_level = 0, card_level = 0;
   uint32_t pic_cubic = 0, card_cubic = 0, with_layer = 0, with_ui = 0;
+  uint32_t pad[2] = {};      // (a float4 starts at a multiple of 16 bytes)
+  float adj_r[3][4] = {};    // the adjustments' matrix by rows, the fourth of each unused
+  float adj[4] = {};         // offset, power, sharpen, on
 };
-static_assert(sizeof(Scene) == 112);
+static_assert(sizeof(Scene) == 176 && offsetof(Scene, adj_r) == 112);
 
 // ---- what others' threads say ----
 // Metal's (a command buffer is done, a drawable was shown) and the main thread (the window). It outlives the display: a
@@ -596,6 +620,11 @@ Scene MetalDisplay::scene_of(const Composition &c) const {
   if (place(_card, c.card, s.card, s.card_in, s.card_size, s.card_cubic)) s.card_level = 1 - gain;
   s.with_layer = _over && _over_picture.tex;
   s.with_ui = c.ui && _ui.tex;
+  if (const AdjustTerms t = adjust_terms(c.adjust); t.on) {
+    for (int r = 0; r < 3; r++)
+      for (int k = 0; k < 3; k++) s.adj_r[r][k] = t.m[k * 3 + r];
+    s.adj[0] = t.offset, s.adj[1] = t.power, s.adj[2] = t.sharpen, s.adj[3] = 1;
+  }
   return s;
 }
 
