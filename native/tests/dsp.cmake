@@ -39,6 +39,8 @@ kp_test(unfold CASES)
 # the front end's demod() half and its channel filter: what the discriminator reads at 20 and at 40 MS/s, and a stream cut
 # into calls of any length; and a weak signal's carrier followed
 kp_test(demod)
+# Composite FM audio subcarrier decoding and the pre-video-filter IQ tap.
+kp_test(audio CASES)
 kp_test(carrier_track CASES)
 # the decoder's parts by themselves: its colour reference, on bursts the test makes; the cells a noisy signal's colour is
 # drawn in; how evenly its lines lie; the levels a noisy signal's lines are drawn against; the picture's black and white
