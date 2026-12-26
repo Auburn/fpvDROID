@@ -249,7 +249,7 @@ void Menu::Impl::body(Context &c, const Box &at) {
   card(all);
   const Box page = all.in(dp(1));
   switch (tab) {
-    case Tab::Channel: return channel.draw(c, page);
+    case Tab::Channel: return channel.draw(c, page, whole);
     case Tab::Spectrum: return spectrum.draw(c, page, whole);
     case Tab::View: return view.draw(c, page);
     case Tab::Picture: return picture.draw(c, page);

@@ -68,7 +68,7 @@ private:
     _page.lpCallbackData = reinterpret_cast<LONG_PTR>(this);
   }
   void ask() {
-    page(At::Asks, tr(Txt::give_back_confirm_title), tr(Txt::give_back_confirm));
+    page(At::Asks, tr(Txt::give_back_confirm_title), tr(Txt::give_back_driver_confirm));
     _give = driver::wide(tr(Txt::give_back_button));
     _button = {kGive, _give.c_str()};
     _page.pButtons = &_button;

@@ -354,8 +354,14 @@ Box Page::take(float height) {
   return b;
 }
 
+namespace {
+float line_height() { return std::max(1.f, std::floor(dp_exact(1))); }
+}  // namespace
+
+void Page::to_foot(float high, float whole) { _y = std::max(_y, std::floor(_at.y + whole - _pad_y - high)); }
+
 void Page::line() {
-  const float h = std::max(1.f, std::floor(dp_exact(1)));
+  const float h = line_height();
   fill({_at.x + _inset, _y, _at.w - _inset, h}, 0, skin::kLine);
   _y += h;
 }
@@ -371,9 +377,13 @@ void Page::to_top() {
   s.at = s.to = 0;
 }
 
-Page::RowPlace Page::lay_row(std::string_view title, std::string_view detail, float control_w, float control_h,
-                             bool enabled, float least_detail) {
-  const float gap = dp(20), cw = dp(control_w), ch = dp(control_h), pad = dp(9), full = width();
+namespace {
+constexpr float kRowPad = 9;
+}  // namespace
+
+Page::RowSize Page::row_size(std::string_view title, std::string_view detail, float control_w, float control_h,
+                             float least_detail) const {
+  const float gap = dp(20), cw = dp(control_w), ch = dp(control_h), pad = dp(kRowPad), full = width();
   const bool below = control_w > 100 && full - cw - gap < dp(160);  // too little room beside it for words
   const float words_w = below || control_w == 0 ? full : full - cw - gap;
   const float title_h = wrapped_height(title, kTitle, words_w, 1),
@@ -381,7 +391,14 @@ Page::RowPlace Page::lay_row(std::string_view title, std::string_view detail, fl
   const float words_h = title_h + (detail.empty() ? 0 : dp(4) + detail_h);
   const float h =
       below ? pad + words_h + dp(10) + ch + pad + dp(3) : std::max({words_h + 2 * pad, ch + 2 * pad, dp(56)});
-  const Box all{_at.x + _inset, _y, full, std::round(h)};
+  return {below, words_w, title_h, words_h, std::round(h)};
+}
+
+Page::RowPlace Page::lay_row(std::string_view title, std::string_view detail, float control_w, float control_h,
+                             bool enabled, float least_detail) {
+  const auto [below, words_w, title_h, words_h, high] = row_size(title, detail, control_w, control_h, least_detail);
+  const float cw = dp(control_w), ch = dp(control_h), pad = dp(kRowPad), full = width();
+  const Box all{_at.x + _inset, _y, full, high};
   _row_top = _y;
   _y += all.h;
   if (_shown_rows > 0 && --_shown_rows == 0) _shown_to = _y;
@@ -629,6 +646,10 @@ bool Page::button(std::string_view title, std::string_view detail, std::string_v
   Box at = lay_row(title, detail, w, kPillHeight, true, least_detail).control;
   at = at.right_part(std::min(at.w, pill_width(words)));
   return pill(title, at, words, enabled);
+}
+
+float Page::button_height(std::string_view title, std::string_view detail, std::string_view words) const {
+  return line_height() + row_size(title, detail, pill_width(words) / core().scale, kPillHeight, 0).high;
 }
 
 bool text_button(std::string_view id, const Box &at, std::string_view words, Colour c, Align align) {

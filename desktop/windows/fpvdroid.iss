@@ -47,7 +47,7 @@ Source: "{#From}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\fpvDROID"; Filename: "{app}\fpvdroid.exe"
 ; (shell/give_back.h. With "fpvDROID" in its name, a search for that finds it)
-Name: "{autoprograms}\Give the adapter back to Wi-Fi (fpvDROID)"; Filename: "{app}\fpvdroid.exe"; Parameters: "--give-back"; Comment: "Undoes the adapter's set-up for fpvDROID"
+Name: "{autoprograms}\Give the adapter back to Wi-Fi (fpvDROID)"; Filename: "{app}\fpvdroid.exe"; Parameters: "--give-back"; Comment: "Removes fpvDROID's driver for the adapter"
 Name: "{autodesktop}\fpvDROID"; Filename: "{app}\fpvdroid.exe"; Tasks: desktopicon
 
 [Run]

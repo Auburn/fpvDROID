@@ -34,6 +34,15 @@ bool button(Page &p, const std::string &title, const std::string &detail, const 
   return pressed;
 }
 
+bool button_at_foot(Page &p, float whole, const std::string &title, const std::string &detail,
+                    const std::string &words) {
+  // (broken into lines here, as button() will: a line it is given fits, and is left as it is)
+  const std::string lines = in_lines(detail, kDetail, words_room(p, pill_width(words)) - 1);
+  p.to_foot(p.button_height(title, lines, words), whole);
+  p.line();
+  return button(p, title, lines, words);
+}
+
 std::string hint(const std::string &what, Txt keys) {
 #ifdef __APPLE__
   const char *held = raw(Txt::key_cmd);

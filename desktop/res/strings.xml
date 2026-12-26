@@ -146,8 +146,8 @@
     <string name="status_setting_up">Setting up the adapter</string>
     <string name="status_setting_up_detail">Allow it when the system asks. This takes a few seconds.</string>
     <!-- in the menu's card for it, after what is missing (status_driver_detail, status_access_detail): what will happen -->
-    <string name="setup_driver_what">Windows will ask for your permission. After that the adapter is no longer a Wi-Fi adapter, until you give it back under Signal.</string>
-    <string name="setup_access_what">The system will ask for the administrator\'s password. After that the adapter is no longer a Wi-Fi adapter, until you give it back under Signal.</string>
+    <string name="setup_driver_what">Windows will ask for your permission. After that the adapter is no longer a Wi-Fi adapter, until you give it back under Channel.</string>
+    <string name="setup_access_what">The system will ask for the administrator\'s password. After that the adapter is no longer a Wi-Fi adapter, until you give it back under Channel.</string>
     <!-- on the card's button while it is being done -->
     <string name="setup_busy">Setting up</string>
     <!-- %1$s: why: one of those below, or the system's own words -->
@@ -158,12 +158,14 @@
     <string name="setup_too_long">it took too long</string>
     <!-- done, but for what the system does only as it starts -->
     <string name="setup_restart">restart the computer to finish</string>
-    <!-- the set-up undone -->
+    <!-- the set-up undone: what of fpvDROID's goes, on Windows a driver, on Linux a rule -->
     <string name="give_back">Use the adapter for Wi-Fi</string>
-    <string name="give_back_detail">Undoes the set-up, so that the computer can use it for Wi-Fi again</string>
+    <string name="give_back_driver_detail">Removes fpvDROID\'s driver, so that it is a normal Wi-Fi adapter again</string>
+    <string name="give_back_rule_detail">Removes fpvDROID\'s rule for it, so that it is a normal Wi-Fi adapter again</string>
     <string name="give_back_button">Give back</string>
     <string name="give_back_confirm_title">Give the adapter back to Wi-Fi?</string>
-    <string name="give_back_confirm">fpvDROID can\'t use it after that, until it is set up again.</string>
+    <string name="give_back_driver_confirm">This removes fpvDROID\'s driver for it. fpvDROID can\'t use the adapter after that, until you install the driver again.</string>
+    <string name="give_back_rule_confirm">This removes fpvDROID\'s rule for it. fpvDROID can\'t use the adapter after that, until you add the rule again.</string>
     <!-- what came of it: with the adapter plugged in, with none, and where a restart is needed -->
     <string name="give_back_done">The adapter is a Wi-Fi adapter again. If the computer doesn\'t see it, unplug it and plug it back in</string>
     <string name="give_back_done_away">The next time the adapter is plugged in, it is a Wi-Fi adapter again</string>
@@ -175,7 +177,7 @@
     <!-- Windows: the Start menu's "Give the adapter back to Wi-Fi", which asks the question above in a box of its own. While
          it is being done, with status_setting_up_detail; where the app is open; and where there is nothing to do -->
     <string name="give_back_busy">Giving the adapter back to Wi-Fi</string>
-    <string name="give_back_app_open">fpvDROID is open. Give the adapter back there, under Signal, or close it and try again.</string>
+    <string name="give_back_app_open">fpvDROID is open. Give the adapter back there, under Channel, or close it and try again.</string>
     <string name="give_back_nothing">fpvDROID\'s driver is not on this computer: there is nothing to give back. If the adapter doesn\'t work for Wi-Fi, plug it in and try this again.</string>
 
     <!-- ======================================================================== Spectrum tab -->

@@ -55,10 +55,10 @@ it, and removes it from the PC's trusted ones again when the driver is in.
 
 ### Using the adapter for Wi-Fi again
 
-Any one of these undoes it, with the adapter plugged in or not:
+Any one of these removes fpvDROID's driver again, with the adapter plugged in or not:
 
 - In the Start menu, **Give the adapter back to Wi-Fi (fpvDROID)**. Close fpvDROID first.
-- In fpvDROID, **Give back** under **Signal → Use the adapter for Wi-Fi**.
+- In fpvDROID, **Give back** at the foot of the Channel tab.
 - Uninstalling fpvDROID, which asks. If you say no there, the driver stays.
 
 Windows asks for your permission each time. With the zip there is only the second way: use it before you delete the folder.
@@ -95,8 +95,8 @@ sudo lib/fpvdroid/fpvdroid-setup-adapter install    # remove: undoes it. status:
 
 The set-up is two files: a udev rule that lets whoever sits at the computer open the adapter
 (`/etc/udev/rules.d/70-fpvdroid.rules`), and a list that keeps the kernel's RTL8812BU Wi-Fi drivers from taking it
-(`/etc/modprobe.d/fpvdroid.conf`). The adapter is **no Wi-Fi adapter any more** until you press **Give back** under
-**Signal → Use the adapter for Wi-Fi**. Those drivers go by the chip, so the same goes for every other Wi-Fi stick that has
+(`/etc/modprobe.d/fpvdroid.conf`). The adapter is **no Wi-Fi adapter any more** until you press **Give back** at
+the foot of the Channel tab. Those drivers go by the chip, so the same goes for every other Wi-Fi stick that has
 it, also one fpvDROID can't use. If the computer is on a network through one of them, nothing is changed and the set-up says
 so.
 

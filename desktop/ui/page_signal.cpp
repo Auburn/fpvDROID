@@ -38,20 +38,6 @@ void adapter_row(Page &p, Context &c) {
              });
 }
 
-// The way back from the set-up of the adapter, with one plugged in or without: whoever wants their Wi-Fi back may have
-// put it away. A Mac needs no set-up.
-void give_back_row(Page &p, Context &c) {
-#ifdef __APPLE__
-  (void)p, (void)c;
-#else
-  if (!c.state.can_give_back) return;
-  p.line();
-  if (button(p, tr(Txt::give_back), tr(Txt::give_back_detail), tr(Txt::give_back_button)))
-    ask_confirm(tr(Txt::give_back_confirm_title), tr(Txt::give_back_confirm), tr(Txt::give_back_button),
-                [on = &c.on] { on->give_adapter_back(); });
-#endif
-}
-
 // How the picture gets to the monitor. That is not known for some seconds after each change of the window: the row stays
 // all the same, as high as the longest of its texts, so that what is under it does not move away from the pointer.
 void picture_path_row(Page &p, const Context &c) {
@@ -118,7 +104,6 @@ void SignalPage::draw(Context &c, const Box &at) {
   }
 
   adapter_row(p, c);
-  give_back_row(p, c);
   picture_path_row(p, c);
   p.line();
   p.gap(14);

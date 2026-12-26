@@ -122,6 +122,9 @@ public:
   float width() const { return _at.w - _inset; }  // in pixels
   float y() const { return _y; }                  // where the next row will be
   void line();                                    // the hairline between two settings
+  // The next `high` pixels of it are at the foot of a page `whole` pixels high, if there is room for them there under what
+  // came before. (As high as this one is seen, or higher: then it is rolled to them.)
+  void to_foot(float high, float whole);
   void set_in(float by);                          // the rows from here on start that far in (a section's; 0: no more)
   void words(std::string_view w, Type t = kDetail, Colour c = skin::kText2, float gap = 3);
 
@@ -137,6 +140,8 @@ public:
   // least_w, least_detail (px): room for a wider button and a longer detail than these, for a row that will have them
   bool button(std::string_view title, std::string_view detail, std::string_view words, bool enabled = true,
               float least_w = 0, float least_detail = 0);
+  // ... and how high its row is, with a line() over it (px)
+  float button_height(std::string_view title, std::string_view detail, std::string_view words) const;
   // A heading that shows and hides the rows after it: `if (page.section(title, &open)) { rows }`. As they appear they are
   // scrolled into view, but never so far that the heading leaves at the top.
   bool section(std::string_view title, bool *open, std::string_view detail = {});
@@ -150,6 +155,12 @@ private:
   struct RowPlace {
     Box all, control;
   };
+  struct RowSize {
+    bool below;  // the control, under the words
+    float words_w, title_h, words_h, high;
+  };
+  RowSize row_size(std::string_view title, std::string_view detail, float control_w, float control_h,
+                   float least_detail) const;
   RowPlace lay_row(std::string_view title, std::string_view detail, float control_w, float control_h, bool enabled,
                    float least_detail = 0);
   Box _view, _at;       // what is seen of it; the column's sides, and where it would begin unscrolled

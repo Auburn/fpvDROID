@@ -67,7 +67,7 @@ constexpr int kGive = 100;
 void the_box() {
   OneApp one("fpvdroid_give_back_tests");
   CHECK(one.first());
-  const std::string asks = tr(Txt::give_back_confirm), works = tr(Txt::status_setting_up_detail);
+  const std::string asks = tr(Txt::give_back_driver_confirm), works = tr(Txt::status_setting_up_detail);
   using Said = std::vector<std::string>;
 
   // No is no

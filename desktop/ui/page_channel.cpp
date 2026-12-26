@@ -1,9 +1,11 @@
 // fpvDROID desktop: the menu's Channel tab: what the channel is watched as (analog video, HDZero), the band, a tile for
 // each of its channels, and Scan with what it found. The Android app's MenuView.kt (buildChannelPage) and BandPickers.kt.
+// At its foot the adapter is given back to Wi-Fi, which a phone has no need of.
 #include <algorithm>
 #include <cmath>
 
 #include "app/status_words.h"
+#include "dialogs.h"
 #include "pages.h"
 
 namespace kp::desk::pages {
@@ -60,9 +62,28 @@ std::string found_words(const Found &f) {
   return s + kSep + tr(Txt::status_db, {static_cast<double>(f.snr_db)});
 }
 int bars_of(const Found &f) { return std::max(bars_for(f.snr_db), 1); }
+
+// The way back from the set-up of the adapter, with one plugged in or without: whoever wants their Wi-Fi back may have
+// put it away. A Mac needs no set-up.
+void give_back_row(Page &p, Context &c, float high) {
+#ifdef __APPLE__
+  (void)p, (void)c, (void)high;
+#else
+#ifdef _WIN32
+  constexpr Txt kRowSays = Txt::give_back_driver_detail, kAsks = Txt::give_back_driver_confirm;
+#else
+  constexpr Txt kRowSays = Txt::give_back_rule_detail, kAsks = Txt::give_back_rule_confirm;
+#endif
+  if (!c.state.can_give_back) return;
+  p.gap(16);
+  if (button_at_foot(p, high, tr(Txt::give_back), tr(kRowSays), tr(Txt::give_back_button)))
+    ask_confirm(tr(Txt::give_back_confirm_title), tr(kAsks), tr(Txt::give_back_button),
+                [on = &c.on] { on->give_adapter_back(); });
+#endif
+}
 }  // namespace
 
-void ChannelPage::draw(Context &c, const Box &at) {
+void ChannelPage::draw(Context &c, const Box &at, float high) {
   Page p("channel", at, page_pad(at));
   // Nothing to tune otherwise. The strongest first.
   std::vector<Found> found;
@@ -86,10 +107,10 @@ void ChannelPage::draw(Context &c, const Box &at) {
   constexpr int kPerRow = 4;
   const std::vector<Channel> list = c.s.hdzero ? channels(hdz_band_of(c.s.band)) : channels(c.s.band);
   const float across = p.width() / dp_exact(1) / kPerRow;
-  const float high = std::clamp(std::round(across * 0.62f), 56.f, 76.f);
+  const float tile = std::clamp(std::round(across * 0.62f), 56.f, 76.f);
   for (size_t from = 0; from < list.size(); from += kPerRow) {
     if (from) p.gap(8);
-    const Box line = p.take(high);
+    const Box line = p.take(tile);
     for (size_t i = from; i < std::min(from + kPerRow, list.size()); i++) {
       const Channel &ch = list[i];
       const Found *seen = nullptr;
@@ -136,6 +157,7 @@ void ChannelPage::draw(Context &c, const Box &at) {
     }
     tooltip(found_words(f));
   }
+  give_back_row(p, c, high);
 }
 
 }  // namespace kp::desk::pages

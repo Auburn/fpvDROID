@@ -845,7 +845,12 @@ void the_adapters() {
   d.click(Txt::adapter), d.click("row", 0.5f, 0);
   SAME(d.s().adapter, std::string());
   SAME(d.took(), Calls{"pick adapter"});
+}
+
 #ifndef __APPLE__
+void the_adapter_is_given_back() {
+  Stand d;
+  d.settle();
   d.click(Txt::give_back);
   d.click("cancel");
   SAME(d.took(), Calls{});
@@ -862,8 +867,62 @@ void the_adapters() {
   d.state.can_give_back = false;
   d.settle();
   CHECK(!d.find(Txt::give_back));
-#endif
 }
+
+// It is the last thing on the Channel tab, at the foot of the window, and stays there while a scan finds more and more;
+// where the window is too low for that it comes after what was found, and can be rolled to.
+void giving_back_is_at_the_foot_of_the_channel_tab() {
+  const std::vector<Found> all = {{5917, "R8", 27, "NTSC", false}, {5880, "R7", 22, "720p60", true},
+                                  {5769, "R4", 18, "PAL", false},  {5658, "R1", 9, "NTSC", false},
+                                  {5752, "", 8, "NTSC", false}};
+  const auto under_the_rest = [](const Stand &d) {
+    const Core::Control *const row = d.find(Txt::give_back), *const tab = d.find(Txt::tab_dvr);
+    if (!row) return false;
+    for (const Core::Control &c : d.controls)
+      if (&c > tab && &c != row && c.id != "##scroll" && c.id != "edge" && c.x < d.s().menu_width * d.scale &&
+          c.y + c.h > row->y)
+        return false;
+    return true;
+  };
+  for (const float scale : {1.f, 1.25f, 1.5f})
+    for (const float width : {380.f, 440.f, 520.f, 640.f})
+      for (const bool hdzero : {false, true}) {
+        Stand d(Tab::Channel, 1280, 800, scale);
+        d.set([&](Settings &s) { s.menu_width = width, s.hdzero = hdzero; });
+        d.settle();
+        const Core::Control *row = d.find(Txt::give_back);
+        CHECK(row);
+        if (!row) continue;
+        const float y = row->y;
+        // (what is under its button is the row's own padding and the page's, and the panel's edge)
+        CHECK(y + row->h > static_cast<float>(d.h) - 60 * scale && y + row->h < static_cast<float>(d.h));
+        CHECK(!d.find("##scroll"));
+        for (size_t n = 1; n <= all.size(); n++) {
+          d.state.found = {all.begin(), all.begin() + static_cast<long>(n)};
+          d.settle();
+          SAME(d.find(Txt::give_back)->y, y);
+          CHECK(under_the_rest(d) && !d.find("##scroll"));
+        }
+        // another band has more or fewer rows of channels
+        d.segment(hdzero ? "HDZero band" : "band", 1, hdzero ? 2 : 6);
+        SAME(d.find(Txt::give_back)->y, y);
+        CHECK(under_the_rest(d));
+      }
+  for (const int height : {400, 480, 560}) {
+    Stand d(Tab::Channel, 900, height);
+    d.state.found = all;
+    d.settle();
+    CHECK(under_the_rest(d));
+    d.click(Txt::give_back);
+    CHECK(d.host.dialog_open());
+    d.click("yes");
+    SAME(d.took(), Calls{"give back"});
+  }
+  Stand signal(Tab::Signal);
+  signal.settle();
+  CHECK(!signal.find(Txt::give_back));
+}
+#endif
 
 void the_developer_options() {
   Stand d(Tab::Signal);
@@ -1558,6 +1617,10 @@ int main(int argc, char **argv) {
       {"the_tabs_stay_whatever_the_status_says", the_tabs_stay_whatever_the_status_says},
       {"what_is_said_of_other_programs_fits", what_is_said_of_other_programs_fits},
       {"the_adapters", the_adapters},
+#ifndef __APPLE__
+      {"the_adapter_is_given_back", the_adapter_is_given_back},
+      {"giving_back_is_at_the_foot_of_the_channel_tab", giving_back_is_at_the_foot_of_the_channel_tab},
+#endif
       {"the_developer_options", the_developer_options},
       {"the_developer_rows_stay_where_they_are", the_developer_rows_stay_where_they_are},
       {"the_dvr_tab", the_dvr_tab},

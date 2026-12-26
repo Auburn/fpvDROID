@@ -58,6 +58,10 @@ struct Says {
 };
 bool button(ui::Page &p, const std::string &title, const std::string &detail, const std::string &words,
             bool enabled = true, const Says &others = {});
+// One at the foot of a page `whole` pixels high, with a line over it. What comes and goes above it does not move it, unless
+// the page is full.
+bool button_at_foot(ui::Page &p, float whole, const std::string &title, const std::string &detail,
+                    const std::string &words);
 
 // "Stop recording", and under it its keys: "Ctrl+R"
 std::string hint(Txt what, Txt keys);
@@ -107,7 +111,8 @@ struct Head {
 
 class ChannelPage {
 public:
-  void draw(Context &c, const ui::Box &at);
+  // high: of the page, also while a card takes some of `at`: what is at the page's foot stays where it is
+  void draw(Context &c, const ui::Box &at, float high);
 };
 
 class SpectrumPage {
