@@ -22,6 +22,7 @@
     <string name="tab_view">View</string>
     <string name="tab_picture">Picture</string>
     <string name="tab_signal">Signal</string>
+    <string name="tab_audio">Audio</string>
     <string name="tab_dvr">DVR</string>
 
     <!-- the button over the picture, after a tap on it with the menu closed -->
@@ -173,6 +174,10 @@
     <string name="hdzero_hide_detail">Corrupted video blocks are repaired to fit the picture around them, or show the previous frame. Off saves processing</string>
 
     <!-- ======================================================================== Signal tab -->
+    <string name="audio_enabled">Audio</string>
+    <string name="audio_enabled_detail">Play analogue VTX audio recovered from the received video signal (6.0/6.5 MHz subcarrier).</string>
+    <string name="audio_fill_gaps">Fill gaps</string>
+    <string name="audio_fill_gaps_detail">Fill near-silent audio dropouts for up to one second using a short loop of the recent audio. May repeat sound during pauses.</string>
     <string name="sample_rate">SDR sample rate MS/s</string>
     <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
@@ -334,9 +339,16 @@
     <string name="dvr_auto_record_detail">Start recording when signal locks, save once it is lost for 10 seconds</string>
     <string name="dvr_record_osd">HDZero: Record OSD</string>
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
-    <string name="dvr_mic">Record microphone</string>
-    <string name="dvr_mic_detail">Adds phone microphone audio to recording</string>
-    <string name="dvr_mic_not_allowed">fpvDROID isn\'t allowed to use the microphone, so recordings have no sound. You can allow it in Android\'s app settings</string>
+    <string name="dvr_audio">Audio</string>
+    <string name="dvr_audio_detail">One source plays on both sides. Both: Device left, VTX right.</string>
+    <string name="dvr_audio_off">Off</string>
+    <string name="dvr_audio_device">Device</string>
+    <string name="dvr_audio_vtx">VTX</string>
+    <string name="dvr_audio_both">Both</string>
+    <string name="dvr_device_gain">Device gain</string>
+    <string name="dvr_vtx_gain">VTX gain</string>
+    <string name="dvr_gain_detail">%1$s · Above 100%% may cause clipping</string>
+    <string name="dvr_mic_not_allowed">Device audio needs microphone permission. Device changed to Off and Both to VTX; allow permission in Android app settings to select Device or Both</string>
     <string name="dvr_quality">Quality</string>
     <string name="dvr_quality_detail">Recording bitrate</string>
     <string name="dvr_quality_low">Low</string>
@@ -401,7 +413,7 @@
     <!-- the same, of a clip that ended by itself: %1$s says why, as in dvr_failed; %2$s is the file -->
     <string name="dvr_cut_short">DVR: %1$s. Saved %2$s</string>
     <!-- either of the two (%1$s), where the microphone was to be recorded and could not be, or not all the way -->
-    <string name="dvr_mic_failed">%1$s. The microphone failed: sound is missing</string>
+    <string name="dvr_audio_failed">%1$s. The selected audio source failed: sound is missing</string>
     <!-- one of the three or dvr_failed (%1$s), where the recorder fell behind -->
     <plurals name="dvr_frames_dropped">
         <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
