@@ -719,7 +719,8 @@ struct Screen::Impl {
   bool ui_waits() const { return _display && _ui_on && _ui_writing == 0 && (_ui_new || _ui_todo.any()); }
 
   void ui_piece(std::unique_lock<std::mutex> &l) {
-    _ui_new = false;
+    // (with some of the last batch still to go up, what has changed since is not looked at yet: it stays new)
+    if (!_ui_todo.any()) _ui_new = false;
     l.unlock();
     RectI piece;
     {
@@ -966,13 +967,9 @@ Screen::Status Screen::status() const {
   return s;
 }
 
-std::string Screen::latency_json() const {
-  LatencyStats s;
-  {
-    std::lock_guard l(_i->_m);
-    s = _i->_stats;
-  }
-  return kp::latency_json(s);
+LatencyStats Screen::latency() const {
+  std::lock_guard l(_i->_m);
+  return _i->_stats;
 }
 
 }  // namespace kp::desk

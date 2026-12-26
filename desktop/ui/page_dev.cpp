@@ -31,7 +31,7 @@ std::string capture_words(const DevState &d, const std::string &folder) {
     case Capture::Capturing: s = tr(Txt::dev_capture_progress, {d.done_s, d.total_s}); break;
     case Capture::WritingOut: s = tr(Txt::dev_capture_writing, {percent(d.written)}); break;
     case Capture::Saving:
-      s = folder.empty() ? tr(Txt::dev_saving) : tr(Txt::dev_capture_saving, {folder, percent(d.written)});
+      s = folder.empty() ? tr(Txt::dev_saving) : tr(Txt::dev_capture_saving, {folder});
       break;
     case Capture::Saved:
     case Capture::Failed: s = d.words; break;

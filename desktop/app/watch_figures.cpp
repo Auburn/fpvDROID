@@ -69,7 +69,7 @@ WatchInfo WatchFigures::update(const RadioStatus &st, const std::string &channel
   w.mhz = mhz;
   w.offset_mhz = _offset.update(st.carrier_mhz ? std::optional(*st.carrier_mhz - mhz) : std::nullopt, now_ms);
   w.usb2 = streaming && !st.usb3;
-  if (st.video && st.video->locked) w.format = st.video->std;
+  if (st.video.locked) w.format = st.video.std;
   w.snr_a = st.antennas ? st.antennas->snr_a : st.snr_db;  // (one path: the watch's own figure is antenna A's)
   if (st.antennas) {
     w.snr_b = st.antennas->snr_b;
@@ -79,12 +79,11 @@ WatchInfo WatchFigures::update(const RadioStatus &st, const std::string &channel
   // picture, or hiding is off, which does not judge them)
   if (st.hdzero) {
     if (st.hdz_blocks) w.corrupt = _corrupt.update(st.hdz_blocks->bad, st.hdz_blocks->all - st.hdz_blocks->bad, now_ms);
-  } else if (st.video) {
-    if (const auto lock = _lock.update(st.video->lock, now_ms)) w.lock_percent = std::clamp(percent(*lock), 0, 100);
+  } else {
+    if (const auto lock = _lock.update(st.video.lock, now_ms)) w.lock_percent = std::clamp(percent(*lock), 0, 100);
   }
   // (blocks the adapter's stream gave up on never came; ones the app's own queues lost did: KeepingUp)
-  if (st.banks >= 0)
-    if (const auto came = _usb.update(st.banks, st.stream_dropped, now_ms)) w.usb_percent = percent(*came);
+  if (const auto came = _usb.update(st.banks, st.stream_dropped, now_ms)) w.usb_percent = percent(*came);
   if (streaming) w.rate_msps = static_cast<int>(std::lround(st.watch_msps));
   w.fell_back = st.fell_back();
   if (st.gain_auto && streaming) w.gain_db = static_cast<int>(std::lround(st.gain_db));

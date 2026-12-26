@@ -147,7 +147,6 @@ private:
   // The Spectrum tab wants the radio sweeping: from when Sweep is pressed until a channel is picked, it is stopped, or
   // the tab is left.
   bool _sweep_on = false, _spectrum_shown = false;
-  bool _unreadable = false;        // the last status was not JSON
   LinkStatus _link_was;            // as the USB check was last told of it
   struct View {
     float aspect = 0;

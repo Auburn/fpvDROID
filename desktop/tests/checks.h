@@ -60,6 +60,7 @@ void same(const char *file, int line, const char *what, const A &got, const B &w
 }
 
 // got is within `off` of want.
+#undef NEAR  // (windows.h has one)
 #define NEAR(got, want, off) near_to(__FILE__, __LINE__, #got, got, want, off)
 inline void near_to(const char *file, int line, const char *what, std::optional<double> got, double want, double off) {
   g_checks++;

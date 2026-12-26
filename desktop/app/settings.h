@@ -26,8 +26,9 @@ struct Settings {
   bool dvr_osd = true;
   int dvr_bitrate_bps = 6000000;  // the Custom quality's (DvrFormat.kt DEFAULT_DVR_BITRATE: the settings test checks it)
   DvrQuality dvr_quality = DvrQuality::Balanced;
-  int dvr_keep_gb = 0;             // 0: all of them
+  int dvr_keep_gb = 0;             // 0: all of them. For the clips in dvr_keep_folder: keep_in_force() (dvr_rules.h)
   std::string dvr_folder;          // "": the system's own place for videos, in fpvDROID
+  std::string dvr_keep_folder;     // the dvr_folder that dvr_keep_gb was accepted for
   // view
   bool wide = false, hdz_wide = false;  // 16:9 (else 4:3): the analog camera's, and as the HDZero VTX last said
   int fit = 0;                          // Fit

@@ -39,7 +39,7 @@ public:
   // Once a status poll of a watch: a stop that has just ended.
   std::optional<Stop> update(const RadioStatus &st, int64_t now_ms) {
     const Look now{now_ms, st.banks, st.stream_dropped, st.restarts, st.watch_hz, st.watch_msps, st.hdzero};
-    if (st.watch_msps <= 0 || st.banks < 0) return begin(), std::nullopt;
+    if (st.watch_msps <= 0) return begin(), std::nullopt;
     if (!_last || !now.goes_on_from(*_last)) {
       _last = _earlier = _before = now, _began_at = _bad_at = now_ms, _asked_for = true;
       return std::nullopt;

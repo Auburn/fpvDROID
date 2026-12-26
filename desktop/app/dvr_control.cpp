@@ -83,7 +83,7 @@ void DvrControl::count() {
   };
   const auto c = std::make_shared<Counted>();
   const Settings s = _settings.get();  // (once: the space set for one folder must not clear another)
-  const int gb = s.dvr_keep_gb;
+  const int gb = keep_in_force(s);
   const std::string in = folder(s);
   _files.run("DVR clips",
              [c, gb, in, chosen = s.dvr_folder, free = _system.free_bytes] {
@@ -101,7 +101,7 @@ void DvrControl::count() {
                c->clips = clips_info(all, in.empty() ? std::nullopt : free(in));
                c->clips.folder = chosen;
              },
-             [this, c, gb, in] {
+             [this, c, gb, in, chosen = s.dvr_folder] {
                _counting = false;
                if (c->usable) _unusable.clear();
                else if (std::exchange(_unusable, in) != in) _say(tr(Txt::dvr_folder_unusable, {in}));  // (told once)
@@ -112,6 +112,11 @@ void DvrControl::count() {
                  _engine.log("DVR: " + said);
                  _say(said);
                }
+               // a space set for another folder, and these clips are within it: it holds for them too from now on
+               if (c->usable && keep_waits(_settings.get()))
+                 _settings.update([&](Settings &now) {
+                   if (now.dvr_folder == chosen && keep_question(_clips, now.dvr_keep_gb).empty()) now.dvr_keep_folder = chosen;
+                 });
                if (std::exchange(_count_again, false)) count();
              });
 }

@@ -47,7 +47,6 @@ if(NOT WSDR_FW_PREBUILT)  # the adapter's own programs as kept, assembled: mipse
   kp_firmware_is_current()
 endif()
 add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
-target_link_libraries(devourer PUBLIC fpv_usb)
 if(WIN32 OR APPLE)  # wifi-sdr's own recordings, in Linux's calls: the radio has its own (native/radio/recording.cpp)
   set_source_files_properties(${FPVDROID_ROOT}/third_party/wifi-sdr/src/recording.cpp TARGET_DIRECTORY wsdrcore
                               PROPERTIES HEADER_FILE_ONLY ON)
@@ -95,7 +94,8 @@ add_custom_command(OUTPUT ${DESK_GEN}/text_ids.gen.h ${DESK_GEN}/text_table.gen.
   DEPENDS gen_text ${DESK_STRINGS} ${CMAKE_CURRENT_SOURCE_DIR}/res/strings.xml)
 add_custom_target(desk_text DEPENDS ${DESK_GEN}/text_ids.gen.h ${DESK_GEN}/text_table.gen.inc)
 
-desk_library(desk_app app fpv_radio)  # (of the radio, only the rules by which Auto leaves 40 MS/s: usb_loss.h)
+# (of the radio only what has no adapter in it: the rules by which Auto leaves 40 MS/s, how a recording stands)
+desk_library(desk_app app fpv_radio fpv_screen_parts)
 # the version is the Android app's; the commit is for the log and the Signal tab
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/../android/app/build.gradle.kts version_line REGEX "^ *versionName = \"")
 string(REGEX REPLACE ".*\"([0-9]+\\.[0-9]+\\.[0-9]+)\".*" "\\1" FPVDROID_VERSION "${version_line}")
@@ -107,14 +107,23 @@ execute_process(COMMAND git rev-parse --short=8 HEAD WORKING_DIRECTORY ${CMAKE_C
 option(FPVDROID_RELEASE "One of the project's releases: it looks for a newer one" OFF)
 set_source_files_properties(app/versions.cpp PROPERTIES COMPILE_DEFINITIONS
   "FPVDROID_VERSION=\"${FPVDROID_VERSION}\";FPVDROID_COMMIT=\"${FPVDROID_COMMIT}\";FPVDROID_RELEASE=$<BOOL:${FPVDROID_RELEASE}>")
-target_include_directories(desk_app PUBLIC ${DESK_GEN})
+target_include_directories(desk_app PUBLIC ${DESK_GEN} ${FPVDROID_ROOT}/native)  # (<folder>/<file> of native/)
 add_dependencies(desk_app desk_text)
 desk_library(desk_display display fpv_screen_parts)
 desk_library(desk_ui ui desk_app desk_display fpv_imgui)
 desk_library(desk_record record desk_app fpv_screen_parts)
 target_link_libraries(desk_app INTERFACE desk_record)  # (each has a use for the other: dvr_control.cpp counts the clips)
-desk_library(desk_platform platform desk_app fpv_usb)
+desk_library(desk_platform platform desk_app usb-1.0-static)
 desk_library(desk_shell shell desk_ui desk_display desk_record desk_platform desk_app fpv_radio fpv_sdl)
+# a file inside the program, as `name` in a source of `target`'s that `header` declares it in
+function(desk_embed target file header name)
+  set(out ${DESK_GEN}/${name}.gen.cpp)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${CMAKE_COMMAND} -DIN=${file} -DOUT=${out} -DHEADER=${header} -DNAME=${name}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+    DEPENDS ${file} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake)
+  target_sources(${target} PRIVATE ${out})
+endfunction()
 foreach(f ui display platform record shell)  # what else each needs, the system's own libraries first: <folder>/libs.cmake
   include(${f}/libs.cmake OPTIONAL)
 endforeach()
@@ -148,15 +157,6 @@ endif()
 add_executable(present_test EXCLUDE_FROM_ALL tools/present_test.cpp)
 target_compile_options(present_test PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(present_test PRIVATE desk_display fpv_sdl)
-
-# ... and all of it at once, a recording played by the simulated receiver beside a menu, with a table of how it does:
-# tools/slice.cpp
-if(WIN32)
-  add_executable(desk_slice EXCLUDE_FROM_ALL tools/slice.cpp tools/sim_receiver_quick.cpp)
-  target_include_directories(desk_slice PRIVATE ${FPVDROID_ROOT}/third_party/wifi-sdr/src ${FPVDROID_ROOT}/native/tools)
-  target_compile_options(desk_slice PRIVATE -O3 -Wall -Wextra)
-  target_link_libraries(desk_slice PRIVATE desk_ui desk_display desk_platform desk_app fpv_radio fpv_sdl winmm gdi32)
-endif()
 
 # every page of the menu in many states, as PNGs, with no window: tools/ui_shots.cpp
 add_executable(desk_ui_shots EXCLUDE_FROM_ALL tools/ui_shots.cpp)

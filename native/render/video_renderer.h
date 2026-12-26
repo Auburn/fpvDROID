@@ -10,20 +10,9 @@
 #include <string>
 
 #include "layer_texture.h"
+#include "picture_layout.h"
 
 namespace kp {
-
-enum class Fit {
-  Fit = 0,      // the whole picture, as large as fits its window (black bars where the shapes differ)
-  Stretch = 1,  // the picture pulled to the window's shape
-  Crop = 2,     // the window filled, the picture's overflow cut off
-};
-
-// A rectangle in pixels from the viewport's top left.
-struct Rect {
-  float x, y, w, h;
-  bool operator==(const Rect &) const = default;
-};
 
 // The view settings: how the picture is laid out on the screen.
 struct ViewOpts {
@@ -59,10 +48,6 @@ struct Scene {
   std::string label;   // what the card says: the chosen channel ("R8"), or "" for NO SIGNAL
   bool operator==(const Scene &) const = default;
 };
-
-// Where a picture lands in the window `win`, both in pixels from the viewport's top left (it may reach outside
-// the window: Crop, scale > 1). Pure arithmetic.
-Rect layout(const Rect &win, float aspect, Fit fit, float scale);
 
 class VideoRenderer {
 public:

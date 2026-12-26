@@ -83,8 +83,6 @@ struct Spectrum {
   std::vector<AirSignal> signals;
   bool empty() const;
   bool operator==(const Spectrum &o) const;  // (what has not been seen is the same as itself, NaN or not)
-  // Radio::spectrum_json's; none for anything else (an empty object while there is no radio, a broken text)
-  static std::optional<Spectrum> parse(const std::string &json);
 };
 
 // The Record button.
@@ -114,7 +112,7 @@ struct ClipsInfo {
 struct DevState {
   enum class Capture { Idle, Waiting, Capturing, WritingOut, Saving, Saved, Failed } capture = Capture::Idle;
   double done_s = 0, total_s = 0;  // Capturing
-  double written = 0;              // WritingOut, Saving: 0..1
+  double written = 0;              // WritingOut: 0..1
   std::string words;               // Saved, Failed: what there is to say of it, whole (but for which one it is: nth)
   int nth = 0;                     // of a series, from 1 (0: a capture on its own)
   bool goes_on = false;            // another follows this one

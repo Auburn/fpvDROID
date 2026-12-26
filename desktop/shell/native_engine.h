@@ -24,7 +24,7 @@ public:
   void watch(double hz, bool fresh, bool hdzero) override;
   void idle() override;
   void sweep(double lo_hz, double hi_hz) override;
-  std::string spectrum(double lo_hz, double hi_hz) override;
+  Spectrum spectrum(double lo_hz, double hi_hz) override;
   void stream_test(int rate_sel, double seconds) override;
   bool set_signal(const Settings &s) override;
   void set_picture(const Settings &s) override;
@@ -32,10 +32,10 @@ public:
   void set_card_label(const std::string &label) override;
   void hold_picture(int ms) override;
   int64_t picture_generation() override;
-  std::string status() override;
-  std::string latency() override;
-  void record_iq(double seconds, const std::string &prefix) override;
-  std::string recording() override;
+  RadioStatus status() override;
+  PictureDelay latency() override;
+  void record_iq(double seconds, const std::string &prefix, Recording::File into) override;
+  Recording::Progress recording() override;
   void log(const std::string &line) override;
 
 private:

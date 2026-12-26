@@ -1,6 +1,6 @@
-// fpvDROID desktop: the Signal tab's Developer options: IQ captures, alone or one after another, each made into one zip,
-// and the logs. The Android app's DevTools.kt and AppLogs.kt. All on the session's thread, but for the jobs given to the
-// Workers (saving a capture of a gigabyte takes seconds, and the folder may be slow to answer).
+// fpvDROID desktop: the Signal tab's Developer options: IQ captures, alone or one after another, each one zip, and the logs.
+// The Android app's DevTools.kt and AppLogs.kt. All on the session's thread, but for the jobs given to the Workers (the
+// folder may be slow to answer).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -16,12 +16,12 @@ namespace kp::desk {
 
 class DevTools {
 public:
-  // files: the worker that makes the zips and writes the logs. asks: the one that asks for the folder and looks into it.
+  // files: the worker that ends the zips and writes the logs. asks: the one that asks for the folder and looks into it.
   // say: a notice for the user.
   DevTools(Engine &engine, SettingsStore &settings, const SystemPorts &system, Worker &files, Worker &asks,
            std::function<void(const std::string &)> say);
-  ~DevTools();  // a capture under way stays as its three files
-  // Once, at the start: captures that an earlier run left so are made into their zips, and each is told of.
+  ~DevTools();  // the zip of a capture under way is left for the next start to end
+  // Once, at the start: those that an earlier run left so are ended, and each is told of.
   void finish_left();
   // The next `seconds` of the watched channel's samples, and `again` and again until stop_capture(). Not while
   // state().capturing().

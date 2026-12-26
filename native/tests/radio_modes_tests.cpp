@@ -253,8 +253,7 @@ static void a_test_counts_its_own_faults() {
 // ... and by whose rule Auto would have left 40 MS/s: two losses of 40 banks, 5 s apart, are a second spell by a
 // phone's and nothing by a computer's.
 static void a_test_goes_by_the_radios_rule() {
-  Radio r([](const Frame &) {});
-  r.set_fallback_rule(FallbackRule::Computer);
+  Radio r([](const Frame &) {}, {}, FallbackRule::Computer);
   r.open(-1);
   r.stream_test(1, 11.5);
   CHECK(within(2000, [] { return logged("stream test at 40.0 MS/s") == 1; }));
@@ -275,41 +274,39 @@ static void a_test_goes_by_the_radios_rule() {
 // stays there, on another channel and after a sweep; by a computer's a new watch is back at 40, and the same one, begun
 // again for a setting, is not.
 static void a_new_watch_after_a_fallback() {
-  Radio r([](const Frame &) {});
-  r.open(-1);
-  const auto watch = [&](double hz) {
-    char line[64];
-    std::snprintf(line, sizeof line, "radio: watch %.3f MHz", hz / 1e6);
-    const int before = logged(line);
-    r.watch(hz);
-    CHECK(within(2000, [&] { return logged(line) == before + 1 && tuned_to() == hz; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));  // (the line comes before the tuning)
-    CHECK((r.status_json().find("\"fallback\":true") != std::string::npos) == (rate_sel() == 2));
-    return rate_sel() == 1 ? 40 : 20;
-  };
-  const auto sweep = [&] {
+  for (const FallbackRule rule : {FallbackRule::Phone, FallbackRule::Computer}) {
+    const bool phone = rule == FallbackRule::Phone;
+    Radio r([](const Frame &) {}, {}, rule);
+    r.open(-1);
+    const auto watch = [&](double hz) {
+      char line[64];
+      std::snprintf(line, sizeof line, "radio: watch %.3f MHz", hz / 1e6);
+      const int before = logged(line);
+      r.watch(hz);
+      CHECK(within(2000, [&] { return logged(line) == before + 1 && tuned_to() == hz; }));
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));  // (the line comes before the tuning)
+      CHECK((r.status_json().find("\"fallback\":true") != std::string::npos) == (rate_sel() == 2));
+      return rate_sel() == 1 ? 40 : 20;
+    };
+    CHECK(watch(5865.4321e6) == 40);  // (where a scan measured it ...
+    for (const int64_t end = now_ms() + 20000; rate_sel() == 1 && now_ms() < end; restart()) stream(100);
+    CHECK(rate_sel() == 2);
+    CHECK(logged(std::string("MS/s restarted 3 times in 5 s: watching at 20 MS/s ") +
+                 (phone ? "from now on" : "until the next channel or scan")) == 1);
+    r.set_gain(20);
+    CHECK(watch(5865.43e6) == 20);  // ... and what the app reads of that)
+    CHECK(watch(5800e6) == (phone ? 20 : 40));
     r.sweep(5700e6, 5900e6);
     CHECK(within(2000, [] { return rate_sel() == 1; }));
-  };
-  CHECK(watch(5865e6) == 40);
-  for (const int64_t end = now_ms() + 20000; rate_sel() == 1 && now_ms() < end; restart()) stream(100);
-  CHECK(rate_sel() == 2 && logged("MS/s restarted 3 times in 5 s: watching at 20 MS/s from now on") == 1);
-  CHECK(watch(5800e6) == 20);
-  sweep();
-  CHECK(watch(5800.4321e6) == 20);  // (where a scan measured it ...
-  r.set_fallback_rule(FallbackRule::Computer);
-  r.set_gain(20);
-  CHECK(watch(5800.43e6) == 20);  // ... and what the app reads of that)
-  CHECK(watch(5820e6) == 40);
-  CHECK(watch(5820e6) == 40);
+    CHECK(watch(5820e6) == (phone ? 20 : 40));
+  }
 }
 
 // 40 MS/s never streamed: watches stay at 20 when the adapter is opened again, but by a computer's rules only in the USB
 // port where that was.
 static void a_link_that_never_streamed_is_left_with_its_port() {
   for (const FallbackRule rule : {FallbackRule::Phone, FallbackRule::Computer}) {
-    Radio r([](const Frame &) {});
-    r.set_fallback_rule(rule);
+    Radio r([](const Frame &) {}, {}, rule);
     const auto watched_at = [&](int bus, const char *port) {
       r.open(-1, bus, port);
       r.watch(5865e6);

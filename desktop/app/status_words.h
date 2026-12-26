@@ -31,7 +31,7 @@ std::string picture_words(const RadioStatus::Video &v, std::optional<double> snr
 
 // The figures at the foot of the Signal tab: the radio's line, the picture's delay where there is a picture, the
 // antennas'.
-std::string figures_words(const RadioStatus &st, const PictureDelay *delay);
+std::string figures_words(const RadioStatus &st, const PictureDelay &delay);
 
 // What a computer that can't keep up with this watch is told. demod_filled: KeepingUp's. other: the program that keeps it
 // busy, if there is one: then that is all there is to say. signal_tab: the same there, with what else helps.

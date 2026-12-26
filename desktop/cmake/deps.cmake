@@ -55,42 +55,11 @@ FetchContent_GetProperties(libusb)
 if(NOT libusb_POPULATED)
   FetchContent_MakeAvailable(libusb)
 endif()
-set(_lu ${libusb_SOURCE_DIR})
-set(_lu_src ${_lu}/libusb/core.c ${_lu}/libusb/descriptor.c ${_lu}/libusb/hotplug.c ${_lu}/libusb/io.c
-    ${_lu}/libusb/strerror.c ${_lu}/libusb/sync.c)
+set(KP_LIBUSB ${libusb_SOURCE_DIR})
+include(${FPVDROID_ROOT}/native/cmake/libusb.cmake)
 if(WIN32)
-  list(APPEND _lu_src ${_lu}/libusb/os/events_windows.c ${_lu}/libusb/os/threads_windows.c
-       ${_lu}/libusb/os/windows_common.c ${_lu}/libusb/os/windows_usbdk.c ${_lu}/libusb/os/windows_winusb.c
-       ${_lu}/libusb/os/windows_hotplug.c)
-  set(_lu_config ${_lu}/msvc)
-elseif(APPLE)
-  list(APPEND _lu_src ${_lu}/libusb/os/darwin_usb.c ${_lu}/libusb/os/events_posix.c ${_lu}/libusb/os/threads_posix.c)
-  set(_lu_config ${_lu}/Xcode)
-else()
-  list(APPEND _lu_src ${_lu}/libusb/os/linux_usbfs.c ${_lu}/libusb/os/linux_netlink.c
-       ${_lu}/libusb/os/events_posix.c ${_lu}/libusb/os/threads_posix.c)
-  set(_lu_config ${_lu}/android)  # (its config.h is that of a Linux without udev)
-endif()
-add_library(fpv_usb STATIC ${_lu_src})
-target_include_directories(fpv_usb PRIVATE ${_lu_config} ${_lu}/libusb/os)
-target_include_directories(fpv_usb PUBLIC ${_lu}/libusb)
-if(NOT WIN32)  # devourer names it as an installed one lies there: <libusb-1.0/libusb.h>
-  file(COPY ${_lu}/libusb/libusb.h DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/libusb-include/libusb-1.0)
-  target_include_directories(fpv_usb PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/libusb-include)
-endif()
-target_compile_options(fpv_usb PRIVATE -O2 -w)
-if(WIN32)
-  target_compile_definitions(fpv_usb PRIVATE LIBUSB_WINDOWS_HOTPLUG)
+  target_compile_definitions(usb-1.0-static PRIVATE LIBUSB_WINDOWS_HOTPLUG)
   # the thread every finished transfer comes through, ahead of the others (why: there). platform_tests looks that it is
-  set_source_files_properties(${_lu}/libusb/os/windows_common.c PROPERTIES
+  set_source_files_properties(${KP_LIBUSB}/libusb/os/windows_common.c PROPERTIES
                               COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/../platform/usb_thread.h")
 endif()
-if(APPLE)
-  target_link_libraries(fpv_usb PUBLIC "-framework IOKit" "-framework CoreFoundation" "-framework Security" objc)
-elseif(NOT WIN32)
-  find_package(Threads REQUIRED)
-  target_link_libraries(fpv_usb PUBLIC Threads::Threads)
-endif()
-# devourer asks pkg-config for libusb-1.0: cmake/pkgconfig answers for this one, with no pkg-config on the machine
-set(FPV_LIBUSB_INCLUDE ${_lu}/libusb)
-list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/pkgconfig)

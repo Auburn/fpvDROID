@@ -45,25 +45,20 @@ void DvrPage::ask_quality(Context &c, std::optional<VideoStd> locked) {
 }
 
 void DvrPage::save_in(SettingsStore &store, Actions &on, const std::string &folder) {
-  store.update([&](Settings &s) {
-    if (s.dvr_folder == folder) return;
-    if (s.dvr_keep_gb > 0) _keep_again = s.dvr_keep_gb;
-    s.dvr_keep_gb = 0;
-    s.dvr_folder = folder;
-  });
+  store.update([&](Settings &s) { s.dvr_folder = folder; });
   on.count_clips();
 }
 
 // How much of the clips is kept. A limit under what they come to deletes the oldest at once: asked first.
-void DvrPage::keep(SettingsStore &store, Actions &on, int gb) {
-  const auto take = [this, gb, store = &store, on = &on] {
-    _keep_again = 0;
-    store->update([&](Settings &s) { s.dvr_keep_gb = gb; });
+void DvrPage::keep(SettingsStore &store, Actions &on, int gb, std::function<void()> on_no) {
+  // (of the folder it is asked about: another may be chosen while the question is there)
+  const auto take = [gb, store = &store, on = &on, folder = store.get().dvr_folder] {
+    store->update([&](Settings &s) { s.dvr_keep_gb = gb, s.dvr_keep_folder = folder; });
     on->count_clips();
   };
   const std::string question = keep_question(_clips, gb);
   if (question.empty()) take();
-  else ask_confirm(tr(Txt::dvr_keep_confirm_title), question, tr(Txt::dvr_keep_delete), take, true);
+  else ask_confirm(tr(Txt::dvr_keep_confirm_title), question, tr(Txt::dvr_keep_delete), take, true, std::move(on_no));
 }
 
 void DvrPage::ask_keep(Context &c) {
@@ -73,10 +68,10 @@ void DvrPage::ask_keep(Context &c) {
   int chosen = kChoices;
   for (int i = 0; i < kChoices; i++) {
     labels.push_back(keep_words(kKeepChoices[i]));
-    if (kKeepChoices[i] == c.s.dvr_keep_gb) chosen = i;
+    if (kKeepChoices[i] == keep_in_force(c.s)) chosen = i;
   }
   labels.push_back(tr(Txt::dvr_keep_custom_choice));
-  ask_choice(tr(Txt::dvr_keep_title), labels, chosen, [keep, now = c.s.dvr_keep_gb](int i) {
+  ask_choice(tr(Txt::dvr_keep_title), labels, chosen, [keep, now = keep_in_force(c.s)](int i) {
     if (i < kChoices) return keep(kKeepChoices[i]);
     NumberQuestion q;
     q.title = tr(Txt::dvr_keep_custom_title);
@@ -95,7 +90,13 @@ void DvrPage::ask_keep(Context &c) {
 void DvrPage::draw(Context &c, const Box &at, const std::function<void()> &pick_folder) {
   Page p("dvr", at, page_pad(at));
   _clips = c.state.clips.folder == c.s.dvr_folder ? c.state.clips : ClipsInfo{};
-  if (_keep_again > 0 && _clips.known && !dialog_open(core())) keep(c.store, c.on, std::exchange(_keep_again, 0));
+  // the space set for another folder would delete some of this one's: only if the user says so, and else it is lifted
+  if (keep_waits(c.s) && _clips.known && !dialog_open(core()) && !keep_question(_clips, c.s.dvr_keep_gb).empty())
+    keep(c.store, c.on, c.s.dvr_keep_gb, [store = &c.store, folder = c.s.dvr_folder] {
+      store->update([&](Settings &s) {
+        if (keep_waits(s) && s.dvr_folder == folder) s.dvr_keep_gb = 0;
+      });
+    });
   toggle(p, c, Txt::dvr_auto_record, tr(Txt::dvr_auto_record_detail), &Settings::auto_record);
   p.line();
   toggle(p, c, Txt::dvr_record_osd, tr(Txt::dvr_record_osd_detail), &Settings::dvr_osd);
@@ -105,7 +106,7 @@ void DvrPage::draw(Context &c, const Box &at, const std::function<void()> &pick_
   if (button(p, tr(Txt::dvr_quality), tr(Txt::dvr_quality_detail), quality_words(c.s, c.s.dvr_quality, locked)))
     ask_quality(c, locked);
   p.line();
-  if (button(p, tr(Txt::dvr_keep), tr(Txt::dvr_keep_detail), keep_words(c.s.dvr_keep_gb))) ask_keep(c);
+  if (button(p, tr(Txt::dvr_keep), tr(Txt::dvr_keep_detail), keep_words(keep_in_force(c.s)))) ask_keep(c);
   p.line();
 
   const std::string &folder = c.s.dvr_folder.empty() ? c.window.clips_folder : c.s.dvr_folder;

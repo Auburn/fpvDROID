@@ -1,5 +1,5 @@
 // fpvDROID desktop: the font HDZero's OSD is drawn with, the goggles' own (android/app/src/main/assets/osd/BTFL_000.bmp,
-// from hdzero-goggle: MIT). It is in the program itself (shell/embed.cmake), as the bitmap file it is.
+// from hdzero-goggle: MIT). It is in the program itself (cmake/embed.cmake), as the bitmap file it is.
 #pragma once
 #include <cstddef>
 #include <cstdint>

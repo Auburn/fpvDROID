@@ -3,9 +3,9 @@
 
 #include <chrono>
 #include <cmath>
-#include <ctime>
 #include <initializer_list>
 
+#include "files.h"
 #include "text.h"
 #include "text_format.h"
 
@@ -99,7 +99,7 @@ std::string picture_words(const RadioStatus::Video &v, std::optional<double> snr
                  snr_db ? tr(Txt::status_db, {*snr_db}) : ""});
 }
 
-std::string figures_words(const RadioStatus &st, const PictureDelay *delay) {
+std::string figures_words(const RadioStatus &st, const PictureDelay &delay) {
   const bool streaming = st.watch_msps > 0;
   const std::string usb = joined({tr(st.usb3 ? Txt::stats_usb3 : Txt::stats_usb2),
                                   streaming ? tr(Txt::stats_rate, {st.watch_msps}) : ""});
@@ -108,7 +108,7 @@ std::string figures_words(const RadioStatus &st, const PictureDelay *delay) {
                                     tr(Txt::stats_processing, {st.load * 100}),
                                     tr(Txt::stats_dropped, {st.stream_dropped + st.queue_dropped + st.decode_dropped}),
                                     tr(Plural::stats_restarts, st.restarts, {st.restarts})});
-  return joined({radio, delay ? delay_words(*delay) : "", st.antennas ? antennas_words(*st.antennas, st.hdzero) : ""},
+  return joined({radio, delay_words(delay), st.antennas ? antennas_words(*st.antennas, st.hdzero) : ""},
                 "\n");
 }
 
@@ -133,13 +133,7 @@ OverloadWords overload_words(const RadioStatus &st, const Settings &s, bool demo
 
 std::string usb_stop_words(double ms, int64_t ago_ms) {
   const auto at = std::chrono::system_clock::now() - std::chrono::milliseconds(ago_ms);
-  const std::time_t s = std::chrono::system_clock::to_time_t(at);
-  std::tm t{};
-#ifdef _WIN32
-  localtime_s(&t, &s);
-#else
-  localtime_r(&s, &t);
-#endif
+  const std::tm t = local_time(std::chrono::system_clock::to_time_t(at));
   return tr(Txt::usb_stopped, {fill_in(ms < 95 ? "%.2f" : "%.1f", {ms / 1000}),
                                fill_in("%02d:%02d:%02d", {t.tm_hour, t.tm_min, t.tm_sec})});
 }

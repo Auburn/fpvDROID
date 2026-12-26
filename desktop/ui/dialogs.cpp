@@ -32,7 +32,7 @@ struct DialogState {
   bool take_keyboard = false;
 
   std::string message, yes;
-  std::function<void()> on_yes;
+  std::function<void()> on_yes, on_no;
   bool danger = false;
 
   struct Notice {
@@ -223,13 +223,17 @@ void draw_dialogs(Core &c) {
         then = d.on_yes;
       }
     }
-    if (foot.button("cancel", d.cancel, Look::Quiet)) d.closing = true;
+    const auto no = [&] {
+      d.closing = true;
+      if (d.kind == Kind::Confirm) then = d.on_no;
+    };
+    if (foot.button("cancel", d.cancel, Look::Quiet)) no();
     if (d.kind == Kind::Confirm && d.danger)
       ImGui::SetItemDefaultFocus();  // (Enter, pressed once too often, deletes nothing)
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, ImGuiKeyOwner_Any)) d.closing = true;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, ImGuiKeyOwner_Any)) no();
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
         !d.box.has(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y))
-      d.closing = true;
+      no();
     if (d.closing) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
@@ -313,12 +317,13 @@ void ask_number(NumberQuestion q) {
   d.number = std::move(q);
 }
 
-void ask_confirm(std::string title, std::string message, std::string yes, std::function<void()> on_yes, bool danger) {
+void ask_confirm(std::string title, std::string message, std::string yes, std::function<void()> on_yes, bool danger,
+                 std::function<void()> on_no) {
   DialogState &d = *core().dialog;
   d.open(DialogState::Kind::Confirm, std::move(title));
   d.message = std::move(message);
   d.yes = std::move(yes);
-  d.on_yes = std::move(on_yes);
+  d.on_yes = std::move(on_yes), d.on_no = std::move(on_no);
   d.danger = danger;
 }
 

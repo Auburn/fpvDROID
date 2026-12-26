@@ -32,16 +32,6 @@ LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total) {
   return _kept_up.poll(now_ms, lost_total, past_grace(now_ms)) ? Says::FallBack : Says::Nothing;
 }
 
-void FallbackPolicy::set_rule(FallbackRule rule) {
-  std::lock_guard<std::mutex> l(_m);
-  _rule = rule;
-}
-
-FallbackRule FallbackPolicy::rule() const {
-  std::lock_guard<std::mutex> l(_m);
-  return _rule;
-}
-
 bool FallbackPolicy::active() const {
   std::lock_guard<std::mutex> l(_m);
   return _fb != Fallback::None;
@@ -92,8 +82,7 @@ void FallbackPolicy::forget_marks() {
 }
 
 void FallbackPolicy::new_stream(int64_t now_ms) {
-  if (_evidence.rule() == _rule) _evidence.new_stream(now_ms);
-  else _evidence = RateEvidence(now_ms, _rule);
+  _evidence.new_stream(now_ms);
   forget_marks();
 }
 
@@ -177,7 +166,7 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   const Mark &from = _marks.front();
   const auto lost = static_cast<unsigned long long>(lost_total - from.lost);
   const double in_s = static_cast<double>(now_ms - from.ms) / 1000.0;
-  if (_evidence.rule() == FallbackRule::Computer)
+  if (_rule == FallbackRule::Computer)
     KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s, %d or more in %d of the last %d s: watching at 20 MS/s %s", lost,
             in_s, static_cast<int>(LossKeptUpRule::kManyLost), _evidence.kept_up().bad_seconds(),
             LossKeptUpRule::kSeconds, until());

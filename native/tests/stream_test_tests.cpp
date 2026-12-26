@@ -64,7 +64,7 @@ struct Stream {
     _sent = static_cast<double>(t - kBegin) / 1000 * _fs / 8192;
   }
   bool said(const std::string &what) const {
-    const std::string j = test.json(counts, t, /*usb_core=*/1, over);
+    const std::string j = test.result(counts, t, /*usb_core=*/1, over).json();
     if (j.find(what) != std::string::npos) return true;
     std::fprintf(stderr, "no %s in %s\n", what.c_str(), j.c_str());
     return false;
@@ -288,8 +288,7 @@ static void auto_and_a_watch_agree() {
                         Case{kComputer, 930, 24, false, false},
                         Case{kComputer, 9000, 400, false, false}}) {
     Stream s(1000, k40, c.rule);
-    FallbackPolicy p;
-    p.set_rule(c.rule);
+    FallbackPolicy p(c.rule);
     p.watch_started(0);
     uint64_t lost = 0;
     int64_t left = -1;

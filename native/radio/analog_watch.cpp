@@ -107,10 +107,8 @@ AnalogWatch::Status AnalogWatch::status() const {
 void AnalogWatch::Status::json(std::ostream &o) const {
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   const auto yes = [](bool b) { return b ? "true" : "false"; };
-  o << ",\"decode_load\":" << num(std::max(load_demod, load_decode)) << ",\"demod_load\":" << num(load_demod);
-  // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder
-  // holds its grid by the fold of the lines (holding; lock is then the few lines that still find theirs).
-  o << ",\"video\":{\"locked\":" << yes(!video.acquiring && (video.lock_recent > 0.5f || video.holding))
+  o << ",\"decode_load\":" << num(load()) << ",\"demod_load\":" << num(load_demod);
+  o << ",\"video\":{\"locked\":" << yes(picture())
     << ",\"holding\":" << yes(video.holding) << ",\"lock\":" << num(video.lock_recent) << ",\"std\":\"" << video.std_name
     << "\",\"rate\":" << num(video.std_field_hz) << ",\"fps\":" << num(fps)
     << ",\"acquisitions\":" << video.acquisitions << ",\"losses\":" << video.losses

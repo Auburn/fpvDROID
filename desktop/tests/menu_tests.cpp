@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "app/dvr_rules.h"
 #include "app/channels.h"
 #include "app/info_place.h"
 #include "app/status_words.h"
@@ -1112,16 +1113,18 @@ void another_folder_for_the_clips() {
   d.took();
   d.menu.save_clips_in("/flights");
   SAME(d.s().dvr_folder, std::string("/flights"));
-  SAME(d.s().dvr_keep_gb, 0);
+  SAME(d.s().dvr_keep_gb, 5);  // (kept, whenever the app ends)
+  SAME(keep_in_force(d.s()), 0);
   SAME(d.took(), Calls{"count"});
   d.settle();
-  SAME(d.s().dvr_keep_gb, 0);
+  SAME(keep_in_force(d.s()), 0);
   CHECK(!d.host.dialog_open());
   // what the last folder held says nothing of this one: a limit chosen meanwhile is asked about
   d.click(Txt::dvr_keep), d.click("row", 0.5f, 3);
   CHECK(d.host.dialog_open());
   d.click("cancel");
-  SAME(d.s().dvr_keep_gb, 0);
+  SAME(d.s().dvr_keep_gb, 5);
+  SAME(keep_in_force(d.s()), 0);
   // counted: the old limit would delete some. The question comes by itself: a press that was meant for what was there
   // does not answer it
   d.state.clips = {true, 60, 60'000'000'000, 9000, {}, "/flights"};
@@ -1130,34 +1133,39 @@ void another_folder_for_the_clips() {
   if (const Core::Control *yes = d.find("yes")) d.press_at(yes->x + yes->w / 2, yes->y + yes->h / 2);
   else CHECK(!"the question is there");
   CHECK(d.host.dialog_open());
-  SAME(d.s().dvr_keep_gb, 0);
+  SAME(keep_in_force(d.s()), 0);
   SAME(d.took(), Calls{});
-  d.click("cancel");
-  d.settle(2);
-  CHECK(!d.host.dialog_open());  // (asked once)
-  SAME(d.s().dvr_keep_gb, 0);
-  SAME(d.took(), Calls{});
-  // where they fit it is put back with no question, and so it is on the way back to the default folder
-  d.set([](Settings &s) { s.dvr_keep_gb = 100; });
-  d.click("default folder");
-  SAME(d.s().dvr_folder, std::string());
-  SAME(d.s().dvr_keep_gb, 0);
-  SAME(d.took(), Calls{"count"});
-  d.state.clips = {true, 3, 4'000'000'000, 552, {}, ""};
+  // with the menu the question goes unanswered, and is asked again
+  d.menu.show_menu(false);
   d.settle();
   CHECK(!d.host.dialog_open());
-  SAME(d.s().dvr_keep_gb, 100);
+  SAME(d.s().dvr_keep_gb, 5);
+  d.menu.show_menu(true);
+  d.settle(2);
+  CHECK(d.host.dialog_open());
+  d.took();
+  d.click("cancel");
+  d.settle(2);
+  CHECK(!d.host.dialog_open());  // (no: all of them are kept, and it is not asked again)
+  SAME(d.s().dvr_keep_gb, 0);
+  SAME(d.took(), Calls{});
+  // back in the folder it was set for it holds with no question; where the clips fit, DvrControl sees to it
+  d.set([](Settings &s) { s.dvr_keep_gb = 100, s.dvr_keep_folder = ""; });
+  d.settle();
+  CHECK(!d.host.dialog_open());
+  d.click("default folder");
+  SAME(d.s().dvr_folder, std::string());
+  SAME(keep_in_force(d.s()), 100);
   SAME(d.took(), Calls{"count"});
-  // the folder it is already
-  d.menu.save_clips_in("");
-  SAME(d.s().dvr_keep_gb, 100);
   // yes: and then the oldest go
   d.menu.save_clips_in("/flights");
   d.state.clips = {true, 600, 600'000'000'000, 90000, {}, "/flights"};
   d.settle();
+  CHECK(d.host.dialog_open());
   d.took();
   d.click("yes");
-  SAME(d.s().dvr_keep_gb, 100);
+  SAME(d.s().dvr_keep_folder, std::string("/flights"));
+  SAME(keep_in_force(d.s()), 100);
   SAME(d.took(), Calls{"count"});
 }
 

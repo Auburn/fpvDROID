@@ -4,9 +4,13 @@
 // which block for seconds and come from the link's worker, one at a time.
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 
+#include "radio_status.h"
+#include "radio/recording.h"  // (native: how an IQ capture stands, and the file it goes into)
 #include "settings.h"
+#include "state.h"
 
 namespace kp::desk {
 
@@ -35,7 +39,7 @@ public:
   virtual void watch(double hz, bool fresh, bool hdzero) = 0;  // fresh: another channel, the old picture goes at once
   virtual void idle() = 0;
   virtual void sweep(double lo_hz, double hi_hz) = 0;
-  virtual std::string spectrum(double lo_hz, double hi_hz) = 0;  // Radio::spectrum_json
+  virtual Spectrum spectrum(double lo_hz, double hi_hz) = 0;
   virtual void stream_test(int rate_sel, double seconds) = 0;
   // True: something changed that a watch takes only when it starts (rate, gain, off-centre tuning)
   virtual bool set_signal(const Settings &s) = 0;
@@ -44,11 +48,13 @@ public:
   virtual void set_card_label(const std::string &label) = 0;
   virtual void hold_picture(int ms) = 0;
   virtual int64_t picture_generation() = 0;
-  virtual std::string status() = 0;   // Radio::status_json
-  virtual std::string latency() = 0;  // Screen::latency_json
+  virtual RadioStatus status() = 0;
+  virtual PictureDelay latency() = 0;
   // ---- IQ captures ----
-  virtual void record_iq(double seconds, const std::string &prefix) = 0;
-  virtual std::string recording() = 0;  // Radio::recording_json
+  // The next `seconds` of the watched channel into that file, and PREFIX.json and PREFIX.seq beside it (Radio::record).
+  // 0 s: the one that waits is taken back.
+  virtual void record_iq(double seconds, const std::string &prefix, Recording::File into) = 0;
+  virtual Recording::Progress recording() = 0;
   virtual void log(const std::string &line) = 0;
 };
 

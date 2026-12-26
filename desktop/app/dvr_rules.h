@@ -75,6 +75,11 @@ std::string quality_words(const Settings &s, DvrQuality quality, std::optional<V
 // ---- the space for the clips ----
 inline constexpr int kKeepChoices[] = {0, 1, 5, 20};  // GB, before Custom (0: all of them)
 inline constexpr int kMaxKeepGb = 10'000;
+// The space set for the clips deletes the oldest at once, so it holds for the folder it was accepted for alone. In another
+// it waits, and nothing is deleted there, until that one's clips have been counted: where they fit it is accepted by itself
+// (DvrControl::count()), and else the user is asked (the DVR tab).
+int keep_in_force(const Settings &s);  // GB in the folder there is now; 0: no limit
+bool keep_waits(const Settings &s);
 int64_t keep_bytes(int gb);        // the most the clips may come to: no limit for 0
 std::string keep_words(int gb);    // "All", "20 GB"
 std::optional<int> parse_keep_gb(std::string_view text);

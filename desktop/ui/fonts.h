@@ -1,4 +1,4 @@
-// fpvDROID desktop: the menu's fonts, Inter (assets/fonts), in the program itself: made into fonts.gen.cpp by embed.cmake.
+// fpvDROID desktop: the menu's fonts, Inter (assets/fonts), in the program itself (cmake/embed.cmake).
 #pragma once
 #include <cstddef>
 

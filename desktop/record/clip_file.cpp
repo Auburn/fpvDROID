@@ -74,12 +74,6 @@ bool patiently(Fn &&fn) {
 
 }  // namespace
 
-fs::path path_of(const std::string &utf8) { return fs::path(std::u8string(utf8.begin(), utf8.end())); }
-std::string utf8_of(const fs::path &p) {
-  const std::u8string s = p.u8string();
-  return std::string(s.begin(), s.end());
-}
-
 bool own_clip_name(std::string_view name) {
   constexpr std::string_view kShape = "fpvDROID ####-##-## ##.##.##", kEnd = ".mp4";
   const auto digit = [](char c) { return c >= '0' && c <= '9'; };
@@ -100,12 +94,7 @@ PartFile::PartFile(const std::string &folder, std::time_t began) {
   std::error_code e;
   const fs::path in = path_of(folder);
   fs::create_directories(in, e);  // (a failure shows when the file cannot be made)
-  std::tm t{};
-#ifdef _WIN32
-  localtime_s(&t, &began);
-#else
-  localtime_r(&began, &t);
-#endif
+  const std::tm t = local_time(began);
   char when[40];
   std::strftime(when, sizeof when, " %Y-%m-%d %H.%M.%S", &t);
   for (int nth = 1; nth < 100; nth++) {

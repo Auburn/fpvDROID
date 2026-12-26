@@ -159,6 +159,9 @@ std::string quality_words(const Settings &s, DvrQuality quality, std::optional<V
 }
 
 // ---------------------------------------------------------------------------------------- the space for the clips
+bool keep_waits(const Settings &s) { return s.dvr_keep_gb > 0 && s.dvr_keep_folder != s.dvr_folder; }
+int keep_in_force(const Settings &s) { return keep_waits(s) ? 0 : s.dvr_keep_gb; }
+
 int64_t keep_bytes(int gb) { return gb <= 0 ? std::numeric_limits<int64_t>::max() : gb * int64_t{1'000'000'000}; }
 std::string keep_words(int gb) { return gb <= 0 ? tr(Txt::dvr_keep_all) : tr(Txt::dvr_keep_gb, {gb}); }
 

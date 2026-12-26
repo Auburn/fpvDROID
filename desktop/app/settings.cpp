@@ -5,19 +5,14 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <thread>
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
 
 #include "channels.h"
 #include "dvr_rules.h"
+#include "files.h"
 #include "json.h"
 #include "log.h"
 
@@ -48,6 +43,7 @@ void each(S &s, V &&v) {
   v.name("dvr_quality", s.dvr_quality, kQuality);
   v.number("dvr_keep_gb", s.dvr_keep_gb, 0, kMaxKeepGb);
   v.words("dvr_folder", s.dvr_folder);
+  v.words("dvr_keep_folder", s.dvr_keep_folder);
   // view
   v.flag("wide", s.wide);
   v.flag("hdz_wide", s.hdz_wide);
@@ -168,44 +164,13 @@ Settings read(const Json &file) {
 }
 
 // ---------------------------------------------------------------------------------------- the file
-std::filesystem::path path_of(const std::string &utf8) { return std::u8string(utf8.begin(), utf8.end()); }
-
-FILE *open_to_write(const std::filesystem::path &p) {
-#ifdef _WIN32
-  return _wfopen(p.c_str(), L"wb");
-#else
-  return std::fopen(p.c_str(), "wb");
-#endif
-}
-
-// `text` in a new file beside `file`, on the disk, and then that one in its place: whenever the power goes, one of the
-// two is there and whole.
+// `text` as `file`: whenever the power goes, the old one or the new is there and whole.
 bool write_whole(const std::string &file, const std::string &text) {
   std::error_code e;
-  const std::filesystem::path to = path_of(file), fresh = path_of(file + ".new");
+  const std::filesystem::path to = path_of(file);
   if (to.has_parent_path()) std::filesystem::create_directories(to.parent_path(), e);
-  FILE *f = open_to_write(fresh);
-  if (!f) return false;
-  bool good = std::fwrite(text.data(), 1, text.size(), f) == text.size() && std::fflush(f) == 0;
-#ifdef _WIN32
-  good = good && _commit(_fileno(f)) == 0;
-#else
-  good = good && fsync(fileno(f)) == 0;
-#endif
-  good = std::fclose(f) == 0 && good;
-  // (takes the old one's place, on Windows too; but not there while a virus scanner or an indexer is reading that one,
-  // which takes it a moment)
-  for (int tries = 5; good && tries > 0; tries--) {
-    std::filesystem::rename(fresh, to, e);
-    if (!e) break;
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  }
-  if (!good || e) {
-    std::error_code ignored;
-    std::filesystem::remove(fresh, ignored);
-    return false;
-  }
-  return true;
+  WholeFile f(file);
+  return f.write(text.data(), text.size()) && f.finish();
 }
 
 }  // namespace

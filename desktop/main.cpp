@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <memory>
 #include <string>
 #include <vector>
@@ -14,6 +13,7 @@
 #include <windows.h>
 #endif
 
+#include "app/files.h"
 #include "app/text.h"
 #include "app/versions.h"
 #include "log.h"
@@ -37,14 +37,8 @@ constexpr auto kPorts = system_ports;
 // The radio's lines, with the time of each, into the log: stderr is that (platform.h process_starts)
 void log_line(kp::LogLevel level, const char *line) {
   const auto now = std::chrono::system_clock::now();
-  const std::time_t s = std::chrono::system_clock::to_time_t(now);
+  const std::tm t = local_time(std::chrono::system_clock::to_time_t(now));
   const int ms = int(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
-  std::tm t{};
-#if defined(_WIN32)
-  localtime_s(&t, &s);
-#else
-  localtime_r(&s, &t);
-#endif
   std::fprintf(stderr, "%02d:%02d:%02d.%03d %c %s\n", t.tm_hour, t.tm_min, t.tm_sec, ms, "DIWE"[int(level)], line);
 }
 

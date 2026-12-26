@@ -1,69 +1,75 @@
 // The lines put together from several texts (app/status_words.h), word for word. The Android app's StatusWordsTest.
 #include "app/status_words.h"
 
+#include <functional>
+
 #include "app/text.h"
 #include "checks.h"
 
 using namespace kp::desk;
 
 namespace {
-RadioStatus status(const std::string &members) {
-  const auto st = RadioStatus::parse("{" + members + "}");
-  CHECK(st.has_value());
-  return st.value_or(RadioStatus{});
-}
-std::string figures(const std::string &members, const char *delay = nullptr) {
-  const auto d = delay ? PictureDelay::parse(std::string("{") + delay + "}") : std::nullopt;
-  return figures_words(status(members), d ? &*d : nullptr);
+std::string figures(const std::function<void(RadioStatus &)> &are, const PictureDelay &delay = {}) {
+  RadioStatus st;
+  if (are) are(st);
+  return figures_words(st, delay);
 }
 
 void figures_of_the_radio() {
-  SAME(figures(""), "USB 2 · processing 0% · 0 dropped · 0 restarts");
-  SAME(figures(R"("usb3":true,"watch_msps":40,"gain_auto":true,"gain_db":30,"dsp_load":0.456,"decode_load":0.2,
-                  "dropped":1,"stream_dropped":2,"decode_dropped":3,"restarts":1)"),
+  SAME(figures({}), "USB 2 · processing 0% · 0 dropped · 0 restarts");
+  SAME(figures([](auto &st) {
+         st.usb3 = st.gain_auto = true;
+         st.watch_msps = 40, st.gain_db = 30, st.load = 0.456;
+         st.queue_dropped = 1, st.stream_dropped = 2, st.decode_dropped = 3, st.restarts = 1;
+       }),
        "USB 3 · 40 MS/s · gain 30 dB · processing 46% · 6 dropped · 1 restart");
   // by hand the gain is on the slider above; 40 gave way to 20
-  SAME(figures(R"("usb3":true,"watch_msps":20,"fallback":true,"gain_db":12,"restarts":12)"),
+  SAME(figures([](auto &st) { st.usb3 = st.fallback = true, st.watch_msps = 20, st.gain_db = 12, st.restarts = 12; }),
        "USB 3 · 20 MS/s (40 kept dropping out) · processing 0% · 0 dropped · 12 restarts");
   // ... which it does not for HDZero, nor is it why a USB 2 link is slow
-  SAME(figures(R"("usb3":true,"kind":"hdzero","watch_msps":40,"fallback":true)"),
+  SAME(figures([](auto &st) { st.usb3 = st.hdzero = st.fallback = true, st.watch_msps = 40; }),
        "USB 3 · 40 MS/s · processing 0% · 0 dropped · 0 restarts");
-  SAME(figures(R"("watch_msps":5,"fallback":true)"), "USB 2 · 5 MS/s · processing 0% · 0 dropped · 0 restarts");
+  SAME(figures([](auto &st) { st.watch_msps = 5, st.fallback = true; }),
+       "USB 2 · 5 MS/s · processing 0% · 0 dropped · 0 restarts");
 }
 
 void figures_of_the_picture_and_the_antennas() {
   const std::string radio = "USB 2 · processing 0% · 0 dropped · 0 restarts";
-  const std::string antennas = R"("snr_a":24.4,"snr_b":18.6,"snr_c":26,"active":1)";
-  SAME(figures(
-           "\"antennas\":{\"diversity\":\"combine\"," + antennas + "}",
-           R"("expected_top_ms":8.6,"expected_bottom_ms":7.2,"expected_slow_ms":20.8,"front":true,"refresh_hz":120)"),
+  const auto antennas = [](DiversityChoice how, bool hdzero = false) {
+    return [=](RadioStatus &st) { st.antennas = {how, 1, 24.4, 18.6, 26}, st.hdzero = hdzero; };
+  };
+  PictureDelay expected;
+  expected.expected = {8.6, 7.2, 20.8}, expected.front = true, expected.refresh_hz = 120;
+  SAME(figures(antennas(DiversityChoice::Combine), expected),
        radio + "\nPicture delay 9 ms at the top, 7 at the bottom, drawn straight to the screen"
                " · 5% over 21 ms · 120 Hz display"
                "\nAntenna A 24 dB · B 19 dB · together 26 dB");
-  SAME(figures("\"kind\":\"hdzero\",\"antennas\":{\"diversity\":\"combine\"," + antennas + "}"),
-       radio + "\nAntenna A 24 dB · B 19 dB · combined");
-  SAME(figures("\"antennas\":{\"diversity\":\"best\"," + antennas + "}"),
-       radio + "\nAntenna A 24 dB · B 19 dB · using B");
-  SAME(figures("\"antennas\":{\"diversity\":\"off\"," + antennas + "}", ""), radio);  // nothing measured, one antenna
-  SAME(figures("", R"("queued_top_ms":3,"queued_bottom_ms":4)"),
-       radio + "\nPicture delay 3 ms at the top, 4 at the bottom, before the display");
-  SAME(figures("", R"("shown_top_ms":3,"shown_bottom_ms":4,"expected_top_ms":9,"front":true)"),
-       radio + "\nPicture delay 3 ms at the top, 4 at the bottom");
+  SAME(figures(antennas(DiversityChoice::Combine, true)), radio + "\nAntenna A 24 dB · B 19 dB · combined");
+  SAME(figures(antennas(DiversityChoice::Best)), radio + "\nAntenna A 24 dB · B 19 dB · using B");
+  SAME(figures({}), radio);  // nothing measured, one antenna
+  PictureDelay queued;
+  queued.queued = {3, 4, 0};
+  SAME(figures({}, queued), radio + "\nPicture delay 3 ms at the top, 4 at the bottom, before the display");
+  PictureDelay shown;
+  shown.shown = {3, 4, 0}, shown.expected = {9, 0, 0}, shown.front = true;
+  SAME(figures({}, shown), radio + "\nPicture delay 3 ms at the top, 4 at the bottom");
 }
 
 void what_is_watched() {
   SAME(channel_words("R4", 5769, true), "HDZero R4 · 5769 MHz");
   SAME(channel_words("", 5771.6, false), "5772 MHz");
-  const auto picture = [](const char *video) {
-    return *status(std::string("\"video\":{\"locked\":true,") + video + "}").video;
+  const auto picture = [](const char *std, bool colour, double fps) {
+    RadioStatus::Video v;
+    v.locked = true, v.std = std, v.colour = colour, v.fps = fps;
+    return v;
   };
-  SAME(picture_words(picture(R"("std":"NTSC","colour":true,"fps":59.94)"), 27.3, false), "NTSC · 60 fps · 27 dB");
-  const auto grey = picture(R"("std":"PAL","colour":false,"fps":50)");
+  SAME(picture_words(picture("NTSC", true, 59.94), 27.3, false), "NTSC · 60 fps · 27 dB");
+  const auto grey = picture("PAL", false, 50);
   SAME(picture_words(grey, std::nullopt, false), "PAL · black and white · 50 fps");
   SAME(picture_words(grey, std::nullopt, true), "PAL · black and white (USB 2) · 50 fps");  // the link is why
   // found a moment ago: no rate is said before there is one
-  SAME(picture_words(picture(R"("std":"NTSC","colour":true,"fps":0)"), 27.3, false), "NTSC · 27 dB");
-  SAME(picture_words(picture(R"("std":"PAL","colour":false,"fps":0.2)"), std::nullopt, false), "PAL · black and white");
+  SAME(picture_words(picture("NTSC", true, 0), 27.3, false), "NTSC · 27 dB");
+  SAME(picture_words(picture("PAL", false, 0.2), std::nullopt, false), "PAL · black and white");
 }
 
 LinkStatus link(LinkState state, const std::string &message = "", const std::string &cause = "") {

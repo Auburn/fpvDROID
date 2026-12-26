@@ -163,7 +163,6 @@ public:
   void new_stream(int64_t now_ms);
   // Those go too: they led to a fallback, or were another link's.
   void forget_seconds() { _kept_up = LossKeptUpRule(); }
-  FallbackRule rule() const { return _rule; }
   const LossKeptUpRule &kept_up() const { return _kept_up; }
   int64_t age_ms(int64_t now_ms) const { return now_ms - _t0_ms; }  // since it began
   // It restarted. True: once too often.
@@ -254,9 +253,10 @@ public:
     StreamFailing,  // its stream failed start after start
   };
 
+  explicit FallbackPolicy(FallbackRule rule = FallbackRule::Phone) : _rule(rule), _evidence(0, rule) {}
+
   // ---- any thread
-  void set_rule(FallbackRule rule);  // a phone's unless told otherwise; the evidence goes by it from the next watch on
-  FallbackRule rule() const;
+  FallbackRule rule() const { return _rule; }
   bool active() const;    // watches asked for at 40 MS/s run at 20 MS/s
   bool disabled() const;  // 20 MS/s wedged after a fallback: no more falling back
   // The rate_sel a watch runs at, asked for at `asked` (1 = 40 MS/s, 2 = 20 MS/s).
@@ -319,8 +319,8 @@ private:
   void fall_back(Fallback to);
   const char *until() const;  // how long a fallback on evidence lasts, for the log
 
+  const FallbackRule _rule;
   mutable std::mutex _m;
-  FallbackRule _rule = FallbackRule::Phone;
   Fallback _fb = Fallback::None;
   bool _disabled = false, _watching = false;
   double _hz = 0;                                     // the last watch's (watch_begins)

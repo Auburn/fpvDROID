@@ -34,7 +34,7 @@ public:
   bool uses_recorder() const { return _making || _finding; }  // ... or the recorder is asked something, on a worker
   RecordState state() const { return _rule.state(_making && _recorder.stopping()); }
 
-  // The clips kept within the space set for them (Settings::dvr_keep_gb: the oldest beyond it deleted), then counted: at
+  // The clips kept within the space set for them (keep_in_force(): the oldest beyond it deleted), then counted: at
   // the start, when the DVR tab opens, when a clip has been saved, when that space changes.
   void count();
   const ClipsInfo &clips() const { return _clips; }

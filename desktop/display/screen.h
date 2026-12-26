@@ -13,6 +13,7 @@
 #include <string>
 
 #include "display.h"
+#include "latency.h"
 #include "video.h"
 
 namespace kp::desk {
@@ -72,8 +73,8 @@ public:
     float draw_slow_ms = 0;     // ... one in a hundred took longer than this
   };
   Status status() const;
-  // The picture's delay over the last second (native/render/latency.h latency_json).
-  std::string latency_json() const;
+  // The picture's delay over the last second (native/render/latency.h).
+  LatencyStats latency() const;
 
 private:
   struct Impl;

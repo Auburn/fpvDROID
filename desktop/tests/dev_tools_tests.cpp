@@ -13,23 +13,22 @@
 #include <regex>
 #include <thread>
 
+#include "app/files.h"
 #include "app/json.h"
 #include "app/status_words.h"
 #include "app/text.h"
 #include "app/versions.h"
 #include "app/zip.h"
 #include "checks.h"
+#include "radio/crc32.h"
 
 using namespace kp::desk;
+using kp::Recording;
 namespace fs = std::filesystem;
 
 namespace {
 using Capture = DevState::Capture;
 
-std::string utf8(const fs::path &p) {
-  const std::u8string s = p.u8string();
-  return {s.begin(), s.end()};
-}
 void put(const fs::path &path, const std::string &bytes) {
   std::ofstream(path, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
@@ -56,7 +55,7 @@ struct HandWorker : Worker {
 };
 
 // The radio's recordings, as native/radio/recording.h has them: a request waits until the test has it taken up, which
-// writes its files, and ends it.
+// writes its samples into the file given, and ends it.
 struct FakeEngine : Engine {
   struct Asked {
     double seconds;
@@ -65,12 +64,11 @@ struct FakeEngine : Engine {
   std::vector<Asked> asked;
   std::vector<std::string> said;
   bool is_open = true, usb3 = true;
-  std::string waiting, busy, last, last_end = "none";
-  double seconds = 0, done_s = 0, written = 0;
-  bool writing_out = false;
+  Recording::Progress now;
+  Recording::File into;  // of the one that waits, or is under way
 
   std::string prefix() const { return asked.back().prefix; }
-  std::string name() const { return utf8(file_path(prefix()).filename()); }
+  std::string name() const { return utf8_of(path_of(prefix()).filename()); }
   size_t captures() const {
     size_t n = 0;
     for (const Asked &a : asked) n += a.seconds > 0;
@@ -82,25 +80,29 @@ struct FakeEngine : Engine {
     return s;
   }
   void runs(double so_far, bool with_seq = true) {
-    busy = std::exchange(waiting, "");
-    seconds = asked.back().seconds, done_s = so_far;
-    put(file_path(busy + ".pk48"), samples());
-    if (with_seq) put(file_path(busy + ".seq"), samples());
+    now.busy = std::exchange(now.waiting, "");
+    now.total_s = asked.back().seconds, now.done_s = so_far;
+    const std::string bytes = samples() + "of a write that failed";
+    CHECK(into && std::fwrite(bytes.data(), 1, bytes.size(), into.get()) == bytes.size());
+    if (with_seq) put(path_of(now.busy + ".seq"), samples());
   }
   void writes_out(double share, bool cut = false) {
-    if (!cut) done_s = seconds;
-    writing_out = true, written = share;
+    if (!cut) now.done_s = now.total_s;
+    now.writing_out = true, now.written = share;
   }
-  void ends(const char *how = "whole", int64_t samples = 250, int64_t left_out = 0) {
-    put(file_path(busy + ".json"),
-        "{\"format\":\"pk48\",\"sample_rate\":40000000,\"samples\":" + std::to_string(samples) + ",\"pk48\":\"" +
-            utf8(file_path(busy).filename()) + ".pk48\",\"bank_samples\":4096,\"left_out\":" + std::to_string(left_out) +
-            (how == std::string("cut") ? ",\"cut_short\":true" : "") + "}\n");
-    last = std::exchange(busy, ""), last_end = how;
-    done_s = seconds = written = 0;
-    writing_out = false;
+  void ends(Recording::End how = Recording::End::Whole, int64_t instants = 250, int64_t left_out = 0) {
+    into.reset();
+    const std::string bytes = samples();
+    put(path_of(now.busy + ".json"),
+        "{\"format\":\"pk48\",\"sample_rate\":40000000,\"samples\":" + std::to_string(instants) + ",\"pk48\":\"" +
+            utf8_of(path_of(now.busy).filename()) + ".pk48\",\"pk48_bytes\":" + std::to_string(bytes.size()) +
+            ",\"pk48_crc32\":" + std::to_string(kp::crc32(0, bytes.data(), bytes.size())) +
+            ",\"bank_samples\":4096,\"left_out\":" + std::to_string(left_out) +
+            (how == Recording::End::Cut ? ",\"cut_short\":true" : "") + "}\n");
+    const std::string ended = now.busy;
+    now = {};
+    now.last = ended, now.last_end = how;
   }
-  void cannot_begin() { last = std::exchange(waiting, ""), last_end = "failed"; }
 
   std::string usb3_switch(const Adapter &) override { return ""; }
   std::string open(const Adapter &) override { return ""; }
@@ -110,7 +112,7 @@ struct FakeEngine : Engine {
   void watch(double, bool, bool) override {}
   void idle() override {}
   void sweep(double, double) override {}
-  std::string spectrum(double, double) override { return "{}"; }
+  Spectrum spectrum(double, double) override { return {}; }
   void stream_test(int, double) override {}
   bool set_signal(const Settings &) override { return false; }
   void set_picture(const Settings &) override {}
@@ -118,29 +120,28 @@ struct FakeEngine : Engine {
   void set_card_label(const std::string &) override {}
   void hold_picture(int) override {}
   int64_t picture_generation() override { return 0; }
-  std::string status() override {
-    return std::string("{\"open\":") + (is_open ? "true" : "false") + ",\"usb3\":" + (usb3 ? "true" : "false") + "}";
+  RadioStatus status() override {
+    RadioStatus st;
+    st.open = is_open, st.usb3 = usb3;
+    return st;
   }
-  std::string latency() override { return "{}"; }
-  void record_iq(double s, const std::string &prefix) override {
-    asked.push_back({s, prefix});
-    waiting = s > 0 ? prefix : "";
+  PictureDelay latency() override { return {}; }
+  void record_iq(double seconds, const std::string &prefix, Recording::File file) override {
+    asked.push_back({seconds, prefix});
+    now.waiting = seconds > 0 ? prefix : "";
+    if (now.busy.empty()) into = std::move(file);
   }
-  std::string recording() override {
-    const auto n = [](double v) { return std::to_string(v); };
-    return "{\"waiting\":" + json_quoted(waiting) + ",\"busy\":" + json_quoted(busy) + ",\"done_s\":" + n(done_s) +
-           ",\"total_s\":" + n(seconds) + ",\"writing_out\":" + (writing_out ? "true" : "false") +
-           ",\"written\":" + n(written) + ",\"last\":" + json_quoted(last) + ",\"last_end\":\"" + last_end + "\"}";
-  }
+  Recording::Progress recording() override { return now; }
   void log(const std::string &line) override { said.push_back(line); }
 };
 
 struct Bench {
   fs::path home =
-      fs::temp_directory_path() / file_path("fpvdroid dev Größe 測試 " + std::to_string(std::random_device()()));
+      fs::temp_directory_path() / path_of("fpvdroid dev Größe 測試 " + std::to_string(std::random_device()()));
   fs::path folder = home / "Downloads" / "fpvDROID", log = home / "config" / "fpvdroid.log";
   int64_t now = 5'000'000;
   std::optional<int64_t> free = 500'000'000'000;
+  std::function<void()> on_free;  // the folder has been made, and is asked for its room
   FakeEngine engine;
   HandWorker worker;
   SettingsStore settings{""};
@@ -173,12 +174,13 @@ struct Bench {
     p.now_ms = [this] { return now; };
     p.downloads_folder = [this] {
       folder_asked++;
-      return utf8(home / "Downloads");
+      return utf8_of(home / "Downloads");
     };
-    p.log_file = [this] { return utf8(log); };
+    p.log_file = [this] { return utf8_of(log); };
     p.system_line = [] { return std::string("Windows 11 26300, a processor, 64 GB"); };
     p.free_bytes = [this](const std::string &path) {
-      CHECK(fs::is_directory(file_path(path)));
+      CHECK(fs::is_directory(path_of(path)));
+      if (on_free) on_free();
       return free;
     };
     return p;
@@ -203,12 +205,12 @@ struct Bench {
   std::vector<std::string> files() const {
     std::vector<std::string> names;
     std::error_code e;
-    for (const auto &f : fs::directory_iterator(folder, e)) names.push_back(utf8(f.path().filename()));
+    for (const auto &f : fs::directory_iterator(folder, e)) names.push_back(utf8_of(f.path().filename()));
     std::sort(names.begin(), names.end());
     return names;
   }
   std::string size_of(const std::string &name) const {
-    return size_words(static_cast<int64_t>(fs::file_size(folder / file_path(name))));
+    return size_words(static_cast<int64_t>(fs::file_size(folder / path_of(name))));
   }
 };
 
@@ -241,12 +243,12 @@ void a_capture_is_one_zip_of_the_samples_and_what_goes_with_them() {
   put(b.log, "12:00:00.000 I status: watch 5760.0 MHz\n");
   SAME(b.dev->state().capture, Capture::Idle);
   b.start(2, false);
-  SAME(b.dev->state().folder, utf8(fs::path("Downloads/fpvDROID").make_preferred()));
+  SAME(b.dev->state().folder, utf8_of(fs::path("Downloads/fpvDROID").make_preferred()));
   SAME(b.engine.captures(), size_t(1));
   SAME(b.engine.asked.back().seconds, 2.0);
   const std::string name = b.engine.name();
   CHECK(std::regex_match(name, std::regex("rec-\\d{8}-\\d{6}")));
-  CHECK(file_path(b.engine.prefix()).parent_path() == b.folder);
+  CHECK(path_of(b.engine.prefix()).parent_path() == b.folder);
   SAME(b.dev->state().capture, Capture::Waiting);
   CHECK(b.dev->state().capturing());
   b.advance(500);
@@ -305,17 +307,18 @@ void one_cut_short_is_saved_and_one_that_cannot_begin_says_so() {
   b.engine.writes_out(0.3, true);
   b.advance(250);
   SAME(b.dev->state().capture, Capture::WritingOut);
-  b.engine.ends("cut");
+  b.engine.ends(Recording::End::Cut);
   b.advance(250);
   SAME(b.dev->state().words, "Cut short when the adapter closed. Saved what came: " + name + ".zip · " +
                                  b.size_of(name + ".zip"));
   CHECK(has(b.engine.said.back(), ", cut short"));
+  b.on_free = [&] { fs::remove_all(b.folder); };  // (gone again before its zip is made)
   b.start(5, false);
-  b.engine.cannot_begin();
-  b.advance(250);
   SAME(b.dev->state().capture, Capture::Failed);
   SAME(b.dev->state().words, tr(Txt::dev_capture_not_written));
   CHECK(!b.dev->state().capturing());
+  SAME(b.engine.captures(), size_t(1));
+  CHECK(has(b.engine.said.back(), ".zip cannot be begun: "));
 }
 
 void one_waiting_can_be_taken_back() {
@@ -325,8 +328,9 @@ void one_waiting_can_be_taken_back() {
   b.dev->stop_capture();
   SAME(b.engine.asked.back().seconds, 0.0);
   SAME(b.engine.asked.back().prefix, "");
-  b.advance(250);
   SAME(b.dev->state().capture, Capture::Idle);
+  b.advance(250);
+  SAME(b.files(), Names{});  // (the zip begun for it goes)
   b.start(5, false);  // and a new one be asked for at once
   SAME(b.engine.captures(), size_t(2));
   CHECK(b.engine.asked[0].prefix != b.engine.asked[2].prefix);  // (of the same second, perhaps)
@@ -350,23 +354,31 @@ void a_failed_save_says_why_and_keeps_the_recording() {
   Bench b;
   b.start(5, false);
   const std::string name = b.engine.name();
-  fs::create_directories(b.folder / (name + ".zip.part"));  // (in the way)
+  fs::create_directories(b.folder / (name + ".zip") / "in the way");
   b.engine.runs(5);
   b.engine.ends();
   b.advance(250);
   SAME(b.dev->state().capture, Capture::Failed);
-  SAME(b.dev->state().words, "Not saved: Cannot create the file");
-  CHECK(has(b.engine.said.back(), name + ".zip not saved: cannot be created: "));
-  SAME(b.files(), (Names{name + ".json", name + ".pk48", name + ".seq", name + ".zip.part"}));
+  SAME(b.dev->state().words, "Not saved: Cannot finish the file");
+  CHECK(has(b.engine.said.back(), name + ".zip not saved: cannot be given its name: "));
+  SAME(b.files(), (Names{name + ".json", name + ".seq", name + ".zip", name + ".zip.part"}));
   // the next one, under its own name though made in the same second
   b.start(5, false);
   CHECK(b.engine.name() != name);
   const std::string second = b.captured();
-  CHECK(fs::exists(b.folder / (second + ".zip")) && fs::exists(b.folder / (name + ".pk48")));
+  CHECK(fs::exists(b.folder / (second + ".zip")) && fs::exists(b.folder / (name + ".zip.part")));
+  // with the way free, the next start ends it
+  fs::remove_all(b.folder / (name + ".zip"));
+  b.begin();
+  b.dev->finish_left();
+  b.worker.work();
+  SAME(b.files(), (Names{name + ".zip", second + ".zip"}));
+  SAME(names_of(unzip(b.folder / (name + ".zip"))),
+       (Names{name + ".pk48", name + ".json", name + ".seq", name + "-log.txt"}));
 }
 
 void one_without_the_radios_account_of_it_is_left_as_it_is() {
-  for (const char *account : {"", "{\"samples\":"}) {
+  for (const char *account : {"", "{\"samples\":", "{\"samples\":250}"}) {
     Bench b;
     b.start(5, false);
     const std::string name = b.engine.name();
@@ -375,7 +387,7 @@ void one_without_the_radios_account_of_it_is_left_as_it_is() {
     put(b.folder / (name + ".json"), account);
     b.advance(250);
     SAME(b.dev->state().words, tr(Txt::dev_capture_not_written));
-    SAME(b.files().size(), size_t(3));
+    SAME(b.files(), (Names{name + ".json", name + ".seq", name + ".zip.part"}));
   }
 }
 
@@ -395,7 +407,7 @@ void what_was_left_out_of_it_is_said() {
     b.start(5, false);
     const std::string name = b.engine.name();
     b.engine.runs(5);
-    b.engine.ends("whole", samples, left_out);
+    b.engine.ends(Recording::End::Whole, samples, left_out);
     b.advance(250);
     const std::string start = "Saved " + name + ".zip · " + b.size_of(name + ".zip"), all = b.dev->state().words;
     CHECK(all.starts_with(start));
@@ -410,15 +422,16 @@ void what_was_left_out_of_it_is_said() {
 
 void no_room_is_said_before_anything_is_asked_of_the_radio() {
   Bench b;
-  // 5 s at 40 MS/s: 1.6 GB, twice, and 200 MB to spare
-  b.free = 3'399'999'999;
+  // 5 s at 40 MS/s: 1.6 GB, and 200 MB to spare
+  b.free = 1'799'999'999;
   b.start(5, true);
-  SAME(b.dev->state().words, "Not enough room on the disk: 3.4 GB needed, 3.4 GB free");
+  SAME(b.dev->state().words, "Not enough room on the disk: 1.8 GB needed, 1.8 GB free");
+  SAME(b.files(), Names{});
   SAME(b.dev->state().capture, Capture::Failed);
   CHECK(b.engine.asked.empty() && !b.dev->state().capturing());
   b.advance(5000);
   CHECK(b.engine.asked.empty());
-  b.free = 3'400'000'000;
+  b.free = 1'800'000'000;
   b.start(5, false);
   SAME(b.engine.captures(), size_t(1));
 }
@@ -456,13 +469,14 @@ void the_folder_is_only_asked_for_on_a_worker() {
   SAME(b.worker.jobs.size(), size_t(1));
   b.worker.work();
   SAME(b.engine.captures(), size_t(1));
-  SAME(b.dev->state().folder, utf8(fs::path("Downloads/fpvDROID").make_preferred()));
-  b.captured();
+  SAME(b.dev->state().folder, utf8_of(fs::path("Downloads/fpvDROID").make_preferred()));
+  const std::string name = b.captured();
   // taken back before the folder has answered: the radio is never asked
   b.dev->start_capture(5, true);
   b.dev->stop_capture();
   b.worker.work();
   SAME(b.dev->state().capture, Capture::Idle);
+  SAME(b.files(), Names{name + ".zip"});
   b.advance(6000);
   SAME(b.engine.asked.size(), size_t(1));
 }
@@ -491,7 +505,7 @@ void repeated_captures_go_on_until_stopped() {
   b.advance(250);
   SAME(b.dev->state().nth, 1);
   CHECK(b.dev->state().goes_on);
-  // recorded, but its zip slow to store: nothing more is asked for however long that takes
+  // recorded, but the disk slow to end its zip: nothing more is asked for however long that takes
   b.engine.runs(2);
   b.engine.ends();
   for (int i = 0; i < 24; i++) b.now += 250, b.dev->poll();
@@ -558,17 +572,17 @@ void a_series_outlives_the_adapter_and_ends_with_one_not_saved() {
   Bench b;
   b.start(5, true);
   b.engine.runs(0.5);
-  b.engine.ends("cut");
+  b.engine.ends(Recording::End::Cut);
   b.advance(250);
   CHECK(b.dev->state().words.starts_with("Cut short"));
   b.advance(2500);
   SAME(b.engine.captures(), size_t(2));  // it waits for the adapter
   SAME(b.dev->state().capture, Capture::Waiting);
-  fs::create_directories(b.folder / (b.engine.name() + ".zip.part"));
+  fs::create_directories(b.folder / (b.engine.name() + ".zip") / "in the way");
   b.engine.runs(5);
   b.engine.ends();
   b.advance(250);
-  SAME(b.dev->state().words, "Not saved: Cannot create the file");
+  SAME(b.dev->state().words, "Not saved: Cannot finish the file");
   SAME(b.dev->state().nth, 2);
   CHECK(!b.dev->state().capturing());
   b.advance(6000);
@@ -588,48 +602,61 @@ void what_comes_back_after_the_end_is_nobodys() {
   b.dev.reset();
   b.worker.work();
   SAME(b.engine.said.size(), said);
-  // the capture is not held up for: its three files stay as they are
+  // (what the worker had to do it has done)
   Names left = b.files();
   std::erase_if(left, [](const std::string &n) { return n.starts_with("fpvdroid-log-"); });
-  SAME(left, (Names{name + ".json", name + ".pk48", name + ".seq"}));
+  SAME(left, Names{name + ".zip"});
+  // one that the radio has not begun goes with the app
+  b.begin();
+  b.start(5, false);
+  SAME(b.files().size(), size_t(3));
+  b.dev.reset();
+  b.worker.work();
+  SAME(b.engine.asked.back().seconds, 0.0);
+  SAME(b.files().size(), size_t(2));
 }
 
-// The next start finds them, and makes the zip that run would have made.
+// The next start finds the zip of a capture that was under way, and ends it as that run would have.
 void captures_left_by_a_run_that_was_closed_are_saved_at_the_next_start() {
   Bench b;
   b.start(5, false);
   const std::string name = b.engine.name();
-  b.engine.runs(5);
-  b.engine.ends();
-  b.dev->poll();  // (saving: the zip is the worker's to make)
+  b.engine.runs(3);
+  b.advance(250);
   b.dev.reset();
   b.worker.work();
-  // beside it: one the process was killed in, the user's own files, and a capture that is in its zip already
-  put(b.folder / "rec-20260101-120000.pk48", "half");
-  put(b.folder / "rec-flight.pk48", "the user's");
-  put(b.folder / "rec-flight.json", "{}");
-  put(b.folder / "rec-20260102-120000-2.pk48", "kept beside its zip");
-  put(b.folder / "rec-20260102-120000-2.json", "{}");
-  put(b.folder / "rec-20260102-120000-2.zip", "a zip");
-  const Names before = b.files();
+  b.engine.ends(Recording::End::Cut);  // (the radio closes after the rules have ended)
+  SAME(b.files(), (Names{name + ".json", name + ".seq", name + ".zip.part"}));
+  // beside it: one the process was killed in, long ago and just now, the user's own files, and a capture that is whole
+  const auto put_here = [&](const char *file, const char *bytes, int hours_ago = 0) {
+    put(b.folder / file, bytes);
+    fs::last_write_time(b.folder / file, fs::file_time_type::clock::now() - std::chrono::hours(hours_ago));
+  };
+  put_here("rec-20260101-120000.zip.part", "half", 1);
+  put_here("rec-20260101-120000.seq", "its", 1);
+  put_here("rec-20260103-120000.zip.part", "half");
+  put_here("rec-flight.zip.part", "the user's", 1);
+  put_here("rec-flight.json", "{}", 1);
+  put_here("rec-20260102-120000-2.zip", "a zip", 1);
 
   b.begin();
   b.dev->finish_left();
   SAME(b.folder_asked, 0);
   b.worker.work();
-  SAME(b.notices, Names{"Saved " + name + ".zip · " + b.size_of(name + ".zip")});
-  Names after = before;
-  std::erase_if(after, [&](const std::string &n) { return n.starts_with(name); });
-  after.push_back(name + ".zip");
-  std::sort(after.begin(), after.end());
-  SAME(b.files(), after);
-  SAME(names_of(unzip(b.folder / (name + ".zip"))),
-       (Names{name + ".pk48", name + ".json", name + ".seq", name + "-log.txt"}));
+  SAME(b.notices, Names{"Cut short when the adapter closed. Saved what came: " + name + ".zip · " +
+                        b.size_of(name + ".zip")});
+  Names want = {name + ".zip", "rec-20260102-120000-2.zip", "rec-20260103-120000.zip.part", "rec-flight.json",
+                "rec-flight.zip.part"};
+  std::sort(want.begin(), want.end());
+  SAME(b.files(), want);
+  const auto files = unzip(b.folder / (name + ".zip"));
+  SAME(names_of(files), (Names{name + ".pk48", name + ".json", name + ".seq", name + "-log.txt"}));
+  CHECK(!files.empty() && files[0].second == FakeEngine::samples());
   CHECK(std::any_of(b.engine.said.begin(), b.engine.said.end(), [](const std::string &l) {
-    return has(l, "rec-20260101-120000.pk48 has no .json");
+    return has(l, "rec-20260101-120000 was never ended: deleted");
   }));
   SAME(b.dev->state().capture, Capture::Idle);  // (it is not this run's capture)
-  SAME(b.dev->state().folder, utf8(fs::path("Downloads/fpvDROID").make_preferred()));
+  SAME(b.dev->state().folder, utf8_of(fs::path("Downloads/fpvDROID").make_preferred()));
 }
 
 // Whoever never makes one gets no folder for them: each start only looks.
@@ -638,45 +665,32 @@ void looking_for_captures_left_makes_no_folder() {
   b.dev->finish_left();
   b.worker.work();
   CHECK(!fs::exists(b.folder));
-  SAME(b.dev->state().folder, utf8(fs::path("Downloads/fpvDROID").make_preferred()));
+  SAME(b.dev->state().folder, utf8_of(fs::path("Downloads/fpvDROID").make_preferred()));
 }
 
-// One that still cannot be saved is left again without a word to the user, and closing does not wait for one.
-void a_capture_left_that_cannot_be_saved_is_only_logged_and_closing_leaves_it() {
+// One that still cannot be saved is left again without a word to the user.
+void a_capture_left_that_cannot_be_saved_is_only_logged() {
   Bench b;
   b.start(5, false);
   const std::string name = b.engine.name();
   b.engine.runs(5);
-  b.engine.ends();
   b.dev.reset();
-  const Names three = {name + ".json", name + ".pk48", name + ".seq"};
-  fs::create_directories(b.folder / (name + ".zip.part"));  // (in the way)
+  b.engine.ends();
+  fs::create_directories(b.folder / (name + ".zip") / "in the way");
+  const Names there = b.files();
   b.begin();
   b.dev->finish_left();
   b.worker.work();
   CHECK(b.notices.empty());
   CHECK(has(b.engine.said.back(), name + ".zip not saved: "));
-  fs::remove(b.folder / (name + ".zip.part"));
-  SAME(b.files(), three);
-  // found, and the app is closed before the worker comes to it
-  b.begin();
-  b.dev->finish_left();
-  auto [look, looked] = std::move(b.worker.jobs.front());
-  b.worker.jobs.pop_front();
-  look();
-  looked();
-  SAME(b.worker.jobs.size(), size_t(1));
-  b.dev.reset();
-  b.worker.work();
-  SAME(b.files(), three);
-  CHECK(b.notices.empty());
+  SAME(b.files(), there);
 }
 
 // ---------------------------------------------------------------------------------------- the logs
 void saving_the_logs_writes_one_text_file() {
   Bench b;
   put(b.log, "12:00:00.000 I status: watch 5760.0 MHz\n");
-  put(file_path(utf8(b.log) + ".1"), "11:00:00.000 I the last line, cut off");
+  put(path_of(utf8_of(b.log) + ".1"), "11:00:00.000 I the last line, cut off");
   b.settings.update([](Settings &s) { s.channel_mhz = 5760, s.band = 'F'; });
   b.dev->save_logs();
   b.dev->save_logs();  // (once is enough)
@@ -716,11 +730,11 @@ void a_long_log_is_cut_to_its_end_at_a_line() {
 // The user's folder mostly has his name in it, and these texts are sent to others.
 void the_users_folder_is_not_named() {
   Bench b;
-  const std::string home = utf8(b.home);
+  const std::string home = utf8_of(b.home);
 #ifdef _WIN32
   const std::string old = [] {
     const wchar_t *h = _wgetenv(L"USERPROFILE");
-    return h ? utf8(fs::path(h)) : std::string();
+    return h ? utf8_of(fs::path(h)) : std::string();
   }();
   _wputenv_s(L"USERPROFILE", b.home.c_str());
   std::string forward = home, quoted;
@@ -736,13 +750,13 @@ void the_users_folder_is_not_named() {
   const std::string want = "to ~/Downloads and " + home + "2/y\n";
 #endif
   Settings s;
-  s.dvr_folder = utf8(b.home / "Videos");
+  s.dvr_folder = utf8_of(b.home / "Videos");
   const std::string text = logs_text(s, b.ports());
   CHECK(has(text, want));
-  CHECK(has(text, "dvr_folder=" + utf8(fs::path("~/Videos").make_preferred())));
+  CHECK(has(text, "dvr_folder=" + utf8_of(fs::path("~/Videos").make_preferred())));
   CHECK(has(text, "\n~: the user's folder, whose name is not plain ASCII\n"));
 #ifdef _WIN32
-  _wputenv_s(L"USERPROFILE", file_path(old).c_str());
+  _wputenv_s(L"USERPROFILE", path_of(old).c_str());
 #else
   setenv("HOME", old.c_str(), 1);
 #endif
@@ -769,7 +783,7 @@ int main() {
   what_comes_back_after_the_end_is_nobodys();
   captures_left_by_a_run_that_was_closed_are_saved_at_the_next_start();
   looking_for_captures_left_makes_no_folder();
-  a_capture_left_that_cannot_be_saved_is_only_logged_and_closing_leaves_it();
+  a_capture_left_that_cannot_be_saved_is_only_logged();
   saving_the_logs_writes_one_text_file();
   a_log_that_is_not_there_is_none();
   a_long_log_is_cut_to_its_end_at_a_line();

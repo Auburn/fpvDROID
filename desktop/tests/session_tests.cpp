@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "app/text.h"
+#include "app/zip.h"
 #include "fake_engine.h"
 
 using namespace kp::desk;
@@ -324,18 +325,19 @@ void blocks_lost_anywhere_are_counted_on_the_signal_tab() {
 void the_pictures_delay_is_on_the_signal_tab_while_there_is_one() {
   Bench b;
   b.run();
-  const auto line = [&](const std::string &json) {
-    b.engine.latency_json = json;
+  const auto line = [&](const PictureDelay &delay) {
+    b.engine.delay = delay;
     b.pass(500);
     const std::string &all = b.state().stats;
     const size_t at = all.find("Picture delay");
     return at == std::string::npos ? "" : all.substr(at, all.find('\n', at) - at);
   };
-  const std::string shown = R"({"shown_top_ms":46.2,"shown_bottom_ms":31.0,"refresh_hz":144})";
+  PictureDelay shown;
+  shown.shown = {46.2, 31.0, 0}, shown.refresh_hz = 144;
   SAME(line(shown), "");
   b.engine.locked = true;
   SAME(line(shown), "Picture delay 46 ms at the top, 31 at the bottom · 144 Hz display");
-  SAME(line("{"), "");  // not JSON: nothing said
+  SAME(line({}), "");  // nothing measured: nothing said
 }
 
 void a_block_lost_in_the_queue_says_it_for_five_seconds() {
@@ -392,38 +394,6 @@ void late_usb_blocks_say_it_only_while_the_radio_holds_enough_of_them_against_th
   b.engine.late_busy = 1;
   b.pass(500);
   SAME(b.state().detail, tr(Txt::status_looking));
-}
-
-// ---------------------------------------------------------------------------------------- a status that cannot be read
-void a_status_that_cannot_be_read_is_skipped() {
-  Bench b;
-  b.run();
-  b.engine.raw_status = {R"({"open":true,"banks":nan})"};
-  b.pass(250);
-  b.engine.raw_status = {R"({"open":true,"banks":)", "not json"};
-  b.pass(250);
-  SAME(b.state().headline, "Working");
-  b.pass(250);
-  CHECK(b.engine.raw_status.empty());
-  SAME(b.engine.said("status: unreadable"), 1);
-  b.pass(500);
-  SAME(b.state().headline, "F2 · 5760 MHz");
-  // C++'s nan and inf in the measurements
-  b.engine.locked = true;
-  std::string bad = b.engine.status();
-  for (const auto &[key, value] : {std::pair("\"snr_db\":27", "\"snr_db\":-nan"), {"\"snr_a\":24", "\"snr_a\":-inf"},
-                                   {"\"fps\":59.94", "\"fps\":inf"},
-                                   {"\"pilots\":[]", "\"pilots\":[{\"mhz\":nan,\"name\":\"\",\"snr\":20,\"age_s\":0}]"}}) {
-    const size_t at = bad.find(key);
-    CHECK(at != std::string::npos);
-    if (at != std::string::npos) bad.replace(at, std::string(key).size(), value);
-  }
-  b.engine.raw_status = {bad, bad, bad};
-  b.pass(700);
-  SAME(b.link(), LinkState::Running);
-  CHECK(b.state().locked && b.state().found.empty());
-  CHECK(b.state().detail.starts_with("NTSC") && b.state().detail.find("fps") == std::string::npos);  // (no rate)
-  SAME(b.engine.count("open"), 1);
 }
 
 // ---------------------------------------------------------------------------------------- the Spectrum tab
@@ -617,17 +587,19 @@ void the_systems_folders_are_asked_for_on_a_worker_and_the_adapter_does_not_wait
   SAME(b.engine.last("record"), "record 2");
 }
 
-// A capture the app was closed in the middle of is three files in the downloads folder: the next start makes its zip.
+// The zip of a capture that the app was closed in the middle of is in the downloads folder: the next start ends it.
 void a_capture_left_by_the_run_before_is_saved_at_the_start() {
   Bench b;
   const std::filesystem::path in = std::filesystem::path(b.system.folder.path()) / "Downloads" / "fpvDROID";
   std::filesystem::create_directories(in);
-  std::ofstream(in / "rec-20261225-045903.pk48") << "samples";
-  std::ofstream(in / "rec-20261225-045903.json") << R"({"samples":1000,"bank_samples":4096})";
+  const std::string zip = utf8_of(in / "rec-20261225-045903.zip");
+  std::fputs("samples", Zip::begin(zip, "rec-20261225-045903.pk48").get());
+  std::ofstream(in / "rec-20261225-045903.json") << R"({"samples":1000,"bank_samples":4096,"pk48_bytes":7})";
   b.run();
   SAME(b.state().notices.size(), size_t{1});
   CHECK(b.state().notices.front().starts_with("Saved rec-20261225-045903.zip"));
-  CHECK(std::filesystem::exists(in / "rec-20261225-045903.zip") && !std::filesystem::exists(in / "rec-20261225-045903.pk48"));
+  CHECK(std::filesystem::exists(in / "rec-20261225-045903.zip") &&
+        !std::filesystem::exists(in / "rec-20261225-045903.zip.part"));
   CHECK(!b.state().dev.capturing());
 }
 
@@ -808,7 +780,6 @@ int main() {
   a_block_lost_in_the_queue_says_it_for_five_seconds();
   an_hdzero_watch_that_falls_behind_says_so_in_its_own_words();
   late_usb_blocks_say_it_only_while_the_radio_holds_enough_of_them_against_the_computer();
-  a_status_that_cannot_be_read_is_skipped();
   the_spectrum_tab_sweeps_only_when_asked_and_leaving_it_ends_that();
   a_channel_picked_ends_the_sweep_and_another_span_moves_it();
   with_no_channel_chosen_the_end_of_a_sweep_leaves_the_radio_idle();

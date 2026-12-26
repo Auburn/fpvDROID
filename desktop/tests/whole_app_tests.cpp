@@ -540,12 +540,12 @@ void switches(User &u) {
   CHECK(u.settings().vsync);
   wait(2.5);
   CHECK(u.state()->locked);
-  std::printf("  Vsync: %d presents/s, %s\n", u.screen()->status().presents, u.screen()->latency_json().c_str());
+  std::printf("  Vsync: %d presents/s, %s\n", u.screen()->status().presents, latency_json(u.screen()->latency()).c_str());
   const int whole = u.screen()->status().presents;
   CHECK(whole > 20 && whole < 130);
   u.click(Txt::vsync);
   wait(2.5);
-  std::printf("  strips: %d presents/s, %s\n", u.screen()->status().presents, u.screen()->latency_json().c_str());
+  std::printf("  strips: %d presents/s, %s\n", u.screen()->status().presents, latency_json(u.screen()->latency()).c_str());
   CHECK(u.screen()->status().presents > whole);  // (on Windows as many as there are strips, 480 a second)
   u.click(g_hdzero ? Txt::system_hdzero : Txt::system_analog);
   wait(0.4);
@@ -829,10 +829,10 @@ void cost(User &u) {
     while (now_s() - t0 < seconds) {
       wait(1);
       const Screen::Status s = u.screen()->status();
-      const Json j = Json::parse(u.screen()->latency_json()).value_or(Json());
+      const kp::LatencyStats delay = u.screen()->latency();
       presents += s.presents, draw += s.draw_ms, n++;
-      top += j["queued_top_ms"].num(), bottom += j["queued_bottom_ms"].num();
-      shown_top += j["expected_top_ms"].num(), shown_bottom += j["expected_bottom_ms"].num();
+      top += delay.handed.top, bottom += delay.handed.bottom;
+      shown_top += delay.expected.top, shown_bottom += delay.expected.bottom;
     }
     auto b = threads_cpu(render);
     const double dt = now_s() - t0, all = process_cpu() - all0;
@@ -958,8 +958,11 @@ int main(int argc, char **argv) {
     bool well = run_alone(argv[0], k);
     if ((k.use == closed_recording || k.use == closed_hanging) && clips().size() != before + 1)
       well = false, std::printf("  no clip was saved\n");
-    if (!dev(".part").empty() || !files(g_folder / "videos" / "fpvDROID", ".part").empty())
-      well = false, std::printf("  half a file was left behind\n");
+    // (a capture under way: its zip lacks its end alone, and the radio's account of it says where. The next start ends it)
+    const size_t halves = dev(".part").size(), ends_later = k.use == closed_capturing ? 1 : 0;
+    if (halves != ends_later || dev(".json").size() != ends_later ||
+        !files(g_folder / "videos" / "fpvDROID", ".part").empty())
+      well = false, std::printf("  half a file was left behind, or no capture for the next start to end\n");
     if (!well) std::printf("  FAILED\n");
     ran++, failed += !well;
   }

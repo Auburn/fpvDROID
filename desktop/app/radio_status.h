@@ -1,6 +1,6 @@
-// fpvDROID desktop: what the radio said at one poll (Radio::status_json, native/radio/radio_status.cpp), read once, and
-// how old the picture is (Screen::latency_json, native/render/latency.cpp). Their keys are named in radio_status.cpp
-// and nowhere else in the app. The Android app's RadioStatus.kt: a number that is missing or not finite reads as 0.
+// fpvDROID desktop: what the radio says of itself at one poll, as far as the app's rules go by it, and how old the picture
+// is: Radio::Status and LatencyStats in the app's terms (shell/from_radio.h). The Android app's RadioStatus.kt. Every number
+// in it is finite.
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -61,16 +61,16 @@ struct RadioStatus {
     int64_t age_s = 0;
   };
 
-  std::optional<Mode> mode;  // none: the status does not say
+  Mode mode = Mode::Idle;
 
   // the adapter and its stream
-  bool open = true, usb3 = false;
+  bool open = false, usb3 = false;
   // Why the receiver has ended: nothing more comes until the adapter is opened again. None: it has not.
   std::optional<Stopped> stopped;
   double usb2_mb_s = 0;  // what the USB 2 link carries, MB/s, as measured at the open (0: USB 3, or not measured)
   std::string rx_state, rx_error, last_fault;
   const std::string &fault() const { return rx_error.empty() ? last_fault : rx_error; }  // what went wrong last
-  int64_t banks = -1;   // blocks of samples received since the open (-1: the status does not say)
+  int64_t banks = 0;    // blocks of samples received since the open
   int64_t restarts = 0;
   // blocks lost on the way: ones the adapter's stream gave up on, ones dropped in the queue behind the USB link, and
   // ones dropped before the decoder
@@ -91,9 +91,9 @@ struct RadioStatus {
   double gain_db = 0;                 // the adapter's now
   std::optional<double> snr_db;       // none: not measured
   std::optional<double> carrier_mhz;  // where the VTX watched is, as measured; none: it is not
-  std::optional<Video> video;
+  Video video;
   std::string undecoded_mode;         // the mode an HDZero VTX says it is in, where that is not decoded ("1080p24")
-  std::optional<Blocks> hdz_blocks;   // none: not an HDZero watch, or they are not counted
+  std::optional<Blocks> hdz_blocks;   // none: not an HDZero watch
   std::optional<Antennas> antennas;   // none: one path, or before a watch's first block
 
   // the scan
@@ -101,8 +101,6 @@ struct RadioStatus {
   std::vector<Pilot> pilots;  // what the one under way, or the last one, has seen
 
   std::optional<Test> test;
-
-  static std::optional<RadioStatus> parse(const std::string &json);  // none: it is not JSON at all
 };
 
 // How old the picture is on screen, over the last second or so: from the adapter taking a line to that line on the
@@ -117,8 +115,6 @@ struct PictureDelay {
   std::optional<Ends> queued;    // to the frame being handed to the display
   double refresh_hz = 0;         // the display's (0: not known)
   bool front = false;            // drawn straight into what the display shows
-
-  static std::optional<PictureDelay> parse(const std::string &json);
 };
 
 }  // namespace kp::desk

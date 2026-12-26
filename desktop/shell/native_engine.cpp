@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <thread>
+#include <utility>
 
+#include "from_radio.h"
 #include "log.h"
 #include "osd_font.h"
 #include "radio.h"
@@ -20,14 +22,13 @@ struct NativeEngine::Impl {
       : screen(s),
         recorder(r),
         radio([this](const Frame &f) { screen.post(f); },
-              [this](const Frame &f, PictureBuffer &p) { recorder.keep(f, p); }),
+              [this](const Frame &f, PictureBuffer &p) { recorder.keep(f, p); },
+              FallbackRule::Computer),  // (its USB loses blocks all the time, but few: fallback_policy.h)
         font([this] {  // (a bitmap of 1.3 MB: not on the thread that makes the window)
           const auto b = read_bmp(kOsdFont, kOsdFontBytes);
           if (!b || !radio.set_osd_font(b->argb.data(), b->width, b->height))
             KP_LOGW("app: the OSD's font was not taken");
-        }) {
-    radio.set_fallback_rule(FallbackRule::Computer);  // (its USB loses blocks all the time, but few: fallback_policy.h)
-  }
+        }) {}
   ~Impl() { font.join(); }
 
   Screen &screen;
@@ -105,7 +106,7 @@ void NativeEngine::sweep(double lo_hz, double hi_hz) {
   _i->screen.clear();
 }
 
-std::string NativeEngine::spectrum(double lo_hz, double hi_hz) { return _i->radio.spectrum_json(lo_hz, hi_hz); }
+Spectrum NativeEngine::spectrum(double lo_hz, double hi_hz) { return spectrum_of(_i->radio.spectrum(lo_hz, hi_hz)); }
 
 void NativeEngine::stream_test(int rate_sel, double seconds) {
   _i->recorder.feed_ends();
@@ -151,10 +152,12 @@ int64_t NativeEngine::picture_generation() { return _i->screen.picture_generatio
 
 // ---- how it does ----
 
-std::string NativeEngine::status() { return _i->radio.status_json(); }
-std::string NativeEngine::latency() { return _i->screen.latency_json(); }
-void NativeEngine::record_iq(double seconds, const std::string &prefix) { _i->radio.record(seconds, prefix); }
-std::string NativeEngine::recording() { return _i->radio.recording_json(); }
+RadioStatus NativeEngine::status() { return status_of(_i->radio.status()); }
+PictureDelay NativeEngine::latency() { return delay_of(_i->screen.latency()); }
+void NativeEngine::record_iq(double seconds, const std::string &prefix, Recording::File into) {
+  _i->radio.record(seconds, prefix, std::move(into));
+}
+Recording::Progress NativeEngine::recording() { return _i->radio.recording(); }
 void NativeEngine::log(const std::string &line) { KP_LOGI("app: %s", line.c_str()); }
 
 }  // namespace kp::desk

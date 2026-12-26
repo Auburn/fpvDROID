@@ -35,73 +35,96 @@ const char *Radio::name(Stopped s) {
   return "other";
 }
 
-std::string Radio::status_json() {
-  std::ostringstream o;
+Radio::Status Radio::status() {
+  Status st;
   wsdr::RxStatus rs;
   {
     std::lock_guard<std::mutex> l(_rxm);
     if (_rx) rs = _rx->status();
   }
+  st.rx_state = wsdr::rx_state_name(rs.state), st.rx_error = rs.error, st.last_fault = rs.last_fault;
+  st.fs = rs.fs, st.centre_hz = rs.centre_hz;
+  st.stream_dropped = rs.drops, st.restarts = rs.restarts, st.unwedged = unwedged(rs), st.holed = rs.holed;
+  st.gain_retries = rs.gain_retries;
+
   std::lock_guard<std::mutex> l(_m);
+  const int64_t t = now_ms();
+  const bool watching = _mode == Mode::Watch;
+  st.at_ms = t;
+  st.open = _open, st.superspeed = _superspeed, st.chip = _chip;
+  st.late_busy = watching ? _fb.late_busy(t) : 0;
+  st.banks = _banks, st.queue_dropped = _q.dropped(), st.decode_dropped = decode_dropped(), st.cores_back = _cores_back;
+  st.dsp_load = _load;
+  st.mode = _mode, st.stopped = _stopped, st.usb2_mb_s = _usb2_mb_s;
+  st.req_hz = _req_hz, st.offset_tuning = _offset;
+  st.gain_db = _gain.asked_db(), st.gain_auto = _gain.automatic();
+  st.watch_hz = _watch_hz, st.watch_msps = watching ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0;
+  st.kind = _watch_kind, st.fallback = _fb.active();
+  if (_mode == Mode::Scan) st.scan_step = _step, st.scan_steps = _plan_n;
+  if (watching && _watch_kind == Kind::Hdz) {
+    st.hdz = _hdz ? _hdz->status() : HdzWatch::Status();
+    st.snr_db = st.hdz->snr();
+    if (st.hdz->fe.locked && rs.centre_hz > 0) st.carrier_hz = rs.centre_hz + st.hdz->fe.carrier_hz;
+  } else {
+    if (_analog) st.analog = _analog->status();
+    if (watching && _snr_db >= 0) st.snr_db = _snr_db;
+    if (watching) st.carrier_hz = _carrier_hz;
+    st.combined = _comb_status;
+  }
+  if (_test_result) st.test = _test_result;
+  else if (_mode == Mode::Test) st.test = _test.result(test_counts(rs), t, _usb_core.core(), false);
+  st.pilots = _pilots.list();
+  return st;
+}
+
+std::string Radio::Status::json() const {
   // A JSON number or nothing: a nan or inf printed as it comes is not JSON, and a reader may choke on it or,
   // worse, take it for a string (Android's does).
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   static const char *modes[] = {"idle", "scan", "watch", "test", "sweep"};
-  const int64_t t = now_ms();
-  // late_busy: of stream_dropped (every block the adapter's stream gave up on since open()), those of the watch
-  // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
-  // host is not keeping up when they add up
-  const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
-  o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
-    << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
-    << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
-    << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
-    << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
-    << ",\"dropped\":" << _q.dropped() << ",\"decode_dropped\":" << decode_dropped()
-    << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
-    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs) << ",\"holed\":" << rs.holed
-    << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
-    << ",\"dsp_load\":" << num(_load)
-    << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
-    << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
-    << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"stopped\":\"" << name(_stopped)
-    << "\",\"usb2_mb_s\":" << num(_usb2_mb_s)
-    << ",\"offset_tuning\":" << (_offset ? "true" : "false") << ",\"centre_hz\":" << num(rs.centre_hz)
-    << ",\"gain_db\":" << num(_gain.asked_db()) << ",\"gain_auto\":" << (_gain.automatic() ? "true" : "false");
-  if (_mode == Mode::Scan) o << ",\"scan_step\":" << _step.load() << ",\"scan_steps\":" << _plan_n.load();
-  // what the watch says of itself, in the same keys whichever system it decodes
-  // "carrier_mhz": where the VTX watched is, as measured (MHz; none while it is not): an HDZero VTX's by its
-  // carrier loop, an analog one's by the middle of its power (carrier_centre)
-  if (_mode == Mode::Watch && _watch_kind == Kind::Hdz) {
-    const HdzWatch::Status hs = _hdz ? _hdz->status() : HdzWatch::Status();
-    hs.json(o);
-    if (hs.fe.locked && rs.centre_hz > 0) o << ",\"carrier_mhz\":" << num((rs.centre_hz + hs.fe.carrier_hz) / 1e6);
+  std::ostringstream o;
+  o << "{\"open\":" << (open ? "true" : "false") << ",\"usb3\":" << (superspeed ? "true" : "false")
+    << ",\"chip\":" << jstr(chip) << ",\"rx_state\":" << jstr(rx_state)
+    << ",\"rx_error\":" << jstr(rx_error) << ",\"last_fault\":" << jstr(last_fault)
+    << ",\"mode\":\"" << modes[static_cast<int>(mode)] << "\",\"freq_hz\":" << num(req_hz)
+    << ",\"watch_hz\":" << num(watch_hz) << ",\"fs\":" << num(fs) << ",\"banks\":" << banks
+    << ",\"dropped\":" << queue_dropped << ",\"decode_dropped\":" << decode_dropped
+    << ",\"stream_dropped\":" << stream_dropped << ",\"late_busy\":" << late_busy
+    << ",\"restarts\":" << restarts << ",\"unwedged\":" << unwedged << ",\"holed\":" << holed
+    << ",\"gain_retries\":" << gain_retries << ",\"cores_back\":" << cores_back
+    << ",\"dsp_load\":" << num(dsp_load)
+    << ",\"kind\":\"" << kind_name(kind) << "\""
+    << ",\"watch_msps\":" << watch_msps
+    << ",\"fallback\":" << (fallback ? "true" : "false") << ",\"stopped\":\"" << name(stopped)
+    << "\",\"usb2_mb_s\":" << num(usb2_mb_s)
+    << ",\"offset_tuning\":" << (offset_tuning ? "true" : "false") << ",\"centre_hz\":" << num(centre_hz)
+    << ",\"gain_db\":" << num(gain_db) << ",\"gain_auto\":" << (gain_auto ? "true" : "false");
+  if (mode == Mode::Scan) o << ",\"scan_step\":" << scan_step << ",\"scan_steps\":" << scan_steps;
+  // what the watch says of itself, in the same keys whichever system it decodes ("carrier_mhz": none while it is not
+  // measured)
+  if (hdz) {
+    hdz->json(o);
+    if (carrier_hz > 0) o << ",\"carrier_mhz\":" << num(carrier_hz / 1e6);
   } else {
-    (_analog ? _analog->status() : AnalogWatch::Status()).json(o);
-    if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
-    if (_mode == Mode::Watch && _carrier_hz > 0) o << ",\"carrier_mhz\":" << num(_carrier_hz / 1e6);
-    const auto &d = _comb_status.s;
+    analog.json(o);
+    if (snr_db) o << ",\"snr_db\":" << num(*snr_db);
+    if (carrier_hz > 0) o << ",\"carrier_mhz\":" << num(carrier_hz / 1e6);
+    const auto &d = combined.s;
     // "diversity": "off", "combine" or "best"; "active", "switches": in Best, the path in use (0 = A, 1 = B) and the
     // changes of path in the last second
-    o << ",\"antennas\":{\"diversity\":" << jstr(diversity_name(_comb_status.mode)) << ",\"active\":" << d.active
+    o << ",\"antennas\":{\"diversity\":" << jstr(diversity_name(combined.mode)) << ",\"active\":" << d.active
       << ",\"switches\":" << d.switches << ",\"snr_a\":" << num(d.snr_a_db)
       << ",\"snr_b\":" << num(d.snr_b_db) << ",\"snr_c\":" << num(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
-  // the last stream test over, or the one under way as it is now: also while no bank comes, which is news itself
-  o << ",\"test\":";
-  if (!_test_result.empty()) o << _test_result;
-  else if (_mode == Mode::Test) o << _test.json(test_counts(rs), t, _usb_core.core(), false);
-  else o << "null";
-  o << ",\"pilots\":[";
-  const auto &pilots = _pilots.list();
+  o << ",\"test\":" << (test ? test->json() : "null") << ",\"pilots\":[";
   for (size_t i = 0; i < pilots.size(); i++) {
     const auto &p = pilots[i];
     o << (i ? "," : "") << "{\"mhz\":" << num(p.mhz) << ",\"kind\":\"" << kind_name(p.kind)
       << "\",\"name\":" << jstr(p.name) << ",\"std\":" << jstr(p.std_name) << ",\"snr\":" << num(p.snr_db);
     if (p.kind == Kind::Hdz) o << ",\"evm\":" << num(p.evm_db);
-    o << ",\"age_s\":" << (t - p.seen_ms) / 1000 << "}";
+    o << ",\"age_s\":" << (at_ms - p.seen_ms) / 1000 << "}";
   }
   o << "]}";
   return o.str();
@@ -118,10 +141,10 @@ std::string Radio::recording_json() {
   return o.str();
 }
 
-std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
+BandPicture::Look Radio::spectrum(double lo_hz, double hi_hz) {
   std::lock_guard<std::mutex> l(_m);
   const double at = _mode == Mode::Sweep || _mode == Mode::Scan ? _req_hz : 0;
-  return _band.json(lo_hz, hi_hz, at, 2 * ScanPlan::kEdge, _mode == Mode::Sweep ? _sweep.passes() : 0);
+  return _band.look(lo_hz, hi_hz, at, 2 * ScanPlan::kEdge, _mode == Mode::Sweep ? _sweep.passes() : 0);
 }
 
 // Under _m: the adapter's stream, as the status line of either kind of watch and of a stream test has it. What it has

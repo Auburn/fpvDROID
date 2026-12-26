@@ -6,13 +6,10 @@
 #include <string>
 #include <string_view>
 
+#include "app/files.h"
 #include "recorder.h"
 
 namespace kp::desk {
-
-// Paths are UTF-8 in the app (Windows' own are not).
-std::filesystem::path path_of(const std::string &utf8);
-std::string utf8_of(const std::filesystem::path &p);
 
 // A clip's file name as the app gives it ("fpvDROID 2026-12-25 14.03.59.mp4", " (2)" before the end where there was
 // one). No other file is ever deleted or renamed: one that was renamed, or copied here from a phone, is the user's own.

@@ -166,16 +166,14 @@ class DvrPage {
 public:
   // pick_folder: Menu::on_pick_clips_folder
   void draw(Context &c, const ui::Box &at, const std::function<void()> &pick_folder);
-  // Another folder for the clips ("": the default one). The space set for them is lifted with it, as it would be cleared
-  // of its oldest clips at once: it is put back once they have been counted, and asked about first if some would go.
-  void save_in(SettingsStore &store, Actions &on, const std::string &folder);
+  // Another folder for the clips ("": the default one).
+  static void save_in(SettingsStore &store, Actions &on, const std::string &folder);
 
 private:
   void ask_quality(Context &c, std::optional<VideoStd> locked);
   void ask_keep(Context &c);
-  void keep(SettingsStore &store, Actions &on, int gb);
+  void keep(SettingsStore &store, Actions &on, int gb, std::function<void()> on_no = {});
   ClipsInfo _clips;  // as last counted in the folder there is now, for a dialog's answer
-  int _keep_again = 0;  // GB: the limit lifted by save_in, still to be put back (0: none)
 };
 
 // ---- what lies over the picture, or in the black beside it ----

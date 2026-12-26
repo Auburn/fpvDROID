@@ -216,8 +216,7 @@ void it_is_the_rule_that_auto_goes_by() {
     const double a_poll = std::uniform_real_distribution<>(0, 12)(rng), restarts = seed % 3 ? 0 : 0.12;
     std::poisson_distribution<int> lost(a_poll);
     std::bernoulli_distribution restart(restarts);
-    kp::FallbackPolicy policy;
-    policy.set_rule(kp::FallbackRule::Computer);
+    kp::FallbackPolicy policy(kp::FallbackRule::Computer);
     policy.adapter_opened("2:4");
     policy.watch_begins(5760e6);
     UsbLoss loss;

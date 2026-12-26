@@ -14,10 +14,11 @@
 #include "app/dev_tools.h"
 #include "app/rate_check.h"
 #include "app/text.h"
-#include "app/zip.h"
+#include "app/files.h"
 #include "checks.h"
 
 using namespace kp::desk;
+using kp::Recording;
 namespace fs = std::filesystem;
 
 namespace {
@@ -58,32 +59,38 @@ struct FakeEngine : Engine {
   };
   std::vector<Asked> tests;
   std::vector<std::string> said;
-  std::string test = "null", rx_state = "streaming";
+  std::optional<RadioStatus::Test> test;
+  std::string rx_state = "streaming";
   bool fallback = false;
 
-  // The stream test as the status has it: `seconds` in, `lost` blocks lost in `bad` of them; also: more of its keys, or
-  // others for those (the last of a name is the one read).
-  void runs(int msps, double seconds, int bad = 0, int lost = 0, const std::string &also = "", bool done = false) {
-    const int64_t expected = static_cast<int64_t>(seconds * msps * 1e6 / 8192);
-    const auto n = [](auto v) { return std::to_string(v); };
-    test = "{\"rate_msps\":" + n(msps) + ",\"tuned\":true,\"seconds\":" + n(seconds) + ",\"banks\":" + n(expected - lost) +
-           ",\"expected\":" + n(expected) + ",\"lost\":" + n(lost) + ",\"reset_lost\":0,\"bad_seconds\":" + n(bad) +
-           ",\"auto_leaves_s\":-1,\"longest_ms\":" + (lost ? "34" : "2") +
-           ",\"stale\":0,\"holed\":0,\"unwedged\":0,\"restarts\":0,\"port_resets\":0,\"queue_dropped\":0,"
-           "\"decode_dropped\":0,\"usb_core\":1,\"done\":" +
-           (done ? "true" : "false") + (also.empty() ? "" : ",") + also + "}";
+  // The stream test as the status has it: `seconds` in, `lost` blocks lost in `bad` of them; also: what else is so of it.
+  using Also = std::function<void(RadioStatus::Test &)>;
+  void runs(int msps, double seconds, int bad = 0, int lost = 0, const Also &also = {}, bool done = false) {
+    RadioStatus::Test t;
+    t.done = done, t.tuned = true;
+    t.rate_msps = msps, t.seconds = seconds;
+    t.expected = static_cast<int64_t>(seconds * msps * 1e6 / 8192), t.banks = t.expected - lost;
+    t.lost = lost, t.bad_seconds = bad;
+    t.longest_ms = lost ? 34 : 2;
+    t.usb_core = 1;
+    t.json = "{\"rate_msps\":" + std::to_string(msps) + "}";
+    if (also) also(t);
+    test = t;
   }
-  void finishes(int msps, int bad = 0, int lost = 0, const std::string &also = "") {
-    runs(msps, 60, bad, lost, also, true);
-  }
+  void finishes(int msps, int bad = 0, int lost = 0, const Also &also = {}) { runs(msps, 60, bad, lost, also, true); }
 
   void stream_test(int sel, double seconds) override {
     tests.push_back({sel, seconds});
     runs(sel == 1 ? 40 : 20, 0);
   }
-  std::string status() override {
-    return "{\"open\":true,\"usb3\":true,\"mode\":\"test\",\"rx_state\":\"" + rx_state + "\",\"fallback\":" +
-           (fallback ? "true" : "false") + ",\"test\":" + test + "}";
+  RadioStatus status() override {
+    RadioStatus st;
+    st.open = st.usb3 = true;
+    st.mode = RadioStatus::Mode::Test;
+    st.rx_state = rx_state;
+    st.fallback = fallback;
+    st.test = test;
+    return st;
   }
   void log(const std::string &line) override { said.push_back(line); }
 
@@ -95,23 +102,23 @@ struct FakeEngine : Engine {
   void watch(double, bool, bool) override {}
   void idle() override {}
   void sweep(double, double) override {}
-  std::string spectrum(double, double) override { return "{}"; }
+  Spectrum spectrum(double, double) override { return {}; }
   bool set_signal(const Settings &) override { return false; }
   void set_picture(const Settings &) override {}
   void set_view(const Settings &) override {}
   void set_card_label(const std::string &) override {}
   void hold_picture(int) override {}
   int64_t picture_generation() override { return 0; }
-  std::string latency() override { return "{}"; }
-  void record_iq(double, const std::string &) override {}
-  std::string recording() override { return "{}"; }
+  PictureDelay latency() override { return {}; }
+  void record_iq(double, const std::string &, Recording::File) override {}
+  Recording::Progress recording() override { return {}; }
 };
 
 const Adapter kAdapter{2, "9.2.3", 0x0bda, 0xb812, 4, Adapter::Access::Ok, "WinUSB"};
 
 struct Bench {
   fs::path home =
-      fs::temp_directory_path() / file_path("fpvdroid usb Größe 測試 " + std::to_string(std::random_device()()));
+      fs::temp_directory_path() / path_of("fpvdroid usb Größe 測試 " + std::to_string(std::random_device()()));
   fs::path folder = home / "Downloads" / "fpvDROID";
   int64_t now = 5'000'000;
   FakeEngine engine;
@@ -147,7 +154,7 @@ struct Bench {
   // One of the session's polls.
   void poll() {
     now += 250;
-    if (link.state == LinkState::Running) check->note(*RadioStatus::parse(engine.status()));
+    if (link.state == LinkState::Running) check->note(engine.status());
     check->poll();
   }
   void advance(int64_t ms) {
@@ -155,7 +162,7 @@ struct Bench {
   }
   // The link says that there is no radio for now, or that there is one again.
   void goes(LinkState to, const std::string &message = "", const std::string &cause = "") {
-    if (link.state == LinkState::Running) check->note(*RadioStatus::parse(engine.status()));  // (the status it went by)
+    if (link.state == LinkState::Running) check->note(engine.status());  // (the status it went by)
     link = {to, message, cause};
     check->link_changed();
   }
@@ -165,7 +172,7 @@ struct Bench {
   }
   // It keeps dropping off USB, which is all that the status says by now, whatever the adapter is at.
   void keeps_dropping(LinkState meanwhile) {
-    if (link.state == LinkState::Running) check->note(*RadioStatus::parse(engine.status()));
+    if (link.state == LinkState::Running) check->note(engine.status());
     link = {LinkState::Waiting, tr(Txt::link_keeps_dropping)};
     link.meanwhile = meanwhile;
     check->link_changed();
@@ -210,7 +217,7 @@ struct Bench {
     SAME(s.kind, Kind::Saved);
     CHECK(like(s.file, "fpvdroid-usb-check-\\d{8}-\\d{6}\\.txt"));
     said = s.words;
-    const std::string text = get(folder / file_path(s.file));
+    const std::string text = get(folder / path_of(s.file));
     CHECK(text.starts_with("fpvDROID USB check, 20"));
     const size_t second = text.find('\n') + 1;
     SAME(text.substr(second, text.find('\n', second) - second), said);
@@ -284,7 +291,7 @@ void a_link_that_carries_40() {
 void the_link_freezes_in_the_middle() {
   Bench b;
   b.at40(20);
-  b.engine.runs(40, 20.2, 0, 0, "\"restarts\":2,\"longest_ms\":480");
+  b.engine.runs(40, 20.2, 0, 0, [](auto &t) { t.restarts = 2, t.longest_ms = 480; });
   b.goes(LinkState::Reopening, "", "the data path stopped");
   b.advance(3000);
   SAME(b.shown(), "40 MS/s: waiting for the adapter");
@@ -343,7 +350,7 @@ void the_adapter_stops_answering() {
 void the_adapter_gone_as_the_second_rate_began() {
   Bench b;
   b.check->start();
-  b.engine.finishes(40, 9, 100, "\"auto_leaves_s\":12");
+  b.engine.finishes(40, 9, 100, [](auto &t) { t.auto_leaves_s = 12; });
   b.poll();
   b.engine.runs(20, 0.25);
   b.poll();
@@ -498,7 +505,7 @@ void a_rate_never_got_to() {
   b.check->start();
   b.advance(RateRun::kNoDataMs);
   SAME(b.rates(), (std::vector<int>{1, 2}));
-  b.engine.runs(20, 0, 0, 0, "\"tuned\":false");
+  b.engine.runs(20, 0, 0, 0, [](auto &t) { t.tuned = false; });
   b.advance(RateRun::kNoDataMs);
   b.report();
   SAME(b.said, "40 MS/s: no data. 20 MS/s: not tried.");
@@ -717,7 +724,7 @@ void combine_is_told_from_best() {
     b.check->start();
     b.engine.finishes(40);
     b.poll();
-    b.engine.finishes(20, 0, 0, "\"decode_dropped\":9000");
+    b.engine.finishes(20, 0, 0, [](auto &t) { t.app_dropped = 9000; });
     b.poll();
     b.report();
     SAME(has(b.said, tr(Txt::usb_check_phone_slow_best)), combine);

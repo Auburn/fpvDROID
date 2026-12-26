@@ -1,26 +1,11 @@
-// Where the picture goes (display/layout.h): against places worked out by hand, and against native/render's own
-// layout(), of which it is a copy. That one stands in a file full of OpenGL ES, which not every desktop has the headers
-// of, so the two are compared as text: whoever changes the phone's rule finds out here that the desktop has it too.
-#include <cctype>
+// Where the picture goes (native/render/picture_layout.h), against places worked out by hand.
 #include <cmath>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
-#include <string>
 
+#include "checks.h"
 #include "display/layout.h"
 
 using namespace kp::desk;
-
-static int g_checks = 0, g_failed = 0;
-#define CHECK(c)                                                                  \
-  do {                                                                            \
-    g_checks++;                                                                   \
-    if (!(c)) {                                                                   \
-      g_failed++;                                                                 \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
-    }                                                                             \
-  } while (0)
 
 static bool near(const Rect &a, const Rect &b) {
   const auto n = [](float p, float q) { return std::fabs(p - q) < 0.01f; };
@@ -72,32 +57,7 @@ static void by_hand() {
   }
 }
 
-// The function `Rect layout(...) { ... }` of a source, without its comments and spaces; "": it is not there.
-static std::string layout_of(const std::string &path) {
-  std::ifstream f(path, std::ios::binary);
-  const std::string s{std::istreambuf_iterator<char>(f), {}};
-  const size_t from = s.find("\nRect layout("), to = s.find("\n}", from);
-  if (from == std::string::npos || to == std::string::npos) return "";
-  std::string out;
-  for (size_t i = from; i < to; i++) {
-    if (s.compare(i, 2, "//") == 0) i = s.find('\n', i);
-    if (!std::isspace(static_cast<unsigned char>(s[i]))) out += s[i];
-  }
-  return out;
-}
-
-static void as_on_the_phone() {
-  std::string here = __FILE__;  // desktop/tests/layout_tests.cpp
-  here.resize(here.find_last_of("/\\"));
-  const std::string phone = layout_of(here + "/../../native/render/video_renderer.cpp");
-  const std::string desk = layout_of(here + "/../display/layout.cpp");
-  CHECK(phone.size() > 100);
-  CHECK(phone == desk);
-}
-
 int main() {
   by_hand();
-  as_on_the_phone();
-  std::printf("%d checks, %d failed\n", g_checks, g_failed);
-  return g_failed ? 1 : 0;
+  return done("layout_tests");
 }

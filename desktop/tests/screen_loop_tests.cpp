@@ -525,7 +525,7 @@ static void nobody_waits_for_a_present() {
     menu.give(s, {{0, 0, 20, 20}});
     s.hold(1000);
     s.clear();
-    static_cast<void>(s.status()), static_cast<void>(s.latency_json()), static_cast<void>(s.trouble());
+    static_cast<void>(s.status()), static_cast<void>(s.latency()), static_cast<void>(s.trouble());
   }
   CHECK(now_s() - t < 0.25);
   {
@@ -1121,9 +1121,9 @@ static void it_says_how_it_does() {
   const Screen::Status st = s.status();
   CHECK(st.path == Path::Direct && st.refresh_hz == 240 && st.presents > 30 && st.presents < 140);
   CHECK(st.draw_ms >= 2 && st.draw_slow_ms >= st.draw_ms && st.draw_ms < 20);
-  const std::string j = s.latency_json();
-  CHECK(j.find("\"refresh_hz\":240.0,\"front\":true") != std::string::npos);
-  CHECK(j.find("\"queued_top_ms\":0.0") == std::string::npos && j.find("\"shown_top_ms\":0.0") == std::string::npos);
+  const LatencyStats delay = s.latency();
+  CHECK(delay.refresh_hz == 240 && delay.front);
+  CHECK(delay.handed.top > 0 && delay.displayed.top > 0);
   while (now_s() - t < 12) cam.whole(s), nap(9);
   nap(1100);
   CHECK(until([&] { return s.status().presents == 0; }, 4000));  // the fade's, and then none
@@ -1172,7 +1172,7 @@ static void everybody_at_once() {
         if (i % 9 == 0) g.room = false;
         if (i % 9 == 1) g.room = true;
         g.path = i / 10 % 2 ? Path::Composited : Path::Direct;
-        static_cast<void>(s.status()), static_cast<void>(s.latency_json()), static_cast<void>(s.trouble());
+        static_cast<void>(s.status()), static_cast<void>(s.latency()), static_cast<void>(s.trouble());
         nap(7);
       }
       g.result = Result::Ok;
@@ -1230,6 +1230,33 @@ static void everybody_at_once() {
   }());
 }
 
+// A change that comes while the pieces of a larger one are still going up has its turn after them: it may be the last
+// there is for a long time.
+static void a_change_behind_a_large_one_goes_up_too() {
+  Glass g;
+  g.looks = false;
+  constexpr int kW = 2560, kH = 1440;
+  Screen s(on(g));
+  Menu menu{kW, kH};
+  s.attach(kWindow, kW, kH);
+  menu.give(s, {});
+  CHECK(until([&] { return g.last().ui; }) && g.quiet(40));
+  g.forget();
+  g.ui_us = 2000;
+  menu.give(s, {{0, 0, kW, kH}});
+  CHECK(until([&] { return g.count(Call::Ui) >= 2; }));
+  const RectI top{0, 0, kW, 20};  // (in a piece that is up already)
+  menu.give(s, {top});
+  CHECK(until([&] {
+    const Call last = g.latest(Call::Ui);
+    return last.n == 1 && last.r[0] == top;
+  }));
+  CHECK(g.quiet(20));
+  CHECK(g.count(Call::Ui) == 16);  // the large one's 15, and this
+  const Call shown = g.latest(Call::Present);
+  CHECK(shown.n == 1 && shown.r[0] == top);
+}
+
 struct Case {
   const char *name;
   void (*run)();
@@ -1250,6 +1277,7 @@ static const Case kCases[] = {
     CASE(clear_takes_it_away),
     CASE(the_menu_draws_what_changed),
     CASE(a_large_menu_does_not_hold_up_strips),
+    CASE(a_change_behind_a_large_one_goes_up_too),
     CASE(a_resized_window_is_drawn_again),
     CASE(a_skipped_present_is_made_good),
     CASE(a_lost_display_is_made_again),

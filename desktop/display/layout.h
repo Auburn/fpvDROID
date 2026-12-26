@@ -1,18 +1,17 @@
-// fpvDROID desktop: where the picture goes. Rect, Fit, ViewOpts and layout() are native/render's (video_renderer.h), said
-// here again because that header brings OpenGL ES with it; tests/layout_tests.cpp holds the two against each other's rule.
+// fpvDROID desktop: where the picture goes, by the rule of the Android app's renderer (native/render/picture_layout.h).
 #pragma once
 #include <algorithm>
 #include <vector>
 
+#include "picture_layout.h"
+
 namespace kp::desk {
 
-// A rectangle in pixels from the window's top left.
-struct Rect {
-  float x = 0, y = 0, w = 0, h = 0;
-  bool operator==(const Rect &) const = default;
-};
+using kp::Fit;
+using kp::layout;
+using kp::Rect;
 
-// ... in whole pixels: [x0, x1) x [y0, y1).
+// A Rect in whole pixels: [x0, x1) x [y0, y1).
 struct RectI {
   int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
   bool empty() const { return x0 >= x1 || y0 >= y1; }
@@ -27,12 +26,6 @@ struct RectI {
   bool operator==(const RectI &) const = default;
 };
 
-enum class Fit {
-  Fit = 0,      // the whole picture, as large as fits its window (black bars where the shapes differ)
-  Stretch = 1,  // the picture pulled to the window's shape
-  Crop = 2,     // the window filled, the picture's overflow cut off
-};
-
 // The view settings: how the picture is laid out on its part of the window.
 struct ViewOpts {
   float aspect = 4.f / 3;
@@ -40,8 +33,5 @@ struct ViewOpts {
   float scale = 1;  // against what `fit` gives, about the middle
   bool operator==(const ViewOpts &) const = default;
 };
-
-// Where a picture lands in `win` (it may reach outside: Crop, scale > 1).
-Rect layout(const Rect &win, float aspect, Fit fit, float scale);
 
 }  // namespace kp::desk

@@ -1,7 +1,9 @@
-// What is made of one status poll after another: the status read (app/radio_status.h), the figures of the info section
+// What is made of one status poll after another (app/radio_status.h): the figures of the info section
 // (app/watch_figures.h) and the rule behind the "can't keep up" advice (app/keeping_up.h), at the edges of their
 // figures. The Android app's WatchFiguresTest and KeepingUpTest.
 #include "app/watch_figures.h"
+
+#include <functional>
 
 #include "app/info_place.h"
 #include "app/keeping_up.h"
@@ -12,55 +14,8 @@ using namespace kp::desk;
 namespace {
 constexpr int64_t kWindow = WatchFigures::kWindowMs;
 
-RadioStatus status(const std::string &json) {
-  const auto st = RadioStatus::parse(json);
-  if (!st) std::fprintf(stderr, "no status: %s\n", json.c_str()), g_failed++;
-  return st.value_or(RadioStatus{});
-}
-
-// ---------------------------------------------------------------------------------------- the status
-void a_status_is_read() {
-  const RadioStatus none = status("{}");
-  CHECK(!none.mode && none.open && !none.usb3 && !none.video && !none.antennas && !none.test && !none.snr_db &&
-        !none.carrier_mhz);
-  SAME(none.banks, int64_t{-1});
-  CHECK(!RadioStatus::parse("") && !RadioStatus::parse("{\"mode\":\"wat") && !RadioStatus::parse("[]"));
-
-  const RadioStatus st = status(R"({"open":false,"usb3":true,"mode":"sweep","rx_state":"lost","rx_error":"pipe",
-    "last_fault":"x","stopped":"usb2_too_slow","usb2_mb_s":6.2,"banks":12,"dropped":1,"stream_dropped":2,"decode_dropped":3,
-    "restarts":4,"late_busy":5,"dsp_load":0.4,"decode_load":0.6,"demod_load":0.6,"watch_hz":5769.2e6,"watch_msps":40,"fallback":true,
-    "gain_auto":true,"gain_db":nan,"snr_db":27.5,"carrier_mhz":0,"scan_step":3,"scan_steps":48,"test":null,
-    "pilots":[{"mhz":5769.2,"kind":"hdzero","name":"R4","snr":18.5,"std":"HDZero 720p60","age_s":7},
-      {"mhz":5800,"kind":"analog","name":"F4"}, 3]})");
-  CHECK(st.mode == RadioStatus::Mode::Sweep && !st.open && st.usb3 && st.fallback && st.gain_auto);
-  CHECK(st.stopped == RadioStatus::Stopped::Usb2TooSlow && st.usb2_mb_s == 6.2);
-  SAME(st.rx_state + st.rx_error + st.last_fault, "lostpipex");
-  // (a reason the app does not know yet has ended it all the same)
-  CHECK(!none.stopped && !status(R"({"stopped":""})").stopped &&
-        status(R"({"stopped":"wedged"})").stopped == RadioStatus::Stopped::Wedged &&
-        status(R"({"stopped":"other"})").stopped == RadioStatus::Stopped::Other &&
-        status(R"({"stopped":"melted"})").stopped == RadioStatus::Stopped::Other);
-  SAME(st.fault() + status(R"({"last_fault":"y"})").fault(), "pipey");  // what it says now, else what went wrong last
-  SAME(st.queue_dropped * 100 + st.stream_dropped * 10 + st.decode_dropped, int64_t{123});
-  SAME(st.load, 0.6);
-  CHECK(st.demod_busiest);
-  CHECK(!status(R"({"dsp_load":0.6,"demod_load":0.5})").demod_busiest && !status("{}").demod_busiest);
-  SAME(st.gain_db, 0.0);
-  CHECK(!st.carrier_mhz);  // 0 is none
-  SAME(st.pilots.size(), size_t{2});
-  CHECK(st.pilots[0].found == (Found{5769.2, "R4", 18.5f, "HDZero 720p60", true}) && st.pilots[0].age_s == 7 &&
-        !st.pilots[1].found.hdz);
-
-  const RadioStatus hdz = status(R"({"kind":"hdzero",
-    "video":{"locked":true,"lock":1,"std":"HDZero 540p90 crop","rate":90,"aspect":"4:3","colour":true},
-    "hdz":{"mode":"540p90","decoded":true,"blocks":100,"bad_blocks":7},"antennas":{"diversity":"off"}})");
-  CHECK(hdz.hdzero && hdz.video && hdz.video->video_std == VideoStd::Hdz540p90 && hdz.video->wide == false &&
-        !hdz.antennas);
-  CHECK(hdz.undecoded_mode.empty() && hdz.hdz_blocks && hdz.hdz_blocks->all == 100 && hdz.hdz_blocks->bad == 7);
-  const RadioStatus other = status(R"({"kind":"hdzero","hdz":{"mode":"1080p24","decoded":false}})");
-  SAME(other.undecoded_mode, "1080p24");
-  CHECK(!other.hdz_blocks);
-
+// ---------------------------------------------------------------------------------------- the pictures by their names
+void every_picture_is_known_by_its_name() {
   for (int i = 0; i <= static_cast<int>(VideoStd::Hdz1080p30); i++) {
     const auto s = static_cast<VideoStd>(i);
     CHECK(video_std_named(info(s).title) == s);
@@ -68,11 +23,6 @@ void a_status_is_read() {
   }
   CHECK(video_std_named("HDZero 960x720p60") == VideoStd::Hdz720p60 && !video_std_named("") &&
         !video_std_named("SECAM"));
-
-  const auto d = PictureDelay::parse(
-      R"({"expected_top_ms":8.6,"expected_bottom_ms":7.2,"queued_top_ms":0,"front":true,"refresh_hz":144})");
-  CHECK(d && !d->shown && !d->queued && d->expected && d->expected->bottom_ms == 7.2 && d->expected->slow_ms == 0 &&
-        d->front);
 }
 
 // ---------------------------------------------------------------------------------------- a share of the last window
@@ -121,21 +71,30 @@ void a_mean_is_of_the_polls_of_the_window() {
 }
 
 // ---------------------------------------------------------------------------------------- a watch's figures
-RadioStatus analog(int64_t banks, int64_t lost, double lock, bool locked = true, const std::string &more = "") {
-  return status("{\"mode\":\"watch\",\"kind\":\"analog\",\"watch_hz\":5769.2e6,\"banks\":" + std::to_string(banks) +
-                ",\"stream_dropped\":" + std::to_string(lost) +
-                ",\"snr_db\":27,\"video\":{\"locked\":" + (locked ? "true" : "false") +
-                ",\"lock\":" + std::to_string(lock) + ",\"std\":\"" + (locked ? "NTSC" : "") + "\"}" + more + "}");
+using More = std::function<void(RadioStatus &)>;
+RadioStatus analog(int64_t banks, int64_t lost, double lock, bool locked = true, const More &more = {}) {
+  RadioStatus st;
+  st.mode = RadioStatus::Mode::Watch;
+  st.watch_hz = 5769.2e6;
+  st.banks = banks, st.stream_dropped = lost;
+  st.snr_db = 27;
+  st.video.locked = locked, st.video.lock = lock;
+  if (locked) st.video.std = "NTSC";
+  if (more) more(st);
+  return st;
 }
 
-// blocks decoded so far, bad of them received corrupt (-1: none counted, hiding off)
+// blocks decoded so far, bad of them received corrupt
 RadioStatus hdzero(int64_t blocks, int64_t bad) {
-  return status(R"({"mode":"watch","kind":"hdzero","watch_hz":5800e6,"banks":0,"stream_dropped":0,"snr_db":21,
-    "video":{"locked":true,"lock":1,"std":"HDZero 720p60"},
-    "antennas":{"diversity":"combine","active":0,"snr_a":21,"snr_b":17},
-    "hdz":{"mode":"720p60","decoded":true,"frames":10)" +
-                (bad < 0 ? "" : ",\"blocks\":" + std::to_string(blocks) + ",\"bad_blocks\":" + std::to_string(bad)) +
-                "}}");
+  RadioStatus st;
+  st.mode = RadioStatus::Mode::Watch;
+  st.hdzero = true;
+  st.watch_hz = 5800e6;
+  st.snr_db = 21;
+  st.video.locked = true, st.video.lock = 1, st.video.std = "HDZero 720p60";
+  st.antennas = {DiversityChoice::Combine, 0, 21, 17, 0};
+  st.hdz_blocks = {blocks, bad};
+  return st;
 }
 
 void an_analog_watch_says_its_lines_locked_and_its_streams_blocks() {
@@ -169,13 +128,11 @@ void no_picture_locked_has_no_format_and_its_lines_are_not_locked() {
 }
 
 void two_antennas_each_have_their_figure_and_best_says_which_is_in_use() {
-  const auto with = [](const char *diversity, int active) {
-    return WatchFigures().update(analog(1, 0, 1, true,
-                                        std::string(",\"antennas\":{\"diversity\":\"") + diversity + "\",\"active\":" +
-                                            std::to_string(active) + ",\"snr_a\":24,\"snr_b\":19,\"snr_c\":26}"),
-                                 "R4", 5769, 0);
+  const auto with = [](std::optional<RadioStatus::Antennas> antennas) {
+    return WatchFigures().update(analog(1, 0, 1, true, [&](auto &st) { st.antennas = antennas; }), "R4", 5769, 0);
   };
-  const WatchInfo best = with("best", 1), combine = with("combine", 0), one = with("off", 0);
+  const WatchInfo best = with({{DiversityChoice::Best, 1, 24, 19, 26}}),
+                  combine = with({{DiversityChoice::Combine, 0, 24, 19, 26}}), one = with(std::nullopt);
   CHECK(best.snr_a == 24.0 && best.snr_b == 19.0 && best.using_antenna == 1);
   CHECK(combine.snr_a == 24.0 && combine.snr_b == 19.0 && !combine.using_antenna);
   CHECK(one.snr_a == 27.0 && !one.snr_b && !one.using_antenna);  // one path: the watch's own figure is antenna A's
@@ -192,39 +149,42 @@ void an_hdzero_watch_says_its_blocks_received_corrupt() {
   NEAR(f.update(hdzero(2 * 21600, 0), "F4", 5800, 750).corrupt, 0, 0);
   CHECK(!f.update(hdzero(2 * 21600, 0), "F4", 5800, 3000).corrupt);  // no picture lately
   WatchFigures off;  // hiding off: nothing judged
-  off.update(hdzero(0, -1), "F4", 5800, 0);
-  CHECK(!off.update(hdzero(0, -1), "F4", 5800, 250).corrupt);
+  off.update(hdzero(0, 0), "F4", 5800, 0);
+  CHECK(!off.update(hdzero(0, 0), "F4", 5800, 250).corrupt);
 }
 
 void the_vtxs_offset_is_where_the_radio_measures_it_less_the_channel() {
   WatchFigures f;
-  const auto at = [&](const char *mhz, int64_t t) {
-    return f.update(analog(1, 0, 1, true, *mhz ? std::string(",\"carrier_mhz\":") + mhz : ""), "R4", 5769, t)
-        .offset_mhz;
+  const auto at = [&](std::optional<double> mhz, int64_t t) {
+    return f.update(analog(1, 0, 1, true, [&](auto &st) { st.carrier_mhz = mhz; }), "R4", 5769, t).offset_mhz;
   };
-  CHECK(!at("", 0));
-  NEAR(at("5770.4", 250), 1.4, 1e-9);
-  NEAR(at("5770.0", 500), 1.2, 1e-9);  // a mean of the window
-  NEAR(at("", 750), 1.2, 1e-9);        // a poll with no measure leaves it
-  NEAR(at("5768.5", 2700), -0.5, 1e-9);
-  CHECK(!at("", 4800));
-  NEAR(f.update(status(R"({"mode":"watch","kind":"hdzero","carrier_mhz":5800.12})"), "F4", 5800, 6000).offset_mhz, 0.12,
-       1e-9);
+  CHECK(!at(std::nullopt, 0));
+  NEAR(at(5770.4, 250), 1.4, 1e-9);
+  NEAR(at(5770.0, 500), 1.2, 1e-9);        // a mean of the window
+  NEAR(at(std::nullopt, 750), 1.2, 1e-9);  // a poll with no measure leaves it
+  NEAR(at(5768.5, 2700), -0.5, 1e-9);
+  CHECK(!at(std::nullopt, 4800));
+  RadioStatus hdz = hdzero(0, 0);
+  hdz.carrier_mhz = 5800.12;
+  NEAR(f.update(hdz, "F4", 5800, 6000).offset_mhz, 0.12, 1e-9);
 }
 
 void the_rate_is_said_whatever_it_is_and_the_gain_only_when_automatic() {
   WatchFigures f;
   const WatchInfo plain =
-      f.update(analog(1, 0, 1, true, R"(,"watch_msps":40,"gain_db":30,"dsp_load":0.46)"), "R4", 5769, 0);
+      f.update(analog(1, 0, 1, true, [](auto &st) { st.watch_msps = 40, st.gain_db = 30, st.load = 0.46; }), "R4", 5769, 0);
   CHECK(plain.rate_msps == 40 && !plain.fell_back && !plain.gain_db && plain.load == 46 && plain.usb2);
-  const WatchInfo fell =
-      f.update(analog(1, 0, 1, true, R"(,"usb3":true,"watch_msps":20,"fallback":true,"gain_auto":true,"gain_db":29.6,
-    "dsp_load":0.2,"decode_load":0.91)"),
-               "R4", 5769, 250);
+  const WatchInfo fell = f.update(analog(1, 0, 1, true,
+                                         [](auto &st) {
+                                           st.usb3 = st.fallback = st.gain_auto = true;
+                                           st.watch_msps = 20, st.gain_db = 29.6, st.load = 0.91;
+                                         }),
+                                  "R4", 5769, 250);
   CHECK(fell.rate_msps == 20 && fell.fell_back && fell.gain_db == 30 && fell.load == 91 && !fell.usb2);
   // HDZero is at 40 all the same
-  const WatchInfo hdz = f.update(
-      status(R"({"mode":"watch","kind":"hdzero","usb3":true,"watch_msps":40,"fallback":true})"), "F4", 5800, 500);
+  RadioStatus at_40 = hdzero(0, 0);
+  at_40.usb3 = at_40.fallback = true, at_40.watch_msps = 40;
+  const WatchInfo hdz = f.update(at_40, "F4", 5800, 500);
   CHECK(hdz.rate_msps == 40 && !hdz.fell_back);
 }
 
@@ -330,7 +290,7 @@ void which_thread_filled_up_is_kept_while_the_advice_is_up() {
 }  // namespace
 
 int main() {
-  a_status_is_read();
+  every_picture_is_known_by_its_name();
   a_share_is_of_what_the_window_added();
   what_is_older_than_the_window_no_longer_counts();
   a_count_gone_down_or_not_heard_of_for_a_window_starts_over();

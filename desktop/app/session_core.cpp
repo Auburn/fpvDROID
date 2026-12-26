@@ -315,7 +315,7 @@ void SessionCore::look() {
   show_view();   // the picture's shape, as the status just said it, on the system picked
   if (_link.running() && _spectrum_shown) {
     const Span span = plan_of(_settings.get()).span;
-    a.spectrum = Spectrum::parse(_engine.spectrum(span.lo * 1e6, span.hi * 1e6));
+    a.spectrum = _engine.spectrum(span.lo * 1e6, span.hi * 1e6);
   }
   a.usb_stop = _usb_stop;
   a.record = _dvr.state();
@@ -350,18 +350,7 @@ void SessionCore::publish(AppState a) {
 }
 
 AppState SessionCore::radio_state() {
-  const auto said = RadioStatus::parse(_engine.status());
-  if (!said) {  // not JSON at all: cut short, or something else
-    if (!std::exchange(_unreadable, true)) _engine.log("status: unreadable");
-    AppState a;
-    a.tone = Tone::Busy;
-    a.headline = tr(Txt::status_working);
-    a.radio_ready = !testing();
-    a.found = _found;
-    return a;
-  }
-  _unreadable = false;
-  const RadioStatus &st = *said;
+  const RadioStatus st = _engine.status();
   _check->note(st);
   _link.check(st);
   if (!_link.running()) return link_words(_link.status());
@@ -385,12 +374,12 @@ AppState SessionCore::radio_state() {
   }
   _check->poll();
   if (testing()) _mode = Mode::Test;  // (the next rate's may have begun just now)
-  const bool watching = _mode == Mode::Watch, locked = watching && st.video && st.video->locked;
+  const bool watching = _mode == Mode::Watch, locked = watching && st.video.locked;
   if (locked) {
     _nothing_found = false;  // there is a picture after all: what the scan missed no longer matters
     // an HDZero VTX says what shape its picture is: kept for its next watch too, and the view follows (look())
-    if (st.video->wide && *st.video->wide != _settings.get().hdz_wide)
-      _settings.update([&](Settings &s) { s.hdz_wide = *st.video->wide; });
+    if (st.video.wide && *st.video.wide != _settings.get().hdz_wide)
+      _settings.update([&](Settings &s) { s.hdz_wide = *st.video.wide; });
   }
   const bool behind = _keeping_up.update(st, watching, t);
   if (watching) ask_who_is_busy(behind, st.load);
@@ -408,10 +397,9 @@ AppState SessionCore::radio_state() {
   a.found = _found;
   a.scan_found_nothing = _nothing_found;
   a.sweeping = _mode == Mode::Sweep;
-  if (locked) a.video_std = st.video->video_std;
-  const auto delay = locked ? PictureDelay::parse(_engine.latency()) : std::nullopt;
+  if (locked) a.video_std = st.video.video_std;
   // (on USB 2 with what that leaves out, and how to get USB 3)
-  a.stats = (st.usb3 ? "" : tr(Txt::usb2_advice) + "\n") + figures_words(st, delay ? &*delay : nullptr);
+  a.stats = (st.usb3 ? "" : tr(Txt::usb2_advice) + "\n") + figures_words(st, locked ? _engine.latency() : PictureDelay{});
   if (watching) {
     // its frequency: the channel's own, else the one chosen (the radio may be tuned to where a scan measured it)
     const int chosen = _settings.get().channel_mhz;
@@ -487,7 +475,7 @@ void SessionCore::words_of_watch(AppState &a, const RadioStatus &st, const std::
     a.stats = w.signal_tab + "\n" + a.stats;
   } else if (a.locked) {
     a.tone = Tone::Live;
-    a.detail = picture_words(*st.video, st.snr_db, !st.usb3);
+    a.detail = picture_words(st.video, st.snr_db, !st.usb3);
   } else {
     a.detail = tr(_nothing_found ? Txt::status_still_looking : Txt::status_looking);
   }

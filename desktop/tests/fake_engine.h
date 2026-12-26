@@ -13,7 +13,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -83,8 +82,7 @@ private:
 };
 
 // The radio: it notes every call in order, answers open() and usb3_switch() as the test scripts, and keeps a small model
-// of the radio from which status() makes the same keys as native/radio/radio_status.cpp. As the real one where the app
-// depends on it: a mode call takes effect at once, and only while it is open; open() starts the bank counter and clears
+// of the radio, of which status() tells. As the real one where the app depends on it: a mode call takes effect at once, and only while it is open; open() starts the bank counter and clears
 // what ended the receiver; a scan ends (when the test says so: finish_scan()) on the channel asked for if it was found,
 // else on the strongest found, else on the one asked for, else idle; the calls that send the picture elsewhere end a
 // clip. Every call may come from any thread.
@@ -111,7 +109,6 @@ public:
   std::deque<std::string> open_results, switch_results;  // of the next calls; once used up:
   std::string open_result, switch_result = "not_needed";
   bool fast = true;                    // superspeed()
-  std::deque<std::string> raw_status;  // what status() says first, one a call
 
   // ---- the radio ----
   bool is_open = false;
@@ -132,12 +129,11 @@ public:
   int64_t dropped = 0, decode_dropped = 0, stream_dropped = 0, late_busy = 0, restarts = 0;
   int msps = 40;                       // a watch's rate; 20: it has fallen back
   double dsp_load = 0.3, demod_load = 0;
-  std::string diversity = "off";
   std::vector<Pilot> pilots;           // all it has ever seen (the real one lists its last scan's: this is the harder case)
-  std::string test_result = "null";
-  std::string latency_json = "{}";
+  std::optional<RadioStatus::Test> test;
+  PictureDelay delay;
   std::vector<Carrier> carriers;
-  std::string recording_json = "{}";
+  Recording::Progress recorded;
 
   // ---- what was asked ----
   std::vector<std::string> calls, logged;
@@ -196,10 +192,11 @@ public:
     const std::lock_guard l(_m);
     CHECK(mode == "test");
     const auto expected = static_cast<int64_t>(seconds * rate_msps * 1e6 / 8192);
-    test_result = printed("{\"done\":%s,\"tuned\":true,\"rate_msps\":%g,\"seconds\":%g,\"banks\":%lld,\"expected\":%lld,"
-                          "\"lost\":0,\"reset_lost\":0,\"auto_leaves_s\":-1,\"longest_ms\":2,\"usb_core\":1}",
-                          done ? "true" : "false", rate_msps, seconds, static_cast<long long>(expected),
-                          static_cast<long long>(expected));
+    test = RadioStatus::Test();
+    test->done = done, test->tuned = true;
+    test->rate_msps = rate_msps, test->seconds = seconds;
+    test->banks = test->expected = expected;
+    test->longest_ms = 2, test->usb_core = 1;
     if (done) mode = "idle";
   }
 
@@ -269,16 +266,9 @@ public:
     ends_clip();
     if (is_open) mode = "sweep";
   }
-  std::string spectrum(double lo_hz, double hi_hz) override {
+  Spectrum spectrum(double lo_hz, double hi_hz) override {
     const std::lock_guard l(_m);
-    std::ostringstream o;
-    o << "{\"first_mhz\":" << lo_hz / 1e6 << ",\"bin_mhz\":0.5,\"at_mhz\":" << (mode == "sweep" ? (lo_hz + hi_hz) / 2e6 : 0)
-      << ",\"at_width_mhz\":33,\"sweeps\":0,\"db\":[0,1,null,3],\"carriers\":[";
-    for (size_t i = 0; i < carriers.size(); i++)
-      o << (i ? "," : "") << "{\"mhz\":" << carriers[i].mhz << ",\"width\":" << carriers[i].width_mhz
-        << ",\"snr\":" << carriers[i].snr_db << "}";
-    o << "],\"signals\":[]}";
-    return o.str();
+    return {lo_hz / 1e6, 0.5, {0, 1, NAN, 3}, carriers, mode == "sweep" ? (lo_hz + hi_hz) / 2e6 : 0, 33, 0, {}};
   }
   void stream_test(int rate_sel, double seconds) override {
     const std::lock_guard l(_m);
@@ -286,7 +276,8 @@ public:
     ends_clip();
     if (!is_open) return;
     mode = "test";
-    test_result = printed("{\"done\":false,\"tuned\":true,\"rate_msps\":%d,\"seconds\":0}", rate_sel == 1 ? 40 : 20);
+    test = RadioStatus::Test();
+    test->tuned = true, test->rate_msps = rate_sel == 1 ? 40 : 20;
   }
   bool set_signal(const Settings &s) override {
     const std::lock_guard l(_m);
@@ -315,66 +306,69 @@ public:
     const std::lock_guard l(_m);
     return generation;
   }
-  std::string latency() override {
+  PictureDelay latency() override {
     const std::lock_guard l(_m);
-    return latency_json;
+    return delay;
   }
-  void record_iq(double seconds, const std::string &prefix) override {
+  void record_iq(double seconds, const std::string &prefix, Recording::File) override {
     const std::lock_guard l(_m);
     note(printed("record %g", seconds));
-    recording_json = "{\"waiting\":\"" + (seconds > 0 ? prefix : "") + "\"}";  // (none is ever taken up)
+    recorded.waiting = seconds > 0 ? prefix : "";  // (none is ever taken up)
   }
-  std::string recording() override {
+  Recording::Progress recording() override {
     const std::lock_guard l(_m);
-    return recording_json;
+    return recorded;
   }
   void log(const std::string &line) override {
     const std::lock_guard l(_m);
     logged.push_back(line);
   }
 
-  std::string status() override {
+  RadioStatus status() override {
     if (in_status) in_status();
     const std::lock_guard l(_m);
     statuses++;
-    if (!raw_status.empty()) return next(raw_status, "");
     if (is_open && !freeze_banks && (!on_bus || on_bus(_adapter))) banks += 10;
     const bool watching = mode == "watch", undecoded = watch_hdz && !hdz_undecoded.empty(), picture = locked && !undecoded;
     const Std none{"", 0}, other{"HDZero " + hdz_undecoded, 0};
     const Std &std = undecoded ? other : !locked ? none : watch_hdz ? hdz_std : video_std;
-    std::ostringstream o;
-    o << std::boolalpha << "{\"open\":" << is_open << ",\"usb3\":" << fast << ",\"rx_state\":\""
-      << (!rx_state.empty() ? rx_state : is_open ? "streaming" : "closed") << "\",\"rx_error\":\"" << rx_error
-      << "\",\"last_fault\":\"\",\"mode\":\"" << mode << "\",\"watch_hz\":" << printed("%.1f", watch_hz) << ",\"kind\":\""
-      << (watch_hdz ? "hdzero" : "analog") << "\",\"banks\":" << banks << ",\"dropped\":" << dropped
-      << ",\"stream_dropped\":" << stream_dropped << ",\"late_busy\":" << (watching ? late_busy : 0)
-      << ",\"decode_dropped\":" << decode_dropped << ",\"restarts\":" << restarts << ",\"dsp_load\":" << dsp_load
-      << ",\"decode_load\":" << std::max(dsp_load, demod_load) << ",\"demod_load\":" << demod_load
-      << ",\"watch_msps\":" << (watching ? msps : 0) << ",\"fallback\":" << (msps == 20)
-      << ",\"gain_auto\":false,\"gain_db\":30"
-      << ",\"stopped\":\"" << stopped << "\",\"usb2_mb_s\":" << usb2_mb_s;
-    if (watching && locked) o << ",\"snr_db\":27";
-    if (mode == "scan") o << ",\"scan_step\":3,\"scan_steps\":29";
-    o << ",\"video\":{\"locked\":" << picture << ",\"lock\":" << (picture ? 0.95 : 0) << ",\"std\":\"" << std.name
-      << "\",\"rate\":" << std.rate << ",\"fps\":" << (picture ? 59.94 : 0) << ",\"colour\":" << picture;
-    if (picture && watch_hdz && !hdz_aspect.empty()) o << ",\"aspect\":\"" << hdz_aspect << "\"";
-    o << "}";
+    using Mode = RadioStatus::Mode;
+    using Stopped = RadioStatus::Stopped;
+    RadioStatus st;
+    st.mode = watching          ? Mode::Watch
+              : mode == "scan"  ? Mode::Scan
+              : mode == "sweep" ? Mode::Sweep
+              : mode == "test"  ? Mode::Test
+                                : Mode::Idle;
+    st.open = is_open, st.usb3 = fast;
+    if (!stopped.empty())
+      st.stopped = stopped == "wedged" ? Stopped::Wedged : stopped == "usb2_too_slow" ? Stopped::Usb2TooSlow : Stopped::Other;
+    st.usb2_mb_s = usb2_mb_s;
+    st.rx_state = !rx_state.empty() ? rx_state : is_open ? "streaming" : "closed", st.rx_error = rx_error;
+    st.banks = banks, st.restarts = restarts;
+    st.stream_dropped = stream_dropped, st.queue_dropped = dropped, st.decode_dropped = decode_dropped;
+    st.late_busy = watching ? late_busy : 0;
+    st.load = std::max(dsp_load, demod_load), st.demod_busiest = demod_load > 0 && demod_load >= dsp_load;
+    st.watch_hz = watch_hz, st.watch_msps = watching ? msps : 0;
+    st.hdzero = watch_hdz, st.fallback = msps == 20;
+    st.gain_db = 30;
+    if (watching && locked) st.snr_db = 27;
+    if (mode == "scan") st.scan_step = 3, st.scan_steps = 29;
+    st.video.locked = picture, st.video.lock = picture ? 0.95 : 0;
+    st.video.std = std.name, st.video.video_std = video_std_named(std.name);
+    st.video.rate = std.rate, st.video.fps = picture ? 59.94 : 0, st.video.colour = picture;
+    if (picture && watch_hdz && !hdz_aspect.empty()) st.video.wide = hdz_aspect == "16:9";
     if (watching && watch_hdz) {
-      o << ",\"hdz\":{\"mode\":\"" << (undecoded ? hdz_undecoded : hdz_std.name.substr(7)) << "\",\"decoded\":" << !undecoded;
-      if (hdz_blocks) o << ",\"blocks\":" << hdz_blocks->first << ",\"bad_blocks\":" << hdz_blocks->second;
-      o << "}";
+      if (undecoded) st.undecoded_mode = hdz_undecoded;
+      st.hdz_blocks = hdz_blocks ? RadioStatus::Blocks{hdz_blocks->first, hdz_blocks->second} : RadioStatus::Blocks{};
     }
-    o << ",\"antennas\":{\"diversity\":\"" << diversity << "\",\"active\":0,\"snr_a\":24,\"snr_b\":19,\"snr_c\":26}"
-      << ",\"test\":" << test_result << ",\"pilots\":[";
-    for (size_t i = 0; i < pilots.size(); i++) {
-      const Pilot &p = pilots[i];
+    st.test = test;
+    for (const Pilot &p : pilots) {
       const auto seen = _seen.find(p.mhz);
-      o << (i ? "," : "") << "{\"mhz\":" << p.mhz << ",\"name\":\"" << p.name << "\",\"std\":\"" << p.std
-        << "\",\"snr\":" << p.snr << ",\"kind\":\"" << (p.hdz ? "hdzero" : "analog")
-        << "\",\"age_s\":" << (seen == _seen.end() || !now_ms ? 0 : (now_ms() - seen->second) / 1000) << "}";
+      st.pilots.push_back({{p.mhz, p.name, static_cast<float>(p.snr), p.std, p.hdz},
+                           seen == _seen.end() || !now_ms ? 0 : (now_ms() - seen->second) / 1000});
     }
-    o << "]}";
-    return o.str();
+    return st;
   }
   int statuses = 0;
   Settings picture;  // as last given

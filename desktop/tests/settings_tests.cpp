@@ -48,6 +48,7 @@ Settings all_changed() {
   s.dvr_quality = DvrQuality::Low;
   s.dvr_keep_gb = 5;
   s.dvr_folder = "D:\\Vidéos \"FPV\"\\クリップ";
+  s.dvr_keep_folder = "D:/clips";
   s.wide = s.hdz_wide = true;
   s.fit = 2;
   s.scale = 0.85f;
@@ -157,7 +158,7 @@ void a_store_keeps_them() {
     store.update([](Settings &s) { s = all_changed(); });
   }  // what is still to be written is written here
   CHECK(settings_from_text(read_file(file)) == all_changed());
-  CHECK(!fs::exists(folder.path / "a" / "settings.json.new"));
+  CHECK(!fs::exists(folder.path / "a" / "settings.json.part"));
   {
     SettingsStore store(folder.file());
     CHECK(store.get() == all_changed());
@@ -326,8 +327,8 @@ void the_keys_and_defaults_are_the_android_apps() {
                                           "eye_spacing",    "eye_offset_x", "eye_offset_y",
                                           "brightness_set", "brightness",   "max_screen_hz"};
   // What it has besides.
-  const std::set<std::string> own = {"dvr_folder", "adapter",  "menu_open", "menu_width", "window_x", "window_y",
-                                     "window_w",   "window_h", "maximized", "fullscreen", "tab"};
+  const std::set<std::string> own = {"dvr_folder", "dvr_keep_folder", "adapter",   "menu_open",  "menu_width", "window_x",
+                                     "window_y",   "window_w",        "window_h",  "maximized",  "fullscreen", "tab"};
   // Defaults that are worked out there: what for (from settings of older versions), and what they come to in a new
   // install.
   const std::map<std::string, std::pair<std::string, std::string>> worked_out = {

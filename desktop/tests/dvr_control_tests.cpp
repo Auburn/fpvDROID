@@ -413,7 +413,7 @@ void another_folder_is_not_cleared_by_the_space_set_for_the_last() {
   d.settings.update([](Settings &s) { s.dvr_keep_gb = 1; });
   d.act([](Actions &a) { a.count_clips(); });
   // (as the menu does it)
-  d.settings.update([&](Settings &s) { s.dvr_folder = other, s.dvr_keep_gb = 0; });
+  d.settings.update([&](Settings &s) { s.dvr_folder = other; });
   d.act([](Actions &a) { a.count_clips(); });
   SAME(d.state().clips.folder, std::string());
   d.files.held = false;
@@ -421,6 +421,37 @@ void another_folder_is_not_cleared_by_the_space_set_for_the_last() {
   SAME(left(first).size(), size_t{2});
   SAME(left(other).size(), size_t{6});
   CHECK(d.state().clips.folder == other && d.state().clips.count == 6);
+  // it waits there, however often they are counted, and across the app's end
+  CHECK(keep_waits(d.settings.get()) && keep_in_force(d.settings.get()) == 0);
+  SAME(settings_from_text(to_text(d.settings.get())).dvr_keep_gb, 1);
+  d.act([](Actions &a) { a.count_clips(); });
+  SAME(left(other).size(), size_t{6});
+  // back in the first it still holds; and in the other once the user has said so
+  d.settings.update([](Settings &s) { s.dvr_folder = ""; });
+  SAME(keep_in_force(d.settings.get()), 1);
+  d.settings.update([&](Settings &s) { s.dvr_folder = s.dvr_keep_folder = other; });
+  d.act([](Actions &a) { a.count_clips(); });
+  SAME(left(other).size(), size_t{2});
+}
+
+// Where the clips of the other folder are within it, nobody has to be asked: it holds there as soon as they are counted.
+void where_the_clips_fit_the_space_set_holds_in_another_folder_too() {
+  Dvr d;
+  const std::string other = d.system.folder.path() + "/Flights";
+  write(other, "fpvDROID 2026-11-01 10.00.00.mp4", 5);
+  write(d.system.folder.path(), "file", 1);
+  d.settings.update([&](Settings &s) { s.dvr_keep_gb = 1, s.dvr_folder = other; });
+  CHECK(keep_waits(d.settings.get()));
+  d.start();
+  d.pass(300);
+  SAME(d.settings.get().dvr_keep_folder, other);
+  SAME(keep_in_force(d.settings.get()), 1);
+  // not in one that is not there now (a disk unplugged): what is in it nobody knows
+  const std::string away = d.system.folder.path() + "/file/Clips";
+  d.settings.update([&](Settings &s) { s.dvr_folder = away; });
+  d.act([](Actions &a) { a.count_clips(); });
+  d.pass(300);
+  CHECK(keep_waits(d.settings.get()));
 }
 
 void counted_once_more_however_often_it_was_asked_for_meanwhile() {
@@ -498,6 +529,7 @@ int main() {
   only_names_the_app_gives_are_its_own();
   the_clips_are_counted_and_beyond_the_space_set_the_oldest_deleted();
   another_folder_is_not_cleared_by_the_space_set_for_the_last();
+  where_the_clips_fit_the_space_set_holds_in_another_folder_too();
   counted_once_more_however_often_it_was_asked_for_meanwhile();
   a_folder_chosen_that_cannot_be_is_told_of_once();
   the_folder_is_opened_and_made_if_there_is_none();

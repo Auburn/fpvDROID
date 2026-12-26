@@ -1,8 +1,9 @@
 // NativeEngine (shell/native_engine.h): the radio, the screen and the recorder as the app's rules have them. The radio
 // is the app's own, over the simulated receiver (native/tools/sim_receiver.cpp), which plays back a signal made here:
 // NTSC stripes on a carrier at 5769 MHz. What is checked is what the engine adds: a clip ends before the picture goes
-// elsewhere and not after, the screen is cleared after it, Vsync is two switches in one, every setting gets there, and
-// an adapter that cannot be opened is told of in words. Waits are for things to happen, up to half a minute.
+// elsewhere and not after, the screen is cleared after it, Vsync is two switches in one, every setting gets there, an
+// adapter that cannot be opened is told of in words, and an IQ capture is in its zip (app/dev_tools.h) as the radio wrote it
+// there. Waits are for things to happen, up to half a minute.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -10,12 +11,16 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "app/dev_tools.h"
+#include "app/files.h"
 #include "app/json.h"
 #include "app/radio_status.h"
+#include "radio/crc32.h"
 #include "decoder_tests.h"  // native/tests: the signal, and CHECK
 #include "log.h"
 #include "shell/native_engine.h"
@@ -138,10 +143,10 @@ struct Rig {
     clips.radio = [this] { return mode(); };
   }
   std::string mode() {  // "watch 5769"
-    const auto j = Json::parse(engine.status());
-    if (!j) return "?";
-    const std::string m = (*j)["mode"].str();
-    return m + (m == "watch" ? " " + std::to_string(int(std::lround((*j)["watch_hz"].num() / 1e6))) : "");
+    const auto st = engine.status();
+    static const char *modes[] = {"idle", "scan", "watch", "test", "sweep"};
+    const std::string m = modes[static_cast<int>(st.mode)];
+    return m + (m == "watch" ? " " + std::to_string(int(std::lround(st.watch_hz / 1e6))) : "");
   }
   bool picture() { return engine.picture_generation() % 2 == 1; }
   Composition last() {
@@ -162,7 +167,7 @@ void an_adapter_that_cannot_be_opened() {
   r.engine.watch(5769e6, true, false);
   r.engine.idle();
   r.engine.close();
-  CHECK(Json::parse(r.engine.status()));
+  CHECK(!r.engine.status().open && r.mode() == "idle");
   CHECK(!r.picture());
 }
 
@@ -185,11 +190,13 @@ void the_picture_comes_and_goes() {
   CHECK(wait_for([&] { return r.picture(); }));
   CHECK(wait_for([&] { return r.clips.kept > 3; }));
   CHECK(wait_for([&] {
-    const auto st = kp::desk::RadioStatus::parse(r.engine.status());
-    return st && st->video && st->video->locked;
+    const auto st = r.engine.status();
+    return st.video.locked && st.video.video_std == kp::desk::VideoStd::Ntsc && st.video.fps > 0 && st.snr_db;
   }));
   CHECK(r.mode() == "watch 5769");
-  CHECK(!r.engine.latency().empty() && Json::parse(r.engine.latency()));
+  const auto st = r.engine.status();
+  CHECK(st.open && st.usb3 && !st.stopped && !st.hdzero && st.watch_msps == 40 && st.banks > 0 && st.load > 0);
+  CHECK(wait_for([&] { return r.engine.latency().queued.has_value(); }));
 
   // strips with Vsync off; on, whole pictures, and the display waits: the two are one switch
   CHECK(wait_for([&] { return r.seen.parts > 20; }));
@@ -246,6 +253,60 @@ void the_picture_comes_and_goes() {
   takes("idle", [&] { r.engine.idle(); }, false);
   takes("stream test", [&] { r.engine.stream_test(1, 5); }, false);
   takes("close", [&] { r.engine.close(); }, true);
+}
+
+// The Developer options over the radio itself: a capture is written by its threads straight into the zip, and what is in
+// that is what kp_replay reads.
+void a_capture_is_in_its_zip() {
+  namespace fs = std::filesystem;
+  using kp::desk::DevState;
+  struct Now final : kp::desk::Worker {
+    void run(const char *, std::function<void()> job, std::function<void()> done) override { job(), done(); }
+  } worker;
+  const fs::path home = fs::temp_directory_path() / ("fpvdroid_engine_capture_" + std::to_string(std::random_device()()));
+  fs::create_directories(home);
+  Rig r;
+  kp::desk::SettingsStore settings("");
+  kp::desk::SystemPorts system;
+  system.now_ms = [] { return int64_t(0); };
+  system.downloads_folder = [&] { return kp::desk::utf8_of(home); };
+  system.log_file = [&] { return kp::desk::utf8_of(home / "none.log"); };
+  system.system_line = [] { return std::string("a computer"); };
+  system.free_bytes = [](const std::string &) { return std::optional<int64_t>(); };
+  {
+    kp::desk::DevTools dev(r.engine, settings, system, worker, worker, [](const std::string &) {});
+    CHECK(r.engine.open(kSim).empty());
+    r.engine.watch(5769e6, true, false);
+    dev.start_capture(0.3, false);
+    CHECK(wait_for([&] {
+      dev.poll();
+      return dev.state().capture >= DevState::Capture::Saved;
+    }));
+    CHECK(dev.state().capture == DevState::Capture::Saved);
+    if (dev.state().capture != DevState::Capture::Saved) std::fprintf(stderr, "  %s\n", dev.state().words.c_str());
+  }
+  std::vector<fs::path> files;
+  for (const auto &f : fs::directory_iterator(home / "fpvDROID")) files.push_back(f.path());
+  CHECK(files.size() == 1);
+  const std::string zip = files.empty() ? "" : kp::desk::read_file(kp::desk::utf8_of(files[0])).value_or("");
+  const auto field = [&](size_t at, int bytes) {
+    size_t v = 0;
+    while (bytes-- > 0) v = v << 8 | static_cast<uint8_t>(zip.at(at + size_t(bytes)));
+    return v;
+  };
+  if (zip.size() > 1000) {
+    const size_t size = field(18, 4), samples = 30 + field(26, 2), next = samples + size;
+    CHECK(field(0, 4) == 0x04034b50 && zip.substr(samples, 4) == "PK48");
+    CHECK(kp::crc32(0, zip.data() + samples, size) == field(14, 4));
+    CHECK(field(next, 4) == 0x04034b50);
+    const auto meta = Json::parse(zip.substr(next + 30 + field(next + 26, 2), field(next + 18, 4)));
+    CHECK(meta && (*meta)["pk48_bytes"].whole() == int64_t(size) && (*meta)["samples"].whole() == 12000000);
+  } else {
+    CHECK(!"there is a zip");
+  }
+  std::error_code e;
+  r.engine.close();
+  fs::remove_all(home, e);
 }
 
 // Each of those that a watch takes only when it starts says so once, also where several change at a time
@@ -313,6 +374,7 @@ int main() {
   the_settings_that_need_a_tune();
   the_view();
   the_picture_comes_and_goes();
+  a_capture_is_in_its_zip();
   CHECK(no_font == 0);
   std::error_code ec;
   std::filesystem::remove(g_recording, ec);

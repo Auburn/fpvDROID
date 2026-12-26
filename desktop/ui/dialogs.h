@@ -1,7 +1,7 @@
 // fpvDROID desktop: what the menu asks in a box of its own, and what it says in passing. Dialogs are inside the window (a
 // window of the system's would take the picture through the compositor); one at a time, over the place set_dialog_place()
 // gives. Called while a frame is built, or from anywhere on the window's thread; the answer comes by the callback, in a
-// later frame. Escape, Cancel and a click beside it close one with no answer.
+// later frame. Escape, Cancel and a click beside it close one with no answer (ask_confirm(): with no).
 #pragma once
 #include <functional>
 #include <string>
@@ -35,8 +35,9 @@ struct NumberQuestion {
 void ask_number(NumberQuestion q);
 
 // yes: the button's words; danger: it takes something away for good (and does so only once the question has been there
-// for a moment: core.h kNewS)
-void ask_confirm(std::string title, std::string message, std::string yes, std::function<void()> on_yes, bool danger = false);
+// for a moment: core.h kNewS). on_no: it was said no to; neither is called where the question goes with the menu.
+void ask_confirm(std::string title, std::string message, std::string yes, std::function<void()> on_yes, bool danger = false,
+                 std::function<void()> on_no = {});
 
 // A line that appears at the foot for a few seconds. Several wait their turn above each other.
 void notice(std::string words, double seconds = 4);

@@ -1,4 +1,4 @@
-// The channels and what the Spectrum tab makes of them (app/channels.h), and the radio's spectrum (Spectrum::parse).
+// The channels, and what the Spectrum tab makes of them and of what is on the air (app/channels.h).
 #include "app/channels.h"
 
 #include <cmath>
@@ -118,36 +118,23 @@ void what_picking_one_tunes() {
   SAME(picks(s, wifi), "nothing");
 }
 
-void the_radios_spectrum() {
-  const auto s = Spectrum::parse(R"({"first_mhz":5635,"bin_mhz":0.5,"at_mhz":5700,"at_width_mhz":30,"sweeps":4,
-    "db":[1.5,null,nan,-2],
-    "carriers":[{"mhz":5806.2,"width":17.5,"snr":31.5,"kind":"hdzero_narrow"},{"mhz":5769,"width":12,"snr":20},
-      {"mhz":null},{"width":3},7],
-    "signals":[{"lo_mhz":5735,"hi_mhz":5815,"kind":"wifi","label":"Wi-Fi 149","active":false},
-      {"lo_mhz":5490,"hi_mhz":5570,"kind":"wifi"},{"lo_mhz":5700,"hi_mhz":5690,"kind":"dji"},
-      {"lo_mhz":5700,"hi_mhz":5720,"kind":"walksnail"},{"lo_mhz":5700,"hi_mhz":5720,"kind":"dji"}]})");
-  CHECK(s.has_value());
-  if (!s) return;
-  SAME(s->first_mhz + s->bin_mhz + s->at_mhz + s->at_width_mhz + s->sweeps, 5635 + 0.5 + 5700 + 30 + 4);
-  SAME(s->db.size(), size_t{4});
-  CHECK(s->db[0] == 1.5f && std::isnan(s->db[1]) && std::isnan(s->db[2]) && s->db[3] == -2);
-  CHECK(!s->empty());
-  SAME(s->carriers.size(), size_t{2});
-  CHECK(s->carriers[0].kind == SignalKind::HdzeroNarrow && !s->carriers[1].kind);
-  SAME(s->signals.size(), size_t{3});  // not the one upside down, nor the one it does not know
-  SAME(s->signals[1].label, "Wi-Fi");
-  CHECK(!s->signals[0].active && s->signals[1].active);
-
+void what_is_on_the_air() {
+  Spectrum s;
+  s.first_mhz = 5635, s.bin_mhz = 0.5, s.at_mhz = 5700, s.at_width_mhz = 30, s.sweeps = 4;
+  CHECK(s.empty());
+  s.db = {NAN, NAN};
+  CHECK(s.empty());
+  s.db = {1.5f, NAN, NAN, -2};
+  CHECK(!s.empty() && s == Spectrum(s));  // (what has not been seen is the same as itself)
+  s.carriers = {{5806.2, 17.5, 31.5, SignalKind::HdzeroNarrow}, {5769, 12, 20, std::nullopt}};
+  s.signals = {{5735, 5815, SignalKind::Wifi, "Wi-Fi 149", false},
+               {5490, 5570, SignalKind::Wifi, "Wi-Fi", true},
+               {5700, 5720, SignalKind::Dji, "DJI", true}};
   std::string where;
-  for (const OnAir &a : on_air(*s, analog_plan('R'), 'R')) where += a.spot.name() + "; ";
+  for (const OnAir &a : on_air(s, analog_plan('R'), 'R')) where += a.spot.name() + "; ";
   SAME(where, "R4; HDZero narrow R5; ");  // left to right
-  SAME(wifi_in(*s, kMainSpan).size(), size_t{1});
-  SAME(wifi_in(*s, kLowSpan).size(), size_t{1});
-
-  CHECK(Spectrum::parse(R"({"bin_mhz":1,"db":[null,null]})")->empty());
-  CHECK(Spectrum::parse(R"({"bin_mhz":1,"db":[]})")->empty());
-  for (const char *none : {"", "{}", "[]", R"({"bin_mhz":0,"db":[1]})", R"({"bin_mhz":1})", R"({"bin_mhz":1,"db":[1)"})
-    CHECK(!Spectrum::parse(none));
+  SAME(wifi_in(s, kMainSpan).size(), size_t{1});
+  SAME(wifi_in(s, kLowSpan).size(), size_t{1});
 }
 }  // namespace
 
@@ -158,6 +145,6 @@ int main() {
   what_the_tab_marks();
   where_a_signal_is_put();
   what_picking_one_tunes();
-  the_radios_spectrum();
+  what_is_on_the_air();
   return done("channels_tests");
 }

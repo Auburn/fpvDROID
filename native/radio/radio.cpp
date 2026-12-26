@@ -78,7 +78,8 @@ Radio::Stopped Radio::why_stopped(const wsdr::RxStatus &st, double ship_us) {
   return Stopped::Other;
 }
 
-Radio::Radio(FrameSink frames, PictureKeeper keep) : _gate(std::move(frames), std::move(keep)) {}
+Radio::Radio(FrameSink frames, PictureKeeper keep, FallbackRule rule)
+    : _fb(rule), _gate(std::move(frames), std::move(keep)) {}
 
 Radio::~Radio() { close(); }
 
@@ -166,7 +167,7 @@ void Radio::close() {
   if (_dsp.joinable()) _dsp.join();
   end_watch();
   _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
-  // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
+  // out of status()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
   std::unique_ptr<wsdr::Receiver> rx;
   {
@@ -304,7 +305,7 @@ void Radio::stream_test(int rate_sel, double seconds) {
   _mode_epoch++;
   _test_rate = rate_sel;
   _test.start(wsdr::Receiver::rate_of(rate_sel), seconds, test_counts(rs), now_ms(), _fb.rule());
-  _test_result.clear();
+  _test_result.reset();
 }
 
 void Radio::sweep(double lo_hz, double hi_hz) {
@@ -800,8 +801,8 @@ void Radio::count_test(const Bank &b, const BankOrder::Step &step) {
   if (_mode_epoch != _epoch_seen) return;
   const StreamTest::Counts counts = test_counts(rs);
   if (says == StreamTest::Says::First) return _test.count_from(counts);
-  _test_result = _test.json(counts, t, _usb_core.core(), true);
-  KP_LOGI("test: result %s", _test_result.c_str());
+  _test_result = _test.result(counts, t, _usb_core.core(), true);
+  KP_LOGI("test: result %s", _test_result->json().c_str());
   _mode = Mode::Idle;
   _mode_epoch++;
 }

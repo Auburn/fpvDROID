@@ -1,7 +1,6 @@
-// fpvDROID desktop: JSON read into a value, for what the radio says of itself (Radio::status_json and the like), the
-// settings file and GitHub's answer to the update check. Small and unforgiving about the text, forgiving about what is
-// in it: broken text is no value at all, and a member that is missing or of another type reads as the default asked
-// for.
+// fpvDROID desktop: JSON read into a value, for the settings file, a capture's NAME.json (native/radio/recording.h) and
+// GitHub's answer to the update check. Small and unforgiving about the text, forgiving about what is in it: broken text is
+// no value at all, and a member that is missing or of another type reads as the default asked for.
 #pragma once
 #include <cstdint>
 #include <optional>

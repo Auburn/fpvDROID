@@ -72,8 +72,7 @@ static int64_t falls(const Losses &l, int64_t end_ms) {
 // ... and by a computer's rule, whose log has a line for nothing but the fallback: with 25 blocks or more lost in
 // `bad_seconds` of the last ten.
 static int64_t falls_on_a_computer(const Losses &l, int64_t end_ms, int bad_seconds = 5) {
-  FP p;
-  p.set_rule(kComputer);
+  FP p(kComputer);
   p.watch_begins(5658e6);
   p.watch_started(0);
   uint64_t lost = 0;
@@ -397,8 +396,7 @@ static void the_grace_on_a_computer() {
   CHECK(falls_on_a_computer(l, 600000) < 0);
   l.push_back({kG + 4500, 25});
   CHECK(falls_on_a_computer(l, 600000) == kG + 5000);
-  FP p;
-  p.set_rule(kComputer);
+  FP p(kComputer);
   p.watch_started(0);
   const int64_t reset = kG + 4000;
   for (int64_t t = 0; t < 600000; t += FP::kPollMs) {
@@ -414,8 +412,7 @@ static void the_grace_on_a_computer() {
 static void a_link_that_loses_and_starts_over() {
   enum Way { Reset, Reopened, OtherChannel };
   const auto falls_at = [](Way way, int64_t every_ms, int64_t loses_until, bool other_port) -> int64_t {
-    FP p;
-    p.set_rule(kComputer);
+    FP p(kComputer);
     p.adapter_opened("2:4");
     p.watch_begins(5658e6);
     p.watch_started(0);
@@ -475,8 +472,7 @@ static const Link kCarries = {1.5, 0};
 // opened again; and then once more is enough. On a phone it stays at 20 at once.
 static void a_new_watch_tries_40_again() {
   for (const Link &link : kCannot) {
-    FP p;
-    p.set_rule(kComputer);
+    FP p(kComputer);
     p.adapter_opened("2:4");
     int64_t t = 1000;
     const auto watch = [&](int i) {  // another channel each time; how long it stayed at 40 (0: it began at 20)
@@ -503,8 +499,7 @@ static void a_new_watch_tries_40_again() {
   }
   // it is no row where a watch in between held 40 MS/s for a minute; a shorter one says nothing
   for (const int64_t held : {59000, 61000}) {
-    FP p;
-    p.set_rule(kComputer);
+    FP p(kComputer);
     int64_t t = 1000;
     const auto watch = [&](const Link &link, int64_t for_ms, double hz) {
       t += 100000;
@@ -534,13 +529,12 @@ static void a_new_watch_tries_40_again() {
 static void which_watch_is_new() {
   const double hz = 5658e6;
   const auto fallen = [&](FP &p) {
-    p.set_rule(kComputer);
     p.watch_begins(hz);
     p.watch_started(0);
     CHECK(stays_at_40(p, kCannot[0], 0) >= kG && p.active());
   };
   {  // the watch goes on at 20 MS/s for hours, by itself and through one setting after another
-    FP p;
+    FP p(kComputer);
     fallen(p);
     for (int64_t t = 20000; t < 4 * 3600000; t += FP::kPollMs) {
       if (t % 600000 == 0) {
@@ -558,7 +552,7 @@ static void which_watch_is_new() {
     CHECK(!p.active() && p.rate_for(1) == 1);
   }
   {  // another channel: the nearest two are 1 MHz apart (A1 and B8)
-    FP p;
+    FP p(kComputer);
     fallen(p);
     p.watch_begins(hz + 1e6);
     CHECK(!p.active());
@@ -567,8 +561,7 @@ static void which_watch_is_new() {
   for (double measured = 5333.1234e6; measured < 5950e6; measured += 1.23456789e6) {
     char printed[32];
     std::snprintf(printed, sizeof printed, "%.6g", measured / 1e6);
-    FP p;
-    p.set_rule(kComputer);
+    FP p(kComputer);
     p.watch_begins(measured);
     p.watch_started(0);
     CHECK(stays_at_40(p, kCannot[0], 0) >= kG);
@@ -579,13 +572,13 @@ static void which_watch_is_new() {
     }
   }
   {  // HDZero on the same channel (always at 40 MS/s, it may not fall back)
-    FP p;
+    FP p(kComputer);
     fallen(p);
     p.watch_begins(hz, /*may_fall_back=*/false);
     CHECK(!p.active());
   }
   {  // a stream test in between, which is no new watch: the USB check has the fallback in its status
-    FP p;
+    FP p(kComputer);
     fallen(p);
     p.watch_ended();
     p.watch_started(30000, /*may_fall_back=*/false);
@@ -598,8 +591,7 @@ static void which_watch_is_new() {
 // 40 MS/s that never streamed is held on a computer too: over new watches and reopens, until the rate is set anew. And
 // a wedge at 20 MS/s after a fallback ends the falling back there as on a phone. (Either in the port where it was.)
 static void what_a_new_watch_does_not_change() {
-  FP p;
-  p.set_rule(kComputer);
+  FP p(kComputer);
   p.watch_begins(5658e6);
   p.watch_started(0);
   p.receiver_stopped(FP::Stopped::StreamFailing, true, 40e6);
@@ -628,8 +620,7 @@ static void what_a_new_watch_does_not_change() {
 static void another_port_is_another_link() {
   for (const FallbackRule rule : {FallbackRule::Phone, kComputer}) {
     const bool computer = rule == kComputer;
-    FP p;
-    p.set_rule(rule);
+    FP p(rule);
     p.adapter_opened("2:4");
     p.watch_begins(5658e6);
     p.watch_started(0);
