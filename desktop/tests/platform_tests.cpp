@@ -300,20 +300,16 @@ void process() {
   CHECK(GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p));
   CHECK(p.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
   SAME(p.StateMask, ULONG{0});
-  // (the timers': where Windows has it, from 11 on, which taking the same again shows)
-  PROCESS_POWER_THROTTLING_STATE timers = p;
-  timers.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-  if (SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &timers, sizeof timers))
-    CHECK(p.ControlMask & PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION);
-
-  // Waits of 1 ms are asked for: Windows takes that back only from a program that has asked. How long they then are is the
-  // machine's doing and no test: GitHub's Windows Server 2025 (2026-12) has ticks of 15.6 ms most of the time.
+  // Nor may Windows ignore how short its waits are to be. (Before Windows 11 there is no such setting, for the test either.)
+  if (!(p.ControlMask & PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION)) {
+    p.ControlMask |= PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    CHECK(!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p));
+  }
+  // Waits of 1 ms are asked for, once: Windows takes back what was asked for and no more (not documented; Windows 11 does).
+  // Their length is no test: GitHub's Windows Server 2025 has ticks of 15.6 ms most of the time, whoever asks.
   SAME(timeEndPeriod(1), MMRESULT{TIMERR_NOERROR});
+  SAME(timeEndPeriod(1), MMRESULT{TIMERR_NOCANDO});
   timeBeginPeriod(1);
-  const auto t0 = std::chrono::steady_clock::now();
-  for (int i = 0; i < 20; i++) Sleep(1);
-  std::printf("  Sleep(1): %.2f ms\n",
-              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20);
   std::thread([] {
     present_thread_starts();
     const int now = GetThreadPriority(GetCurrentThread());
