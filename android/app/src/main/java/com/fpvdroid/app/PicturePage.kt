@@ -67,12 +67,12 @@ internal class PicturePage(
             adjuster(R.string.adjust_hue, R.string.adjust_hue_detail, -1f, { s.adjHue }) { s.adjHue = it },
             adjuster(R.string.adjust_gamma, R.string.adjust_gamma_detail, -1f, { s.adjGamma }) { s.adjGamma = it },
             adjuster(R.string.adjust_sharpness, R.string.adjust_sharpness_detail, 0f, { s.adjSharpness }) { s.adjSharpness = it },
+            resetRow,
             SettingRow(ctx, ctx.getString(R.string.adjust_dvr), ctx.getString(R.string.adjust_dvr_detail),
                 Toggle(ctx, s.adjDvr) { v ->
                     s.adjDvr = v
                     adjusted()
-                }),
-            resetRow)
+                }))
         addSection(R.string.system_analog,
             switch(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it },
             switch(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it },

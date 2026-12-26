@@ -90,8 +90,8 @@ snaps back to 0 near the middle. While you drag one, the menu fades so you can w
 | Hue | Every colour shifted around the colour wheel | 0 |
 | Gamma | Lifts or deepens the shadows and midtones; black and white stay | 0 |
 | Sharpness | Crisper edges and fine detail, and noise with them | 0 |
-| Apply to DVR | On, DVR clips are recorded with the adjustments. Off, they have the picture as it came, and only the screen is adjusted | On |
 | Reset adjustments | All back to 0 (Apply to DVR stays as it is) | |
+| Apply to DVR | On, DVR clips are recorded with the adjustments. Off, they have the picture as it came, and only the screen is adjusted | On |
 
 They are applied after the decoder, so on top of Auto levels, and add no delay.
 HDZero's OSD is drawn over the picture as it is, unadjusted.
