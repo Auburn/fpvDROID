@@ -67,6 +67,9 @@ struct Span {
 };
 // What the tab shows and sweeps: the low band on its own, every other band and system together.
 inline constexpr Span kLowSpan{5340, 5640}, kMainSpan{5635, 5955};
+// ExpressLRS at 2.4 GHz, which the radio sweeps for a link (native/dsp/elrs.h): its 80 channels are 2400.4 + n MHz, a
+// link hopping over all of them, so none is marked. 3 MHz past the end channels, so that the band is seen to end there.
+inline constexpr Span kElrsSpan{2397, 2483};
 Span span_of(char band);
 
 // A set of channels to mark over a span: an analog band, or a digital system's.
@@ -89,6 +92,7 @@ inline constexpr double kWideMhz = 30;
 Plan analog_plan(char band);
 const std::vector<std::string> &dji_models();  // the picker's names: "V1/V2", "O3", "O4"
 const Plan &dji_plan(int model);
+const Plan &elrs_plan();
 Plan plan_of(const Settings &s);  // what the tab shows
 
 // ---- HDZero ----
@@ -111,13 +115,17 @@ struct OnAir {
 };
 // Where the tab puts each carrier, left to right; and the Wi-Fi networks to be seen in a span, likewise.
 std::vector<OnAir> on_air(const Spectrum &s, const Plan &plan, char band);
-std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span);
+std::vector<AirSignal> signals_in(const Spectrum &s, const Span &span, SignalKind kind);
+inline std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span) {
+  return signals_in(s, span, SignalKind::Wifi);
+}
 
 // ---- tuning ----
 // The channel picked is `ch`; on none, the frequency itself (a transmitter off every channel). As HDZero, or not.
 void choose(Settings &s, const std::optional<Channel> &ch, double mhz, bool hdzero);
 // Something picked on the Spectrum tab, tuned as it is named. HDZero's too: a signal the radio judged HDZero, or one of
-// its channels on its plan. False: it is digital and nothing to be watched, and the settings stay as they are.
+// its channels on its plan. False: it is digital and nothing to be watched (anything at all on ELRS's span), and the
+// settings stay as they are.
 bool pick(Settings &s, const Spot &spot);
 
 }  // namespace kp::desk

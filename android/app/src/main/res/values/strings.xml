@@ -47,6 +47,7 @@
     <string name="system_analog">Analog</string>
     <string name="system_hdzero" translatable="false">HDZero</string>
     <string name="system_dji" translatable="false">DJI</string>
+    <string name="system_elrs" translatable="false">ELRS</string>
     <!-- a frequency, a level, a share -->
     <string name="mhz">%1$d MHz</string>
     <string name="db">%1$d dB</string>
@@ -330,6 +331,8 @@
     <string name="spectrum_no_signals">No signals</string>
     <!-- on a Wi-Fi network's chip, after its name -->
     <string name="wifi_in_use">in use</string>
+    <!-- under an ELRS link's name on the Spectrum tab: the span of the channels it has been seen hopping on, MHz -->
+    <string name="elrs_hopping">%1$d–%2$d MHz</string>
     <string name="wifi_idle">idle</string>
     <!-- for a screen reader: the graph in words -->
     <string name="a11y_spectrum">Spectrum, %1$d to %2$d megahertz, %3$s channels.</string>
@@ -452,6 +455,7 @@
     <!-- the radio runs on a USB 2 link, having asked the adapter for USB 3 first. On the Signal tab, over the figures: -->
     <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <!-- ... and on the status line, with an HDZero channel picked: -->
+    <string name="elrs_needs_usb3">Finding ELRS needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <string name="status_working">Working</string>
     <string name="status_scanning">Scanning</string>

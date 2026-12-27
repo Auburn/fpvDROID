@@ -17,6 +17,12 @@ void Head::draw(Page &p, const Settings &s) {
   std::vector<std::string> labels;
   int chosen = 0;
   float width = 228;
+  // (four, the Spectrum tab's, share the page's width where it is narrower than that)
+  const float system_w = std::min(dp(72 * static_cast<float>(systems.size())), p.width()), gap = dp(12);
+  if (bands == Bands::None) {
+    if (segmented("system", p.take(kPickerHeight).left_part(system_w), systems, &system)) system_changed = true;
+    return;
+  }
   if (bands == Bands::Analog) {
     for (const Band &b : kBands) labels.emplace_back(1, b.letter);
     chosen = band_index(s.band);
@@ -30,7 +36,6 @@ void Head::draw(Page &p, const Settings &s) {
     width = 186;
   }
   // beside each other if the widest of the band pickers has room there: then all have, and the rows stay where they are
-  const float system_w = dp(72 * static_cast<float>(systems.size())), gap = dp(12);
   const bool beside = p.width() >= system_w + gap + dp(228);
   const Box first = p.take(kPickerHeight);
   if (segmented("system", first.left_part(system_w), systems, &system)) system_changed = true;

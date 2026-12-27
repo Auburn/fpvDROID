@@ -231,7 +231,7 @@ public:
   //   {"first_mhz", "bin_mhz", "db": [dB over the noise floor, null where nothing has been seen],
   //    "carriers": [{"mhz", "width", "snr", "kind"}], "at_mhz": the step being taken now (0: not sweeping or scanning),
   //    "at_width_mhz", "sweeps": passes finished since sweep() (0 while the first is under way),
-  //    "signals": [{"lo_mhz", "hi_mhz", "kind", "label", "active"}]}
+  //    "signals": [{"lo_mhz", "hi_mhz", "kind", "label", "active"}], "elrs_seen": [{"mhz", "age"}]}
   // "signals": what sweeps have recognised on the air reaching into lo..hi, each a span of the band, by its "kind":
   //   "dji", "hdzero", "hdzero_narrow" or "digital": digital video (digital.h), the edges of its block as measured.
   //   "label" is the system ("DJI", "HDZero", "HDZero narrow", "Digital"), "active" true (a video link sends all the
@@ -239,6 +239,10 @@ public:
   //   "wifi": a Wi-Fi network (wifi.h), the 20, 40, 80 or 160 MHz of its channels; "label" "Wi-Fi 149" or
   //   "Wi-Fi 100-112" (an en dash), "active" once seen in use (false: only its beacons seen). Kept 5 minutes from the
   //   last time a sweep saw it (a quiet one is caught about one pass in eight), and after the sweep stops.
+  //   "elrs": an ELRS 2.4 GHz link (elrs.h), from the lowest to the highest channel it was seen on, half a channel
+  //   either side; "label" "ELRS 250 Hz", "active" true. Kept 4 s from the last time a sweep found it.
+  // "elrs_seen": the ELRS link's grid channels in lo..hi, each while it was seen there in the last 3 s, "age" the
+  //   seconds since (BandPicture::kElrsTickMs); empty with no link.
   // Other kinds may join the list (a reader skips one it does not know): "active" says in use, false on the air but
   // idle. A carrier on a signal has that signal's "kind"; one with none is not recognised (analog, or not judged).
   BandPicture::Look spectrum(double lo_hz, double hi_hz);
@@ -307,6 +311,8 @@ private:
   void handle_scan(Bank &b);
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
+  void handle_sweep_elrs(Bank &b);
+  void sweep_next();
   void scan_step_done();
   void finish_scan();
   bool scan_progress(const std::vector<Pilot> &found);
@@ -436,6 +442,9 @@ private:
   int _step_sel = 1;  // the steps' rate_sel
   std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
   StepAnalysers _analysers;  // what each sweep step's capture is measured for (sweep.h)
+  ElrsWatch _elrs;           // a 2.4 GHz sweep's bursts, step after step (elrs.h)
+  bool _elrs_feeding = false;  // the step's spectrum is in: its stream goes to _elrs ...
+  size_t _elrs_fed = 0;        // ... and this much of it has
   double _resume_hz = 0;
   ScanCandidates _candidates;  // on a USB 2 link: what the plan's steps saw, for the scan's last part
   // The scan's last part: what it tries, one a step (empty until the plan is done, and when nothing is worth a try), and

@@ -29,6 +29,7 @@ internal class SpectrumPage(
     private val chipRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var chipsShown: List<Pair<String, Int>>? = null   // name, bars
     private var wifiShown: List<Signal>? = null
+    private var linksShown: List<Signal>? = null
     private var analogOnlyAt = -ANALOG_ONLY_MS                // when a digital channel was last picked (uptimeMillis)
     private var state = MenuState()
 
@@ -93,6 +94,12 @@ internal class SpectrumPage(
      * samples), or one of HDZero's channels on its plan, on that channel.
      */
     private fun pick(spot: Spot) {
+        // at 2.4 GHz there is no video to tune to
+        if (s.spectrumSystem == ChannelSystem.ELRS) {
+            analogOnlyAt = SystemClock.uptimeMillis()
+            render(state)
+            return
+        }
         val hdz = spot.kind == SignalKind.HDZERO || spot.kind == SignalKind.HDZERO_NARROW ||
             (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
         // HDZero's channel the signal is on: its block's middle as a sweep measures it, within HDZ_SNAP_MHZ
@@ -120,10 +127,22 @@ internal class SpectrumPage(
         val chips = graph.onAir.filter { it.carrier.kind != SignalKind.WIFI }
             .map { it.spot.name to barsFor(it.carrier.snrDb).coerceAtLeast(1) }
         val wifi = graph.wifi
-        if (chips == chipsShown && wifi == wifiShown) return
+        val links = graph.links
+        if (chips == chipsShown && wifi == wifiShown && links == linksShown) return
         chipsShown = chips
         wifiShown = wifi
+        linksShown = links
         chipRow.removeAllViews()
+        for (n in links) {
+            // an ELRS link: no picture either
+            val chip = FoundChip(ctx, n.label, note = ctx.getString(R.string.elrs_hopping, n.loMhz.toInt(), n.hiMhz.toInt()),
+                edge = Skin.alpha(Skin.ELRS, 150))
+            chip.setOnClickListener {
+                analogOnlyAt = SystemClock.uptimeMillis()
+                render(state)
+            }
+            chipRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(8f) })
+        }
         for ((name, bars) in chips) {
             val chip = FoundChip(ctx, name, bars)
             // what is on the air under that name when the chip is tapped (the chips stay while only the numbers move)
@@ -157,7 +176,10 @@ internal class SpectrumPage(
         sweepText.sayOrGo(when {
             SystemClock.uptimeMillis() - analogOnlyAt < ANALOG_ONLY_MS -> ctx.getString(R.string.spectrum_analog_only)
             !st.radioReady -> ""
-            !sp?.carriers.isNullOrEmpty() || graph.wifi.any { it.active } -> ctx.getString(R.string.spectrum_in_use)
+            // the ELRS finder needs the whole 40 MS/s stream, which USB 2 does not carry: no link would be found
+            st.usb2 && s.spectrumSystem == ChannelSystem.ELRS -> ctx.getString(R.string.elrs_needs_usb3)
+            !sp?.carriers.isNullOrEmpty() || graph.wifi.any { it.active } || graph.links.isNotEmpty() ->
+                ctx.getString(R.string.spectrum_in_use)
             graph.wifi.isNotEmpty() -> ctx.getString(R.string.spectrum_idle_wifi)
             st.scanning -> ctx.getString(R.string.spectrum_waiting_scan)
             st.sweeping && (sp == null || sp.sweeps == 0) -> ctx.getString(R.string.spectrum_span, lo, hi)

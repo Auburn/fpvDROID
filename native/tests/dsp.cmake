@@ -70,6 +70,8 @@ kp_test(spectrum WITH radio/live_snr.cpp radio/sweep.cpp LINK hdz_dsp)
 # DJI, HDZero and other digital signals told apart; the Wi-Fi networks
 kp_test(digital WITH radio/sweep.cpp)
 kp_test(wifi WITH radio/sweep.cpp)
+# ELRS 2.4 GHz links, on LoRa packets the test makes itself, and what is not one
+kp_test(elrs CASES)
 
 # ---- HDZero: kepyur's decoder on the synthetic transmitter (tools/hdz_tx.h; what these share: tests/hdz_tests.h) ----
 # its carriers and picture, one antenna, two; the scan's HDZero part (which channels it tries, and the try); the OSD's

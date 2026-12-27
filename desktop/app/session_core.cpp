@@ -397,6 +397,7 @@ AppState SessionCore::radio_state() {
   a.found = _found;
   a.scan_found_nothing = _nothing_found;
   a.sweeping = _mode == Mode::Sweep;
+  a.usb2 = st.open && !st.usb3;
   if (locked) a.video_std = st.video.video_std;
   // (on USB 2 with what that leaves out, and how to get USB 3)
   a.stats = (st.usb3 ? "" : tr(Txt::usb2_advice) + "\n") + figures_words(st, locked ? _engine.latency() : PictureDelay{});

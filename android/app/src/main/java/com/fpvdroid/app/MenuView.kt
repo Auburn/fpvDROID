@@ -58,6 +58,8 @@ data class MenuState(
     val stats: String = "",
     /** The radio is sweeping for the Spectrum tab (the picture is paused meanwhile). */
     val sweeping: Boolean = false,
+    /** The adapter is on USB 2 (it is open, at USB 2 speed): an ELRS sweep cannot find a link then. */
+    val usb2: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
     /** The analog standard or HDZero mode of the picture watched, once the decoder has locked to it; null: none. */

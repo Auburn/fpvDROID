@@ -145,9 +145,15 @@ const Plan &dji_plan(int model) {
   return dji()[static_cast<size_t>(std::clamp(model, 0, static_cast<int>(dji().size()) - 1))].plan;
 }
 
+const Plan &elrs_plan() {
+  static const Plan p{"ELRS 2.4 GHz", {}, false, kElrsSpan};
+  return p;
+}
+
 Plan plan_of(const Settings &s) {
   switch (s.spectrum_system) {
     case ChannelSystem::Dji: return dji_plan(s.dji_model);
+    case ChannelSystem::Elrs: return elrs_plan();
     case ChannelSystem::Hdzero: return hdz_plan(hdz_band_of(s.band));
     case ChannelSystem::Analog: break;
   }
@@ -204,7 +210,8 @@ constexpr Kind kKinds[] = {{SignalKind::Dji, "dji", "DJI"},
                            {SignalKind::Hdzero, "hdzero", "HDZero"},
                            {SignalKind::HdzeroNarrow, "hdzero_narrow", "HDZero narrow"},
                            {SignalKind::Digital, "digital", "Digital"},
-                           {SignalKind::Wifi, "wifi", "Wi-Fi"}};
+                           {SignalKind::Wifi, "wifi", "Wi-Fi"},
+                           {SignalKind::Elrs, "elrs", "ELRS"}};
 }  // namespace
 
 const char *label(SignalKind k) {
@@ -230,10 +237,10 @@ std::vector<OnAir> on_air(const Spectrum &s, const Plan &plan, char band) {
   return all;
 }
 
-std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span) {
+std::vector<AirSignal> signals_in(const Spectrum &s, const Span &span, SignalKind kind) {
   std::vector<AirSignal> all;
   for (const AirSignal &a : s.signals)
-    if (a.kind == SignalKind::Wifi && a.hi_mhz > span.lo && a.lo_mhz < span.hi) all.push_back(a);
+    if (a.kind == kind && a.hi_mhz > span.lo && a.lo_mhz < span.hi) all.push_back(a);
   std::stable_sort(all.begin(), all.end(), [](const AirSignal &a, const AirSignal &b) { return a.lo_mhz < b.lo_mhz; });
   return all;
 }
@@ -246,6 +253,7 @@ void choose(Settings &s, const std::optional<Channel> &ch, double mhz, bool hdze
 }
 
 bool pick(Settings &s, const Spot &spot) {
+  if (s.spectrum_system == ChannelSystem::Elrs) return false;  // at 2.4 GHz there is no video to tune to
   // an HDZero block's middle, as a sweep measures it, this close to one of its channels is on that channel
   constexpr double kHdzSnapMhz = 6.0;
   const bool hdzero = spot.kind ? *spot.kind == SignalKind::Hdzero || *spot.kind == SignalKind::HdzeroNarrow

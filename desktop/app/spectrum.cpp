@@ -13,7 +13,7 @@ bool Spectrum::empty() const {
 bool Spectrum::operator==(const Spectrum &o) const {
   const auto same = [](float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); };
   return first_mhz == o.first_mhz && bin_mhz == o.bin_mhz && at_mhz == o.at_mhz && at_width_mhz == o.at_width_mhz &&
-         sweeps == o.sweeps && carriers == o.carriers && signals == o.signals &&
+         sweeps == o.sweeps && carriers == o.carriers && signals == o.signals && elrs_seen == o.elrs_seen &&
          std::equal(db.begin(), db.end(), o.db.begin(), o.db.end(), same);
 }
 

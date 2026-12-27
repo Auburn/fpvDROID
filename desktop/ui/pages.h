@@ -102,7 +102,7 @@ bool tab_button(Tab t, const ui::Box &at, bool chosen);
 struct Head {
   std::vector<std::string> systems;
   int system = 0;
-  enum class Bands { Analog, Hdzero, Dji } bands = Bands::Analog;
+  enum class Bands { Analog, Hdzero, Dji, None } bands = Bands::Analog;  // None: the system picker alone (ELRS)
   bool system_changed = false;
   std::optional<char> band;    // another was picked
   std::optional<int> model;    // ... of DJI's

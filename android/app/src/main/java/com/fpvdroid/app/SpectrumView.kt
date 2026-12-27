@@ -38,6 +38,8 @@ class SpectrumView(ctx: Context) : View(ctx) {
         private set
     /** The Wi-Fi networks seen in the span, left to right (the radio's signals of kind [SignalKind.WIFI]). */
     var wifi: List<Signal> = emptyList()
+    /** The ELRS links seen in the span (of kind [SignalKind.ELRS]): drawn as the networks are, in their own colour. */
+    var links: List<Signal> = emptyList()
         private set
     /** The channel being watched, if it is one of [plan]'s (MHz; 0: none). */
     var chosenMhz = 0.0
@@ -90,8 +92,9 @@ class SpectrumView(ctx: Context) : View(ctx) {
      */
     private fun place() {
         onAir = spectrum?.carriers.orEmpty().sortedBy { it.mhz }.map { OnAir(it, plan.spot(it.mhz, it.widthMhz, band).copy(kind = it.kind)) }
-        wifi = spectrum?.signals.orEmpty().filter { it.kind == SignalKind.WIFI && it.hiMhz > span.first && it.loMhz < span.second }
-            .sortedBy { it.loMhz }
+        val inSpan = spectrum?.signals.orEmpty().filter { it.hiMhz > span.first && it.loMhz < span.second }.sortedBy { it.loMhz }
+        wifi = inSpan.filter { it.kind == SignalKind.WIFI }
+        links = inSpan.filter { it.kind == SignalKind.ELRS }
         names = null
         describe()
         invalidate()
@@ -208,6 +211,7 @@ class SpectrumView(ctx: Context) : View(ctx) {
         }
         // the spectrum: a filled line, broken where nothing has been seen
         if (sp != null && !sp.empty) drawTrace(c, sp, bottom)
+        if (sp != null) drawElrsTicks(c, sp, bottom)
         else if (emptyText.isNotEmpty()) c.drawText(emptyText, w / 2, (plotTop + bottom) / 2 - (middle.descent() + middle.ascent()) / 2, middle)
         drawWifiNames(c)
         c.restore()
@@ -218,14 +222,16 @@ class SpectrumView(ctx: Context) : View(ctx) {
         paint.style = Paint.Style.FILL
 
         drawChannelNames(c, bottom)
-        // frequencies every 50 MHz, under the names
+        // frequencies under the names: every 50 MHz, or every 20 MHz on a narrow span (2.4 GHz's 80 MHz, where 50
+        // would leave one label)
         small.textAlign = Paint.Align.CENTER
-        var f = ((span.first + 49) / 50) * 50
+        val every = if (span.second - span.first <= 150) 20 else 50
+        var f = ((span.first + every - 1) / every) * every
         while (f <= span.second) {
             val x = xOf(f.toDouble())
             val half = small.measureText("$f") / 2
             if (x - half >= 0 && x + half <= w) c.drawText("$f", x, height - dp(3f), small)
-            f += 50
+            f += every
         }
     }
 
@@ -275,28 +281,51 @@ class SpectrumView(ctx: Context) : View(ctx) {
      * used is not known yet).
      */
     private fun drawWifiSpans(c: Canvas, bottom: Float) {
-        for (n in wifi) {
+        for (n in wifi + links) {
             val x0 = max(0f, xOf(n.loMhz))
             val x1 = min(width.toFloat(), xOf(n.hiMhz))
-            paint.color = Skin.alpha(Skin.WIFI, if (n.active) 30 else 14)
+            val tint = colourOf(n)
+            paint.color = Skin.alpha(tint, if (n.active) 30 else 14)
             c.drawRect(x0, plotTop, x1, bottom, paint)
-            wifiEdge.color = Skin.alpha(Skin.WIFI, if (n.active) 130 else 90)
+            wifiEdge.color = Skin.alpha(tint, if (n.active) 130 else 90)
             wifiEdge.pathEffect = if (n.active) null else dashes
             for (x in floatArrayOf(x0, x1)) c.drawLine(x, plotTop, x, bottom, wifiEdge)
         }
     }
 
     /** Each network's name in a tag at the top of its span, over the spectrum, in two rows as the channels' names are. */
+    /**
+     * Each channel the ELRS link was caught on: a tick up from the bottom of the plot, a channel (1 MHz) wide or
+     * [ELRS_TICK_MIN_DP] at least, fading over the seconds the radio keeps it (BandPicture::kElrsTickMs, 3 s). A link
+     * that hops over the whole band shows as a row of them, apart from the trace's clutter.
+     */
+    private fun drawElrsTicks(c: Canvas, sp: Spectrum, bottom: Float) {
+        if (sp.elrsSeen.isEmpty()) return
+        val half = max(dp(ELRS_TICK_MIN_DP) / 2, (xOf(1.0 + span.first) - xOf(span.first.toDouble())) * 0.4f)
+        val top = bottom - dp(14f)
+        for (e in sp.elrsSeen) {
+            val x = xOf(e.mhz)
+            if (x < -half || x > width + half) continue
+            val fresh = 1f - (e.ageS / ELRS_TICK_S).coerceIn(0f, 1f)
+            paint.color = Skin.alpha(Skin.ELRS, (60 + 180 * fresh).toInt())
+            c.drawRect(x - half, top, x + half, bottom, paint)
+        }
+    }
+
+    private fun colourOf(n: Signal) = if (n.kind == SignalKind.ELRS) Skin.ELRS else Skin.WIFI
+
     private fun drawWifiNames(c: Canvas) {
-        val tags = wifi.map { n ->
+        val named = wifi + links
+        val tags = named.map { n ->
             val half = wifiText.measureText(n.label) / 2 + dp(7f)
             val x = ((xOf(max(n.loMhz, span.first.toDouble())) + xOf(min(n.hiMhz, span.second.toDouble()))) / 2)
                 .coerceIn(half + dp(3f), max(half + dp(3f), width - half - dp(3f)))
             x to half
         }
         val rows = twoRows(tags, dp(6f))
-        for ((i, n) in wifi.withIndex()) {
+        for ((i, n) in named.withIndex()) {
             val (x, half) = tags[i]
+            wifiText.color = colourOf(n)
             val top = plotTop + dp(6f) + rows[i] * dp(20f)
             box.set(x - half, top, x + half, top + dp(17f))
             paint.color = Skin.alpha(Skin.PANEL, 215)
@@ -358,7 +387,7 @@ class SpectrumView(ctx: Context) : View(ctx) {
      */
     private fun describe() {
         val sp = spectrum
-        val used = onAir.filter { it.carrier.kind != SignalKind.WIFI }.map { it.spot.name }
+        val used = onAir.filter { it.carrier.kind != SignalKind.WIFI }.map { it.spot.name } + links.map { it.label }
         val r = context.resources
         val said = when {
             sp == null || sp.empty -> r.getString(R.string.a11y_spectrum_nothing)
@@ -373,6 +402,10 @@ class SpectrumView(ctx: Context) : View(ctx) {
     }
 
     companion object {
+        /** An ELRS tick's narrowest, and how long it takes to fade (BandPicture::kElrsTickMs). */
+        private const val ELRS_TICK_MIN_DP = 2f
+        private const val ELRS_TICK_S = 3f
+
         /**
          * Rows for labels laid left to right, each centred on its x and half wide as given: the first row, unless the
          * label would come within [gap] of one already there, then the second; with room in neither, the row that

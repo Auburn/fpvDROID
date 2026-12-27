@@ -148,6 +148,7 @@ Spectrum spectrum_of(const BandPicture::Look &l) {
     s.carriers.push_back({c.mhz, c.width_mhz, c.snr_db, kind ? signal_kind(kind) : std::nullopt});
   for (const Signal &a : l.signals)
     if (const auto kind = signal_kind(a.kind)) s.signals.push_back({a.lo_hz / 1e6, a.hi_hz / 1e6, *kind, a.label, a.active});
+  for (const auto &e : l.elrs_seen) s.elrs_seen.push_back({e.mhz, e.age_s});
   return s;
 }
 

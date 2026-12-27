@@ -19,6 +19,7 @@ namespace kp {
 namespace {
 constexpr double kCapture = 0.09;    // s of IQ per scan step (60 ms acquisition + ~300 lines)
 constexpr double kPsdSpan = 0.012;   // s of it for the spectrum
+constexpr double kElrsDwell = 0.15;  // s of a 2.4 GHz sweep step's stream for the ELRS finder, after its spectrum
 constexpr double kBurstSpan = 0.006;  // ... in a USB 2 link's bursts, nine times as long in coming (30 of them, 52 ms)
 constexpr double kTestHz = 5769e6;    // where a stream test tunes with no channel watched before
 // Off-centre tuning at 40 MS/s: how far beside the pilot the hardware centre goes (Radio::offset_centre). The
@@ -491,6 +492,8 @@ void Radio::begin_sweep() {
   KP_LOGI("radio: sweep %.0f..%.0f MHz, %zu steps a pass", lo / 1e6, hi / 1e6, plan.size());
   start_steps(std::move(plan));
   _analysers.sweep_started();
+  _elrs.reset();
+  _elrs_feeding = false;
 }
 
 // A stream test is an analog watch whose stream is counted: a phone's USB is no better than the clocks it gives its
@@ -657,24 +660,60 @@ void Radio::add_extra_steps(const std::vector<ScanPlan::Extra> &extra) {
   _steps.insert(ScanPlan::hz_of(extra));
 }
 
-void Radio::handle_sweep(Bank &b) {
-  if (!capture_step(b)) return;
-  if (!next_step()) {
-    // a pass done: the next one, on the other grid. Unless a mode call came meanwhile: the next bank takes it up,
-    // and a new sweep starts from its own first pass.
-    std::vector<double> plan;
-    {
-      std::lock_guard<std::mutex> l(_m);
-      if (_mode_epoch == _epoch_seen) _sweep.pass_done();
-      plan = _sweep.pass();
-    }
-    start_steps(std::move(plan));
+// The sweep's next step, retuned to now; after a pass's last, the next pass, on the other grid. Unless a mode call came
+// meanwhile: the next bank takes it up, and a new sweep starts from its own first pass.
+void Radio::sweep_next() {
+  if (next_step()) return;
+  std::vector<double> plan;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    if (_mode_epoch == _epoch_seen) _sweep.pass_done();
+    plan = _sweep.pass();
   }
+  start_steps(std::move(plan));
+}
+
+void Radio::handle_sweep(Bank &b) {
+  if (Sweep::is24(_steps.hz())) return handle_sweep_elrs(b);
+  if (!capture_step(b)) return;
+  sweep_next();
   // the step just taken, while the chip retunes: measured with no lock held (its 12 ms of IQ in a row, which a TDD
   // frame or a burst shows in), then into the band picture
   const StepFindings f = _analysers.step(_steps.iq(), kFs, _steps.centre_hz(), ScanPlan::kEdge, _superspeed);
   std::lock_guard<std::mutex> l(_m);
   _band.add(f, now_ms());
+}
+
+// A step of a sweep at 2.4 GHz: its first kPsdSpan into the levels as any step's, then kElrsDwell more of the stream for
+// the ELRS finder, bank by bank as they come (ELRS stays 16 to 40 ms on a channel: a step of the usual 12 ms would not
+// see it come back). Its link, as of each step, into the band picture. On a USB 2 link, whose fast streams come in
+// bursts, the levels alone.
+void Radio::handle_sweep_elrs(Bank &b) {
+  if (!_elrs_feeding) {
+    if (!capture_step(b)) return;
+    add_spectrum(spectrum_db(_steps.iq()), _steps.centre_hz());
+    if (!_superspeed) return sweep_next();
+    _elrs_feeding = true;
+    _elrs_fed = 0;
+    return;
+  }
+  if (b.holes || !b.tuned_to(_steps.hz(), kFs)) return;
+  std::vector<cf> &iq = _iq.as_floats(b.data.size() / 8);
+  unpack(b, kPathA, iq);
+  // its time from its number: banks in a row follow on, one lost between is a fresh start (ElrsWatch::add)
+  _elrs.add(iq.data(), iq.size(), kFs, b.centre_hz, ScanPlan::kEdge, double(b.seq) * iq.size() / kFs * 1e6);
+  _elrs_fed += iq.size();
+  if (_elrs_fed < kElrsDwell * kFs) return;
+  _elrs_feeding = false;
+  const std::optional<ElrsLink> link = _elrs.link();
+  {
+    std::lock_guard<std::mutex> l(_m);
+    _band.set_elrs(link, now_ms());
+  }
+  if (link)
+    KP_LOGI("sweep: ELRS %.1f Hz, packets %.0f us, %d a hop, %d channels %.1f..%.1f MHz, %.0f dB", link->rate_hz,
+            link->packet_us, link->packets_per_hop, link->channels, link->lo_mhz, link->hi_mhz, link->peak_db);
+  sweep_next();
 }
 
 void Radio::add_spectrum(const std::vector<float> &db, double centre_hz) {

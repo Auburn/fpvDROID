@@ -13,15 +13,17 @@ data class Carrier(val mhz: Double, val widthMhz: Double, val snrDb: Float, val 
  * What the radio recognises on the air by itself while it sweeps (Radio::spectrum_json's "kind" of a signal, and of the
  * carriers on it; native/radio/radio.h): digital video by its system (native/dsp/digital.h), DJI by its 2.5 ms TDD
  * frame, HDZero by a flat block sent without a break on one of its channels, 27 MHz wide or 17 in its narrow mode, and
- * any other flat, wide one as plain digital; and 5 GHz Wi-Fi networks (native/dsp/wifi.h), quiet ones included, by how
- * their bursts light a whole channel at once. [label]: what the Spectrum tab calls it, before the channel's name.
+ * any other flat, wide one as plain digital; 5 GHz Wi-Fi networks (native/dsp/wifi.h), quiet ones included, by how
+ * their bursts light a whole channel at once; and at 2.4 GHz an ExpressLRS link (native/dsp/elrs.h), by its packets
+ * hopping on its channels, named with its packet rate. [label]: what the Spectrum tab calls it, before the channel's name.
  */
 enum class SignalKind(val code: String, val label: String) {
     DJI("dji", "DJI"),
     HDZERO("hdzero", "HDZero"),
     HDZERO_NARROW("hdzero_narrow", "HDZero narrow"),
     DIGITAL("digital", "Digital"),
-    WIFI("wifi", "Wi-Fi");
+    WIFI("wifi", "Wi-Fi"),
+    ELRS("elrs", "ELRS");
 
     companion object {
         /** The kind the radio named, or null (none, or one this app does not know). */
@@ -38,15 +40,20 @@ enum class SignalKind(val code: String, val label: String) {
  */
 data class Signal(val loMhz: Double, val hiMhz: Double, val kind: SignalKind, val label: String, val active: Boolean = true)
 
+/** A channel the ELRS link was caught on ([mhz]), [ageS] seconds ago (Radio::spectrum_json's "elrs_seen"). */
+data class ElrsSeen(val mhz: Double, val ageS: Float)
+
 /**
  * What the radio has seen of the bands (native/radio/radio.h, Radio::spectrum_json): [db] is dB over the noise floor
  * from [firstMhz] in steps of [binMhz], NaN where nothing has been seen yet. [atMhz]: the middle of the stretch being
  * swept right now ([atWidthMhz] wide), 0 when the radio is not sweeping. [sweeps]: passes done since the sweep began.
  * [signals]: what the radio has recognised there, a carrier on one tagged with its kind ([Carrier.kind]).
+ * [elrsSeen]: the channels an ELRS link has been caught on in the last few seconds.
  */
 class Spectrum(
     val firstMhz: Double, val binMhz: Double, val db: FloatArray, val carriers: List<Carrier>,
     val atMhz: Double = 0.0, val atWidthMhz: Double = 33.0, val sweeps: Int = 0, val signals: List<Signal> = emptyList(),
+    val elrsSeen: List<ElrsSeen> = emptyList(),
 ) {
     val empty: Boolean get() = db.none { !it.isNaN() }
 
@@ -81,6 +88,15 @@ class Spectrum(
                         val hi = s.optDouble("hi_mhz", Double.NaN)
                         if (lo.isFinite() && hi.isFinite() && hi > lo)
                             add(Signal(lo, hi, kind, s.optString("label", kind.label), s.optBoolean("active", true)))
+                    }
+                },
+                elrsSeen = buildList {
+                    val es = o.optJSONArray("elrs_seen") ?: return@buildList
+                    for (i in 0 until es.length()) {
+                        val e = es.optJSONObject(i) ?: continue
+                        val mhz = e.optDouble("mhz", Double.NaN)
+                        val age = e.optDouble("age", 0.0)
+                        if (mhz.isFinite() && mhz > 0 && age.isFinite()) add(ElrsSeen(mhz, age.toFloat()))
                     }
                 },
             )

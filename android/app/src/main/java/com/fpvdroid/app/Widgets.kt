@@ -47,6 +47,7 @@ object Skin {
     val OVER_PICTURE = Color.argb(150, 10, 12, 15)   // a control's surface over the picture, and its edge
     val OVER_PICTURE_EDGE = Color.argb(70, 255, 255, 255)
     val WIFI = Color.rgb(150, 160, 255)   // a Wi-Fi network on the Spectrum tab
+    val ELRS = Color.rgb(255, 150, 210)   // an ELRS link on the Spectrum tab
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val REGULAR: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 

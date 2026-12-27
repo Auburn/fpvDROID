@@ -189,6 +189,28 @@ Spectrum spectrum(double lo, double hi, bool sweeping) {
   }
   return s;
 }
+// After a few passes over ELRS's span with a 250 Hz link hopping: packets caught here and there over Wi-Fi 6, and the
+// channels it was caught on, some just now, some a while ago.
+Spectrum elrs_spectrum() {
+  Spectrum s;
+  s.first_mhz = 2398.5, s.bin_mhz = 0.5, s.sweeps = 12;
+  std::mt19937 rng(5);
+  std::normal_distribution<float> noise(0, 1.2f);
+  std::uniform_int_distribution<int> channel(0, 79);
+  std::uniform_real_distribution<float> level(9, 21), age(0, 3);
+  std::vector<std::pair<double, float>> packets;
+  for (int i = 0; i < 14; i++) packets.push_back({2400.4 + channel(rng), level(rng)});
+  for (double f = s.first_mhz; f <= 2483; f += s.bin_mhz) {
+    double db = 5 + 4 * std::exp(-std::pow((f - 2437) / 9, 2));
+    for (const auto &[at, peak] : packets) db = std::max(db, peak * std::exp(-std::pow((f - at) / 0.7, 2)));
+    s.db.push_back(static_cast<float>(db) + noise(rng));
+  }
+  s.signals = {{2399.9, 2479.9, SignalKind::Elrs, "ELRS 250 Hz", true},
+               {2427, 2447, SignalKind::Wifi, "Wi-Fi 6", false}};
+  for (int c = 0; c < 80; c++)
+    if (rng() % 9 < 5) s.elrs_seen.push_back({2400.4 + c, age(rng)});
+  return s;
+}
 AppState sweeping() {
   AppState s = ready();
   s.tone = Tone::Busy, s.sweeping = true;
@@ -412,6 +434,16 @@ std::vector<Shot> shots() {
   add({"spectrum_dji_o4_380", after, on_tab(Tab::Spectrum, [](Settings &s) {
          s.spectrum_system = ChannelSystem::Dji, s.dji_model = 2, s.menu_width = 380;
        })});
+
+  AppState elrs = ready();
+  elrs.spectrum = elrs_spectrum();
+  const auto on_elrs = on_tab(Tab::Spectrum, [](Settings &s) { s.spectrum_system = ChannelSystem::Elrs; });
+  add({"spectrum_elrs", elrs, on_elrs});
+  add({"spectrum_elrs_380", elrs,
+       on_tab(Tab::Spectrum, [](Settings &s) { s.spectrum_system = ChannelSystem::Elrs, s.menu_width = 380; })});
+  AppState elrs_usb2 = elrs;
+  elrs_usb2.usb2 = true;
+  add({"spectrum_elrs_usb2", elrs_usb2, on_elrs});
 
   add({"view", live(), on_tab(Tab::View)});
   add({"picture", live(), on_tab(Tab::Picture), [](Stand &d) { d.press("Analog"); }});

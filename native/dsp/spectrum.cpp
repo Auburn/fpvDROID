@@ -256,8 +256,8 @@ void TimedBins::forget(double lo_hz, double hi_hz, int64_t older_than_ms) {
     if (_t[j] > 0 && _t[j] < older_than_ms) _t[j] = 0;
 }
 
-BandMap::BandMap(double lo_hz, double hi_hz, double bin_hz)
-    : _bins(lo_hz, hi_hz, bin_hz), _db(static_cast<size_t>(_bins.size()), kNone) {}
+BandMap::BandMap(double lo_hz, double hi_hz, double bin_hz, float new_weight)
+    : _bins(lo_hz, hi_hz, bin_hz), _db(static_cast<size_t>(_bins.size()), kNone), _w(new_weight) {}
 
 void BandMap::add(const std::vector<float> &smoothed, double fs, double centre_hz, double use_hz, int64_t now_ms) {
   const int n = static_cast<int>(smoothed.size());
@@ -309,7 +309,7 @@ void BandMap::add(const std::vector<float> &smoothed, double fs, double centre_h
   for (int j = j0; j <= j1; j++) {
     if (level[j - j0] == kNone) continue;
     const float v = level[j - j0] - floor;
-    _db[j] = _bins.written(j) > 0 && t - _bins.written(j) < kAverageMs ? 0.5f * (_db[j] + v) : v;
+    _db[j] = _bins.written(j) > 0 && t - _bins.written(j) < kAverageMs ? _db[j] + _w * (v - _db[j]) : v;
     _bins.write(j, t);
   }
 }

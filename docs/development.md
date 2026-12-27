@@ -2027,7 +2027,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   pictures (`dvr_queue.h`) and the resize of its pictures to square pixels (`dvr_resample.h`).
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
   The DVR's input to its encoder is `dvr.cpp` ([Android DVR](#android-dvr)).
-- `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live
+- `native/tools/` — desktop: `kp_replay` (recordings), `kp_elrs` (the ELRS finder over a recording made at
+  2.4 GHz), `kp_live` (adapter on this PC), `kp_sim` (kp_live
   against a recording played back as a tunable adapter), `kp_gen` (a synthetic transmitter, analog or digital, and
   Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
@@ -2056,7 +2057,7 @@ git clone https://github.com/Auburn/fpvDROID && cd fpvDROID
 git submodule update --init third_party/libusb third_party/wifi-sdr
 git -C third_party/wifi-sdr submodule update --init external/devourer
 nix-shell
-scripts/build-desktop.sh      # build/desktop/kp_replay, kp_live, kp_sim, kp_gen (+ kp_render with EGL / GLES 3)
+scripts/build-desktop.sh      # build/desktop/kp_replay, kp_elrs, kp_live, kp_sim, kp_gen (+ kp_render with EGL / GLES 3)
 scripts/build-android.sh      # android/app/build/outputs/apk/debug/app-debug.apk (release: see Releases)
 scripts/build-web.sh          # build/web/site; serve it with: node web/serve.mjs (http://localhost:8080)
 ```
