@@ -76,6 +76,15 @@ enum class SampleRate(val rateSel: Int, val fallsBack: Boolean, val msps: Int, v
     val tunesBeside get() = msps == 40
 }
 
+/**
+ * What the adapter is asked for when it is plugged in ([UsbLink]; it always comes up at USB 2), in the Signal tab's
+ * order, [label] its choice there. Auto asks for USB 3, but for the plug-in after a switch the adapter was lost in. USB 3
+ * asks at every plug-in, whatever came of the last. USB 2 never does.
+ */
+enum class UsbMode(val label: Int) {
+    AUTO(R.string.choice_auto), USB3(R.string.usb_mode_3), USB2(R.string.usb_mode_2)
+}
+
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -127,6 +136,7 @@ class Settings(private val prefs: SharedPreferences) {
     // signal
     // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
     var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
+    var usbMode by pref("usb_mode", UsbMode.AUTO)
     // a saved Off (antenna A alone) is Best, the cheap one now; before Off, Diversity was a switch ("diversity", on
     // by default): on is Combine, off Best
     var diversity by pref("diversity_mode",

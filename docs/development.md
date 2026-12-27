@@ -184,10 +184,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   34 ms (the app's own readout), for a quarter of a core more. Each strip still hands that buffer to the
   compositor, so that it and the display know it changed: with the compositor taking it at every refresh instead
   (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
-  still picture until the screen was tapped. Where OpenGL ES is ANGLE, a strip is handed over by the `glFlush` before
-  the wait for the GPU, as the swap after it does nothing there (`native/render/front_buffer.h`). Where a phone's strips
-  do not reach the compositor all the same, the log says so and front-buffer drawing is left. There, and on phones
-  without it, the strips go to the compositor once a refresh. The
+  still picture until the screen was tapped. The first strips are checked to reach the compositor. Where they do not (with
+  ANGLE as the phone's OpenGL ES a swap after the wait for the GPU does nothing), each is flushed before that wait, which
+  hands it over there (`native/render/front_buffer.h`). Where that does not help either, the log says so and front-buffer
+  drawing is left. There, and on phones without it, the strips go to the compositor once a refresh. The
   Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and
   say when the picture is drawn straight to the screen. Those two are medians; `5% over 21 ms` is what one strip in twenty
   takes longer than (with Vsync, one picture in twenty). The log's `screen` line, one every 10 s, has it of every strip in
@@ -202,7 +202,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `native/radio/fallback_policy.h`; on a computer only a loss that is kept up counts, `LossKeptUpRule` there, and the
   next channel tries 40 again, once),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
-  never falls back), diversity (Combine, the default:
+  never falls back), USB mode (`UsbMode`: Auto, USB 3 or USB 2, what the adapter is asked for when it is plugged in,
+  [below](#video-over-a-usb-2-link)), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
   the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
   (`native/dsp/antenna_weights.h`); on an LG G7's fast core it takes 12 % of the core at 40 MS/s, on a thread of
@@ -410,6 +411,13 @@ change can be judged as it is made.
 
 What the app falls back to where the adapter was asked for USB 3 and the link is still USB 2 (`UsbLink.usb2`): analog in
 black and white, Scan and Spectrum, no HDZero.
+
+On some phones the adapter never comes back from the switch (a Galaxy S24 FE, every time). **USB mode** on Auto leaves the
+switch out at the next plug-in after such a loss, on a phone that has never had the adapter at USB 3 (`usb3_reached`), and
+elsewhere after two in a row; the plug-in after that asks again. USB 3 asks at every plug-in, USB 2 at none. A change
+interrupts no picture: it waits for the next plug-in, or towards USB 3 for the adapter to be opened again for some other
+reason. (Back to USB 2 only a plug-in will do: the chip keeps the mode it was put in until it loses power.) The computer
+app has no such setting.
 
 USB 2 carries 5 MS/s of the adapter's samples in a row (40 MB/s), or more of them in bursts, a bank of 8192 at a time:
 about 12 % of the time at 40 MS/s. `Receiver::open` measures the link, but 5 MS/s it stays however slow that reads

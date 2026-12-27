@@ -96,6 +96,8 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
      * and has not come back ([switchWatch]) keeps its count when it is plugged in again.
      */
     private var switchRequests = 0
+    /** It has not come back, and none has been seen since: [switchRequests] stands until one is plugged in. */
+    private var lostInSwitch = false
     private var switchDeadline = 0L
     /**
      * The radio last came up on a USB 2 link: analog in black and white, no HDZero (native/dsp/unfold.h). The adapter
@@ -153,6 +155,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         // receivers are off from here on: an adapter found at the next start() may be another, or this one plugged
         // in again, and is asked for USB 3 like any newly found one
         switchRequests = 0
+        lostInSwitch = false
         failures = 0
         wedges.clear()
         losses.clear()
@@ -165,7 +168,8 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
             State.DENIED, State.WAITING, State.FAILED, State.NO_ADAPTER -> {
                 ui.removeCallbacks(retry)
                 askedFor = null
-                switchRequests = 0
+                if (plugged() != null) lostInSwitch = false   // it is there after all: asked for USB 3 again
+                if (!lostInSwitch) switchRequests = 0
                 connect(force = true)
             }
             else -> {}
@@ -214,13 +218,18 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
             // gone because it is coming back as a USB 3 device? then keep saying so until the deadline
             if (SystemClock.elapsedRealtime() < switchDeadline) awaitSwitch()
             else {
-                switchRequests = 0   // unplugged: the next one found is asked for USB 3 afresh
+                if (!lostInSwitch) switchRequests = 0   // unplugged: the next one found is asked for USB 3 afresh
                 set(State.NO_ADAPTER)
             }
             return
         }
         // it is back (or was never away): from here on, its going away is an unplugging like any other
         switchDeadline = 0
+        if (lostInSwitch) {   // the first since one was lost
+            lostInSwitch = false
+            if (usb2Next()) switchRequests = MAX_SWITCH_REQUESTS
+            else if (settings.usbMode == UsbMode.USB3) switchRequests = 0
+        }
         if (!usb.hasPermission(d)) {
             // already asked about this very device and still waiting for the answer (the attach broadcast and
             // the USB 3 switch watch both come through here)
@@ -243,6 +252,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         conn = c
         val fd = c.fileDescriptor
         val gen = ++generation
+        if (settings.usbMode != UsbMode.AUTO) engine.log("link: USB mode is set to ${settings.usbMode}")
         engine.log("adapter ${d.deviceName} ${"%04x:%04x".format(d.vendorId, d.productId)} fd=$fd")
         set(bringUp, note)
         // bring-up cannot be interrupted from here, but pulling the plug ends it: say so if it drags on
@@ -250,7 +260,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
             if (gen == generation && opening)
                 set(state, ctx.getString(R.string.link_too_long) + " " + ctx.getString(R.string.link_replug))
         }, SLOW_OPEN_MS)
-        val trySwitch = switchRequests < MAX_SWITCH_REQUESTS
+        val trySwitch = settings.usbMode != UsbMode.USB2 && switchRequests < MAX_SWITCH_REQUESTS
         worker.execute {
             val sw = if (trySwitch) engine.usb3Switch(fd) else "skipped"
             if (sw.startsWith("requested")) {
@@ -337,10 +347,29 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
     }
 
     /**
-     * While the adapter re-enumerates: open it as soon as it is back; say so if it never comes. A phone that has never had
-     * it at USB 3 would most likely lose it the same way again (a Galaxy S24 FE does every time): there it is not asked at
-     * the next plug-in, and runs on USB 2. The plug-in after that asks afresh.
+     * After a switch the adapter was lost in: it is not asked for USB 3 at the next plug-in, and runs on USB 2. The plug-in
+     * after that asks afresh. On Auto, that is so on a phone that has never had it at USB 3, which would most likely lose it
+     * the same way again (a Galaxy S24 FE does every time), and elsewhere once it has been lost twice in a row.
      */
+    private fun usb2Next() = when (settings.usbMode) {
+        UsbMode.AUTO -> !settings.usb3Reached || switchRequests >= MAX_SWITCH_REQUESTS
+        UsbMode.USB3 -> false
+        UsbMode.USB2 -> true
+    }
+
+    /** Lost in the switch, and what plugging it in again will do. */
+    private fun sayLost() = set(State.FAILED, ctx.getString(when {
+        usb2Next() -> R.string.link_gone_after_switch_usb2_next
+        settings.usbMode == UsbMode.USB3 -> R.string.link_gone_after_switch_usb3_set
+        else -> R.string.link_gone_after_switch
+    }))
+
+    /** [Settings.usbMode] was changed. It is for the next plug-in: what is said of that one follows. */
+    fun usbModeChanged() {
+        if (lostInSwitch && state == State.FAILED) sayLost()
+    }
+
+    /** While the adapter re-enumerates: open it as soon as it is back; say so if it never comes. */
     private val switchWatch = object : Runnable {
         override fun run() {
             if (state != State.SWITCHING) return
@@ -350,12 +379,10 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
             }
             if (SystemClock.elapsedRealtime() >= switchDeadline) {
                 switchDeadline = 0
-                if (!settings.usb3Reached) switchRequests = MAX_SWITCH_REQUESTS
-                val usb2Next = switchRequests >= MAX_SWITCH_REQUESTS
+                lostInSwitch = true
                 engine.log("link: the adapter did not come back from the switch to USB 3" +
-                    if (usb2Next) ": not asked for it at the next plug-in" else "")
-                set(State.FAILED, ctx.getString(
-                    if (usb2Next) R.string.link_gone_after_switch_usb2_next else R.string.link_gone_after_switch))
+                    if (usb2Next()) ": not asked for it at the next plug-in" else "")
+                sayLost()
                 return
             }
             ui.postDelayed(this, 1000)

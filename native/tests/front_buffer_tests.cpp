@@ -27,7 +27,8 @@ static int g_checks = 0, g_failed = 0;
 
 // What a swap or a glFlush does while the window is single-buffered. A swap that changes the buffering always hands over.
 enum class Driver {
-  EachSwap,  // every swap hands the buffer over (Adreno, Mali)
+  EachSwap,  // every swap hands the buffer over, and nothing else does
+  Adreno,    // every swap does, and a glFlush of what has not been submitted yet (seen on an LG G7)
   Angle,     // a swap is a glFlush, which hands over what has not been submitted yet, if anything (ANGLE's
              // WindowSurfaceVk::swap, ContextVk::flushImpl)
   Nothing,   // neither hands anything over
@@ -42,12 +43,12 @@ static struct Window {
 
   void hand_over() { frames++, unsubmitted = false; }
   void flush() {
-    if (buffering == EGL_SINGLE_BUFFER && driver == Driver::Angle && unsubmitted) hand_over();
+    if (buffering == EGL_SINGLE_BUFFER && (driver == Driver::Angle || driver == Driver::Adreno) && unsubmitted) hand_over();
     unsubmitted = false;
   }
   void swap() {
     if (wanted != buffering || buffering == EGL_BACK_BUFFER) hand_over(), buffering = wanted;
-    else if (driver == Driver::EachSwap) hand_over();
+    else if (driver == Driver::EachSwap || driver == Driver::Adreno) hand_over();
     else flush();
   }
 } g_win;
@@ -119,7 +120,7 @@ struct Shown {
   int strip() {
     const int before = g_win.frames;
     glClear(GL_COLOR_BUFFER_BIT);
-    CHECK(FrontBuffer::wait_drawn(20));
+    CHECK(front.wait_drawn(20));
     eglSwapBuffers(nullptr, nullptr);
     front.swapped(timing);
     return g_win.frames - before;
@@ -128,10 +129,9 @@ struct Shown {
   FrontBuffer front;
 };
 
-// Every strip gets to the compositor, and once: on ANGLE too, where after the wait for the GPU a swap has nothing left
-// to hand over.
-static void every_strip_reaches_the_compositor() {
-  for (const Driver d : {Driver::EachSwap, Driver::Angle}) {
+// Every strip gets to the compositor, and once: also where a flush would hand it over a second time.
+static void every_strip_reaches_the_compositor_once() {
+  for (const Driver d : {Driver::EachSwap, Driver::Adreno}) {
     Shown s(d);
     CHECK(s.start());
     CHECK(s.front.on());
@@ -141,14 +141,29 @@ static void every_strip_reaches_the_compositor() {
   }
 }
 
-// Where none does, that is found out within the first strips, and front-buffer drawing does not start again: not on the
-// next surface, nor the one after.
+// On ANGLE a swap after the wait for the GPU has nothing left to hand over. That is found out within the first strips,
+// and from then on each strip gets there, once: the next surface's from its first on.
+static void on_angle_after_a_flush() {
+  Shown s(Driver::Angle);
+  CHECK(s.start());
+  for (int i = 0; i < 8; i++) CHECK(s.strip() == 0);
+  for (int surface = 0; surface < 2; surface++) {
+    for (int i = 0; i < 100; i++) CHECK(s.strip() == 1);
+    CHECK(!s.front.swaps_lost());
+    CHECK(s.front.on());
+    s.front.leave(nullptr, nullptr);
+    CHECK(s.start());
+  }
+}
+
+// Where none does either way, that is found out as soon, and front-buffer drawing does not start again: not on the next
+// surface, nor the one after.
 static void lost_swaps_end_it_for_good() {
   Shown s(Driver::Nothing);
   CHECK(s.start());
   int strips = 0;
   for (; !s.front.swaps_lost() && strips < 100; strips++) CHECK(s.strip() == 0);
-  CHECK(strips == 8);
+  CHECK(strips == 16);
   s.front.leave(nullptr, nullptr);
   CHECK(!s.front.on());
   CHECK(g_win.buffering == EGL_BACK_BUFFER);
@@ -171,7 +186,8 @@ static void not_begun_where_swaps_cannot_be_checked() {
 
 int main(int argc, char **argv) {
   static const TestCase cases[] = {
-      KP_CASE(every_strip_reaches_the_compositor),
+      KP_CASE(every_strip_reaches_the_compositor_once),
+      KP_CASE(on_angle_after_a_flush),
       KP_CASE(lost_swaps_end_it_for_good),
       KP_CASE(not_begun_where_swaps_cannot_be_checked),
   };

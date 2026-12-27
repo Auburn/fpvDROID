@@ -195,7 +195,7 @@ These are for phones. There is [a list for computers](docs/desktop.md#when-somet
   another OTG adapter or cable, with no hub. If it says so again, you need a phone with USB 3.
 - **The adapter disappears after the switch to USB 3.** Install the phone's latest system update. That fixed it on a
   Pixel 8. If it still happens, unplug the adapter and plug it back in: it then runs on USB 2, with analog in black and
-  white.
+  white. To keep it there, set **Signal → USB mode** to USB 2.
 - **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but
   another phone or adapter may do better.
 - **Any other trouble with the USB link.** Run **Signal → Developer options → USB check**. It says what to try, and saves a

@@ -72,16 +72,17 @@ void FrontBuffer::swapped(const DisplayTiming &timing) {
   const uint64_t f = timing.frame_number();
   if (f != 0 && f != _frame0) {
     _unchecked = 0;
-    KP_LOGI("screen: front-buffer drawing: each swap goes to the compositor");
+    KP_LOGI("screen: front-buffer drawing: each swap goes to the compositor%s", _flush ? ", after a flush" : "");
   } else if (--_unchecked == 0) {
-    _lost = true;
-    KP_LOGW("screen: front-buffer drawing: %d swaps did not reach the compositor (next frame %llu)", kChecks,
-            static_cast<unsigned long long>(f));
+    KP_LOGW("screen: front-buffer drawing: %d swaps%s did not reach the compositor (next frame %llu)", kChecks,
+            _flush ? " after a flush" : "", static_cast<unsigned long long>(f));
+    if (_flush) _lost = true;
+    else _flush = true, _unchecked = kChecks;
   }
 }
 
-bool FrontBuffer::wait_drawn(int timeout_ms) {
-  glFlush();  // before the fence: ANGLE hands the buffer over here or not at all
+bool FrontBuffer::wait_drawn(int timeout_ms) const {
+  if (_flush) glFlush();
   GLsync s = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   if (!s) {
     glFinish();

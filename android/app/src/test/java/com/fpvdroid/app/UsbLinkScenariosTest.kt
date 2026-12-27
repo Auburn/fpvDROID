@@ -541,6 +541,25 @@ class UsbLinkScenariosTest : AppHarness() {
     }
 
     @Test
+    fun tryAgainWithTheAdapterLostInTheSwitchLeavesTheNextPlugInOnUsb2() {
+        aPhoneThatLosesTheAdapterInTheSwitch()
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        lostInTheSwitch(d)
+        repeat(2) {   // there is nothing to try: it is still away
+            link.retryNow()
+            settle()
+            assertEquals(State.NO_ADAPTER, link.state)
+        }
+        d = adapter()
+        plug(d)
+        assertEquals(State.RUNNING, link.state)
+        assertTrue(link.usb2)
+        assertEquals("asked once, before it was lost", 1, fake.count("usb3Switch"))
+    }
+
+    @Test
     fun aPhoneThatHasHadUsb3IsAskedForItAgainAfterALossInTheSwitch() {
         saveChannel(5760, 'F')
         var d = adapter()
@@ -564,6 +583,139 @@ class UsbLinkScenariosTest : AppHarness() {
         assertEquals(State.RUNNING, link.state)
         assertTrue(link.usb2)
         assertEquals(asked + 2, fake.count("usb3Switch"))
+    }
+
+    @Test
+    fun setToUsb2TheAdapterIsNeverAskedForUsb3() {
+        saveChannel(5760, 'F')
+        Settings(app).usbMode = UsbMode.USB2
+        fake.superspeed = false
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        repeat(3) { round ->
+            assertEquals("round $round", State.RUNNING, link.state)
+            assertTrue(link.usb2)
+            assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+            advance(300)
+            assertTrue(statsText(), statsText().startsWith(str(R.string.usb2_set_advice) + "\nUSB 2"))
+            unplug(d)
+            settle()
+            assertEquals(State.NO_ADAPTER, link.state)
+            d = adapter()
+            plug(d)
+        }
+        assertEquals(0, fake.count("usb3Switch"))
+    }
+
+    @Test
+    fun setToUsb3TheAdapterIsAskedAtEveryPlugInWhateverCameOfTheLast() {
+        aPhoneThatLosesTheAdapterInTheSwitch()
+        Settings(app).usbMode = UsbMode.USB3
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        for (round in 1..4) {
+            assertEquals("round $round", round, fake.count("usb3Switch"))
+            lostInTheSwitch(d)
+            assertEquals(str(R.string.link_gone_after_switch_usb3_set), link.message)
+            d = adapter()
+            plug(d)
+        }
+        assertEquals(0, fake.count("open"))
+    }
+
+    /** ... but not for ever within one: a cable without USB 3 lines brings it back at USB 2 each time. */
+    @Test
+    fun setToUsb3AnAdapterThatComesBackAtUsb2RunsThere() {
+        saveChannel(5760, 'F')
+        Settings(app).usbMode = UsbMode.USB3
+        fake.superspeed = false
+        fake.switchResult = "requested"   // (the chip has forgotten each time that it was asked)
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        repeat(2) {
+            assertEquals(State.SWITCHING, link.state)
+            unplug(d)
+            settle()
+            d = adapter()
+            plug(d)
+        }
+        assertEquals(State.RUNNING, link.state)
+        assertTrue(link.usb2)
+        assertEquals(2, fake.count("usb3Switch"))
+        advance(300)
+        assertTrue(statsText(), statsText().startsWith(str(R.string.usb2_advice) + "\nUSB 2"))
+    }
+
+    /** What is chosen once the adapter is lost is what its next plug-in goes by, and the status line says so at once. */
+    @Test
+    fun theUsbModeChosenAfterALossInTheSwitchIsTheNextPlugIns() {
+        aPhoneThatLosesTheAdapterInTheSwitch()
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        showTab(R.string.tab_signal)
+        var asked = 1
+        for ((mode, says, asks) in listOf(
+            Triple(UsbMode.USB3, R.string.link_gone_after_switch_usb3_set, true),
+            Triple(UsbMode.AUTO, R.string.link_gone_after_switch_usb2_next, false),
+            Triple(UsbMode.USB2, R.string.link_gone_after_switch_usb2_next, false))) {
+            lostInTheSwitch(d)
+            pickUsb(mode)
+            assertEquals("$mode", str(says), detail)
+            d = adapter()
+            plug(d)
+            if (asks) asked++
+            assertEquals("$mode", asked, fake.count("usb3Switch"))
+            assertEquals("$mode", if (asks) State.SWITCHING else State.RUNNING, link.state)
+            if (asks) continue
+            if (mode == UsbMode.USB2) break
+            unplug(d)   // and lost once more for the next
+            settle()
+            d = adapter()
+            plug(d)
+            asked++
+        }
+    }
+
+    /** A picture is not interrupted for it: the chip stays as it is until it is unplugged. */
+    @Test
+    fun theUsbModeChosenWhileWatchingWaitsForTheNextPlugIn() {
+        saveChannel(5760, 'F')
+        val d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        assertFalse(link.usb2)
+        showTab(R.string.tab_signal)
+        assertEquals(UsbMode.AUTO, savedSettings().usbMode)
+        fake.clearCalls()
+        pickUsb(UsbMode.USB2)
+        advance(3000)
+        assertEquals(UsbMode.USB2, savedSettings().usbMode)
+        assertEquals(State.RUNNING, link.state)
+        for (call in listOf("close", "open", "watch", "usb3Switch")) assertEquals(call, 0, fake.count(call))
+        assertFalse(statsText(), statsText().contains(str(R.string.usb2_set_advice)))   // it is at USB 3 still
+        unplug(d)
+        settle()
+        fake.superspeed = false
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertTrue(link.usb2)
+        assertEquals(0, fake.count("usb3Switch"))
+    }
+
+    @Test
+    fun setToUsb2AnHdzeroChannelSaysHowToGetUsb3() {
+        saveChannel(5760, 'F')
+        Settings(app).run { hdzero = true; usbMode = UsbMode.USB2 }
+        fake.superspeed = false
+        plug(adapter(), broadcast = false)
+        launch()
+        advance(300)
+        assertEquals(str(R.string.hdzero_usb2_set), detail)
+        assertEquals("nothing is watched", "idle", fake.mode)
     }
 
     /** Asked for USB 3, with Android telling of the adapter's leaving before the call is back. */

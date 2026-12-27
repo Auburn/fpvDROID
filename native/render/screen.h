@@ -413,7 +413,7 @@ private:
     if (!bands) _gl.draw(0, sw, sh, view, scene);
     LatencyMeter::Present p{.posted = came.posted_t};
     if (front) {
-      FrontBuffer::wait_drawn(20);  // then it is in the buffer the display shows
+      _front.wait_drawn(20);  // then it is in the buffer the display shows
       p.t = now_s();
     } else if (got) {
       p.id = _timing.next_frame_id();
