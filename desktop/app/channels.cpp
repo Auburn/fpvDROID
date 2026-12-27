@@ -241,46 +241,43 @@ std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span) {
 
 // ---------------------------------------------------------------------------------------- how good a channel is
 std::optional<InTheWay> in_the_way(int mhz, bool hdzero, bool beside, const std::vector<AirSignal> &heard) {
-  constexpr int kClockMhz = 40, kClockReachMhz = 4, kClockReachHdzeroMhz = 11;
-  constexpr int kTuningStepMhz = 5, kBlindSpotClearMhz = 2;
-  constexpr double kAnalogHalfMhz = 9, kHdzeroHalfMhz = 13.5;  // a signal takes so much either side of its channel
   const double half = hdzero ? kHdzeroHalfMhz : kAnalogHalfMhz;
   const AirSignal *busy = nullptr, *idle = nullptr;
   for (const AirSignal &a : heard) {
     if (a.lo_mhz >= mhz + half || a.hi_mhz <= mhz - half) continue;
-    // (an HDZero signal on an HDZero channel is what is looked for there)
-    if (hdzero && (a.kind == SignalKind::Hdzero || a.kind == SignalKind::HdzeroNarrow)) continue;
+    // (HDZero on this very channel is what is looked for there; on the one next to it, it is in the way)
+    if (hdzero && is_hdzero(a.kind))
+      if (const auto its = hdz_channel_at((a.lo_mhz + a.hi_mhz) / 2, kHdzSnapMhz); its && its->mhz == mhz) continue;
     const AirSignal *&first = a.active ? busy : idle;
     if (!first) first = &a;
   }
-  using What = InTheWay::What;
-  if (busy) return InTheWay{What::OnAir, 0, *busy};
+  if (busy) return *busy;
   const auto nearest = [mhz](int step) { return (mhz + step / 2) / step * step; };
   const int off = std::abs(mhz - nearest(kTuningStepMhz));  // from where the adapter is tuned, unless beside it
-  if (hdzero ? off != 0 : !beside && off < kBlindSpotClearMhz) return InTheWay{What::BlindSpot, 0, {}};
+  if (hdzero ? off != 0 : !beside && off < kBlindSpotClearMhz) return BlindSpot{};
   const int clock = nearest(kClockMhz), from = std::abs(mhz - clock);
-  if (hdzero ? from != 0 && from <= kClockReachHdzeroMhz : from <= kClockReachMhz)
-    return InTheWay{What::ClockLine, clock, {}};
-  if (idle) return InTheWay{What::OnAir, 0, *idle};
+  if (hdzero ? from != 0 && from <= kClockReachHdzeroMhz : from <= kClockReachMhz) return ClockLine{clock};
+  if (idle) return *idle;
   return std::nullopt;
 }
 
 Rating rating(const std::optional<InTheWay> &w) {
   if (!w) return Rating::Best;
-  return w->what == InTheWay::What::OnAir && w->signal.active ? Rating::Taken : Rating::Fair;
+  const AirSignal *on_air = std::get_if<AirSignal>(&*w);
+  return on_air && on_air->active ? Rating::Taken : Rating::Fair;
 }
 
 void LastSweep::note(const Spectrum &s, double now) {
-  if (s.at_mhz <= 0) return;
+  if (s.sweeps == 0) return;
   _signals = s.signals;
   _from_mhz = s.first_mhz;
   _to_mhz = s.first_mhz + s.bin_mhz * static_cast<double>(s.db.size());
-  // (before the sweep has been over all of it once, what it has not found may still be there)
-  _at = s.sweeps > 0 ? std::optional(now) : std::nullopt;
+  _at = now;
 }
 
-const std::vector<AirSignal> *LastSweep::over(int mhz, double now) const {
-  return _at && now - *_at < kKeepS && mhz > _from_mhz && mhz < _to_mhz ? &_signals : nullptr;
+const std::vector<AirSignal> *LastSweep::over(const std::vector<Channel> &channels, double now) const {
+  const auto swept = [this](const Channel &c) { return c.mhz > _from_mhz && c.mhz < _to_mhz; };
+  return now - _at < kKeepS && std::all_of(channels.begin(), channels.end(), swept) ? &_signals : nullptr;
 }
 
 // ---------------------------------------------------------------------------------------- tuning
@@ -291,10 +288,8 @@ void choose(Settings &s, const std::optional<Channel> &ch, double mhz, bool hdze
 }
 
 bool pick(Settings &s, const Spot &spot) {
-  // an HDZero block's middle, as a sweep measures it, this close to one of its channels is on that channel
-  constexpr double kHdzSnapMhz = 6.0;
-  const bool hdzero = spot.kind ? *spot.kind == SignalKind::Hdzero || *spot.kind == SignalKind::HdzeroNarrow
-                                : spot.digital() && s.spectrum_system == ChannelSystem::Hdzero;
+  const bool hdzero =
+      spot.kind ? is_hdzero(*spot.kind) : spot.digital() && s.spectrum_system == ChannelSystem::Hdzero;
   const auto ch = hdzero ? hdz_channel_at(spot.mhz, kHdzSnapMhz) : std::nullopt;
   if (ch) choose(s, ch, ch->mhz, true);
   else if (spot.digital()) return false;

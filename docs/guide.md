@@ -20,13 +20,14 @@ what is different there.
 
 ## Channel tab
 
-A star marks the channels that are best to use, and an orange dot those that somebody else is on. Under the channels the
-app says what is in the way on the one you picked. A channel with neither mark works too: take a starred one if you have
-the choice.
+A star marks the channels that are best to use, and an orange dot those with Wi-Fi or digital video on them. Under the
+channels the app says what is in the way on the one you picked. A channel with neither mark works too: take a starred one if
+you have the choice.
 
 - **What others send.** Press Sweep on the Spectrum tab first (on a phone, opening the tab is enough). Channels with Wi-Fi,
   DJI or another digital signal on them then get the dot. An idle Wi-Fi network only costs a channel its star. This is the
-  mark that matters most. It is kept for ten minutes after the sweep.
+  mark that matters most. It is kept for ten minutes after the sweep. Another pilot's analog video gets no mark, as the app
+  can't tell it from yours: look for the signal bars that Scan puts on the channels.
 - **The receiver's blind spot.** The adapter hears nothing right where it is tuned, and it can only tune in steps of 5 MHz.
   - HDZero: on R2, R7, E1, F1, F2, F4 and L5 it falls in the empty middle of the signal. On the others it takes a little of
     the picture, most of which the app repairs.
@@ -34,7 +35,7 @@ the choice.
     ([Signal tab](#signal-tab), Tune beside the channel).
   - Analog at sample rate 20, or with that setting off: it is inside the picture, as stripes at the left edge and ghost
     outlines. It shows least on R1, R3, R6, R8, B1, B2, B6, B7, L1, L4 and L6, and most on R5, B3, B8, L3 and L8, where it
-    sits on black. The stars change with the setting, and when Auto falls back to 20.
+    sits on black. The stars change with the setting, when Auto falls back to 20, and on a USB 2 link.
 - **The adapter's own clock.** It leaks a faint signal at every multiple of 40 MHz. For analog that is close to R6, R7, R8,
   F2, F4, F6, F8 and L1 to L3. The app removes it there, so this is only a reason to choose between two channels that are
   otherwise equal. For HDZero it is not removed, and lies inside the signal on R4, R5, R6, R8 and L3 to L5. It costs about

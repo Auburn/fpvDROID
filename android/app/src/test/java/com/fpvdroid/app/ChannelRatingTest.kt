@@ -2,6 +2,7 @@ package com.fpvdroid.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Which channels are the best to use ([InTheWay], [LastSweep]). desktop/tests/channels_tests.cpp has the same cases. */
@@ -48,8 +49,19 @@ class ChannelRatingTest {
         assertEquals(Rating.FAIR, rate(5732, false, idle))
         assertEquals(InTheWay.OnAir(wifi), InTheWay.on(5732, false, true, listOf(idle, wifi)))   // the one in use counts
         assertEquals(Rating.TAKEN, rate(5880, false, hdz))
-        assertEquals(Rating.BEST, rate(5880, true, hdz))      // what is looked for there
         assertEquals(Rating.TAKEN, rate(5740, true, wifi))
+    }
+
+    @Test
+    fun `HDZero is looked for on its own channel, and in the way on those next to it`() {
+        assertEquals(Rating.BEST, rate(5880, true, hdz))
+        val onF1 = Signal(5727.0, 5754.5, SignalKind.HDZERO, "HDZero")   // its middle 0.75 MHz out, as measured
+        val narrow = Signal(5731.5, 5748.5, SignalKind.HDZERO_NARROW, "HDZero narrow")
+        val taken = { on: Signal -> HdzBand.RACEBAND.channels.filter { rate(it.mhz, true, on) == Rating.TAKEN }.joinToString(" ") { it.name } }
+        assertEquals("R3 F2", taken(onF1))
+        assertEquals("R3 F2", taken(narrow))
+        assertEquals(Rating.BEST, rate(5740, true, onF1))
+        assertEquals("R3 F1 F2", taken(wifi))   // anybody else's is in the way on all it reaches into
     }
 
     @Test
@@ -57,15 +69,27 @@ class ChannelRatingTest {
         val last = LastSweep()
         fun sweep(at: Double, sweeps: Int, vararg on: Signal) =
             Spectrum(5635.0, 1.0, FloatArray(320), emptyList(), atMhz = at, sweeps = sweeps, signals = on.toList())
-        assertNull(last.over(5769, 0))
+        val raceband = Channels.of('R')
+        assertNull(last.over(raceband, 0))
         last.note(sweep(5700.0, 0, wifi), 10_000)
-        assertNull(last.over(5769, 10_000))    // it has not been over the band yet
+        assertNull(last.over(raceband, 10_000))    // it has not been over the band yet
         last.note(sweep(5700.0, 1, wifi), 20_000)
-        assertEquals(listOf(wifi), last.over(5769, 20_000))
-        assertNull(last.over(5362, 20_000))    // the low band was not swept
-        last.note(sweep(0.0, 0), 500_000)      // the same shown again later
-        assertEquals(listOf(wifi), last.over(5769, 500_000))
-        assertEquals(listOf(wifi), last.over(5769, 20_000 + LastSweep.KEEP_MS - 1))
-        assertNull(last.over(5769, 20_000 + LastSweep.KEEP_MS))
+        assertEquals(listOf(wifi), last.over(raceband, 20_000))
+        assertNull(last.over(Channels.of('L'), 20_000))    // the low band was not swept
+        last.note(sweep(0.0, 0), 400_000)          // the same shown again later
+        last.note(sweep(5700.0, 0), 500_000)       // a new one, left before it had been over the band
+        assertEquals(listOf(wifi), last.over(raceband, 500_000))
+        assertEquals(listOf(wifi), last.over(raceband, 20_000 + LastSweep.KEEP_MS - 1))
+        assertNull(last.over(raceband, 20_000 + LastSweep.KEEP_MS))
+    }
+
+    /** One look at a sweep is all a band's marks need: whichever span it is swept in has all of its channels. */
+    @Test
+    fun `a band's channels are all in the span it is swept in`() {
+        for ((band, _) in Channels.bands) {
+            val (lo, hi) = Plans.span(band)
+            assertTrue(Channels.of(band).all { it.mhz > lo && it.mhz < hi })
+        }
+        for (b in HdzBand.entries) assertTrue(b.channels.all { it.mhz > b.plan.span.first && it.mhz < b.plan.span.second })
     }
 }

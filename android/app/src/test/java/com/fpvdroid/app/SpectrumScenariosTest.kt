@@ -363,11 +363,15 @@ class SpectrumScenariosTest : AppHarness() {
         assertTrue(savedSettings().hdzero)
     }
 
+    private fun pickBand(band: Char) = pick(segmented(R.string.picker_band), Channels.indexOf(band), Channels.bands.size)
+    private fun says(words: String) = views(menu).any { it is TextView && it.isShown && it.text.toString() == words }
+
+    /** The channels of Raceband that have [mark] on the Channel tab. */
+    private fun raceband(mark: Rating) = Channels.of('R').map { it.name }.filter { tile(it).rating == mark }.joinToString(" ")
+
     /** What a sweep finds is marked on the Channel tab's tiles afterwards, and said of the channel picked; not for good. */
     @Test
     fun theChannelTabMarksWhatTheSweepFound() {
-        fun pickBand(band: Char) = pick(segmented(R.string.picker_band), Channels.indexOf(band), Channels.bands.size)
-        fun says(words: String) = views(menu).any { it is TextView && it.isShown && it.text.toString() == words }
         running()
         showTab(R.string.tab_channel)
         pickBand('R')
@@ -398,7 +402,7 @@ class SpectrumScenariosTest : AppHarness() {
         showTab(R.string.tab_channel)
         advance(300)
         assertEquals(Rating.TAKEN, tile("R3").rating)
-        assertEquals("R3, 5732 megahertz, In use by others", tile("R3").contentDescription)
+        assertEquals("R3, 5732 megahertz, Wi-Fi or digital video", tile("R3").contentDescription)
         assertEquals("R4, 5769 megahertz, Best", tile("R4").contentDescription)
         assertTrue(says(str(R.string.channel_best)) && says(str(R.string.channel_taken)))
         assertFalse(says(str(R.string.channel_sweep_hint)))
@@ -409,8 +413,51 @@ class SpectrumScenariosTest : AppHarness() {
         pickBand('L')      // which that sweep was not over
         assertTrue(says(str(R.string.channel_best_adapter)) && says(str(R.string.channel_sweep_hint)))
         pickBand('R')
+        // a look at the Spectrum tab that is over before its sweep has been over the band changes nothing
+        showTab(R.string.tab_spectrum)
+        advance(300)
+        showTab(R.string.tab_channel)
+        advance(300)
+        assertEquals("R3", raceband(Rating.TAKEN))
+        assertFalse(says(str(R.string.channel_sweep_hint)))
         advance(LastSweep.KEEP_MS)
+        assertEquals("", raceband(Rating.TAKEN))
         assertEquals(Rating.BEST, tile("R3").rating)
+    }
+
+    /**
+     * On a USB 2 link, and where 40 MS/s has not held, the radio is on the channel whatever it does meanwhile: the marks
+     * are for that in a watch, in a scan and after one.
+     */
+    @Test
+    fun theMarksGoByWhereTheRadioWouldTuneNotByAWatch() {
+        fake.superspeed = false
+        running()
+        showTab(R.string.tab_channel)
+        pickBand('R')
+        click(tile("R5"))
+        fun holds(stars: String) {
+            advance(300)
+            assertEquals(stars, raceband(Rating.BEST))
+            assertEquals(stars == "R1 R3", says("R5: the receiver's blind spot is inside the picture"))
+        }
+        holds("R1 R3")
+        click(pill(R.string.scan))
+        assertEquals("scan", fake.mode)
+        holds("R1 R3")
+        fake.finishScan(emptyList())
+        holds("R1 R3")
+        // the adapter out, there is only the settings to go by; in again, on USB 3
+        unplug(usb.deviceList.values.single())
+        holds("R1 R2 R3 R4 R5")
+        fake.superspeed = true
+        plug(adapter())
+        settle()
+        holds("R1 R2 R3 R4 R5")
+        fake.fallback = true
+        holds("R1 R3")
+        click(pill(R.string.scan))
+        holds("R1 R3")
     }
 
     // ------------------------------------------------------------------------------------------ told apart by the radio
@@ -502,8 +549,6 @@ class SpectrumScenariosTest : AppHarness() {
     private fun wifiChips(): List<String> = chips().filter { it.note != null }.map { it.contentDescription.toString() }
 
     private fun wifiChip(words: String): FoundChip = chips().first { it.note != null && it.contentDescription == words }
-
-    private fun says(words: String) = views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == words }
 
     /**
      * The networks the radio has seen: named on the graph and in chips of their own after the others, never tuned. The

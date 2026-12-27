@@ -83,7 +83,7 @@ void dot(float cx, float cy, float across, Colour c);                    // a di
 void ring(float cx, float cy, float across, Colour c, float width = 1);  // `across` to its outer edge
 void bars(float right, float bottom, float unit, int lit, Colour on, Colour off);  // four, rising; lit 0: none at all
 int bars_for(float snr_db);  // 0..4
-// Beside a name: a star (the best) or a dot (somebody else is there), `across` dp, its middle on cx, cy. on_light: this much
+// Beside a name: a star (the best) or a dot (something else is there), `across` dp, its middle on cx, cy. on_light: this much
 // of the way to a white ground under it.
 enum class Mark { None, Star, Dot };
 void mark(float cx, float cy, float across, Mark m, float on_light = 0);

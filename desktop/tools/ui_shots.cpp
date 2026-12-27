@@ -378,7 +378,9 @@ std::vector<Shot> shots() {
   swept.spectrum->at_mhz = 5700, swept.spectrum->sweeps = 1;
   swept.spectrum->signals = {{5735, 5755, SignalKind::Wifi, "Wi-Fi 149", true}, {5830, 5849, SignalKind::Dji, "DJI", true}};
   add({"channel_swept", swept, on_tab(Tab::Channel, [](Settings &s) { s.channel_mhz = 5732; })});
-  add({"channel_at_20", finds(), on_tab(Tab::Channel, [](Settings &s) {
+  AppState centred = finds();
+  centred.tunes_beside = false;
+  add({"channel_at_20", centred, on_tab(Tab::Channel, [](Settings &s) {
          s.channel_mhz = 5806, s.sample_rate = RateChoice::R20;
        })});
   add({"channel_hdzero", live(true), [](Settings &s) { s.hdzero = s.hdz_wide = true, s.channel_mhz = 5769; }});

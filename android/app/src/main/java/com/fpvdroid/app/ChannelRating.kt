@@ -3,7 +3,10 @@ package com.fpvdroid.app
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** How good a channel is to use, on its tile: nothing is known to be in its way; the adapter is, a little; somebody else is. */
+/**
+ * How good a channel is to use, on its tile: nothing is known to be in its way; the adapter is, a little, or a Wi-Fi network
+ * that is idle; Wi-Fi in use or digital video is.
+ */
 enum class Rating { BEST, FAIR, TAKEN }
 
 /**
@@ -29,39 +32,39 @@ enum class Rating { BEST, FAIR, TAKEN }
  *    MEASURED at the size real recordings have it (1.5 to 3 counts), on a strong signal: up to 0.05 to 0.09 % of the cells,
  *    so about half of what the blind spot costs.
  *
- * What others do is known from a sweep: what the radio recognised on the air ([Signal]).
+ * What others do is known from a sweep, as far as the radio recognised it on the air ([Signal]): Wi-Fi and digital video.
+ * Analog video is not marked, as the radio cannot tell the user's own from another pilot's.
  */
 sealed interface InTheWay {
-    /** Somebody else's signal: in use, or a Wi-Fi network that is idle now. */
+    /** Wi-Fi or digital video: in use, or a Wi-Fi network that is idle now. */
     data class OnAir(val signal: Signal) : InTheWay
     /** The line of the adapter's clock, at [mhz]. */
     data class ClockLine(val mhz: Int) : InTheWay
     data object BlindSpot : InTheWay
 
     companion object {
-        /** The clock's line this near an analog channel is in its picture's way. */
-        const val CLOCK_REACH_MHZ = 4
-        /** ... and in an HDZero signal's: its carriers go so far either side of the channel. */
-        const val CLOCK_REACH_HDZERO_MHZ = 11
+        // (the desktop's are held against these: desktop/tests/channels_tests.cpp reads them here)
         private const val CLOCK_MHZ = 40
+        /** The clock's line this near an analog channel is in its picture's way. */
+        private const val CLOCK_REACH_MHZ = 4
+        /** ... and in an HDZero signal's: its carriers go so far either side of the channel. */
+        private const val CLOCK_REACH_HDZERO_MHZ = 11
         private const val TUNING_STEP_MHZ = 5
-        /** A signal takes so much either side of its channel. */
-        const val ANALOG_HALF_MHZ = 9.0
-        const val HDZERO_HALF_MHZ = 13.5
-
         /** An analog channel this far from where the adapter is tuned has the blind spot where it shows least. */
         private const val BLIND_SPOT_CLEAR_MHZ = 2
+        /** A signal takes so much either side of its channel. */
+        private const val ANALOG_HALF_MHZ = 9.0
+        private const val HDZERO_HALF_MHZ = 13.5
 
         /**
          * On the channel at [mhz], watched as HDZero ([hdzero]) or analog, with [heard] on the air; null: nothing known.
-         * [beside]: analog is tuned beside the channel ([Settings.offsetTune], at 40 MS/s).
+         * [beside]: analog is tuned beside the channel ([MenuState.tunesBeside]).
          */
         fun on(mhz: Int, hdzero: Boolean, beside: Boolean, heard: List<Signal>): InTheWay? {
             val half = if (hdzero) HDZERO_HALF_MHZ else ANALOG_HALF_MHZ
-            // (an HDZero signal on an HDZero channel is what is looked for there)
+            // (HDZero on this very channel is what is looked for there; on the one next to it, it is in the way)
             val there = heard.filter {
-                it.loMhz < mhz + half && it.hiMhz > mhz - half &&
-                    !(hdzero && (it.kind == SignalKind.HDZERO || it.kind == SignalKind.HDZERO_NARROW))
+                it.loMhz < mhz + half && it.hiMhz > mhz - half && !(hdzero && HdzBand.channelOf(it)?.mhz == mhz)
             }
             val off = abs(mhz - nearest(mhz, TUNING_STEP_MHZ))   // from where the adapter is tuned, unless beside it
             val blind = if (hdzero) off != 0 else !beside && off < BLIND_SPOT_CLEAR_MHZ
@@ -89,26 +92,27 @@ sealed interface InTheWay {
  * tab shows. Good for [KEEP_MS] after the sweep's end: by then who was flying may have landed.
  */
 class LastSweep {
-    private var signals = emptyList<Signal>()
-    private var fromMhz = 0.0
-    private var toMhz = 0.0
-    private var at = Long.MIN_VALUE
+    private var last: Spectrum? = null
+    private var at = 0L   // when it was still being swept (ms)
 
-    /** [spectrum], as it is at [now] (ms). One that is not being swept is an old one shown again, and changes nothing. */
+    /**
+     * [spectrum], as it is at [now] (ms). Kept once the sweep has been over all of it: until then the sweep before knows
+     * more. (Nor is it news while no sweep is under way: [Spectrum.sweeps] is 0 then too.)
+     */
     fun note(spectrum: Spectrum, now: Long) {
-        if (spectrum.atMhz <= 0) return
-        signals = spectrum.signals
-        fromMhz = spectrum.firstMhz
-        toMhz = spectrum.firstMhz + spectrum.binMhz * spectrum.db.size
-        // (before the sweep has been over all of it once, what it has not found may still be there)
-        at = if (spectrum.sweeps > 0) now else Long.MIN_VALUE
+        if (spectrum.sweeps == 0) return
+        last = spectrum
+        at = now
     }
 
-    /** What was on the air by the last sweep; null: none lately that went over the channel at [mhz]. */
-    fun over(mhz: Int, now: Long): List<Signal>? =
-        signals.takeIf { at != Long.MIN_VALUE && now - at < KEEP_MS && mhz > fromMhz && mhz < toMhz }
+    /** What was on the air by the last sweep; null: none lately that went over all of [channels]. */
+    fun over(channels: List<Channel>, now: Long): List<Signal>? {
+        val s = last?.takeIf { now - at < KEEP_MS } ?: return null
+        val end = s.firstMhz + s.binMhz * s.db.size
+        return s.signals.takeIf { channels.all { it.mhz > s.firstMhz && it.mhz < end } }
+    }
 
     companion object {
-        const val KEEP_MS = 10 * 60_000L
+        const val KEEP_MS = 600_000L
     }
 }

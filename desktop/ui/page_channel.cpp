@@ -1,6 +1,6 @@
 // fpvDROID desktop: the menu's Channel tab: what the channel is watched as (analog video, HDZero), the band, a tile for
-// each of its channels, marked where that is a good one to use or somebody else is on it, and Scan with what it found. The
-// Android app's MenuView.kt (buildChannelPage) and BandPickers.kt.
+// each of its channels, marked where that is a good one to use or Wi-Fi or digital video is on it, and Scan with what it
+// found. The Android app's ChannelPage.kt and BandPickers.kt.
 // At its foot the adapter is given back to Wi-Fi, which a phone has no need of.
 #include <algorithm>
 #include <cmath>
@@ -67,13 +67,10 @@ int bars_of(const Found &f) { return std::max(bars_for(f.snr_db), 1); }
 Mark mark_of(Rating r) { return r == Rating::Best ? Mark::Star : r == Rating::Taken ? Mark::Dot : Mark::None; }
 
 std::string words_of(const InTheWay &w, const std::string &channel, bool hdzero) {
-  switch (w.what) {
-    case InTheWay::What::OnAir:
-      return tr(w.signal.active ? Txt::channel_on_air : Txt::channel_on_air_idle, {channel, w.signal.label});
-    case InTheWay::What::ClockLine:
-      return tr(hdzero ? Txt::channel_clock_line_hdzero : Txt::channel_clock_line, {channel, w.mhz});
-    case InTheWay::What::BlindSpot: break;
-  }
+  if (const AirSignal *a = std::get_if<AirSignal>(&w))
+    return tr(a->active ? Txt::channel_on_air : Txt::channel_on_air_idle, {channel, a->label});
+  if (const ClockLine *line = std::get_if<ClockLine>(&w))
+    return tr(hdzero ? Txt::channel_clock_line_hdzero : Txt::channel_clock_line, {channel, line->mhz});
   return tr(hdzero ? Txt::channel_blind_spot_hdzero : Txt::channel_blind_spot, {channel});
 }
 
@@ -142,11 +139,10 @@ void ChannelPage::draw(Context &c, const Box &at, float high) {
   p.gap(12);
   constexpr int kPerRow = 4;
   const std::vector<Channel> list = c.s.hdzero ? channels(hdz_band_of(c.s.band)) : channels(c.s.band);
-  bool swept = true, taken = false;  // the whole band shown; somebody else is on one of its channels
-  std::string in_its_way;            // the channel picked: in words
-  // (a watch that fell back to 20 MS/s, or on a USB 2 link, is on the channel whatever is set)
-  const bool tuned_beside = c.s.offset_tune && c.s.sample_rate != RateChoice::R20 &&
-                            !(c.state.info && (c.state.info->fell_back || c.state.info->usb2));
+  static const std::vector<AirSignal> kNothing;
+  const std::vector<AirSignal> *heard = _swept.over(list, now());
+  bool taken = false;  // there is a dot among them
+  std::string way_says = heard ? "" : tr(Txt::channel_sweep_hint);  // ... or what is in the way on the channel picked
   const float across = p.width() / dp_exact(1) / kPerRow;
   const float tile = std::clamp(std::round(across * 0.62f), 56.f, 76.f);
   for (size_t from = 0; from < list.size(); from += kPerRow) {
@@ -157,12 +153,12 @@ void ChannelPage::draw(Context &c, const Box &at, float high) {
       const Found *seen = nullptr;
       for (const Found &f : found)
         if (!seen && std::fabs(f.mhz - ch.mhz) < kSameChannelMhz) seen = &f;
-      const std::vector<AirSignal> *heard = _swept.over(ch.mhz, now());
-      const auto way = in_the_way(ch.mhz, c.s.hdzero, tuned_beside, heard ? *heard : std::vector<AirSignal>());
+      const auto way = in_the_way(ch.mhz, c.s.hdzero, c.state.tuned_beside(ch.mhz), heard ? *heard : kNothing);
+      const std::string in_its_way = way ? words_of(*way, ch.name(), c.s.hdzero) : "";
       const Rating good = rating(way);
       const bool chosen = ch.mhz == c.s.channel_mhz;
-      swept = swept && heard, taken = taken || good == Rating::Taken;
-      if (chosen && way) in_its_way = words_of(*way, ch.name(), c.s.hdzero);
+      taken = taken || good == Rating::Taken;
+      if (chosen && way) way_says = in_its_way;
       if (channel_tile(ch.name(), line.column(kPerRow, static_cast<int>(i - from), dp(8)), ch.name(),
                        std::to_string(ch.mhz), seen ? bars_of(*seen) : 0, chosen, mark_of(good))) {
         c.set([&](Settings &s) {
@@ -172,10 +168,10 @@ void ChannelPage::draw(Context &c, const Box &at, float high) {
         c.on.tune();
       }
       const std::string tip = seen ? found_words(*seen) : hint(Txt::shortcut_channel, Txt::shortcut_channel_keys);
-      tooltip(way ? words_of(*way, ch.name(), c.s.hdzero) + "\n" + tip : tip);
+      tooltip(way ? in_its_way + "\n" + tip : tip);
     }
   }
-  marks_row(p, swept, taken, in_its_way.empty() && !swept ? tr(Txt::channel_sweep_hint) : in_its_way);
+  marks_row(p, heard != nullptr, taken, way_says);
 
   // Scan, what it says beside it, and what it found
   p.gap(16);
