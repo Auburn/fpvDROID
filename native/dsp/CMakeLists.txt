@@ -15,11 +15,19 @@
 #   target_link_libraries(app PRIVATE fpvdroid::hdz)   # HDZero: <fpvdroid/hdzero.h>
 # Only what is linked is built. A shared library or a plugin wants set(CMAKE_POSITION_INDEPENDENT_CODE ON) before that.
 cmake_minimum_required(VERSION 3.21)
+# (ahead of project(): on Windows that asks for Debug where nothing is asked for)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
 project(fpvdroid_dsp CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release)
+if(MSVC)  # (cl, and what takes its options: clang-cl)
+  message(FATAL_ERROR
+    "The decoders cannot be built with ${CMAKE_CXX_COMPILER}: on Windows they want clang++. (Microsoft's cl does not "
+    "know the vector types they are written in, and clang-cl leaves out -O3 and -ffast-math.) Visual Studio's installer "
+    "has it as \"C++ Clang tools for Windows\". In a new build folder: "
+    "cmake -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ ...")
 endif()
 
 add_library(fpvdroid_fourier STATIC EXCLUDE_FROM_ALL fourier.cpp)  # what the two below share
@@ -42,6 +50,11 @@ target_link_libraries(hdz_dsp PUBLIC fpvdroid_fourier)
 foreach(lib fpvdroid_fourier fpvdroid_dsp hdz_dsp)
   target_compile_options(${lib} PRIVATE -O3 -ffast-math -Wall -Wextra)
 endforeach()
+if(WIN32)
+  # Microsoft's headers: M_PI and the like, which they leave out; no min and max for macros (windows.h, by way of the
+  # radio's libusb.h); and no warning at each fopen
+  target_compile_definitions(fpvdroid_fourier PUBLIC _USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
+endif()
 
 # For another project: the same libraries, but include/ alone of their headers. The rest have names that others' have too
 # (video.h, log.h, wifi.h), and only what is built in this repository finds them.

@@ -71,7 +71,7 @@ template <typename N, typename F> inline void fill_row(uint32_t *row, F px) {
   static_assert(kPictureWidth % kPass == 0);
   N::run([=]() KP_LANE_FN {
     for (int x = 0; x < kPictureWidth; x += kPass) {
-      const std::array<typename N::Px, 2> p = px(x);
+      const Vectors<typename N::Px, 2> p = px(x);
       N::store_px(row + x, p[0]);
       N::store_px(row + x + N::kN, p[1]);
     }
@@ -167,7 +167,7 @@ private:
   const T *at_every_pixel(const T *yl);
   // A line's pixels into y: two(x) gives its even ones and its odd ones, a vector of each from entry x on.
   template <typename F> static void by_turns(T *y, F two) {
-    N::each(kEntries, two, [=](int x, const std::array<V, 2> &p) KP_LANE_FN {
+    N::each(kEntries, two, [=](int x, const Vectors<V, 2> &p) KP_LANE_FN {
       N::store(y + 2 * x, N::turns(p[0], p[1]));
       N::store(y + 2 * x + kN, N::turns_on(p[0], p[1]));
     });
@@ -407,7 +407,7 @@ template <typename N> void Separator<N>::onto_grid(Line &l, const float *ring, d
   T *t0 = _thirds[0].data(), *t1 = _thirds[1].data(), *t2 = _thirds[2].data();
   N::each(
       kThreesRead, [=](int j) KP_LANE_FN { return N::thirds(ring + 3 * j); },
-      [=](int j, const std::array<V, 3> &t) KP_LANE_FN {
+      [=](int j, const Vectors<V, 3> &t) KP_LANE_FN {
         N::store(t0 + j, t[0]);
         N::store(t1 + j, t[1]);
         N::store(t2 + j, t[2]);
@@ -506,9 +506,9 @@ template <typename N> void Separator<N>::refer(const LineColour &c) {
       [=](int x) KP_LANE_FN {
         const V r = N::load(qr + x), i = N::load(qi + x), oc = N::load(ec + x), os = N::load(es + x);
         const V tc = oc * rr + os * ri, ts = os * rr - oc * ri;
-        return std::array<V, 2>{r * tc + i * ts, (i * tc - r * ts) * v};
+        return Vectors<V, 2>{r * tc + i * ts, (i * tc - r * ts) * v};
       },
-      [=](int x, const std::array<V, 2> &q) KP_LANE_FN {
+      [=](int x, const Vectors<V, 2> &q) KP_LANE_FN {
         N::store(qr + x, q[0]);
         N::store(qi + x, q[1]);
       });
@@ -582,13 +582,13 @@ template <typename N> void Separator<N>::fir(const T *in, T *out, const T *h, in
 template <typename N> void Separator<N>::grey(uint32_t *row, const Line &l, BlackWhite bw) {
   T *y = _y.data() + kPad;
   const T *even = l.s[0].data() + kPad, *odd = l.s[1].data() + kPad;
-  by_turns(y, [=](int x) KP_LANE_FN { return std::array<V, 2>{N::load(even + x), N::load(odd + x)}; });
+  by_turns(y, [=](int x) KP_LANE_FN { return Vectors<V, 2>{N::load(even + x), N::load(odd + x)}; });
   hold_ends(y, 2 * kEntries, kPad);
   fir(y, _yr.data(), _h3, 2 * kEntries);
   const T *yp = _yr.data() + kPre;
   const V b = N::all(bw.black), g = N::all(bw.gain() * N::kFull);
   fill_row<N>(row, [=](int x) KP_LANE_FN {
-    return std::array<typename N::Px, 2>{N::grey((N::load(yp + x) - b) * g), N::grey((N::load(yp + x + kN) - b) * g)};
+    return Vectors<typename N::Px, 2>{N::grey((N::load(yp + x) - b) * g), N::grey((N::load(yp + x + kN) - b) * g)};
   });
 }
 
@@ -629,9 +629,9 @@ template <typename N> void Separator<N>::separate(const Line *up, const Line &mi
     const V hr = cr - half * m * (cr - nr), hi = ci - half * m * (ci - ni);
     // (the colour drawn, faded where neither neighbour matches: a calm line's is not, it is smoothed, _cells)
     const V g = calm ? one : m;
-    return std::array<V, 4>{hi * vr + hr * rr, hi * vi - hr * ri, hr * g, hi * g};
+    return Vectors<V, 4>{hi * vr + hr * rr, hi * vi - hr * ri, hr * g, hi * g};
   };
-  N::each(kEntries, comb, [=](int x, const std::array<V, 4> &p) KP_LANE_FN {
+  N::each(kEntries, comb, [=](int x, const Vectors<V, 4> &p) KP_LANE_FN {
     N::store(ar + x, p[0]);
     N::store(ai + x, p[1]);
     N::store(u + x, p[2]);
@@ -648,7 +648,7 @@ template <typename N> void Separator<N>::separate(const Line *up, const Line &mi
     const auto between = [=](const T *a) KP_LANE_FN {
       return near * (N::load(a + x) + N::load(a + x + 1)) - far * (N::load(a + x - 1) + N::load(a + x + 2));
     };
-    return std::array<V, 2>{N::load(s0 + x) - N::load(ar + x) * N::load(c0 + x) + N::load(ai + x) * N::load(e0 + x),
+    return Vectors<V, 2>{N::load(s0 + x) - N::load(ar + x) * N::load(c0 + x) + N::load(ai + x) * N::load(e0 + x),
                             N::load(s1 + x) - between(ar) * N::load(c1 + x) + between(ai) * N::load(e1 + x)};
   });
 }
@@ -663,9 +663,9 @@ template <typename N> void Separator<N>::mean_with_above(bool there) {
       kEntries,
       [=](int x) KP_LANE_FN {
         const V nu = N::load(u + x), nv = N::load(v + x);
-        return std::array<V, 4>{nu + share * (N::load(pu + x) - nu), nv + share * (N::load(pv + x) - nv), nu, nv};
+        return Vectors<V, 4>{nu + share * (N::load(pu + x) - nu), nv + share * (N::load(pv + x) - nv), nu, nv};
       },
-      [=](int x, const std::array<V, 4> &c) KP_LANE_FN {
+      [=](int x, const Vectors<V, 4> &c) KP_LANE_FN {
         N::store(u + x, c[0]);
         N::store(v + x, c[1]);
         N::store(pu + x, c[2]);
@@ -714,7 +714,7 @@ template <typename N> const typename N::T *Separator<N>::at_every_pixel(const T 
   const V half = N::all(0.5f);
   by_turns(_yw.data(), [=](int x) KP_LANE_FN {
     const V a = N::load(yl + x);
-    return std::array<V, 2>{a, half * (a + N::load(yl + x + 1))};
+    return Vectors<V, 2>{a, half * (a + N::load(yl + x + 1))};
   });
   return _yw.data();
 }
@@ -733,7 +733,7 @@ template <typename N> void Separator<N>::paint(uint32_t *row, const T *y, float 
     // what the colour puts on red and blue, and takes off green
     const V r = rv * v, gr = gu * u + gv * v, bl = bu * u, r1 = rv * v1, gr1 = gu * u1 + gv * v1, bl1 = bu * u1;
     const V l0 = (N::load(yp + x) - b) * g, l1 = (N::load(yp + x + kN) - b) * g;
-    return std::array<typename N::Px, 2>{
+    return Vectors<typename N::Px, 2>{
         N::rgb(l0 + N::turns(r, r1), l0 - N::turns(gr, gr1), l0 + N::turns(bl, bl1)),
         N::rgb(l1 + N::turns_on(r, r1), l1 - N::turns_on(gr, gr1), l1 + N::turns_on(bl, bl1))};
   });

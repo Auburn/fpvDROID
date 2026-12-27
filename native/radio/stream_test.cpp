@@ -15,8 +15,9 @@ constexpr double kBankSamples = 8192;  // (wsdr::Stream8822b::kBankSamples)
 constexpr double kClocks = 2e-4, kOnTheWay = 0.05;
 }  // namespace
 
-void StreamTest::start(double fs, double seconds, const Counts &now, int64_t t_ms) {
+void StreamTest::start(double fs, double seconds, const Counts &now, int64_t t_ms, FallbackRule rule) {
   *this = StreamTest();
+  _auto = RateEvidence(0, rule);
   _fs = fs;
   _for_ms = static_cast<int64_t>(seconds * 1000);
   _before = now;
@@ -28,7 +29,8 @@ void StreamTest::tuned(int64_t t_ms) {
   _from_ms = t_ms + kSettleMs;
 }
 
-StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms) {
+StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms,
+                                  bool picture) {
   if (t_ms < _from_ms) return Says::Nothing;
   if (_banks++ == 0) {
     _t0_ms = _last_ms = t_ms;
@@ -38,6 +40,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
   const int64_t before = _last_ms - _t0_ms, t = t_ms - _t0_ms;
   _last_ms = t_ms;
   _longest_ms = std::max(_longest_ms, t - before);
+  if (picture) _picture_ms += t - before;
   if (quarters > 0) lose(quarters / 4.0, t, t);
   _passed_over += passed_over;
   bool leaves = false;
@@ -47,7 +50,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
     lose(banks, before, t);
     if (step.port_reset) {
       _reset_lost += banks;
-      _auto = RateEvidence(t);
+      _auto.new_stream(t);
     }
     leaves = _auto.restarted(t);
   } else if (step.missing > passed_over) {
@@ -56,7 +59,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
     _missing += n;
     lose(static_cast<double>(n), before, t);
   }
-  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing) == LostBlocksRule::Says::FallBack;
+  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing, picture) == LostBlocksRule::Says::FallBack;
   if (leaves && _leaves_ms < 0 && _fs == RateEvidence::kFs) _leaves_ms = t;
   return t >= _for_ms ? Says::Over : Says::Nothing;
 }
@@ -88,21 +91,37 @@ int StreamTest::bad_seconds() const {
   return lost() > _told ? std::max(told, static_cast<int>(std::ceil(lost() / a_second()))) : told;
 }
 
-std::string StreamTest::json(const Counts &now, int64_t t_ms, int usb_core, bool done) const {
+StreamTest::Result StreamTest::result(const Counts &now, int64_t t_ms, int usb_core, bool done) const {
+  Result r;
+  r.rate_msps = _fs / 1e6, r.seconds = seconds();
+  r.tuned = _tuned, r.done = done;
+  r.banks = _banks, r.expected = expected();
+  r.lost = static_cast<uint64_t>(std::ceil(lost())), r.reset_lost = static_cast<uint64_t>(std::ceil(_reset_lost));
+  r.bad_seconds = bad_seconds(), r.picture_s = static_cast<int>(_picture_ms / 1000);
+  r.auto_leaves_s = auto_leaves_s();
+  r.gaps = _gaps, r.missing = _missing, r.runs = _runs;
+  r.longest_ms = std::max(_longest_ms, done ? 0 : t_ms - (_banks ? _last_ms : _asked_ms));
   // (the counts are all 0 once the adapter is closed)
-  const auto since = [&](uint64_t Counts::*n) { return now.*n > _before.*n ? now.*n - _before.*n : 0; };
-  const int64_t waiting = done ? 0 : t_ms - (_banks ? _last_ms : _asked_ms);
+  for (uint64_t Counts::*n : {&Counts::stale, &Counts::holed, &Counts::unwedged, &Counts::restarts, &Counts::port_resets,
+                              &Counts::decode_dropped})
+    r.since.*n = now.*n > _before.*n ? now.*n - _before.*n : 0;
+  r.passed_over = _passed_over;
+  r.usb_core = usb_core;
+  return r;
+}
+
+std::string StreamTest::Result::json() const {
   std::ostringstream o;
-  o << "{\"rate_msps\":" << _fs / 1e6 << ",\"tuned\":" << (_tuned ? "true" : "false")
-    << ",\"seconds\":" << seconds() << ",\"banks\":" << _banks
-    << ",\"expected\":" << expected() << ",\"lost\":" << static_cast<uint64_t>(std::ceil(lost()))
-    << ",\"reset_lost\":" << static_cast<uint64_t>(std::ceil(_reset_lost))
-    << ",\"bad_seconds\":" << bad_seconds() << ",\"auto_leaves_s\":" << auto_leaves_s() << ",\"seq_gaps\":" << _gaps
-    << ",\"missing\":" << _missing << ",\"stream_runs\":" << _runs << ",\"longest_ms\":" << std::max(_longest_ms, waiting)
-    << ",\"stale\":" << since(&Counts::stale) << ",\"holed\":" << since(&Counts::holed)
-    << ",\"unwedged\":" << since(&Counts::unwedged) << ",\"restarts\":" << since(&Counts::restarts)
-    << ",\"port_resets\":" << since(&Counts::port_resets)
-    << ",\"queue_dropped\":" << _passed_over << ",\"decode_dropped\":" << since(&Counts::decode_dropped)
+  o << "{\"rate_msps\":" << rate_msps << ",\"tuned\":" << (tuned ? "true" : "false")
+    << ",\"seconds\":" << seconds << ",\"banks\":" << banks
+    << ",\"expected\":" << expected << ",\"lost\":" << lost << ",\"reset_lost\":" << reset_lost
+    << ",\"bad_seconds\":" << bad_seconds << ",\"picture_s\":" << picture_s
+    << ",\"auto_leaves_s\":" << auto_leaves_s << ",\"seq_gaps\":" << gaps
+    << ",\"missing\":" << missing << ",\"stream_runs\":" << runs << ",\"longest_ms\":" << longest_ms
+    << ",\"stale\":" << since.stale << ",\"holed\":" << since.holed
+    << ",\"unwedged\":" << since.unwedged << ",\"restarts\":" << since.restarts
+    << ",\"port_resets\":" << since.port_resets
+    << ",\"queue_dropped\":" << passed_over << ",\"decode_dropped\":" << since.decode_dropped
     << ",\"usb_core\":" << usb_core << ",\"done\":" << (done ? "true" : "false") << "}";
   return o.str();
 }

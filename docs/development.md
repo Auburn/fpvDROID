@@ -156,13 +156,13 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   camera, and neither adds delay. (The first and the last lines of the frame are black, 4 of NTSC's 484 at either edge
   and 2 of PAL's 576 at the top: cameras have picture there in one field and not in the next, which flickers.
   `native/dsp/video_std.h`) **Hide static rows** (on by default, no delay either;
-  `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
-  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
-  a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
-  from end to end (a dropout) is held the same way however many there are. The picture before is the other field's,
-  a 60th of a second old. A line with samples lost shows it too, with the switch off as well. Off saves its share of
-  the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
-  `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
+  `PictureOpts::hold_frames`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
+  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, one frame or
+  two in a row at most, as set (two by default), while such lines are rare, so a weak signal's noise is still shown
+  as it is; a line that is noise from end to end (a dropout) is held the same way however many there are. The picture
+  before is the other field's, a 60th of a second old. A line with samples lost shows it too, with this off as well.
+  Off saves its share of the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay;
+  `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
   range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
   learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
@@ -215,7 +215,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
   at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching (one
-  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`),
+  spell of lost blocks is let pass, and so are any while there is no picture: `LostBlocksRule`,
+  `native/radio/fallback_policy.h`; on a computer only a loss that is kept up counts, `LossKeptUpRule` there, and the
+  next channel tries 40 again, once),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
@@ -254,15 +256,17 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   a block, what the receiver counted meanwhile), what happened when, with the phone's heat and clocks as each rate began
   and at the end, and the logs.
 
-  40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks, or by restarts,
-  after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
+  40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks beside a picture, or by
+  restarts, after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
   for good though the adapter was there, if no block came, if more than 0.5 % of its blocks were lost (one with holes
   counts by its missing quarters; where the stream tells of no loss but fewer came than the time had, those are lost
   too) or if more than 5 % had old samples in them. Those two limits are a choice, not a measurement. What says nothing
   of the rate is kept out and said by itself: the adapter pulled or no longer answering, its port reset by Android, and
   the blocks that came but that one of the app's threads was too slow for, the DSP thread (`Bank::passed_over`) or those
   after it (`decode_dropped`). A rate that streamed for less than 30 s has not shown that it holds, and then no rate is
-  advised. No capture runs beside the check: it would load the phone that is being measured.
+  advised. The report has how many of its seconds had a picture (`picture_s`), as some phones drop blocks only without one.
+  An HDZero transmitter never has: the watch is an analog one. No capture runs beside the check: it would load the phone
+  that is being measured.
 
   The banks are decoded as in any watch, whether or not a transmitter is on, because the link depends on it: a phone
   clocks its cores by their work, and the thread that collects the adapter's transfers is slower with them. With the banks
@@ -437,6 +441,36 @@ pieces. Through its 20 MHz filter (`RxSettings::narrow` off) all of it is there,
 but for multiples of 5 MHz. The `Unfolder` finds the lines in that first (the sync and the porches are stretches of one
 angle a line apart), which leaves near black against near white to be told, 5 MHz apart, by the way the signal gets there
 and back. The subcarrier is past half the rate: black and white only.
+
+Each line is unfolded from its own sync tip, and all come out at one level (`Unfolder::look`, since 2026-12-26). Many
+transmitters' video inputs are AC-coupled, so their whole signal moves with the picture's brightness, by a sync depth and
+more within a field. The unfolder went by the average of the last 24 lines and had about 1 MHz of room under the tip: with
+such a signal it put the sync itself at the wrong multiple, took picture lines for the field sync's, or found no lines at
+all. Real recordings with such levels (NTSC, 20 MS/s, every fourth sample of them as USB 2 has it), before and after, with
+the same recordings at 20 MS/s beside them:
+
+| Recording | Lines locked before | After | At 20 MS/s | Samples at the wrong multiple, before and after |
+|---|---|---|---|---|
+| `lit-strong`, sky over ground | 81.3 % | 96.6 % | 96.6 % | 1.4 to 1.5 %, 0.6 % |
+| `lit-now-1`, the same camera | 92.0 % | 96.5 % | 96.6 % | 1.4 %, 0.6 % |
+| `led-7hz`, a light flashing in the picture | 91.0 % | 96.6 % | 96.4 % | 0.7 %, 0.6 % |
+
+The first had a dark band across the picture, some 80 of its 484 rows, which is gone. Recordings whose levels keep still, and
+the weak flight, came out as before or a little better, in about the same time.
+
+**Every second bank lost.** A link has to ship a bank in the 1.64 ms that the next one takes to fill. One that is a little too
+slow loses not a few banks but every second one: the chip skips a bank it cannot begin in time. A Samsung Galaxy A72 (USB 2
+only) takes 2.01 ms, 33 of the 40 MB/s, by its owner's log of v1.3.0 (2026-12-26): 305 of the 610 banks a second lost, none
+stale or with holes. Their clip of it shows it: half of the rows are refreshed in each field, 25.6 lines and a gap of as many
+by turns, across bars of black and bands of other brightness. Lost banks went into the unfolder's averages as samples of
+nothing, and field sync lines, a few among 24, were most of those that were left. Since then it goes by the lines that came,
+and by none of the field sync's. On a PAL recording with its levels made to jump once a field, as that transmitter's do, and
+every second bank dropped: 57 black rows a picture before, 2 after (the picture's own two), and brightness off by 33 of 255
+from row to row before, 3 after. The picture moves in steps, as each row is new only half of the time.
+
+Not explained: in that clip up to 4 % of the pixels in the first and the last quarter of each bank are short black or white
+dashes, 0.3 % in the middle. The same loss made from recordings has none of that, so they come with the samples. An IQ capture
+from such a phone would show how.
 
 Measured against the same signal's own frequency at 40 MS/s (samples at the wrong multiple): 0.1 % on two camera
 recordings with noise added to 10 dB; 0.2 % on a clean PAL one with an OSD, 2.8 % on that with noise added to 10 dB; 6 % in a
@@ -2024,6 +2058,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, and one to BirriaSDR, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
+- `desktop/` — the app for Windows, Linux and macOS, in C++: [desktop.md](desktop.md) has how to build it and what its
+  folders are.
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
 
 ## Build
@@ -2056,6 +2092,21 @@ ctest asks the program for its cases (`--list`) each time it runs. `kp_hdz_watch
 run the radio's threads at the adapter's pace, one after another, and its 30 s are that half minute (ctest begins
 with it).
 
+On Windows the decoders, the radio, the tools and the tests build with clang++, Visual Studio's (in its installer: "C++
+Clang tools for Windows"), and need CMake and Ninja beside it, no Nix. `cl` and `clang-cl` are turned away: the first
+cannot compile the decoders' vector code, the second leaves out `-O3` and `-ffast-math`.
+
+```sh
+cmake -S native -B build/desktop -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/desktop && ctest --test-dir build/desktop -j 12 --output-on-failure
+```
+
+libusb is built from the submodule there, and the programs for the adapter's own processor are taken from
+`patches/firmware/`, already assembled ([patches/README.md](../patches/README.md)). `.github/workflows/desktop.yml` builds
+and tests it so on every pull request. `kp_live` has not been tried with an adapter there. No vector (`v4f` and the like)
+goes into a `std::array`, `std::pair` or `std::optional`: Microsoft's library puts it where it may not lie, and the
+program ends at the first use through a pointer (`Vectors`, `native/dsp/vec.h`).
+
 The app's own code runs without a phone, in JVM tests (Robolectric) against a stand-in for the native side:
 the activity and the adapter's state machine through a failed start, a radio that dies or stalls, the USB 3
 switch, unplugging, the background; every menu control down to the call it makes; and the menu itself drawn
@@ -2068,9 +2119,9 @@ cd android && gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTe
 
 ## The decoders in another project
 
-`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang) and
-nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every pull request, on
-x86-64 and on arm64.
+`native/dsp/` is a CMake project of its own, which wants a C++20 compiler (GCC 13 or later, or clang; on Windows clang++
+or MinGW's GCC) and nothing else: no submodule, no adapter. `.github/workflows/decoders.yml` builds and tests it on every
+pull request, on x86-64 and on arm64, and `desktop.yml` on Windows.
 
 ```sh
 cmake -S native/dsp -B build && cmake --build build -j "$(nproc)" && ctest --test-dir build -j "$(nproc)"
@@ -2089,8 +2140,10 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
-published as the latest release. Only builds signed with the release key ask: it could not install over any other.
+gives the new APK. The desktop app's packages come into the draft some minutes after the APK
+([desktop.md](desktop.md#packages-and-releases)): publish it once they are there. Installed apps with a lower version
+tell of it at their next start (`UpdatePopup`), once it is published as the latest release. Only builds signed with the
+release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,
@@ -2363,7 +2416,7 @@ picture's delay.
 build/desktop/kp_gen rec/r4 --mhz 5769 --label R4 --cnr 12   # a synthetic transmitter: rec/r4.cs16 + .json
 build/desktop/kp_gen rec/cp --mhz 5764 --centre 5770 --dev 5 --cnr 35 --copy 5776 4   # + a copy at 5776, 4 dB under (--mirror DB: its mirror image)
 KP_SIM_FILE=rec/cp.cs16 build/desktop/kp_sim --scan   # "5776.2 MHz taken as a copy of 5764.2 MHz": one pilot found
-build/desktop/kp_replay rec/r4.cs16 --comb --smooth --hold-torn   # the picture switches
+build/desktop/kp_replay rec/r4.cs16 --comb --smooth --hold-torn   # the picture switches (--hold-frames 1: torn lines held for one frame, not two)
 build/desktop/kp_replay rec-1.cs16 --no-undc   # one of the app's own recordings as the chip gave it (its DC filter is undone by default, as in the app; --undc: for any other recording too)
 build/desktop/kp_replay rec-1_b.cs16   # its path B: rate and centre from rec-1.json; a carrier too weak for the scanner is taken where the app watched it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware

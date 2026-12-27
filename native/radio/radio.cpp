@@ -78,7 +78,8 @@ Radio::Stopped Radio::why_stopped(const wsdr::RxStatus &st, double ship_us) {
   return Stopped::Other;
 }
 
-Radio::Radio(FrameSink frames, PictureKeeper keep) : _gate(std::move(frames), std::move(keep)) {}
+Radio::Radio(FrameSink frames, PictureKeeper keep, FallbackRule rule)
+    : _fb(rule), _gate(std::move(frames), std::move(keep)) {}
 
 Radio::~Radio() { close(); }
 
@@ -97,10 +98,10 @@ bool Radio::dead() const {
   return _stopped != Stopped::No;
 }
 
-void Radio::open(int fd) {
+void Radio::open(int fd, int bus, const std::string &port) {
   close();
   auto log = std::make_shared<Logger>();
-  std::unique_ptr<Adapter> rx = _find ? _find(fd) : nullptr;
+  std::unique_ptr<Adapter> rx = _find && bus < 0 ? _find(fd) : nullptr;  // (one asked for by its place is wifi-sdr's)
   if (!rx) rx = std::make_unique<RealtekAdapter>(log);
   const Adapter::Traits traits = rx->traits();
   _gain.set_adapter(traits.scan_db, traits.limits_softly);
@@ -117,7 +118,7 @@ void Radio::open(int fd) {
   // USB 2: however slow the link measures. What is under 5 MS/s makes no picture (unfold.h), blocks lost on the way do.
   rx->need_continuous(Unfolder::kFs);
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
-  rx->open(s, fd);
+  rx->open(s, bus, port, fd);
   const auto caps = rx->caps();
   KP_LOGI("radio: %s, USB %s, fastest continuous rate %.1f MS/s", caps.chip.c_str(), caps.superspeed ? "3" : "2",
           wsdr::Receiver::rate_of(caps.min_rate_sel) / 1e6);
@@ -141,7 +142,7 @@ void Radio::open(int fd) {
     _watch_lost = 0;
     _req_hz = s.freq;
     _req_rate = s.rate_sel;
-    _fb.adapter_opened();
+    _fb.adapter_opened(fd >= 0 ? "" : std::to_string(bus) + ":" + port);
     _stopped = Stopped::No;
     _usb2_mb_s = caps.ship_us > 0 ? wsdr::Stream8822b::kBankBytes / caps.ship_us : 0;
   }
@@ -172,7 +173,7 @@ void Radio::close() {
   if (_dsp.joinable()) _dsp.join();
   end_watch();
   _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
-  // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
+  // out of status()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
   std::unique_ptr<Adapter> rx;
   {
@@ -309,8 +310,8 @@ void Radio::stream_test(int rate_sel, double seconds) {
   _mode = Mode::Test;
   _mode_epoch++;
   _test_rate = rate_sel;
-  _test.start(wsdr::Receiver::rate_of(rate_sel), seconds, test_counts(rs), now_ms());
-  _test_result.clear();
+  _test.start(wsdr::Receiver::rate_of(rate_sel), seconds, test_counts(rs), now_ms(), _fb.rule());
+  _test_result.reset();
 }
 
 void Radio::sweep(double lo_hz, double hi_hz) {
@@ -451,6 +452,7 @@ void Radio::begin_watch() {
     // the rate asked for, or 20 MS/s after a fallback where the watch may fall back. All on a 40 MHz channel
     // (wifi-sdr RxSettings::wide).
     may_fall_back = _watch_may_fall_back && _superspeed;
+    _fb.watch_begins(hz, may_fall_back && kind == Kind::Analog);
     rate = !_superspeed ? kFoldedSel : may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate;
     _snr_db = -1;
     _carrier_hz = 0;
@@ -581,7 +583,7 @@ bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
     // the DSP thread, or the watch's busiest thread after it
     load = std::max({_load, _hdz ? _hdz->load() : 0, _analog ? _analog->load() : 0});
   }
-  return _fb.blocks_lost(t_ms, b.fs, _rx->status().drops, load);
+  return _fb.blocks_lost(t_ms, b.fs, _rx->status().drops, load, _analog && _analog->picture());
 }
 
 // The watch does not hold up at 40 MS/s (FallbackPolicy has it at 20 MS/s from here on): the bank in hand is
@@ -806,7 +808,7 @@ void Radio::count_test(const Bank &b, const BankOrder::Step &step) {
     std::lock_guard<std::mutex> l(_m);
     // (not over a mode call made since this bank's mode was read: as at the end of a scan)
     if (_mode_epoch != _epoch_seen) return;
-    says = _test.bank(step, b.holes.quarters(), b.passed_over, t);
+    says = _test.bank(step, b.holes.quarters(), b.passed_over, t, _analog && _analog->picture());
   }
   if (says == StreamTest::Says::Nothing) return;
   const wsdr::RxStatus rs = _rx->status();
@@ -814,8 +816,8 @@ void Radio::count_test(const Bank &b, const BankOrder::Step &step) {
   if (_mode_epoch != _epoch_seen) return;
   const StreamTest::Counts counts = test_counts(rs);
   if (says == StreamTest::Says::First) return _test.count_from(counts);
-  _test_result = _test.json(counts, t, _usb_core.core(), true);
-  KP_LOGI("test: result %s", _test_result.c_str());
+  _test_result = _test.result(counts, t, _usb_core.core(), true);
+  KP_LOGI("test: result %s", _test_result->json().c_str());
   _mode = Mode::Idle;
   _mode_epoch++;
 }

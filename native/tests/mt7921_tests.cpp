@@ -47,6 +47,7 @@ birriasdr_dev g_dev;
 std::atomic<int> g_open_error{0};
 std::atomic<int> g_end_with{0};     // the read ends with this error
 std::atomic<int> g_gap_ms{0};       // the next block comes this much later, after a gap
+std::atomic<int> g_late_us;  // how late the block after the gap came: a busy computer's doing, and it counts as gap
 std::atomic<int> g_starts{0};       // reads begun
 std::atomic<int> g_busy{0};         // so many setters to refuse
 bool refuse() { return g_dev.reading && g_busy > 0 && g_busy-- > 0; }
@@ -104,7 +105,8 @@ int birriasdr_read_async(birriasdr_dev_t *d, birriasdr_read_async_cb_t cb, void 
   auto due = Clock::now();
   int rc = 0;
   while (!d->cancel && !(rc = g_end_with)) {
-    if (const int ms = g_gap_ms.exchange(0)) {
+    const int ms = g_gap_ms.exchange(0);
+    if (ms) {
       birriasdr_recovery_event e{};
       e.error = BIRRIASDR_ERROR_OVERRUN;
       d->gap_cb(&e, d->gap_context);
@@ -114,6 +116,7 @@ int birriasdr_read_async(birriasdr_dev_t *d, birriasdr_read_async_cb_t cb, void 
     std::this_thread::sleep_until(due);
     for (uint32_t i = 0; i < n; i++)
       iq[2 * i] = static_cast<int16_t>(4 * (d->hz / 5000000)), iq[2 * i + 1] = static_cast<int16_t>(-4 * d->lna);
+    if (ms) g_late_us = static_cast<int>((Clock::now() - due) / std::chrono::microseconds(1));
     cb(iq.data(), n, sent, context);
     sent += n;
   }
@@ -139,7 +142,7 @@ struct Rig {
     s.freq = 5769e6;
     s.rate_sel = 1;
     s.gain_db = 30;
-    a->open(s, -1);
+    a->open(s, -1, {}, -1);
     a->start([this](const uint8_t *b, size_t n, const wsdr::BankMeta &meta) {
       std::vector<std::complex<float>> x(n / 8);
       unpack_path(0, b, x.size(), x.data());
@@ -247,21 +250,24 @@ void another_rate_starts_the_stream_again() {
 // 4 ms gone are some 20 banks, told in the numbers; the run goes on. A quarter of a second is a start from nothing.
 void a_gap_is_counted_by_the_clock() {
   Rig r;
-  const uint32_t gen = r.run(60).back().m.gen;
+  const wsdr::BankMeta before = r.run(60).back().m;
   g_gap_ms = 4;
   auto g = r.run(60);
   uint64_t gap = 0, holes = 0;
   bool whole = true;
   for (size_t i = 0; i < g.size(); i++) {
     gap += g[i].m.gap, whole &= g[i].alike;
-    if (i) holes += g[i].m.seq - g[i - 1].m.seq - 1;
+    holes += g[i].m.seq - (i ? g[i - 1].m.seq : before.seq) - 1;  // (the gap may be ahead of the first)
   }
-  CHECK(gap >= 17 && gap <= 25);
-  CHECK(holes == gap && whole && g.back().m.gen == gen);
+  const uint64_t late = g_late_us / 200;  // in banks, of 0.2 ms
+  if (gap < 17 || gap > 25 + late)
+    std::printf("a gap of %d banks, %d late\n", static_cast<int>(gap), static_cast<int>(late));
+  CHECK(gap >= 17 && gap <= 25 + late);
+  CHECK(holes == gap && whole && g.back().m.gen == before.gen);
   CHECK(r.a->status().drops == gap && r.a->status().restarts == 0);
   g_gap_ms = 250;
   g = r.run(320);
-  CHECK(g.back().m.gen != gen && r.a->status().restarts == 1);
+  CHECK(g.back().m.gen != before.gen && r.a->status().restarts == 1);
 }
 
 void a_stream_that_ends() {
@@ -341,7 +347,7 @@ void an_open_that_fails_says_why() {
   g_open_error = BIRRIASDR_ERROR_UNSUPPORTED;
   std::string said;
   try {
-    r.a->open(r.s, -1);
+    r.a->open(r.s, -1, {}, -1);
   } catch (const std::exception &e) {
     said = e.what();
   }

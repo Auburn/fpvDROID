@@ -678,7 +678,9 @@ would be news, since nothing on record comes near nine in ten.
 ## One spell, or loss kept up: what the lost-blocks fallback goes by
 
 2026-12-10, from the logs of the evening before; the app goes by it since 2026-12-23 (`LostBlocksRule` in
-`native/radio/fallback_policy.h`), after two weeks of only saying in the log what it would have done.
+`native/radio/fallback_policy.h`), after two weeks of only saying in the log what it would have done. This is the phones'
+rule. The desktop app has another, `LossKeptUpRule` there: a computer loses a few blocks all the time, which would add up
+to spells.
 
 The rule before: 10 blocks lost within 5 s, past the first 10 s of a watch, however they came. What it fell back
 on in the analog watches at 40 MS/s of 2026-12-09 (768 transfers posted), each go of lost blocks timed by the
@@ -732,6 +734,22 @@ rule case by case.
 **In the field** (LG G7, two sessions, 2026-12-20 and 22): the watches at 40 MS/s fell back seven times by the rule
 before, 12 to 213 s in, each on one pause of the USB host and 14 to 61 blocks. The first had not lost a block in three
 and a half minutes, and went to 20 MS/s for a pause of 12 ms. `LostBlocksRule` lets all seven pass.
+
+**Without a picture** (a Galaxy Tab S8+ 5G on 1.3.0, its owner's two USB checks of 2026-12-26, minutes apart on one plug-in;
+battery saver on):
+
+| A minute each | 40 MS/s, transmitter off | 40, on | 20 MS/s, off | 20, on |
+|---|---|---|---|---|
+| Blocks lost | 202 in 56 of the 60 s | 0 | 3 | 0 |
+| RX DMA pulses | 180 | 0 | 251 | 0 |
+| Longest wait for a block | 9 ms | 6 ms | 14 ms | 4 ms |
+
+Auto would have left 40 MS/s after 17.6 s, and for the session: with the transmitter turned on later the picture came at 20.
+So since 2026-12-26 spells count only beside a picture (there until a second after it was last seen); 100 blocks within 5 s,
+and restarts, count as before. What is not counted is in the log's status lines alone ("dropped stream"). A phone that
+does lose blocks with a picture, like the LG G7, leaves 40 a spell later than it did, on the second one beside the picture.
+Why the link is worse without one is not known. The phone does less then ("A phone with nothing else to do wedges more"), but
+at 40 MS/s the stream thread's core ran at the same 1.8 GHz both times.
 
 **What the logs cannot say.** Each of these logs ends at 40 MS/s where the rule before fell back, a poll after the tenth
 block: how long a spell goes on, and whether another follows within 40 s, is not in them. The 40 s is above the G7's

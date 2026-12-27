@@ -147,7 +147,7 @@ void UsbCore::loop() {
 #else
 void UsbCore::start() {}
 void UsbCore::stop() {}
-bool UsbCore::wait(int) { return false; }
+bool UsbCore::wait(int) { return !_stop; }
 std::vector<float> UsbCore::taken_of_all() { return {}; }
 void UsbCore::loop() {}
 #endif

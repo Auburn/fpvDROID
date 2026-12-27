@@ -87,7 +87,7 @@ public:
             .folds = true};
   }
 
-  void open(const wsdr::RxSettings &s, int fd) override {
+  void open(const wsdr::RxSettings &s, int, const std::string &, int fd) override {
     close();
     const int rc = fd >= 0 ? birriasdr_open_fd(&_dev, fd) : birriasdr_open(&_dev, 0);
     if (rc < 0) {

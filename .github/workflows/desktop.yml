@@ -1,0 +1,89 @@
+# What neither the app's build (android.yml) nor the decoders' (decoders.yml) compiles, on every pull request and push to
+# main: the decoders, the radio, the tools and the tests on Windows; the same less the adapter's own part on a Mac; and
+# the adapter's programs kept assembled for Windows (patches/firmware) held against their sources. The APK does not wait
+# for any of it: its workflow is one of its own.
+name: desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # devourer only: its own submodules are vendor driver trees the build does not use
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+      # Visual Studio's own: its C++ library turns away a clang older than it was made for
+      - name: clang++
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang -property installationPath
+          "$vs\VC\Tools\Llvm\x64\bin" >> $env:GITHUB_PATH
+      - name: Build
+        run: |
+          clang++ --version
+          cmake -S native -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build
+      # (without queue and hdz_watch, which hold the radio's threads to the clock: a runner's few cores do not keep up)
+      - name: Test
+        run: ctest --test-dir build -j "$(nproc)" --timeout 600 --output-on-failure -E '^(queue|hdz_watch)$'
+      - name: As another project uses them
+        run: |
+          build/kp_gen analog --mhz 5769 --frames 30
+          build/examples/decode_analog 0 < analog.cs16 > analog.rgbx
+          build/kp_gen hdzero --hdz --mhz 5770 --seconds 0.5
+          build/examples/decode_hdzero 0 < hdzero.cs16 > hdzero.rgbx
+          # whole pictures: 720 x 484 and 960 x 720, four bytes a pixel
+          test $(($(stat -c %s analog.rgbx) % (720 * 484 * 4))) = 0
+          test $(($(stat -c %s hdzero.rgbx) % (960 * 720 * 4))) = 0
+
+  # Both kinds of Mac that the app is for. (There are few of either: a job that finds none within a quarter of an hour is
+  # ended by GitHub, and can be run again.)
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]  # arm64, x86-64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodule  # (for the IQ capture's packing alone, a header of wifi-sdr's)
+        run: git submodule update --init third_party/wifi-sdr
+      - name: Build
+        run: |
+          cmake -S native -B build -DFPVDROID_RADIO=OFF
+          cmake --build build -j "$(sysctl -n hw.ncpu)"
+      # (without those that go by the clock, as on Windows)
+      - name: Test
+        run: ctest --test-dir build -j "$(sysctl -n hw.ncpu)" --timeout 600 --output-on-failure -E '^(queue|hdz_watch)$'
+
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y binutils-mipsel-linux-gnu xxd libusb-1.0-0-dev
+      - name: Assemble and compare
+        run: |
+          cmake -S native -B build
+          cmake --build build --target wsdr_fw
+          ctest --test-dir build -R '^firmware$' --no-tests=error --output-on-failure

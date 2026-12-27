@@ -160,9 +160,9 @@ class SymbolKinds {
   // symbol under the line, as loud as the header's kind, was left out. How the cells lie can, but for a symbol a fade
   // has turned. So it decides where it is sure and the other two measures do not speak against it: 16QAM's cells
   // (axes < AXES_QAM) are the picture's; points on the axes (axes > AXES_ON) are the header's kind unless the share
-  // is over the line by NEAR or more and the symbol is not loud (a turned 16QAM symbol, whose share stays the
+  // is over the line by JUST_OVER or more and the symbol is not loud (a turned 16QAM symbol, whose share stays the
   // 16QAM's) - the share by the running scale or by the symbol's own power (`own`), whichever is less, as a fast fall
-  // pushes the first up; and where it is not sure, a symbol LOUDER than its neighbours whose share is not FAR over
+  // pushes the first up; and where it is not sure, a symbol LOUDER than its neighbours whose share is not FAR_OVER
   // the line is of the header's kind. Else the line and faded_picture(). MEASURED on the stretches above: the
   // header's kind inside the pictures taken for picture symbols went from 135 to 10 and the picture symbols missed
   // from 21 to 13, and the frames with a slip in 540p90 crop from 5.0 .. 7.2 % to 0 .. 0.8 %, in 1080p30 from 1.8 ..
@@ -183,15 +183,15 @@ class SymbolKinds {
   // picture symbol that a fade has turned is passed over by it) and gained none.
   //
   // own(): the share by the symbol's own power. Only the two rules that weigh how far over the line the share is ask
-  // for it (points on the axes of a symbol that is not loud: NEAR; a LOUDER symbol: FAR), so the front end works it
-  // out for those symbols alone (FrontEnd::own_share), not in the equalizer's loop for every symbol.
+  // for it (points on the axes of a symbol that is not loud: JUST_OVER; a LOUDER symbol: FAR_OVER), so the front end
+  // works it out for those symbols alone (FrontEnd::own_share), not in the equalizer's loop for every symbol.
   bool picture_cells(uint64_t s, const Shares &c, Place at, const std::invocable auto &own) const {
     if (c.axes < AXES_QAM) return true;
     if (at == Place::Before && c.axes > AXES_EDGE) return false;
     const float loud = loudness(s);
     const bool on_axes = c.axes > AXES_ON;
     if (on_axes && loud >= LOUD_AXES) return false;
-    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? NEAR : FAR)) return false;
+    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? JUST_OVER : FAR_OVER)) return false;
     return c.inner >= line() || (at == Place::Inside && faded_picture(s, c.inner));
   }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
@@ -281,7 +281,7 @@ class SymbolKinds {
   // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
   // symbol's share is at least; loud enough to be of the header's kind with points on the axes (without: LOUDER); how
   // far over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
-  static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, FAR = 0.1f;
+  static constexpr float AXES_ON = 0.45f, JUST_OVER = 0.03f, LOUD_AXES = 1.1f, FAR_OVER = 0.1f;
   static constexpr float AXES_EDGE = 0.1f;
   // lies_doubtful(): `axes` this sure of 16QAM's cells, and of points on the axes
   static constexpr float AXES_SURE_QAM = -0.3f, AXES_SURE_ON = 0.7f;

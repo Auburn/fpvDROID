@@ -125,7 +125,8 @@ static void the_two_known_symbols() {
   for (int run = 0; run < 400; run++) {
     const bool sync = run & 1;
     const float turn = run & 2 ? float(3 * M_PI / 889) : 0, noise = 1.1547f;  // (of each axis: 3 dB over the points)
-    for (size_t c = 0; c < 889; c++) z[c] = std::polar(1.1547f * (sync ? hdz::kSync : hdz::kFill)[c], turn * float(c)) + noise * cf(nd(rng), nd(rng));
+    // (the sign outside of polar(): of a size under 0 Apple's library makes no number)
+    for (size_t c = 0; c < 889; c++) z[c] = (sync ? hdz::kSync : hdz::kFill)[c] * std::polar(1.1547f, turn * float(c)) + noise * cf(nd(rng), nd(rng));
     missed += what() != (sync ? hdz::Sequence::Sync : hdz::Sequence::Fill);
   }
   const hdztx::Layout &L = hdztx::layout();

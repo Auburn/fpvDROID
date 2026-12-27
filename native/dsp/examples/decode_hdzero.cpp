@@ -7,7 +7,10 @@
 #include <optional>
 #include <vector>
 
+#include "binary_stdio.h"
+
 int main(int argc, char **argv) {
+  binary_stdio();
   const double carrier_hz = argc > 1 ? std::atof(argv[1]) : 0;
   const auto on_frame = [](const uint8_t *rgbx, const hdz::Mode &m) { std::fwrite(rgbx, 4, size_t(m.w) * m.h, stdout); };
   std::optional<hdz::Decoder> decoder;  // made once the first samples have shown the band

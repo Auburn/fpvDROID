@@ -1,0 +1,6 @@
+#!/bin/sh
+# The .deb's, before its files go: the adapters are given back to Wi-Fi. (Not when a newer version takes its place.)
+set -e
+if [ "$1" = remove ]; then
+  /usr/lib/fpvdroid/fpvdroid-setup-adapter remove || true
+fi

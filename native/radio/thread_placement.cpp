@@ -8,25 +8,61 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+
+#include <avrt.h>
+#pragma comment(lib, "avrt")
+#elif defined(__APPLE__)
+#include <pthread.h>
+#else
 #include <dirent.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 
 #include "log.h"
 
 namespace kp {
 
+namespace {
+// The calling thread's number, for the log.
+int thread_number() {
+#if defined(_WIN32)
+  return static_cast<int>(GetCurrentThreadId());
+#elif defined(__APPLE__)
+  uint64_t id = 0;
+  pthread_threadid_np(nullptr, &id);
+  return static_cast<int>(id);
+#else
+  return static_cast<int>(gettid());
+#endif
+}
+
+// The calling thread at that nice value, or at what comes nearest to it where a thread has none: ahead of the others
+// (under 0) or behind them. False: refused.
+bool set_nice(int nice) {
+#if defined(_WIN32)
+  return SetThreadPriority(GetCurrentThread(), nice < 0 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_BELOW_NORMAL) != 0;
+#elif defined(__APPLE__)
+  return pthread_set_qos_class_self_np(nice < 0 ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_UTILITY, 0) == 0;
+#else
+  return setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), nice) == 0;
+#endif
+}
+}  // namespace
+
 void boost_thread(const char *what) {
-  const int tid = static_cast<int>(gettid());
-  const int rc = setpriority(PRIO_PROCESS, tid, -10);
+  const int tid = thread_number();
+  const bool ok = set_nice(-10);
 #if defined(__linux__)
   char name[16];  // the kernel keeps 15 characters
   std::snprintf(name, sizeof name, "%s", what);
   pthread_setname_np(pthread_self(), name);
 #endif
-  KP_LOGI("radio: %s thread %d nice -10: %s", what, tid, rc == 0 ? "ok" : "refused");
+  KP_LOGI("radio: %s thread %d nice -10: %s", what, tid, ok ? "ok" : "refused");
 }
 
 std::vector<int> cores_named(const std::vector<long> &capacity, std::string_view name) {
@@ -200,14 +236,14 @@ bool CoreKeeper::look() {
 }
 
 CoreKeeper calm_thread(const char *what) {
-  const int tid = static_cast<int>(gettid());
-  const int rc = setpriority(PRIO_PROCESS, tid, 10);
+  const int tid = thread_number();
+  const bool ok = set_nice(10);
 #if defined(__linux__)
   char name[16];  // the kernel keeps 15 characters
   std::snprintf(name, sizeof name, "%s", what);
   pthread_setname_np(pthread_self(), name);
 #endif
-  KP_LOGI("radio: %s thread %d nice 10: %s", what, tid, rc == 0 ? "ok" : "refused");
+  KP_LOGI("radio: %s thread %d nice 10: %s", what, tid, ok ? "ok" : "refused");
 #if defined(__linux__)
   return CoreKeeper(what, cores_named(core_capacities(), "slow"), "the slow cores");  // its first look asks, and logs
 #else
@@ -351,7 +387,17 @@ bool thread_cost(ThreadCost *out) {
 
 StreamThread::StreamThread() {
   boost_thread("usb stream");
-#if defined(__linux__)
+#if defined(_WIN32)
+  // Windows has one priority for what is "ahead of the others", and the decoder's threads have it too. This one goes
+  // ahead of those as well, and of a desktop app's thread that draws (the multimedia class "Playback"). MEASURED
+  // 2026-12-25, a thread that waits for 0.5 ms at a time, on four cores busy with five threads like the decoder's and
+  // one that draws: it woke 3.5 ms late one time in a hundred, and up to 12, where 256 transfers hold 10.5 ms; in this
+  // class 0.6 ms, and up to 1. Only for this thread: the class holds up for some milliseconds in every ten a thread that
+  // uses most of a core, as the decoder's may.
+  DWORD task = 0;
+  const bool audio = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task) != nullptr;  // (until the thread ends)
+  KP_LOGI("radio: usb stream thread in the multimedia class Pro Audio: %s", audio ? "ok" : "refused");
+#elif defined(__linux__)
   const char *name = std::getenv("KP_STREAM_CPUS");
   if (!name || !*name) return;
   std::vector<int> cores = cores_named(core_capacities(), name);

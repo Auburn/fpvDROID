@@ -1,14 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
+if(NOT CMAKE_BUILD_TYPE)  # (ahead of project(), as in dsp/CMakeLists.txt)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
 project(fpvdroid C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Release)
-endif()
 set(FPVDROID_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
-add_subdirectory(dsp)  # the decoders: no hardware
+add_subdirectory(dsp)  # the decoders: no hardware. (On Windows it says which compilers will do.)
 
 # ---- the picture on screen: an OpenGL ES 3 renderer (the app's Surface; off screen in kp_render) ----
 if(ANDROID)
@@ -33,8 +33,8 @@ endif()
 
 # ---- radio ----
 if(FPVDROID_RADIO)
-  if(ANDROID)
-    include(cmake/libusb_android.cmake)  # libusb from source + a pkg-config file devourer can find
+  if(ANDROID OR (WIN32 AND NOT MINGW))
+    include(cmake/libusb.cmake)  # libusb from source, which devourer then links
   endif()
   # wifi-sdr assembles the on-chip streamer with mipsel binutils (shell.nix: FPVDROID_MIPS_PREFIX)
   if(DEFINED ENV{FPVDROID_MIPS_PREFIX})
@@ -43,19 +43,31 @@ if(FPVDROID_RADIO)
     set(MIPS_OBJCOPY "$ENV{FPVDROID_MIPS_PREFIX}objcopy" CACHE FILEPATH "")
   endif()
   include(cmake/patches.cmake)  # Play RX's wifi-sdr + devourer patches (patches/), applied once
+  include(cmake/firmware.cmake)
+  if(CMAKE_HOST_WIN32 AND NOT WSDR_FW_PREBUILT)  # ... or takes it as kept here: Windows has no mipsel binutils
+    set(WSDR_FW_PREBUILT ${KP_FIRMWARE_KEPT})
+    kp_firmware_is_current()
+  endif()
   add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
-  if(ANDROID)
-    target_link_libraries(devourer PUBLIC usb-1.0-static)
+  if(WIN32)
+    target_compile_definitions(devourer PUBLIC NOMINMAX)  # libusb.h includes windows.h
+  endif()
+  if(WIN32 OR APPLE)  # wifi-sdr's own recordings, in Linux's calls: the radio has its own (radio/recording.cpp)
+    set_source_files_properties(${FPVDROID_ROOT}/third_party/wifi-sdr/src/recording.cpp TARGET_DIRECTORY wsdrcore
+                                PROPERTIES HEADER_FILE_ONLY ON)
   endif()
   include(radio/sources.cmake)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
   target_compile_options(fpvdroid_radio PRIVATE -O2 -Wall -Wextra)
-  include(cmake/birriasdr.cmake)  # the MT7921AU's driver
-  add_library(fpvdroid_mt7921 STATIC radio/mt7921_adapter.cpp radio/mute_repair.cpp)
-  target_link_libraries(fpvdroid_mt7921 PUBLIC fpvdroid_radio PRIVATE birriasdr)
-  target_compile_options(fpvdroid_mt7921 PRIVATE -O2 -Wall -Wextra)
+  # The MT7921AU: for the app, and for kp_live on Linux where its driver's submodule is there (BirriaSDR is in POSIX calls)
+  if(ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS ${FPVDROID_ROOT}/third_party/birriasdr/include/birriasdr.h))
+    include(cmake/birriasdr.cmake)
+    add_library(fpvdroid_mt7921 STATIC radio/mt7921_adapter.cpp radio/mute_repair.cpp)
+    target_link_libraries(fpvdroid_mt7921 PUBLIC fpvdroid_radio PRIVATE birriasdr)
+    target_compile_options(fpvdroid_mt7921 PRIVATE -O2 -Wall -Wextra)
+  endif()
 endif()
 
 # wifi-sdr's pk48 (header only: src/pk48.h), the IQ capture's packing (radio/capture_pack.h) and its reading back
@@ -82,8 +94,11 @@ if(NOT ANDROID)
   endif()
   if(FPVDROID_RADIO)
     add_executable(kp_live tools/kp_live.cpp)
-    target_link_libraries(kp_live PRIVATE fpvdroid_mt7921 Threads::Threads)
-    target_compile_definitions(kp_live PRIVATE FPVDROID_MT7921)  # (not kp_sim: it has no adapter)
+    target_link_libraries(kp_live PRIVATE fpvdroid_radio Threads::Threads)
+    if(TARGET fpvdroid_mt7921)
+      target_link_libraries(kp_live PRIVATE fpvdroid_mt7921)
+      target_compile_definitions(kp_live PRIVATE FPVDROID_MT7921)  # (not kp_sim: it has no adapter)
+    endif()
     target_compile_options(kp_live PRIVATE -O2 -Wall)
     # kp_live with a simulated receiver that plays a recording back as a tunable adapter (KP_SIM_FILE):
     # the scan -> pick -> watch flow end to end without hardware. sim_receiver.o supplies every
@@ -134,8 +149,11 @@ if(NOT ANDROID)
     # wsdr::Receiver symbol, as kp_sim's does)
     kp_test(radio_modes CASES LINK fpvdroid_radio Threads::Threads)
     # the MT7921AU's stream made into the radio's banks (radio/mt7921_adapter.h), from a driver of the test's own
-    kp_test(mt7921 CASES WITH radio/mt7921_adapter.cpp radio/mute_repair.cpp radio/thread_placement.cpp LINK wsdrcore Threads::Threads)
-    target_include_directories(kp_mt7921_tests PRIVATE ${FPVDROID_ROOT}/third_party/birriasdr/include)
+    if(TARGET fpvdroid_mt7921)
+      kp_test(mt7921 CASES WITH radio/mt7921_adapter.cpp radio/mute_repair.cpp radio/thread_placement.cpp
+              LINK wsdrcore Threads::Threads)
+      target_include_directories(kp_mt7921_tests PRIVATE ${FPVDROID_ROOT}/third_party/birriasdr/include)
+    endif()
     # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
     # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out; and when the
     # banks were sampled (radio/bank_clock.h)
@@ -144,6 +162,10 @@ if(NOT ANDROID)
     kp_test(adapter_ids LINK wsdrcore)
     target_compile_definitions(kp_adapter_ids_tests PRIVATE
                                FPVDROID_DEVICE_FILTER="${FPVDROID_ROOT}/android/app/src/main/res/xml/device_filter.xml")
+    if(NOT WSDR_FW_PREBUILT)  # the adapter's programs kept for Windows (patches/firmware) are those assembled here
+      add_test(NAME firmware COMMAND ${CMAKE_COMMAND} -DBUILT=${CMAKE_CURRENT_BINARY_DIR}/wifi-sdr/fw
+                                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/firmware.cmake)
+    endif()
   endif()
   # the screen's rules that need no GL: the rows it takes of the picture (render/handover.h), and the picture's delay
   # (render/latency.h)

@@ -1,0 +1,17 @@
+Package: fpvdroid
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: fpvDROID <https://github.com/Auburn/fpvDROID>
+Installed-Size: @SIZE@
+Depends: @DEPENDS@
+Recommends: ffmpeg, pkexec | policykit-1, xdg-utils, curl | libcurl4t64 | libcurl4, rtkit, libdecor-0-0
+Section: video
+Priority: optional
+Homepage: https://github.com/Auburn/fpvDROID
+Description: FPV video receiver for RTL8812BU Wi-Fi adapters
+ Shows analog FPV (NTSC and PAL) and HDZero video on the 5.8 GHz band, received
+ with a USB Wi-Fi adapter that has the Realtek RTL8812BU chip.
+ .
+ Installing it sets such adapters up for it: they are no Wi-Fi adapters any more
+ until they are given back, in the app or by removing this package. The same goes
+ for every other Wi-Fi stick with this chip, also those fpvDROID cannot use.

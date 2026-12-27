@@ -4,6 +4,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <string>
 
 #include "gain_control.h"
 #include "receiver.h"
@@ -25,7 +26,7 @@ public:
   virtual ~Adapter() = default;
   virtual Traits traits() const { return {}; }
   // As wsdr::Receiver's of the same names.
-  virtual void open(const wsdr::RxSettings &s, int fd) = 0;
+  virtual void open(const wsdr::RxSettings &s, int bus, const std::string &port, int fd) = 0;
   virtual void close() = 0;
   virtual void need_continuous(double) {}
   virtual wsdr::RxCaps caps() const = 0;
@@ -43,7 +44,9 @@ using FindAdapter = std::function<std::unique_ptr<Adapter>(int fd)>;
 class RealtekAdapter : public Adapter {
 public:
   explicit RealtekAdapter(Logger_t log) : _rx(std::move(log)) {}
-  void open(const wsdr::RxSettings &s, int fd) override { _rx.open(wsdr::kPid8812bu, s, -1, {}, fd); }
+  void open(const wsdr::RxSettings &s, int bus, const std::string &port, int fd) override {
+    _rx.open(wsdr::kPid8812bu, s, bus, port, fd);
+  }
   void close() override { _rx.close(); }
   void need_continuous(double fs) override { _rx.need_continuous(fs); }
   wsdr::RxCaps caps() const override { return _rx.caps(); }

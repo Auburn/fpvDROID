@@ -280,7 +280,7 @@ static void a_network_in_use_is_found() {
   std::fprintf(stderr, "  in use on 157: %s\n", labels(nets).c_str());
   CHECK(is(nets, {{157, 157}}));
   CHECK(nets.size() == 1 && nets[0].busy && nets[0].lo_mhz == 5775 && nets[0].hi_mhz == 5795 && nets[0].label() == "Wi-Fi 157");
-  const std::string j = sim.picture.json(sim.sweep.lo(), sim.sweep.hi(), 0, 2 * kEdge, 3);
+  const std::string j = sim.picture.look(sim.sweep.lo(), sim.sweep.hi(), 0, 2 * kEdge, 3).json();
   CHECK(j.find("\"signals\":[{\"lo_mhz\":5775.0,\"hi_mhz\":5795.0,\"kind\":\"wifi\",\"label\":\"Wi-Fi 157\","
                "\"active\":true}]") != std::string::npos);
   CHECK(j.find(",\"kind\":\"wifi\"}") != std::string::npos);
