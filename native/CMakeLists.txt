@@ -68,6 +68,13 @@ endif()
 add_library(wsdr_pk48 INTERFACE)
 target_include_directories(wsdr_pk48 INTERFACE ${FPVDROID_ROOT}/third_party/wifi-sdr/src)
 
+# ---- fpvOS: an air unit's signal, decoded from the adapter's own samples (ar8030/, fpvos/) ----
+if(FPVDROID_RADIO)
+  add_library(fpvdroid_ar8030 STATIC ar8030/phy.cpp ar8030/decode.cpp ar8030/ldpc.cpp ar8030/phy20.cpp ar8030/wide5.cpp)
+  target_include_directories(fpvdroid_ar8030 PUBLIC ar8030)
+  target_compile_options(fpvdroid_ar8030 PRIVATE -O3 -ffast-math -Wall -Wextra)
+endif()
+
 # ---- desktop tools ----
 if(NOT ANDROID)
   find_package(Threads REQUIRED)
@@ -164,7 +171,11 @@ endif()
 
 # ---- Android JNI ----
 if(ANDROID)
-  add_library(fpvdroid SHARED jni/fpvdroid_jni.cpp jni/dvr.cpp)
-  target_link_libraries(fpvdroid PRIVATE fpvdroid_radio fpvdroid_render android log)
+  add_library(fpvdroid SHARED jni/fpvdroid_jni.cpp jni/dvr.cpp jni/fpvos.cpp)
+  target_include_directories(fpvdroid PRIVATE fpvos)
+  target_link_libraries(fpvdroid PRIVATE fpvdroid_radio fpvdroid_render fpvdroid_ar8030 android log mediandk EGL GLESv3)
+  # read-only data apart from the code: fpvOS patches the adapter's firmware image in memory (fpvos/solo.h), and its
+  # pages must be made writable without touching any that run
+  target_link_options(fpvdroid PRIVATE "-Wl,--rosegment")
   target_compile_options(fpvdroid PRIVATE -O2 -Wall)
 endif()

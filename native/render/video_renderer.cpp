@@ -173,6 +173,18 @@ void VideoRenderer::upload(const uint8_t *rgbx, int width, int height, int y0, i
   _have = true;
 }
 
+unsigned VideoRenderer::external_texture(int width, int height) {
+  if (!_tex || width <= 0 || height <= 0) return 0;
+  glBindTexture(GL_TEXTURE_2D, _tex);
+  if (width != _tex_w || height != _tex_h) {
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    _tex_w = width;
+    _tex_h = height;
+  }
+  _have = true;
+  return _tex;
+}
+
 bool VideoRenderer::copy_lines(unsigned texture, int width, int height, int lo, int hi) {
   if (!_have || width != _tex_w || height != _tex_h || lo < 0 || lo >= hi || hi > height) return false;
   if (!_copy_fbo) glGenFramebuffers(1, &_copy_fbo);

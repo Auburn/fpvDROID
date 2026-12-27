@@ -28,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -401,6 +402,10 @@ class Segmented(ctx: Context, private val labels: List<String>, selected: Int, p
         }
     }
 
+    /** Every segment as wide as the longest label needs, for rows with long words. */
+    var fitLabels = false
+        set(v) { field = v; requestLayout() }
+
     /** What this chooses ("Scaling"), for a screen reader: it then says "Scaling: Fit". */
     var label = ""
         set(v) { field = v; describe() }
@@ -423,7 +428,9 @@ class Segmented(ctx: Context, private val labels: List<String>, selected: Int, p
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        val want = labels.size * dpi(56f)
+        val seg = if (fitLabels) max(dpi(56f).toFloat(), labels.maxOf { text.measureText(it) } + dpi(22f))
+            else dpi(56f).toFloat()
+        val want = (labels.size * seg).roundToInt() + if (fitLabels) dpi(6f) else 0
         setMeasuredDimension(resolveSize(want, w), resolveSize(dpi(38f), h))
     }
 

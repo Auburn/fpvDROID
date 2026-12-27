@@ -918,7 +918,7 @@ index 75c6874..35abc38 100644
  
  } // namespace wsdr
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 79b4e8a..0e653ed 100644
+index 79b4e8a..03a192d 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -2,10 +2,10 @@
@@ -933,7 +933,15 @@ index 79b4e8a..0e653ed 100644
  #include <optional>
  #include <span>
  #include <stdexcept>
-@@ -34,8 +34,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -22,6 +22,7 @@ namespace {
+ using clk = std::chrono::steady_clock;
+ 
+ constexpr uint32_t kStateOff = 0x1000;  // DMEM offset of the program's state block
++constexpr uint32_t kGuestStateOff = 0xA100, kGuestRecOff = 0xA200, kGuestCallOff = 0xA020; // StreamCfg::guest
+ constexpr uint32_t kRecOff = 0x1100;    // bank records (0x40 apart)
+ constexpr uint32_t kMagic = 0x57535431u;
+ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
+@@ -34,8 +35,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -969,7 +977,21 @@ index 79b4e8a..0e653ed 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -102,26 +128,536 @@ bool c2h_pending(Reg &r) {
+@@ -63,11 +90,11 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
+ 
+ // Where the CPU program got to, for a missed first packet: its DMEM state block (magic, seq, state,
+ // t_arm), the chip clock, the C2H trigger and the LA engine.
+-std::string chip_state(Reg &r, Cpu8822b &cpu) {
++std::string chip_state(Reg &r, Cpu8822b &cpu, uint32_t state_off = kStateOff) {
+   try {
+     const uint32_t now = r.r32(0x0568);
+     uint32_t s[5];
+-    cpu.dmem_read(kStateOff, s, sizeof s);
++    cpu.dmem_read(state_off, s, sizeof s);
+     char b[160];
+     std::snprintf(b, sizeof b, "; magic %08x seq %u state %u t_arm %u now %u r294 %08x r7c0 %08x", s[0], s[1],
+                   s[2], s[4], now, r.r32(0x0294), r.r32(0x07C0));
+@@ -102,26 +129,536 @@ bool c2h_pending(Reg &r) {
    }
  }
  
@@ -1522,7 +1544,7 @@ index 79b4e8a..0e653ed 100644
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
                               const std::atomic<bool> *stop) {
    StreamStats st;
-@@ -135,7 +671,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -135,7 +672,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    LaRingCfg la_cfg = _c.la;
    la_cfg.filter_rx = false; // rx->apply(true) sets the same MAC RX path just before each configure()
    Cpu8822b cpu(r);
@@ -1533,7 +1555,7 @@ index 79b4e8a..0e653ed 100644
    const uint32_t period5 = 512u << (_c.la.rate_sel + _c.clk_shift);
    const int32_t guard5 = _c.guard_us * 5;
    // StreamCfg::skip_late_us in fifths (never in gapped mode, where every round starts afresh)
-@@ -147,9 +685,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -147,9 +686,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    uint8_t data_desc[24], trl_desc[24];
    desc(data_desc, kChunk);
    desc(trl_desc, kTrailerPayload);
@@ -1543,7 +1565,71 @@ index 79b4e8a..0e653ed 100644
    const auto t0 = clk::now();
    Marks *mk = _c.marks;
    const auto mark = [&](Marks::tp Marks::*m) {
-@@ -343,284 +878,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -246,8 +782,25 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     return mixed ? -1 : live_applied;
+   };
+   // The whole start sequence; repeatable (load() halts and platform-resets the CPU first).
++  const bool guest = _c.guest != nullptr;
++  const uint32_t state_off = guest ? kGuestStateOff : kStateOff, rec_off = guest ? kGuestRecOff : kRecOff;
++  const auto stop_program = [&] {
++    if (!guest)
++      return cpu.halt();
++    std::this_thread::sleep_for(std::chrono::milliseconds(5)); // (a guest has returned after guest_banks)
++  };
+   const auto start = [&](bool rxdma_cycle = false) {
+-    cpu.load(stream8822b_bin, stream8822b_bin_len);
++    if (!guest) {
++      cpu.load(stream8822b_bin, stream8822b_bin_len);
++    } else {
++      std::vector<uint8_t> img(_c.guest, _c.guest + _c.guest_len);
++      img.resize((img.size() + 7) & ~size_t(7), 0);
++      r.sram_write(Cpu8822b::kStageImem, img.data(), img.size());
++      const uint16_t mcu = r.r16(0x0080);
++      r.w16(0x0080, static_cast<uint16_t>(mcu | 1)); // download enable: IMEM is closed without it
++      r.ddma(Cpu8822b::kStageImem, _c.guest_at, static_cast<uint32_t>(img.size()));
++      r.w16(0x0080, mcu);
++    }
+     mark(&Marks::loaded);
+     // MEASURED (2026-11-30, USB 3, ~1 per 25-90 s at any rate): the MAC RX DMA can wedge mid-transfer;
+     // bulk-IN then gets nothing, and a CPU reload does not bring it back (a re-open did). Cycling
+@@ -281,10 +834,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     r.sram_write(kTrailerOcp, trl, sizeof trl);
+ 
+     // +0x28 the RX DMA pulse limit (us), +0x2C its clock, +0x30 the pulses given, +0x34 skip5, +0x38 the banks skipped
+-    uint32_t state[15] = {0, 0, 0, 0, 0, _c.synthetic ? 0u : 1u, period5, static_cast<uint32_t>(guard5), 0,
++    uint32_t state[16] = {0, 0, 0, 0, 0, _c.synthetic ? 0u : 1u, period5, static_cast<uint32_t>(guard5), 0,
+                           _c.gapped ? 1u : 0u, _c.rxdma_pulse_us, 0, 0, skip5, 0};
+     std::memcpy(&state[8], data_desc, 4);
+-    cpu.dmem_write(kStateOff, state, sizeof state);
++    state[15] = guest ? _c.guest_banks : 0u;
++    cpu.dmem_write(state_off, state, guest ? sizeof state : sizeof state - 4);
+     uint32_t rec[2][16] = {};
+     for (int b = 0; b < 2; b++) {
+       rec[b][0] = kBankCpu[b];
+@@ -294,7 +848,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+         rec[b][2 + 2 * k] = c2h_request(kBankC2h[b] + d);
+       }
+     }
+-    cpu.dmem_write(kRecOff, rec, sizeof rec);
++    cpu.dmem_write(rec_off, rec, sizeof rec);
+     { // the last SRAM access before the CPU starts: it leaves the debug window on the table's page
+       uint8_t tab[256];
+       for (int i = 0; i < 256; i++)
+@@ -312,7 +866,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     st.depth = static_cast<unsigned>(rd.depth());
+     rd.drain(_c.drain_ms);
+     mark(&Marks::posted);
+-    cpu.start();
++    if (!guest) {
++      cpu.start();
++    } else {
++      const uint32_t entry = (0x80000000u + _c.guest_at) | 1;
++      cpu.dmem_write(kGuestCallOff, &entry, 4);
++    }
+     // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
+     // arm) until the host itself reads the MAC block; a read of 0x0003 or 0x0080 does not release it.
+     // MEASURED: a stalled CPU armed exactly at the host's next 0x0568 read, ~20 ms later; polling
+@@ -343,284 +902,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -1735,7 +1821,7 @@ index 79b4e8a..0e653ed 100644
 +          st.wedged = true;
 +          throw std::runtime_error("RX-DMA stall: no packet within timeout (bank " + std::to_string(as.seq()) +
 +                                   " part " + std::to_string(as.part()) + ")" +
-+                                   (first ? chip_state(r, cpu) : reg_state(r)));
++                                   (first ? chip_state(r, cpu, state_off) : reg_state(r)));
          }
 -        // A data part where the trailer belongs: an overrun lost the trailer (and maybe more). Which bank and
 -        // part this is cannot be told, so data parts are skipped up to the next trailer, whose bank is dropped
@@ -1747,11 +1833,11 @@ index 79b4e8a..0e653ed 100644
 -                                     std::to_string(kMaxStrays) + " packets");
 -          rd.release();
 +        // (the chip's state for a run's first packet only: mid-stream its DMEM is not read while the CPU runs)
-+        const std::string why = first ? chip_state(r, cpu) : "";
++        const std::string why = first ? chip_state(r, cpu, state_off) : "";
 +        if (retry) {
 +          std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
 +          st.start_retries++;
-+          cpu.halt();
++          stop_program();
 +          rd.stop();
 +          start(true);
            continue;
@@ -1879,7 +1965,7 @@ index 79b4e8a..0e653ed 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -628,6 +945,10 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -628,13 +969,25 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    }
    st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
    mark(&Marks::stopping);
@@ -1888,9 +1974,10 @@ index 79b4e8a..0e653ed 100644
 +  const bool failed = !st.error.empty();
 +  st.lost = failed && !_s.link_back(st.error);
    try {
-     cpu.halt();
+-    cpu.halt();
++    stop_program();
    } catch (...) {
-@@ -635,6 +956,14 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+   }
    mark(&Marks::halted);
    rd.stop();
    mark(&Marks::cancelled);
@@ -1906,7 +1993,7 @@ index 79b4e8a..0e653ed 100644
    if (rx)
      rx->restore();
 diff --git a/src/stream88xx.h b/src/stream88xx.h
-index abf0ebd..696c090 100644
+index abf0ebd..42d719a 100644
 --- a/src/stream88xx.h
 +++ b/src/stream88xx.h
 @@ -6,10 +6,11 @@
@@ -1946,7 +2033,7 @@ index abf0ebd..696c090 100644
    // About period - guard - the link's shipping time (set by the Receiver). 0: never; never in gapped mode, and
    // only with drop_late.
    double skip_late_us = 0;
-@@ -79,6 +81,16 @@ struct StreamCfg {
+@@ -79,6 +81,25 @@ struct StreamCfg {
    // ~350 us at high speed. The Receiver sets 100 once a run has met the stall (StreamStats::stalls).
    // Stream8822c ignores it.
    unsigned rxdma_pulse_us = 0;
@@ -1960,10 +2047,19 @@ index abf0ebd..696c090 100644
 +  // instead of being dropped. The onboard program numbers its packets (descriptor word 3), so a lost one's place is
 +  // known. Off, such a bank is dropped as it always was.
 +  bool keep_short = false;
++  // fpvDROID (fpvOS): the program runs as a guest of the firmware already on the chip: written to IMEM at guest_at
++  // and called through that firmware's idle loop, the processor neither loaded afresh nor halted. It keeps the
++  // built-in program's trailer and packets; its state and bank records are at other DMEM offsets, clear of the
++  // firmware's own data, and it returns by itself after guest_banks banks, so nothing is written to the chip while it
++  // runs. null: the built-in program. 8822B only.
++  const uint8_t *guest = nullptr;
++  size_t guest_len = 0;
++  uint32_t guest_at = 0;
++  uint32_t guest_banks = 0;
    // Experiments only (fast-retune-probe, src/wsdr_hop.cpp); both off by default.
    Marks *marks = nullptr;         // 8822B: timestamps of the start and stop phases
    std::vector<uint32_t> tab_words; // 8822B: written after the live-gain table; while the stream runs register
-@@ -99,6 +111,12 @@ struct BankInfo {
+@@ -99,6 +120,12 @@ struct BankInfo {
    bool pattern_bad = false; // synthetic: payload differs from the fill pattern
    int igi = -1;            // fixed gain the bank was captured at, both paths (-1: chip AGC, or a live
                             // gain change may be part-way through the bank)
@@ -1976,7 +2072,7 @@ index abf0ebd..696c090 100644
  };
  
  struct StreamStats {
-@@ -116,6 +134,20 @@ struct StreamStats {
+@@ -116,6 +143,20 @@ struct StreamStats {
    double late_max_us = 0, ship_max_us = 0, end_max_us = 0;
    double wall_s = 0;
    std::string error;       // empty unless the stream stopped on a fault
@@ -1997,7 +2093,7 @@ index abf0ebd..696c090 100644
  };
  
  // What the on-chip program writes behind the trailer's prefix (stream8822b.S, "Trailer payload"). Times are
-@@ -138,12 +170,13 @@ public:
+@@ -138,12 +179,13 @@ public:
    static constexpr size_t kPrefix = 128;
    static constexpr size_t kChunk = 16352;
    static constexpr size_t kTrailerPayload = kPrefix + sizeof(TrailerStamps);
@@ -2016,7 +2112,7 @@ index abf0ebd..696c090 100644
  
    Stream8822b(Session &s, const StreamCfg &c) : _s(s), _c(c) {}
    double fs() const { return 80e6 / (1u << (_c.la.rate_sel + _c.clk_shift)); }
-@@ -158,6 +191,109 @@ private:
+@@ -158,6 +200,109 @@ private:
    StreamCfg _c;
  };
  

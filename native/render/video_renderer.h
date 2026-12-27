@@ -61,6 +61,9 @@ public:
   void upload(const uint8_t *rgbx, int width, int height, int y0 = 0, int y1 = -1);
   // What is shown over the picture from now on (HDZero's OSD), stretched over all of it; null: nothing.
   void set_layer(std::shared_ptr<const PictureLayer> layer) { _layer = std::move(layer); }
+  // For a picture that is drawn into it on the GPU (decoder_picture.h): the picture's texture, at this size. From
+  // then on there is a picture, as after upload(). 0: before init().
+  unsigned external_texture(int width, int height);
   // The picture's lines [lo, hi), without the layer, into the same lines of another texture of its size (of any
   // context of the share group), on the GPU. False: not that size, or no picture.
   bool copy_lines(unsigned texture, int width, int height, int lo, int hi);

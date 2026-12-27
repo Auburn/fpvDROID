@@ -368,6 +368,13 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         set(State.FAILED, msg, why)
     }
 
+    /** Open the adapter again for what the engine now wants of it ([Engine.setFpvos]). */
+    fun reopen() {
+        if (state != State.RUNNING && state != State.OPENING && state != State.REOPENING) return
+        giveUpAdapter()
+        open(State.OPENING)
+    }
+
     /**
      * Stop using the adapter in hand. The connection closes after the native side has let go of its fd, and the
      * native radio is closed only if it is this link's: an earlier activity's link, stopping late, must not

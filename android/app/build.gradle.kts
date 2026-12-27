@@ -107,6 +107,8 @@ android {
             }
         }
     }
+    // android/private-assets/fpvos/, where there is one (it is not in git), goes into the APK: FpvosFiles
+    sourceSets { getByName("main") { assets.srcDir("../private-assets") } }
 }
 
 dependencies {

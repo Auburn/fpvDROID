@@ -46,6 +46,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val engine = Engine.get()
     private lateinit var settings: Settings
     private val words = StatusWords(this)
+    private val fpvosStatus by lazy { FpvosStatus(this, settings) }
+    private var fpvosShown = false   // the adapter was last asked for fpvOS
     private lateinit var dvr: DvrControl
     private lateinit var dev: DevTools
     private lateinit var link: UsbLink
@@ -148,6 +150,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         applyView()
         showChannel()
         loadOsdFont()
+        engine.setFpvos(fpvosDir(), settings.fpvosWidth)
+        fpvosShown = settings.fpvos
         engine.setBackdrop(true, true)
         buildUi()
         mic = MicSwitch(this, settings, engine::log) { menu.syncDvr() }
@@ -181,6 +185,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         i.getStringExtra("env")?.split(',')?.forEach { kv ->
             val k = kv.substringBefore('=').trim()
             if (k.isNotEmpty()) engine.setDebugEnv(k, kv.substringAfter('=', "").trim())
+            // (for fpvOS's status line: FPVOS_NB=2 is not narrow)
+            if (k == "FPVOS_NB") fpvosStatus.adapterNarrow = kv.substringAfter('=', "").trim() == "1"
         }
         if (i.hasExtra("soak")) {
             soak = i.getBooleanExtra("soak", false)
@@ -276,12 +282,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         // comes back to the picture without the adapter's few seconds of bring-up.
         if (!soaking) {
             if (getSystemService(PowerManager::class.java)?.isInteractive == false) closeAdapter("the screen is off")
-            else ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
+            // (fpvOS goes on receiving, decoding and transmitting until the adapter is closed: much sooner)
+            else ui.postDelayed(closeInBackground, if (settings.fpvos) FPVOS_CLOSE_MS else BACKGROUND_CLOSE_MS)
         }
         super.onStop()
     }
 
-    private val closeInBackground = Runnable { closeAdapter("in the background for ${BACKGROUND_CLOSE_MS / 1000} s") }
+    private val closeInBackground = Runnable { closeAdapter("in the background") }
 
     private fun closeAdapter(why: String) {
         engine.log("$why: closing the adapter")
@@ -362,6 +369,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * its MHz), or says NO SIGNAL when none has been chosen yet.
      */
     private fun showChannel() {
+        if (settings.fpvos) return engine.setCardLabel(getString(R.string.system_fpvos))
         val mhz = settings.channelMhz
         val name = if (mhz <= 0) "" else channelAt(mhz.toDouble())?.name ?: "$mhz"
         engine.setCardLabel(if (name.isNotEmpty() && settings.hdzero) "HDZero $name" else name)
@@ -385,6 +393,16 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }.start()
     }
 
+    /** Where fpvOS's files are, when it is the system picked; else "". */
+    private fun fpvosDir(): String =
+        if (settings.fpvos) FpvosFiles.dir(this) { engine.log(it) }.absolutePath else ""
+
+    private fun applyFpvos() {
+        engine.fpvosSet(settings.fpvosMhz, settings.fpvosPower, settings.fpvosStandby)
+        engine.fpvosShare(settings.fpvosShare)
+        engine.fpvosNarrow(settings.fpvosNarrow)
+    }
+
     /** The channel [mhz] is on, the chosen band's if two share it; null: on none (a transmitter off every channel). */
     private fun channelAt(mhz: Double) = Channels.nearest(mhz, settings.band, Channels.SAME_CHANNEL_MHZ)
 
@@ -398,7 +416,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     private fun tune(fresh: Boolean) {
-        if (link.state != UsbLink.State.RUNNING || testing) return
+        if (link.state != UsbLink.State.RUNNING || testing || fpvosShown) return
         val hz = channelHz()
         if (hz <= 0) return
         dvr.tuned(newFeed = fresh)
@@ -423,7 +441,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** The Spectrum tab's sweep, over the span of the channels it shows. */
     private fun startSweep() {
-        if (link.state != UsbLink.State.RUNNING || testing) return
+        if (link.state != UsbLink.State.RUNNING || testing || fpvosShown) return
         val (lo, hi) = Plans.of(settings).span
         engine.sweep(lo * 1e6, hi * 1e6)
         mode = Mode.SWEEP
@@ -435,6 +453,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      */
     private fun resume(firstRun: Boolean = false) {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        if (fpvosShown) {
+            applyFpvos()
+            mode = Mode.WATCH
+            return
+        }
         when {
             scanOnReturn -> onScan()
             sweepWanted() -> startSweep()
@@ -449,6 +472,15 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * hands over: [radioState]); a sweep it no longer wants gives way to the channel.
      */
     private fun syncSweep() {
+        // fpvOS has the adapter only while the Spectrum tab does not: the sweep needs the radio. (Behind the other
+        // tabs the fpvOS picture is what is on screen, so it goes on.)
+        if (settings.fpvos && foreground && fpvosShown == sweepOn) {
+            fpvosShown = !sweepOn
+            engine.setFpvos(if (fpvosShown) fpvosDir() else "", settings.fpvosWidth)
+            mode = Mode.IDLE
+            link.reopen()   // (the radio coming up again goes on from here: resume())
+            return
+        }
         when {
             !sweepWanted() -> if (mode == Mode.SWEEP) resume()
             mode != Mode.SCAN && mode != Mode.SWEEP -> startSweep()
@@ -458,8 +490,54 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // ---------------------------------------------------------------------------------------- MenuView.Listener
     override fun onTune() {
         sweepOn = false   // a channel picked on the Spectrum tab: the picture it was looking for
+        if (settings.fpvos) {   // ... an analog or HDZero one: fpvOS is left (the radio is already up for the sweep)
+            settings.fpvos = false
+            fpvosShown = false
+            engine.setFpvos("", settings.fpvosWidth)
+            menu.syncChannel()
+        }
         showChannel()
         tune(fresh = true)
+    }
+
+    /** Analog, HDZero or fpvOS was picked on the Channel tab. */
+    override fun onSystem() {
+        sweepOn = false
+        scanOnReturn = false
+        noVideoFound = false
+        found = emptyList()
+        val dir = fpvosDir()
+        val change = dir.isNotEmpty() || mode == Mode.WATCH && fpvosShown
+        engine.setFpvos(dir, settings.fpvosWidth)
+        fpvosShown = settings.fpvos
+        applyView()
+        showChannel()
+        if (change) link.reopen() else if (settings.channelMhz > 0) tune(fresh = true)
+        refresh()
+    }
+
+    override fun onFpvos() {
+        fpvosStatus.movingTo = 0
+        applyFpvos()
+    }
+
+    override fun onFpvosMove(mhz: Int) {
+        fpvosStatus.movingTo = mhz
+        engine.fpvosMove(mhz)
+    }
+
+    override fun onFpvosMode(mode: String) = engine.fpvosMode(mode.replace('@', 'x'))
+
+    /** The width is taken when the adapter opens. */
+    override fun onFpvosWidth() {
+        engine.setFpvos(fpvosDir(), settings.fpvosWidth)
+        link.reopen()
+        refresh()
+    }
+
+    override fun onBind() {
+        engine.fpvosBind()
+        refresh()
     }
 
     override fun onSweep(on: Boolean) {
@@ -481,7 +559,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double, again: Boolean) {
-        if (!testing) dev.startCapture(seconds, again)
+        if (!testing && !fpvosShown) dev.startCapture(seconds, again)
         refresh()
     }
 
@@ -502,6 +580,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun startUsbCheck(): Boolean {
         testRequested = false
+        if (fpvosShown) return false   // the check is of the radio, which fpvOS has not opened
         soaking = false   // (the check takes the radio)
         return usbCheck.start()
     }
@@ -513,7 +592,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onScan() {
-        if (link.state != UsbLink.State.RUNNING || testing) return
+        if (link.state != UsbLink.State.RUNNING || testing || fpvosShown) return
         scanOnReturn = false
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -592,7 +671,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         when {
             usbCheck.running -> usbCheck.radioUp()
             testRequested && startUsbCheck() -> {}
-            soak -> {
+            soak && !fpvosShown -> {
                 engine.streamTest(1, SOAK_S)
                 soaking = true
             }
@@ -656,6 +735,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         usbCheck.note(st)
         link.check(st)
         if (link.state != UsbLink.State.RUNNING) return linkState()
+        if (fpvosShown) {
+            mode = Mode.WATCH
+            return fpvosStatus.state(st.fpvos)
+        }
         val before = mode
         mode = st.mode   // what the radio says it is doing; `mode` may move on below (the end of a stream test tunes)
         val v = st.video
@@ -981,6 +1064,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     companion object {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
+        const val FPVOS_CLOSE_MS = 3000L
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "decoder_picture.h"
 #include "display_timing.h"
 #include "dvr_share.h"
 #include "front_buffer.h"
@@ -82,6 +83,46 @@ public:
       _hold_until = Clock::now() + std::chrono::milliseconds(std::max(0, ms));
     }
     _cv.notify_one();
+  }
+
+  // A video decoder's picture (fpvOS), drawn from its own buffers (decoder_picture.h): n strips, each a decoder's, top
+  // to bottom, with `overlap` rows of each shared with the next. The images are the screen's from here on.
+  void post_picture(AImage *const *images, int n, int overlap) {
+    DecodedPicture p;
+    p.n = n, p.overlap = overlap;
+    std::copy(images, images + n, p.image);
+    {
+      std::lock_guard<std::mutex> l(_m);
+      if (_stop || Clock::now() < _quiet_until) {
+        p.drop();
+        return;
+      }
+      _decoded_next.drop();  // never drawn
+      _decoded_next = p;
+      _hold_until = {};
+    }
+    _cv.notify_one();
+  }
+
+  // What is shown over those pictures (the flight controller's OSD); null: nothing. It goes by itself where none
+  // has come for a while.
+  void post_overlay(std::shared_ptr<const PictureLayer> layer) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _overlay = std::move(layer);
+      _overlay_t = now_s();
+      _dirty = true;
+    }
+    _cv.notify_one();
+  }
+
+  // Every decoder's image given back. Returns once the screen's thread has let go of them.
+  void drop_pictures() {
+    std::unique_lock<std::mutex> l(_m);
+    const uint64_t want = ++_drop_seq;
+    _overlay.reset();
+    _cv.notify_all();
+    _done.wait_for(l, std::chrono::milliseconds(1500), [&] { return _drop_done >= want || _stop; });
   }
 
   // Decode thread: copy and go. The frame's new lines, up with the next present: all of them, or with low latency a
@@ -153,6 +194,8 @@ public:
       std::lock_guard<std::mutex> l(_m);
       if (Clock::now() < _hold_until) return;
       _handover.clear();
+      _decoded_next.drop();
+      _overlay.reset();
       _clear = true;
       _quiet_until = Clock::now() + std::chrono::milliseconds(120);
     }
@@ -217,6 +260,7 @@ private:
   static constexpr double kStaleSeconds = 1.2;   // no frame for this long: the picture is not live any more ...
   static constexpr float kFadeSeconds = 0.5f;    // ... and fades into NO SIGNAL over this, dimming on the way ...
   static constexpr float kStaleBright = 0.6f;    // ... to this; while held (hold()) it stays up, only dimmed
+  static constexpr double kOverlaySeconds = 2.5;  // an OSD that old is not shown any more (post_overlay)
 
   // Under _m: front-buffer drawing is asked for ...
   bool front_asked() const { return _front_wanted && _front_allowed; }
@@ -374,6 +418,7 @@ private:
     _tex_stale = true;
     _gl.forget_drawn();
     _threads.driver_changed();
+    _decoded_stale = true;
     // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
     if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _timing)) _timing.stop_frame_times();
   }
@@ -382,7 +427,10 @@ private:
   // it may need another config). context_alive: the GL objects can be freed (else they are forgotten).
   void restart_egl(bool context_alive) {
     dvr_screen_context(EGL_NO_CONTEXT);
-    if (_gl_ready) _gl.destroy(context_alive && _surf != EGL_NO_SURFACE);
+    if (_gl_ready) {
+      _decoder_picture.destroy(context_alive && _surf != EGL_NO_SURFACE);
+      _gl.destroy(context_alive && _surf != EGL_NO_SURFACE);
+    }
     _gl_ready = false;
     ANativeWindow *keep = _win;
     if (keep) ANativeWindow_acquire(keep);
@@ -399,12 +447,15 @@ private:
 
   // The scene onto the sw x sh surface and handed over, and the picture's delay noted. With front-buffer drawing,
   // only the parts of the screen that show the picture's new rows, where nothing else has changed (not `all`).
-  void present(const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all) {
+  // decoded: this many lines of a decoder's picture, all of it new (0: none).
+  void present(const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all, int decoded) {
     const NewRows &came = _picture.came;
     const bool front = _front.on(), got = came.rows.any();
     bool bands = front && got && !all;
     for (const Rows &r : came.rows.part)
       if (bands && !r.empty()) bands = _gl.draw_band(0, sw, sh, view, scene, r.lo, r.hi);
+    // a decoder's picture over the one before: not cleared first, which in front-buffer drawing is seen as flicker
+    if (front && decoded && !got && !all) bands = _gl.draw_band(0, sw, sh, view, scene, 0, decoded);
     if (!bands) _gl.draw(0, sw, sh, view, scene);
     LatencyMeter::Present p{.posted = came.posted_t};
     if (front) {
@@ -454,14 +505,16 @@ private:
     const auto gain_to = [&] { return live ? 1.f : held ? gain : 0.f; };
     const auto bright_to = [&] { return live ? 1.f : std::min(bright, kStaleBright); };
     for (;;) {
-      bool cleared = false, dirtied = false, animating;
+      bool cleared = false, dirtied = false, animating, fresh = false;
+      std::shared_ptr<const PictureLayer> overlay;
       ViewOpts view;
       Scene scene;
       float inset_to;
       {
         std::unique_lock<std::mutex> l(_m);
         const auto ready = [&] {
-          return _stop || _win_next_set || _handover.came().rows.any() || _clear || _dirty || _rebuild;
+          return _stop || _win_next_set || _handover.came().rows.any() || _clear || _dirty || _rebuild || _decoded_next.n ||
+                 _drop_seq != _drop_done;
         };
         held = Clock::now() < _hold_until;
         animating = inset != _inset_to || gain != gain_to() || bright != bright_to();
@@ -495,6 +548,23 @@ private:
           }
         }
         _handover.take(_picture);
+        if (_drop_seq != _drop_done) {
+          _decoded.drop();
+          _decoded_next.drop();
+          _drop_done = _drop_seq;
+          _done.notify_all();
+        }
+        if (_decoded_next.n) {
+          _decoded.drop();
+          _decoded = _decoded_next;
+          _decoded_next.n = 0;
+          fresh = true;
+        }
+        if (_overlay && now_s() - _overlay_t > kOverlaySeconds) {
+          _overlay.reset();
+          _dirty = true;
+        }
+        overlay = _overlay;
         cleared = _clear;
         _clear = false;
         dirtied = _dirty;
@@ -510,13 +580,15 @@ private:
       // time since the last step of a fade in progress; a fade that starts now starts from here
       const float dt = animating ? std::min(std::chrono::duration<float>(now - t_prev).count(), 0.05f) : 0.f;
       t_prev = now;
-      const bool got = _picture.came.rows.any();
+      const bool got = _picture.came.rows.any() || fresh;
       const bool gone = cleared && !got;
       if (gone) {
         live = false;
         gain = 0;
         _picture.rgbx.clear();
+        _decoded.drop();
       }
+      if (fresh) _picture.rgbx.clear();  // (of whatever was received before)
       if (got) {
         t_frame = now;
         live = true;
@@ -535,7 +607,7 @@ private:
       gain = approach(gain, gain_to(), 4 * gstep, gstep);
       bright = approach(bright, bright_to(), 4 * gstep, gstep);
       if (_surf == EGL_NO_SURFACE || !_gl_ready) {
-        if (got) _tex_stale = true;  // rows that changed meanwhile: all of it goes up when there is a surface
+        if (got) _tex_stale = true, _decoded_stale = true;  // rows that changed meanwhile: all of it goes up when there is a surface
         continue;
       }
       if (_tex_stale && !_picture.rgbx.empty()) {
@@ -545,7 +617,10 @@ private:
         for (const Rows &r : _picture.came.rows.part)
           if (!r.empty()) _gl.upload(_picture.rgbx.data(), _picture.width, _picture.height, r.lo, r.hi);
       }
-      _gl.set_layer(_picture.layer);
+      int decoded = 0;
+      if (_decoded.n && (fresh || _decoded_stale) && _decoder_picture.draw(_gl, _decoded)) decoded = 1;
+      _decoded_stale = false;
+      _gl.set_layer(_decoded.n ? overlay : _picture.layer);
       if (gone) _gl.clear();
       EGLint sw = 0, sh = 0;
       eglQuerySurface(_dpy, _surf, EGL_WIDTH, &sw);
@@ -553,10 +628,14 @@ private:
       scene.inset = inset * inset * (3 - 2 * inset);  // smoothstep
       scene.gain = gain;
       scene.bright = bright;
-      present(view, scene, sw, sh, cleared || dirtied);
+      present(view, scene, sw, sh, cleared || dirtied, decoded);
     }
     dvr_screen_context(EGL_NO_CONTEXT);
-    if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
+    if (_gl_ready && _surf != EGL_NO_SURFACE) {
+      _decoder_picture.destroy(true);
+      _gl.destroy();
+    }
+    _decoded.drop();
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
       if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);
@@ -579,6 +658,14 @@ private:
   uint64_t _win_seq = 0, _win_done = 0;
   PictureHandover _handover;         // what the decoder has sent since the render thread's last look
   LatencyStats _lat_shown;           // the last window's (latency_json)
+  DecodedPicture _decoded_next;      // post_picture
+  std::shared_ptr<const PictureLayer> _overlay;  // post_overlay ...
+  double _overlay_t = 0;                         // ... and when
+  uint64_t _drop_seq = 0, _drop_done = 0;        // drop_pictures
+  // a decoder's picture, on the render thread
+  DecodedPicture _decoded;
+  DecoderPicture _decoder_picture;
+  bool _decoded_stale = false;
   std::atomic<bool> _align{true};    // set_present_align
   std::atomic<int> _margin_us{2500};  // set_present_margin_us
   bool _clear = false, _dirty = false, _stop = false;

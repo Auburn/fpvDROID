@@ -123,6 +123,22 @@ interface Engine {
     /** Keep the picture on screen, dimmed once stale, for up to [ms] (through a close and reopen); the next frame ends it. */
     fun holdPicture(ms: Int) {}
     fun log(msg: String)
+    /**
+     * fpvOS: the next [open] receives an fpvOS air unit with the adapter, by the files in [dir]; "": the radio (analog
+     * and HDZero) again. [width]: the link's, 5, 10 or 20 MHz, for an air unit set up for it.
+     */
+    fun setFpvos(dir: String, width: Int = 5) {}
+    /** The air unit's channel in MHz (0: look for it), and its power and standby as [Settings] has them. At once. */
+    fun fpvosSet(mhz: Int, power: Int, standby: Int) {}
+    fun fpvosMove(mhz: Int) {}
+    /** The air unit's share of the link for the picture: 0 low delay, 2 more picture; -1: as it is. */
+    fun fpvosShare(share: Int) {}
+    /** The air unit's video mode, "<width>x<height>x<fps>"; "": as it is. Said once. */
+    fun fpvosMode(mode: String) {}
+    /** Replies 10 or 5 MHz wide (a test): more of their power where the air unit listens. At once. */
+    fun fpvosNarrow(mhz: Int) {}
+    /** Pair with the air unit whose bind button is then held; called again while at it, gives up. */
+    fun fpvosBind() {}
 
     companion object {
         @Volatile var standIn: Engine? = null
@@ -219,4 +235,11 @@ object Native : Engine {
     external override fun setDebugEnv(key: String, value: String)
     external override fun holdPicture(ms: Int)
     external override fun log(msg: String)
+    external override fun setFpvos(dir: String, width: Int)
+    external override fun fpvosSet(mhz: Int, power: Int, standby: Int)
+    external override fun fpvosMove(mhz: Int)
+    external override fun fpvosShare(share: Int)
+    external override fun fpvosMode(mode: String)
+    external override fun fpvosNarrow(mhz: Int)
+    external override fun fpvosBind()
 }

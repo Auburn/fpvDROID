@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fpvOS: an air unit received by the adapter alone. The rules of strings.xml apply. -->
+<resources>
+    <string name="system_fpvos" translatable="false">fpvOS</string>
+
+    <!-- ======================================================================== the Channel tab -->
+    <string name="fpvos_find">Find it</string>
+    <string name="fpvos_finding">Looking on every channel</string>
+    <string name="fpvos_bind">Bind air unit</string>
+    <string name="fpvos_bind_stop">Stop binding</string>
+    <string name="fpvos_tap">A channel tap</string>
+    <string name="fpvos_tap_detail">Move air unit: tells it to change channel, and follows. 5 MHz link, CH1 to CH11</string>
+    <string name="fpvos_tap_listen">Listen there</string>
+    <string name="fpvos_tap_move">Move air unit</string>
+    <string name="fpvos_width">Link width</string>
+    <string name="fpvos_width_detail">10 MHz: CH11 only, set the air unit first. 20 MHz: experimental, the app widens the air unit itself</string>
+    <string name="fpvos_width_mhz">%1$d MHz</string>
+    <string name="fpvos_width_up_to">Up to %1$d MHz</string>
+    <string name="fpvos_keep">Keep</string>
+    <string name="fpvos_off">Off</string>
+    <string name="fpvos_on">On</string>
+    <string name="fpvos_power">Air unit\'s power</string>
+    <string name="fpvos_power_detail">In mW. Keep: as the air unit has it</string>
+    <string name="fpvos_auto_power">Auto power</string>
+    <string name="fpvos_auto_power_detail">At 100 mW and up: the air unit turns itself down when it can</string>
+    <string name="fpvos_resolution">Resolution</string>
+    <string name="fpvos_resolution_listed">As the air unit lists them</string>
+    <string name="fpvos_resolution_not_listed">The air unit has not listed its modes yet</string>
+    <string name="fpvos_standby">Standby while disarmed</string>
+    <string name="fpvos_standby_detail">Low power until armed: cooler, with less reach</string>
+    <string name="fpvos_share">Video share</string>
+    <string name="fpvos_share_detail">More picture: about a fifth more video, a little more delay. Keep: as the air unit has it</string>
+    <string name="fpvos_share_low_delay">Low delay</string>
+    <string name="fpvos_share_picture">More picture</string>
+    <string name="fpvos_narrow">Narrow replies</string>
+    <string name="fpvos_narrow_detail">A test, for range: the width of what goes to the air unit. On from the start, and kept when the picture is lost</string>
+
+    <!-- ======================================================================== the status -->
+    <string name="fpvos_starting">Starting fpvOS</string>
+    <string name="fpvos_starting_detail">A few seconds.</string>
+    <string name="fpvos_channel">fpvOS · %1$s</string>
+    <string name="fpvos_binding">Binding</string>
+    <string name="fpvos_binding_detail">Hold the air unit\'s bind button until its LED turns red. %1$d s</string>
+    <string name="fpvos_files_missing">fpvOS files are missing: copy them into the app\'s fpvos folder.</string>
+    <string name="fpvos_heard">Air unit heard. Waiting for a picture…</string>
+    <string name="fpvos_looking">Looking for the air unit…</string>
+    <string name="fpvos_stats">USB 3 · fpvOS · %1$s</string>
+    <string name="fpvos_link">link %1$.0f%%</string>
+    <string name="fpvos_mcs" translatable="false">MCS %1$d</string>
+    <string name="fpvos_rates">%1$.1f Mbit/s · %2$.0f fps</string>
+    <string name="fpvos_replies_narrow_mhz">replies narrow %1$d MHz</string>
+    <string name="fpvos_replies_narrow">replies narrow</string>
+    <string name="fpvos_replies_wide">replies wide</string>
+    <string name="fpvos_lost">%1$d lost</string>
+    <string name="fpvos_temp">air unit %1$d °C</string>
+    <string name="fpvos_hot">HOT</string>
+    <string name="fpvos_dbm">VTX %1$.0f dBm</string>
+    <string name="fpvos_set_auto">(set auto %1$d mW)</string>
+    <string name="fpvos_set">(set %1$d mW)</string>
+    <string name="fpvos_low_power">low power</string>
+</resources>

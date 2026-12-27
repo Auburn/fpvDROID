@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "dvr.h"
+#include "fpvos.h"
 #include "log.h"
 #include "radio.h"
 #include "screen.h"
@@ -64,6 +65,13 @@ std::mutex g_api;
 std::mutex g_card_m;
 std::thread g_card;
 std::atomic<bool> g_card_on{false};
+
+// fpvOS (fpvos.h): in the radio's place while g_fpvos_dir is set (under g_api), from the next open. Its OSD has a
+// painter of its own, with the same font.
+OsdPainter g_osd_font;
+std::unique_ptr<Fpvos> g_fpvos;
+std::string g_fpvos_dir;
+int g_fpvos_width = 5;  // MHz
 
 void card_stop() {
   std::lock_guard<std::mutex> l(g_card_m);
@@ -161,6 +169,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
                                       [](const Frame &f, PictureBuffer &p) { keep_dvr_picture(f, p, posted); });
     // (after the radio, which its thread asks; no picture comes before the radio is opened)
     g_screen = std::make_unique<Screen>([] { return g_radio->usb_core(); });
+    g_fpvos = std::make_unique<Fpvos>(*g_screen, g_osd_font);
   });
   KP_LOGI("fpvDROID native ready");
 }
@@ -177,9 +186,17 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_usb3Switch(JNIEnv *env, j
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_open(JNIEnv *env, jclass, jint fd) {
   std::lock_guard<std::mutex> l(g_api);
   try {
+    g_fpvos->stop();
     g_radio->close();  // open() would; before the environment changes, so that none of its threads is reading it
     apply_env();
-    g_radio->open(fd);
+    if (!g_fpvos_dir.empty()) {
+      end_dvr_clip();
+      g_screen->clear();
+      g_fpvos->set_width(g_fpvos_width);
+      g_fpvos->start(fd, g_fpvos_dir);
+    } else {
+      g_radio->open(fd);
+    }
     return env->NewStringUTF("");
   } catch (const std::exception &e) {
     KP_LOGE("open failed: %s", e.what());
@@ -192,11 +209,13 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_open(JNIEnv *env, jclass,
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_close(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> l(g_api);
   end_dvr_clip();
+  if (g_fpvos) g_fpvos->stop();
   if (g_radio) g_radio->close();
   if (g_screen) g_screen->clear();
 }
 
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_superspeed(JNIEnv *, jclass) {
+  if (g_fpvos && g_fpvos->running()) return true;  // (it says so itself where the link is too slow)
   return g_radio && g_radio->superspeed();
 }
 
@@ -340,11 +359,13 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOsdFont(JNIEnv *env, 
   if (!g_radio || !argb || env->GetArrayLength(argb) < jsize(w) * h) return false;
   std::vector<uint32_t> px(size_t(w) * h);
   env->GetIntArrayRegion(argb, 0, jsize(px.size()), reinterpret_cast<jint *>(px.data()));
+  g_osd_font.set_font(px.data(), w, h);
   return g_radio->set_osd_font(px.data(), w, h);
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOsd(JNIEnv *, jclass, jboolean on) {
   if (g_radio) g_radio->set_osd_shown(on);
+  if (g_fpvos) g_fpvos->set_osd_shown(on);
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass, jboolean on) {
@@ -352,8 +373,45 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass,
 }
 
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
-  const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
+  const std::string s = g_fpvos && g_fpvos->running() ? g_fpvos->status_json()
+                        : g_radio                     ? g_radio->status_json()
+                                                      : std::string("{\"open\":false}");
   return env->NewStringUTF(s.c_str());
+}
+
+// fpvOS: dir (the replies and layouts) in place of "" makes the next open() receive an fpvOS air unit with it.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setFpvos(JNIEnv *env, jclass, jstring dir, jint width) {
+  std::string d = jstring_of(env, dir);
+  if (!d.empty() && d.back() != '/') d += '/';
+  std::lock_guard<std::mutex> l(g_api);
+  g_fpvos_dir = d;
+  g_fpvos_width = width;
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosShare(JNIEnv *, jclass, jint share) {
+  if (g_fpvos) g_fpvos->set_share(share);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosMode(JNIEnv *env, jclass, jstring mode) {
+  const std::string m = jstring_of(env, mode);
+  std::lock_guard<std::mutex> l(g_api);
+  if (g_fpvos) g_fpvos->set_mode(m);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosNarrow(JNIEnv *, jclass, jint mhz) {
+  if (g_fpvos) g_fpvos->set_narrow(mhz);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosSet(JNIEnv *, jclass, jint mhz, jint power, jint standby) {
+  if (g_fpvos) g_fpvos->set(mhz, power, standby);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosMove(JNIEnv *, jclass, jint mhz) {
+  if (g_fpvos) g_fpvos->move(mhz);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosBind(JNIEnv *, jclass) {
+  if (g_fpvos) g_fpvos->bind();
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setSurface(JNIEnv *env, jclass, jobject surface) {

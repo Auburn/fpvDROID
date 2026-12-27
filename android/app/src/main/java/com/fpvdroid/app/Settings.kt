@@ -9,8 +9,10 @@ import kotlin.math.roundToInt
 import kotlin.reflect.KProperty
 
 /** A standard analog 5.8 GHz channel. The table matches native/dsp/spectrum.cpp (fpv_channels). */
+private const val FPVOS_BAND = '*'
+
 data class Channel(val band: Char, val number: Int, val mhz: Int) {
-    val name get() = "$band$number"
+    val name get() = if (band == FPVOS_BAND) "CH$number" else "$band$number"
 }
 
 object Channels {
@@ -45,6 +47,15 @@ object Channels {
         }
         return best
     }
+}
+
+/** The channels an fpvOS air unit can be on that the adapter reads (native/fpvos/channels.h), CH1 the lowest. */
+object FpvosChannels {
+    const val WIDE_MHZ = 5839   // the one channel of a 10 MHz link
+    val mhz = listOf(5475, 5510, 5545, 5580, 5620, 5660, 5695, 5740, 5770, 5805, 5839, 5878)
+    fun name(f: Int) = mhz.indexOf(f).let { if (it < 0) "$f MHz" else "CH${it + 1}" }
+    /** As the tiles take them. */
+    val tiles = mhz.mapIndexed { i, f -> Channel(FPVOS_BAND, i + 1, f) }
 }
 
 /**
@@ -97,6 +108,17 @@ class Settings(private val prefs: SharedPreferences) {
     var dvrKeepGb by pref("dvr_keep_gb", 0)                  // the clips kept to this many GB, the oldest deleted (0: all)
     val dvrKeepBytes get() = keepBytes(dvrKeepGb)
     var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
+    // fpvOS: an air unit received by the adapter alone, in place of analog and HDZero
+    var fpvos by pref("channel_fpvos", false)
+    var fpvosMhz by pref("fpvos_mhz", 5839)                  // 0: look for the air unit
+    var fpvosMove by pref("fpvos_move", false)               // a channel tap moves the air unit, not only the phone
+    // the link's width in MHz: 5, 10 (CH11 alone) or 20
+    var fpvosWidth by pref("fpvos_width", 5)
+    val fpvosWide get() = fpvosWidth == 10                   // the receiver's 10 MHz mode: CH11 alone
+    var fpvosPower by pref("fpvos_power", 0)                 // the air unit's transmit power; 0: as it is
+    var fpvosNarrow by pref("fpvos_narrow_mhz", 0)           // replies 10 or 5 MHz wide; 0: as they are (a test)
+    var fpvosShare by pref("fpvos_share", -1)                // the air unit's share of the link for the picture: 0, 2; -1: as it is
+    var fpvosStandby by pref("fpvos_standby", -1)            // its low power while disarmed: 0, 1; -1: as it is
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9
     var hdzWide by pref("hdz_wide", false)                   // an HDZero picture's, as its VTX last said it
@@ -154,7 +176,7 @@ class Settings(private val prefs: SharedPreferences) {
      * The picture is shown at 16:9: on an HDZero channel as its VTX last said ([hdzWide]: a 16:9 camera squeezes its
      * picture into the frame a 4:3 one fills, and the VTX tells which it has), else as set for the analog camera.
      */
-    private val widePicture get() = if (hdzero) hdzWide else wide
+    private val widePicture get() = if (fpvos) true else if (hdzero) hdzWide else wide
     /** The picture's shape. */
     val aspect get() = if (widePicture) 16f / 9f else 4f / 3f
     /** The decoder's picture switches ([Engine.setPicture]): without Vsync the picture goes up in strips. */

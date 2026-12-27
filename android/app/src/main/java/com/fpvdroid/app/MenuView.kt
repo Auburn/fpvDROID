@@ -46,6 +46,8 @@ data class MenuState(
     val action: String? = null,
     /** The picture is locked: the preview shows it, and the headline gives way to it (the dot stays). */
     val locked: Boolean = false,
+    /** Along the bottom of the picture while the menu is closed (fpvOS: the link and the air unit); "": nothing. */
+    val foot: String = "",
     /** The radio is up: picking a channel and scanning do something now. */
     val radioReady: Boolean = false,
     val scanning: Boolean = false,
@@ -54,6 +56,13 @@ data class MenuState(
     val found: List<Found> = emptyList(),
     /** The last scan has ended and saw nothing. */
     val scanFoundNothing: Boolean = false,
+    /** fpvOS: the channel the adapter is listening on (MHz), or 0: not known. */
+    val listenMhz: Int = 0,
+    /** fpvOS: seconds of binding left (0: not binding), and whether the files for it are there. */
+    val bindLeft: Int = 0,
+    val canBind: Boolean = false,
+    /** fpvOS: the video modes the air unit says it runs ("1920x1080@60,..."); "": it has not said. */
+    val airModes: String = "",
     /** A line of numbers for the Signal tab (USB speed, sample rate, CPU, drops). */
     val stats: String = "",
     /** The radio is sweeping for the Spectrum tab (the picture is paused meanwhile). */
@@ -100,6 +109,18 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onTune()
         fun onScan()
         fun onRecord()
+        /** Another system was picked: analog, HDZero or fpvOS ([Settings.fpvos], [Settings.hdzero] are set). */
+        fun onSystem() {}
+        /** fpvOS: the channel, the air unit's power or standby, its video share or the replies' width changed. */
+        fun onFpvos() {}
+        /** fpvOS: the air unit is to be moved to [mhz]. */
+        fun onFpvosMove(mhz: Int) {}
+        /** fpvOS: a video mode was picked for the air unit ("<width>x<height>@<fps>"). */
+        fun onFpvosMode(mode: String) {}
+        /** fpvOS: another link width was picked ([Settings.fpvosWidth]). */
+        fun onFpvosWidth() {}
+        /** fpvOS: Bind air unit (or Stop binding) was pressed. */
+        fun onBind() {}
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
         /** A picture switch changed. */
@@ -188,7 +209,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tabViews = ArrayList<TextView>()
     private val pages = ArrayList<View>()
 
+    private val foot = label(ctx, "", 12.5f, Skin.TEXT).overPicture()
+
     // channel page
+    private lateinit var fpvos: FpvosPage
+    private lateinit var scanRow: View
     private lateinit var systemPicker: Segmented
     private lateinit var bands: BandPickers
     // an analog band's long name, right beside its letters (HDZero's picker spells its bands out itself). It fills the
@@ -261,6 +286,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         // over the closed menu, the whole screen, so that its Record button receives its own taps (where it lies:
         // placeInfo); a touch anywhere else goes through it
         addView(infoLine, LayoutParams(-1, -1))
+        addView(foot, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dpi(8f) })
         setOnApplyWindowInsetsListener { _, insets ->
             // keep clear of a camera cutout at either end (the picture runs under it, the menu and the info section do not)
             val cut = insets.displayCutout
@@ -365,6 +391,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     fun open() {
         if (isOpen) return
         isOpen = true
+        foot.visibility = View.GONE
         isClickable = true   // touches stop here again: nothing behind the menu reacts
         render(state)        // the pages catch up with what they were not shown while it was closed
         body.animate().cancel()
@@ -577,11 +604,15 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
         // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
-        val systems = listOf(str(R.string.system_analog), str(R.string.system_hdzero))
-        systemPicker = Segmented(context, systems, if (s.hdzero) 1 else 0) { i ->
-            s.hdzero = i == 1
+        val systems = listOf(str(R.string.system_analog), str(R.string.system_hdzero), str(R.string.system_fpvos))
+        systemPicker = Segmented(context, systems, system()) { i ->
+            val was = system()
+            if (i == was) return@Segmented
+            s.fpvos = i == 2
+            if (i != 2) s.hdzero = i == 1
             syncChannel()
-            if (s.channelMhz > 0) on.onTune()
+            // (to or from fpvOS the adapter is opened again; between the other two the channel is just tuned)
+            if (i == 2 || was == 2) on.onSystem() else if (s.channelMhz > 0) on.onTune()
         }.apply { label = str(R.string.picker_system) }
         head.addView(systemPicker, BandPickers.systemParams(head, systems.size))
         head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
@@ -597,6 +628,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 val tile = tiles[r * TILES_PER_ROW + c]
                 tile.setOnClickListener {
                     val ch = tile.channel ?: return@setOnClickListener
+                    if (s.fpvos) return@setOnClickListener fpvos.tap(ch)
                     s.channelMhz = ch.mhz
                     s.band = ch.band
                     syncChannel()
@@ -617,8 +649,16 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         }
         scan.addView(chips, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(12f) })
         p.addView(scan, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(SCAN_TOP_DP) })
+        scanRow = scan
+        fpvos = FpvosPage(p, s, on, ::listening, ::syncChannel)
         return p
     }
+
+    /** Which system [Settings] has: 0 analog, 1 HDZero, 2 fpvOS. */
+    private fun system() = if (s.fpvos) 2 else if (s.hdzero) 1 else 0
+
+    /** The channel the adapter is on, or the one chosen while the engine has not said yet. */
+    private fun listening() = if (state.listenMhz > 0) state.listenMhz else s.fpvosMhz
 
     /** The hardware encoders the DVR can use, by picture format (DvrEncoders.byFormat), once the app has asked. */
     fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
@@ -637,16 +677,20 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
      * chose a channel). With HDZero the band picker is HDZero's, and the tiles are its band's channels.
      */
     fun syncChannel() {
-        systemPicker.select(if (s.hdzero) 1 else 0)
+        systemPicker.select(system())
         bands.sync(if (s.hdzero) ChannelSystem.HDZERO else ChannelSystem.ANALOG)
-        bandName.text = if (s.hdzero) "" else Channels.bands[Channels.indexOf(s.band)].second
-        val list = if (s.hdzero) HdzBand.of(s.band).channels else Channels.of(s.band)
+        bands.show(!s.fpvos)
+        bandName.text = if (s.hdzero || s.fpvos) "" else Channels.bands[Channels.indexOf(s.band)].second
+        val list = if (s.fpvos) FpvosChannels.tiles
+            else if (s.hdzero) HdzBand.of(s.band).channels else Channels.of(s.band)
         for ((i, tile) in tiles.withIndex()) {
             val ch = list.getOrNull(i)
             tile.channel = ch
-            tile.chosen = ch?.mhz == s.channelMhz
-            tile.bars = ch?.let { barsOn(it) } ?: 0
+            tile.chosen = ch?.mhz == if (s.fpvos) fpvos.chosenMhz() else s.channelMhz
+            tile.bars = if (s.fpvos) 0 else ch?.let { barsOn(it) } ?: 0
         }
+        scanRow.visibility = if (s.fpvos) View.GONE else View.VISIBLE
+        fpvos.sync(s.fpvos)
         // a row with no channel goes, and the rows left share the height (onMeasure)
         for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
         spectrumPage.sync()
@@ -878,6 +922,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)
+        foot.say(state.foot)
+        foot.visibility = if (!isOpen && state.foot.isNotEmpty()) View.VISIBLE else View.GONE
         infoLine.render(state, isOpen, s.goggles, s.infoDetail, devOptions.overPicture(state.dev, state.usbCheck))
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
@@ -896,6 +942,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         // a locked picture speaks for itself: over it only the dot
         statusTitle.sayOrGo(st.headline.takeUnless { st.locked })
 
+        if (s.fpvos) for (tile in tiles) tile.chosen = tile.channel?.mhz == fpvos.chosenMhz()
+        fpvos.render(st)
         scanButton.isEnabled = st.radioReady && !st.scanning
         scanButton.say(str(if (st.scanning) R.string.scan_running else R.string.scan))
         scanText.sayOrGo(when {

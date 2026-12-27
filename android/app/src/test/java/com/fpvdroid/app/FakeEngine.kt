@@ -258,6 +258,30 @@ class FakeEngine : Engine, Recorder {
         }
     }
 
+    // ------------------------------------------------------------------------------------- fpvOS
+    private var fpvosDir = ""
+    var fpvosWide = false
+    var fpvosCanBind = true
+    var fpvosState = "listening"
+    var fpvosError = ""
+    var fpvosLive = false
+    private var bindLeft = 0
+
+    @Synchronized override fun setFpvos(dir: String, width: Int) {
+        rec("setFpvos", if (dir.isEmpty()) "" else "fpvos", width)
+        fpvosDir = dir
+        fpvosWide = width == 10
+    }
+    @Synchronized override fun fpvosSet(mhz: Int, power: Int, standby: Int) = rec("fpvosSet", mhz, power, standby)
+    @Synchronized override fun fpvosMove(mhz: Int) = rec("fpvosMove", mhz)
+    @Synchronized override fun fpvosShare(share: Int) = rec("fpvosShare", share)
+    @Synchronized override fun fpvosMode(mode: String) = rec("fpvosMode", mode)
+    @Synchronized override fun fpvosNarrow(mhz: Int) = rec("fpvosNarrow", mhz)
+    @Synchronized override fun fpvosBind() {
+        rec("fpvosBind")
+        bindLeft = if (bindLeft > 0) 0 else 60
+    }
+
     @Synchronized override fun close() {
         rec("close")
         if (recBusy.isNotEmpty()) recordingEnds("cut")
@@ -548,6 +572,10 @@ class FakeEngine : Engine, Recorder {
             put("diversity", diversity); put("active", activeAntenna); put("switches", 0)
             put("snr_a", 24); put("snr_b", 19); put("snr_c", 26); put("b_share", 0)
             put("a_fade", 0); put("rescued", 0); put("coherence", 0)
+        })
+        if (isOpen && fpvosDir.isNotEmpty()) o.put("fpvos", JSONObject().apply {
+            put("state", fpvosState); put("mhz", 5839); put("live", fpvosLive); put("error", fpvosError)
+            put("can_bind", fpvosCanBind); put("bind_left", bindLeft)
         })
         o.put("test", testResult ?: JSONObject.NULL)
         o.put("pilots", JSONArray().apply {
