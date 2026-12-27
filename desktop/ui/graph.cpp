@@ -19,6 +19,10 @@ constexpr double kPickCarrierMhz = 10;  // a click this close to a carrier picks
 constexpr int kNameRows = 3, kWifiRows = 3;
 constexpr Type kName{12.5f, true}, kNamePlain{12.5f}, kScale{10.5f}, kWifiName{11, true}, kEmpty{13};
 constexpr Colour with_alpha(Colour c, int a) { return skin::alpha(c, a); }
+// An ELRS tick's narrowest (dp), and how long it takes to fade (s): BandPicture::kElrsTickMs
+constexpr float kElrsTickMin = 2, kElrsTickS = 3;
+// a Wi-Fi network's colour, or an ELRS link's
+Colour colour_of(const AirSignal &n) { return n.kind == SignalKind::Elrs ? skin::kElrs : skin::kWifi; }
 
 // What a box with round corners is `x` pixels from its left edge short of at its top and foot
 float corner_at(float x, float width, float radius) {
@@ -143,12 +147,16 @@ std::optional<Spot> Graph::draw(const Box &at) const {
   }
   // a network in use is tinted, with solid edges; one only heard of (how wide it goes in use is not known yet) fainter,
   // with dashed ones
-  for (const AirSignal &n : wifi) {
+  std::vector<AirSignal> named = wifi;
+  named.insert(named.end(), links.begin(), links.end());
+  std::stable_sort(named.begin(), named.end(),
+                   [](const AirSignal &a, const AirSignal &b) { return a.lo_mhz < b.lo_mhz; });
+  for (const AirSignal &n : named) {
     const float x0 = std::max(plot.x, x_of(n.lo_mhz)), x1 = std::min(plot.right(), x_of(n.hi_mhz));
-    span(x0, x1, with_alpha(skin::kWifi, n.active ? 30 : 14));
+    span(x0, x1, with_alpha(colour_of(n), n.active ? 30 : 14));
     for (const float x : {std::round(x0), std::round(x1) - 1}) {
       if (x < plot.x + radius || x > plot.right() - radius) continue;
-      const Colour c = with_alpha(skin::kWifi, n.active ? 130 : 90);
+      const Colour c = with_alpha(colour_of(n), n.active ? 130 : 90);
       const float w = std::max(std::floor(dp_exact(1)), 1.f);
       if (n.active) l->AddRectFilled({x, plot.y}, {x + w, plot.bottom()}, c);
       else
@@ -223,6 +231,17 @@ std::optional<Spot> Graph::draw(const Box &at) const {
       from = to + 1;
     }
   }
+  // Each channel an ELRS link was caught on: a tick up from the foot, a channel (1 MHz) wide or kElrsTickMin at least,
+  // fading over the seconds the radio keeps it. A link hopping over the whole band shows as a row of them.
+  if (spectrum)
+    for (const Spectrum::ElrsSeen &e : spectrum->elrs_seen) {
+      const float half = std::max(dp(kElrsTickMin) / 2, static_cast<float>(x_of(lo + 1) - x_of(lo)) * 0.4f);
+      const float x = x_of(e.mhz);
+      if (x - half < plot.x || x + half > plot.right()) continue;
+      const float fresh = 1 - std::clamp(e.age_s / kElrsTickS, 0.f, 1.f);
+      l->AddRectFilled({std::round(x - half), plot.bottom() - dp(14)}, {std::round(x + half), plot.bottom()},
+                       with_alpha(skin::kElrs, static_cast<int>(60 + 180 * fresh)));
+    }
   for (int db = 10; static_cast<float>(db) < top_db; db += 10) {  // (over it: a carrier at the edge hides none)
     const std::string words = tr(Txt::db, {db});
     const float base = std::round(y_of(static_cast<float>(db))) - dp(4), w = std::ceil(text_width(words, kScale));
@@ -232,21 +251,21 @@ std::optional<Spot> Graph::draw(const Box &at) const {
 
   // ---- the networks' names, over it ----
   std::vector<std::pair<float, float>> tags;
-  for (const AirSignal &n : wifi) {
+  for (const AirSignal &n : named) {
     const float half = std::ceil(text_width(n.label, kWifiName) / 2) + dp(7), least = plot.x + half + dp(4);
     const float mid = (x_of(std::max(n.lo_mhz, lo)) + x_of(std::min(n.hi_mhz, hi))) / 2;
     tags.push_back({std::clamp(mid, least, std::max(least, plot.right() - half - dp(4))), half});
   }
   const std::vector<int> tag_rows = label_rows(tags, dp(4), kWifiRows);
-  for (size_t i = 0; i < wifi.size(); i++) {
+  for (size_t i = 0; i < named.size(); i++) {
     const Box tag{std::round(tags[i].first - tags[i].second), plot.y + dp(6 + 20 * static_cast<float>(tag_rows[i])),
                   2 * tags[i].second, dp(17)};
     fill(tag, tag.h, with_alpha(skin::kPanel, 215));
-    text(tag, wifi[i].label, kWifiName, skin::kWifi, Align::Middle);
+    text(tag, named[i].label, kWifiName, colour_of(named[i]), Align::Middle);
   }
   outline(plot, skin::kTileRadius, skin::kStroke);
 
-  // ---- under it: the channels, and a frequency every 50 MHz ----
+  // ---- under it: the channels, and a frequency every 50 MHz (20 on a narrow span: 2.4 GHz's would have one) ----
   for (const Name &n : names) {
     const bool used = lit(n.marker), chosen = n.marker.mhz == chosen_mhz, picked = is_under(n.marker);
     const float base = plot.bottom() + dp(17 + 16 * static_cast<float>(n.row));
@@ -257,7 +276,8 @@ std::optional<Spot> Graph::draw(const Box &at) const {
     const Colour c = chosen ? skin::kOnLight : used ? skin::kAccent : picked ? skin::kText : skin::kText3;
     text_at(n.x, base, n.marker.name, used || chosen || picked ? kName : kNamePlain, c, Align::Middle);
   }
-  for (int mhz = (plan->span.lo + 49) / 50 * 50; mhz <= plan->span.hi; mhz += 50) {
+  const int every = plan->span.hi - plan->span.lo <= 150 ? 20 : 50;
+  for (int mhz = (plan->span.lo + every - 1) / every * every; mhz <= plan->span.hi; mhz += every) {
     const std::string words = std::to_string(mhz);
     const float x = x_of(mhz), half = text_width(words, kScale) / 2;
     if (x - half >= at.x && x + half <= at.right())

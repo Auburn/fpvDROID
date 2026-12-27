@@ -60,7 +60,7 @@ struct WatchInfo {
 };
 
 // What the radio has seen of the bands (Spectrum.kt).
-enum class SignalKind { Dji, Hdzero, HdzeroNarrow, Digital, Wifi };
+enum class SignalKind { Dji, Hdzero, HdzeroNarrow, Digital, Wifi, Elrs };
 struct Carrier {
   double mhz = 0, width_mhz = 0;
   float snr_db = 0;
@@ -81,6 +81,12 @@ struct Spectrum {
   double at_mhz = 0, at_width_mhz = 33;  // the stretch being swept now (0: none)
   int sweeps = 0;                        // passes done
   std::vector<AirSignal> signals;
+  struct ElrsSeen {
+    double mhz = 0;
+    float age_s = 0;  // since an ELRS link was last caught on this channel
+    bool operator==(const ElrsSeen &) const = default;
+  };
+  std::vector<ElrsSeen> elrs_seen;
   bool empty() const;
   bool operator==(const Spectrum &o) const;  // (what has not been seen is the same as itself, NaN or not)
 };
@@ -159,6 +165,7 @@ struct AppState {
   std::string stats;               // the figures at the foot of the Signal tab
   std::string usb_stop;            // ... and when the USB data last stopped for a picture or longer (UsbStops); "": never
   bool sweeping = false;           // the radio sweeps for the Spectrum tab: no picture meanwhile
+  bool usb2 = false;               // the adapter is open on USB 2: an ELRS sweep finds no link then
   std::optional<Spectrum> spectrum;
   std::optional<VideoStd> video_std;
   RecordState record;

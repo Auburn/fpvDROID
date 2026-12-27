@@ -25,7 +25,7 @@ namespace {
 constexpr const char *kDiversity[] = {"BEST", "COMBINE"};
 constexpr const char *kInfoDetail[] = {"NONE", "MINIMAL", "FULL"};
 constexpr const char *kRate[] = {"AUTO", "R40", "R20"};
-constexpr const char *kSystem[] = {"ANALOG", "DJI", "HDZERO"};
+constexpr const char *kSystem[] = {"ANALOG", "DJI", "HDZERO", "ELRS"};
 constexpr const char *kQuality[] = {"SPACE_SAVING", "BALANCED", "BEST", "CUSTOM"};
 
 // Every setting that is kept: v(key, the setting, what it may be). One list for writing and for reading.

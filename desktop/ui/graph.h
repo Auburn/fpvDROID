@@ -1,7 +1,7 @@
 // fpvDROID desktop: the Spectrum tab's graph: the spectrum over a plan's span, the plan's channels marked under it (in use:
-// lit; the one watched: white), the stretch being swept now shaded, and each Wi-Fi network a span of its own, named at the
-// top. The Android app's SpectrumView.kt, with what a mouse adds: the frequency and level under the pointer, and which
-// channel a click there would pick.
+// lit; the one watched: white), the stretch being swept now shaded, each Wi-Fi network and ELRS link a span of its own,
+// named at the top, and each channel an ELRS link was caught on a tick at the foot. The Android app's SpectrumView.kt,
+// with what a mouse adds: the frequency and level under the pointer, and which channel a click there would pick.
 #pragma once
 #include <optional>
 #include <string>
@@ -18,6 +18,7 @@ struct Graph {
   const Plan *plan = nullptr;
   std::vector<OnAir> air;              // on_air() of it, and wifi_in()
   std::vector<AirSignal> wifi;
+  std::vector<AirSignal> links;        // the ELRS links in the span: drawn as the networks are, in their own colour
   double chosen_mhz = 0;               // the channel being watched, if it is one of the plan's (0: none)
   double sweep_mhz = 0, sweep_width_mhz = 0;  // the stretch being swept now (0: none)
   std::string empty;                   // said in the middle while there is nothing to draw

@@ -1,5 +1,6 @@
-// fpvDROID desktop: the menu's Spectrum tab: whose channels are marked (an analog band, a DJI model, HDZero's band), the
-// graph (graph.h), Sweep, and a chip for each thing on the air and each Wi-Fi network. The Android app's SpectrumPage.kt.
+// fpvDROID desktop: the menu's Spectrum tab: whose channels are marked (an analog band, a DJI model, HDZero's band), or
+// ELRS at 2.4 GHz, the graph (graph.h), Sweep, and a chip for each thing on the air, each ELRS link and each Wi-Fi
+// network. The Android app's SpectrumPage.kt.
 // There the tab sweeps from when it is opened; here the picture beside the menu goes on until Sweep is pressed, and what
 // the last sweep saw stays up after it.
 #include <algorithm>
@@ -28,10 +29,11 @@ void SpectrumPage::draw(Context &c, const Box &at, float high) {
   Page p("spectrum", at, page_pad(at));
   const AppState &st = c.state;
   Head head;
-  head.systems = {tr(Txt::system_analog), tr(Txt::system_dji), tr(Txt::system_hdzero)};
+  head.systems = {tr(Txt::system_analog), tr(Txt::system_dji), tr(Txt::system_hdzero), tr(Txt::system_elrs)};
   head.system = static_cast<int>(c.s.spectrum_system);
   head.bands = c.s.spectrum_system == ChannelSystem::Dji      ? Head::Bands::Dji
                : c.s.spectrum_system == ChannelSystem::Hdzero ? Head::Bands::Hdzero
+               : c.s.spectrum_system == ChannelSystem::Elrs   ? Head::Bands::None
                                                               : Head::Bands::Analog;
   const Span before = plan_of(c.s).span;
   head.draw(p, c.s);
@@ -55,6 +57,7 @@ void SpectrumPage::draw(Context &c, const Box &at, float high) {
     g.spectrum = &_last;
     g.air = on_air(_last, plan, c.s.band);
     g.wifi = wifi_in(_last, plan.span);
+    g.links = signals_in(_last, plan.span, SignalKind::Elrs);
   }
   if (st.sweeping && st.spectrum) g.sweep_mhz = st.spectrum->at_mhz, g.sweep_width_mhz = st.spectrum->at_width_mhz;
   // the channel being watched, where the plan has it (one of DJI's is never watched)
@@ -79,11 +82,13 @@ void SpectrumPage::draw(Context &c, const Box &at, float high) {
     says = tr(Txt::spectrum_analog_only);
     wake(_digital_at + kDigitalS);
   } else if (st.radio_ready) {
-    if (st.scanning) says = tr(Txt::spectrum_waiting_scan);
+    // the ELRS finder needs the whole 40 MS/s stream, which USB 2 does not carry: no link would be found
+    if (st.usb2 && c.s.spectrum_system == ChannelSystem::Elrs) says = tr(Txt::elrs_needs_usb3);
+    else if (st.scanning) says = tr(Txt::spectrum_waiting_scan);
     else if (st.sweeping && (!live || st.spectrum->sweeps == 0) && g.air.empty())
       says = tr(Txt::spectrum_span, {plan.span.lo, plan.span.hi});
     else if (!st.sweeping && g.spectrum) says = tr(Txt::spectrum_last_sweep);
-    else if (!g.air.empty() || busy) says = tr(Txt::spectrum_in_use);
+    else if (!g.air.empty() || busy || !g.links.empty()) says = tr(Txt::spectrum_in_use);
     else if (!g.wifi.empty()) says = tr(Txt::spectrum_idle_wifi);
     else if (g.spectrum) says = tr(Txt::spectrum_no_signals);
   }
@@ -109,6 +114,14 @@ void SpectrumPage::draw(Context &c, const Box &at, float high) {
     if (chip("air" + std::to_string(n++), next(chip_width(name)), name, std::max(bars_for(a.carrier.snr_db), 1)))
       pick(c, a.spot);
     tooltip(tr(Txt::spectrum_pointer, {a.carrier.mhz, static_cast<double>(a.carrier.snr_db)}));
+  }
+  // an ELRS link: no picture either
+  for (const AirSignal &link : g.links) {
+    const std::string note = tr(Txt::elrs_hopping, {std::lround(link.lo_mhz), std::lround(link.hi_mhz)});
+    if (chip("elrs" + std::to_string(n++), next(chip_width(link.label, note)), link.label, 0, note,
+             skin::alpha(skin::kElrs, 150)))
+      _digital_at = now();
+    tooltip(tr(Txt::spectrum_span, {std::lround(link.lo_mhz), std::lround(link.hi_mhz)}));
   }
   for (const AirSignal &wifi : g.wifi) {
     const std::string note = tr(wifi.active ? Txt::wifi_in_use : Txt::wifi_idle);

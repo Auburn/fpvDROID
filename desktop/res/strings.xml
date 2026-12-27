@@ -52,6 +52,7 @@
     <!-- ======================================================================== the status -->
     <string name="status_no_adapter_detail">Plug the Wi-Fi adapter into a USB 3 port.</string>
     <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it into a USB 3 port. If it is USB 2 again, the port, the cable or a hub does not carry USB 3.</string>
+    <string name="elrs_needs_usb3">Finding ELRS needs USB 3. Unplug the adapter and plug it into a USB 3 port. If it is USB 2 again, the port, the cable or a hub does not carry USB 3.</string>
     <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it into a USB 3 port. If it is USB 2 again, the port, the cable or a hub does not carry USB 3.</string>
     <string name="overload_advice">The computer can\'t keep up. Turn off Noise filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
     <string name="hdzero_overload_advice">The computer can\'t keep up with HDZero. Set Diversity to Best.</string>

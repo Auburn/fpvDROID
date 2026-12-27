@@ -483,14 +483,14 @@ void the_spectrum_tab() {
   d.segment("band", 5, 6);
   SAME(d.took(), Calls{"span"});
   CHECK(!d.find("air0") && !d.find("wifi3"));
-  d.segment("system", 1, 3);
+  d.segment("system", 1, 4);
   SAME(d.s().spectrum_system, ChannelSystem::Dji);
   SAME(d.took(), Calls{"span"});
   d.segment("DJI", 2, 3);
   SAME(d.s().dji_model, 2);
   graph_at(5768, 0.5f);
   SAME(d.took(), Calls{});  // (a DJI channel)
-  d.segment("system", 2, 3);
+  d.segment("system", 2, 4);
   SAME(d.took(), Calls{"span"});  // (the Lowband again)
   d.segment("HDZero band", 0, 2);
   SAME(d.s().band, 'R');
@@ -506,6 +506,33 @@ void the_spectrum_tab() {
   d.settle(1);
   SAME(d.took(), Calls{});
   CHECK(d.host.wanted_at() == Core::kNever);
+
+  // ELRS: 2.4 GHz, with no band to pick; its link a chip, and nothing there is to be watched
+  d.segment("system", 3, 4);
+  SAME(d.s().spectrum_system, ChannelSystem::Elrs);
+  SAME(plan_of(d.s()).span, kElrsSpan);
+  SAME(d.took(), Calls{"span"});
+  CHECK(!d.find("band") && !d.find("HDZero band") && !d.find("DJI"));
+  Spectrum elrs;
+  elrs.first_mhz = 2390, elrs.bin_mhz = 0.5;
+  elrs.db.assign(200, 4.f);
+  elrs.db[100] = 25;  // 2440: a packet caught there
+  elrs.carriers = {{2440, 2, 25}};
+  elrs.signals = {{2399.9, 2479.9, SignalKind::Elrs, "ELRS 250 Hz", true}};
+  elrs.elrs_seen = {{2405.4, 0.2f}, {2440.4, 2.5f}};
+  d.state.spectrum = elrs;
+  d.settle();
+  CHECK(d.find("elrs1"));
+  const int watched = d.s().channel_mhz;
+  const Core::Control at = *d.find("graph");
+  d.press_at(at.x + static_cast<float>((2440 - 2397) / 86.) * at.w, at.y + at.h / 2);
+  d.click("elrs1");  // (air0: the carrier at 2440)
+  d.click("air0");
+  SAME(d.took(), Calls{});
+  SAME(d.s().channel_mhz, watched);
+  d.state.usb2 = true;  // (the tab says ELRS needs USB 3)
+  d.settle();
+  CHECK(d.find("elrs1"));
 }
 
 void labels_in_rows() {

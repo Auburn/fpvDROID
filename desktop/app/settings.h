@@ -13,7 +13,7 @@ namespace kp::desk {
 enum class DiversityChoice { Best, Combine };        // in the Signal tab's order; the radio's codes: 2, 1
 enum class InfoDetail { None, Minimal, Full };
 enum class RateChoice { Auto, R40, R20 };
-enum class ChannelSystem { Analog, Dji, Hdzero };
+enum class ChannelSystem { Analog, Dji, Hdzero, Elrs };  // (Elrs: the Spectrum tab's alone)
 enum class DvrQuality { Low, Balanced, Best, Custom };
 
 struct Settings {

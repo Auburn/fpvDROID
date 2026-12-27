@@ -414,7 +414,7 @@ void the_keys_and_defaults_are_the_android_apps() {
   for (const auto d : {InfoDetail::None, InfoDetail::Minimal, InfoDetail::Full})
     names.push_back(kept_as([d](Settings &s) { s.info_detail = d; }, "info_detail"));
   const std::string plans = read_file(std::string(kKotlin) + "Plans.kt");
-  for (const auto c : {ChannelSystem::Analog, ChannelSystem::Dji, ChannelSystem::Hdzero})
+  for (const auto c : {ChannelSystem::Analog, ChannelSystem::Dji, ChannelSystem::Hdzero, ChannelSystem::Elrs})
     names.push_back(kept_as([c](Settings &s) { s.spectrum_system = c; }, "spectrum_marks"));
   for (const auto q : {DvrQuality::Low, DvrQuality::Balanced, DvrQuality::Best, DvrQuality::Custom})
     names.push_back(kept_as([q](Settings &s) { s.dvr_quality = q; }, "dvr_quality"));

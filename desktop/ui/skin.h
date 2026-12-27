@@ -44,6 +44,7 @@ inline constexpr Colour kLight = white(236);  // a chosen tile, a picker's thumb
 inline constexpr Colour kWarn = rgba(255, 182, 72);
 inline constexpr Colour kError = rgba(255, 112, 112);
 inline constexpr Colour kWifi = rgba(150, 160, 255);  // a Wi-Fi network on the Spectrum tab
+inline constexpr Colour kElrs = rgba(255, 150, 210);  // an ELRS link there, and the channels it was caught on
 inline constexpr Colour kOnPicture = rgba(10, 12, 15, 150);  // the surface of a control over the live picture
 inline constexpr Colour kOnPictureStroke = white(70);
 
