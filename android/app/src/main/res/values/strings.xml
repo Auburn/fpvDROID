@@ -490,6 +490,8 @@
     <string name="link_too_long">Taking too long.</string>
     <string name="link_no_start">The radio didn\'t start.</string>
     <string name="link_gone_after_switch">No adapter after the switch to USB 3. Unplug it and plug it back in.</string>
+    <!-- the same, where the next plug-in leaves the switch out -->
+    <string name="link_gone_after_switch_usb2_next">No adapter after the switch to USB 3. Unplug it and plug it back in to use it on USB 2.</string>
     <string name="link_not_answering">The adapter stopped answering.</string>
     <string name="link_radio_stopped">The radio stopped.</string>
     <string name="link_no_data">The adapter stopped sending data.</string>

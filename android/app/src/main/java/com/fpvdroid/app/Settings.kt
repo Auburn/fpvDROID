@@ -140,6 +140,8 @@ class Settings(private val prefs: SharedPreferences) {
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
+    /** The adapter has run at USB 3 on this phone, with whatever cable: one that then goes missing in a switch is a one-off. */
+    var usb3Reached by pref("usb3_reached", false)
     // the newest release not to be told of again (UpdatePopup), as a versionCode (0: none)
     var updateSkipped by pref("update_skipped", 0)
 

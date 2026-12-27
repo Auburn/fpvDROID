@@ -155,7 +155,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         updates.check { !menu.pictureFull }   // (as it is behind an open menu while a View slider is held)
         dvr.findEncoders()
         matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
-        link = UsbLink(this, engine, this)
+        link = UsbLink(this, engine, settings, this)
         handleIntent(intent)
         link.start()
     }

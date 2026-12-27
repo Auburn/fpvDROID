@@ -215,6 +215,9 @@ there is something to report.
   at the full frame rate but in black and white, Scan for analog only, and the Spectrum tab. HDZero does not fit through
   USB 2. On-screen text can lose some of its white, more so on a weak signal. The adapter tries for USB 3 again when it
   is unplugged and plugged back in.
+- On some phones the adapter never comes back from the switch to USB 3. If yours has never had it at USB 3, the app says so
+  and leaves the switch out the next time you plug the adapter in, so it runs on USB 2. The time after that it tries for
+  USB 3 again.
 - Some phones' USB 2 is too slow for any picture. The app then stops and says how fast the link is, rather than starting
   the radio over and over.
 - If the radio does not start, or stops sending data, the app starts it again on the channel it was on.

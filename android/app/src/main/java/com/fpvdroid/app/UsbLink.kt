@@ -40,7 +40,7 @@ internal fun usbFilterIds(res: Resources): Set<Pair<Int, Int>> = buildSet {
  * All of it runs on the main thread except the native calls that block (open, close, the USB 3 switch), which
  * go through one worker thread, in order.
  */
-class UsbLink(context: Context, private val engine: Engine, private val events: Events) {
+class UsbLink(context: Context, private val engine: Engine, private val settings: Settings, private val events: Events) {
     private val ctx: Context = context.applicationContext   // receivers and the USB service outlive no activity
     interface Events {
         /** [state] or [message] changed. */
@@ -91,7 +91,10 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     private var runningSince = 0L
     /** The device a permission request is out for (no second request, and no second dialog, while it is). */
     private var askedFor: String? = null
-    /** How often the adapter now plugged in has been asked for USB 3 (it re-enumerates each time). */
+    /**
+     * How often the adapter now plugged in has been asked for USB 3 (it re-enumerates each time). One that went for it
+     * and has not come back ([switchWatch]) keeps its count when it is plugged in again.
+     */
     private var switchRequests = 0
     private var switchDeadline = 0L
     /**
@@ -253,11 +256,16 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             if (sw.startsWith("requested")) {
                 // the adapter drops off the bus and comes back as SuperSpeed: a new device, a new permission
                 ui.post {
-                    if (gen != generation) return@post
+                    // Android may tell of its leaving before the call is back (a Galaxy S24 FE, one time in ten), which
+                    // then read as an unplugging: it is waited for all the same
+                    val left = started && state == State.NO_ADAPTER && plugged() == null
+                    if (gen != generation && !left) return@post
                     switchRequests++
-                    generation++
-                    c.close()
-                    conn = null
+                    if (!left) {   // (else it has been given up, connection and all)
+                        generation++
+                        c.close()
+                        conn = null
+                    }
                     switchDeadline = SystemClock.elapsedRealtime() + SWITCH_WAIT_MS
                     awaitSwitch()
                 }
@@ -273,6 +281,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                     err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
                     else -> {
                         usb2 = slow
+                        if (!slow) settings.usb3Reached = true
                         // failures is not forgotten yet: a radio that opens and then never streams is still failing
                         lastBanks = -1
                         banksMovedAt = SystemClock.elapsedRealtime()
@@ -327,7 +336,11 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         ui.postDelayed(switchWatch, 1000)
     }
 
-    /** While the adapter re-enumerates: open it as soon as it is back; say so if it never comes. */
+    /**
+     * While the adapter re-enumerates: open it as soon as it is back; say so if it never comes. A phone that has never had
+     * it at USB 3 would most likely lose it the same way again (a Galaxy S24 FE does every time): there it is not asked at
+     * the next plug-in, and runs on USB 2. The plug-in after that asks afresh.
+     */
     private val switchWatch = object : Runnable {
         override fun run() {
             if (state != State.SWITCHING) return
@@ -337,7 +350,12 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             }
             if (SystemClock.elapsedRealtime() >= switchDeadline) {
                 switchDeadline = 0
-                set(State.FAILED, ctx.getString(R.string.link_gone_after_switch))
+                if (!settings.usb3Reached) switchRequests = MAX_SWITCH_REQUESTS
+                val usb2Next = switchRequests >= MAX_SWITCH_REQUESTS
+                engine.log("link: the adapter did not come back from the switch to USB 3" +
+                    if (usb2Next) ": not asked for it at the next plug-in" else "")
+                set(State.FAILED, ctx.getString(
+                    if (usb2Next) R.string.link_gone_after_switch_usb2_next else R.string.link_gone_after_switch))
                 return
             }
             ui.postDelayed(this, 1000)

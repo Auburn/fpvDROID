@@ -490,12 +490,133 @@ class UsbLinkScenariosTest : AppHarness() {
         assertEquals("Adapter problem", headline)
         assertEquals("Try again", action)
 
-        // it is there after all (no broadcast came): the tap on the status opens it
+        // it is there after all (no broadcast came): the tap on the status opens it, asked for USB 3 again
         plug(adapter(), broadcast = false)
         tapStatus()
         assertEquals(State.RUNNING, link.state)
         assertEquals(1, fake.count("open"))
+        assertEquals(2, fake.count("usb3Switch"))
         assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+    }
+
+    /** Plugged in at USB 2 with every switch to USB 3 losing the adapter, as on a Galaxy S24 FE (issue 218). */
+    private fun aPhoneThatLosesTheAdapterInTheSwitch() {
+        saveChannel(5760, 'F')
+        fake.superspeed = false
+        fake.switchResult = "requested"
+    }
+
+    /** The adapter in hand is gone for the switch, and does not come back. */
+    private fun lostInTheSwitch(d: android.hardware.usb.UsbDevice) {
+        assertEquals(State.SWITCHING, link.state)
+        unplug(d)
+        settle()
+        advance(14500)
+        assertEquals(State.FAILED, link.state)
+    }
+
+    @Test
+    fun anAdapterLostInTheSwitchRunsOnUsb2AtTheNextPlugInAndIsAskedAgainAtTheOneAfter() {
+        aPhoneThatLosesTheAdapterInTheSwitch()
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        for (round in 1..3) {
+            lostInTheSwitch(d)
+            assertEquals(str(R.string.link_gone_after_switch_usb2_next), link.message)
+            val asked = fake.count("usb3Switch")
+            assertEquals("round $round", round, asked)
+            d = adapter()
+            plug(d)
+            assertEquals("round $round: as it is", State.RUNNING, link.state)
+            assertTrue(link.usb2)
+            assertEquals("not asked", asked, fake.count("usb3Switch"))
+            assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+            unplug(d)
+            settle()
+            assertEquals(State.NO_ADAPTER, link.state)
+            d = adapter()
+            plug(d)   // the fault may be gone: another cable, a system update
+        }
+    }
+
+    @Test
+    fun aPhoneThatHasHadUsb3IsAskedForItAgainAfterALossInTheSwitch() {
+        saveChannel(5760, 'F')
+        var d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        assertEquals(State.RUNNING, link.state)
+        assertFalse(link.usb2)
+        unplug(d)
+        settle()
+
+        aPhoneThatLosesTheAdapterInTheSwitch()
+        val asked = fake.count("usb3Switch")
+        for ((times, says) in listOf(1 to R.string.link_gone_after_switch, 2 to R.string.link_gone_after_switch_usb2_next)) {
+            d = adapter()
+            plug(d)
+            assertEquals(asked + times, fake.count("usb3Switch"))
+            lostInTheSwitch(d)
+            assertEquals(str(says), link.message)
+        }
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertTrue(link.usb2)
+        assertEquals(asked + 2, fake.count("usb3Switch"))
+    }
+
+    /** Asked for USB 3, with Android telling of the adapter's leaving before the call is back. */
+    private fun leavesBeforeTheCallIsBack() {
+        fake.holdSwitch()
+        val d = adapter()
+        plug(d, broadcast = false)
+        launch(holdOpen = true)
+        assertEquals(State.OPENING, link.state)
+        val end = System.nanoTime() + 5_000_000_000
+        while (fake.count("usb3Switch") == 0 && System.nanoTime() < end) Thread.sleep(1)
+        assertEquals(1, fake.count("usb3Switch"))
+        unplug(d)
+        assertEquals(State.NO_ADAPTER, link.state)
+        fake.letSwitchReturn()
+        fake.release()
+        settle()
+    }
+
+    @Test
+    fun anAdapterGoneBeforeTheSwitchCallIsBackIsWaitedForAllTheSame() {
+        saveChannel(5760, 'F')
+        fake.switchResults += "requested"
+        leavesBeforeTheCallIsBack()
+        assertEquals(State.SWITCHING, link.state)
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(1, fake.count("open"))
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+    }
+
+    @Test
+    fun anAdapterGoneBeforeTheSwitchCallIsBackAndLostRunsOnUsb2AtTheNextPlugIn() {
+        aPhoneThatLosesTheAdapterInTheSwitch()
+        leavesBeforeTheCallIsBack()
+        assertEquals(State.SWITCHING, link.state)
+        advance(14500)
+        assertEquals(State.FAILED, link.state)
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(1, fake.count("usb3Switch"))
+    }
+
+    /** Pulled out in the middle of the call, which then fails: that is an unplugging. */
+    @Test
+    fun anAdapterPulledOutDuringTheSwitchCallIsAnUnplugging() {
+        saveChannel(5760, 'F')
+        fake.switchResults += "failed: LIBUSB_ERROR_NO_DEVICE"
+        fake.openResults += "no device"
+        leavesBeforeTheCallIsBack()
+        assertEquals(State.NO_ADAPTER, link.state)
+        advance(20000)
+        assertEquals(State.NO_ADAPTER, link.state)
     }
 
     @Test

@@ -332,10 +332,12 @@ void the_keys_and_defaults_are_the_android_apps() {
   const auto prefs = kotlin_prefs(kt);
   CHECK(prefs.size() > 30);
   // What the desktop leaves out: it has no microphone in its clips, no goggles, leaves the monitor's brightness alone,
-  // and its refresh rate to the system.
+  // and its refresh rate to the system, has no button for the IQ capture over the full-screen picture, and does not go by
+  // whether the adapter has been at USB 3 before.
   const std::set<std::string> left_out = {"dvr_mic",        "goggles",      "goggles_scale",
                                           "eye_spacing",    "eye_offset_x", "eye_offset_y",
-                                          "brightness_set", "brightness",   "max_screen_hz"};
+                                          "brightness_set", "brightness",   "max_screen_hz",
+                                          "capture_button", "usb3_reached"};
   // What it has besides.
   const std::set<std::string> own = {"dvr_folder", "dvr_keep_folder", "adapter",   "menu_open",  "menu_width", "window_x",
                                      "window_y",   "window_w",        "window_h",  "maximized",  "fullscreen", "tab"};
