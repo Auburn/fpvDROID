@@ -1,7 +1,7 @@
-// fpvDROID desktop: an MP4 in fragments of H.265 pictures, written here as the encoder hands them over: Windows' own
-// writer of fragments takes H.264 alone, and an ordinary MP4 is nothing until its last write. A header that only
-// describes the track, then the pictures, a third of a second at a time: what is in the file is a clip at any moment,
-// and mp4_made_whole() (clip_file.h) makes the ordinary MP4 of it.
+// fpvDROID desktop: an MP4 in fragments, of H.265 or H.264 pictures, written here as the encoder hands them over:
+// Windows' own writer of fragments takes H.264 alone, and an ordinary MP4 is nothing until its last write. A header that
+// only describes the track, then the pictures, a third of a second at a time: what is in the file is a clip at any
+// moment, and mp4_made_whole() (clip_file.h) makes the ordinary MP4 of it.
 #pragma once
 #include <cstddef>
 #include <cstdint>

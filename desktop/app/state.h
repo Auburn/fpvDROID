@@ -144,7 +144,6 @@ struct AdapterChoice {
   bool operator==(const AdapterChoice &) const = default;
 };
 
-// All of it, at one poll.
 enum class Codec { H264, H265 };
 constexpr const char *name_of(Codec c) { return c == Codec::H265 ? "H.265" : "H.264"; }
 
@@ -155,6 +154,7 @@ struct ClipEncoder {
   bool operator==(const ClipEncoder &) const = default;
 };
 
+// All of it, at one poll.
 struct AppState {
   Tone tone = Tone::Idle;
   std::string headline;            // short: "Scanning", "R4 · 5769 MHz"
