@@ -111,6 +111,27 @@ static std::optional<ElrsLink> watch(const Air &air) {
   return l;
 }
 
+// ... handed on as a 2.4 GHz sweep would (radio.cpp, handle_sweep_elrs): 150 ms of the stream a step, the step's first
+// 12 ms and the retune between steps (~40 ms, more on the first) not handed on.
+static std::optional<ElrsLink> watch_steps(const Air &air) {
+  ElrsWatch w;
+  const size_t step = static_cast<size_t>(0.15 * kFs), skip = static_cast<size_t>(0.052 * kFs),
+               bank = 8192;
+  for (size_t at = skip; at + step <= air.x.size(); at += step + skip)
+    for (size_t i = at; i < at + step; i += bank)
+      w.add(air.x.data() + i, bank, kFs, kCentre, kSpan, i * 1e6 / kFs);
+  if (std::getenv("KP_ELRS_BURSTS"))
+    for (const ElrsBurst &b : w.bursts())
+      std::fprintf(stderr, "    %.2f ms %.2f MHz %.0f us %.1f dB\n", b.t_us / 1e3, b.mhz, b.dur_us, b.peak_db);
+  const auto l = w.link();
+  if (l)
+    std::fprintf(stderr, "  in steps: ELRS %.1f Hz, packets %.0f us, %d a hop, %d channels %.1f-%.1f MHz\n", l->rate_hz,
+                 l->packet_us, l->packets_per_hop, l->channels, l->lo_mhz, l->hi_mhz);
+  else
+    std::fprintf(stderr, "  in steps: no ELRS (%zu bursts)\n", w.bursts().size());
+  return l;
+}
+
 static void expect(const std::optional<ElrsLink> &l, double rate_hz, int per_hop) {
   CHECK(l.has_value());
   if (!l) return;
@@ -118,6 +139,14 @@ static void expect(const std::optional<ElrsLink> &l, double rate_hz, int per_hop
   CHECK(l->packets_per_hop == per_hop);
   CHECK(l->channels >= 5);
   CHECK(l->lo_mhz >= kElrsGridMhz && l->hi_mhz <= kElrsGridMhz + 79);
+  // the channels it was seen on: grid channels, in order, within lo..hi, most of those counted
+  CHECK(int(l->seen_mhz.size()) >= 3 && int(l->seen_mhz.size()) <= l->channels);
+  for (size_t i = 0; i < l->seen_mhz.size(); i++) {
+    const double m = l->seen_mhz[i];
+    CHECK(std::fabs(m - kElrsGridMhz - std::round(m - kElrsGridMhz)) < 1e-6);
+    CHECK(m >= l->lo_mhz && m <= l->hi_mhz);
+    if (i) CHECK(m > l->seen_mhz[i - 1]);
+  }
 }
 
 // ---------------------------------------------------------------------------------------- links
@@ -126,6 +155,27 @@ static void rate_250() {
   Air air(1.5);
   elrs(air, Link{});
   expect(watch(air), 250, 4);
+}
+// ... in a sweep's steps of 150 ms
+static void rate_250_in_steps() {
+  Air air(2);
+  elrs(air, Link{});
+  expect(watch_steps(air), 250, 4);
+}
+// The transmitter turned off: the bursts of the last 2 s still say there was a link, but it is not on the air now.
+static void switched_off() {
+  Air air(1.5), quiet(0.5);
+  elrs(air, Link{});
+  ElrsWatch w;
+  const size_t chunk = static_cast<size_t>(0.01 * kFs);
+  for (size_t i = 0; i < air.x.size(); i += chunk)
+    w.add(air.x.data() + i, std::min(chunk, air.x.size() - i), kFs, kCentre, kSpan, i * 1e6 / kFs);
+  CHECK(w.link().has_value());
+  for (size_t i = 0; i < quiet.x.size(); i += chunk)
+    w.add(quiet.x.data() + i, std::min(chunk, quiet.x.size() - i), kFs, kCentre, kSpan,
+          (air.x.size() + i) * 1e6 / kFs);
+  CHECK(!w.bursts().empty());  // its bursts are still kept ...
+  CHECK(!w.link().has_value());  // ... but say nothing of now
 }
 // 500 Hz: SF5 (~39 us chirps), ~1.6 ms packets every 2 ms.
 static void rate_500() {
@@ -179,6 +229,20 @@ static void no_hops() {
   }
   for (double t = 0; t < 1.5; t += 4e-3) lora(air, 2433.4, t, 6, 43, Air::amp(30, kBw));
   CHECK(!watch(air));
+  CHECK(!watch_steps(air));
+}
+// Three dongles like the recording's, but on channels of the ELRS grid and every 4 ms, as a 250 Hz link sends: all
+// that ELRS is but for the hops, seen in a sweep's steps.
+static void dongles_in_steps() {
+  Air air(2);
+  const double a = Air::amp(30, 1e6);
+  const struct {
+    double mhz, phase_s;
+  } d[] = {{2448.4, 0}, {2430.4, 1.3e-3}, {2455.4, 2.6e-3}};
+  for (const auto &x : d)
+    for (double t = x.phase_s; t < 2; t += 4e-3) lora(air, x.mhz, t, 6, 4, a);  // 315 us
+  CHECK(!watch(air));
+  CHECK(!watch_steps(air));
 }
 // Bluetooth: ~1 MHz of GFSK for 366 us of each 625 us slot, a new channel of 2402 + n MHz every slot.
 static void bluetooth() {
@@ -208,9 +272,10 @@ static void off_grid() {
 }
 
 int main(int argc, char **argv) {
-  static const TestCase cases[] = {KP_CASE(rate_250), KP_CASE(rate_500),   KP_CASE(rate_50),
-                                   KP_CASE(weak),     KP_CASE(gain_steps), KP_CASE(noise_only),
-                                   KP_CASE(no_hops),  KP_CASE(bluetooth),  KP_CASE(off_grid)};
+  static const TestCase cases[] = {KP_CASE(rate_250),  KP_CASE(rate_250_in_steps), KP_CASE(switched_off),
+                                   KP_CASE(rate_500),  KP_CASE(rate_50),           KP_CASE(weak),
+                                   KP_CASE(gain_steps), KP_CASE(noise_only),       KP_CASE(no_hops),
+                                   KP_CASE(dongles_in_steps), KP_CASE(bluetooth),  KP_CASE(off_grid)};
   run_cases(cases, argc, argv);
   if (g_failed) std::fprintf(stderr, "%d checks failed\n", g_failed);
   return g_failed ? 1 : 0;

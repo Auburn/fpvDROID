@@ -710,7 +710,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (info == null) figures.clear()
         val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
-            locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
+            locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP, usb2 = st.open && !st.usb3,
             videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),

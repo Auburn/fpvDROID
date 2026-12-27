@@ -45,6 +45,7 @@ object Skin {
     val WARN = Color.rgb(255, 182, 72)
     val ERROR = Color.rgb(255, 112, 112)
     val WIFI = Color.rgb(150, 160, 255)   // a Wi-Fi network on the Spectrum tab
+    val ELRS = Color.rgb(255, 150, 210)   // an ELRS link on the Spectrum tab
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val REGULAR: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 

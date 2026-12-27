@@ -146,11 +146,11 @@ public:
   // which a test for NaN may be compiled away.)
   static constexpr float kNone = -1000.f;
 
-  BandMap(double lo_hz, double hi_hz, double bin_hz);
+  BandMap(double lo_hz, double hi_hz, double bin_hz, float new_weight = 0.5f);
   // One retune's spectrum through smooth_db (Psd::db(): fftshifted, fs wide, centred on the hardware centre
   // centre_hz). Its bins within +-use_hz of the centre go in, all but the DC point's (kDcNotchHz), the chip's passband
   // taken out at 40 MS/s (bw40_passband_db). A bin already seen in the last few seconds is averaged with the new
-  // value, so a burst of Wi-Fi does not flicker.
+  // value, so a burst of Wi-Fi does not flicker: the new one weighs new_weight (BandMap's), the old the rest.
   void add(const std::vector<float> &smoothed, double fs, double centre_hz, double use_hz, int64_t now_ms);
   // Bins in lo..hi last seen before older_than_ms are forgotten.
   void forget(double lo_hz, double hi_hz, int64_t older_than_ms) { _bins.forget(lo_hz, hi_hz, older_than_ms); }
@@ -162,6 +162,7 @@ public:
 private:
   TimedBins _bins;
   std::vector<float> _db;  // a bin's level, while it is written
+  float _w;
 };
 
 // Something on the air in a BandMap picture: a run at least 2 MHz wide standing 6 dB over the floor (dips under

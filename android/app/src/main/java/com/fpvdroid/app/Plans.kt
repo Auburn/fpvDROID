@@ -23,7 +23,9 @@ data class Spot(val mhz: Double, val marker: Marker?, val channel: Channel?, val
 }
 
 /** Whose channels the Spectrum tab marks: an analog band's, DJI's (one of its models) or HDZero's. [label]: a string resource. */
-enum class ChannelSystem(val label: Int) { ANALOG(R.string.system_analog), DJI(R.string.system_dji), HDZERO(R.string.system_hdzero) }
+enum class ChannelSystem(val label: Int) {
+    ANALOG(R.string.system_analog), DJI(R.string.system_dji), HDZERO(R.string.system_hdzero), ELRS(R.string.system_elrs)
+}
 
 /**
  * HDZero's two bands, the only channels its VTX offers, as its goggles pick between them ("HDZero Band") and name
@@ -97,6 +99,14 @@ object Plans {
     val LOW_SPAN = 5340 to 5640
     val MAIN_SPAN = 5635 to 5955
 
+    /**
+     * ExpressLRS at 2.4 GHz, which the radio sweeps for a link (native/dsp/elrs.h): its channels are 2400.4 + n MHz,
+     * 80 of them, a link hopping over all of them, so none is marked. The span leaves 3 MHz past the end channels, so
+     * that their ticks do not run into the edges and the band is seen to end there.
+     */
+    val ELRS_SPAN = 2397 to 2483
+    val elrs = Plan("ELRS 2.4 GHz", emptyList(), analog = false, span = ELRS_SPAN)
+
     /** The span [band]'s channels are swept in. */
     fun span(band: Char) = if (band == 'L') LOW_SPAN else MAIN_SPAN
 
@@ -130,5 +140,6 @@ object Plans {
         ChannelSystem.ANALOG -> analog(s.band)
         ChannelSystem.DJI -> dji[s.djiModel.coerceIn(dji.indices)]
         ChannelSystem.HDZERO -> HdzBand.of(s.band).plan
+        ChannelSystem.ELRS -> elrs
     }
 }

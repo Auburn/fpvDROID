@@ -39,15 +39,21 @@ constexpr double kMaxBurstUs = 30e3;
 constexpr int kMinOfLength = 6;
 constexpr double kLengthTol = 1.5;
 // A dwell: bursts within kJoinMhz of one another on one channel, each no more than kDwellGapUs after the one before.
-// ELRS stays on a channel some 16 to 40 ms and comes back to it long after; a dwell that spans more than kSteadyUs is
-// something that never hops (the 2448 MHz dongle of the recording) and says nothing about a link.
-constexpr double kDwellGapUs = 45e3, kSteadyUs = 150e3;
+// ELRS stays on a channel some 16 to 40 ms (4 packets at 250 Hz, 2 at 50 Hz) and comes back to it long after; a dwell
+// that spans more than kSteadyUs is something that never hops (the 2448 MHz dongle of the recording) and says nothing
+// about a link. Not much more than a link's longest: a sweep's step at 2.4 GHz looks 150 ms, and a dongle seen in it
+// is a dwell of no more than that.
+constexpr double kDwellGapUs = 45e3, kSteadyUs = 60e3;
 // The period: the bursts of a dwell one after another are a whole number of periods apart (1 to kMaxMultiple: packets
 // can be missed), within kPeriodTol of it, for kRegularShare of the intervals or more. Between kMinPeriodUs (1000 Hz)
 // and kMaxPeriodUs (40 Hz).
 constexpr int kMinIntervals = 4, kMaxMultiple = 4;
 constexpr double kPeriodTol = 0.05, kRegularShare = 0.7;
 constexpr double kMinPeriodUs = 0.9e3, kMaxPeriodUs = 25e3;
+// ... and one of ELRS's packet rates at 2.4 GHz (its LoRa, FLRC and DVDA modes: D250 and D500 send at 250 and 500 Hz),
+// within kRateTol. The dongle of the recording sends every 8 ms, 125 Hz, which is none.
+constexpr double kRatesHz[] = {50, 100, 150, 250, 1000.0 / 3, 500, 1000};
+constexpr double kRateTol = 0.03;
 // A link hops: kMinChannels channels or more among its dwells of two bursts or more, kGridShare of them within
 // kGridTolMhz of the ELRS grid. Bluetooth's grid (2402 + n MHz) lies 0.4 MHz from it.
 constexpr int kMinDwells = 3, kMinChannels = 3;
@@ -199,7 +205,7 @@ void ElrsWatch::close(const Open &o) {
   const double slice_us = kSliceFrames * kN * 1e6 / _fs;
   const double dur = o.last_us + slice_us - o.t0_us;
   if (o.slices < kMinSlices || dur > kMaxBurstUs) return;
-  ElrsBurst b{o.t0_us, dur, o.fsum / o.wsum, o.peak};
+  ElrsBurst b{o.t0_us, dur, o.fsum / o.wsum, o.peak, int(std::lround(dur / slice_us))};
   // kept in the order they began
   auto at = std::upper_bound(_bursts.begin(), _bursts.end(), b.t_us,
                              [](double t, const ElrsBurst &x) { return t < x.t_us; });
@@ -211,16 +217,32 @@ void ElrsWatch::close_all() {
   _open.clear();
 }
 
-std::optional<ElrsLink> ElrsWatch::link() const { return find_elrs(_bursts); }
+std::optional<ElrsLink> ElrsWatch::link() const {
+  std::optional<ElrsLink> l = find_elrs(_bursts);
+  if (!l) return l;
+  ElrsLink fresh = *l;
+  fresh.seen_mhz.clear();
+  fresh.seen_us.clear();
+  for (size_t i = 0; i < l->seen_mhz.size(); i++)
+    if (l->seen_us[i] >= _next_us - kFreshUs) {
+      fresh.seen_mhz.push_back(l->seen_mhz[i]);
+      fresh.seen_us.push_back(l->seen_us[i]);
+    }
+  if (fresh.seen_mhz.empty()) return std::nullopt;
+  return fresh;
+}
 
 // ---------------------------------------------------------------------------------------- find_elrs
 
 namespace {
-std::optional<ElrsLink> link_of(const std::vector<const ElrsBurst *> &bursts) {
-  struct Dwell {
-    double mhz, last_us;
-    std::vector<const ElrsBurst *> b;
-  };
+struct Dwell {
+  double mhz, last_us;
+  std::vector<const ElrsBurst *> b;
+  // on one channel for longer than a link stays there
+  bool steady() const { return b.back()->t_us - b.front()->t_us > kSteadyUs; }
+};
+
+std::vector<Dwell> dwells_of(const std::vector<const ElrsBurst *> &bursts) {
   std::vector<Dwell> dwells;
   for (const ElrsBurst *b : bursts) {
     Dwell *d = nullptr;
@@ -233,11 +255,16 @@ std::optional<ElrsLink> link_of(const std::vector<const ElrsBurst *> &bursts) {
     d->b.push_back(b);
     d->last_us = b->t_us;
   }
+  return dwells;
+}
+
+std::optional<ElrsLink> link_of(const std::vector<const ElrsBurst *> &bursts) {
+  const std::vector<Dwell> dwells = dwells_of(bursts);
   // the dwells of two bursts or more, of something that hops
   std::vector<const Dwell *> used;
   std::vector<double> gaps;
   for (const Dwell &d : dwells) {
-    if (d.b.size() < 2 || d.b.back()->t_us - d.b.front()->t_us > kSteadyUs) continue;
+    if (d.b.size() < 2 || d.steady()) continue;
     used.push_back(&d);
     for (size_t i = 1; i < d.b.size(); i++) gaps.push_back(d.b[i]->t_us - d.b[i - 1]->t_us);
   }
@@ -254,8 +281,12 @@ std::optional<ElrsLink> link_of(const std::vector<const ElrsBurst *> &bursts) {
   }
   p = sum / n;
   if (p < kMinPeriodUs || p > kMaxPeriodUs) return std::nullopt;
+  if (std::none_of(std::begin(kRatesHz), std::end(kRatesHz),
+                   [&](double r) { return std::fabs(1e6 / p - r) <= kRateTol * r; }))
+    return std::nullopt;
   // it hops, on the grid
-  std::vector<long> ch;
+  std::vector<long> ch;  // every dwell's channel
+  std::map<long, double> grid_ch;  // those on the grid, each with when its last burst began
   int on_grid = 0;
   std::vector<double> durs;
   std::vector<float> peaks;
@@ -268,8 +299,12 @@ std::optional<ElrsLink> link_of(const std::vector<const ElrsBurst *> &bursts) {
       peaks.push_back(b->peak_db);
     }
     const double mhz = fsum / d->b.size();
-    if (std::fabs(grid_offset(mhz)) <= kGridTolMhz) on_grid++;
     ch.push_back(std::lround(mhz - kElrsGridMhz));
+    if (std::fabs(grid_offset(mhz)) <= kGridTolMhz) {
+      on_grid++;
+      double &last = grid_ch[ch.back()];
+      last = std::max(last, d->b.back()->t_us);
+    }
     per_hop[int(std::lround((d->b.back()->t_us - d->b.front()->t_us) / p)) + 1]++;
   }
   if (on_grid < kGridShare * used.size()) return std::nullopt;
@@ -288,22 +323,30 @@ std::optional<ElrsLink> link_of(const std::vector<const ElrsBurst *> &bursts) {
   l.lo_mhz = kElrsGridMhz + ch.front();
   l.hi_mhz = kElrsGridMhz + ch.back();
   l.peak_db = median(peaks);
+  for (const auto &[c, t] : grid_ch) {
+    l.seen_mhz.push_back(kElrsGridMhz + c);
+    l.seen_us.push_back(t);
+  }
   return l;
 }
 }  // namespace
 
 std::optional<ElrsLink> find_elrs(const std::vector<ElrsBurst> &bursts) {
-  if (bursts.empty()) return std::nullopt;
-  // the slice the lengths are counted in: the shortest burst is kMinSlices of them
-  double slice_us = bursts[0].dur_us;
-  for (const ElrsBurst &b : bursts) slice_us = std::min(slice_us, b.dur_us);
-  slice_us /= kMinSlices;
-  std::map<long, int> lengths;  // in slices, longest last
-  for (const ElrsBurst &b : bursts) lengths[std::lround(b.dur_us / slice_us)]++;
+  // What never hops is told on all the bursts, before they are looked at by length: a dongle's bursts are not all of one
+  // length either (one that sends 315 us reads 3 slices or 4, as it falls on them), and of one length alone it would be
+  // short runs on one channel, as a link's dwells are.
+  std::vector<const ElrsBurst *> all;
+  for (const ElrsBurst &b : bursts) all.push_back(&b);
+  std::vector<const ElrsBurst *> hopping;
+  for (const Dwell &d : dwells_of(all))
+    if (!d.steady()) hopping.insert(hopping.end(), d.b.begin(), d.b.end());
+  std::sort(hopping.begin(), hopping.end(), [](const ElrsBurst *a, const ElrsBurst *b) { return a->t_us < b->t_us; });
+  std::map<int, int> lengths;  // in slices, longest last
+  for (const ElrsBurst *b : hopping) lengths[b->slices]++;
   for (auto it = lengths.rbegin(); it != lengths.rend(); ++it) {
     std::vector<const ElrsBurst *> like;
-    for (const ElrsBurst &b : bursts)
-      if (std::fabs(b.dur_us / slice_us - it->first) <= kLengthTol) like.push_back(&b);
+    for (const ElrsBurst *b : hopping)
+      if (std::abs(b->slices - it->first) <= kLengthTol) like.push_back(b);
     if (int(like.size()) < kMinOfLength) continue;
     if (auto l = link_of(like)) return l;
   }

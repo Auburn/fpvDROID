@@ -32,6 +32,7 @@ struct ElrsBurst {
   double dur_us = 0;  // how long it lasted, in whole slices
   double mhz = 0;     // its centre (power-weighted)
   float peak_db = 0;  // its strongest slice's strongest bin, over that slice's floor
+  int slices = 0;     // dur_us in slices
 };
 
 // A link the bursts say is ELRS.
@@ -42,6 +43,8 @@ struct ElrsLink {
   int channels = 0;          // channels of the grid it was seen on
   double lo_mhz = 0, hi_mhz = 0;  // the lowest and the highest of them
   float peak_db = 0;         // its bursts' median peak, over the floor
+  std::vector<double> seen_mhz;  // the grid channels (MHz) it was seen on, in order: lo_mhz..hi_mhz ...
+  std::vector<double> seen_us;   // ... and when its last burst on each began
 };
 
 // Bursts from captures, and what they say. Not thread-safe.
@@ -58,7 +61,10 @@ public:
   void add(const cf *x, size_t n, double fs, double centre_hz, double span_hz, double t_us);
   // The bursts of the last kKeepUs, those still going on left out, oldest first.
   const std::vector<ElrsBurst> &bursts() const { return _bursts; }
-  // What they say: a link, or none.
+  // What they say: a link, or none. Only a link on the air now: one with a burst on its channels in the last
+  // kFreshUs of what was added. Its seen_mhz are those channels alone, so that what was found from bursts older than
+  // that is not taken as seen again (the transmitter off, the bursts of the last kKeepUs would say so for 2 s).
+  static constexpr double kFreshUs = 0.3e6;
   std::optional<ElrsLink> link() const;
   void reset();
 

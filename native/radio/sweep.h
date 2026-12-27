@@ -12,7 +12,11 @@
 #include <string>
 #include <vector>
 
+#include <map>
+#include <optional>
+
 #include "digital.h"
+#include "elrs.h"
 #include "spectrum.h"
 #include "step_grid.h"
 #include "wifi.h"
@@ -33,6 +37,15 @@ public:
   // The band picture (BandMap) the Radio keeps: every analog FPV channel (L1 5362 .. E8 5945) with room either side,
   // in half-MHz bins. A sweep's span is kept inside it.
   static constexpr double kBandLo = 5300e6, kBandHi = 6000e6, kBandBin = 0.5e6;
+  // ... and at 2.4 GHz, for ELRS (elrs.h): its 2400.4..2479.4 MHz with room either side. A sweep that asks for a span
+  // under k24Below is kept inside this one, and takes the steps of plan24.
+  static constexpr double kBand24Lo = 2390e6, kBand24Hi = 2490e6, k24Below = 3000e6;
+  // Its steps: three that cover the ELRS band, on grid 0 from 2398.5 to 2481.5 MHz, on grid 1 5 MHz up (the channels
+  // under 2403.5 MHz then go unseen, but those at grid 0's DC points are seen).
+  static std::vector<double> plan24(int grid) {
+    return grid ? std::vector<double>{2420e6, 2445e6, 2470e6} : std::vector<double>{2415e6, 2440e6, 2465e6};
+  }
+  static bool is24(double hz) { return hz < k24Below; }
   // What a new sweep finds older than this in its span (a scan an hour back) is forgotten.
   static constexpr int64_t kStaleMs = 60000;
 
@@ -102,6 +115,15 @@ public:
   BandPicture();
   // A sweep over lo..hi starts: what is older than Sweep::kStaleMs there is forgotten (a scan an hour back).
   void sweep_started(double lo_hz, double hi_hz, int64_t now_ms);
+  // An ELRS sweep's step: what its ElrsWatch says now. A link stays kElrsHoldMs after it was last found, so that one
+  // the bursts of a pass happened to miss does not come and go. As the rest, it stays as last seen once the sweep stops.
+  static constexpr int64_t kElrsHoldMs = 4000;
+  // Each grid channel the link was seen on is marked for kElrsTickMs after it was last seen there (Look::elrs_seen).
+  static constexpr int64_t kElrsTickMs = 3000;
+  // At 2.4 GHz a step's 12 ms catches whatever hops through then, somewhere new every pass: its levels go in with this
+  // weight against what is there (BandMap's new_weight), so that the picture settles over a few passes and not one.
+  static constexpr float kBand24Weight = 0.2f;
+  void set_elrs(const std::optional<ElrsLink> &link, int64_t now_ms);
   // A sweep step: its levels, and what it recognised. A digital verdict within the step's reach that the steps over it
   // have not found again for DigitalMap::kKeepMs goes: the levels fade by themselves, being averaged with new ones,
   // but a verdict is only ever confirmed. The step's bursts are weighed against the carriers of the sweep's span with
@@ -120,6 +142,11 @@ public:
     };
     std::vector<Seen> carriers;
     std::vector<Signal> signals;         // by where they begin
+    struct ElrsSeen {
+      double mhz;
+      float age_s;  // since it was last seen there
+    };
+    std::vector<ElrsSeen> elrs_seen;     // the ELRS link's channels in the span, while it is held (kElrsTickMs)
     double at_hz = 0, at_width_hz = 0;   // the step being taken now (0: none), and what a step covers
     uint64_t sweeps = 0;                 // passes finished
     std::string json() const;            // as Radio::spectrum_json gives it (radio.h has the format)
@@ -132,6 +159,13 @@ public:
 
 private:
   BandMap _band;
+  BandMap _band24;  // at 2.4 GHz (Sweep::kBand24Lo..kBand24Hi)
+  BandMap &band_at(double hz) { return Sweep::is24(hz) ? _band24 : _band; }
+  const BandMap &band_at(double hz) const { return Sweep::is24(hz) ? _band24 : _band; }
+  std::optional<ElrsLink> _elrs;
+  int64_t _elrs_ms = 0;  // when it was last found
+  std::map<long, int64_t> _elrs_seen;  // grid channel (MHz over kElrsGridMhz) -> when its link was last seen there
+  int64_t _now_ms = 0;  // the last set_elrs's time, which Look's ages count from
   DigitalMap _digital;
   WifiWatch _wifi;
   double _lo = Sweep::kBandLo, _hi = Sweep::kBandHi;  // the sweep's span (sweep_started): the carriers Wi-Fi is weighed against
