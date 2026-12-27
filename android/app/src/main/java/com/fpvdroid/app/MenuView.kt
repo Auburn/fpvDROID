@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -201,6 +202,14 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // rows of TILES_PER_ROW: an analog band's 8 channels take two, HDZero's Raceband's 12 three
     private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
+    // under them, what the marks on them say, and of the channel chosen what is in its way
+    private val lastSweep = LastSweep()
+    private val bestLabel = MarkLabel(ctx, Rating.BEST, "")
+    private val takenLabel = MarkLabel(ctx, Rating.TAKEN, str(R.string.channel_taken))
+    private val wayText = label(ctx, "", 12.5f, Skin.TEXT_3).apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
     private lateinit var scanButton: PillButton
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -606,6 +615,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }
             p.addView(line, LinearLayout.LayoutParams(-1, dpi(60f)).apply { topMargin = dpi(if (r == 0) TILES_TOP_DP else TILE_GAP_DP) })
         }
+        val marks = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        marks.addView(bestLabel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(16f) })
+        marks.addView(takenLabel, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(16f) })
+        marks.addView(wayText, LinearLayout.LayoutParams(0, -2, 1f))
+        p.addView(marks, LinearLayout.LayoutParams(-1, dpi(MARKS_ROW_DP)).apply { topMargin = dpi(MARKS_TOP_DP) })
         val scan = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         scanButton = PillButton(context, str(R.string.scan)).apply { setOnClickListener { on.onScan() } }
         scan.addView(scanButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)))
@@ -649,7 +663,37 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         }
         // a row with no channel goes, and the rows left share the height (onMeasure)
         for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
+        rateChannels()
         spectrumPage.sync()
+    }
+
+    /** The tiles' marks, and the words under them: by the adapter's own habits and what the last sweep found ([InTheWay]). */
+    private fun rateChannels() {
+        val now = SystemClock.elapsedRealtime()
+        var swept = true    // the whole band shown
+        var taken = false   // one of its channels
+        var words = ""
+        // (a watch that fell back to 20 MS/s, or on a USB 2 link, is on the channel whatever is set)
+        val beside = s.offsetTune && s.sampleRate.tunesBeside && state.info?.let { it.fellBack || it.usb2 } != true
+        for (tile in tiles) {
+            val ch = tile.channel ?: continue
+            val heard = lastSweep.over(ch.mhz, now)
+            if (heard == null) swept = false
+            val inTheWay = InTheWay.on(ch.mhz, s.hdzero, beside, heard.orEmpty())
+            tile.rating = InTheWay.rating(inTheWay)
+            if (tile.rating == Rating.TAKEN) taken = true
+            if (tile.chosen) words = inTheWayWords(ch, inTheWay)
+        }
+        bestLabel.say(str(if (swept) R.string.channel_best else R.string.channel_best_adapter))
+        takenLabel.visibility = if (taken) View.VISIBLE else View.GONE
+        wayText.say(words.ifEmpty { if (swept) "" else str(R.string.channel_sweep_hint) })
+    }
+
+    private fun inTheWayWords(ch: Channel, w: InTheWay?): String = when (w) {
+        null -> ""
+        is InTheWay.OnAir -> str(if (w.signal.active) R.string.channel_on_air else R.string.channel_on_air_idle, ch.name, w.signal.label)
+        is InTheWay.ClockLine -> str(if (s.hdzero) R.string.channel_clock_line_hdzero else R.string.channel_clock_line, ch.name, w.mhz)
+        InTheWay.BlindSpot -> str(if (s.hdzero) R.string.channel_blind_spot_hdzero else R.string.channel_blind_spot, ch.name)
     }
 
     private fun barsOn(ch: Channel): Int {
@@ -860,12 +904,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** On the channel page (dp): the gap above the tiles, the one above the scan row, and the scan row's height. */
         const val TILES_TOP_DP = 12f
         const val SCAN_TOP_DP = 14f
+        /** ... and between the two what the tiles' marks say: the gap above it, and its height. */
+        const val MARKS_TOP_DP = 10f
+        const val MARKS_ROW_DP = 18f
         const val SCAN_ROW_DP = 40f
         /**
          * Height (dp) of everything on the channel page but its rows of tiles and the TILE_GAP_DP between them: its
-         * padding, the row of the system and band pickers, the gap above the tiles and the scan row with its own.
+         * padding, the row of the system and band pickers, the gap above the tiles, what their marks say and the scan
+         * row, each with its own.
          */
-        const val CHANNEL_PAGE_REST = 2 * PAGE_PAD_DP + BandPickers.ROW_DP + TILES_TOP_DP + SCAN_TOP_DP + SCAN_ROW_DP
+        const val CHANNEL_PAGE_REST = 2 * PAGE_PAD_DP + BandPickers.ROW_DP + TILES_TOP_DP + MARKS_TOP_DP + MARKS_ROW_DP +
+            SCAN_TOP_DP + SCAN_ROW_DP
         /** The channel tiles: so many to a row, so far apart (dp), and no lower than this (dp) in a third row. */
         const val TILES_PER_ROW = 4
         const val TILE_GAP_DP = 8f
@@ -877,6 +926,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val standardChanged = new.record.std != state.record.std
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         if (standardChanged && tab == Tab.DVR) dvrPage.sync()
+        state.spectrum?.let { lastSweep.note(it, SystemClock.elapsedRealtime()) }
         statusLine.render(state, isOpen)
         infoLine.render(state, isOpen, s.goggles, s.infoDetail, devOptions.overPicture(state.dev, state.usbCheck))
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
@@ -924,6 +974,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }
             for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
         }
+        rateChannels()
         stats.say(st.stats)
         devOptions.render(st.dev, st.usbCheck)
         spectrumPage.render(st)

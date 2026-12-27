@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 
 #include "spectrum.h"
 
@@ -236,6 +237,50 @@ std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span) {
     if (a.kind == SignalKind::Wifi && a.hi_mhz > span.lo && a.lo_mhz < span.hi) all.push_back(a);
   std::stable_sort(all.begin(), all.end(), [](const AirSignal &a, const AirSignal &b) { return a.lo_mhz < b.lo_mhz; });
   return all;
+}
+
+// ---------------------------------------------------------------------------------------- how good a channel is
+std::optional<InTheWay> in_the_way(int mhz, bool hdzero, bool beside, const std::vector<AirSignal> &heard) {
+  constexpr int kClockMhz = 40, kClockReachMhz = 4, kClockReachHdzeroMhz = 11;
+  constexpr int kTuningStepMhz = 5, kBlindSpotClearMhz = 2;
+  constexpr double kAnalogHalfMhz = 9, kHdzeroHalfMhz = 13.5;  // a signal takes so much either side of its channel
+  const double half = hdzero ? kHdzeroHalfMhz : kAnalogHalfMhz;
+  const AirSignal *busy = nullptr, *idle = nullptr;
+  for (const AirSignal &a : heard) {
+    if (a.lo_mhz >= mhz + half || a.hi_mhz <= mhz - half) continue;
+    // (an HDZero signal on an HDZero channel is what is looked for there)
+    if (hdzero && (a.kind == SignalKind::Hdzero || a.kind == SignalKind::HdzeroNarrow)) continue;
+    const AirSignal *&first = a.active ? busy : idle;
+    if (!first) first = &a;
+  }
+  using What = InTheWay::What;
+  if (busy) return InTheWay{What::OnAir, 0, *busy};
+  const auto nearest = [mhz](int step) { return (mhz + step / 2) / step * step; };
+  const int off = std::abs(mhz - nearest(kTuningStepMhz));  // from where the adapter is tuned, unless beside it
+  if (hdzero ? off != 0 : !beside && off < kBlindSpotClearMhz) return InTheWay{What::BlindSpot, 0, {}};
+  const int clock = nearest(kClockMhz), from = std::abs(mhz - clock);
+  if (hdzero ? from != 0 && from <= kClockReachHdzeroMhz : from <= kClockReachMhz)
+    return InTheWay{What::ClockLine, clock, {}};
+  if (idle) return InTheWay{What::OnAir, 0, *idle};
+  return std::nullopt;
+}
+
+Rating rating(const std::optional<InTheWay> &w) {
+  if (!w) return Rating::Best;
+  return w->what == InTheWay::What::OnAir && w->signal.active ? Rating::Taken : Rating::Fair;
+}
+
+void LastSweep::note(const Spectrum &s, double now) {
+  if (s.at_mhz <= 0) return;
+  _signals = s.signals;
+  _from_mhz = s.first_mhz;
+  _to_mhz = s.first_mhz + s.bin_mhz * static_cast<double>(s.db.size());
+  // (before the sweep has been over all of it once, what it has not found may still be there)
+  _at = s.sweeps > 0 ? std::optional(now) : std::nullopt;
+}
+
+const std::vector<AirSignal> *LastSweep::over(int mhz, double now) const {
+  return _at && now - *_at < kKeepS && mhz > _from_mhz && mhz < _to_mhz ? &_signals : nullptr;
 }
 
 // ---------------------------------------------------------------------------------------- tuning

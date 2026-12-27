@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.widget.TextView
 import com.fpvdroid.app.FakeEngine.Call
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
@@ -360,6 +361,56 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals('L', savedSettings().band)
         assertEquals(5584, savedSettings().channelMhz)
         assertTrue(savedSettings().hdzero)
+    }
+
+    /** What a sweep finds is marked on the Channel tab's tiles afterwards, and said of the channel picked; not for good. */
+    @Test
+    fun theChannelTabMarksWhatTheSweepFound() {
+        fun pickBand(band: Char) = pick(segmented(R.string.picker_band), Channels.indexOf(band), Channels.bands.size)
+        fun says(words: String) = views(menu).any { it is TextView && it.isShown && it.text.toString() == words }
+        running()
+        showTab(R.string.tab_channel)
+        pickBand('R')
+        click(tile("R1"))
+        assertEquals(Rating.BEST, tile("R3").rating)
+        assertEquals(Rating.FAIR, tile("R8").rating)   // the adapter's own clock
+        assertTrue(says(str(R.string.channel_best_adapter)) && says(str(R.string.channel_sweep_hint)))
+        assertFalse(says(str(R.string.channel_taken)))
+        // at 20 MS/s the radio is on the channel, and its blind spot in the picture
+        showTab(R.string.tab_signal)
+        pick(control(R.string.sample_rate) as Segmented, SampleRate.R20.ordinal, SampleRate.entries.size)
+        showTab(R.string.tab_channel)
+        click(tile("R5"))
+        advance(300)
+        assertEquals(listOf(Rating.BEST, Rating.FAIR), listOf("R1", "R5").map { tile(it).rating })
+        assertTrue(says("R5: the receiver's blind spot is inside the picture"))
+        showTab(R.string.tab_signal)
+        pick(control(R.string.sample_rate) as Segmented, SampleRate.AUTO.ordinal, SampleRate.entries.size)
+        showTab(R.string.tab_channel)
+        advance(300)
+        assertEquals(Rating.BEST, tile("R5").rating)
+
+        fake.signals += Signal(5735.0, 5755.0, SignalKind.WIFI, "Wi-Fi 149")
+        showTab(R.string.tab_spectrum)
+        advance(300)
+        fake.sweeps = 1
+        advance(300)
+        showTab(R.string.tab_channel)
+        advance(300)
+        assertEquals(Rating.TAKEN, tile("R3").rating)
+        assertEquals("R3, 5732 megahertz, In use by others", tile("R3").contentDescription)
+        assertEquals("R4, 5769 megahertz, Best", tile("R4").contentDescription)
+        assertTrue(says(str(R.string.channel_best)) && says(str(R.string.channel_taken)))
+        assertFalse(says(str(R.string.channel_sweep_hint)))
+        click(tile("R3"))
+        assertTrue(says("R3: Wi-Fi 149 is in use there"))
+        click(tile("R8"))
+        assertTrue(says("R8: close to the adapter's own clock signal at 5920 MHz"))
+        pickBand('L')      // which that sweep was not over
+        assertTrue(says(str(R.string.channel_best_adapter)) && says(str(R.string.channel_sweep_hint)))
+        pickBand('R')
+        advance(LastSweep.KEEP_MS)
+        assertEquals(Rating.BEST, tile("R3").rating)
     }
 
     // ------------------------------------------------------------------------------------------ told apart by the radio

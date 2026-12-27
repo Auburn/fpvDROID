@@ -113,6 +113,36 @@ struct OnAir {
 std::vector<OnAir> on_air(const Spectrum &s, const Plan &plan, char band);
 std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span);
 
+// ---- how good a channel is to use ----
+// On its tile: nothing is known to be in its way; the adapter is, a little; somebody else is. The Android app's
+// ChannelRating.kt, where the rules are given their reasons.
+enum class Rating { Best, Fair, Taken };
+struct InTheWay {
+  enum class What { OnAir, ClockLine, BlindSpot } what;
+  int mhz = 0;       // ClockLine: where that is
+  AirSignal signal;  // OnAir: whose; in use, or a Wi-Fi network that is idle now
+};
+// On the channel at mhz, watched as HDZero or analog, with `heard` on the air. None: nothing known. beside: analog is tuned
+// beside the channel (Settings::offset_tune, at 40 MS/s).
+std::optional<InTheWay> in_the_way(int mhz, bool hdzero, bool beside, const std::vector<AirSignal> &heard);
+Rating rating(const std::optional<InTheWay> &w);
+
+// What the last sweep recognised on the air, kept for the Channel tab: the radio is asked for it only while the Spectrum
+// tab shows. Good for kKeepS after the sweep's end: by then who was flying may have landed.
+class LastSweep {
+public:
+  static constexpr double kKeepS = 600;
+  // As it is at `now` (s). One that is not being swept is an old one shown again, and changes nothing.
+  void note(const Spectrum &s, double now);
+  // What was on the air by the last sweep; null: none lately that went over the channel at mhz.
+  const std::vector<AirSignal> *over(int mhz, double now) const;
+
+private:
+  std::vector<AirSignal> _signals;
+  double _from_mhz = 0, _to_mhz = 0;
+  std::optional<double> _at;
+};
+
 // ---- tuning ----
 // The channel picked is `ch`; on none, the frequency itself (a transmitter off every channel). As HDZero, or not.
 void choose(Settings &s, const std::optional<Channel> &ch, double mhz, bool hdzero);

@@ -28,8 +28,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** The menu's look: white on dark panels over a black screen, one accent colour. */
 object Skin {
@@ -43,6 +45,8 @@ object Skin {
     val PANEL = Color.rgb(20, 22, 26)
     val ON_LIGHT = Color.rgb(16, 18, 22)   // text on a white control
     val WARN = Color.rgb(255, 182, 72)
+    val ACCENT_ON_LIGHT = Color.rgb(0, 150, 115)   // the two on a white control
+    val WARN_ON_LIGHT = Color.rgb(200, 118, 0)
     val ERROR = Color.rgb(255, 112, 112)
     val OVER_PICTURE = Color.argb(150, 10, 12, 15)   // a control's surface over the picture, and its edge
     val OVER_PICTURE_EDGE = Color.argb(70, 255, 255, 255)
@@ -690,7 +694,55 @@ fun barsFor(snrDb: Float) = when {
     else -> 0
 }
 
-/** One channel in the picker: its name, its frequency, and signal bars when a scan found video on it. */
+/**
+ * How good a channel is to use ([Rating]), [size] px across in the middle of [cx], [cy]: a star on the best, a dot on one
+ * somebody else is on, nothing on the others. [onLight]: this much of the way to a white ground under it (0..1).
+ */
+fun drawMark(c: Canvas, paint: Paint, rating: Rating, cx: Float, cy: Float, size: Float, onLight: Float = 0f) {
+    paint.style = Paint.Style.FILL
+    when (rating) {
+        Rating.BEST -> {
+            paint.color = Skin.mix(Skin.ACCENT, Skin.ACCENT_ON_LIGHT, onLight)
+            val star = Path()
+            for (i in 0 until 10) {
+                val r = size / 2 * if (i % 2 == 0) 1.08f else 0.48f
+                val a = Math.PI * (i / 5.0 - 0.5)
+                val x = cx + r * cos(a).toFloat()
+                val y = cy + r * sin(a).toFloat()
+                if (i == 0) star.moveTo(x, y) else star.lineTo(x, y)
+            }
+            star.close()
+            c.drawPath(star, paint)
+        }
+        Rating.TAKEN -> {
+            paint.color = Skin.mix(Skin.WARN, Skin.WARN_ON_LIGHT, onLight)
+            c.drawCircle(cx, cy, size * 0.36f, paint)
+        }
+        Rating.FAIR -> {}
+    }
+}
+
+/** What a mark on the channels' tiles means ([drawMark]): the mark, and [words] beside it. */
+@SuppressLint("ViewConstructor", "AppCompatCustomView")
+class MarkLabel(ctx: Context, private val rating: Rating, words: String) : TextView(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        asLabel(words, 12.5f, Skin.TEXT_2)
+        maxLines = 1
+        setPadding(dpi(17f), 0, 0, 0)
+    }
+
+    override fun onDraw(c: Canvas) {
+        super.onDraw(c)
+        drawMark(c, paint, rating, dp(6f), height / 2f, dp(11f))
+    }
+}
+
+/**
+ * One channel in the picker: its name with a mark for how good it is to use ([rating]), its frequency, and signal bars when
+ * a scan found video on it.
+ */
 class ChannelTile(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.MEDIUM; textSize = sp(19f) }
@@ -700,7 +752,9 @@ class ChannelTile(ctx: Context) : View(ctx) {
     private var anim: ValueAnimator? = null
 
     var channel: Channel? = null
-        set(v) { field = v; contentDescription = v?.let { context.getString(R.string.a11y_channel, it.name, it.mhz) }; invalidate() }
+        set(v) { field = v; describe(); invalidate() }
+    var rating = Rating.FAIR
+        set(v) { if (field != v) { field = v; describe(); invalidate() } }
     var bars = 0
         set(v) { if (field != v) { field = v; invalidate() } }
     var chosen = false
@@ -719,6 +773,18 @@ class ChannelTile(ctx: Context) : View(ctx) {
         }
 
     init { isClickable = true; isFocusable = true }
+
+    /** For a screen reader: "R4, 5769 megahertz", and what the mark says. */
+    private fun describe() {
+        val name = channel?.let { context.getString(R.string.a11y_channel, it.name, it.mhz) }
+        val mark = when (rating) {
+            Rating.BEST -> R.string.channel_best
+            Rating.TAKEN -> R.string.channel_taken
+            Rating.FAIR -> null
+        }
+        contentDescription = if (name == null || mark == null) name
+            else context.getString(R.string.a11y_noted, name, context.getString(mark))
+    }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(resolveSize(dpi(120f), w), resolveSize(dpi(60f), h))
 
@@ -740,9 +806,10 @@ class ChannelTile(ctx: Context) : View(ctx) {
         freq.color = Skin.mix(Skin.TEXT_2, Color.argb(170, 16, 18, 22), sel)
         val mid = height / 2f
         c.drawText(ch.name, left, mid + dp(1f), name)
+        drawMark(c, paint, rating, left + name.measureText(ch.name) + dp(13f), mid + dp(1f) - name.textSize * 0.36f, dp(11f), sel)
         c.drawText("${ch.mhz}", left, mid + dp(17f), freq)
         drawBars(c, paint, width - dp(13f), mid + dp(8f), dp(3.2f), bars,
-            Skin.mix(Skin.ACCENT, Color.rgb(0, 150, 115), sel), Skin.mix(Skin.FILL_STRONG, Color.argb(50, 0, 0, 0), sel))
+            Skin.mix(Skin.ACCENT, Skin.ACCENT_ON_LIGHT, sel), Skin.mix(Skin.FILL_STRONG, Color.argb(50, 0, 0, 0), sel))
     }
 
     override fun drawableStateChanged() {
