@@ -12,17 +12,18 @@
 // window's buffer queue in shared-buffer mode). Each swap after that hands the compositor that one buffer again,
 // with nothing to wait for, so that it and the display know it has changed.
 //
-// EGL lets a driver do nothing at all on a single-buffered swap, so the first swaps are checked. ANGLE (OpenGL ES on the
-// phone's Vulkan driver) takes such a swap for a glFlush, and a glFlush with nothing left to submit does nothing: once a
-// fence has been waited for, the swap hands over nothing. So where the swaps do not reach the compositor, the drawing is
-// flushed before that wait (wait_drawn), which on ANGLE hands the buffer over. Only there: Adreno's driver hands it over
-// at both, and the compositor would get each strip twice (seen on an LG G7).
+// The swap comes before the wait for the GPU, not after it (up to v1.3.1). ANGLE (OpenGL ES on the phone's Vulkan driver)
+// takes a single-buffered swap for a glFlush, which hands the buffer over only if there is drawing left to submit: once a
+// fence has been waited for there is none, and the swap does nothing. Nor is a glFlush of our own put before the wait:
+// Adreno's driver hands the buffer over at that and at the swap, and the compositor gets each strip twice (seen on an LG
+// G7).
 //
-// Where that does not reach the compositor either, the strips go up through it, as on a phone that has no front-buffer
-// drawing. Not with EGL_ANDROID_front_buffer_auto_refresh in their place: the compositor then takes the buffer at every
-// refresh, but as a frame with nothing changed (no damage), and a display that skips such frames holds what it shows
-// until something else on the screen changes. A Pixel 10 Pro XL's picture stood still that way until the screen was
-// tapped (v0.1.1), and a Galaxy S24 FE showed none (v1.3.1, issue 218).
+// EGL lets a driver do nothing at all on a single-buffered swap, so the first swaps are checked. Where they do not reach
+// the compositor, the strips go up through it, as on a phone that has no front-buffer drawing. Not with
+// EGL_ANDROID_front_buffer_auto_refresh in their place: the compositor then takes the buffer at every refresh, but as a
+// frame with nothing changed (no damage), and a display that skips such frames holds what it shows until something else
+// on the screen changes. A Pixel 10 Pro XL's picture stood still that way until the screen was tapped (v0.1.1), and a
+// Galaxy S24 FE showed none (v1.3.1, issue 218).
 #pragma once
 #include <EGL/egl.h>
 
@@ -54,21 +55,20 @@ public:
     _unchecked = 0;
   }
   bool on() const { return _on; }
-  // Returns once the GPU has done what it was given so far: then it is in the buffer the display shows. False: it
-  // had not after timeout_ms.
-  bool wait_drawn(int timeout_ms) const;
-  // After each swap that went through (front buffer: the buffer to the compositor again). The first ones after start
-  // are checked by the window's frame number; where it stays put, the next ones are, with the flush.
-  void swapped(const DisplayTiming &timing);
-  // Neither reached the compositor: the display may then show nothing new. Front-buffer drawing is to be left (a fresh
-  // surface), and does not start again.
+  // What was drawn, to the display: the buffer to the compositor again, and back once the GPU has done the drawing, which
+  // is then in the buffer the display shows. The first ones after start are checked to reach the compositor, by the
+  // window's frame number. False: the swap failed (eglGetError).
+  bool present(EGLDisplay dpy, EGLSurface surf, const DisplayTiming &timing);
+  // Those did not reach the compositor: the display may then show nothing new. Front-buffer drawing is to be left (a
+  // fresh surface), and does not start again.
   bool swaps_lost() const { return _lost; }
 
 private:
   static constexpr int kChecks = 8;  // swaps without the frame number moving that make them lost
 
+  void check(const DisplayTiming &timing);
+
   bool _on = false;
-  bool _flush = false;   // wait_drawn flushes first: once swaps without it were lost, for good
   bool _lost = false;    // swaps_lost: for good
   int _unchecked = 0;    // swaps left to see the frame number move in (0: none are checked)
   uint64_t _frame0 = 0;  // the window's next frame number once front-buffer drawing was on

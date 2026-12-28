@@ -78,8 +78,8 @@ enum class SampleRate(val rateSel: Int, val fallsBack: Boolean, val msps: Int, v
 
 /**
  * What the adapter is asked for when it is plugged in ([UsbLink]; it always comes up at USB 2), in the Signal tab's
- * order, [label] its choice there. Auto asks for USB 3, but for the plug-in after a switch the adapter was lost in. USB 3
- * asks at every plug-in, whatever came of the last. USB 2 never does.
+ * order, [label] its choice there. Auto asks for USB 3 while it has a chance left ([Settings.usb3Chances]). USB 3 asks at
+ * every plug-in, whatever came of the last. USB 2 never does.
  */
 enum class UsbMode(val label: Int) {
     AUTO(R.string.choice_auto), USB3(R.string.usb_mode_3), USB2(R.string.usb_mode_2)
@@ -155,8 +155,13 @@ class Settings(private val prefs: SharedPreferences) {
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
-    /** The adapter has run at USB 3 on this phone, with whatever cable: one that then goes missing in a switch is a one-off. */
-    var usb3Reached by pref("usb3_reached", false)
+    /**
+     * USB mode Auto: how many more switches to USB 3 may lose the adapter before a plug-in goes without ([UsbLink]). One on
+     * a phone that has not had it at USB 3: it would most likely lose it the same way again (a Galaxy S24 FE does every
+     * time). Two ([UsbLink.USB3_CHANCES]) once it has, where a loss is a one-off. Kept, as the next plug-in may be another
+     * launch's.
+     */
+    var usb3Chances by pref("usb3_chances", 1)
     // the newest release not to be told of again (UpdatePopup), as a versionCode (0: none)
     var updateSkipped by pref("update_skipped", 0)
 

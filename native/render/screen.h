@@ -412,22 +412,15 @@ private:
       if (bands && !r.empty()) bands = _gl.draw_band(0, sw, sh, view, scene, r.lo, r.hi);
     if (!bands) _gl.draw(0, sw, sh, view, scene);
     LatencyMeter::Present p{.posted = came.posted_t};
-    if (front) {
-      _front.wait_drawn(20);  // then it is in the buffer the display shows
-      p.t = now_s();
-    } else if (got) {
-      p.id = _timing.next_frame_id();
-    }
+    if (!front && got) p.id = _timing.next_frame_id();
     const double t_pre = now_s();
-    const bool swapped = eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor it changed
-    const double t_swap = now_s();
-    if (front && swapped) _front.swapped(_timing);
+    const bool swapped = front ? _front.present(_dpy, _surf, _timing) : eglSwapBuffers(_dpy, _surf);
+    const double t_swap = p.t = now_s();  // (front buffer: it is in the buffer the display shows)
     p.swap_ms = static_cast<float>((t_swap - t_pre) * 1e3);
     if (front) {  // up as the display next scans there: half a refresh later on average
       const float hz = refresh_hz();
-      p.expected = p.t + 0.5 / (hz > 0 ? hz : 60.f);
+      p.expected = t_swap + 0.5 / (hz > 0 ? hz : 60.f);
     } else {
-      p.t = t_swap;
       p.expected = _timing.expected_shown(t_swap);
     }
     if (swapped && got) _lat.presented(p, came.lines);

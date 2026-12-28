@@ -39,6 +39,7 @@ static struct Window {
   bool frame_numbers = true;  // EGL_ANDROID_get_frame_timestamps
   EGLint buffering = EGL_BACK_BUFFER, wanted = EGL_BACK_BUFFER;
   bool unsubmitted = false;  // drawn, and not with the GPU yet
+  bool drawn = false;        // ... and done by the GPU: it has been waited for
   int frames = 0;            // handed to the compositor
 
   void hand_over() { frames++, unsubmitted = false; }
@@ -99,10 +100,10 @@ GL_APICALL void GL_APIENTRY glViewport(GLint, GLint, GLsizei, GLsizei) {}
 GL_APICALL void GL_APIENTRY glClearColor(GLfloat, GLfloat, GLfloat, GLfloat) {}
 GL_APICALL void GL_APIENTRY glClear(GLbitfield) { g_win.unsubmitted = true; }
 GL_APICALL void GL_APIENTRY glFlush(void) { g_win.flush(); }
-GL_APICALL void GL_APIENTRY glFinish(void) { g_win.flush(); }
+GL_APICALL void GL_APIENTRY glFinish(void) { g_win.flush(), g_win.drawn = true; }
 GL_APICALL GLsync GL_APIENTRY glFenceSync(GLenum, GLbitfield) { return reinterpret_cast<GLsync>(&g_win); }
 GL_APICALL GLenum GL_APIENTRY glClientWaitSync(GLsync, GLbitfield, GLuint64) {
-  g_win.unsubmitted = false;  // to the GPU, and to it alone: nothing is handed over
+  g_win.unsubmitted = false, g_win.drawn = true;  // to the GPU, and to it alone: nothing is handed over
   return GL_CONDITION_SATISFIED;
 }
 GL_APICALL void GL_APIENTRY glDeleteSync(GLsync) {}
@@ -120,50 +121,39 @@ struct Shown {
   int strip() {
     const int before = g_win.frames;
     glClear(GL_COLOR_BUFFER_BIT);
-    CHECK(front.wait_drawn(20));
-    eglSwapBuffers(nullptr, nullptr);
-    front.swapped(timing);
+    g_win.drawn = false;
+    CHECK(front.on() ? front.present(nullptr, nullptr, timing) : eglSwapBuffers(nullptr, nullptr));
+    CHECK(g_win.drawn || !front.on());
     return g_win.frames - before;
   }
   DisplayTiming timing;
   FrontBuffer front;
 };
 
-// Every strip gets to the compositor, and once: also where a flush would hand it over a second time.
+// Every strip gets to the compositor, from the first on, and once: on ANGLE, where a swap after the wait for the GPU has
+// nothing left to hand over, and on Adreno, where a flush would hand it over a second time. On the next surface too.
 static void every_strip_reaches_the_compositor_once() {
-  for (const Driver d : {Driver::EachSwap, Driver::Adreno}) {
+  for (const Driver d : {Driver::EachSwap, Driver::Adreno, Driver::Angle}) {
     Shown s(d);
-    CHECK(s.start());
-    CHECK(s.front.on());
-    for (int i = 0; i < 100; i++) CHECK(s.strip() == 1);
-    CHECK(!s.front.swaps_lost());
-    CHECK(s.front.on());
+    for (int surface = 0; surface < 2; surface++) {
+      CHECK(s.start());
+      CHECK(s.front.on());
+      for (int i = 0; i < 100; i++) CHECK(s.strip() == 1);
+      CHECK(!s.front.swaps_lost());
+      CHECK(s.front.on());
+      s.front.leave(nullptr, nullptr);
+    }
   }
 }
 
-// On ANGLE a swap after the wait for the GPU has nothing left to hand over. That is found out within the first strips,
-// and from then on each strip gets there, once: the next surface's from its first on.
-static void on_angle_after_a_flush() {
-  Shown s(Driver::Angle);
-  CHECK(s.start());
-  for (int i = 0; i < 8; i++) CHECK(s.strip() == 0);
-  for (int surface = 0; surface < 2; surface++) {
-    for (int i = 0; i < 100; i++) CHECK(s.strip() == 1);
-    CHECK(!s.front.swaps_lost());
-    CHECK(s.front.on());
-    s.front.leave(nullptr, nullptr);
-    CHECK(s.start());
-  }
-}
-
-// Where none does either way, that is found out as soon, and front-buffer drawing does not start again: not on the next
-// surface, nor the one after.
+// Where none does, that is found out within the first strips, and front-buffer drawing does not start again: not on the
+// next surface, nor the one after.
 static void lost_swaps_end_it_for_good() {
   Shown s(Driver::Nothing);
   CHECK(s.start());
   int strips = 0;
   for (; !s.front.swaps_lost() && strips < 100; strips++) CHECK(s.strip() == 0);
-  CHECK(strips == 16);
+  CHECK(strips == 8);
   s.front.leave(nullptr, nullptr);
   CHECK(!s.front.on());
   CHECK(g_win.buffering == EGL_BACK_BUFFER);
@@ -187,7 +177,6 @@ static void not_begun_where_swaps_cannot_be_checked() {
 int main(int argc, char **argv) {
   static const TestCase cases[] = {
       KP_CASE(every_strip_reaches_the_compositor_once),
-      KP_CASE(on_angle_after_a_flush),
       KP_CASE(lost_swaps_end_it_for_good),
       KP_CASE(not_begun_where_swaps_cannot_be_checked),
   };

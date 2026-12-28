@@ -14,6 +14,14 @@ namespace kp {
 
 namespace {
 constexpr char kMutable[] = "EGL_KHR_mutable_render_buffer";
+constexpr GLuint64 kDrawnWaitNs = 20'000'000;  // a GPU that takes longer over a strip is not waited for
+
+void wait_drawn() {
+  GLsync s = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!s) return glFinish();
+  glClientWaitSync(s, GL_SYNC_FLUSH_COMMANDS_BIT, kDrawnWaitNs);
+  glDeleteSync(s);
+}
 }  // namespace
 
 bool FrontBuffer::config_can(EGLDisplay dpy, EGLConfig cfg) {
@@ -67,30 +75,24 @@ void FrontBuffer::leave(EGLDisplay dpy, EGLSurface surf) {
   stop();
 }
 
-void FrontBuffer::swapped(const DisplayTiming &timing) {
+bool FrontBuffer::present(EGLDisplay dpy, EGLSurface surf, const DisplayTiming &timing) {
+  if (!eglSwapBuffers(dpy, surf)) return false;  // (before the wait: front_buffer.h says why)
+  wait_drawn();
+  check(timing);
+  return true;
+}
+
+void FrontBuffer::check(const DisplayTiming &timing) {
   if (_unchecked == 0) return;
   const uint64_t f = timing.frame_number();
   if (f != 0 && f != _frame0) {
     _unchecked = 0;
-    KP_LOGI("screen: front-buffer drawing: each swap goes to the compositor%s", _flush ? ", after a flush" : "");
+    KP_LOGI("screen: front-buffer drawing: each swap goes to the compositor");
   } else if (--_unchecked == 0) {
-    KP_LOGW("screen: front-buffer drawing: %d swaps%s did not reach the compositor (next frame %llu)", kChecks,
-            _flush ? " after a flush" : "", static_cast<unsigned long long>(f));
-    if (_flush) _lost = true;
-    else _flush = true, _unchecked = kChecks;
+    _lost = true;
+    KP_LOGW("screen: front-buffer drawing: %d swaps did not reach the compositor (next frame %llu)", kChecks,
+            static_cast<unsigned long long>(f));
   }
-}
-
-bool FrontBuffer::wait_drawn(int timeout_ms) const {
-  if (_flush) glFlush();
-  GLsync s = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!s) {
-    glFinish();
-    return true;
-  }
-  const GLenum r = glClientWaitSync(s, GL_SYNC_FLUSH_COMMANDS_BIT, static_cast<GLuint64>(timeout_ms) * 1000000);
-  glDeleteSync(s);
-  return r == GL_ALREADY_SIGNALED || r == GL_CONDITION_SATISFIED;
 }
 
 }  // namespace kp

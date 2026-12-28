@@ -236,13 +236,13 @@ its low band unlocked).
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture when
 there is something to report.
 
-- The adapter is asked for USB 3 once each time it is plugged in, unless **USB mode** on the Signal tab is set to USB 2. If the link stays at USB 2, the app uses that: analog
-  at the full frame rate but in black and white, Scan for analog only, and the Spectrum tab. HDZero does not fit through
-  USB 2. On-screen text can lose some of its white, more so on a weak signal. The adapter tries for USB 3 again when it
-  is unplugged and plugged back in.
-- On some phones the adapter never comes back from the switch to USB 3. If yours has never had it at USB 3, the app says so
-  and leaves the switch out the next time you plug the adapter in, so it runs on USB 2. The time after that it tries for
-  USB 3 again. To stay on USB 2, set **USB mode** on the Signal tab to USB 2.
+- The adapter is asked for USB 3 once each time it is plugged in, unless **USB mode** on the Signal tab is set to USB 2.
+  If the link stays at USB 2, the app uses that: analog at the full frame rate but in black and white, Scan for analog
+  only, and the Spectrum tab. HDZero does not fit through USB 2. On-screen text can lose some of its white, more so on a
+  weak signal. The adapter tries for USB 3 again when it is unplugged and plugged back in.
+- On some phones the adapter never comes back from the switch to USB 3. The app says so and leaves the switch out the next
+  time you plug the adapter in, so it runs on USB 2. If your phone has had the adapter at USB 3 before, it tries once more
+  first. The time after that it tries for USB 3 again. To stay on USB 2, set **USB mode** on the Signal tab to USB 2.
 - Some phones' USB 2 is too slow for any picture. The app then stops and says how fast the link is, rather than starting
   the radio over and over.
 - If the radio does not start, or stops sending data, the app starts it again on the channel it was on.
