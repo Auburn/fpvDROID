@@ -4,8 +4,8 @@ import android.content.Context
 import java.io.File
 
 /**
- * Where fpvOS's replies and layouts are: the app's own folder, which the user can copy them into. An APK built with
- * them (android/private-assets/fpvos, docs/development.md) unpacks them there, once for each installation of it.
+ * Where fpvOS's files are: the app's own folder. The APK carries the radio programs (native/fpvos/fw, assembled) and the
+ * receive table in assets/fpvos and unpacks them there, once for each installation of it.
  */
 object FpvosFiles {
     private const val ASSETS = "fpvos"

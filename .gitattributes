@@ -1,2 +1,4 @@
 # Shell scripts keep their line ends in a checkout on Windows too: bash in WSL takes no others.
 *.sh text eol=lf
+# fpvOS's radio programs and receive table: as they are.
+android/app/src/main/assets/fpvos/* binary

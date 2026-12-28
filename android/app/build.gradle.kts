@@ -107,18 +107,7 @@ android {
             }
         }
     }
-    // The radio programs and the receive table from android/private-assets/fpvos/, where there is one (it is not in
-    // git), go into the APK: FpvosFiles. Nothing else that may lie there does.
-    sourceSets { getByName("main") { assets.srcDir(layout.buildDirectory.dir("fpvos-assets")) } }
 }
-
-val fpvosAssets = tasks.register<Sync>("fpvosAssets") {
-    from("../private-assets") {
-        include("fpvos/stream2nb.bin", "fpvos/stream2.bin", "fpvos/dispatch.bin", "fpvos/wifi.layout")
-    }
-    into(layout.buildDirectory.dir("fpvos-assets"))
-}
-tasks.named("preBuild") { dependsOn(fpvosAssets) }
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
