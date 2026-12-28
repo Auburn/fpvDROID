@@ -75,18 +75,18 @@ float stretch_mean(const std::vector<float> &buf, size_t cnt);
 //    nothing had shown the grid to be right for as long as it had lasted, 3 to 5 s later. (The levels are the stretch's
 //    own: the kept ones went with whatever the fold of lines of the wrong length showed. Where the lines are followed
 //    all the same, at the other standard's length, the lock is not poor, and that length says it:
-//    Decoder::other_lines.)
+//    Decoder::check_lost.)
 // The right way up, a clean signal scores 0.95 and over (0.91 with the carrier 9 dB over the noise); a weak one held
 // the right way up scored 0.02 to 0.14 the other way, and noise nothing either way. (A signal too noisy for kPlain
-// loses its lock all the same, after half a second with nothing showing the grid right: LineHold::lost.) Every kStep-th
-// sample is kept: the sync path is a 1 MHz low-pass, and steps of 0.2 us are fine enough for pulses of 3 to 6.5 us a
-// line apart (the scores above came out within 0.09 of those of every sample). On a weak recording, scored about once a
-// second, it did not show in the decoder's time; a clean lock is never poor, and never scored.
+// loses its lock all the same, after half a second with nothing showing the grid right: LineHold::lost.) Every sample is
+// read, as acquisition does. (Every fourth one does for the polarity, and those scores are of such. But a line period that
+// lost banks have put wrong is known by being a few samples off, period_far_apart, and a few of those were more than the
+// two standards are apart: with a bank in ten lost, PAL was plainly NTSC in four looks of ten.) On a weak recording,
+// scored about once a second, it did not show in the decoder's time; a clean lock is never poor, and never scored.
 class Misread {
 public:
   static constexpr float kPlain = 0.8f;
   static constexpr double kEveryS = 0.5;
-  static constexpr int kStep = 4;
 
   // fs: the sync path's rate. force_invert, std_force: as acquisition has them (DecoderOpts)
   Misread(double fs, bool force_invert, int std_force);
@@ -97,12 +97,11 @@ public:
   void restart() { _n = 0; }
 
 private:
-  double _fs;               // of what is kept: the sync path's rate over kStep
+  double _fs;
   bool _force_invert;
   int _std_force;
-  std::vector<float> _buf;  // what is kept of the stretch (kAcqS) ...
+  std::vector<float> _buf;  // the stretch (kAcqS) ...
   size_t _n = 0;            // ... so far
-  size_t _skip = 0;         // the next sample to keep is so many into the next cnt
   uint64_t _wait = 0;       // samples of the sync path still to pass over before the next stretch
 };
 

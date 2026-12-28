@@ -201,36 +201,16 @@ static void a_field_moved_is_no_picture() {
 }
 
 // ---------------------------------------------------------------------------------------- the other standard
-// One signal after the other, in one stream
-static Signal then(Signal a, const Signal &b) {
-  a.d.insert(a.d.end(), b.d.begin(), b.d.end());
-  return a;
-}
-// When the first of the pictures is a standard's by its size, and every one after it (seconds; none: 1e9)
-static double from_when(const std::vector<Picture> &pics, const VideoStd &std) {
-  const size_t bytes = static_cast<size_t>(kPictureWidth) * std.window.frame_lines() * 4;
-  double at = 1e9;
-  for (size_t i = pics.size(); i-- > 0 && pics[i].px.size() == bytes;) at = pics[i].times.t_first - kT0;
-  return at;
-}
-
 // A camera of the other standard on the same channel: its picture is there within 0.2 s, in its own size and its own
 // colours, clean or noisy; within 0.85 s with noise between the two, which the decoder looks at every half a second
 // (Misread). (By the lock alone, which is lost only once nothing has shown the grid to be right for as long as it had
 // lasted, an NTSC camera had its picture after 3 to 5 seconds, or here with noise between the two after one, and a PAL
-// one was drawn as NTSC for good: its lines were followed.)
+// one was drawn as NTSC for good: its lines were followed.) With banks lost as well: lost_samples_tests.cpp.
 static void a_camera_of_the_other_standard() {
-  constexpr double kFirst = 1.6, kGap = 0.5, kThen = 0.9;
   for (const auto &[a, b] : {std::pair{&kNtscTv, &kPalTv}, std::pair{&kPalTv, &kNtscTv}})
     for (const bool gap : {false, true})
       for (const float sd : {0.f, 0.6f}) {
-        // (cut off somewhere in a field, and the next one begins somewhere in one of its own)
-        Signal s = bar_video(*a, kFirst + 0.0031);
-        if (gap) s = then(std::move(s), faded(video(kGap, on_the_grid, nullptr), 0, kGap, 0, 4));
-        const double at = static_cast<double>(s.d.size()) / kFs;
-        Signal second = bar_video(*b, kThen + 0.0113);
-        second.d.erase(second.d.begin(), second.d.begin() + std::lround(0.0113 * kFs));
-        s = then(std::move(s), second);
+        auto [s, at] = two_cameras(*a, gap ? 0.5 : 0, *b);
         if (sd > 0) s = faded(std::move(s), 0, 9, 1, sd);
         const Watched w = watched(s, kComb);
         const double late = from_when(w.pics, b->std) - at;
