@@ -87,7 +87,7 @@ private:
   bool believed(int kind) const { return kind >= 0 && _step[kind].seen >= kBelieved; }
   FieldStart due_after(FieldStart f) const { return {_step[f.kind].next, f.line + _step[f.kind].len}; }
   void learn(FieldStart in_hand, FieldStart s, int64_t field_lines);
-  void set_standard(int64_t field_lines);  // the steps are the standard's
+  void set_standard(int64_t field_lines);  // the source has the standard's rhythm, and none of its own
 };
 
 }  // namespace kp

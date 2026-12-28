@@ -52,7 +52,6 @@ std::optional<FieldStart> FieldRhythm::seen(FieldStart in_hand, FieldStart s, in
     // where it was, one in a few fell where the wrong rhythm had it too, so none of the counts of those off it filled
     // up, and four fields were drawn for the camera's three (67 a second in PAL: seen by kepyur on a Quest, whose this
     // is, gilankpam/kepyur 2cd2645).
-    _plain = false;
     set_standard(field_lines);
   }
   const FieldStart due = due_after(in_hand);
@@ -104,6 +103,7 @@ std::optional<FieldStart> FieldRhythm::found(FieldStart in_hand, FieldStart s, i
 }
 
 void FieldRhythm::set_standard(int64_t field_lines) {
+  _plain = false;
   for (int k = 0; k < 2; k++) _step[k] = Step{field_lines + k, 1 - k, kBelieved};
 }
 
@@ -118,7 +118,6 @@ void FieldRhythm::learn(FieldStart in_hand, FieldStart s, int64_t field_lines) {
                      len == fields * field_lines + (fields + kind) / 2 && (kind + fields) % 2 == s.kind;
   if (!_plain || leads) {
     // taken as read from the first start found, until the source shows another
-    _plain = false;
     set_standard(field_lines);
   } else if (kind >= 0 && fields >= 1 && fields <= kMaxFields && (fields == 1 || s.kind == kind) &&
              len % fields == 0 && std::llabs(len / fields - field_lines) <= 3) {
