@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // An fpvOS air unit with the Wi-Fi adapter alone, no goggles (Windows, RTL8812BU). Experimental.
 //
-// The adapter imitates the goggles' replies: each of the air unit's bursts is answered by an 802.11n frame whose
-// waveform looks like a recorded reply, released by a program of ours that runs inside the adapter's firmware. The
-// video is read from the adapter's own samples (fpvos_wifi.h). The replies are copies, so the air unit hears nothing
-// of how well it is received, and they are tied to the pair of goggles and air unit they were recorded from.
+// The adapter answers each of the air unit's bursts, as the goggles do, with an 802.11n frame whose waveform is the
+// reply's signal, released by a program of ours that runs inside the adapter's firmware. The video is read from the
+// adapter's own samples (wifi_video.h). The replies are built from nothing (own_id.h, waveform.h, narrow.h), for this
+// receiver's own ID: nothing recorded is needed. They are built once for a channel and kept (made-* files).
 //
-// In the folder given: dispatch.bin and stream2.bin (fw/ar_txtest_dispatch.S, ar_txtest_stream.S, assembled),
-// join.bin (tools/ar_txtest_frame.py connect 960) and wifi.layout. A reply's frame is made for how far its frequency
-// is above the Wi-Fi channel's centre: join.bin 4 MHz (5839), join5.bin 5 MHz (most others), join3.bin 3 MHz (5878).
-// To set the air unit's power, standby or video share: cmd-strategy2.bin, cmd-power25.bin (cmd5-power25.bin, ...), cmd-standby0.bin and so on
-// (ar_txtest_frame.py window), the goggles' replies from while they said so.
+// In the folder given: dispatch.bin and stream2nb.bin or stream2.bin (fw/ar_txtest_dispatch.S, ar_txtest_stream.S,
+// assembled) and wifi.layout. A reply's frame is made for how far its frequency is above the Wi-Fi channel's centre:
+// 4 MHz (5839), 5 MHz (most others), 3 MHz (5878).
 #pragma once
 #include "perf.h"
 #include "air_state.h"
 #include "commands.h"
 #include "move_follow.h"
+#include "narrow.h"
 #include "own_id.h"
 #include "reply_make.h"
 #include <limits>
@@ -64,10 +63,9 @@ namespace solo {
 constexpr int kChannel = 167;          // 5835 MHz: the uplink (5839.079) then sits clear of the frame's weak spots
 // A 10 MHz link (a study): the adapter on 5845, so that its DC point is outside the air unit's signal. It captures at
 // 20 MS/s like any other (40 is more than its link carries beside the program: 220 us for a 205 us bank), with the
-// receive filter wide open, which the decoder takes as they come. The replies (join10s.bin)
-// are a pairing, then the two with which the goggles ask for 10 MHz (a message to the air unit, and 50 ms later their
-// radio's own request), then the goggles' from just after their link had changed, the last kWidePlain of which carry
-// status reports only and are looped. The air unit must be set up for this width (build/air10).
+// receive filter wide open, which the decoder takes as they come. Its replies are a join, then the two with which the
+// goggles ask for 10 MHz (a message to the air unit's app, and its radio's own request), then plain replies, the last
+// kWidePlain of which are looped. The air unit must be set up for this width (build/air10).
 constexpr int kWideChannel = 169;
 constexpr double kWideCentre = 5845e6;
 constexpr size_t kWideAsk = 900, kWidePlain = 256, kWideAfter = 876, kWideAgain = 64;
@@ -81,10 +79,14 @@ constexpr size_t kRateFrom = 848, kRateRun = 6, kRateGap = 58;
 inline int offset_of(int mhz) { return mhz % 5 >= 3 ? mhz % 5 : 5 + mhz % 5; }
 inline int wifi_channel(int mhz) { return (mhz - offset_of(mhz) - 5000) / 5; }
 // (A test, off unless asked: FPVOS_CHADD=n moves the adapter n Wi-Fi channels, 5 MHz each, up from its usual one. The
-// receiver follows; the recorded replies do not, so with it only reception can be judged. For narrowband replies, which
+// receiver follows; the replies do not, so with it only reception can be judged. For narrowband replies, which
 // need the adapter near the air unit's band: docs/adapter-low-level.md.)
 inline int channel_add() { const char *e = std::getenv("FPVOS_CHADD"); return e ? std::atoi(e) : 0; }
 constexpr size_t kBody = 15374;        // a prepared 20 MHz frame's body
+constexpr size_t kNarrowBody = 7704, kNarrowBody5 = 3869;  // ... a 10 and a 5 MHz one (narrow.h)
+constexpr size_t kJoin = 37 + kp::reply::kPlainFrames;     // frames of a join
+constexpr size_t kWideSet = kWideAsk + 2 + kWideAfter;     // ... of a 10 MHz link's replies
+constexpr size_t kBindSet = 22;                            // ... of a pairing
 // From the air unit's burst to the release: its reply starts 3298 us after; the frame begins 15 us before the reply's
 // own first sample, behind 36 us of Wi-Fi preamble; and a release takes 16 us to reach the air.
 constexpr double kReleaseUs = 3298 - 15 - 36 - 16;
@@ -280,57 +282,30 @@ public:
              bool anyway = false) {
     stop();
     // stream2nb.bin, where there is one: the same program, which can also move a reply to the channel above at 10 MHz
-    // (set_narrow). Until asked it does as stream2.bin does. joinnb*.bin: the same replies, made for that.
+    // (set_narrow). Until asked it does as stream2.bin does.
     _prog = solo::load(dir + "stream2nb.bin", 4096);
-    const bool can_narrow = !_prog.empty();
-    if (!can_narrow) _prog = solo::load(dir + "stream2.bin", 4096);
-    for (int w = 0; w < 2; w++) {
-      const std::string end = w ? "-5m.bin" : ".bin";
-      _narrow_bodies[w][1] = can_narrow ? solo::load(dir + "joinnb" + end, 32u << 20) : std::vector<uint8_t>{};
-      _narrow_bodies[w][2] = can_narrow ? solo::load(dir + "joinnb5" + end, 32u << 20) : std::vector<uint8_t>{};
-      _narrow_wide[w] = can_narrow ? solo::load(dir + "joinnb10" + end, 32u << 20) : std::vector<uint8_t>{};  // (join10s.bin)
-    }
+    _can_narrow = !_prog.empty();
+    if (!_can_narrow) _prog = solo::load(dir + "stream2.bin", 4096);
     _hook_code = solo::load(dir + "dispatch.bin", 4096);
-    _bodies[0] = solo::load(dir + "join3.bin", 32u << 20);
-    _bodies[1] = solo::load(dir + "join.bin", 32u << 20);
-    _bodies[2] = solo::load(dir + "join5.bin", 32u << 20);
-    // CH10's own, where there is one: join5.bin's replies, made on the home channel, bring no lasting picture there.
-    _ch10_bodies = solo::load(dir + "join5-5805.bin", 32u << 20);
-    own_open(dir);
-    _chan_mhz = 0, _chan_bodies.clear();
-    if (_ch10_bodies.size() != _bodies[1].size()) _ch10_bodies.clear();
-    for (int i : {0, 2})  // (all of one recording)
-      if (_bodies[i].size() != _bodies[1].size()) _bodies[i].clear();
-    // the goggles' side of a pairing, for bind(): one set for each frequency offset, as the replies are
-    _pair_bodies[0] = solo::load(dir + "bind3.bin", 32u << 20);
-    _pair_bodies[1] = solo::load(dir + "bind.bin", 32u << 20);
-    _pair_bodies[2] = solo::load(dir + "bind5.bin", 32u << 20);
-    _can_bind = _pair_bodies[1].size() >= solo::kBody;
+    wait_built();
+    _sets.clear(), _own_done.clear(), _own_busy.clear();
     _bind_until = 0;
     _own_id = 0;
+    parse_id(receiver_id(dir), _own_id);
+    // The value the replies' training signal carries is the air unit's (reply_make.h training_id): the last one heard is
+    // kept, so that an air unit that still has our link is answered before it says its address again.
     {
-      const std::vector<uint8_t> rec = solo::load(dir + "own/recorded.id", 16);
-      uint32_t id = 0;
-      _recorded_id = {};
-      if (rec.size() == 4) _recorded_id = {rec[0], rec[1], rec[2], rec[3]};
-      if (parse_id(receiver_id(dir), id)) {
-        if (id != (uint32_t(rec[0]) << 24 | uint32_t(rec[1]) << 16 | uint32_t(rec[2]) << 8 | rec[3])) _own_id = id;
-      }
+      const std::vector<uint8_t> was = solo::load(dir + "air.id", 8);
+      _training = was.size() == 4 ? kp::reply::training_id({was[0], was[1], was[2], was[3]}) : anyway ? 0 : -1;
     }
-    if (_want_width == 10 && _own_id) {
-      set(Status::Error, "10 MHz does not work with an own receiver ID yet");
-      return false;
-    }
-    const char *missing = _prog.empty() ? "stream2.bin" : _hook_code.empty() ? "dispatch.bin"
-                          : _bodies[1].size() < solo::kBody && solo::load(dir + "own/join.ctr", 4096).empty() ? "join.bin" : nullptr;
     _wide = _want_width == 10, _twenty = _want_width == 20;
-    _wide_bodies.clear();
-    if (_wide && !missing) {
-      _wide_bodies = solo::load(dir + "join10s.bin", 32u << 20);
-      if (_wide_bodies.size() != (solo::kWideAsk + 2 + solo::kWideAfter) * solo::kBody) missing = "join10s.bin";
-    }
+    const char *missing = _prog.empty() ? "stream2.bin" : _hook_code.empty() ? "dispatch.bin" : nullptr;
     if (missing) {
       set(Status::Error, dir + missing + " is missing");
+      return false;
+    }
+    if (!_own_id) {
+      set(Status::Error, dir + "device.id is missing: there is no receiver ID");
       return false;
     }
     _dir = dir, _anyway = anyway, _quit = false;
@@ -342,7 +317,7 @@ public:
       // (raised priority, as the analog radio's threads have. Not held to the fast cores as those are: this phone has two,
       // and all of fpvOS's threads on them wait for each other. The threads this one starts take the priority after it.)
       kp::boost_thread("fpvOS radio");
-      if (apply_identity()) run(sink, adapter_free);
+      run(sink, adapter_free);
     });
     return true;
   }
@@ -376,11 +351,8 @@ public:
   void set_strips(int n) { _set_strips = n < 1 ? 1 : n > ar8030::kStripsMost ? ar8030::kStripsMost : n; }
   // Our receiver ID (own_id.h): an air unit is bound to one, and takes no other's replies. It is the device's own,
   // worked out from <dir>device.id (written by the app: something that stays with this phone or PC), unless one was
-  // set by hand (<dir>receiver.id). "": there is neither, or the files cannot carry an ID (the replies go as recorded).
-  // A change is taken up at the next start().
+  // set by hand (<dir>receiver.id). "": there is neither. A change is taken up at the next start().
   static std::string receiver_id(const std::string &dir) {
-    const std::vector<uint8_t> rec = solo::load(dir + "own/recorded.id", 16);
-    if (rec.size() != 4) return {};
     const std::vector<uint8_t> kept = solo::load(dir + "receiver.id", 16);
     uint32_t id = 0;
     if (parse_id(std::string(kept.begin(), kept.end()), id)) return format_id(id);
@@ -388,10 +360,15 @@ public:
     if (device.empty()) return {};
     uint32_t h = 2166136261u;  // (FNV-1a)
     for (uint8_t c : device) h = (h ^ c) * 16777619u;
-    uint16_t tail = uint16_t(h ^ (h >> 16));
-    // (the first two bytes as the recorded receiver's: whether an air unit asks for them is not known)
-    if (tail == uint16_t(rec[2] << 8 | rec[3])) tail ^= 1;
-    return format_id(uint32_t(rec[0]) << 24 | uint32_t(rec[1]) << 16 | tail);
+    // (an install that had own/recorded.id keeps the ID it had, which its air unit may be bound to)
+    const std::vector<uint8_t> rec = solo::load(dir + "own/recorded.id", 16);
+    if (rec.size() == 4) {
+      uint16_t tail = uint16_t(h ^ (h >> 16));
+      if (tail == uint16_t(rec[2] << 8 | rec[3])) tail ^= 1;
+      h = uint32_t(rec[0]) << 24 | uint32_t(rec[1]) << 16 | tail;
+    }
+    if (h == 0 || h == 0xffffffffu) h = 1;
+    return format_id(h);
   }
   // Back to the device's own.
   static void forget_receiver_id(const std::string &dir) { std::remove((dir + "receiver.id").c_str()); }
@@ -433,7 +410,7 @@ public:
     const int64_t left = _bind_until - now_ms();
     return left > 0 ? int(1 + left / 1000) : 0;
   }
-  bool can_bind() const { return _can_bind; }
+  bool can_bind() const { return true; }
   int sys_fd = -1;  // set before start(): the adapter, as Android opened it
   uint64_t banks() const { return _banks; }  // heard so far: that the adapter is alive
   void set_width(int mhz) { _want_width = mhz; }  // the link's: 5, 10 or 20; taken up at the next start()
@@ -514,6 +491,17 @@ private:
       _link.binding = binding;
       const fpvos::AirState::Event e = _link.heard(says);
       _air_pairing = says.pairing;
+      // (the replies are made for this air unit: ours, or the only one heard so far)
+      if (_training < 0 || (_link.have_air && says.air == _link.air)) {
+        const int is = kp::reply::training_id(says.air);
+        if (is != _training) {
+          _training = is;
+          if (FILE *f = std::fopen((_dir + "air.id").c_str(), "wb")) {
+            std::fwrite(says.air.data(), 1, says.air.size(), f);
+            std::fclose(f);
+          }
+        }
+      }
       if (binding && !_link.binding) {  // the pairing is done: with us now
         _bind_until = 0, _link_events |= kLinkBound;
         KP_LOGI("fpvos: paired with the air unit");
@@ -683,13 +671,13 @@ private:
     const size_t at = frame.size();
     frame.resize(at + solo::kBody);
 
-    // After the last reply, the ones from `top` on again and again. The recorded goggles brought the air unit up step by
-    // step, and asked for the fastest rate (MCS 6) around reply 850 of the 960: played from the start again, it was
-    // taken back to the slowest every five seconds. The early replies (`from` on) also ask for keyframes, so a run of
-    // them is played when the picture needs one.
-    const size_t count = (_wide ? _wide_bodies : _bodies[1]).size() / solo::kBody;
-    const size_t from = count > 200 ? 8 : count > 20 ? count - 20 : 0;
-    const size_t top = _wide ? count - solo::kWidePlain : count == 960 ? 830 : from;  // (these recordings': others have their own)
+    // After the last reply, the ones from `top` on again and again. The goggles brought the air unit up step by step,
+    // and asked for the fastest rate (MCS 6) late in the join: played from the start again, it was taken back to the
+    // slowest every five seconds. The early replies (`from` on) also ask for keyframes, so a run of them is played when
+    // the picture needs one.
+    const size_t count = _wide ? solo::kWideSet : solo::kJoin;
+    const size_t from = 8;
+    const size_t top = _wide ? count - solo::kWidePlain : 830;
     constexpr size_t kKeyRun = 29;                 // replies 8..36
     size_t run = 0;                                // of a keyframe run, still to send
     auto ran = std::chrono::steady_clock::now();
@@ -733,7 +721,7 @@ private:
     constexpr int kMoveTries = 3;
     // (the replies of each command, and the space between them: what has moved a P1 from here. 54 of each with no
     // space between did not)
-    constexpr int kCh10 = 5805;
+
     constexpr size_t kListReplies = 30, kMoveReplies = 90;
     constexpr auto kMoveGap = std::chrono::milliseconds(1000);
     int moved_from = 0, moved_to = 0, move_tries = 0;
@@ -757,16 +745,6 @@ private:
           if (pick) f = pick;
         } else {
           left = pick = 0;
-        }
-        if (!_wide && _bodies[solo::offset_of(f) - 3].empty()) {
-          if (f != want) {
-            misses++;
-            continue;
-          }
-          set(Status::Error, _dir + (solo::offset_of(f) == 3 ? "join3.bin" : "join5.bin") + " is missing: " +
-                                 std::to_string(f) + " MHz needs it");
-          if (!pause(500)) break;
-          continue;
         }
         if (f != tuned) {
           r.w8(0x0522, 0);
@@ -865,12 +843,6 @@ private:
       const uint32_t plan[4] = {first, 0, whole, 0};
       const uint32_t frac[2] = {parts(period), 0};
       const int off = solo::offset_of(tuned);
-      const bool ch10 = !_wide && tuned == kCh10 && !_ch10_bodies.empty();
-      // (join.bin's replies say the home channel; another channel needs its own, or the air unit leaves them)
-      if (!_wide && !ch10 && off == 5 && tuned != _chan_mhz) _chan_mhz = tuned, _chan_bodies = channel_bodies(tuned);
-      const bool own_channel = !_wide && !ch10 && off == 5 && !_chan_bodies.empty();
-      const std::vector<uint8_t> &bodies =
-          _wide ? _wide_bodies : ch10 ? _ch10_bodies : own_channel ? _chan_bodies : _bodies[off - 3];
       cpu.dmem_write(0xA010, plan, sizeof plan);
       cpu.dmem_write(0xA024, frac, sizeof frac);
       c.guest_banks = kRun;
@@ -939,7 +911,6 @@ private:
         std::chrono::steady_clock::time_point up_at{}, up_wait{}, start_at{};
         auto pictured_at = std::chrono::steady_clock::now();
         // (narrow replies: armed in the adapter's program once the picture has been steady a while)
-        constexpr size_t kNarrowBody = 7704;
         constexpr auto kSteady = std::chrono::seconds(5), kFellBack = std::chrono::seconds(30);
         constexpr auto kNarrowStill = std::chrono::milliseconds(1000);
         constexpr auto kProven = std::chrono::seconds(10);
@@ -966,20 +937,15 @@ private:
           if (own_command(name, &made) != 1) return nullptr;
           return &(rates[name] = std::move(made));
         };
-        // a setting's command, made here or played from its recording
         const auto say_command = [&](const std::string &name) {
-          const std::string kind = _own_kind;
           said.clear();
-          if (own_command(name, &said) == 1)  // (made here, not played from a recording: for the offsets 3, 4 and 5 MHz)
-            KP_LOGI("fpvos: the %s command goes out made by the app itself (%zu replies)", name.c_str(), said.size() / solo::kBody);
-          else
-            said = solo::load(_dir + "cmd" + kind + "-" + name + ".bin", 4u << 20);
-          // (a recording holds 21 replies, 0.12 s: played over until it lasts as the ones made here do)
-          if (const std::vector<uint8_t> once = said; !once.empty())
-            while (said.size() / solo::kBody < 120) said.insert(said.end(), once.begin(), once.end());
           said_at = 0;
-          if (said.empty()) KP_LOGW("fpvos: no replies recorded for %s at this offset", name.c_str());
-          else _said++;
+          if (own_command(name, &said) != 1) {
+            KP_LOGW("fpvos: the %s command cannot be made", name.c_str());
+            return;
+          }
+          KP_LOGI("fpvos: the %s command goes out (%zu replies)", name.c_str(), said.size() / solo::kBody);
+          _said++;
         };
         for (size_t k = 0; !stop; k++) {
           std::chrono::steady_clock::time_point due;
@@ -995,6 +961,13 @@ private:
           if (k && !stop) std::this_thread::sleep_until(due);  // (the frame has until the next release to arrive)
           if (stop || ending) break;
           const auto now = std::chrono::steady_clock::now();
+          // The replies for this channel and air unit (made once, some seconds: nothing is sent until they are there).
+          const Frames joined_set = join_set(tuned);
+          if (!joined_set || joined_set->empty()) {
+            pictured_at = now;
+            continue;
+          }
+          const std::vector<uint8_t> &bodies = *joined_set;
           if (k) {
             const int by = int(std::chrono::duration_cast<std::chrono::microseconds>(now - due).count());
             if (by > worst_late) worst_late = by;
@@ -1048,7 +1021,7 @@ private:
             KP_LOGI("fpvos: study: move to %d MHz asked at %d MHz", to, tuned);
             if (fpvos_channel(to)) _move_mhz = to;
           }
-          // (widened: once there is a picture, with replies made for that link's frequencies: cmd10-*.bin)
+          // (widened: once there is a picture, with replies made for that link's frequencies)
           // (a move is begun only while pictures come: before that the air unit is not linked and does not take it)
           const bool move_now = _move_mhz && !_wide && !run && (move_step || (_pictures > 0 && now - pictured_at < kStill && now - steady_since >= move_wait));
           if (((_wide ? !narrow && _pictures > 0 : next >= count) && !run && (!_move_mhz || _wide) &&
@@ -1058,7 +1031,7 @@ private:
             _own_mhz = tuned;
             const int to = _move_mhz;
             static thread_local int64_t move_logged = 0;
-            if (to && now_ms() - move_logged > 500) move_logged = now_ms(), KP_LOGI("fpvos: move to %d: step %d, tuned %d, kind '%s', own %d", to, move_step, tuned, _own_kind.c_str(), int(_own_ok));
+            if (to && now_ms() - move_logged > 500) move_logged = now_ms(), KP_LOGI("fpvos: move to %d: step %d, tuned %d, kind '%s', own %d", to, move_step, tuned, _own_kind.c_str(), int(_training >= 0));
             if (to != moving) moving = to, move_step = 0;
             if (to && to == tuned) _move_mhz = 0;
             else if (to && !move_step) {
@@ -1067,17 +1040,13 @@ private:
               const std::string names[2] = {"list" + std::to_string(to), "move" + std::to_string(to)};
               std::vector<uint8_t> two[2];
               int made[2] = {1, 1};
-              for (int i = 0; i < 2; i++) {
-                two[i] = solo::load(_dir + "mv-" + names[i] + ".bin", 4u << 20);  // (a test: the goggles' own recorded frames in place of the made ones)
-                if (two[i].empty()) made[i] = own_command(names[i], &two[i]);  // (0: being made, a few seconds: asked again)
-                else KP_LOGI("fpvos: TEST: %s from the recorded file (%zu replies)", names[i].c_str(), two[i].size() / solo::kBody);
-              }
+              for (int i = 0; i < 2; i++) made[i] = own_command(names[i], &two[i]);  // (0: being made: asked again)
               if (made[0] == 1 && made[1] == 1) {
                 const size_t want[2] = {kListReplies, kMoveReplies};
                 for (int i = 0; i < 2; i++) {
                   std::vector<uint8_t> &to_say = i ? move_next : said;
                   to_say = two[i];
-                  // (a recording holds fewer: played over until it lasts as long)
+                  // (played over until it lasts as long)
                   while (!two[i].empty() && to_say.size() < want[i] * solo::kBody) to_say.insert(to_say.end(), two[i].begin(), two[i].end());
                   to_say.resize(std::min(to_say.size(), want[i] * solo::kBody));
                   forget_command(names[i]);  // (asked again: made again, with a new number, as the goggles do)
@@ -1148,14 +1117,14 @@ private:
             if (events & kLinkTaken) up_step = 0, up_wait = now;
             if (events & kLinkBound) return_to = _bind_return.exchange(0);
           }
-          if (!_wide && _own_ok && _made_join && now - chosen_at >= std::chrono::milliseconds(50)) {
+          if (!_wide && _training >= 0 && now - chosen_at >= std::chrono::milliseconds(50)) {
             chosen_at = now;
             const bool linked = next >= count && !_move_mhz && up_step < 0 && (_taken_once || _pictures > 0);
             const int64_t ms = now_ms();
             if (const int width = choice.step(ms, _video->counts(), linked)) pending_width = width;
             if (!linked) pending_width = 0;
             _own_kind = off == 4 ? "" : std::to_string(off), _own_mhz = tuned;
-            if (const int at = tuned * 10 + int(off); at != rates_at) rates.clear(), rates_at = at;  // (another channel: built anew)
+            if (const int at = tuned * 4096 + _training; at != rates_at) rates.clear(), rates_at = at;  // (another channel: built anew)
             rate_hold = rate_ask = nullptr;
             if (const int mcs = choice.mcs(); linked && mcs >= 0) {
               rate_hold = rate_bank("hold" + std::to_string(mcs));
@@ -1180,7 +1149,6 @@ private:
           };
           // power, start video, settings, keyframe, start video, power, settings (the order bkleiner/tinkerglass-mod-
           // fpvos found an air unit set up in)
-          if (up_step >= 0 && !_own_ok) up_step = -1;
           if (up_step >= 0 && idle && next >= kVideoBy / 3 && now - up_at >= std::chrono::milliseconds(250)) {
             static constexpr const char *kUp[] = {"power", "start0", "settings", "idr1", "start0", "power", "settings"};
             std::string name = kUp[up_step];
@@ -1248,30 +1216,30 @@ private:
           }
           if (_wide && !narrow && (!_pictures || now - pictured_at > kStill)) {  // no picture: see kRateFrom
             const size_t c = k % (solo::kRateRun + solo::kRateGap);
-            if (c < solo::kRateRun) body = _wide_bodies.data() + (solo::kRateFrom + c) * solo::kBody;
+            if (c < solo::kRateRun) body = bodies.data() + (solo::kRateFrom + c) * solo::kBody;
           }
           frame.resize(at + solo::kBody);  // (a narrow reply leaves it shorter)
           std::memcpy(frame.data() + at, body, solo::kBody);
           // bind(): the pairing, round and round, in place of the replies. Its end starts the replies from the first
           // again, which is what brings a newly paired air unit up.
-          const std::vector<uint8_t> &pair = _pair_bodies[off - 3];
+          const Frames pair_set = now_ms() < _bind_until ? bind_set(tuned) : Frames{};
           // (only while the air unit says it is pairing; where its messages have not been read at all, at once)
-          const bool bind_now = !_wide && now_ms() < _bind_until && _air_pairing != 0 && pair.size() >= solo::kBody;
+          const bool bind_now = !_wide && pair_set && !pair_set->empty() && _air_pairing != 0;
           if (bind_now)
-            std::memcpy(frame.data() + at, pair.data() + k % (pair.size() / solo::kBody) * solo::kBody, solo::kBody);
+            std::memcpy(frame.data() + at, pair_set->data() + k % (pair_set->size() / solo::kBody) * solo::kBody, solo::kBody);
           else if (pairing)
             next = 0, run = 0, said.clear(), said_at = 0;
           pairing = bind_now;
           {  // narrow replies: see set_narrow(). What is said to the air unit is made wide only: it goes wide.
             const int asked = _want_narrow, set = asked == 5;
-            const size_t small_body = set ? 3869 : kNarrowBody;
-            const std::vector<uint8_t> &small = _wide ? _narrow_wide[set] : _narrow_bodies[set][off - 3];
+            const size_t small_body = set ? solo::kNarrowBody5 : solo::kNarrowBody;
+            const Frames small_set = asked && _can_narrow ? narrow_set(tuned, set) : Frames{};
             if (saying) wide_tail = 24;
             else if (wide_tail) wide_tail--;
             const bool fresh_picture = _pictures > 0 && now - pictured_at < kNarrowStill;
             // Narrow from the first reply, the join's too, and kept, picture or none: it is for a weak link, and a change
             // costs time on air. Only what is said to the air unit goes wide, and nothing new is said without a picture.
-            int want = asked && !ch10 && !own_channel && !saying && !wide_tail && !bind_now && small.size() / small_body == bodies.size() / solo::kBody ? asked : 0;
+            int want = asked && !saying && !wide_tail && !bind_now && small_set && small_set->size() / small_body == bodies.size() / solo::kBody ? asked : 0;
             if (want && _narrowed && want != _narrowed) want = 0;  // (from one width to the other: off first)
             if (_want_narrow && !_narrowed && !want && now >= narrow_said + std::chrono::seconds(5)) {
               narrow_said = now;
@@ -1310,7 +1278,7 @@ private:
             if (want) {
               frame.resize(at + small_body);
               // (the same reply as `body`: a 10 MHz link puts others than the i-th in while there is no picture)
-              std::memcpy(frame.data() + at, small.data() + size_t(body - bodies.data()) / solo::kBody * small_body, small_body);
+              std::memcpy(frame.data() + at, small_set->data() + size_t(body - bodies.data()) / solo::kBody * small_body, small_body);
             }
           }
           const auto sending = std::chrono::steady_clock::now();
@@ -1743,143 +1711,141 @@ private:
     return {};
   }
 
-  // join-<MHz>.bin: join5.bin's replies naming that channel, each different one once; join-order.u16 says which of
-  // them is sent when. Empty where they are not there.
-  std::vector<uint8_t> channel_bodies(int mhz) {
-    if (_made_join) {
-      std::vector<uint8_t> made;
-      if (!make_join(mhz, -11e6, made)) return {};
-      return made;
-    }
-    const std::vector<uint8_t> once = solo::load(_dir + "join-" + std::to_string(mhz) + ".bin", 8u << 20);
-    const std::vector<uint8_t> order = solo::load(_dir + "join-order.u16", 1u << 16);
-    std::vector<uint8_t> all;
-    for (size_t i = 0; i + 1 < order.size(); i += 2) {
-      const size_t k = size_t(order[i] | order[i + 1] << 8);
-      if ((k + 1) * solo::kBody > once.size()) return {};
-      all.insert(all.end(), once.begin() + long(k * solo::kBody), once.begin() + long((k + 1) * solo::kBody));
-    }
-    if (all.size() != _bodies[1].size()) return {};
-    if (_own_id && !identify("pair-join", mhz, -11e6, all)) return {};
-    KP_LOGI("fpvos: the replies for %d MHz are its own", mhz);
-    return all;
-  }
+  // ---- the replies, all built here (own_id.h): nothing is recorded ----
+  // A set of frames, or null while it is being made (ask again), or empty where it cannot be made.
+  using Frames = std::shared_ptr<const std::vector<uint8_t>>;
 
-  // ---- the link's replies with nothing recorded ----
-  // join.bin as the app makes it, for `mhz` and `off`: the pairing replies it opens with (the pair-join set), then replies
-  // with nothing to say, whose slot counters own/join.ctr gives and whose header areas own/join.hdr. Taking join.ctr away:
-  // the recordings again.
-  bool make_join(int mhz, double off, std::vector<uint8_t> &frames) {
-    const std::vector<uint8_t> counters = solo::load(_dir + "own/join.ctr", 4096);
-    std::vector<uint8_t> out;
-    const std::vector<uint8_t> &values = _own_t.header_seq;
-    if (counters.empty() || values.empty() || !identify("pair-join", mhz, off, out)) return false;
+  kp::reply::Identity ground() const {  // the receiver the replies name
+    return {uint8_t(_own_id >> 24), uint8_t(_own_id >> 16), uint8_t(_own_id >> 8), uint8_t(_own_id)};
+  }
+  static double frame_off(int off_mhz) { return -(off_mhz + 6) * 1e6; }  // (FrameMaker's: -10e6 at the 4 MHz offset)
+  kp::reply::Tables tables(int training) const {
+    kp::reply::Tables t;
+    t.training = training;
     // At 20 MHz FPVOS_TOP=8 asks for MCS 8 (a test: its 20 MHz layout is computed, never read off the air yet).
     const char *top = std::getenv("FPVOS_TOP");
-    _own_t.ask_mcs = _twenty && top ? std::atoi(top) : -1;
-    char end[64];
-    std::snprintf(end, sizeof end, "%08x.%d.%d.%d.made", unsigned(_own_id), mhz, int(-off / 1e6), _own_t.ask_mcs);
-    const std::string kept = _dir + "own/join-plain5." + end;
-    std::vector<uint8_t> plain = solo::load(kept, 8u << 20);
-    if (plain.size() != values.size() * solo::kBody) {
-      const auto t0 = std::chrono::steady_clock::now();
-      if (!kp::reply::put_plain(_own_t, ground(), mhz, off, solo::kBody, plain)) return false;
-      FILE *f = std::fopen(kept.c_str(), "wb");
-      const bool ok = f && std::fwrite(plain.data(), 1, plain.size(), f) == plain.size();
-      if (f) std::fclose(f);
-      if (!ok) std::remove(kept.c_str());
-      KP_LOGI("fpvos: the link's replies made in %.1f s", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-    }
-    for (uint8_t c : counters) {
-      const size_t k = size_t(std::find(values.begin(), values.end(), uint8_t(c ^ kp::reply::kCarrierSequence)) - values.begin());
-      out.insert(out.end(), plain.begin() + long(k * solo::kBody), plain.begin() + long((k + 1) * solo::kBody));
-    }
-    KP_LOGI("fpvos: %zu replies for %d MHz (%.0f MHz frames) are built, not recorded", out.size() / solo::kBody, mhz, -off / 1e6);
-    frames.swap(out);
-    return true;
+    t.ask_mcs = _twenty && top ? std::atoi(top) : -1;
+    return t;
   }
-
-  // ---- the app's own receiver ID (own_id.h) ----
-  // The set's replies for `mhz` and `off`, made over with our ID and put into `frames`. Made once for each, then kept in
-  // own/ (some seconds on a PC, longer on a phone).
-  kp::reply::Identity ground() const {  // the receiver the replies name
-    return _own_id ? kp::reply::Identity{uint8_t(_own_id >> 24), uint8_t(_own_id >> 16), uint8_t(_own_id >> 8), uint8_t(_own_id)} : _recorded_id;
-  }
-  bool identify(const std::string &name, int mhz, double off, std::vector<uint8_t> &frames) {
-    kp::reply::PairSet set;
-    if (_own_t.pair.size() != 1152 || !set.load(_dir + "own/", name)) return false;
-    const kp::reply::Identity id = ground();
-    char end[64];
-    std::snprintf(end, sizeof end, ".%08x.%d.%d.made", unsigned(_own_id), mhz, int(-off / 1e6));
-    const std::string kept = _dir + "own/" + name + end;
-    const std::vector<uint8_t> was = solo::load(kept, 8u << 20);
-    std::vector<uint8_t> made;
-    size_t positions = 0;
-    for (size_t i = 0; i < set.at.size(); i += 2) positions = std::max(positions, size_t(set.at[i]) + 1);
-    if (was.size() == set.msg.size() * solo::kBody) {
-      made = was;
-    } else {
-      std::vector<uint8_t> all;
-      const auto t0 = std::chrono::steady_clock::now();
-      if (!kp::reply::put_identity(_own_t, set, _recorded_id, id, mhz, off, solo::kBody, all)) return false;
-      made.resize(set.msg.size() * solo::kBody);
-      for (size_t i = 0; i < set.at.size(); i += 2)
-        std::memcpy(&made[set.at[i + 1] * solo::kBody], &all[set.at[i] * solo::kBody], solo::kBody);
-      FILE *f = std::fopen(kept.c_str(), "wb");
-      const bool ok = f && std::fwrite(made.data(), 1, made.size(), f) == made.size();
-      if (f) std::fclose(f);
-      if (!ok) std::remove(kept.c_str());
-      KP_LOGI("fpvos: %s made with our ID for %d MHz in %.1f s", name.c_str(), mhz,
-              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-    }
-    if (frames.size() < positions * solo::kBody) frames.resize(positions * solo::kBody);
-    for (size_t i = 0; i < set.at.size(); i += 2)
-      std::memcpy(&frames[set.at[i] * solo::kBody], &made[set.at[i + 1] * solo::kBody], solo::kBody);
-    return true;
-  }
-  // Every recorded reply that names the goggles, made over or dropped (the radio's thread, before run()). False: it
-  // cannot be done, and nothing may be sent as the goggles.
-  bool apply_identity() {
-    _made_join = false;
-    if (!_own_id) {
-      // (the link's replies made here where the tables are there; else, and if it fails, the recorded ones)
-      std::vector<uint8_t> home, five;
-      set(Status::Opening);
-      if (make_join(kFpvosHome, -10e6, home) && make_join(kFpvosHome, -11e6, five))
-        _bodies[1].swap(home), _bodies[2].swap(five), _ch10_bodies.clear(), _made_join = true;
-      if (_bodies[1].size() >= solo::kBody) return true;
-      set(Status::Error, _dir + "own/: the link's replies cannot be made");
-      return false;
-    }
-    // (not made over: the 3 MHz offset, the CH10 recording, narrow replies)
-    _bodies[0].clear(), _ch10_bodies.clear(), _pair_bodies[0].clear(), _pair_bodies[1].clear(), _pair_bodies[2].clear();
-    for (auto &w : _narrow_bodies)
-      for (auto &b : w) b.clear();
-    for (auto &w : _narrow_wide) w.clear();
-    set(Status::Opening);
-    _made_join = make_join(kFpvosHome, -10e6, _bodies[1]) && make_join(kFpvosHome, -11e6, _bodies[2]);
-    bool ok = _made_join || identify("pair-join", kFpvosHome, -10e6, _bodies[1]);
-    if (ok && !_made_join && !_bodies[2].empty()) ok = identify("pair-join", kFpvosHome, -11e6, _bodies[2]);
-    _can_bind = ok && identify("pair-bind", kFpvosHome, -10e6, _pair_bodies[1]) &&
-                identify("pair-bind", kFpvosHome, -11e6, _pair_bodies[2]);
-    if (!ok) set(Status::Error, _dir + "own/: the replies cannot be made with our receiver ID");
-    return ok;
-  }
-
-  // ---- commands made by the app: tables in dir/own/ (reply_make.h); without them the recorded cmd-*.bin files are played ----
-  void wait_built() {  // the builders read the tables and write into this object
+  void wait_built() {  // the builders write into this object
     while (_builders) std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  void own_open(const std::string &dir) {
-    wait_built();
-    _own_ok = false;
-    _own_t = kp::reply::Tables();
-    _own_done.clear(), _own_busy.clear();
-    const std::string d = dir + "own/";
-    if (!_own_t.load(d) || _own_t.full.size() != 2304 || _own_t.header_seq.size() < kCommandNumbers) return;
-    _own_ok = true;
-    KP_LOGI("fpvos: commands are made by the app itself (tables from %s)", d.c_str());
+  // The set `name` of `size` bytes: from memory, else from its file in _dir, else made by `make` on a thread of its own.
+  // (one at a time: the picture is received meanwhile. `slow`: the narrow ones, minutes; they have a turn of their own,
+  // so that no channel's ordinary replies wait for them.)
+  Frames made_set(const std::string &name, size_t size, std::function<bool(std::vector<uint8_t> &)> make, bool slow = false) {
+    std::lock_guard<std::mutex> l(_own_m);
+    const auto have = _sets.find(name);
+    if (have != _sets.end()) return have->second;
+    bool &making = slow ? _making_slow : _making;
+    if (making) return {};
+    making = true, _builders++;
+    std::thread([this, name, size, make = std::move(make), file = _dir + "made-" + name, &making, slow] {
+      auto frames = std::make_shared<std::vector<uint8_t>>();
+      try {
+        *frames = solo::load(file, size + 1);
+        if (frames->size() != size) {
+          const auto t0 = std::chrono::steady_clock::now();
+          if (!make(*frames) || frames->size() != size) {
+            frames->clear();
+            // (no name in the log: it holds the receiver ID)
+            if (!_quit) KP_LOGW("fpvos: the %s replies cannot be built", name.substr(0, name.find('.')).c_str());
+          } else {
+            FILE *f = std::fopen(file.c_str(), "wb");
+            const bool ok = f && std::fwrite(frames->data(), 1, size, f) == size;
+            if (f) std::fclose(f);
+            if (!ok) std::remove(file.c_str());
+            KP_LOGI("fpvos: %zu bytes of replies built in %.1f s", size,
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+          }
+        }
+      } catch (const std::exception &e) {
+        frames->clear();
+        KP_LOGW("fpvos: the replies could not be built (%s)", e.what());
+      }
+      {
+        std::lock_guard<std::mutex> g(_own_m);
+        if (_sets.size() >= kSetsKept) _sets.clear();  // (those in use are held by their users)
+        if (!slow || !frames->empty()) _sets[name] = std::move(frames);  // (a stopped one is made another time)
+        making = false;
+      }
+      _builders--;  // (last: the object may go now)
+    }).detach();
+    return {};
   }
+  std::string set_name(const char *kind, int mhz, int training) const {
+    const kp::reply::Tables t = tables(training);
+    char out[80];
+    std::snprintf(out, sizeof out, "%s.%08x.%d.%d.%d", kind, unsigned(_own_id), mhz, training, t.ask_mcs);
+    return out;
+  }
+  // The link's replies for `mhz`: the join, or on a 10 MHz link the set described at kWideChannel.
+  Frames join_set(int mhz) {
+    const int training = _training;
+    if (training < 0) return {};
+    const bool wide = _wide;
+    const double off = wide ? 0 : frame_off(solo::offset_of(mhz));
+    return made_set(set_name(wide ? "wide" : "join", mhz, training), (wide ? solo::kWideSet : solo::kJoin) * solo::kBody,
+                    [t = tables(training), who = ground(), mhz, off, wide](std::vector<uint8_t> &out) {
+                      std::vector<uint8_t> join;
+                      if (!kp::reply::put_join(t, who, mhz, off, solo::kBody, join)) return false;
+                      if (!wide) return out.swap(join), true;
+                      std::vector<uint8_t> plain, fast, ask[2];
+                      const kp::header::Control six = kp::header::rate(6, true);
+                      // (the radio's width gear 3 is 10 MHz: said to the camera app and to the radio)
+                      if (!kp::reply::put_plain(t, who, mhz, off, solo::kBody, plain) ||
+                          !kp::reply::put_plain(t, who, mhz, off, solo::kBody, fast, &six) ||
+                          !kp::reply::put_command(t, who, mhz, off, solo::kBody, kp::packet::kAppPort,
+                                                  kp::reply::air_message(16, 0x24, {3}), 16, 1, ask[0]) ||
+                          !kp::reply::put_command(t, who, mhz, off, solo::kBody, kp::packet::kRadioPort,
+                                                  kp::packet::radio_width(10), 17, 1, ask[1]))
+                        return false;
+                      join.resize(solo::kWideAsk * solo::kBody);
+                      std::memcpy(&join[solo::kRateFrom * solo::kBody], fast.data(), solo::kRateRun * solo::kBody);
+                      out = std::move(join);
+                      for (const auto &a : ask) out.insert(out.end(), a.begin(), a.end());
+                      const size_t places = plain.size() / solo::kBody;
+                      for (size_t i = 0; i < solo::kWideAfter; i++) {
+                        const auto from = plain.begin() + long(i % places * solo::kBody);
+                        out.insert(out.end(), from, from + long(solo::kBody));
+                      }
+                      return true;
+                    });
+  }
+  Frames bind_set(int mhz) {
+    const int training = _training;
+    if (training < 0 || _wide) return {};
+    const double off = frame_off(solo::offset_of(mhz));
+    return made_set(set_name("bind", mhz, training), solo::kBindSet * solo::kBody,
+                    [t = tables(training), who = ground(), mhz, off](std::vector<uint8_t> &out) {
+                      return kp::reply::put_bind(t, who, mhz, off, solo::kBody, out);
+                    });
+  }
+  // join_set(mhz), each frame made narrow: 10 MHz (five: false) or 5.
+  Frames narrow_set(int mhz, bool five) {
+    const Frames wide_frames = join_set(mhz);
+    if (!wide_frames || wide_frames->empty()) return {};
+    const bool wide = _wide;
+    const int off_mhz = wide ? -6 : solo::offset_of(mhz);
+    const size_t body = five ? solo::kNarrowBody5 : solo::kNarrowBody;
+    const std::string name = set_name(wide ? "wide" : "join", mhz, _training) + (five ? ".n5" : ".n10");
+    return made_set(name, wide_frames->size() / solo::kBody * body,
+                    [this, wide_frames, off_mhz, body, five](std::vector<uint8_t> &out) {
+                      const kp::reply::NarrowMaker maker(kp::reply::kBandLow, kp::reply::kBandHigh, frame_off(off_mhz),
+                                                         five ? 5e6 : 10e6, off_mhz < 0 ? -5e6 : 5e6);
+                      std::map<std::string, std::vector<uint8_t>> done;  // (a set repeats its frames)
+                      out.clear();
+                      for (size_t i = 0; i < wide_frames->size(); i += solo::kBody) {
+                        std::vector<uint8_t> &small = done[std::string(wide_frames->begin() + long(i), wide_frames->begin() + long(i + solo::kBody))];
+                        if (_quit) return false;
+                        if (small.empty()) small = maker.make(wide_frames->data() + i, solo::kBody);
+                        if (small.size() != body) return false;
+                        out.insert(out.end(), small.begin(), small.end());
+                      }
+                      return true;
+                    }, true);
+  }
+
   // The power said at a link-up: the one chosen here, else what the air unit says it is set to, as one of those
   // an air unit is sent (25, 100, 150, 200 mW). 0: not known.
   int link_power_of(int reported) const {
@@ -1891,14 +1857,12 @@ private:
     std::lock_guard<std::mutex> l(_air_m);
     return link_power_of(_air.air().power);
   }
-  // 1: ready (copied to *out if asked); 0: being made, ask again; -1: not made by the app (play the recording)
+  // 1: ready (copied to *out if asked); 0: being made, ask again; -1: cannot be made
   // slot: for a command kept in several copies, each with a number of its own (keyframe_slot), else -1.
   int own_command(const std::string &name, std::vector<uint8_t> *out, int slot = -1) {
-    if (!_own_ok) return -1;
-    double off_hz;  // the Wi-Fi channel's centre against the recorded burst's: 1 MHz a step of the offset (3, 4, 5 MHz)
-    if (_own_kind.empty()) off_hz = -10e6;
-    else if (_own_kind == "5") off_hz = -11e6;
-    else return -1;  // (the 3 MHz offset: 379 of 3024 bits came out wrong on the PC; 10 MHz links: not tried: the recordings)
+    const int training = _training;
+    if (training < 0) return -1;  // (no air unit heard yet)
+    const double off_hz = frame_off(_own_kind == "10" ? -6 : _own_kind.empty() ? 4 : std::atoi(_own_kind.c_str()));
     const int mhz = _own_mhz;
     const std::string key = slot < 0 ? own_key(name) : own_key(name) + "#" + std::to_string(slot);
     kp::reply::Command what;  // (fpvos/commands.h)
@@ -1919,7 +1883,7 @@ private:
     std::lock_guard<std::mutex> l(_own_m);
     const auto done = _own_done.find(key);
     if (done != _own_done.end()) {
-      if (done->second.empty()) return -1;  // (failed: the recording)
+      if (done->second.empty()) return -1;  // (failed)
       if (out) *out = done->second;
       return 1;
     }
@@ -1928,20 +1892,20 @@ private:
     _builders++;
     const int air_seq = rate ? 0 : 16 + int(_own_seq++ % 224);  // (the air unit ignores a number it has seen: "frame 2 again")
     if (!rate) KP_LOGI("fpvos: command %s has number %d", name.c_str(), air_seq);
-    const size_t from = size_t(air_seq) % std::max<size_t>(1, _own_t.header_seq.size());
-    std::thread([this, name, key, off_hz, mhz, command, payload = what.payload, air_seq, radio, rate, ask, mcs, from, who = ground()] {
+    const size_t from = size_t(air_seq) % kp::reply::kPlaces;
+    std::thread([this, name, key, off_hz, mhz, command, payload = what.payload, air_seq, radio, rate, ask, mcs, from, who = ground(), t = tables(training)] {
       const auto t0 = std::chrono::steady_clock::now();
       std::vector<uint8_t> all;
       try {
         if (rate) {
           const kp::header::Control control = kp::header::rate(mcs, ask);
-          if (!kp::reply::put_plain(_own_t, who, mhz, off_hz, solo::kBody, all, &control))
+          if (!kp::reply::put_plain(t, who, mhz, off_hz, solo::kBody, all, &control))
             KP_LOGW("fpvos: the replies for MCS %d cannot be built", mcs);
         } else {
         // (radio5, radio20: what the goggles ask the air unit's radio for that width with; the rest are the camera app's)
         const std::vector<uint8_t> message = radio ? kp::packet::radio_width(std::atoi(name.c_str() + 5)) : kp::reply::air_message(air_seq, command, payload);
         std::vector<uint8_t> few;
-        if (kp::reply::put_command(_own_t, who, mhz, off_hz, solo::kBody, radio ? kp::packet::kRadioPort : kp::packet::kAppPort, message, from, kCommandNumbers, few)) {
+        if (kp::reply::put_command(t, who, mhz, off_hz, solo::kBody, radio ? kp::packet::kRadioPort : kp::packet::kAppPort, message, from, kCommandNumbers, few)) {
           while (all.size() < 120u * solo::kBody) all.insert(all.end(), few.begin(), few.end());
           KP_LOGI("fpvos: built the %s command in %.1f s (%zu bytes to port %d, %zu numbers)", name.c_str(),
                   std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), message.size(),
@@ -2010,7 +1974,7 @@ private:
     _own_done.erase(own_key(name));
     _own_busy.erase(own_key(name));
   }
-  std::string own_key(const std::string &name) const { return _own_kind + "/" + std::to_string(_own_mhz) + "/" + name; }
+  std::string own_key(const std::string &name) const { return _own_kind + "/" + std::to_string(_own_mhz) + "/" + std::to_string(_training) + "/" + name; }
 
   static int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -2022,9 +1986,8 @@ private:
     for (int i = 0; i < 8192; i++) iq.push_back(int16_t(wsdr::la_i(w[i]))), iq.push_back(int16_t(wsdr::la_q(w[i])));
   }
 
-  kp::reply::Identity _recorded_id{};  // the receiver the recordings are of (own/recorded.id)
-  bool _made_join = false;  // the link's replies are the app's own (make_join)
-  uint32_t _own_id = 0;  // the replies' receiver ID where it is not the recorded one (start() to stop())
+  uint32_t _own_id = 0;  // the replies' receiver ID (start() to stop())
+  std::atomic<int> _training{-1};  // what the replies' training signal carries: the air unit's (-1: not heard)
   std::atomic<int> _app_mhz{-1}, _move_mhz{0};
   std::atomic<int> _set_power{0}, _set_standby{-1}, _set_share{-1}, _set_strips{2}, _strips_seen{0}, _said{0};
   std::mutex _mode_m;
@@ -2039,21 +2002,17 @@ private:
   std::mutex _air_m;
   ar8030::Osd _air;  // its reports, as the sender wants them
   std::string _dir;
-  std::vector<uint8_t> _prog, _hook_code, _bodies[3];  // the replies for offsets 3, 4 and 5 MHz
-  std::vector<uint8_t> _ch10_bodies;
-  std::vector<uint8_t> _chan_bodies;  // channel_bodies() of _chan_mhz (the radio's thread)
-  int _chan_mhz = 0;
-  std::vector<uint8_t> _wide_bodies;                    // ... and for a 10 MHz link
-  std::vector<uint8_t> _pair_bodies[3];  // bind(): the pairing, for offsets 3, 4 and 5 MHz
+  std::vector<uint8_t> _prog, _hook_code;  // the adapter's programs
   std::atomic<uint64_t> _banks{0};
   std::atomic<int> _want_width{5};                      // MHz (set_width)
   std::atomic<int> _want_narrow{0}, _narrowed{0};  // 10, 5 or 0
-  std::vector<uint8_t> _narrow_bodies[2][3];  // as _bodies, narrow (none for offset 3): 10 MHz, 5 MHz
-  std::vector<uint8_t> _narrow_wide[2];       // as _wide_bodies, narrow
+  bool _can_narrow = false;                    // the adapter's program can send narrow frames
   bool _wide = false;                                   // (set by start(), before the thread)
   bool _twenty = false;                                 // a 20 MHz link: 5 MHz replies, ar8030::Phy20 receives
-  kp::reply::Tables _own_t;
-  bool _own_ok = false;
+  static constexpr size_t kSetsKept = 8;
+  std::map<std::string, Frames> _sets;  // made_set()'s (under _own_m)
+  bool _making = false;                 // ... one is being made
+  bool _making_slow = false;
   std::atomic<int> _builders{0};  // commands being built
   std::map<std::string, std::vector<uint8_t>> _own_done;
   std::set<std::string> _own_busy;
@@ -2086,7 +2045,6 @@ private:
   std::atomic<int64_t> _copies_at{0};  // (now_ms) when the air unit was last heard sending only copies
   static constexpr int64_t kBindMs = 60000;
   std::atomic<int64_t> _bind_until{0};  // (now_ms) bind(): pairing until then
-  std::atomic<bool> _can_bind{false};
   std::atomic<uint64_t> _replies{0}, _pictures{0};
   std::mutex _m;
   Status _status;

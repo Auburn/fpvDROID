@@ -1,13 +1,11 @@
-// A command reply the app makes itself, from the command alone: no recording of that command.
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Four steps, each checked against the Python tools that found them (native/tests/reply_msg.py, reply_say.py,
-// native/tools/ar_txtest_frame.py), whose answers are saved by native/tests/reply_export.py:
-//   1. the 800 message bits: air_message(sequence, command, payload), then zeros (what the goggles send);
-//   2. the 3024 bits of the reply: a base reply with its message changed, and the checksum-type bits that follow the
-//      message (a linear code over GF(2), learned: tables from the export);
-//   3. the radio signal: a recorded carrier burst of the goggles' reply with the tones of the changed bits turned over;
-//   4. the 802.11n frame body whose air signal imitates that burst (least squares for the tones, then a Viterbi pass).
-// Portable C++ (no x86-only code). Slow steps (3, 4) take seconds: call from a thread of their own.
+// A reply the app sends an air unit, made from nothing but what it says and whom it is for: no recording of any reply.
+//   1. its packet (packet.h): the ground's report, and a message if there is one;
+//   2. the 3024 bits of the reply: the header (header.h), the packet and its check, whitened, and the code's parity;
+//   3. the radio signal of those bits (waveform.h);
+//   4. the 802.11n frame body whose air signal imitates that signal (least squares for the tones, then a Viterbi pass).
+// Portable C++ (no x86-only code). Slow steps (3, 4) take a while: call from a thread of their own.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -25,6 +23,7 @@
 #include "../ar8030/ldpc.h"
 #include "header.h"
 #include "packet.h"
+#include "waveform.h"
 
 namespace kp::reply {
 
@@ -61,138 +60,33 @@ inline std::vector<uint8_t> message_bits(const std::vector<uint8_t> &message) {
   return bits;
 }
 
-// ---------------------------------------------------------------- the tables ----
-constexpr int kCarrierSequence = 208;  // the sequence number of the reply the carrier burst was (see block_of_packet)
+// ---------------------------------------------------------------- what every reply needs ----
 struct Tables {
-  std::vector<int16_t> col, free_cols, names, have, seqc, tones;
-  std::vector<uint8_t> inv, G, SOL, carrier_bits;  // G: names x free (0/1), SOL: 14 x 808
-  std::vector<uint8_t> W;  // wl.u8: what each data bit (144) and each data length (9..18) does to the 3024 reply bits
-  std::vector<int16_t> par;  // par.i16: where in the reply each parity bit of the code is (-1: not known); may be empty
-  std::vector<int16_t> pair;  // pair.i16: the data position of each bit of a pairing reply's code word; may be empty
-  std::vector<int16_t> full;    // full.i16: where in the reply each of the 2304 code bits is; may be empty
-  std::vector<int32_t> length;  // length.i32: the header check's constant for each message length (-1: not known)
-  // reply16.u8, reply18.u8: recorded command replies (3024 bits) of 16 and 18 bytes of message; may be empty
-  std::vector<uint8_t> said16, said18;
-  int ask_mcs = -1;             // a rate above 6 to ask the air unit for (join_control), or -1
-  packet::Identity recorded{};  // recorded.id: the ground the carrier burst was recorded from
-  std::vector<uint8_t> header_seq;  // the sequence numbers the link's replies go under (join.ctr, or 0..81)
-  std::vector<uint8_t> record;  // record.u8: bytes 14..32 of a command reply (3 unexplained, then the 16-byte record)
-  std::vector<std::complex<float>> carrier, symbols;  // the carrier burst at 20 MS/s; its 14 data symbols x 216 tones
-  std::map<std::string, double> meta;
-  std::string error;
-
-  static std::vector<uint8_t> read_file(const std::string &path) {
-    std::vector<uint8_t> v;
-    if (FILE *f = std::fopen(path.c_str(), "rb")) {
-      std::fseek(f, 0, SEEK_END);
-      v.resize(size_t(std::ftell(f)));
-      std::fseek(f, 0, SEEK_SET);
-      v.resize(std::fread(v.data(), 1, v.size(), f));
-      std::fclose(f);
-    }
-    return v;
-  }
-  template <class T>
-  bool load_vec(const std::string &dir, const char *name, std::vector<T> &out) {
-    const std::vector<uint8_t> b = read_file(dir + name);
-    if (b.empty()) return error = std::string(name) + " is missing", false;
-    out.resize(b.size() / sizeof(T));
-    std::memcpy(out.data(), b.data(), out.size() * sizeof(T));
-    return true;
-  }
-  static constexpr size_t kData = 144, kMin = 9, kMax = 18, kRows = kData + kMax - kMin + 1;
-  bool load(const std::string &dir) {  // dir ends with a separator
-    if (!(load_vec(dir, "col.i16", col) && load_vec(dir, "inv.u8", inv) && load_vec(dir, "free.i16", free_cols) &&
-          load_vec(dir, "names.i16", names) && load_vec(dir, "G.u8", G) && load_vec(dir, "have.i16", have) &&
-          load_vec(dir, "SOL.u8", SOL) && load_vec(dir, "seqc.i16", seqc) && load_vec(dir, "tones.i16", tones) &&
-          load_vec(dir, "carrier_bits.u8", carrier_bits) && load_vec(dir, "carrier.cf32", carrier) &&
-          load_vec(dir, "symbols.cf32", symbols)))
-      return false;
-    if (!load_vec(dir, "par.i16", par) || par.size() != 1152) par.clear(), error.clear();
-    if (!load_vec(dir, "pair.i16", pair) || pair.size() != 1152) pair.clear(), error.clear();
-    if (!load_vec(dir, "full.i16", full) || full.size() != 2304 ||
-        !load_vec(dir, "length.i32", length) || length.size() != 256)
-      full.clear(), length.clear(), error.clear();
-    said16 = read_file(dir + "reply16.u8"), said18 = read_file(dir + "reply18.u8");
-    record = read_file(dir + "record.u8");
-    if (record.size() != 19) record.clear();
-    if (const std::vector<uint8_t> id = read_file(dir + "recorded.id"); id.size() >= 4) std::copy_n(id.begin(), 4, recorded.begin());
-    header_seq.clear();
-    for (uint8_t c : read_file(dir + "join.ctr"))
-      if (const uint8_t q = uint8_t(c ^ kCarrierSequence); std::find(header_seq.begin(), header_seq.end(), q) == header_seq.end()) header_seq.push_back(q);
-    if (header_seq.empty())
-      for (int q = 0; q < 82; q++) header_seq.push_back(uint8_t(q));
-    W = read_file(dir + "wl.u8");
-    if (W.size() != kRows * 3024) W.clear();
-    const std::vector<uint8_t> m = read_file(dir + "meta.txt");
-    std::string text(m.begin(), m.end()), key;
-    size_t at = 0;
-    while (at < text.size()) {
-      size_t e = text.find('\n', at);
-      if (e == std::string::npos) e = text.size();
-      const std::string line = text.substr(at, e - at);
-      const size_t sp = line.find(' ');
-      if (sp != std::string::npos) meta[line.substr(0, sp)] = std::atof(line.c_str() + sp + 1);
-      at = e + 1;
-    }
-    return meta.count("start") && meta.count("lo") ? true : (error = "meta.txt is wrong", false);
-  }
+  int training = -1;  // the air unit's training id (training_id); -1: not heard yet, nothing can be built
+  int ask_mcs = -1;   // a rate above 6 to ask the air unit for (join_control), or -1
 };
+// The XOR of the address's four bytes: all that the training symbols depend on.
+inline int training_id(const packet::Identity &air) { return air[0] ^ air[1] ^ air[2] ^ air[3]; }
+
+// Where the frames' tones must reproduce the signal (Hz from the adapter's channel), and how far the reply's centre is
+// from it for a channel 4 MHz below the reply (FrameMaker).
+constexpr double kBandLow = -7677001.953125, kBandHigh = -4467773.4375, kBandOff = -10e6;
+
+// The link's replies go out under kPlaces sequence numbers, one for each place in a join (join_control).
+constexpr int kFirstSequence = 33;
+constexpr size_t kPlaces = 82;
+inline int sequence_of(size_t place) { return kFirstSequence + int(place % kPlaces); }
+
+// The radio's own number of a channel (from the air unit's log); -1: not one.
+inline int channel_index(int mhz) {
+  static constexpr int kMhz[] = {5475, 5510, 5545, 5580, 5620, 5660, 5695, 5740, 5770, 5805, 5878};
+  if (mhz == 5839) return 15;
+  for (int i = 0; i < 11; i++)
+    if (mhz == kMhz[i]) return 16 + i;
+  return -1;
+}
 
 // ---------------------------------------------------------------- 2: the reply's bits ----
-inline int seq_of(const Tables &T, const std::vector<uint8_t> &r) {
-  int s = 0;
-  for (int i = 0; i < 8; i++) s |= int(r[size_t(T.seqc[size_t(i)])]) << i;
-  return s;
-}
-
-// `base`: the 3024 bits of a command reply (its sequence number stays). `message`: the 800 new message bits.
-inline std::vector<uint8_t> change(const Tables &T, const std::vector<uint8_t> &base, const std::vector<uint8_t> &message) {
-  const size_t F = T.free_cols.size(), N = T.names.size();
-  std::vector<int> index(3024, -1);
-  for (size_t k = 0; k < F; k++) index[size_t(T.free_cols[k])] = int(k);
-  std::vector<uint8_t> dm(808, 0), df(F, 0);
-  for (size_t j = 0; j < 800; j++) dm[j] = (base[size_t(T.col[j])] ^ T.inv[j]) ^ message[j];  // (the 8 sequence bits: 0)
-  std::vector<uint8_t> dbody(14, 0);
-  for (size_t r = 0; r < 14; r++) {
-    int s = 0;
-    for (size_t j = 0; j < 808; j++) s ^= T.SOL[r * 808 + j] & dm[j];
-    dbody[r] = uint8_t(s & 1);
-  }
-  for (size_t j = 0; j < 800; j++)
-    if (dm[j]) df[size_t(index[size_t(T.col[j])])] ^= 1;
-  for (size_t k = 0; k < T.have.size(); k++)
-    if (dbody[k]) df[size_t(index[size_t(T.have[k])])] ^= 1;
-  std::vector<uint8_t> out = base;
-  for (size_t k = 0; k < F; k++) out[size_t(T.free_cols[k])] ^= df[k];
-  for (size_t n = 0; n < N; n++) {
-    int s = 0;
-    const uint8_t *g = &T.G[n * F];
-    for (size_t k = 0; k < F; k++) s ^= g[k] & df[k];
-    out[size_t(T.names[n])] ^= uint8_t(s & 1);
-  }
-  return out;
-}
-
-// `base` (a real reply of 9 to 18 data bytes) made to carry `message`, no longer than the base's own data. The reply
-// keeps its length: its header stays, and the air unit takes as many bytes as the base carried (a shorter message is
-// followed by zeros; a longer one would arrive cut). W has what each data bit does to the reply, fitted to 8,500 replies
-// of the goggles (held out: no bit wrong). Empty if it cannot be done.
-inline std::vector<uint8_t> change_to(const Tables &T, const std::vector<uint8_t> &base, const std::vector<uint8_t> &message) {
-  if (T.W.empty() || message.size() > Tables::kData / 8) return {};
-  const std::vector<uint8_t> now = message_bits(message);
-  std::vector<uint8_t> d(3024, 0);
-  for (size_t i = 0; i < Tables::kData; i++)
-    if ((base[size_t(T.col[i])] ^ T.inv[i]) != now[i])
-      for (size_t b = 0; b < 3024; b++) d[b] ^= T.W[i * 3024 + b];
-  // (tones 189..194 of each symbol are blanked by the adapter, so nothing was learned there: the old rule, near enough)
-  std::vector<uint8_t> out = change(T, base, now);
-  for (size_t b = 432; b < 3024; b++)
-    if (b % 216 < 189 || b % 216 > 194) out[b] = base[b] ^ d[b];
-  for (size_t j = 0; j < 800; j++) out[size_t(T.col[j])] = now[j] ^ T.inv[j];
-  return out;
-}
-
 inline uint16_t crc16(const uint8_t *p, size_t n) {  // CCITT, from 0
   uint16_t c = 0;
   for (size_t i = 0; i < n; i++) {
@@ -202,7 +96,6 @@ inline uint16_t crc16(const uint8_t *p, size_t n) {  // CCITT, from 0
   return c;
 }
 
-// The parity of `info` (kRows x z bits) in the downlink's code cut to blocks of z (96: full-rate replies, 48: pairing).
 inline std::vector<uint8_t> parity_of(const uint8_t *info, int z) {
   constexpr int Z = ar8030::Code::kZ, R = ar8030::Code::kRows;
   const ar8030::Code::Rows rows = ar8030::Code::base(false);
@@ -227,77 +120,28 @@ inline std::vector<uint8_t> parity_of(const uint8_t *info, int z) {
 
 // ---------------------------------------------------------------- a reply from nothing recorded ----
 // A full-rate reply is 144 bytes, coded (802.16e rate 1/2, z = 96, no scrambler) into 2304 bits with fixed places.
-// Byte 1: 0, or the message's length + 4. Byte 4: the counter's low 4 bits in the high nibble. 7..8: a check of the
-// header (bytes 9..12, or 9..13 and a constant that goes with the length). 9: the counter. Without a message the
-// report is bytes 13..28. With one: 12 = 1, 13 = flags, 14..16 (unexplained, no meaning seen), report 17..32, message
-// from 33. 142..143: CRC-16 of all before them. Rebuilds all 130,663 replies recorded from the goggles.
-
-// Empty if a message of that length cannot be said; a message of a length never seen is padded with zeros to the next.
-inline std::vector<uint8_t> block_of(const Tables &T, int counter, const uint8_t report[16], const std::vector<uint8_t> &message = {},
-                                     const std::array<uint8_t, 3> &mid = {}, uint8_t flags = 0x13, int length = 0) {
-  std::vector<uint8_t> b(144, 0);
-  b[4] = uint8_t((counter & 15) << 4), b[9] = uint8_t(counter);
-  uint16_t check;
-  if (message.empty() && !length) {
-    std::memcpy(&b[13], report, 16);
-    const uint8_t head[4] = {b[9], 0, 0, 0};
-    check = crc16(head, 4);
-  } else {
-    if (T.length.size() != 256) return {};
-    int n = length ? length : int(message.size()) + 4;
-    while (n < 256 && T.length[size_t(n)] < 0) n++;
-    if (n >= 256 || message.size() > 100) return {};
-    b[1] = uint8_t(n), b[12] = 1, b[13] = flags;
-    std::copy(mid.begin(), mid.end(), b.begin() + 14);
-    std::memcpy(&b[17], report, 16);
-    std::copy(message.begin(), message.end(), b.begin() + 33);
-    const uint8_t head[8] = {b[9], 0, 0, 1, flags, 0, 0, 0};
-    check = uint16_t(crc16(head, 8) ^ T.length[size_t(n)]);
+// A packet in its block of `size` bytes (zeros, then a CRC-16 of all before it in the last two), as bits, whitened:
+// the code's data bits as they go on air. The parity bits (blocks of `size` * 8 / 12) go on air turned over.
+inline bool code_word(const std::vector<uint8_t> &packet, size_t size, std::vector<uint8_t> &data, std::vector<uint8_t> &parity) {
+  if (packet.empty() || packet.size() + 2 > size) return false;
+  std::vector<uint8_t> b(size, 0), sent(size, 0);
+  std::copy(packet.begin(), packet.end(), b.begin());
+  const uint16_t all = crc16(b.data(), size - 2);
+  b[size - 2] = uint8_t(all >> 8), b[size - 1] = uint8_t(all);
+  const std::vector<uint8_t> white = wave::white(size * 8);
+  data.assign(size * 8, 0);
+  for (size_t i = 0; i < size * 8; i++) {
+    data[i] = uint8_t(((b[i / 8] >> (7 - i % 8)) & 1) ^ white[i]);
+    sent[i / 8] |= uint8_t(data[i] << (7 - i % 8));
   }
-  b[7] = uint8_t(check), b[8] = uint8_t(check >> 8);
-  const uint16_t all = crc16(b.data(), 142);
-  b[142] = uint8_t(all >> 8), b[143] = uint8_t(all);
-  return b;
+  parity = parity_of(sent.data(), int(size * 8 / 12));
+  for (uint8_t &v : parity) v ^= 1;
+  return true;
 }
 
-// The 3024 reply bits of a block: the carrier's pilots, the header area for its sequence number and the code word.
-inline std::vector<uint8_t> bits_of(const Tables &T, const std::vector<uint8_t> &block) {
-  if (block.size() != 144 || T.full.size() != 2304 || T.carrier_bits.size() != 3024) return {};
-  std::vector<uint8_t> out = T.carrier_bits;
-  const std::vector<uint8_t> h = header::bits(block[4] >> 4, header::none());
-  std::copy(h.begin(), h.end(), out.begin());
-  const std::vector<uint8_t> p = parity_of(block.data(), ar8030::Code::kZ);
-  for (size_t i = 0; i < 2304; i++)
-    out[size_t(T.full[i])] = i < 1152 ? uint8_t((block[i / 8] >> (7 - i % 8)) & 1) : p[i - 1152];
-  return out;
-}
-
-// ---------------------------------------------------------------- a reply from its packet (packet.h) ----
-// Reply bits are read against the recorded carrier burst, itself a reply: a report alone, linked, on 5839 MHz, number
-// 208, from the recorded ground. So a block is the packet XOR that one, and all its checks, being linear, follow.
-// (Every reply recorded from the goggles, 130,663, is one of these packets.)
-inline std::vector<uint8_t> carrier_packet(const Tables &T) {
-  packet::Report r;
-  r.ground = T.recorded;
-  return packet::packet_of(kCarrierSequence, r);
-}
-inline std::vector<uint8_t> block_of_packet(const Tables &T, const std::vector<uint8_t> &p) {
-  std::vector<uint8_t> b(144, 0);
-  const std::vector<uint8_t> c = carrier_packet(T);
-  if (p.size() > 142) return {};
-  std::copy(p.begin(), p.end(), b.begin());
-  for (size_t i = 0; i < c.size(); i++) b[i] ^= c[i];
-  uint16_t all = 0;
-  for (int i = 0; i < 142; i++) {
-    all ^= uint16_t(b[size_t(i)] << 8);
-    for (int k = 0; k < 8; k++) all = uint16_t((all & 0x8000) ? (all << 1) ^ 0x1021 : all << 1);
-  }
-  b[142] = uint8_t(all >> 8), b[143] = uint8_t(all);
-  return b;
-}
+// ---------------------------------------------------------------- the link's replies ----
 // What the frame headers of a link's replies say, by their place in the run of them: nothing at first, then MCS 3, 5 and
-// 6 asked for in turn, each three times and then confirmed. (The schedule of the goggles' own join, as recorded. Where the
-// goggles sent their ranging numbers instead, between the first messages, nothing is said here.)
+// 6 asked for in turn, each three times and then confirmed. (The schedule of the goggles' own join.)
 // `top` (or -1): a faster rate still, asked for once 6 has been, by the last ten, which come round again and again.
 inline constexpr size_t kLastPlace = 81;
 inline header::Control join_control(size_t place, int top = -1) {
@@ -309,100 +153,23 @@ inline header::Control join_control(size_t place, int top = -1) {
   return header::rate(6, place < 71);
 }
 
-// The packet as it is sent; `turned` (3024 bits) as the frame maker takes them. A packet the air unit would throw away
-// is not made. `place`: in the run of replies (join_control).
+// The 3024 bits of a link's reply. A packet the air unit would throw away is not made. `place`: in the run of replies
+// (join_control).
 inline std::vector<uint8_t> bits_of_packet(const Tables &T, const std::vector<uint8_t> &p, size_t place,
                                            const header::Control *control = nullptr) {
   packet::Read check;
-  if (T.full.size() != 2304 || T.carrier_bits.size() != 3024 || !packet::read(p.data(), p.size(), check)) return {};
-  const std::vector<uint8_t> block = block_of_packet(T, p);
-  if (block.empty()) return {};
-  std::vector<uint8_t> out = T.carrier_bits;
-  const std::vector<uint8_t> h = header::bits(block[4] >> 4, control ? *control : join_control(place, T.ask_mcs));
+  std::vector<uint8_t> data, parity;
+  if (!packet::read(p.data(), p.size(), check) || !code_word(p, 144, data, parity)) return {};
+  std::vector<uint8_t> out(wave::kBits, 0);
+  const std::vector<uint8_t> h = header::bits(p[4] >> 4, control ? *control : join_control(place, T.ask_mcs));
   std::copy(h.begin(), h.end(), out.begin());
-  const std::vector<uint8_t> parity = parity_of(block.data(), ar8030::Code::kZ);
-  for (size_t i = 0; i < 2304; i++)
-    out[size_t(T.full[i])] = i < 1152 ? uint8_t((block[i / 8] >> (7 - i % 8)) & 1) : parity[i - 1152];
+  for (size_t i = 0; i < 2304; i++) out[wave::kFull[i]] = i < 1152 ? data[i] : parity[i - 1152];
   return out;
-}
-
-// ---------------------------------------------------------------- a command ----
-// The record of a command reply: a type byte, the channel the ground takes itself to be on, a CRC-16 (low byte first,
-// with a fixed offset: kept as the recorded one has it), an 8-byte pair of identities (air unit, then ground) and zeros.
-inline bool command_ready(const Tables &T) { return T.full.size() == 2304 && T.record.size() == 19; }
-
-// The 3024 bits of a reply saying `message` with the slot counter `counter`, on the channel of index `channel`, as the
-// ground `id` (null: the recorded one). Empty if it cannot be built. `length`: byte 1, at least what the message needs
-// (the goggles' own command replies say about 50).
-inline std::vector<uint8_t> command_bits(const Tables &T, int counter, const std::vector<uint8_t> &message, int channel,
-                                         const uint8_t *id = nullptr, int length = 50) {
-  if (!command_ready(T) || channel < 0 || message.empty()) return {};
-  std::array<uint8_t, 3> mid;
-  std::copy_n(T.record.begin(), 3, mid.begin());
-  uint8_t r[16];
-  std::memcpy(r, T.record.data() + 3, 16);
-  const auto plain_crc = [&r] {
-    uint8_t c[16];
-    std::memcpy(c, r, 16);
-    c[2] = c[3] = 0;
-    return crc16(c, 16);
-  };
-  const uint16_t offset = uint16_t(plain_crc() ^ (r[2] | r[3] << 8));
-  r[1] = uint8_t(channel);
-  if (id) std::memcpy(r + 8, id, 4);
-  const uint16_t c = uint16_t(plain_crc() ^ offset);
-  r[2] = uint8_t(c), r[3] = uint8_t(c >> 8);
-  // Under the recorded ID: a recorded command reply that is long enough, with the message changed (change_to). This is
-  // what the air unit takes. A block built whole, its codeword and checksum right, it does not take, with any header
-  // tried; not known why (on the P1, 2026-12-24). The base's report and slot counter stay.
-  const std::vector<uint8_t> &like = message.size() <= 16 ? T.said16 : T.said18;
-  if (!id && like.size() == 3024 && message.size() <= 18)
-    if (std::vector<uint8_t> bits = change_to(T, like, message); !bits.empty()) return bits;
-  return bits_of(T, block_of(T, counter, r, message, mid, 0x13, std::max(length, int(message.size()) + 4)));
-}
-
-// ---------------------------------------------------------------- the channel ----
-// The 3024 reply bits are one codeword of the downlink's own code (802.16e LDPC, n = 2304, rate 1/2) and a small header
-// code in the first two symbols. The codeword's data: 33 bytes before the message, the message, 11 bytes after it. In it
-// (bytes 13..28) is the ground's 16-byte report: its CRC-16 (bytes 2..3, low byte first) and at byte 5 the channel it
-// takes itself to be on; the air unit leaves a reply naming another channel. The codeword's last two bytes are a CRC-16
-// of all before them. All three are linear, so a reply is moved to another channel by the changes alone.
-
-// The radio's own number of a channel (from the air unit's log); -1: not one.
-inline int channel_index(int mhz) {
-  static constexpr int kMhz[] = {5475, 5510, 5545, 5580, 5620, 5660, 5695, 5740, 5770, 5805, 5878};
-  if (mhz == 5839) return 15;
-  for (int i = 0; i < 11; i++)
-    if (mhz == kMhz[i]) return 16 + i;
-  return -1;
-}
-
-// The reply `bits` with the 16 bytes at the report's place changed: `change` is what differs (old XOR new, the two CRC
-// bytes left 0). A reply that also carries a message (`with_message`) has 4 bytes ahead of its report, so the report
-// is 4 bytes further on. The parity bits are turned; the changed data bits, whose places are not known, stay as they
-// were, which the code puts right. False: it cannot be done.
-inline bool change_report(const Tables &T, std::vector<uint8_t> &bits, const uint8_t change[16], bool with_message) {
-  if (bits.size() != 3024 || T.par.size() != 1152) return false;
-  uint8_t report[16], block[144] = {};
-  std::memcpy(report, change, 16);
-  const uint16_t own = crc16(report, 16);
-  report[2] = uint8_t(own), report[3] = uint8_t(own >> 8);
-  std::memcpy(block + (with_message ? 17 : 13), report, 16);
-  const uint16_t all = crc16(block, 142);
-  block[142] = uint8_t(all >> 8), block[143] = uint8_t(all);
-  const std::vector<uint8_t> p = parity_of(block, ar8030::Code::kZ);
-  for (size_t i = 0; i < p.size(); i++) {
-    const int at = T.par[i];
-    if (at >= 0 && at < 3024) bits[size_t(at)] ^= p[i];
-  }
-  return true;
 }
 
 // ---------------------------------------------------------------- pairing ----
 // The reply an air unit takes while it has no link: 72 bytes of the same code with blocks of 48, each data position of
-// symbols 2..13 sent on two tones. All 1,152 code bits have known places (pair.i16), so both data and parity are turned.
-// Bytes 4 and 9 hold the slot counter, 7..8 a check that follows it alone, 70..71 a CRC-16 of all before them. In the
-// report: the state (byte 4), channel (5), value (6) and the ground's identity (8..11), which the air unit logs.
+// symbols 2..13 sent on two tones.
 inline void pairing_tones(int position, int &first, int &second) {
   constexpr int kPilot[3][2] = {{2, 1}, {8, 7}, {5, 4}};
   const int symbol = 2 + position / 96, n = position % 96;
@@ -416,43 +183,19 @@ inline void pairing_tones(int position, int &first, int &second) {
   first = tone(n), second = tone(n + 96);
 }
 
-// `change`: what differs in the report, as for change_report. `counter`: what differs in the slot counter (old XOR new;
-// only its low 5 bits are known to the check).
-inline bool change_pairing(const Tables &T, std::vector<uint8_t> &bits, const uint8_t change[16], bool with_message,
-                           unsigned counter = 0) {
-  if (bits.size() != 3024 || T.pair.size() != 1152 || counter > 31) return false;
-  uint8_t report[16], block[72] = {};
-  std::memcpy(report, change, 16);
-  const uint16_t own = crc16(report, 16);
-  report[2] = uint8_t(own), report[3] = uint8_t(own >> 8);
-  std::memcpy(block + (with_message ? 17 : 13), report, 16);
-  constexpr uint16_t kCheck[5] = {0xB476, 0x68ED, 0xF1CA, 0xC385, 0xA71B};
-  uint16_t check = 0;
-  for (int b = 0; b < 5; b++)
-    if (counter >> b & 1) check ^= kCheck[b];
-  block[4] = uint8_t(counter << 4), block[9] = uint8_t(counter);
-  block[7] = uint8_t(check >> 8), block[8] = uint8_t(check);
-  const uint16_t all = crc16(block, 70);
-  block[70] = uint8_t(all >> 8), block[71] = uint8_t(all);
-  const std::vector<uint8_t> p = parity_of(block, 48);
+inline std::vector<uint8_t> bits_of_pairing(const std::vector<uint8_t> &p, const header::Control &control) {
+  packet::Read check;
+  std::vector<uint8_t> data, parity;
+  if (!packet::read(p.data(), p.size(), check) || !code_word(p, 72, data, parity)) return {};
+  std::vector<uint8_t> out(wave::kBits, 0);
+  const std::vector<uint8_t> h = header::bits(p[4] >> 4, control, true);
+  std::copy(h.begin(), h.end(), out.begin());
   for (int c = 0; c < 1152; c++) {
-    const uint8_t turn = c < 576 ? (block[c / 8] >> (7 - c % 8)) & 1 : p[size_t(c - 576)];
-    if (!turn) continue;
     int first, second;
-    pairing_tones(T.pair[size_t(c)], first, second);
-    bits[size_t(first)] ^= 1, bits[size_t(second)] ^= 1;
+    pairing_tones(wave::kPair[c], first, second);
+    out[size_t(first)] = out[size_t(second)] = c < 576 ? data[size_t(c)] : parity[size_t(c - 576)];
   }
-  return true;
-}
-
-// The reply `bits`, made on the channel `from`, as sent on `to`. For replies without a report (all the app sends).
-inline bool retarget(const Tables &T, std::vector<uint8_t> &bits, int from, int to) {
-  const int a = channel_index(from), b = channel_index(to);
-  if (bits.size() != 3024 || a < 0 || b < 0) return false;
-  if (a == b) return true;
-  uint8_t change[16] = {};
-  change[5] = uint8_t(a ^ b);
-  return change_report(T, bits, change, false);
+  return out;
 }
 
 // ---------------------------------------------------------------- FFT ----
@@ -563,47 +306,15 @@ inline std::vector<cd> resample_poly(const std::vector<cd> &x, int up, int down)
   return y;
 }
 
-// The carrier burst (size samples at 20 MS/s) with the tones of the bits that differ from the carrier's turned over.
-inline std::vector<cd> burst_of(const Tables &T, const std::vector<uint8_t> &new_bits) {
-  const int L = int(T.meta.at("L")), NFFT = int(T.meta.at("NFFT")), start = int(T.meta.at("start"));
-  const size_t leny = size_t(T.meta.at("leny")), total = size_t(T.meta.at("nsamples"));
-  const double cfo = T.meta.at("cfo"), FS = T.meta.at("FS"), fc = T.meta.at("fc");
-  const long p = long(T.meta.at("p")), onset = long(T.meta.at("onset"));
-  const int lead = int(T.meta.at("lead")), size = int(T.meta.at("size"));
-  std::vector<cd> delta(leny, cd(0, 0)), circle(static_cast<size_t>(NFFT));
-  for (int i = 0; i < NFFT; i++) circle[size_t(i)] = cd(std::cos(2 * kPi * i / NFFT), std::sin(2 * kPi * i / NFFT));
-  for (int i = 0; i < 14; i++) {
-    std::vector<int> k;
-    for (int j = 0; j < 216; j++)
-      if (T.carrier_bits[size_t(i * 216 + j)] != new_bits[size_t(i * 216 + j)]) k.push_back(j);
-    if (k.empty()) continue;
-    for (int n = 0; n < L; n++) {
-      cd acc(0, 0);
-      for (int j : k) {
-        const long turn = (long(n - 26) * long(T.tones[size_t(j)])) % NFFT;
-        const std::complex<float> sv = T.symbols[size_t(i * 216 + j)];
-        acc += circle[size_t(turn < 0 ? turn + NFFT : turn)] * cd(sv.real(), sv.imag());
-      }
-      acc *= -2.0;
-      const size_t at = size_t(start + (i + 2) * L) + size_t(n);
-      if (at < leny) delta[at] += acc / double(NFFT);
-    }
-  }
-  for (size_t n = 0; n < leny; n++) {
-    const double a = 2 * kPi * cfo * double(n) / FS;
-    delta[n] *= cd(std::cos(a), std::sin(a));
-  }
-  std::vector<cd> up = resample_poly(delta, 25, 7);
-  up.resize(total, cd(0, 0));
-  cd mean(0, 0);
-  for (const auto &v : T.carrier) mean += cd(v.real(), v.imag());
-  mean /= double(T.carrier.size());
-  std::vector<cd> out(static_cast<size_t>(size), cd(0, 0));
-  for (int n = 0; n < size; n++) {
-    const size_t idx = size_t(onset - lead - p) + size_t(n);
-    const double a = 2 * kPi * fc * double(p + long(idx)) / 20e6;
-    const cd s(T.carrier[idx].real(), T.carrier[idx].imag());
-    out[size_t(n)] = s + up[idx] * cd(std::cos(a), std::sin(a)) - mean;
+// The reply's signal as the frame maker takes it: kBurst samples at 20 MS/s, at its place in the adapter's channel.
+constexpr size_t kBurst = 34000;
+inline std::vector<cd> burst_of(const std::vector<uint8_t> &bits, int training) {
+  if (bits.size() != size_t(wave::kBits) || training < 0) return {};
+  const std::vector<cd> up = resample_poly(wave::signal(bits, training), 25, 7);
+  std::vector<cd> out(kBurst);
+  for (size_t n = 0; n < kBurst; n++) {  // (5 samples of 20 MS/s in 17 turns of the 5.923 MHz below)
+    const double a = -2 * kPi * double((5923 * ((700 + n) % 20000)) % 20000) / 20000;
+    out[n] = up[700 + n] * cd(std::cos(a), std::sin(a));
   }
   return out;
 }
@@ -627,6 +338,49 @@ class FrameMaker {
       for (int g = 0; g < 2; g++) _outbit[s][g] = __builtin_parity(unsigned(s & G[g]));
   }
 
+  // What a 20 MHz frame with this body puts on air inside the reply's band: the signal make() was given, as near as the
+  // frame reaches it (20 MS/s, at the same frequencies). For turning a ready body into a narrowband one (narrow.h).
+  std::vector<cd> air(const uint8_t *body, size_t n) const {
+    const size_t nbytes = n + 28, ns = (nbytes * 8 + 22 + kNdbps - 1) / kNdbps, wanted = ns - 2;
+    std::vector<uint8_t> psdu(kHeader, kHeader + 24);
+    psdu.insert(psdu.end(), body, body + n);
+    uint32_t crc = 0xffffffffu;
+    for (uint8_t byte : psdu) {
+      crc ^= byte;
+      for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1)));
+    }
+    for (int k = 0; k < 4; k++) psdu.push_back(uint8_t(~crc >> (8 * k)));
+    const std::vector<uint8_t> seq = scrambler(ns * kNdbps);
+    std::vector<uint8_t> bits(ns * kNdbps, 0);
+    for (size_t i = 0; i < nbytes; i++)
+      for (int k = 0; k < 8; k++) bits[16 + i * 8 + size_t(k)] = (psdu[i] >> k) & 1;
+    for (size_t i = 0; i < bits.size(); i++) bits[i] ^= seq[i];
+    for (size_t i = 16 + nbytes * 8; i < 16 + nbytes * 8 + 6 && i < bits.size(); i++) bits[i] = 0;  // the tail
+    std::vector<cd> P(ns * 56, cd(0, 0)), pilots = pilots_of(ns);
+    const std::vector<cd> X = tones_of(bits, pilots, 1.0, ns);
+    std::vector<cd> y(ns * kSym), g(64);
+    Fft f64(64);
+    for (size_t s = 0; s < ns; s++) {
+      std::fill(g.begin(), g.end(), cd(0, 0));
+      for (int i = 0; i < 56; i++) g[size_t(_bins[i])] = X[s * 56 + size_t(i)];
+      f64.inverse(g);
+      for (int i = 0; i < 64; i++) g[size_t(i)] *= 8;
+      for (int i = 0; i < kCp; i++) y[s * kSym + size_t(i)] = g[size_t(64 - kCp + i)];
+      for (int i = 0; i < 64; i++) y[s * kSym + size_t(kCp + i)] = g[size_t(i)];
+    }
+    Fft ff(y.size());
+    ff.forward(y);
+    for (size_t k = 0; k < y.size(); k++)
+      if (!in_band(freq(k, y.size(), kFs))) y[k] = 0;
+    ff.inverse(y);
+    y.resize(wanted * kSym);
+    for (size_t i = 0; i < y.size(); i++) {  // back to the signal's own frequencies
+      const double a = 2 * kPi * _off * double(i) / kFs;
+      y[i] *= cd(std::cos(a), std::sin(a));
+    }
+    return y;
+  }
+
   // The body (15374 bytes for a 34000-sample burst); `error_db`: how far the frame's air signal is from the burst.
   //
   // The tones wanted are the least squares answer: those whose signal, through the band, is nearest the burst. A symbol
@@ -637,22 +391,7 @@ class FrameMaker {
     const size_t wanted = burst.size() / kSym, ns = wanted + 2;
     if (!wanted || ns > kRound) return {};
     std::call_once(_once, [this] { prepare(); });
-    // the pilots (802.11's polarity sequence)
-    std::vector<cd> P(ns * 56, cd(0, 0));
-    {
-      std::vector<int> pol;
-      int r[7] = {1, 1, 1, 1, 1, 1, 1};
-      for (int i = 0; i < 127; i++) {
-        const int b = r[6] ^ r[3];
-        pol.push_back(1 - 2 * b);
-        for (int k = 6; k > 0; k--) r[k] = r[k - 1];
-        r[0] = b;
-      }
-      const int sg[4] = {1, 1, 1, -1};
-      for (size_t s = 0; s < ns; s++)
-        for (int i = 0, m = 0; i < 56; i++)
-          if (_pilot[i]) P[s * 56 + size_t(i)] = double(sg[(m++ + int(s)) % 4] * pol[(s + 3) % 127]);
-    }
+    const std::vector<cd> P = pilots_of(ns);
     // the burst's spectrum in the band, at a mean power of 1
     std::vector<cd> t(kRound * kSym, cd(0, 0));
     for (size_t n = 0; n < wanted * kSym; n++) {
@@ -712,7 +451,7 @@ class FrameMaker {
     return out;
   }
 
- private:
+ protected:
   using cf = std::complex<float>;
   static constexpr size_t kRound = 512;  // symbols in the circle: a power of two above a frame's 474
   static constexpr double kFs = 20e6, kLambda = 0.02;  // kLambda: what a tone's own size costs, against the error
@@ -829,6 +568,25 @@ class FrameMaker {
       for (size_t s = 0; s < ns; s++) X[s * 56 + i] = line[s];
     }
     return X;
+  }
+  std::vector<cd> pilots_of(size_t ns) const {
+    // the pilots (802.11's polarity sequence)
+    std::vector<cd> P(ns * 56, cd(0, 0));
+    {
+      std::vector<int> pol;
+      int r[7] = {1, 1, 1, 1, 1, 1, 1};
+      for (int i = 0; i < 127; i++) {
+        const int b = r[6] ^ r[3];
+        pol.push_back(1 - 2 * b);
+        for (int k = 6; k > 0; k--) r[k] = r[k - 1];
+        r[0] = b;
+      }
+      const int sg[4] = {1, 1, 1, -1};
+      for (size_t s = 0; s < ns; s++)
+        for (int i = 0, m = 0; i < 56; i++)
+          if (_pilot[i]) P[s * 56 + size_t(i)] = double(sg[(m++ + int(s)) % 4] * pol[(s + 3) % 127]);
+    }
+    return P;
   }
   static constexpr int kPuncture[10] = {1, 1, 1, 0, 0, 1, 1, 0, 0, 1};
   static double level(int bits) {  // of 64-QAM
@@ -963,7 +721,7 @@ class FrameMaker {
   mutable std::vector<size_t> _from;
  public:
   std::vector<double> _scales = {0.6, 0.75, 0.9};
- private:
+ protected:
   int _used[56], _bins[56], _perm[kNcbps], _outbit[128][2];
   bool _pilot[56];
 };

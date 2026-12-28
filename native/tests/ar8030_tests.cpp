@@ -6,7 +6,7 @@
 
 #include "../fpvos/commands.h"
 #include "../fpvos/move_follow.h"
-#include "../fpvos/reply_make.h"
+#include "../fpvos/own_id.h"
 #include "stream.h"
 #include "wide5.h"
 
@@ -93,74 +93,33 @@ void commands() {
   CHECK(command_of("res1920x1080x60", c) && kp::reply::air_message(1, c.code, c.payload).size() == 18);
 }
 
-void test_reply_channel() {
-  // (the checksum, and the parity bits that change from CH11 to CH10 as the goggles' own recorded replies showed)
+// The replies built from nothing (fpvos/own_id.h, waveform.h). The hashes are of bits that agreed with the goggles' own
+// recorded replies (2026-12-28), made with a receiver ID of the test's own; the recordings are not in the repository.
+void test_replies() {
   CHECK(kp::reply::crc16(reinterpret_cast<const uint8_t *>("123456789"), 9) == 0x31C3);
   CHECK(kp::reply::channel_index(5839) == 15 && kp::reply::channel_index(5805) == 25 && kp::reply::channel_index(5475) == 16);
-  kp::reply::Tables T;
-  T.par.resize(1152);
-  for (int i = 0; i < 1152; i++) T.par[size_t(i)] = int16_t(i);
-  std::vector<uint8_t> a(3024, 0);
-  CHECK(kp::reply::retarget(T, a, 5839, 5805));
-  CHECK(a != std::vector<uint8_t>(3024, 0));
-  std::vector<uint8_t> b = a;
-  CHECK(kp::reply::retarget(T, b, 5805, 5839) && b == std::vector<uint8_t>(3024, 0));
-  // with the data bits put back, every check of the code holds
-  uint8_t block[144] = {}, *report = block + 13;
-  report[5] = 15 ^ 25;
-  const uint16_t own = kp::reply::crc16(report, 16);
-  report[2] = uint8_t(own), report[3] = uint8_t(own >> 8);
-  const uint16_t all = kp::reply::crc16(block, 142);
-  block[142] = uint8_t(all >> 8), block[143] = uint8_t(all);
-  std::vector<uint8_t> word(2304);
-  for (int q = 0; q < 1152; q++) word[size_t(q)] = (block[q / 8] >> (7 - q % 8)) & 1;
-  std::copy(a.begin(), a.begin() + 1152, word.begin() + 1152);
-  int off = 0;
-  for (const auto &row : ar8030::Code::base(false))
-    for (int i = 0; i < ar8030::Code::kZ; i++) {
-      int sum = 0;
-      for (const auto &e : row) sum ^= word[size_t(e.col + (i + e.shift) % ar8030::Code::kZ)];
-      off += sum;
+  const kp::reply::Identity us = {1, 2, 3, 4};
+  const kp::reply::Tables T{kp::reply::training_id({1, 2, 4, 8}), -1};
+  CHECK(T.training == 15);
+  uint32_t x = 2166136261u;
+  const auto add = [&](const kp::reply::Bits &replies) {
+    for (const auto &r : replies) {
+      CHECK(r.size() == 3024);
+      for (uint8_t b : r) x = (x ^ b) * 16777619u;
     }
-  CHECK(off == 0);
-}
-
-// A pairing reply moved to another identity: both tones of a changed bit are turned, the code word that comes out holds
-// every check of the code cut to blocks of 48, and changing back gives the reply that was there.
-void test_pairing_reply() {
-  kp::reply::Tables T;
-  T.pair.resize(1152);
-  for (int i = 0; i < 1152; i++) T.pair[size_t(i)] = int16_t(i);
-  int first, second;
-  kp::reply::pairing_tones(0, first, second);
-  CHECK(first == 2 * 216 + 0 && second == 2 * 216 + 108);  // (tone 0 of symbol 2: pilots are at 2 and 108 + 1)
-  uint8_t change[16] = {};
-  change[8] = 0x5a, change[11] = 0x01;
-  for (const bool message : {false, true}) {
-    std::vector<uint8_t> a(3024, 0);
-    CHECK(kp::reply::change_pairing(T, a, change, message, 5));
-    std::vector<uint8_t> word(1152), b = a;
-    bool both = true;
-    for (int i = 0; i < 1152; i++) {
-      kp::reply::pairing_tones(i, first, second);
-      word[size_t(i)] = a[size_t(first)];
-      both &= a[size_t(first)] == a[size_t(second)];
-    }
-    CHECK(both);
-    int off = 0;
-    for (const auto &row : ar8030::Code::base(false))
-      for (int i = 0; i < 48; i++) {
-        int sum = 0;
-        for (const auto &e : row) sum ^= word[size_t(e.col / 2 + (i + e.shift / 2) % 48)];
-        off += sum;
-      }
-    CHECK(off == 0);
-    uint8_t data[72] = {};
-    for (int q = 0; q < 576; q++) data[q / 8] |= uint8_t(word[size_t(q)] << (7 - q % 8));
-    CHECK(data[4] == 0x50 && data[9] == 5 && data[(message ? 17 : 13) + 8] == 0x5a);
-    CHECK(kp::reply::crc16(data, 70) == uint16_t(data[70] << 8 | data[71]));
-    CHECK(kp::reply::change_pairing(T, b, change, message, 5) && b == std::vector<uint8_t>(3024, 0));
-  }
+  };
+  const kp::reply::Pairing join = kp::reply::pairing(false, us, 5839), bind = kp::reply::pairing(true, us, 5839);
+  CHECK(join.replies.size() == 22 && join.at.size() == 37 && bind.replies.size() == 21 && bind.at.size() == 22);
+  add(join.replies);
+  add(bind.replies);
+  const kp::reply::Bits plain = kp::reply::plain_replies(T, us, 5839);
+  CHECK(plain.size() == kp::reply::kPlaces);
+  add(plain);
+  CHECK(x == 0x50a1c0c2u);
+  if (x != 0x50a1c0c2u) std::printf("replies: %08x\n", x);
+  CHECK(!kp::reply::burst_of(plain[0], T.training).empty());
+  std::vector<uint8_t> frames;
+  CHECK(kp::reply::put_bind(T, us, 5839, -10e6, 15374, frames) && frames.size() == 22 * 15374);
 }
 
 // The ground's packets (fpvos/packet.h), against the radio firmware's own example and what the goggles send.
@@ -267,8 +226,7 @@ int main() {
   test_packets();
   test_wide5();
   commands();
-  test_reply_channel();
-  test_pairing_reply();
+  test_replies();
   following();
   Bytes s(100, 0x55);  // the end of a unit that began before
   add(s, header(1));

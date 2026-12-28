@@ -18,9 +18,9 @@ static void check(uint32_t got, uint32_t want, const char *what) {
 
 int main() {
   using namespace kp::header;
-  check(hash(bits(0, none())), 0xff61dfa8u, "no message");
-  check(hash(bits(3, rate(3, true))), 0x049df21cu, "ask MCS 3");
-  check(hash(bits(15, rate(6, false))), 0x254c5873u, "MCS 6 asked");
+  check(hash(bits(0, none())), 0xde0fa8b9u, "no message");
+  check(hash(bits(3, rate(3, true))), 0xc24a2bddu, "ask MCS 3");
+  check(hash(bits(15, rate(6, false))), 0xed5402e2u, "MCS 6 asked");
   check(rate(0, false)[0], 0x1e, "checksum");
   check(rate(10, false)[0], 0x11, "checksum, MCS 10");
   std::printf("header_tests: %d failures\n", failures);

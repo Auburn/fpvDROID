@@ -34,7 +34,7 @@ object FpvosFiles {
         }
     }
 
-    /** Every file under assets/fpvos, as a path relative to it ("join.bin", "own/G.u8"). */
+    /** Every file under assets/fpvos, as a path relative to it ("wifi.layout"). */
     private fun assetFiles(context: Context, sub: String = ""): List<String> {
         val here = if (sub.isEmpty()) ASSETS else "$ASSETS/$sub"
         val out = ArrayList<String>()

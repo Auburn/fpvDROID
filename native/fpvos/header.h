@@ -5,9 +5,8 @@
 // not sent, 288 parity bits. The fields are 28 bits of the radio's own (9 and 10 set on a link, 14..17 the reply's
 // number), a control message of 52 bits (7 bytes, the last one's low half only) and a CRC-16 of the 80 bits.
 //
-// MEASURED: kPlace (which code bit each of the 384 data tones carries, and whether it is turned over) was solved from the
-// headers of 130,663 recorded replies (2026-12-24): 8,770 different ones come out without a bit wrong. Tones whose code
-// bits never differed in any recording (fields always the same) may be swapped among themselves; no message below tells.
+// MEASURED: which code bit each of the 384 data tones carries (waveform_tables.h) was solved from recorded headers; on
+// air the parity bits are turned over. A link's header has the fields' bits 9 and 10 set, a pairing's 8, 9 and 12.
 // The field layout is as bkleiner/tinkerglass-mod-fpvos describes it, the control message as Open8030 has it.
 #pragma once
 #include <algorithm>
@@ -17,37 +16,11 @@
 #include <vector>
 
 #include "../ar8030/ldpc.h"
+#include "waveform_tables.h"
 
 namespace kp::header {
 
 using Control = std::array<uint8_t, 7>;
-
-// code bit | turned << 9, for each data tone in turn
-constexpr uint16_t kPlace[384] = {
-    823, 822, 361, 816, 715, 710, 221, 612, 799, 694, 305, 296, 119, 662, 237, 656,
-    47, 2, 893, 804, 695, 210, 1, 584, 155, 178, 721, 836, 591, 290, 745, 220,
-    895, 278, 885, 260, 175, 138, 881, 0, 111, 770, 653, 800, 3, 610, 105, 4,
-    279, 806, 213, 104, 7, 6, 621, 40, 99, 174, 5, 636, 323, 314, 785, 360,
-    11, 54, 93, 696, 647, 698, 573, 828, 19, 326, 257, 756, 199, 602, 185, 784,
-    891, 30, 813, 712, 887, 62, 521, 256, 15, 522, 289, 172, 295, 18, 613, 688,
-    771, 118, 137, 276, 95, 818, 365, 640, 787, 634, 601, 564, 139, 374, 53, 728,
-    167, 338, 125, 796, 31, 582, 29, 876, 83, 754, 13, 604, 815, 194, 789, 824,
-    179, 774, 197, 252, 839, 842, 629, 320, 91, 86, 225, 196, 779, 666, 133, 8,
-    123, 350, 17, 884, 23, 674, 249, 280, 763, 270, 805, 36, 739, 318, 297, 64,
-    347, 22, 181, 812, 831, 134, 33, 12, 223, 286, 309, 76, 639, 758, 241, 192,
-    291, 110, 205, 852, 35, 218, 121, 264, 63, 26, 165, 20, 655, 34, 889, 308,
-    307, 38, 313, 140, 751, 342, 41, 136, 27, 166, 641, 888, 675, 670, 57, 28,
-    775, 362, 661, 608, 51, 298, 173, 720, 299, 130, 321, 692, 283, 718, 329, 736,
-    783, 50, 21, 80, 151, 750, 81, 112, 719, 126, 345, 24, 159, 778, 701, 108,
-    723, 146, 177, 88, 627, 42, 201, 240, 855, 58, 597, 716, 195, 866, 333, 760,
-    43, 222, 25, 676, 847, 370, 269, 344, 187, 302, 829, 840, 39, 322, 777, 860,
-    315, 878, 837, 48, 331, 14, 861, 188, 567, 590, 773, 780, 67, 762, 853, 120,
-    219, 890, 589, 680, 879, 702, 657, 16, 871, 46, 729, 848, 71, 606, 353, 132,
-    107, 254, 681, 116, 75, 846, 49, 32, 355, 738, 69, 148, 615, 614, 625, 68,
-    339, 106, 669, 232, 235, 346, 609, 724, 883, 746, 253, 332, 767, 282, 741, 236,
-    571, 654, 357, 84, 643, 230, 37, 356, 191, 594, 337, 228, 659, 382, 705, 892,
-    363, 74, 73, 368, 171, 726, 673, 668, 759, 870, 45, 568, 743, 66, 281, 864,
-    863, 202, 153, 44, 243, 274, 577, 672, 599, 682, 797, 60, 215, 114, 757, 152};
 
 inline Control none() { return {0, 0, 0, 0, 0, 0, 0x08}; }
 
@@ -73,11 +46,13 @@ inline Control rate(int mcs, bool ask) {
 }
 
 // The 432 bits. `number`: byte 4 of the reply's 144-byte block, high half.
-inline std::vector<uint8_t> bits(int number, const Control &control) {
+inline std::vector<uint8_t> bits(int number, const Control &control, bool pairing = false) {
   constexpr int kZ = 24, kRows = 12, kInfo = kRows * kZ;
   std::array<uint8_t, kInfo> info{};
   for (int i = 96; i < kInfo; i++) info[size_t(i)] = uint8_t(i & 1);
-  info[9] = info[10] = 1;
+  info[9] = 1;
+  if (pairing) info[8] = info[12] = 1;
+  else info[10] = 1;
   for (int i = 0; i < 4; i++) info[size_t(14 + i)] = uint8_t(number >> i & 1);
   for (int i = 0; i < 52; i++) info[size_t(28 + i)] = uint8_t(control[size_t(i / 8)] >> (i % 8) & 1);
   uint16_t crc = 0;
@@ -116,9 +91,8 @@ inline std::vector<uint8_t> bits(int number, const Control &control) {
   for (int at = 0; at < 432; at++) {
     const int tone = at % 216, carrier = tone + (tone >= 108);
     if (carrier % 9 == 8 - 3 * (at / 216)) continue;  // a pilot
-    const int k = kPlace[j] & 511;
-    out[size_t(at)] = uint8_t((k < 96 ? info[size_t(k)] : p[size_t(k - 96)]) ^ (kPlace[j] >> 9));
-    j++;
+    const int k = wave::kHeaderBit[j++];
+    out[size_t(at)] = uint8_t(k < 96 ? info[size_t(k)] : p[size_t(k - 96)] ^ 1);
   }
   return out;
 }

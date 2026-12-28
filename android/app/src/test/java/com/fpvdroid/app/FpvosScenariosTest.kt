@@ -78,7 +78,7 @@ class FpvosScenariosTest : MenuScenarioSteps() {
     fun withoutItsFilesThereIsNothingToBindAndItSaysSo() {
         fake.fpvosCanBind = false
         fake.fpvosState = "error"
-        fake.fpvosError = "/sdcard/fpvos/join.bin is missing"
+        fake.fpvosError = "/sdcard/fpvos/wifi.layout is missing"
         pickFpvos()
         assertFalse(pill("Bind air unit").isEnabled)
         assertTrue(detail.contains("files are missing"))

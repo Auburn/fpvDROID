@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// The app's own receiver ID. An air unit binds to the 4-byte identity in the pairing replies and keeps one,
-// and every reply names it (packet.h). The recorded pairing replies are made over with ours, here, and put in the goggles' places.
+// The frames of the replies to an air unit, built from their packets (reply_make.h): the join (a pairing's replies, then
+// the link's plain ones), the pairing with a new receiver, and commands. Every reply names the receiver: an air unit
+// binds to the 4-byte identity in the pairing replies and keeps one.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -14,28 +15,7 @@
 namespace kp::reply {
 
 using Identity = packet::Identity;
-constexpr int kRecordedMhz = 5839;
-
-// own/<name>.u8, .msg, .at: each distinct pairing reply's 3024 bits, whether it carries a message, and where in a set of
-// reply frames it is sent (pairs: position, reply).
-struct PairSet {
-  std::vector<uint8_t> bits, msg;
-  std::vector<uint16_t> at;
-  bool load(const std::string &dir, const std::string &name) {
-    const auto read = [&](const char *end, auto &v) {
-      v.clear();
-      FILE *f = std::fopen((dir + name + end).c_str(), "rb");
-      if (!f) return false;
-      typename std::decay_t<decltype(v)>::value_type x;
-      while (std::fread(&x, sizeof x, 1, f) == 1) v.push_back(x);
-      std::fclose(f);
-      return !v.empty();
-    };
-    bool ok = read(".u8", bits) && read(".msg", msg) && read(".at", at) && bits.size() == msg.size() * 3024 && !(at.size() & 1);
-    for (size_t i = 1; ok && i < at.size(); i += 2) ok = at[i] < msg.size();
-    return ok;
-  }
-};
+using Bits = std::vector<std::vector<uint8_t>>;  // replies, 3024 bits each
 
 // Threads to build so many frames on: few, for the picture is received meanwhile and must not wait (a frame takes about
 // 25 ms of a PC's core).
@@ -43,96 +23,151 @@ inline unsigned builders(size_t frames) {
   return std::min(frames > 8 ? 4u : 2u, std::max(1u, std::thread::hardware_concurrency() / 2));
 }
 
-// The set's replies with the identity `id`, naming the channel `mhz`, as frames for `off` (FrameMaker), written into
-// `frames` (of `body` bytes each) at their places; `frames` grows to hold them. False: nothing was written.
-inline bool put_identity(const Tables &T, const PairSet &set, const Identity &recorded_id, const Identity &id, int mhz, double off, size_t body,
-                         std::vector<uint8_t> &frames) {
-  const int channel = channel_index(mhz), recorded = channel_index(kRecordedMhz);
-  if (channel < 0 || set.msg.empty()) return false;
-  uint8_t change[16] = {};
-  change[5] = uint8_t(channel ^ recorded);
-  for (int i = 0; i < 4; i++) change[8 + i] = uint8_t(id[size_t(i)] ^ recorded_id[size_t(i)]);
-  FrameMaker maker(T.meta.at("lo"), T.meta.at("hi"), off);
-  // (fewer passes than for the other replies: these are sent twice over, and all read back the same; a phone has time)
-  maker._scales = {0.75};
-  std::vector<std::vector<uint8_t>> made(set.msg.size());
-  std::atomic<size_t> next{0};
-  const auto work = [&] {
-    for (size_t k; (k = next++) < made.size();) {
-      std::vector<uint8_t> bits(set.bits.begin() + long(k * 3024), set.bits.begin() + long((k + 1) * 3024));
-      if (change_pairing(T, bits, change, set.msg[k] != 0)) made[k] = maker.make(burst_of(T, bits));
-    }
-  };
-  std::vector<std::thread> threads;
-  for (unsigned i = 1; i < builders(made.size()); i++) threads.emplace_back(work);
-  work();
-  for (auto &t : threads) t.join();
-  for (const auto &m : made)
-    if (m.size() != body) return false;
-  for (size_t i = 0; i < set.at.size(); i += 2) {
-    const size_t end = (size_t(set.at[i]) + 1) * body;
-    if (frames.size() < end) frames.resize(end);
-    std::copy(made[set.at[i + 1]].begin(), made[set.at[i + 1]].end(), frames.begin() + long(end - body));
-  }
-  return true;
-}
-
-// ---- replies built from their packets (packet.h) ----
-// A frame for each of `packets` (its frame header: the one of the same place in `header`, see join_control), for `off`, one after
-// the other in `frames`. False: nothing was written.
-inline bool make_frames(const Tables &T, const std::vector<std::vector<uint8_t>> &packets, const std::vector<size_t> &header, double off,
-                        size_t body, std::vector<uint8_t> &frames, const header::Control *control = nullptr) {
-  if (packets.empty() || packets.size() != header.size()) return false;
-  FrameMaker maker(T.meta.at("lo"), T.meta.at("hi"), off);
-  maker._scales = {0.75};  // (as for the pairing replies)
-  std::vector<std::vector<uint8_t>> made(packets.size());
+// The frames of `replies` for `off` (FrameMaker), of `body` bytes each. False: not all could be made.
+inline bool make_bodies(const Tables &T, const Bits &replies, double off, size_t body, std::vector<std::vector<uint8_t>> &made) {
+  if (replies.empty() || T.training < 0) return false;
+  FrameMaker maker(kBandLow, kBandHigh, off);
+  maker._scales = {0.75};  // (one pass: all read back the same, and a phone has time)
+  made.assign(replies.size(), {});
   std::atomic<size_t> next{0};
   const auto work = [&] {
     for (size_t k; (k = next++) < made.size();)
-      if (const std::vector<uint8_t> bits = bits_of_packet(T, packets[k], header[k], control); !bits.empty()) made[k] = maker.make(burst_of(T, bits));
+      if (const auto burst = burst_of(replies[k], T.training); !burst.empty()) made[k] = maker.make(burst);
   };
   std::vector<std::thread> threads;
   for (unsigned i = 1; i < builders(made.size()); i++) threads.emplace_back(work);
   work();
   for (auto &t : threads) t.join();
-  for (const auto &m : made)
-    if (m.size() != body) return false;
+  return std::all_of(made.begin(), made.end(), [body](const std::vector<uint8_t> &m) { return m.size() == body; });
+}
+
+// ---- the pairing ----
+// What the goggles send while an air unit has no ground (join), and while it looks for a new one (bind): the report of a
+// ground that has found it, its login's acknowledgement, the request for a key frame, then plain reports of a link.
+struct Pairing {
+  Bits replies;
+  std::vector<uint8_t> at;  // which reply goes in each frame of the set, in turn
+};
+inline Pairing pairing(bool bind, const Identity &ground, int mhz) {
+  Pairing out;
+  const int channel = channel_index(mhz);
+  if (channel < 0) return out;
+  const header::Control none = header::none(), ask = header::rate(-1, true), said = header::rate(-1, false);
+  header::Control empty{};
+  empty[0] = header::checksum(empty);
+  const int replies = bind ? 21 : 22;
+  for (int i = 0; i < replies; i++) {
+    packet::Report r;
+    r.ground = ground, r.channel = channel, r.pairing = bind;
+    r.state = i < (bind ? 4 : 7) ? 1 : 2;
+    int sequence = i;
+    if (!bind) {
+      static constexpr int kSequence[7] = {9, 11, 10, 12, 13, 14, 15};
+      sequence = i < 7 ? kSequence[i] : i == 7 ? 16 : i + 11;
+    }
+    packet::Bytes payload;
+    int port = packet::kAppPort;
+    if (i == (bind ? 4 : 7)) payload = packet::login_ack(), port = packet::kRadioPort;
+    else if (bind ? i == 5 : i >= 8 && i < 16) {  // (the app asks what the air unit is set to, one request a reply)
+      const std::vector<uint8_t> m = air_message(bind ? 1 : i - 7, 0x20, {1});
+      payload.assign(m.begin(), m.end());
+    }
+    header::Control control = none;
+    if (bind) {
+      if (i == 0 || i == 2 || i == 12) control = empty;
+      else if (i >= 13 && i <= 15) control = ask;
+      else if (i == 16 || i >= 18) control = said;
+    } else {
+      if (i < 6) control = header::Control{};
+      else if (i == 13) control = empty;
+      else if (i >= 14 && i <= 16) control = ask;
+      else if (i == 17 || i >= 19) control = said;
+    }
+    out.replies.push_back(bits_of_pairing(packet::packet_of(sequence, r, payload, port), control));
+  }
+  if (bind) {
+    for (int i = 0; i < 21; i++) out.at.push_back(uint8_t(i));
+    out.at.push_back(20);
+  } else {
+    out.at = {0, 0,  0,  0,  1,  2,  1,  2,  1,  2,  1,  1,  3,  3,  4,  4,  3,  4,  4,  5,
+              6, 7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21};
+  }
+  return out;
+}
+
+// ---- the link's replies ----
+// With nothing to say: the ground's report, which keeps the link (an air unit drops a ground whose reports it has not
+// heard for a second, and other grounds' do not count). One for each place (join_control).
+// control: what their headers say, for all of them (a rate asked for); else join_control by their place.
+inline Bits plain_replies(const Tables &T, const Identity &ground, int mhz, const header::Control *control = nullptr) {
+  Bits out;
+  packet::Report r;
+  r.ground = ground, r.channel = channel_index(mhz);
+  if (r.channel < 0) return out;
+  for (size_t k = 0; k < kPlaces; k++) out.push_back(bits_of_packet(T, packet::packet_of(sequence_of(k), r), k, control));
+  return out;
+}
+// The order of their places in a join, after its pairing: MCS 3 is asked for from the 542nd frame on, 5 from the 666th,
+// 6 from the 809th.
+constexpr size_t kPlainFrames = 923;
+inline size_t place_of(size_t i) {
+  return i < 541 ? i % 29 : i < 665 ? 29 + (i - 541) % 21 : i < 808 ? 50 + (i - 665) % 18 : 68 + (i - 808) % 14;
+}
+inline bool put_plain(const Tables &T, const Identity &ground, int mhz, double off, size_t body, std::vector<uint8_t> &frames,
+                      const header::Control *control = nullptr) {
+  std::vector<std::vector<uint8_t>> made;
+  if (!make_bodies(T, plain_replies(T, ground, mhz, control), off, body, made)) return false;
   frames.clear();
   for (const auto &m : made) frames.insert(frames.end(), m.begin(), m.end());
   return true;
 }
 
-// The link's replies with nothing to say: the ground's report, which keeps the link (an air unit drops a ground whose
-// reports it has not heard for a second, and other grounds' do not count). One for each sequence number there is a
-// header area for, in their order.
-// control: what their headers say, for all of them (a rate asked for); else join_control by their place.
-inline bool put_plain(const Tables &T, const Identity &ground, int mhz, double off, size_t body, std::vector<uint8_t> &frames,
-                      const header::Control *control = nullptr) {
-  packet::Report r;
-  r.ground = ground, r.channel = channel_index(mhz);
-  if (r.channel < 0) return false;
-  std::vector<std::vector<uint8_t>> packets;
-  std::vector<size_t> header;
-  for (size_t k = 0; k < T.header_seq.size(); k++) packets.push_back(packet::packet_of(T.header_seq[k], r)), header.push_back(k);
-  return make_frames(T, packets, header, off, body, frames, control);
+// The join on `mhz`: 37 frames of the pairing, then kPlainFrames of plain replies.
+inline bool put_join(const Tables &T, const Identity &ground, int mhz, double off, size_t body, std::vector<uint8_t> &frames) {
+  const Pairing p = pairing(false, ground, mhz);
+  Bits all = p.replies;
+  const Bits plain = plain_replies(T, ground, mhz);
+  if (all.empty() || plain.empty()) return false;
+  all.insert(all.end(), plain.begin(), plain.end());
+  std::vector<std::vector<uint8_t>> made;
+  if (!make_bodies(T, all, off, body, made)) return false;
+  frames.clear();
+  for (uint8_t k : p.at) frames.insert(frames.end(), made[k].begin(), made[k].end());
+  for (size_t i = 0; i < kPlainFrames; i++) {
+    const auto &m = made[p.replies.size() + place_of(i)];
+    frames.insert(frames.end(), m.begin(), m.end());
+  }
+  return true;
+}
+
+// The pairing with a new receiver, to be sent round and round while the air unit's bind button has it listening.
+inline bool put_bind(const Tables &T, const Identity &ground, int mhz, double off, size_t body, std::vector<uint8_t> &frames) {
+  const Pairing p = pairing(true, ground, mhz);
+  std::vector<std::vector<uint8_t>> made;
+  if (!make_bodies(T, p.replies, off, body, made)) return false;
+  frames.clear();
+  for (uint8_t k : p.at) frames.insert(frames.end(), made[k].begin(), made[k].end());
+  return true;
 }
 
 // A command: the same reply with a payload, under `copies` sequence numbers that follow each other (the air unit's radio
-// tells a repeated packet by its number). `from`: which of the header areas' numbers to begin at.
-inline bool put_command(const Tables &T, const Identity &ground, int mhz, double off, size_t body, int port, const std::vector<uint8_t> &payload,
-                        size_t from, size_t copies, std::vector<uint8_t> &frames) {
+// tells a repeated packet by its number). `from`: which of the places' numbers to begin at.
+inline bool put_command(const Tables &T, const Identity &ground, int mhz, double off, size_t body, int port,
+                        const std::vector<uint8_t> &payload, size_t from, size_t copies, std::vector<uint8_t> &frames) {
   packet::Report r;
   r.ground = ground, r.channel = channel_index(mhz);
-  const size_t n = T.header_seq.size();
-  if (r.channel < 0 || payload.empty() || n < copies) return false;
-  std::vector<std::vector<uint8_t>> packets;
-  std::vector<size_t> header;
-  for (size_t i = 0; i < copies; i++) {
-    const size_t k = (from + i) % n;
-    packets.push_back(packet::packet_of(T.header_seq[k], r, payload, port)), header.push_back(k);
-  }
+  if (r.channel < 0 || payload.empty() || kPlaces < copies) return false;
   const header::Control none = header::none();  // (a command asks for no rate: that is the plain replies' to say)
-  return make_frames(T, packets, header, off, body, frames, &none);
+  Bits replies;
+  for (size_t i = 0; i < copies; i++) {
+    const size_t k = (from + i) % kPlaces;
+    replies.push_back(bits_of_packet(T, packet::packet_of(sequence_of(k), r, payload, port), k, &none));
+  }
+  std::vector<std::vector<uint8_t>> made;
+  if (!make_bodies(T, replies, off, body, made)) return false;
+  frames.clear();
+  for (const auto &m : made) frames.insert(frames.end(), m.begin(), m.end());
+  return true;
 }
 
 }  // namespace kp::reply
