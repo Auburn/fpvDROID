@@ -6,7 +6,7 @@
 // adapter's own samples (wifi_video.h). The replies are built from nothing (own_id.h, waveform.h, narrow.h), for this
 // receiver's own ID: nothing recorded is needed. They are built once for a channel and kept (made-* files).
 //
-// In the folder given: dispatch.bin and stream2nb.bin or stream2.bin (fw/ar_txtest_dispatch.S, ar_txtest_stream.S,
+// In the folder given: dispatch.bin and stream2nb.bin (fw/ar_txtest_dispatch.S, ar_txtest_stream.S,
 // assembled) and wifi.layout. A reply's frame is made for how far its frequency is above the Wi-Fi channel's centre:
 // 4 MHz (5839), 5 MHz (most others), 3 MHz (5878).
 #pragma once
@@ -281,11 +281,9 @@ public:
   bool start(const std::string &dir, ar8030::VideoStream::Sink sink, std::function<bool()> adapter_free,
              bool anyway = false) {
     stop();
-    // stream2nb.bin, where there is one: the same program, which can also move a reply to the channel above at 10 MHz
-    // (set_narrow). Until asked it does as stream2.bin does.
+    // stream2nb.bin can also move a reply to the channel above at 10 MHz (set_narrow).
     _prog = solo::load(dir + "stream2nb.bin", 4096);
     _can_narrow = !_prog.empty();
-    if (!_can_narrow) _prog = solo::load(dir + "stream2.bin", 4096);
     _hook_code = solo::load(dir + "dispatch.bin", 4096);
     wait_built();
     _sets.clear(), _own_done.clear(), _own_busy.clear();
@@ -299,7 +297,7 @@ public:
       _training = was.size() == 4 ? kp::reply::training_id({was[0], was[1], was[2], was[3]}) : anyway ? 0 : -1;
     }
     _wide = _want_width == 10, _twenty = _want_width == 20;
-    const char *missing = _prog.empty() ? "stream2.bin" : _hook_code.empty() ? "dispatch.bin" : nullptr;
+    const char *missing = _prog.empty() ? "stream2nb.bin" : _hook_code.empty() ? "dispatch.bin" : nullptr;
     if (missing) {
       set(Status::Error, dir + missing + " is missing");
       return false;

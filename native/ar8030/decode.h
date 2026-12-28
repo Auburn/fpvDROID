@@ -6,7 +6,7 @@
 // is one of the block's bits, at a fixed place, XOR a fixed bit of its own that differs between the burst's two blocks.
 // Ten bits of the payload are not sent at all and come out of the code's check bits. Nothing is learned from a session.
 //
-// The layout file (made by studying recordings next to a real AR8030 ground radio; not part of fpvDROID): "AR8030L1";
+// The layout file (made by studying recordings next to a real AR8030 ground radio; in the app's assets/fpvos): "AR8030L1";
 // 432 x complex float32, symbol 0 as received when it was made; 24 x 400 bytes, the bit by which a tone's two copies
 // differ; 24 x 400 uint16, which of the 432 used tones carry data in each video symbol; 2080 uint16, where in its
 // block each payload bit is; 2 x 2080 bytes, what each is XORed with in each block; uint16 n of unsent bits, each:
