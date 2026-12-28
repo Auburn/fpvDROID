@@ -111,8 +111,13 @@ struct Head {
 
 class ChannelPage {
 public:
+  // On every frame, whichever page is shown: what a sweep finds is kept for the channels' marks
+  void hear(const AppState &state);
   // high: of the page, also while a card takes some of `at`: what is at the page's foot stays where it is
   void draw(Context &c, const ui::Box &at, float high);
+
+private:
+  LastSweep _swept;
 };
 
 class SpectrumPage {
@@ -170,7 +175,7 @@ public:
   static void save_in(SettingsStore &store, Actions &on, const std::string &folder);
 
 private:
-  void ask_quality(Context &c, std::optional<VideoStd> locked);
+  void ask_quality(Context &c, std::optional<VideoStd> locked, Codec codec);
   void ask_keep(Context &c);
   void keep(SettingsStore &store, Actions &on, int gb, std::function<void()> on_no = {});
   ClipsInfo _clips;  // as last counted in the folder there is now, for a dialog's answer

@@ -34,13 +34,14 @@ inline std::string printed(const char *format, ...) {
 // The recorder: a clip goes on until the test ends it (finish()).
 class FakeRecorder : public Recorder {
 public:
-  std::string name = "H.264, a test's", refuses;
+  ClipEncoder with{"H.264, a test's"};
+  std::string refuses;
   ClipSpec spec;       // of the last clip begun
   int begun = 0;
   bool stopped = false;
   bool by_itself = false;  // a clip told to stop is saved at once
 
-  std::string encoder() override { return name; }
+  ClipEncoder encoder() override { return with; }
   std::string start(const ClipSpec &s, std::function<void(bool, std::string)> done) override {
     const std::lock_guard l(_m);
     if (!refuses.empty()) return refuses;
@@ -128,6 +129,7 @@ public:
   int64_t generation = 1;              // of the screen's picture: odd while there is one
   int64_t dropped = 0, decode_dropped = 0, stream_dropped = 0, late_busy = 0, restarts = 0;
   int msps = 40;                       // a watch's rate; 20: it has fallen back
+  bool fallback_lasts = false;         // ... and so will the watches after it
   double dsp_load = 0.3, demod_load = 0;
   std::vector<Pilot> pilots;           // all it has ever seen (the real one lists its last scan's: this is the harder case)
   std::optional<RadioStatus::Test> test;
@@ -351,6 +353,8 @@ public:
     st.load = std::max(dsp_load, demod_load), st.demod_busiest = demod_load > 0 && demod_load >= dsp_load;
     st.watch_hz = watch_hz, st.watch_msps = watching ? msps : 0;
     st.hdzero = watch_hdz, st.fallback = msps == 20;
+    const auto [rate, gain, offset] = _signal;
+    st.tunes_beside = offset && fast && rate != RateChoice::R20 && !(st.fallback && fallback_lasts);
     st.gain_db = 30;
     if (watching && locked) st.snr_db = 27;
     if (mode == "scan") st.scan_step = 3, st.scan_steps = 29;

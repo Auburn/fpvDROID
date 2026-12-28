@@ -144,6 +144,16 @@ struct AdapterChoice {
   bool operator==(const AdapterChoice &) const = default;
 };
 
+enum class Codec { H264, H265 };
+constexpr const char *name_of(Codec c) { return c == Codec::H265 ? "H.265" : "H.264"; }
+
+// What this computer's clips are encoded with
+struct ClipEncoder {
+  std::string name;  // for the DVR tab: "H.265, NVIDIA"; "": there is none, no recording here
+  Codec codec = Codec::H264;
+  bool operator==(const ClipEncoder &) const = default;
+};
+
 // All of it, at one poll.
 struct AppState {
   Tone tone = Tone::Idle;
@@ -163,10 +173,9 @@ struct AppState {
   std::optional<VideoStd> video_std;
   RecordState record;
   ClipsInfo clips;
-  // the DVR tab's line on what the clips are encoded with; none: it is still being looked for (where the computer has
-  // no encoder, the one line says so)
-  std::vector<std::string> encoders;
+  std::optional<ClipEncoder> encoder;  // none: it is still being looked for
   std::optional<WatchInfo> info;   // none: no watch
+  bool tunes_beside = true;        // analog, picked now on another channel, would be tuned beside that: tuned_beside()
   DevState dev;
   UsbCheckState usb_check;
   SetupNeeded setup = SetupNeeded::None;
@@ -178,6 +187,9 @@ struct AppState {
   std::string update;                // a newer release's version ("1.3.0"); "": none
   bool operator==(const AppState &) const = default;
   bool quiet() const { return detail.empty() && !action; }
+  // Analog on the channel at mhz is tuned beside it, clear of the adapter's blind spot, or would be. (A watch that has
+  // fallen back to 20 MS/s is on its channel; the next one may be back at 40.)
+  bool tuned_beside(int mhz) const { return tunes_beside && !(info && info->fell_back && info->mhz == mhz); }
   // The status has something to say over a picture with the menu away.
   bool say_over_picture() const { return !quiet() && tone != Tone::Live; }
 };

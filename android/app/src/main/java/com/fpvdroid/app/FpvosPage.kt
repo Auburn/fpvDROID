@@ -36,11 +36,11 @@ internal class FpvosPage(
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
         }
-        val height = page.dpi(MenuView.SCAN_ROW_DP)
+        val height = page.dpi(ChannelPage.SCAN_ROW_DP)
         buttons.addView(findButton, LinearLayout.LayoutParams(-2, height))
         buttons.addView(bindButton, LinearLayout.LayoutParams(-2, height).apply { marginStart = page.dpi(10f) })
         buttons.addView(findText, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = page.dpi(14f) })
-        page.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = page.dpi(MenuView.SCAN_TOP_DP) })
+        page.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = page.dpi(ChannelPage.SCAN_TOP_DP) })
         syncModes("")
         val power = powerRow()
         rows = mutableListOf(
