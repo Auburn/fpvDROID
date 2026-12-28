@@ -221,7 +221,6 @@ private:
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
   double T = 0, line_start = -1;
   LineClock clock;  // fpvDROID: when each hsync was, and how far the grid goes to it (line_clock.h)
-  int others = 0;   // fpvDROID: lines found since T has been nearer the other standard's (other_lines)
   uint64_t lines = 0, lines_locked = 0, acquisitions = 0, losses = 0;
   int64_t line_idx = 0;  // the line in hand, counted from construction
   uint64_t line_low = 0;
@@ -364,11 +363,6 @@ private:
     }
     render_line(ls, locked, sync.own);
     close_line(next_start, sync.own.has_value());
-    if (other_lines(locked)) {
-      KP_LOGI("video: lost lock (its lines are %.3f us long, not %s's), re-acquiring", T / fs * 1e6, std_->name);
-      restart_acquisition();
-      return;
-    }
     check_lost();
   }
 
@@ -527,7 +521,16 @@ private:
   // hold, which takes such a signal over long before: when nothing has shown the grid to be right for half a
   // second, neither the lines' own hsyncs nor the fold, or coasting for as long as the lock had lasted
   // (LineHold::lost), whether the fold holds the grid or not, and however often it was re-phased meanwhile.
+  // And lost when the lines are as long as the other standard's: a camera of that one has taken the last one's place on
+  // the channel (another quad's, or by a switch between two), and the line clock has gone with its lines. (Drawn on as
+  // the last one's, a PAL picture was an NTSC one with its last rows missing and its colours wrong, for good.) Noise does
+  // not pull the clock over the middle between the two, which takes 300 lines' hsyncs all to one side (LineClock::follow).
   void check_lost() {
+    if (o.std_force == 0 && &nearest_std(T / fs * 1e6) != std_) {
+      KP_LOGI("video: lost lock (its lines are %.3f us long, not %s's), re-acquiring", T / fs * 1e6, std_->name);
+      restart_acquisition();
+      return;
+    }
     if (o.hold) {
       if (hold.lost(T, lines)) {
         KP_LOGI("video: lost lock (nothing has shown the line grid right for %.1f s, %s), re-acquiring",
@@ -553,18 +556,6 @@ private:
     KP_LOGI("video: lost lock (it was taken for %s, sync %s end; it is %s, sync %s end, score %.2f), re-acquiring",
             std_->name, levels.sign > 0 ? "low" : "high", is.std->name, is.sign > 0 ? "low" : "high", is.by.score);
     restart_acquisition();
-  }
-
-  // The lines find their hsyncs, and are as long as the other standard's: a camera of that one has taken the last one's
-  // place on the channel (another quad's, or by a switch between two), and the line clock has gone with its lines.
-  // (Drawn on as the last one's, a PAL picture was an NTSC one with its last rows missing and its colours wrong, for
-  // good.) It is, once kOthers lines have found theirs with the clock nearer that length than its own: noise does not
-  // pull it there, which takes 300 lines' hsyncs all to one side (LineClock::follow).
-  static constexpr int kOthers = 64;
-  bool other_lines(bool locked) {
-    if (o.std_force != 0 || &nearest_std(T / fs * 1e6) == std_) others = 0;
-    else others += locked;
-    return others >= kOthers;
   }
 
   // The signal may be anywhere now, in time and in its subcarrier's phase: no line is combed with one from before, the
@@ -606,7 +597,6 @@ private:
     levels.restart();
     drawn.restart();
     clock = LineClock(fs);
-    others = 0;
     pending_start.reset();
     rhythm.reset();
     strays.clear();

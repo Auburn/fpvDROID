@@ -8,7 +8,7 @@
 // depth of its mean) is no torn line however busy its picture (a bright sky, a lamp shone into the camera), and
 // gets kCleanMost at most. A stronger carrier with nothing on it (a transmitter that is just coming on, say) is no
 // noise at all: the discriminator reads its frequency, and the lines were a flat bar across the picture. Nothing of the
-// camera's is on such a line, not its sync pulse either (nothing_on), and it counts as noise from end to end. (That a
+// camera's is on such a line, not its sync pulse either (flat), and it counts as noise from end to end. (That a
 // line without a sync is not the camera's is from tinkerglass's analog mod for the DJI Goggles 3,
 // tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew. It holds any line without one; here a
 // weak signal's, which loses its sync tip before its picture, is shown for what is on it.) A row is held from
@@ -67,7 +67,7 @@ private:
   static constexpr size_t kMask = 8191;
 
   // What line() makes of a line: its longest run of noisy blocks (0: not known, or none), and whether that is the
-  // line from end to end.
+  // line from end to end (every block of it but one, at most).
   struct LineNoise {
     uint8_t run = 0;
     bool whole = false;
@@ -80,8 +80,8 @@ private:
 
   // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
   void forget();
-  uint8_t run_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
-  bool nothing_on(const float *x, int64_t cnt, double at, float span) const;
+  LineNoise noise_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
+  bool flat(const float *x, int64_t cnt, float span) const;
 
   double _fs;
   int _most = 0;  // set_frames()
