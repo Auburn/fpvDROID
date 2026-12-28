@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 #include "sync_noise.h"
 
@@ -71,7 +72,35 @@ const T *stretch(const std::vector<T> &ring, std::vector<T> &wrap, int64_t i0, i
   ring_get(ring.data(), mask, static_cast<uint64_t>(i0), wrap.data(), cnt);
   return wrap.data();
 }
+
+// The mean of x over the window (microseconds after sample `at` of it, us samples each)
+float mean_of(const float *x, double at, const double window[2], double us) {
+  const float *from = x + static_cast<int64_t>(at + window[0] * us);
+  const float *to = x + static_cast<int64_t>(at + window[1] * us);
+  return std::accumulate(from, to, 0.f) / static_cast<float>(std::max<int64_t>(1, to - from));
+}
 }  // namespace
+
+// Is there nothing on the line, the cnt samples from x on, that began at sample `at` of them, in a signal whose sync is
+// `span` deep? No sync pulse, by the two windows that the sync's noise is read in; then no picture either: from one end
+// to the other its blocks are at one level, to half of what a sync is deep, and no sample is far from it. (With the
+// signal's own beat on it, the stronger carrier 12 dB over it. Of a line that has its sync the two windows are all that
+// is read.)
+bool TornLines::nothing_on(const float *x, int64_t cnt, double at, float span) const {
+  const double us = 1e-6 * _fs;
+  const float flat = kFlat * span;
+  if (std::fabs(mean_of(x, at, SyncNoise::kPorchUs, us) - mean_of(x, at, SyncNoise::kTipUs, us)) > flat) return false;
+  const float level = std::accumulate(x, x + cnt, 0.f) / static_cast<float>(cnt);
+  float lo = level, hi = level;
+  for (int64_t b = 0; b + _block <= cnt; b += _block) {
+    float sum = 0;
+    int far = 0;
+    for (int i = 0; i < _block; i++) sum += x[b + i], far += std::fabs(x[b + i] - level) > span;
+    if (far >= _need) return false;
+    lo = std::min(lo, sum / static_cast<float>(_block)), hi = std::max(hi, sum / static_cast<float>(_block));
+  }
+  return hi - lo < flat;
+}
 
 // The noise of the line that began at ls: its longest run of noisy blocks (0: the line is not in the ring, or
 // there are no levels to measure it against).
@@ -95,7 +124,6 @@ uint8_t TornLines::run_of(const SampleRings &R, double ls, double T, float sign,
     run = out >= _need ? run + 1 : 0;
     longest = std::max(longest, run);
   }
-  if (longest <= kCleanMost) return static_cast<uint8_t>(longest);
   // Is the line's sync clean where it is flat (the windows the sync's noise is read in, sync_noise.h): every
   // sample within a sync depth of the window's mean? (By the output alone: in a stretch known to be noise the lines
   // before may have made it as clean as any, carrier_track.h, and such a line is worth its place in the picture.
@@ -112,8 +140,10 @@ uint8_t TornLines::run_of(const SampleRings &R, double ls, double T, float sign,
       if (std::fabs(x[j] - mean) > span) return false;
     return true;
   };
-  if (clean(SyncNoise::kTipUs) && clean(SyncNoise::kPorchUs)) return kCleanMost;
-  return static_cast<uint8_t>(std::min(longest, 255));
+  if (longest > kCleanMost && !(clean(SyncNoise::kTipUs) && clean(SyncNoise::kPorchUs)))
+    return static_cast<uint8_t>(std::min(longest, 255));
+  if (nothing_on(x, i1 - i0, ls - static_cast<double>(i0), span)) return static_cast<uint8_t>((i1 - i0) / _block);
+  return static_cast<uint8_t>(std::min<int>(longest, kCleanMost));
 }
 
 bool TornLines::hold_row(int field, int64_t k, int lag) {
