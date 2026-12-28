@@ -80,6 +80,7 @@ void one_list_of_adapters() {
                       R"re(vendor-id="0x([0-9a-f]{4})"\s+product-id="0x([0-9a-f]{4})")re"));
   CHECK(app ==
         ids_in(read("driver/fpvdroid_winusb.inf"), R"(WinUsb_Install,\s*USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\n)"));
+  CHECK(app == ids_in(read("../web/site/app.js"), R"(\[0x([0-9a-f]{4}), 0x([0-9a-f]{4})\],)"));
   const std::string rule = read("linux/70-fpvdroid.rules"), script = read("linux/fpvdroid-setup-adapter");
   CHECK(
       app ==

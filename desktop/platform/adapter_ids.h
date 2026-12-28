@@ -1,7 +1,7 @@
 // fpvDROID desktop: the adapters the app opens, by their USB ids. The same six as the Android app's USB filter
 // (android/app/src/main/res/xml/device_filter.xml), wifi-sdr's open (kUsbAliases in session.h), the Windows driver's
-// INF (driver/fpvdroid_winusb.inf) and the Linux rule (linux/70-fpvdroid.rules): the platform tests hold them against
-// each other.
+// INF (driver/fpvdroid_winusb.inf), the Linux rule (linux/70-fpvdroid.rules) and the web version (web/site/app.js): the
+// platform tests hold them against each other.
 #pragma once
 
 namespace kp::desk {

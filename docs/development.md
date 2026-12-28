@@ -22,13 +22,18 @@ The BUFFALO WI-U3-866DHP (`0411:03d0`, since 2026-12-27) is in Linux's `rtw88_88
 with it in kepyur's web version, best at 20 MS/s; at 40 the stream restarted (gilankpam/kepyur issue 36). Not tried with
 fpvDROID.
 
-An adapter's USB ID goes in two places. One is the app's USB filter (`android/app/src/main/res/xml/device_filter.xml`):
-Android starts the app for what it lists, and the app opens nothing else. The other, for an ID that is not Realtek's
-own, is wifi-sdr's alias table (`kUsbAliases`, through [the patch](../patches/README.md)), or the radio refuses the
-adapter as "not the requested adapter". ctest `adapter_ids` checks that the two agree. The web version lists the IDs
-itself: `ADAPTERS` in `web/site/app.js`, and the Zadig and udev steps in `web/site/index.html`. The desktop app has them
-in `desktop/platform/adapter_ids.h`, its Windows driver's INF (whose `DriverVer` has to go up with them, or a PC that has
-the package keeps the old one) and its Linux rule and script; its `driver` test holds these against the app's filter.
+An adapter's USB ID goes into these lists, which tests hold against each other:
+
+- the Android app's USB filter (`android/app/src/main/res/xml/device_filter.xml`): Android starts the app for what it
+  lists, and the app opens nothing else;
+- for an ID that is not Realtek's own, wifi-sdr's alias table (`kUsbAliases`, through
+  [the patch](../patches/README.md)), or the radio refuses the adapter as "not the requested adapter" (ctest
+  `adapter_ids`);
+- the desktop app's `desktop/platform/adapter_ids.h`, its Windows driver's INF (whose `DriverVer` has to go up with it,
+  or a PC that has the package keeps the old one), and its Linux rule and setup script (the desktop's `driver` test);
+- the web version's `ADAPTERS` in `web/site/app.js` (the `driver` test too).
+
+What people read is changed by hand: the README, and in `web/site/index.html` the start card and the Zadig and udev steps.
 
 CI (`.github/workflows/android.yml`) puts two kinds of APK on the releases page, both release builds signed with
 the project's key ([Releases](#releases)): a release for each version, and the rolling **main** pre-release (tag
