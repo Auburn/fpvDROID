@@ -37,12 +37,12 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   const float sm = _at_n++ == 0 ? 1.f : static_cast<float>(std::min(1.0, seconds / kSmoothS));
   _at += sm * (at - _at);
   _now += sm * (depth - _now);
-  // How wide: by the transmitter's sync depth, which is the deepest seen (a weak signal's only ever shrinks; the
-  // smoothed one, or the noise in a weak signal's levels would make it deeper and deeper). And at least so wide that
-  // it reaches the tip where the spectrum has it, the farthest lately too: its edge kTipRoomMhz beyond, where it
-  // takes half a dB off. That only ever widens the filter. (Sized from the spectrum as from the levels, six depths of
-  // 1.75 from the middle to the tip, it went 2 MHz wider than the levels on a signal that had been well as it was,
-  // and the picture's noise 8 % up.)
+  // How wide: by the transmitter's sync depth, which until there have been clean lines is the deepest seen (a weak
+  // signal's only ever shrinks; the smoothed one, or the noise in a weak signal's levels would make it deeper and
+  // deeper). And at least so wide that it reaches the tip where the spectrum has it, the farthest lately too: its edge
+  // kTipRoomMhz beyond, where it takes half a dB off. That only ever widens the filter. (Sized from the spectrum as
+  // from the levels, six depths of 1.75 from the middle to the tip, it went 2 MHz wider than the levels on a signal that
+  // had been well as it was, and the picture's noise 8 % up.)
   const float decay = static_cast<float>(1 - seconds / 60);
   _depth = std::max({_depth * decay, _now, s.depth_ref});
   _tip_reach = std::max(_tip_reach * decay, tip_reach(s.sign));
@@ -57,9 +57,16 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
     }
     return;
   }
+  // By the depth from clean lines, once there have been any: that is the transmitter's own, where the deepest seen is
+  // too deep for a minute after a fade has ended with a few ms of levels that read so. (Smoothed as the levels are: a
+  // block of it can read wrong as well.)
+  if (s.depth_ref > 0)
+    _ref = _ref > 0 ? _ref + static_cast<float>(std::min(1.0, seconds / kSmoothS)) * (s.depth_ref - _ref) : s.depth_ref;
+  const float deep = _ref >= kMinDepth ? _ref : _depth;
   // (no depth worth the name seen yet: as wide as for the transmitter that swings widest, which costs the others
-  // some of the gain and breaks no picture)
-  const float by_levels = _depth >= kMinDepth ? std::clamp(std::round(kDepths * _depth), kMinMhz, kMaxMhz) : kMaxMhz;
+  // some of the gain and breaks no picture. kepyur takes 8 MHz then: a signal weak from the start with its sync 2.3 MHz
+  // deep has every line drawn beside its place through that, as above)
+  const float by_levels = deep >= kMinDepth ? std::clamp(std::round(kDepths * deep), kMinMhz, kMaxMhz) : kMaxMhz;
   const float by_spectrum = _tip_reach > 0 ? std::min(std::round(2 * (_tip_reach + kTipRoomMhz)), kMaxMhz) : 0.f;
   const float w = std::max(by_levels, by_spectrum);
   if (width <= 0 || std::fabs(w - width) >= 2) want.width = w;

@@ -1979,7 +1979,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   stream to the discriminator's output (`demodulator.cpp`), with a weak signal's carrier followed ahead of the
   discriminator (`carrier_track.cpp`,
   by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
-  (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
+  (`video.cpp`: sync, fields; acquisition, the sync levels (`sync_levels.cpp`: how far apart they are is learnt, so that
+  a fade's noise does not take them off the signal), when each line begins (`line_clock.cpp`: its
   hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
   vertical sync by what its half lines are, its own or a field's folded over the fields before (`vert_sync.cpp`), the
   hold for a weak signal (`line_hold.cpp`: its lines carried by a fold of them, at their own steady period,

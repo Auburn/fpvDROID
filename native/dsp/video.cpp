@@ -350,7 +350,8 @@ private:
     count_line(locked);
     sync_read = o.hold ? SyncReading::of(sync_now(), ls, fs, std_->fsc) : std::nullopt;
     LineLevels sync;
-    if (!hold.holding()) {  // (held by the fold, the levels are the fold's)
+    // (held by the fold, the levels are the fold's; but a line whose sync is as deep as the transmitter's has its say)
+    if (!hold.holding() || levels.depth_known()) {
       const float was = levels.tip;
       sync = levels.look(R, ls);
       if (sync.jumped) {
