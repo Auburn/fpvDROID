@@ -80,13 +80,15 @@ public:
   // line_hold.h, acquire.h). They are the kept ones now, and the sync-gated measurement counts as settled: no more
   // of the histogram's.
   void set(float tip_m, float blank_m);
-  // The lock is lost: the sync-gated measurement starts over, and a jump half seen is forgotten.
+  // The lock is lost: the sync-gated measurement starts over, a jump half seen is forgotten, and so is the learnt depth
+  // (the next lock, by its pulses or by the fold, may be another transmitter's).
   void restart();
 
   // The sync-gated measurement has settled. Until it has, every sample of the sync path goes to track().
   bool settled() const { return _gated >= kSettle; }
-  // How far apart the levels are has been learnt, from lines measured at the kept ones since acquisition.
-  bool depth_known() const { return _depth_n >= kDepthLines; }
+  // How far apart the levels are (MHz), learnt from the lines measured since the lock; 0: not known yet (nor ever,
+  // without `follow`).
+  float learnt_depth() const { return _depth_n >= kDepthLines ? _depth : 0; }
   void track(float m);
   // A locked line began at ls, one of the picture's or, while no field is known, any, with its sync at the kept levels:
   // they follow it, fast while they slide.
@@ -119,9 +121,12 @@ private:
   // of such an average.
   static constexpr int kDriftLines = 8, kScatterLines = 32;
   static constexpr float kSlideSigmas = 3;
-  // The depth is learnt over so many lines; a line off it by more than this much of it moves nothing, unless so many in a
-  // row are (another transmitter: then it is learnt anew).
-  static constexpr int kDepthLines = 64;
+  // The depth is known after kDepthLines lines, and is the mean over as many as kDepthSpan (a second). (Over 64 it went
+  // with a fade's noise, line by line, from 1.6 MHz to 2.6: with the carrier followed most lines count as locked there.)
+  // A line off it by more than kDepthOff of it moves nothing. kDepthLines of those in a row, each as deep as the ones
+  // before to within as much, are another transmitter's: theirs is the depth from then on. (With any kDepthLines taken
+  // for that a fade's noise was, and 7 fades of 144 had no steady picture 2.6 s later.)
+  static constexpr int kDepthLines = 64, kDepthSpan = 16384;
   static constexpr float kDepthOff = 0.25f;
 
   // The histograms of survey and track: kBins bins over [kLo, kHi) MHz, by the polarity.
@@ -143,7 +148,9 @@ private:
   int _run = 0, _gap = 0;             // lines that have said the levels moved, and lines since that could not say
   float _run_tip = 0, _run_blank = 0;  // the levels they said (their mean)
   float _depth = 0;                    // the sync's depth, the mean over ...
-  int _depth_n = 0, _off = 0;          // ... so many lines; and lines in a row that were off it
+  int _depth_n = 0;                    // ... so many lines
+  float _other = 0;                    // lines in a row that were off it, all of one depth: that,
+  int _off = 0;                        // ... and how many
 };
 
 }  // namespace kp

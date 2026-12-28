@@ -50,7 +50,6 @@ std::optional<LevelPair> SyncLevels::survey(const std::vector<float> &buf, size_
 }
 
 void SyncLevels::acquired(float sgn, float tip_a, float blank_a) {
-  _depth_n = _off = 0;
   sign = sgn;
   tip = tip_a;
   blank = blank_a;
@@ -67,6 +66,7 @@ void SyncLevels::set(float tip_m, float blank_m) {
 void SyncLevels::restart() {
   _gated = 0;
   _run = _gap = _fast = 0;
+  _depth_n = _off = 0;
   _drift = _scatter = 0;
   std::fill(_hist.begin(), _hist.end(), 0);  // (track's histogram starts empty after the next acquisition)
 }
@@ -157,10 +157,13 @@ void SyncLevels::measure(const SampleRings &R, double ls) {
   if (!mean(R, ls + kTipUs[0] * us, ls + kTipUs[2] * us, t)) return;
   if (!mean(R, ls + kPorchUs[0] * us, ls + kPorchUs[2] * us, b)) return;
   if (b - t < 0.05f) return;
-  // (not as deep as the sync is: noise, or for good)
-  if (depth_known() && std::fabs(b - t - _depth) > kDepthOff * _depth) {
-    if (++_off < kDepthLines) return;
-    _depth_n = 0;
+  // (not as deep as the sync is: noise, or another transmitter's)
+  if (const float d = learnt_depth(); d > 0 && std::fabs(b - t - d) > kDepthOff * d) {
+    if (std::fabs(b - t - _other) > kDepthOff * _other) _off = 0;  // (nor as deep as the ones before)
+    _other += (b - t - _other) / static_cast<float>(++_off);
+    if (_off < kDepthLines) return;
+    _depth = _other;
+    _depth_n = kDepthLines;
   }
   _off = 0;
   const float et = t - tip, eb = b - blank, e = 0.5f * (et + eb);
@@ -171,7 +174,7 @@ void SyncLevels::measure(const SampleRings &R, double ls) {
   thr = 0.5f * (tip + blank);
   _gated++;
   if (_follow && settled()) {
-    _depth_n = std::min(_depth_n + 1, kDepthLines);
+    _depth_n = std::min(_depth_n + 1, kDepthSpan);
     _depth += (b - t - _depth) / static_cast<float>(_depth_n);
   }
   // this line into what the next ones go by
@@ -182,7 +185,7 @@ void SyncLevels::measure(const SampleRings &R, double ls) {
 LineLevels SyncLevels::look(const SampleRings &R, double ls) {
   if (!_follow) return {};
   const double us = 1e-6 * _fs;
-  const float depth = depth_known() ? _depth : blank - tip;
+  const float depth = learnt_depth() > 0 ? learnt_depth() : blank - tip;
   float t0, t1, b0, b1, front;
   if (depth < 0.2f || !mean(R, ls - kFrontUs[0] * us, ls - kFrontUs[1] * us, front) ||
       !mean(R, ls + kTipUs[0] * us, ls + kTipUs[1] * us, t0) || !mean(R, ls + kTipUs[1] * us, ls + kTipUs[2] * us, t1) ||

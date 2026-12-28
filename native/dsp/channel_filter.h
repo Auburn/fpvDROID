@@ -146,7 +146,6 @@ private:
     double on_for = 0, rest = 0;
   } _acq;
   float _at = 0, _now = 0, _depth = 0, _tip_reach = 0;  // (_tip_reach: the farthest tip_reach() lately)
-  float _ref = 0;  // Sync::depth_ref, smoothed (0: there has been none)
   int _at_n = 0;
   // retune(): the filter in use
   float _width = 0, _centre = 0;
