@@ -1,4 +1,5 @@
 #include "spectrum.h"
+#include "../radio/scan_picture.h"
 
 #include <algorithm>
 #include <cmath>
@@ -369,7 +370,7 @@ VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const
   r.lock = s.lock_recent;
   r.depth_mhz = s.blank - s.tip;
   if (r.video && snapshot && !full.empty() && full_w > 0 && full_h > 0) {
-    constexpr int snap_w = 240, snap_h = 180;
+    constexpr int snap_w = static_cast<int>(kScanPictureWidth), snap_h = static_cast<int>(kScanPictureHeight);
     // Analog PAL/NTSC frames use non-square pixels: their full 720-pixel width is already 4:3
     // on a display. Only center-crop genuinely widescreen digital frames such as HDZero.
     const bool analog = r.std_name == "PAL" || r.std_name == "NTSC";
