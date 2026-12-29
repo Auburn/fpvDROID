@@ -55,10 +55,17 @@ static struct Window {
   // dequeueBuffer, "cannot re-allocate a shared buffer", and disconnect).
   std::atomic<int> shape = 1;
   int shared = 0;  // the shared buffer's (0: there is none)
+  // That it has a shared one is the window's to know, not the surface's: the next surface finds it so (seen on an LG G7)
+  // unless the last one took it back (FrontBuffer::leave), and the first buffer it draws on is then the shared one.
+  std::atomic<bool> shared_mode = false;
+  std::atomic<bool> found_shared = false;  // the last surface did
 
   std::atomic<bool> refuses = false;       // every swap fails, whatever the surface
+  std::atomic<bool> refuses_single = false;  // ... only those of a surface that is single-buffered, or is to be
+  std::atomic<int> refuse_next = 0;        // ... only so many to come
   std::atomic<bool> context_lost = false;  // the GPU was reset: so they do until there is another context
   std::atomic<int> no_surface = 0;         // so many surfaces to come cannot be made
+  std::atomic<int> no_renderer = 0;        // on so many to come the renderer does not start
   EGLint error = EGL_SUCCESS;
   std::atomic<int> surfaces = 0;  // asked for so far
   std::atomic<int> pictures = 0;  // handed over on the last one: what VideoRenderer::draw drew
@@ -73,12 +80,21 @@ static struct Window {
     if (buffering == EGL_SINGLE_BUFFER && (driver == Driver::Angle || driver == Driver::Adreno) && unsubmitted) hand_over();
     unsubmitted = false;
   }
+  bool refused() {
+    if (refuse_next > 0) return refuse_next--, true;
+    const bool single = buffering == EGL_SINGLE_BUFFER || wanted == EGL_SINGLE_BUFFER;
+    return refuses || (refuses_single && single) || (shared && shared != shape);
+  }
   bool swap() {
-    error = context_lost ? EGL_CONTEXT_LOST : refuses || (shared && shared != shape) ? EGL_BAD_SURFACE : EGL_SUCCESS;
+    if (shared_mode && !shared) shared = shape;
+    error = context_lost ? EGL_CONTEXT_LOST : refused() ? EGL_BAD_SURFACE : EGL_SUCCESS;
     if (error != EGL_SUCCESS) return false;
-    if (wanted != buffering || buffering == EGL_BACK_BUFFER) {
+    if (wanted != buffering) {
       hand_over(), buffering = wanted;
-      shared = wanted == EGL_SINGLE_BUFFER ? shape.load() : 0;
+      shared_mode = wanted == EGL_SINGLE_BUFFER;
+      shared = shared_mode ? shape.load() : 0;
+    } else if (buffering == EGL_BACK_BUFFER) {
+      hand_over();
     } else if (driver == Driver::EachSwap || driver == Driver::Adreno) {
       hand_over();
     } else {
@@ -86,8 +102,11 @@ static struct Window {
     }
     return true;
   }
-  // The surface's end, and the start of another: the queue has no buffer left of the last one's.
-  void new_surface() { buffering = wanted = EGL_BACK_BUFFER, shared = 0, picture = false, pictures = 0; }
+  // The surface's end, and the start of another: the queue has no buffer left of the last one's, but its mode.
+  void new_surface() {
+    buffering = wanted = EGL_BACK_BUFFER, shared = 0, picture = false, pictures = 0;
+    found_shared = shared_mode.load();
+  }
 } g_win;
 static void new_window() { std::destroy_at(&g_win), std::construct_at(&g_win); }
 
@@ -174,7 +193,11 @@ int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *, int32_t, int32_t, int3
 
 // What the screen has besides, in place of render/video_renderer.cpp, jni/dvr.cpp and radio/thread_placement.cpp.
 namespace kp {
-bool VideoRenderer::init() { return true; }
+bool VideoRenderer::init() {
+  if (g_win.no_renderer == 0) return true;
+  g_win.no_renderer--;
+  return false;
+}
 void VideoRenderer::destroy(bool) {}
 void VideoRenderer::upload(const uint8_t *, int, int, int, int) {}
 void VideoRenderer::clear() {}
@@ -192,7 +215,8 @@ struct Shown {
     g_win.driver = d, g_win.frame_numbers = frame_numbers;
     timing.attach(nullptr, nullptr);
   }
-  bool start() { return front.start(nullptr, nullptr, nullptr, nullptr, timing); }
+  // The surface is good, and front-buffer drawing on.
+  bool start() { return front.start(nullptr, nullptr, nullptr, nullptr, timing) && front.on(); }
   // A strip, as Screen::present draws one. The frames the compositor got of it.
   int strip() {
     const int before = g_win.frames;
@@ -301,6 +325,70 @@ static void a_refused_shared_buffer_is_replaced() {
   }
 }
 
+// A swap fails and the ones after it would not: the window is taken out of shared-buffer mode before its next surface.
+static void a_failed_surface_leaves_no_shared_mode() {
+  OnScreen s;
+  s.take_window();
+  CHECK(OnScreen::still(1));
+  CHECK(g_win.shared_mode);
+  g_win.refuse_next = 1;
+  s.screen.redraw();
+  CHECK(OnScreen::still(2));
+  CHECK(!g_win.found_shared);
+  CHECK(g_win.buffering == EGL_SINGLE_BUFFER);
+}
+
+// A surface's first swap, the one that makes it single-buffered, fails: that surface is not drawn on as if it were double-
+// buffered, the next one has front-buffer drawing.
+static void a_surface_whose_first_swap_fails_is_replaced() {
+  OnScreen s;
+  g_win.refuse_next = 1;
+  s.take_window();
+  CHECK(OnScreen::still(2));
+  CHECK(g_win.surfaces == 2);
+  CHECK(!g_win.found_shared);
+  CHECK(g_win.buffering == EGL_SINGLE_BUFFER);
+  s.screen.set_strips(false);  // Vsync on: off again, the window's mode too
+  CHECK(OnScreen::still(3));
+  CHECK(!g_win.found_shared && !g_win.shared_mode);
+}
+
+// Every surface with front-buffer drawing is refused, none without it: after a few the picture is up without. The next
+// window has it again.
+static void front_buffer_drawing_is_given_up_where_its_surfaces_fail() {
+  OnScreen s;
+  g_win.refuses_single = true;
+  s.take_window();
+  CHECK(OnScreen::still(4));
+  CHECK(g_win.surfaces == 4);
+  CHECK(g_win.buffering == EGL_BACK_BUFFER);
+  g_win.refuses_single = false;
+  s.screen.redraw();
+  CHECK(OnScreen::still(4));
+  CHECK(g_win.surfaces == 4);
+  s.screen.set_window(nullptr);
+  s.take_window();
+  CHECK(OnScreen::still(5));
+  CHECK(g_win.buffering == EGL_SINGLE_BUFFER);
+}
+
+// Surfaces that could not be made say nothing of front-buffer drawing: it is on once there is one.
+static void failures_without_it_do_not_give_it_up() {
+  OnScreen s;
+  g_win.no_surface = 3;
+  s.take_window();
+  CHECK(OnScreen::still(4));
+  CHECK(g_win.buffering == EGL_SINGLE_BUFFER);
+}
+
+// The renderer did not start: the same as a surface that could not be made.
+static void a_renderer_that_did_not_start_is_started_again() {
+  OnScreen s;
+  g_win.no_renderer = 2;
+  s.take_window();
+  CHECK(OnScreen::shows(3));
+}
+
 // The GPU was reset: the same, on another context.
 static void a_lost_context_is_replaced() {
   OnScreen s;
@@ -330,6 +418,7 @@ static void vsync_is_switched_live() {
     s.screen.set_strips(strips);
     CHECK(OnScreen::still(next));
     CHECK(g_win.buffering == (strips ? EGL_SINGLE_BUFFER : EGL_BACK_BUFFER));
+    CHECK(g_win.shared_mode == strips && !g_win.found_shared);
   }
 }
 
@@ -367,6 +456,11 @@ int main(int argc, char **argv) {
       KP_CASE(lost_swaps_end_it_for_good),
       KP_CASE(not_begun_where_swaps_cannot_be_checked),
       KP_CASE(a_refused_shared_buffer_is_replaced),
+      KP_CASE(a_failed_surface_leaves_no_shared_mode),
+      KP_CASE(a_surface_whose_first_swap_fails_is_replaced),
+      KP_CASE(front_buffer_drawing_is_given_up_where_its_surfaces_fail),
+      KP_CASE(failures_without_it_do_not_give_it_up),
+      KP_CASE(a_renderer_that_did_not_start_is_started_again),
       KP_CASE(a_lost_context_is_replaced),
       KP_CASE(a_window_without_a_surface_gets_one),
       KP_CASE(vsync_is_switched_live),

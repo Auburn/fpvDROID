@@ -226,7 +226,8 @@ private:
   static constexpr float kFadeSeconds = 0.5f;    // ... and fades into NO SIGNAL over this, dimming on the way ...
   static constexpr float kStaleBright = 0.6f;    // ... to this; while held (hold()) it stays up, only dimmed
   static constexpr double kSurfaceLasted = 2;    // a surface that failed within this of being made (s) has the next wait:
-  static constexpr double kSurfaceWait[] = {0.1, 4};  // so long at first, then twice as long each time, up to this
+  static constexpr double kWaitFirst = 0.1, kWaitLongest = 4;  // so long at first, then twice as long each time, up to this
+  static constexpr int kFrontFails = 3;          // so many such in a row: the next goes without front-buffer drawing
 
   // Under _m: front-buffer drawing is asked for ...
   bool front_asked() const { return _front_wanted && _front_allowed; }
@@ -318,8 +319,9 @@ private:
     return best;
   }
 
+  // (False: what there is of it is stop_egl's to clear away.)
   bool egl_up() {
-    if (_dpy != EGL_NO_DISPLAY) return _ctx != EGL_NO_CONTEXT;
+    if (_ctx != EGL_NO_CONTEXT) return true;
     _dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (_dpy == EGL_NO_DISPLAY || !eglInitialize(_dpy, nullptr, nullptr)) {
       KP_LOGE("screen: no EGL display (0x%x)", eglGetError());
@@ -357,37 +359,48 @@ private:
     drop_surface();
     if (_win) ANativeWindow_release(_win);
     _win = w;
-    _surface_wait = _surface_due = 0;
+    _surface_fails = 0;
+    _surface_due = 0;
+    _front.new_window();
   }
 
   // There is a window to draw on and no surface for it: one is to be made once it is _surface_due.
   bool wants_surface() const { return _win && _surf == EGL_NO_SURFACE; }
 
-  // The surface is no good, or none could be made (e: what EGL says). Another one on the same window puts that right: with
-  // front-buffer drawing Android may refuse this one its buffer for good (front_buffer.h). If the GPU was reset under us,
-  // everything GL is gone as well. At once where this one had lasted; one failing after the other, each waits longer.
-  void surface_failed(EGLint e) {
-    if (e == EGL_CONTEXT_LOST || _ctx == EGL_NO_CONTEXT) stop_egl(false);
-    else drop_surface();
+  // The EGL call that failed into the log, with what EGL says of it. False: the GPU was reset under us, and everything GL
+  // is gone.
+  static bool alive_after(const char *failed) {
+    const EGLint e = eglGetError();
+    KP_LOGW("screen: %s (0x%x)", failed, e);
+    return e != EGL_CONTEXT_LOST;
+  }
+
+  // The surface is no good, or none could be made. Another one on the same window puts that right: with front-buffer
+  // drawing Android may refuse this one its buffer for good (front_buffer.h). A good context stays, and with it the
+  // renderer and the textures a clip shares (dvr_share.h). At once where the surface had lasted; one failing after the
+  // other, each waits longer, and in the end goes without front-buffer drawing: the picture is later then, but there.
+  void surface_failed(bool context_alive) {
     const double now = now_s();
-    _surface_wait =
-        now - _surface_t > kSurfaceLasted ? 0 : std::clamp(2 * _surface_wait, kSurfaceWait[0], kSurfaceWait[1]);
-    _surface_due = now + _surface_wait;
+    _surface_fails = now - _surface_t > kSurfaceLasted ? 0 : _surface_fails + 1;
+    const double wait = _surface_fails ? std::min(kWaitFirst * (1 << std::min(_surface_fails - 1, 10)), kWaitLongest) : 0;
+    _surface_due = now + wait;
+    KP_LOGI("screen: the window gets another surface in %.1f s", wait);
+    if (_surface_fails >= kFrontFails && _front.on()) _front.give_up();
+    if (!context_alive) return stop_egl(false);
+    _front.leave(_dpy, _surf);
+    drop_surface();
   }
 
   // The window's surface, with EGL and GL started if they are not.
   void make_surface() {
     _surface_t = now_s();
-    if (!egl_up()) return surface_failed(EGL_SUCCESS);  // (it has said why)
+    if (!egl_up()) return surface_failed(false);
     EGLint format = 0;
     eglGetConfigAttrib(_dpy, _cfg, EGL_NATIVE_VISUAL_ID, &format);
     ANativeWindow_setBuffersGeometry(_win, 0, 0, format);
     _surf = eglCreateWindowSurface(_dpy, _cfg, _win, nullptr);
-    if (_surf == EGL_NO_SURFACE || !eglMakeCurrent(_dpy, _surf, _surf, _ctx)) {
-      const EGLint e = eglGetError();
-      KP_LOGE("screen: no window surface (0x%x)", e);
-      return surface_failed(e);
-    }
+    if (_surf == EGL_NO_SURFACE || !eglMakeCurrent(_dpy, _surf, _surf, _ctx))
+      return surface_failed(alive_after("no window surface"));
     // Never wait for the display's refresh: a frame is drawn when it is decoded and the compositor shows the
     // newest one. Waiting would add up to a refresh period of delay and stall this thread behind it.
     eglSwapInterval(_dpy, 0);
@@ -395,15 +408,20 @@ private:
     _lat.forget();
     if (!_gl_ready) {
       _gl_ready = _gl.init();
-      if (!_gl_ready) KP_LOGE("screen: renderer did not start");
-      else KP_LOGI("screen: OpenGL ES renderer ready (%s, %s)", gl_says(GL_RENDERER), gl_says(GL_VERSION));
+      if (!_gl_ready) {
+        KP_LOGE("screen: renderer did not start");
+        return surface_failed(false);
+      }
+      KP_LOGI("screen: OpenGL ES renderer ready (%s, %s)", gl_says(GL_RENDERER), gl_says(GL_VERSION));
     }
     // nothing of the picture is on the new surface: all of it goes up, and is drawn whole
     _tex_stale = true;
     _gl.forget_drawn();
     _threads.driver_changed();
     // front-buffer drawing: the picture is on the screen once drawn, whenever its frames go up
-    if (_front_built && _front.start(_dpy, _surf, _ctx, _cfg, _timing)) _timing.stop_frame_times();
+    if (!_front_built) return;
+    if (!_front.start(_dpy, _surf, _ctx, _cfg, _timing)) return surface_failed(alive_after("first swap failed"));
+    if (_front.on()) _timing.stop_frame_times();
   }
 
   // EGL and GL let go of: the window's next surface starts them from scratch (the GPU was reset under us, or front-buffer
@@ -435,11 +453,8 @@ private:
     LatencyMeter::Present p{.posted = came.posted_t};
     if (!front && got) p.id = _timing.next_frame_id();
     const double t_pre = now_s();
-    if (!(front ? _front.present(_dpy, _surf, _timing) : eglSwapBuffers(_dpy, _surf))) {
-      const EGLint e = eglGetError();
-      KP_LOGW("screen: swap failed (0x%x): the window gets another surface", e);
-      return surface_failed(e);
-    }
+    if (!(front ? _front.present(_dpy, _surf, _timing) : eglSwapBuffers(_dpy, _surf)))
+      return surface_failed(alive_after("swap failed"));
     const double t_swap = p.t = now_s();  // (front buffer: it is in the buffer the display shows)
     p.swap_ms = static_cast<float>((t_swap - t_pre) * 1e3);
     if (front) {  // up as the display next scans there: half a refresh later on average
@@ -493,13 +508,14 @@ private:
           _cv.wait_until(l, Clock::time_point(seconds(at)), [&] { return _stop || _win_next_set || _clear; });
         if (_stop) break;
         held = Clock::now() < _hold_until;
-        const uint64_t win_seq = _win_seq;
-        const bool win_taken = std::exchange(_win_next_set, false);
-        if (win_taken) {
+        if (std::exchange(_win_next_set, false)) {
           ANativeWindow *nw = std::exchange(_win_next, nullptr);
+          const uint64_t seq = _win_seq;
           l.unlock();
           take_window(nw);
           l.lock();
+          _win_done = seq;  // (set_window need not wait for the new one's surface)
+          _done.notify_all();
         }
         if (_rebuild) {  // front-buffer drawing switched (set_strips, allow_front_buffer)
           _rebuild = false;
@@ -513,10 +529,6 @@ private:
           l.unlock();
           make_surface();
           l.lock();
-        }
-        if (win_taken) {
-          _win_done = win_seq;
-          _done.notify_all();
         }
         _handover.take(_picture);
         cleared = _clear;
@@ -558,7 +570,7 @@ private:
       inset = approach(inset, inset_to, istep, istep);
       gain = approach(gain, gain_to(), 4 * gstep, gstep);
       bright = approach(bright, bright_to(), 4 * gstep, gstep);
-      if (_surf == EGL_NO_SURFACE || !_gl_ready) {
+      if (_surf == EGL_NO_SURFACE) {
         if (got) _tex_stale = true;  // rows that changed meanwhile: all of it goes up when there is a surface
         continue;
       }
@@ -579,13 +591,8 @@ private:
       scene.bright = bright;
       present(view, scene, sw, sh, cleared || dirtied);
     }
-    dvr_screen_context(EGL_NO_CONTEXT);
-    if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
+    stop_egl(true);
     take_window(nullptr);
-    if (_dpy != EGL_NO_DISPLAY) {
-      if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);
-      eglTerminate(_dpy);
-    }
     std::lock_guard<std::mutex> l(_m);
     if (_win_next) ANativeWindow_release(_win_next);
     _win_next = nullptr;
@@ -625,8 +632,8 @@ private:
   EGLContext _ctx = EGL_NO_CONTEXT;
   EGLSurface _surf = EGL_NO_SURFACE;
   ANativeWindow *_win = nullptr;
-  // (steady clock, s) when the window's surface was last made, when the next one may be, and how long that had to wait
-  double _surface_t = 0, _surface_due = 0, _surface_wait = 0;
+  double _surface_t = 0, _surface_due = 0;  // (steady clock, s) when its surface was last made, and when the next may be
+  int _surface_fails = 0;                   // surfaces that failed one after the other, none of which had lasted
   VideoRenderer _gl;
   bool _gl_ready = false, _tex_stale = false;
   TakenPicture _picture;       // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
