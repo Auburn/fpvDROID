@@ -358,10 +358,10 @@ static void scan_progress_excludes_inserted_steps() {
   // First original step asks for one extra retune after the next step resolves its cut signal.
   CHECK(p.step(5650e6, {}, {cut_part(10, 16.5, true)}).empty());
   CHECK(p.base_done() == 1);
-  const auto extra = p.step(5670e6, {}, {cut_part(-16.5, -10, false)});
+  const auto extra = p.step(5670e6, {}, {cut_part(-16.5, -8, false)});
   CHECK(extra.size() == 1 && p.base_done() == 2);
   // The inserted retune is the next call: it must not advance the original-plan counter.
-  CHECK(p.step(5660e6, {}, {}).empty());
+  CHECK(p.step(5661e6, {}, {}).empty());
   CHECK(p.base_done() == 2);
   // Returning to the original plan advances it once, while the denominator remains original.size().
   CHECK(p.step(5690e6, {}, {}).empty());
