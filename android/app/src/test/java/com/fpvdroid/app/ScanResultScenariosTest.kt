@@ -80,6 +80,26 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
+    fun usbStreamTestTakingOverScanDoesNotCountAsACompletedSweep() {
+        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
+            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
+        }
+        plug(adapter(), broadcast = false)
+        launch()
+        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 57L)))
+        advance(300)
+        waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
+
+        click(pill(R.string.scan))
+        assertTrue("manual scan started", fake.mode == "scan")
+        activity.onUsbCheck()
+        assertTrue("USB stream test takes over the radio", fake.mode == "test")
+        fake.finishStreamTest(40.0, seconds = 1.0)
+        advance(300)
+        assertTrue("a stream-test takeover is not a missed sweep", tile("R4").snapshot != null)
+    }
+
+    @Test
     fun interruptedScanDoesNotCountAsAMissedSweep() {
         fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
             for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
