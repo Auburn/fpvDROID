@@ -35,6 +35,94 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         waitUntil("the scan snapshot is loaded") { tile("R4").snapshot != null }
         assertEquals(listOf(call("snapshot", 42L)), fake.calls("snapshot"))
         assertTrue("the matching channel tile owns the loaded snapshot", tile("R4").snapshot != null)
+
+        // Two misses followed by a sighting reset the miss count for this channel.
+        repeat(2) {
+            fake.finishScan(emptyList())
+            advance(300)
+            assertTrue("keep the still through two missed sweeps", tile("R4").snapshot != null)
+        }
+        fake.finishScan(listOf(Pilot(5769.1, "R4", 29.0, picId = 43L)))
+        advance(300)
+        assertTrue("a new sighting refreshes the still", tile("R4").snapshot != null)
+        repeat(2) {
+            fake.finishScan(emptyList())
+            advance(300)
+            assertTrue("keep the refreshed still through two misses", tile("R4").snapshot != null)
+        }
+        // After the third complete miss, both the stale result and its still must disappear.
+        fake.finishScan(emptyList())
+        advance(300)
+        assertTrue("expire the still after three missed sweeps", tile("R4").snapshot == null)
+        assertFalse("expire the stale detection chip too", "R4" in chips())
+    }
+
+    @Test
+    fun delayedSnapshotCannotRestoreStillAfterItsChannelExpires() {
+        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
+            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
+        }
+        fake.holdSnapshot()
+        plug(adapter(), broadcast = false)
+        launch()
+        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 52L)))
+        advance(300)
+        waitUntil("snapshot fetch is in flight") { fake.count("snapshot") == 1 }
+        repeat(3) {
+            fake.finishScan(emptyList())
+            advance(300)
+        }
+        assertTrue("the expired tile is empty before the fetch completes", tile("R4").snapshot == null)
+        fake.releaseSnapshot()
+        waitUntil("the delayed native snapshot returns") { fake.snapshotsReturned == 1 }
+        advance(300)
+        assertTrue("a late snapshot cannot resurrect an expired tile", tile("R4").snapshot == null)
+        assertFalse("the expired detection is gone", "R4" in chips())
+    }
+
+    @Test
+    fun usbStreamTestTakingOverScanDoesNotCountAsACompletedSweep() {
+        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
+            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
+        }
+        plug(adapter(), broadcast = false)
+        launch()
+        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 57L)))
+        advance(300)
+        waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
+        showTab(R.string.tab_channel)
+
+        activity.onScan()
+        assertTrue("manual scan started", fake.mode == "scan")
+        activity.onUsbCheck()
+        assertTrue("USB stream test takes over the radio", fake.mode == "test")
+        fake.finishStreamTest(40.0, seconds = 1.0)
+        advance(300)
+        assertTrue("a stream-test takeover is not a missed sweep", tile("R4").snapshot != null)
+    }
+
+    @Test
+    fun interruptedScanDoesNotCountAsAMissedSweep() {
+        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
+            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
+        }
+        plug(adapter(), broadcast = false)
+        launch()
+        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 61L)))
+        advance(300)
+        waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
+        showTab(R.string.tab_channel)
+
+        activity.onScan()
+        assertTrue("manual scan started", fake.mode == "scan")
+        controller.pause().stop()
+        settle()
+        controller.restart().resume()
+        waitUntil("the radio resumes") { link.state == State.RUNNING }
+        settle()
+        fake.finishScan(emptyList())
+        advance(300)
+        assertTrue("an interrupted pass is not a missed sweep", tile("R4").snapshot != null)
     }
 
     // ------------------------------------------------------------------------------------------ stale scan results

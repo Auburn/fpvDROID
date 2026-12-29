@@ -163,6 +163,11 @@ class FakeEngine : Engine, Recorder {
     var activeAntenna = 0
     val pilots = ArrayList<Pilot>()
     @Volatile var snapshotBytes: ByteArray? = null
+    @Volatile private var snapshotGate: CountDownLatch? = null
+    @Volatile var snapshotsReturned = 0
+        private set
+    fun holdSnapshot() { snapshotGate = CountDownLatch(1) }
+    fun releaseSnapshot() { snapshotGate?.countDown(); snapshotGate = null }
     /**
      * When each pilot (by frequency) was last seen, on the fake clock, for "age_s": the whole seconds since the radio
      * last saw each. The fake keeps every pilot it has ever seen, where the real radio lists only its last scan's (from
@@ -500,9 +505,15 @@ class FakeEngine : Engine, Recorder {
     /** What [latency] says: the screen's picture-delay JSON (native/render/latency.cpp). */
     @Volatile var latencyJson = "{}"
     override fun latency(): String = latencyJson
-    @Synchronized override fun snapshot(id: Long): ByteArray? {
-        rec("snapshot", id)
-        val pixels = snapshotBytes ?: return null
+    override fun snapshot(id: Long): ByteArray? {
+        // Capture the gate before recording the call, so a test observing that call knows the worker is held.
+        val gate = snapshotGate
+        val pixels = synchronized(this) {
+            rec("snapshot", id)
+            snapshotBytes
+        } ?: return null
+        gate?.let { check(it.await(10, TimeUnit.SECONDS)) { "FakeEngine.snapshot was held and never released" } }
+        snapshotsReturned++
         return ByteBuffer.allocate(8 + pixels.size).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(240).putInt(180).put(pixels).array()
     }

@@ -79,6 +79,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var mode: Mode? = null
     // what the radio last said
     private var found: List<Found> = emptyList()
+    // A discovery sweep is one completed scan pass. Keep a channel's still for at most three passes without a sighting.
+    private var completedScanSweeps = 0
+    private var activeScanSweep = 0
+    private val scanSeenSweep = HashMap<Pair<Boolean, Double>, Int>()
     private var noVideoFound = false       // the last scan came back empty
     private var previewScanInProgress = false
     private var manualScanRequested = false
@@ -283,6 +287,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         // nobody is watching: no reason to keep two cores decoding
         if (link.state == UsbLink.State.RUNNING && !soaking) {
             if (mode == Mode.SCAN) {
+                abortScanSweep()
                 scanOnReturn = true
                 scanOnReturnIsPreview = previewScanInProgress
                 previewScanInProgress = false
@@ -424,6 +429,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun tune(fresh: Boolean) {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        if (mode == Mode.SCAN) abortScanSweep()
         manualScanRequested = false
         previewScanInProgress = false
         val hz = channelHz()
@@ -557,6 +563,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         previewScanInProgress = false
         scanOnReturn = false
         scanOnReturnIsPreview = false
+        abortScanSweep()
         engine.idle()
         mode = Mode.IDLE
         noVideoFound = found.isEmpty()
@@ -565,6 +572,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        if (mode == Mode.SCAN) abortScanSweep()
         scanAnchorMhz = settings.channelMhz
         scanOnReturn = false
         settings.channelMhz = 0
@@ -586,6 +594,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun stopPreviewScan() {
         if (manualScanRequested || !previewScanInProgress || mode != Mode.SCAN) return
         previewScanInProgress = false
+        abortScanSweep()
         if (settings.channelMhz > 0) tuneSavedChannel(fresh = true)
         else { engine.idle(); mode = Mode.IDLE }
     }
@@ -599,6 +608,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         mode = Mode.WATCH
     }
 
+    /** An interrupted pass cannot age candidates; discard only sightings provisionally credited by that pass. */
+    private fun abortScanSweep() {
+        if (activeScanSweep > 0) scanSeenSweep.entries.removeAll { it.value == activeScanSweep }
+        activeScanSweep = 0
+        scanStartedAt = 0
+    }
+
     private fun startScan(automaticPreview: Boolean, preserveFound: Boolean = false) {
         if (link.state != UsbLink.State.RUNNING || testing) return
         scanOnReturn = false
@@ -607,6 +623,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
         if (!preserveFound) found = emptyList()
+        if (activeScanSweep == 0) activeScanSweep = completedScanSweeps + 1
         engine.scan(channelHz(), settings.hdzero)
         mode = Mode.SCAN
         refresh()
@@ -687,6 +704,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             snapshotChannelById.clear()
             scanSnapshots.clear()
             snapshotIdByChannel.clear()
+            scanSeenSweep.clear()
+            completedScanSweeps = 0
+            activeScanSweep = 0
             pendingSnapshotIds.clear()
             soaking = false
             usbCheck.linkChanged()
@@ -794,12 +814,33 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             .map { pilot -> Found(pilot.mhz, pilot.name, pilot.snrDb, pilot.std, pilot.hdz, pilot.picId).apply {
                 snapshot = scanPictures[pilot.picId] ?: scanSnapshots[snapshotKey(pilot.mhz, pilot.hdz)]
             } }
-        found = if (manualScanRequested || previewScanInProgress) mergeFound(found, currentFound) else currentFound
+        if ((before == Mode.SCAN || st.mode == Mode.SCAN) && !testing && scanStartedAt > 0) {
+            val sweep = activeScanSweep.takeIf { it > 0 } ?: (completedScanSweeps + 1)
+            // Display retains a 1.5 s grace window; expiry only credits pilots demonstrably seen in this pass.
+            st.pilots.filter { it.mhz > 0 && it.ageS * 1000 <= sinceScan }.forEach { pilot ->
+                val key = snapshotKey(pilot.mhz, pilot.hdz)
+                scanSeenSweep[key] = sweep
+                // mergeFound can retain a slightly older measured frequency; keep its freshness in step too.
+                found.firstOrNull { it.hdz == pilot.hdz && abs(it.mhz - pilot.mhz) < Channels.SAME_CHANNEL_MHZ }
+                    ?.let { scanSeenSweep[snapshotKey(it.mhz, it.hdz)] = sweep }
+            }
+        }
+        found = (if (manualScanRequested || previewScanInProgress) mergeFound(found, currentFound) else currentFound)
+            .filter { scanSeenSweep.containsKey(snapshotKey(it.mhz, it.hdz)) }
         if (menu.showsChannel)
             found.asSequence().map { it.picId }.filter { it != 0L }.distinct().forEach(::requestSnapshot)
         val liveIds = st.pilots.mapNotNull { it.picId.takeIf { id -> id != 0L } }.toSet()
         for (id in scanPictures.keys.filter { it !in liveIds }) scanPictures.remove(id)
         if (before == Mode.SCAN && st.mode != Mode.SCAN) {
+            val completedNormally = !testing && (st.mode == Mode.WATCH || st.mode == Mode.IDLE)
+            if (completedNormally && activeScanSweep > 0) {
+                completedScanSweeps = activeScanSweep
+                expireStaleScanResults()
+                activeScanSweep = 0
+            } else {
+                // A stream test or other takeover interrupts the pass; it is not a missed sweep.
+                abortScanSweep()
+            }
             val wasPreviewScan = previewScanInProgress
             previewScanInProgress = false
             noVideoFound = found.isEmpty()
@@ -885,12 +926,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
     }
 
-    /** Map a decoded pilot to its channel tile, keeping analog and HDZero separate. */
-    private fun snapshotKey(mhz: Double, hdz: Boolean): Pair<Boolean, Double> {
-        val channelMhz = if (hdz) HdzBand.of(settings.band).channels.minByOrNull { abs(it.mhz - mhz) }?.mhz
-            else Channels.nearest(mhz, settings.band, Channels.SAME_CHANNEL_MHZ)?.mhz
-        return hdz to (channelMhz?.toDouble() ?: mhz.roundToInt().toDouble())
-    }
+    /** Stable across band changes: cache by measured RF frequency, not the current band's tile list. */
+    private fun snapshotKey(mhz: Double, hdz: Boolean): Pair<Boolean, Double> =
+        hdz to mhz.roundToInt().toDouble()
 
     private fun requestSnapshot(id: Long) {
         if (id == 0L || scanPictures.containsKey(id)) return
@@ -905,7 +943,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             ui.post {
                 pendingSnapshotIds.remove(id)
                 val channelKey = snapshotChannelById.remove(id)
-                if (bitmap != null && channelKey != null) {
+                if (bitmap != null && channelKey != null && scanStillFresh(channelKey)) {
                     scanPictures[id] = bitmap
                     scanSnapshots[channelKey] = bitmap
                     snapshotIdByChannel[channelKey] = id
@@ -919,6 +957,27 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 }
             }
         }
+    }
+
+    /** Whether the last sighting is still inside the three-complete-sweep retention window. */
+    private fun scanStillFresh(key: Pair<Boolean, Double>): Boolean =
+        scanSeenSweep[key]?.let { completedScanSweeps - it < STALE_SWEEPS } == true
+
+    /** Drop tile stills and scan results after the configured number of complete missed sweeps. */
+    private fun expireStaleScanResults() {
+        val expired = scanSeenSweep.filter { completedScanSweeps - it.value >= STALE_SWEEPS }.keys.toSet()
+        if (expired.isEmpty()) return
+        expired.forEach { key ->
+            scanSeenSweep.remove(key)
+            snapshotIdByChannel.remove(key)?.let(scanPictures::remove)
+            snapshotChannelById.filterValues { it == key }.keys.toList().forEach { id ->
+                snapshotChannelById.remove(id)
+                pendingSnapshotIds.remove(id)
+                scanPictures.remove(id)
+            }
+        }
+        scanSnapshots.keys.removeAll(expired)
+        found = found.filter { snapshotKey(it.mhz, it.hdz) !in expired }
     }
 
     /** Native snapshot buffers carry their dimensions before the tightly packed RGBA pixels. */
@@ -1168,6 +1227,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     companion object {
+        const val STALE_SWEEPS = 3
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
 
