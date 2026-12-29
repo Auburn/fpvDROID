@@ -27,17 +27,8 @@ jobs:
   app:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: windows-x64
-            os: windows-2025  # it has Inno Setup, Visual Studio's clang, CMake and Ninja
-          # The oldest Ubuntu GitHub has that will last (22.04 goes in April 2027): the packages run on nothing with an
-          # older C library than the one they were built on.
-          - name: linux-x64
-            os: ubuntu-24.04
-          - name: macos-universal  # (tested as what the runner is, arm64; the job below has an Intel Mac)
-            os: macos-15
-            may_fail: true
+      # Mac packaging remains on main pushes. PRs exercise Windows and Linux without waiting for scarce Mac runners.
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"name":"windows-x64","os":"windows-2025"},{"name":"linux-x64","os":"ubuntu-24.04"}]}' || '{"include":[{"name":"windows-x64","os":"windows-2025"},{"name":"linux-x64","os":"ubuntu-24.04"},{"name":"macos-universal","os":"macos-15","may_fail":true}]}') }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.may_fail || false }}
@@ -126,7 +117,7 @@ jobs:
   # The Mac package on an Intel Mac: that it is for one, and starts. (The decoders are tested on one by desktop.yml.)
   intel-mac:
     needs: app
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: macos-15-intel
     continue-on-error: true  # (as the Mac's job above; and there is no package where that one failed)
     timeout-minutes: 10
