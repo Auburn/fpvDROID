@@ -34,6 +34,8 @@ interface Engine {
     fun sweep(loHz: Double, hiHz: Double)
     /** What sweeps and scans have seen of [loHz]..[hiHz], as JSON (native/radio/radio.h, Radio::spectrum_json). */
     fun spectrum(loHz: Double, hiHz: Double): String
+    /** The scan's 240 x 180 RGBA picture for a listed pilot, or null when it is no longer available. */
+    fun snapshot(id: Long): ByteArray? = null
     fun streamTest(rateSel: Int, seconds: Double)
     // A setter that returns a Boolean sets something a watch only takes when it starts: true when that changed,
     // so that a channel being watched has to be watched again ([watch], not fresh) to have it.
@@ -177,6 +179,7 @@ object Native : Engine {
     external override fun idle()
     external override fun sweep(loHz: Double, hiHz: Double)
     external override fun spectrum(loHz: Double, hiHz: Double): String
+    external override fun snapshot(id: Long): ByteArray?
     external override fun streamTest(rateSel: Int, seconds: Double)
     external override fun setWatchRate(rateSel: Int, fallsBack: Boolean): Boolean
     external override fun setGain(db: Double): Boolean
