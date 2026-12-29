@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.hardware.display.DisplayManager
@@ -27,6 +28,8 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import com.fpvdroid.app.RadioStatus.Mode
 import java.io.File
+import java.util.LinkedHashMap
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -75,6 +78,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // what the radio last said
     private var found: List<Found> = emptyList()
     private var noVideoFound = false       // the last scan came back empty
+    private var manualScanActive = false
+    /** Bounded, access-ordered cache: the last good image for each system/channel. Main-thread only. */
+    private val scanSnapshots = LinkedHashMap<Pair<Boolean, Double>, Bitmap>(64, 0.75f, true)
+    private val snapshotIds = HashMap<Pair<Boolean, Double>, Long>()
+    private val snapshotRequests = HashSet<Long>()
+    private val snapshotAttempts = LinkedHashSet<Long>()
+    private val snapshotExecutor = Executors.newSingleThreadExecutor()
     private val keepingUp = KeepingUp(engine::log)
     private val figures = WatchFigures()   // the info section's, from poll to poll
     private lateinit var phone: PhoneState
@@ -291,6 +301,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onDestroy() {
+        snapshotExecutor.shutdownNow()
         dvr.close()
         dev.close()
         usbCheck.close()
@@ -399,6 +410,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun tune(fresh: Boolean) {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        manualScanActive = false
         val hz = channelHz()
         if (hz <= 0) return
         dvr.tuned(newFeed = fresh)
@@ -436,10 +448,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun resume(firstRun: Boolean = false) {
         if (link.state != UsbLink.State.RUNNING || testing) return
         when {
-            scanOnReturn -> onScan()
+            scanOnReturn -> { scanOnReturn = false; beginScan(clearFound = false) }
             sweepWanted() -> startSweep()
             settings.channelMhz > 0 -> tune(fresh = true)
-            firstRun -> onScan()
+            settings.videoPreview -> beginScan(clearFound = firstRun)
             mode != Mode.IDLE -> { engine.idle(); mode = Mode.IDLE }
         }
     }
@@ -457,6 +469,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- MenuView.Listener
     override fun onTune() {
+        manualScanActive = false
         sweepOn = false   // a channel picked on the Spectrum tab: the picture it was looking for
         showChannel()
         tune(fresh = true)
@@ -515,12 +528,38 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testing) return
         scanOnReturn = false
+        manualScanActive = true
+        settings.channelMhz = 0
+        menu.syncChannel()
+        showChannel()
+        beginScan(clearFound = true)
+        refresh()
+    }
+
+    override fun onPreviewMode() {
+        if (settings.videoPreview && settings.channelMhz <= 0) {
+            manualScanActive = false
+            if (link.state == UsbLink.State.RUNNING && !testing && mode != Mode.SCAN)
+                beginScan(clearFound = false)
+        } else if (!settings.videoPreview && settings.channelMhz <= 0) {
+            manualScanActive = false
+            if (mode == Mode.SCAN || mode == Mode.WATCH) {
+                engine.idle()
+                mode = Mode.IDLE
+            }
+        }
+        refresh()
+    }
+
+    /** Start another scanner pass without discarding session candidates or their cached images. */
+    private fun beginScan(clearFound: Boolean) {
+        if (link.state != UsbLink.State.RUNNING || testing) return
+        scanOnReturn = false
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
-        found = emptyList()   // what earlier scans saw is history: this one starts from nothing
-        engine.scan(channelHz(), settings.hdzero)
+        if (clearFound) found = emptyList()
+        engine.scan(0.0, settings.hdzero)
         mode = Mode.SCAN
-        refresh()
     }
 
     override fun onView() {
@@ -672,15 +711,30 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         // it empties the list when its own thread takes a scan up, and before this activity's first scan the list
         // may be one from before.
         val sinceScan = android.os.SystemClock.elapsedRealtime() - scanStartedAt
-        found = if (scanStartedAt == 0L) emptyList() else st.pilots
+        val currentPilots = if (scanStartedAt == 0L) emptyList() else st.pilots
             .filter { it.mhz > 0 && it.ageS * 1000 <= sinceScan + 1500 }   // seen in this scan
-            .map { Found(it.mhz, it.name, it.snrDb, it.std, it.hdz) }
-        // a scan has just ended: it left the radio on the channel it judged best, and the picker follows; a sweep
-        // the Spectrum tab was waiting for starts now
+        for (pilot in currentPilots) {
+            val key = snapshotKey(pilot)
+            val candidate = Found(pilot.mhz, pilot.name, pilot.snrDb, pilot.std, pilot.hdz, pilot.picId).also {
+                it.snapshot = key?.let { k -> scanSnapshots[k] }
+            }
+            val oldIndex = found.indexOfFirst { it.hdz == candidate.hdz && abs(it.mhz - candidate.mhz) < 0.5 }
+            if (oldIndex < 0) found = found + candidate
+            else if (candidate.snrDb >= found[oldIndex].snrDb) {
+                candidate.snapshot = candidate.snapshot ?: found[oldIndex].snapshot
+                found = found.toMutableList().also { it[oldIndex] = candidate }
+            }
+        }
+        if (menu.showsChannel) loadScanSnapshots(currentPilots)
+        // A scan pass only supplies candidates; it must not silently select the strongest one. Keep discovering
+        // until the user chooses a channel, or the Preview setting is turned off.
         if (before == Mode.SCAN && st.mode != Mode.SCAN) {
             noVideoFound = found.isEmpty()
-            if (st.mode == Mode.WATCH) adoptChannel(watchHz / 1e6, st.hdzero)
-            if (sweepWanted()) startSweep()
+            when {
+                sweepWanted() -> startSweep()
+                settings.channelMhz <= 0 && (settings.videoPreview || manualScanActive) -> beginScan(clearFound = false)
+                settings.channelMhz <= 0 -> { engine.idle(); mode = Mode.IDLE }
+            }
         }
         usbCheck.poll()
         if (soaking && st.mode == Mode.IDLE) {   // (its result is in the log)
@@ -714,7 +768,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val info = if (mode == Mode.WATCH) figures.update(st, name, mhz, phone.reading(now), now) else null
         if (info == null) figures.clear()
         val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
-            scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
+            scanSteps = st.scanSteps, found = found, scanSnapshots = scanSnapshots.toMap(),
+            scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
             videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info, tunesBeside = st.tunesBeside)
         return when (mode) {
@@ -748,6 +803,61 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 else base.copy(tone = Tone.IDLE, headline = getString(R.string.status_ready),
                     detail = getString(if (noVideoFound) R.string.status_ready_nothing_found else R.string.status_ready_detail))
         }
+    }
+
+    /** The nominal tile this scan detection belongs to; off-grid detections have no tile image destination. */
+    private fun snapshotKey(pilot: RadioStatus.Pilot): Pair<Boolean, Double>? {
+        val channel = if (pilot.hdz) HdzBand.channelAt(pilot.mhz, Channels.SAME_CHANNEL_MHZ)
+            else Channels.nearest(pilot.mhz, settings.band, Channels.SAME_CHANNEL_MHZ)
+        return channel?.let { pilot.hdz to it.mhz.toDouble() }
+    }
+
+    /** Fetch RGBA snapshots off the UI thread, only while the Channel page is visible. */
+    private fun loadScanSnapshots(pilots: List<RadioStatus.Pilot>) {
+        if (!menu.showsChannel) return
+        for (pilot in pilots) {
+            val id = pilot.picId
+            val key = snapshotKey(pilot) ?: continue
+            if (id <= 0 || snapshotIds[key] == id || id in snapshotRequests || id in snapshotAttempts) continue
+            snapshotRequests += id
+            snapshotExecutor.execute {
+                val bytes = runCatching { engine.snapshot(id) }.getOrNull()
+                val bitmap = bytes?.let(::rgbaSnapshot)
+                ui.post {
+                    snapshotRequests.remove(id)
+                    snapshotAttempts.add(id)
+                    while (snapshotAttempts.size > 128) snapshotAttempts.remove(snapshotAttempts.first())
+                    if (bitmap != null) {
+                        scanSnapshots[key] = bitmap
+                        snapshotIds[key] = id
+                        while (scanSnapshots.size > 64) {
+                            val eldest = scanSnapshots.entries.iterator().next().key
+                            scanSnapshots.remove(eldest)
+                            snapshotIds.remove(eldest)
+                        }
+                        found.filter { it.picId == id }.forEach { it.snapshot = bitmap }
+                        refresh()
+                    }
+                }
+            }
+        }
+    }
+
+    /** Native snapshots are tightly packed 240x180 RGBA, not encoded PNG/JPEG data. */
+    private fun rgbaSnapshot(bytes: ByteArray): Bitmap? {
+        val width = 240
+        val height = 180
+        if (bytes.size != width * height * 4) return null
+        val pixels = IntArray(width * height)
+        var src = 0
+        for (i in pixels.indices) {
+            val red = bytes[src++].toInt() and 0xff
+            val green = bytes[src++].toInt() and 0xff
+            val blue = bytes[src++].toInt() and 0xff
+            val alpha = bytes[src++].toInt() and 0xff
+            pixels[i] = Color.argb(alpha, red, green, blue)
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     /**
