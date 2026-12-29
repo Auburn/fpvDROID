@@ -506,11 +506,13 @@ class FakeEngine : Engine, Recorder {
     @Volatile var latencyJson = "{}"
     override fun latency(): String = latencyJson
     override fun snapshot(id: Long): ByteArray? {
+        // Capture the gate before recording the call, so a test observing that call knows the worker is held.
+        val gate = snapshotGate
         val pixels = synchronized(this) {
             rec("snapshot", id)
             snapshotBytes
         } ?: return null
-        snapshotGate?.let { check(it.await(10, TimeUnit.SECONDS)) { "FakeEngine.snapshot was held and never released" } }
+        gate?.let { check(it.await(10, TimeUnit.SECONDS)) { "FakeEngine.snapshot was held and never released" } }
         snapshotsReturned++
         return ByteBuffer.allocate(8 + pixels.size).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(240).putInt(180).put(pixels).array()
