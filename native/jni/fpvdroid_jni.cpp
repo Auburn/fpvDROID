@@ -22,6 +22,7 @@
 #include "dvr.h"
 #include "log.h"
 #include "radio.h"
+#include "../radio/scan_picture.h"
 #include "screen.h"
 #include "test_card.h"
 #include "usbmode.h"
@@ -357,8 +358,12 @@ JNIEXPORT jbyteArray JNICALL Java_com_fpvdroid_app_Native_snapshot(JNIEnv *env, 
   if (!g_radio) return nullptr;
   const std::vector<uint8_t> px = g_radio->snapshot(static_cast<uint64_t>(id));
   if (px.empty()) return nullptr;
-  jbyteArray out = env->NewByteArray(static_cast<jsize>(px.size()));
-  if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(px.size()), reinterpret_cast<const jbyte *>(px.data()));
+  std::vector<uint8_t> framed(kScanPictureHeaderBytes + px.size());
+  const uint32_t dimensions[2] = {kScanPictureWidth, kScanPictureHeight};
+  std::memcpy(framed.data(), dimensions, kScanPictureHeaderBytes);
+  std::memcpy(framed.data() + kScanPictureHeaderBytes, px.data(), px.size());
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(framed.size()));
+  if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(framed.size()), reinterpret_cast<const jbyte *>(framed.data()));
   return out;
 }
 
