@@ -345,8 +345,22 @@ std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz
   return out;
 }
 
-VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const DecoderOpts &o) {
-  FrontEnd fe(fs, offset_hz, nullptr, o);
+VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const DecoderOpts &o,
+                         std::vector<uint8_t> *snapshot) {
+  std::vector<uint8_t> full;
+  int full_w = 0, full_h = 0;
+  FrameSink sink;
+  if (snapshot) {
+    // Keep only the latest completed frame. Resampling is done once, and only after the video check passes.
+    sink = [&](const Frame &f) {
+      if (!f.finished()) return;
+      full_w = f.width;
+      full_h = f.height;
+      full.resize(static_cast<size_t>(full_w) * full_h * 4);
+      f.copy_rows(full.data(), 0, full_h);
+    };
+  }
+  FrontEnd fe(fs, offset_hz, std::move(sink), o);
   fe.feed(x, n);
   const DecoderStats s = fe.stats();
   VideoCheck r;
@@ -354,6 +368,34 @@ VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const
   r.std_name = s.std_name;
   r.lock = s.lock_recent;
   r.depth_mhz = s.blank - s.tip;
+  if (r.video && snapshot && !full.empty() && full_w > 0 && full_h > 0) {
+    constexpr int snap_w = 240, snap_h = 180;
+    // Analog PAL/NTSC frames use non-square pixels: their full 720-pixel width is already 4:3
+    // on a display. Only center-crop genuinely widescreen digital frames such as HDZero.
+    const bool analog = r.std_name == "PAL" || r.std_name == "NTSC";
+    const int crop_w = analog ? full_w : std::min(full_w, full_h * 4 / 3);
+    const int crop_x = (full_w - crop_w) / 2;
+    snapshot->assign(static_cast<size_t>(snap_w) * snap_h * 4, 0);
+    for (int y = 0; y < snap_h; ++y) {
+      const int y0 = y * full_h / snap_h, y1 = (y + 1) * full_h / snap_h;
+      for (int x0 = 0; x0 < snap_w; ++x0) {
+        const int x0s = crop_x + x0 * crop_w / snap_w;
+        const int x1s = crop_x + (x0 + 1) * crop_w / snap_w;
+        const int count = (x1s - x0s) * (y1 - y0);
+        if (count <= 0) continue;
+        unsigned sums[3] = {static_cast<unsigned>(count / 2), static_cast<unsigned>(count / 2),
+                            static_cast<unsigned>(count / 2)};
+        for (int sy = y0; sy < y1; ++sy)
+          for (int sx = x0s; sx < x1s; ++sx) {
+            const uint8_t *p = full.data() + (static_cast<size_t>(sy) * full_w + sx) * 4;
+            for (int k = 0; k < 3; ++k) sums[k] += p[k];
+          }
+        uint8_t *d = snapshot->data() + (static_cast<size_t>(y) * snap_w + x0) * 4;
+        for (int k = 0; k < 3; ++k) d[k] = static_cast<uint8_t>(sums[k] / count);
+        d[3] = 255;
+      }
+    }
+  }
   return r;
 }
 
