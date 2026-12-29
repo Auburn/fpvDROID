@@ -756,7 +756,7 @@ bool Radio::start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds
   return true;
 }
 
-// A bank for the try under way: once its capture is whole, the next one's retune, and this one looked at.
+// A bank for the try under way. Folded tries retune before analysis; HDZero stays put if a locked decoder needs more samples.
 void Radio::handle_scan_try(Bank &b) {
   if (_steps.done() || !capture_step(b)) return;
   const ScanTry &tried = _tries[_steps.at()];
