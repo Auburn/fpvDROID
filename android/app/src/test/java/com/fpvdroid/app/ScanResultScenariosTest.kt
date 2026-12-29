@@ -35,6 +35,17 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         waitUntil("the scan snapshot is loaded") { tile("R4").snapshot != null }
         assertEquals(listOf(call("snapshot", 42L)), fake.calls("snapshot"))
         assertTrue("the matching channel tile owns the loaded snapshot", tile("R4").snapshot != null)
+
+        // An empty pass is not enough to discard a still: a channel may be missed intermittently.
+        repeat(2) {
+            fake.finishScan(emptyList())
+            advance(300)
+            assertTrue("keep the still through two missed sweeps", tile("R4").snapshot != null)
+        }
+        // After the third complete miss, both the stale result and its still must disappear.
+        fake.finishScan(emptyList())
+        advance(300)
+        assertTrue("expire the still after three missed sweeps", tile("R4").snapshot == null)
     }
 
     // ------------------------------------------------------------------------------------------ stale scan results
