@@ -934,8 +934,9 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("the scan continues", fake.mode == "scan")
         val chips = views(menu).filterIsInstance<FoundChip>()
         val activityFound = MainActivity::class.java.getDeclaredField("found").apply { isAccessible = true }.get(activity)
+        val scanCalls = fake.calls("scan")
         val chip = chips.firstOrNull { it.contentDescription == "HDZ R5" }
-            ?: fail("HDZero R5 chip missing: chips=${chips.map { it.contentDescription }}, found=$activityFound, pilots=${fake.pilots}, mode=${fake.mode}, scans=${fake.calls(\"scan\")}")
+            ?: fail("HDZero R5 chip missing: chips=${chips.map { it.contentDescription }}, found=$activityFound, pilots=${fake.pilots}, mode=${fake.mode}, scans=$scanCalls")
         fake.clearCalls()
         click(chip)
         assertChanges(call("setCardLabel", "HDZero R5"), call("watch", 5806e6, true, "hdzero"))
@@ -965,8 +966,9 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(0, savedSettings().channelMhz)
         val chips = views(menu).filterIsInstance<FoundChip>()
         val activityFound = MainActivity::class.java.getDeclaredField("found").apply { isAccessible = true }.get(activity)
+        val scanCalls = fake.calls("scan")
         val chip = chips.firstOrNull { it.contentDescription == "HDZ L3" }
-            ?: fail("HDZero L3 chip missing: chips=${chips.map { it.contentDescription }}, found=$activityFound, pilots=${fake.pilots}, mode=${fake.mode}, scans=${fake.calls(\"scan\")}")
+            ?: fail("HDZero L3 chip missing: chips=${chips.map { it.contentDescription }}, found=$activityFound, pilots=${fake.pilots}, mode=${fake.mode}, scans=$scanCalls")
         click(chip)
         assertTrue(savedSettings().hdzero)
         assertEquals(5436, savedSettings().channelMhz)
