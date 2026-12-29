@@ -352,6 +352,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass,
 }
 
 JNIEXPORT jbyteArray JNICALL Java_com_fpvdroid_app_Native_snapshot(JNIEnv *env, jclass, jlong id) {
+  // The snapshot worker may overlap adapter removal; keep g_radio alive until the copy has completed.
+  std::lock_guard<std::mutex> l(g_api);
   if (!g_radio) return nullptr;
   const std::vector<uint8_t> px = g_radio->snapshot(static_cast<uint64_t>(id));
   if (px.empty()) return nullptr;
