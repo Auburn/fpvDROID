@@ -24,6 +24,12 @@
 // frame with nothing changed (no damage), and a display that skips such frames holds what it shows until something else
 // on the screen changes. A Pixel 10 Pro XL's picture stood still that way until the screen was tapped (v0.1.1), and a
 // Galaxy S24 FE showed none (v1.3.1, issue 218).
+//
+// Android never makes another buffer in place of the shared one. Once it wants the window's buffers otherwise than that one
+// is (their size, format or usage), a swap fails (the system's log: "dequeueBuffer: cannot re-allocate a shared buffer";
+// ours: EGL_BAD_SURFACE, on a Galaxy S24 Ultra), and only the end of the EGL surface lets go of that buffer. So at a failed
+// swap the screen makes another surface. Up to v1.4.0 it did not: in that phone's log every swap failed for 3 minutes, from
+// just after a plug-in until the app was started again.
 #pragma once
 #include <EGL/egl.h>
 
