@@ -522,6 +522,7 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 // and the paths' time offset is measured again (it is a number of samples, so it depends on the rate).
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
+  _gate.reset();  // do not carry a torn-frame gate or hidden-frame count across RF channels
   AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
   setup.opts.clock_hz = b.stream().clock_hz;
   _helps.fill(setup.opts);
