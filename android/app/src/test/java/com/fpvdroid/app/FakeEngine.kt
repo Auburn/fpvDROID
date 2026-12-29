@@ -164,6 +164,8 @@ class FakeEngine : Engine, Recorder {
     val pilots = ArrayList<Pilot>()
     @Volatile var snapshotBytes: ByteArray? = null
     @Volatile private var snapshotGate: CountDownLatch? = null
+    @Volatile var snapshotsReturned = 0
+        private set
     fun holdSnapshot() { snapshotGate = CountDownLatch(1) }
     fun releaseSnapshot() { snapshotGate?.countDown(); snapshotGate = null }
     /**
@@ -509,6 +511,7 @@ class FakeEngine : Engine, Recorder {
             snapshotBytes
         } ?: return null
         snapshotGate?.let { check(it.await(10, TimeUnit.SECONDS)) { "FakeEngine.snapshot was held and never released" } }
+        snapshotsReturned++
         return ByteBuffer.allocate(8 + pixels.size).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(240).putInt(180).put(pixels).array()
     }
