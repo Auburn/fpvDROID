@@ -28,6 +28,8 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import com.fpvdroid.app.RadioStatus.Mode
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.LinkedHashMap
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -915,21 +917,17 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
     }
 
-    /** Native snapshots are tightly packed 240x180 RGBA, not encoded PNG/JPEG data. */
+    /** Native snapshot buffers carry their dimensions before the tightly packed RGBA pixels. */
     private fun rgbaSnapshot(bytes: ByteArray): Bitmap? {
-        val width = 240
-        val height = 180
-        if (bytes.size != width * height * 4) return null
-        val pixels = IntArray(width * height)
-        var src = 0
-        for (i in pixels.indices) {
-            val red = bytes[src++].toInt() and 0xff
-            val green = bytes[src++].toInt() and 0xff
-            val blue = bytes[src++].toInt() and 0xff
-            val alpha = bytes[src++].toInt() and 0xff
-            pixels[i] = Color.argb(alpha, red, green, blue)
+        if (bytes.size < 8) return null
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val width = buffer.int
+        val height = buffer.int
+        if (width !in 1..512 || height !in 1..512 || width.toLong() * height * 4L != buffer.remaining().toLong())
+            return null
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            it.copyPixelsFromBuffer(buffer)
         }
-        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     /**
