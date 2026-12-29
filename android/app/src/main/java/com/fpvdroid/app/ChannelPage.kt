@@ -43,7 +43,9 @@ internal class ChannelPage(
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val scanButton = PillButton(ctx, str(R.string.scan)).apply { setOnClickListener { on.onScan() } }
+    private val scanButton = PillButton(ctx, str(R.string.scan)).apply {
+        setOnClickListener { if (state.scanning && state.scanCanStop) on.onStopScan() else on.onScan() }
+    }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
@@ -177,8 +179,10 @@ internal class ChannelPage(
     fun render(st: MenuState) {
         state = st
         st.spectrum?.let { lastSweep.note(it, SystemClock.elapsedRealtime()) }   // (there only while the Spectrum tab shows)
-        scanButton.isEnabled = st.radioReady && !st.scanning
-        scanButton.say(str(if (st.scanning) R.string.scan_running else R.string.scan))
+        scanButton.isEnabled = st.radioReady && (!st.scanning || st.scanCanStop)
+        scanButton.say(str(if (st.scanning) {
+            if (st.scanCanStop) R.string.scan_stop else R.string.scan_running
+        } else R.string.scan))
         scanText.sayOrGo(when {
             st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
