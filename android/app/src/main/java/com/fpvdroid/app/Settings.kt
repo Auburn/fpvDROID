@@ -106,6 +106,8 @@ class Settings(private val prefs: SharedPreferences) {
     var dvrKeepGb by pref("dvr_keep_gb", 0)                  // the clips kept to this many GB, the oldest deleted (0: all)
     val dvrKeepBytes get() = keepBytes(dvrKeepGb)
     var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
+    /** Automatically discover and preview channels while none is selected. Manual Scan remains available when off. */
+    var videoPreview by pref("video_preview", true)
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9
     var hdzWide by pref("hdz_wide", false)                   // an HDZero picture's, as its VTX last said it
