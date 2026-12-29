@@ -356,9 +356,9 @@ static void scan_progress_excludes_inserted_steps() {
   const auto original = p.start();
   CHECK(original.size() == 30 && p.base_done() == 0);
   // First original step asks for one extra retune after the next step resolves its cut signal.
-  CHECK(p.step(5650e6, {}, {cut_part(-16.5, -10, false)}).empty());
+  CHECK(p.step(5650e6, {}, {cut_part(10, 16.5, true)}).empty());
   CHECK(p.base_done() == 1);
-  const auto extra = p.step(5670e6, {}, {cut_part(10, 16.5, true)});
+  const auto extra = p.step(5670e6, {}, {cut_part(-16.5, -10, false)});
   CHECK(extra.size() == 1 && p.base_done() == 2);
   // The inserted retune is the next call: it must not advance the original-plan counter.
   CHECK(p.step(5660e6, {}, {}).empty());
