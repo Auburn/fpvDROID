@@ -241,8 +241,6 @@ class PreviewTile(ctx: Context) : View(ctx) {
 
     companion object {
         const val RADIUS_DP = 14f
-        /** Width of the original phone preview; overlay controls scale relative to this width. */
-        const val CONTROL_BASE_WIDTH_DP = 188f
     }
 }
 
