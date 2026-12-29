@@ -34,7 +34,7 @@ interface Engine {
     fun sweep(loHz: Double, hiHz: Double)
     /** What sweeps and scans have seen of [loHz]..[hiHz], as JSON (native/radio/radio.h, Radio::spectrum_json). */
     fun spectrum(loHz: Double, hiHz: Double): String
-    /** The scan's 240 x 180 RGBA picture for a listed pilot, or null when it is no longer available. */
+    /** The scan picture for a listed pilot: little-endian uint32 width/height followed by tightly packed RGBA pixels. */
     fun snapshot(id: Long): ByteArray? = null
     fun streamTest(rateSel: Int, seconds: Double)
     // A setter that returns a Boolean sets something a watch only takes when it starts: true when that changed,
