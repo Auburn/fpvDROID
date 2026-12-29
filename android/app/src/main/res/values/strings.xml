@@ -64,8 +64,6 @@
     <string name="picker_band">Band</string>
     <string name="picker_hdzero_band">HDZero band</string>
     <string name="scan">Scan</string>
-    <string name="video_preview">Video preview</string>
-    <string name="video_preview_detail">Automatically scan for channels and show their decoded previews until you select one. Manual Scan works when this is off.</string>
     <string name="scan_running">Scanning</string>
     <!-- beside Scan while it runs: "12 of 48" -->
     <string name="scan_progress">%1$d of %2$d</string>
