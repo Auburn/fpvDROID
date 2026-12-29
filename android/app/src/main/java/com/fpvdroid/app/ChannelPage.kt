@@ -172,7 +172,9 @@ internal class ChannelPage(
         state.found.asSequence()
             .filter { it.hdz == s.hdzero && it.snapshot != null && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
             .maxByOrNull { it.snrDb }?.snapshot
-            ?: state.scanSnapshots[s.hdzero to ch.mhz.toDouble()]
+            ?: state.scanSnapshots.entries.asSequence()
+                .filter { it.key.first == s.hdzero && abs(it.key.second - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
+                .minByOrNull { abs(it.key.second - ch.mhz) }?.value
 
     private fun barsOn(ch: Channel): Int = foundOn(ch)?.let { barsFor(it.snrDb).coerceAtLeast(1) } ?: 0
 
