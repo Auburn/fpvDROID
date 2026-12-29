@@ -1,6 +1,7 @@
 package com.fpvdroid.app
 
 import android.os.SystemClock
+import android.graphics.Bitmap
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -129,6 +130,7 @@ internal class ChannelPage(
             tile.channel = ch
             tile.chosen = ch?.mhz == s.channelMhz
             tile.bars = ch?.let { barsOn(it) } ?: 0
+            tile.snapshot = ch?.let { snapshotOn(it) }
         }
         // a row with no channel goes, and the rows left share the height (fit)
         for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
@@ -156,10 +158,21 @@ internal class ChannelPage(
         InTheWay.BlindSpot -> str(if (s.hdzero) R.string.channel_blind_spot_hdzero else R.string.channel_blind_spot, ch.name)
     }
 
-    private fun barsOn(ch: Channel): Int {
-        val f = state.found.filter { abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }.maxByOrNull { it.snrDb } ?: return 0
-        return barsFor(f.snrDb).coerceAtLeast(1)
-    }
+    /** A tile only shows the scan result for its selected video system; shared RF frequencies are not interchangeable. */
+    private fun foundOn(ch: Channel): Found? =
+        state.found.asSequence()
+            .filter { it.hdz == s.hdzero && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
+            .maxByOrNull { it.snrDb }
+
+    // A stronger detection without a decoded frame must not hide a usable snapshot from another pilot
+    // on the same channel and system.
+    private fun snapshotOn(ch: Channel): Bitmap? =
+        state.found.asSequence()
+            .filter { it.hdz == s.hdzero && it.snapshot != null && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
+            .maxByOrNull { it.snrDb }?.snapshot
+            ?: state.scanSnapshots[s.hdzero to ch.mhz.toDouble()]
+
+    private fun barsOn(ch: Channel): Int = foundOn(ch)?.let { barsFor(it.snrDb).coerceAtLeast(1) } ?: 0
 
     fun render(st: MenuState) {
         state = st
@@ -176,7 +189,11 @@ internal class ChannelPage(
         if (st.found != foundShown) {
             foundShown = st.found
             showFound(st.found)
-            for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
+        }
+        // Snapshots arrive asynchronously and are intentionally excluded from Found equality.
+        for (tile in tiles) {
+            tile.bars = tile.channel?.let { barsOn(it) } ?: 0
+            tile.snapshot = tile.channel?.let { snapshotOn(it) }
         }
         showMarks()
     }
