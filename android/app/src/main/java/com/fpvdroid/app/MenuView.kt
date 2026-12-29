@@ -52,6 +52,8 @@ data class MenuState(
     /** The radio is up: picking a channel and scanning do something now. */
     val radioReady: Boolean = false,
     val scanning: Boolean = false,
+    /** A manual discovery scan can be stopped without selecting a channel. */
+    val scanCanStop: Boolean = false,
     val scanStep: Int = 0,
     val scanSteps: Int = 0,
     val found: List<Found> = emptyList(),
@@ -106,6 +108,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** A channel was picked ([Settings.channelMhz] and [Settings.band] are already set). */
         fun onTune()
         fun onScan()
+        /** Stop an explicitly requested scan, retaining its discoveries. */
+        fun onStopScan() {}
         /** The automatic channel-discovery preview was turned on or off. */
         fun onVideoPreviewChanged() {}
         fun onRecord()
