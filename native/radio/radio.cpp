@@ -762,6 +762,9 @@ void Radio::handle_scan_try(Bank &b) {
   const ScanTry &tried = _tries[_steps.at()];
   const double centre = _steps.centre_hz();
   const std::vector<cf> x = _steps.iq();
+  // Folded USB-2 tries do not need more IQ after decoding, so let the tuner settle while they are analysed.
+  // HDZero must stay on this frequency if a lock needs the extended capture for its first complete picture.
+  if (!tried.extend_for_picture) next_step();
   std::vector<Pilot> found;
   if (const std::optional<Pilot> p = tried.look(x, centre)) {
     // A decoder can lock before its first complete frame. Spend the longer capture only on that case:
@@ -774,7 +777,7 @@ void Radio::handle_scan_try(Bank &b) {
     if (pilot.pic && pilot.pic_id == 0) pilot.pic_id = _next_pic_id++;
     found.push_back(std::move(pilot));
   }
-  next_step();  // the chip settles on the next one while this one is looked at
+  if (tried.extend_for_picture) next_step();
   if (scan_progress(found) && _steps.done()) finish_scan();
 }
 
@@ -794,8 +797,6 @@ std::vector<Radio::ScanTry> Radio::folded_scan_tries() {
   return out;
 }
 
-// After a scan: the pilot watched before, if this scan saw it, else the strongest it saw; nothing seen, the one asked
-// for all the same; nothing asked for, idle. Not over a mode call made meanwhile.
 std::vector<uint8_t> Radio::snapshot(uint64_t id) {
   if (id == 0) return {};
   std::lock_guard<std::mutex> l(_m);
@@ -803,6 +804,8 @@ std::vector<uint8_t> Radio::snapshot(uint64_t id) {
   return it == _scan_pictures.end() || !it->second ? std::vector<uint8_t>() : *it->second;
 }
 
+// After a scan: the pilot watched before, if this scan saw it, else the strongest it saw; nothing seen, the one asked
+// for all the same; nothing asked for, idle. Not over a mode call made meanwhile.
 void Radio::finish_scan() {
   std::lock_guard<std::mutex> l(_m);
   if (_mode_epoch != _epoch_seen) return;
