@@ -74,7 +74,8 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         }
         assertTrue("the expired tile is empty before the fetch completes", tile("R4").snapshot == null)
         fake.releaseSnapshot()
-        advance(500)
+        waitUntil("the delayed native snapshot returns") { fake.snapshotsReturned == 1 }
+        advance(300)
         assertTrue("a late snapshot cannot resurrect an expired tile", tile("R4").snapshot == null)
         assertFalse("the expired detection is gone", "R4" in chips())
     }
