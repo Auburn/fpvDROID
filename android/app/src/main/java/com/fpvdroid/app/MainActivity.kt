@@ -825,7 +825,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     ?.let { scanSeenSweep[snapshotKey(it.mhz, it.hdz)] = sweep }
             }
         }
-        found = if (manualScanRequested || previewScanInProgress) mergeFound(found, currentFound) else currentFound
+        found = (if (manualScanRequested || previewScanInProgress) mergeFound(found, currentFound) else currentFound)
+            .filter { scanSeenSweep.containsKey(snapshotKey(it.mhz, it.hdz)) }
         if (menu.showsChannel)
             found.asSequence().map { it.picId }.filter { it != 0L }.distinct().forEach(::requestSnapshot)
         val liveIds = st.pilots.mapNotNull { it.picId.takeIf { id -> id != 0L } }.toSet()
