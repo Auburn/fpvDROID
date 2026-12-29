@@ -797,13 +797,13 @@ void an_adapter_that_keeps_dropping_off_is_told_of_steadily_and_opened_at_once_u
   drops_off(b, kNoAdapter);
 }
 
-void unplugged_after_it_kept_dropping_off_it_is_no_adapter_within_two_seconds() {
+void unplugged_after_it_kept_dropping_off_it_is_no_adapter_within_seconds() {
   for (const int drops : {3, 8}) {
     Bench b;
     about_to_open(b);
     keeps_dropping(b, drops);
-    BETWEEN(100 + b.until("no adapter", 3000, [&] { return b.link() == LinkState::NoAdapter; }), Link::kDropBackMs,
-            Link::kDropBackMs + 2 * kPoll);
+    BETWEEN(100 + b.until("no adapter", 9000, [&] { return b.link() == LinkState::NoAdapter; }), Link::kKeepsDroppingBackMs,
+            Link::kKeepsDroppingBackMs + 2 * kPoll);
     SAME(shows(b), kNoAdapter);
     b.pass(10'000);
     // plugged in again, it starts afresh
@@ -820,6 +820,69 @@ void unplugged_after_it_kept_dropping_off_it_is_no_adapter_within_two_seconds() 
     b.plug(at_usb3());
     SAME(shows(b), kStarting);
   }
+}
+
+// Over a USB 3 link that is too poor (issue 211) it is on the bus for a moment and away for up to six seconds, over and
+// over. One status holds all the while, at whichever speed it is back and however its open ends, and it is opened at once.
+void away_for_up_to_six_seconds_at_a_time_it_has_one_status() {
+  // ms, from the log: most are short, the long ones come in between
+  constexpr int64_t kAway[] = {380, 110, 1710, 340, 2330, 780, 30, 510, 4300, 120, 550, 6110, 90, 660, 1540, 370,
+                               2670, 230, 840, 3410, 140, 530, 5170, 980, 280, 1330, 4840, 450, 2190, 620, 6000, 200};
+  Adapter slow = at_usb3();  // the same port and bus, as that log has it
+  slow.speed = 3;
+  Bench b;
+  about_to_open(b);
+  keeps_dropping(b, Link::kDropAdviceCount);
+  int others = 0;
+  const auto pass = [&](int64_t ms) {
+    for (const int64_t end = b.system.now + ms; b.system.now < end;) {
+      b.pass(std::min<int64_t>(end - b.system.now, 10));
+      others += b.state().headline + "|" + b.state().detail != kDropping;
+    }
+  };
+  int n = 0;
+  for (const int64_t away : kAway) {
+    pass(away);
+    const Adapter back = n % 3 == 2 ? slow : at_usb3();
+    const size_t jobs = b.usb.waiting();
+    b.plug(back);
+    SAME(b.usb.waiting(), jobs + 1);  // (its open)
+    pass(10);
+    // refused or failed just before the bus tells, or in the middle of the open
+    b.engine.open_results = {n % 5 == 0 ? "claim failed (adapter busy?)" : "adapter not found"};
+    const auto call = into_call(b);
+    if (n % 2 == 0) out_of_call(b, call), b.usb.held = true;
+    pass(20);
+    b.unplug(back);
+    if (n % 2 == 1) out_of_call(b, call), b.usb.held = true;
+    n++;
+  }
+  SAME(others, 0);
+  SAME(b.engine.said("(" + std::to_string(Link::kDropAdviceCount + n) + " in a row)"), 1);
+  SAME(b.system.asked_who, std::vector<std::string>{});
+  // it gets through, runs well, and that is over
+  b.usb.held = false;
+  b.plug(at_usb3());
+  SAME(b.link(), LinkState::Running);
+  b.pass(Link::kHealthyMs + 1000);
+  b.unplug(at_usb3());
+  b.pass(300);
+  SAME(shows(b), kNoAdapter);
+}
+
+// Refused while it keeps dropping off, it is about to go once more, unless it stays and is refused again.
+void refused_twice_while_it_kept_dropping_off_it_is_in_use() {
+  Bench b;
+  about_to_open(b);
+  keeps_dropping(b, 4);
+  b.system.holder = "Google Chrome";
+  b.engine.open_result = "claim failed (adapter busy?)";
+  b.usb.held = false;
+  b.plug(at_usb3());
+  SAME(shows(b), kDropping);
+  BETWEEN(50 + b.until("the second try", 4000, [&] { return b.engine.count("open") == 6; }), Link::kFirstRetryMs,
+          Link::kFirstRetryMs + kPoll);
+  SAME(shows(b), "Adapter in use|" + tr(Txt::link_in_use_by, {"Google Chrome"}));
 }
 
 // The bus tells of its return late, or not at all: it is looked for before it is called unplugged.
@@ -1035,8 +1098,8 @@ void another_that_is_not_set_up_does_not_take_its_place_for_a_moment() {
     }
     // it stays away: then it is the other's turn
     drops_off(b, kDropping);
-    BETWEEN(100 + b.until("the set-up", 3000, [&] { return b.link() == LinkState::Setup; }), Link::kDropBackMs,
-            Link::kDropBackMs + 2 * kPoll);
+    BETWEEN(100 + b.until("the set-up", 9000, [&] { return b.link() == LinkState::Setup; }), Link::kKeepsDroppingBackMs,
+            Link::kKeepsDroppingBackMs + 2 * kPoll);
     // ... which is what it is at once where that one was chosen
     b.plug(at_usb3());
     SAME(shows(b), kStarting);
@@ -2406,7 +2469,9 @@ int main() {
   opens_given_up_before_their_turn_never_reach_the_adapter();
   given_up_from_another_thread_an_open_goes_no_further();
   an_adapter_that_keeps_dropping_off_is_told_of_steadily_and_opened_at_once_until_it_gets_through();
-  unplugged_after_it_kept_dropping_off_it_is_no_adapter_within_two_seconds();
+  unplugged_after_it_kept_dropping_off_it_is_no_adapter_within_seconds();
+  away_for_up_to_six_seconds_at_a_time_it_has_one_status();
+  refused_twice_while_it_kept_dropping_off_it_is_in_use();
   back_from_a_drop_with_nobody_told_it_is_opened_all_the_same();
   plugged_in_elsewhere_or_another_chosen_its_drops_are_forgotten();
   an_open_that_fails_just_before_the_bus_tells_of_the_drop();

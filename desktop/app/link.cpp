@@ -354,7 +354,10 @@ void Link::open(LinkState how, const std::string &note) {
     _switch_requests = 0;  // unplugged: the next one found is asked for USB 3 afresh
     _given_back = false;
     if (std::exchange(_switch_deadline, 0) == 0) {
-      if (_drops > 0 && _back_by == 0) _back_by = now() + kDropBackMs;
+      if (_drops > 0 && _back_by == 0) {
+        _back_by = now() + (_drops >= kDropAdviceCount ? kKeepsDroppingBackMs : kDropBackMs);
+        _look_at = now() + kDropBackMs;  // (the bus may not tell of its return)
+      }
       return set(LinkState::NoAdapter, _adapters.empty() || other ? "" : tr(Txt::status_other_adapter_detail));
     }
     there = find();  // (another there may take its place now)
@@ -421,7 +424,10 @@ void Link::open(LinkState how, const std::string &note) {
                   return await_switch();
                 }
                 _opened_at = now();
-                if (taken(l->error)) return in_use(a, l->error);
+                // (Windows may refuse one that is about to drop off. So while it keeps doing that, the first refusal is no
+                // sign of another program)
+                const bool dropping = _drops >= kDropAdviceCount && _failures == 0;
+                if (taken(l->error) && !dropping) return in_use(a, l->error);
                 if (!l->error.empty()) return fail_later(tr(Txt::link_no_start), l->error);
                 // _failures is not forgotten yet: a radio that opens and then never streams is still failing
                 _ran = true;
@@ -570,7 +576,7 @@ void Link::detached() {
   connect();
 }
 
-// It has gone from the bus: unplugged, or dropped off, as its being back at once will tell (kDropBackMs).
+// It has gone from the bus: unplugged, or dropped off, as its being back soon will tell (kDropBackMs).
 void Link::count_drop() {
   const bool counts = just_opened();
   _drops = counts ? _drops + 1 : 0;

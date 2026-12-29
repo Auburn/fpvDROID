@@ -48,7 +48,10 @@ public:
   // An adapter may drop off the bus as its radio starts and be back at once, time after time (seen behind two hubs, 16
   // times in a row), and it does get through in the end. So it is opened again at once each time.
   static constexpr int kDropAdviceCount = 3;    // drops in a row before the status says what to try
-  static constexpr int64_t kDropBackMs = 1500;  // one that stays away for longer has been unplugged
+  static constexpr int64_t kDropBackMs = 1500;  // one that stays away for longer has been unplugged ...
+  // ... but once the status says that it keeps dropping off, only after this. MEASURED over a poor USB 3 link (issue 211):
+  // 316 drops in 282 s, half of them for up to 0.5 s, but one in six for more than 1.5 s, and the longest for 6.1 s.
+  static constexpr int64_t kKeepsDroppingBackMs = 7000;
   // An adapter that another program has is refused at once (MEASURED on Windows: in 0.05 ms), while a radio takes 2 s to
   // start. So a try is told of only once it has lasted for so long: until then the status stays "in use".
   static constexpr int64_t kRefusedMs = 1000;
