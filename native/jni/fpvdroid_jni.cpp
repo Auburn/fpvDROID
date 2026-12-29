@@ -351,6 +351,15 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass,
   if (g_radio) g_radio->set_hdz_hide(on);
 }
 
+JNIEXPORT jbyteArray JNICALL Java_com_fpvdroid_app_Native_snapshot(JNIEnv *env, jclass, jlong id) {
+  if (!g_radio) return nullptr;
+  const std::vector<uint8_t> px = g_radio->snapshot(static_cast<uint64_t>(id));
+  if (px.empty()) return nullptr;
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(px.size()));
+  if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(px.size()), reinterpret_cast<const jbyte *>(px.data()));
+  return out;
+}
+
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
   const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
   return env->NewStringUTF(s.c_str());
