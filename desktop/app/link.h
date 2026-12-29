@@ -115,6 +115,9 @@ private:
   int64_t now() const { return _system.now_ms(); }
   bool opening() const { return _hand && !running(); }  // (whatever the status says meanwhile: set())
   bool just_opened() const { return opening() || now() - _opened_at <= kHealthyMs; }
+  // A failure now may be one more drop that the bus has yet to tell of. A second in a row, with the adapter there since the
+  // first, is another trouble.
+  bool may_be_a_drop() const { return _drops > 0 && _failures == 0; }
   bool keeps_dropping() const { return _drops >= kDropAdviceCount; }  // so often in a row that the status says so
   void log(const std::string &line) { _engine.log(line); }
   void set(LinkStatus s);
