@@ -35,11 +35,13 @@ An adapter's USB ID goes into these lists, which tests hold against each other:
 
 What people read is changed by hand: the README, and in `web/site/index.html` the start card and the Zadig and udev steps.
 
-CI (`.github/workflows/android.yml`) puts two kinds of APK on the releases page, both release builds signed with
-the project's key ([Releases](#releases)): a release for each version, and the rolling **main** pre-release (tag
-`main-latest`), rebuilt on every push to `main`. A locally built fpvDROID is signed with your own debug key: to
-put one of those over it, or it over one of those, uninstall first (`adb uninstall com.fpvdroid.app`). Builds
-from before the rename are `com.kepyur.app`, a separate app that stays installed beside it until uninstalled.
+CI (`.github/workflows/android.yml`) publishes a rolling **main** pre-release (tag `main-latest`) on every
+push to `main`, containing that commit's Debug APK. It is built with the hosted runner's default Android debug key,
+not the project's release key; that key is not persistent between hosted runs, so uninstall an existing app before
+installing a new main build (`adb uninstall com.fpvdroid.app`). When the release-key secrets are configured, CI
+also builds a release-signed APK and opens a draft for a new version; without them, it skips the versioned draft
+instead of failing the main Debug build. Builds from before the rename are `com.kepyur.app`, a separate app that
+stays installed beside it until uninstalled.
 
 ## The app
 
@@ -2148,21 +2150,22 @@ changes from one release to the next, so pin a release's tag. It is GPL-2.0, as 
 ## Releases
 
 The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` follows from it: 1.2.3 is 10203).
-To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
-that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
-publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK. The desktop app's packages come into the draft some minutes after the APK
-([desktop.md](desktop.md#packages-and-releases)): publish it once they are there. Installed apps with a lower version
-tell of it at their next start (`UpdatePopup`), once it is published as the latest release. Only builds signed with the
-release key ask: it could not install over any other.
+To release a version, raise `versionName`, say from 0.1.0 to 0.2.0, and merge that into `main`. When the
+release-key secrets are configured, CI opens a draft release, `v0.2.0` at that commit, with the release-signed
+`fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and publish it: GitHub makes
+the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`) gives the new APK. The
+desktop app's packages come into the draft some minutes after the APK ([desktop.md](desktop.md#packages-and-releases)):
+publish it once they are there. Installed apps with a lower version tell of it at their next start (`UpdatePopup`),
+once it is published as the latest release. Without release-key secrets, CI still publishes the rolling Debug build
+but skips creating a versioned release draft.
 
-Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
-installs over the one before and the app keeps its settings. The key lives in two repository secrets,
-`FPVDROID_KEYSTORE` (the PKCS12 keystore in base64) and `FPVDROID_KEYSTORE_PASSWORD`; the build fails without
-them. Keep a copy of the keystore and its password somewhere safe (a password manager): with a new key, every
-phone has to uninstall the app, and lose its settings, before the next APK installs. Its certificate (`CN=fpvDROID`)
-has the SHA-256 `0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no APK
-signed with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
+Versioned release APKs are signed with the one project release key, so they install over the previous version and
+keep the app's settings. The key lives in two repository secrets, `FPVDROID_KEYSTORE` (the PKCS12 keystore in base64)
+and `FPVDROID_KEYSTORE_PASSWORD`. Keep a copy of the keystore and its password somewhere safe (a password manager):
+with a new key, every phone has to uninstall the app, and lose its settings, before the next APK installs. Its
+certificate (`CN=fpvDROID`) has the SHA-256
+`0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no versioned APK signed
+with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
 
 ```sh
 keytool -genkeypair -keystore fpvdroid-release.p12 -storetype PKCS12 -alias fpvdroid \
