@@ -96,7 +96,7 @@ std::vector<Radio::ScanTry> Radio::hdz_scan_tries() {
   KP_LOGI("scan: HDZero, %zu of %zu channels to try", tries.size(), kHdzChannels.size());
   std::vector<ScanTry> out;
   for (const HdzTry &t : tries)
-    out.push_back({t.ch.hz, [this, t](const std::vector<cf> &x, double centre_hz) {
+    out.push_back({t.ch.hz, [t](const std::vector<cf> &x, double centre_hz) {
       std::vector<uint8_t> snapshot;
       return try_hdz(t, x, centre_hz, now_ms(), &snapshot);
     }, true});
