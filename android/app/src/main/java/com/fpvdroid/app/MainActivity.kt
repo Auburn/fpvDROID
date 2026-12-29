@@ -942,7 +942,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             ui.post {
                 pendingSnapshotIds.remove(id)
                 val channelKey = snapshotChannelById.remove(id)
-                if (bitmap != null && channelKey != null && scanSeenSweep[channelKey]?.let { completedScanSweeps - it < 3 } == true) {
+                if (bitmap != null && channelKey != null && scanStillFresh(channelKey)) {
                     scanPictures[id] = bitmap
                     scanSnapshots[channelKey] = bitmap
                     snapshotIdByChannel[channelKey] = id
@@ -958,9 +958,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
     }
 
-    /** Drop tile stills and scan results after three complete discovery passes without seeing that channel. */
+    /** Whether the last sighting is still inside the three-complete-sweep retention window. */
+    private fun scanStillFresh(key: Pair<Boolean, Double>): Boolean =
+        scanSeenSweep[key]?.let { completedScanSweeps - it < STALE_SWEEPS } == true
+
+    /** Drop tile stills and scan results after the configured number of complete missed sweeps. */
     private fun expireStaleScanResults() {
-        val expired = scanSeenSweep.filter { completedScanSweeps - it.value >= 3 }.keys.toSet()
+        val expired = scanSeenSweep.filter { completedScanSweeps - it.value >= STALE_SWEEPS }.keys.toSet()
         if (expired.isEmpty()) return
         expired.forEach { key ->
             scanSeenSweep.remove(key)
@@ -1222,6 +1226,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     companion object {
+        const val STALE_SWEEPS = 3
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
 
