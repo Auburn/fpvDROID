@@ -454,7 +454,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     /**
-     * The radio does what this screen wants of it now: a scan that is owed, else the Spectrum tab's sweep, else the
+     * The radio does what this screen wants of it now: the Spectrum tab's sweep, else a scan that is owed, else the
      * chosen channel; with none chosen, a scan to find one when [firstRun] (the radio has just come up), else nothing.
      */
     private fun resume(firstRun: Boolean = false) {
@@ -800,7 +800,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             when {
                 sweepWanted() -> startSweep()
                 manualScanRequested -> startScan(automaticPreview = false, preserveFound = true)
-                wasPreviewScan && sweepWanted() -> startSweep()
                 wasPreviewScan && previewScanWanted() -> startPreviewScan(preserveFound = true)
                 wasPreviewScan && settings.channelMhz > 0 -> tuneSavedChannel(fresh = true)
                 wasPreviewScan -> { engine.idle(); mode = Mode.IDLE }
