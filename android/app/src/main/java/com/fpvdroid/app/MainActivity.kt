@@ -572,6 +572,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        if (mode == Mode.SCAN) abortScanSweep()
         scanAnchorMhz = settings.channelMhz
         scanOnReturn = false
         settings.channelMhz = 0
