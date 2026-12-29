@@ -732,9 +732,10 @@ const std::string kDropping = "Trying again|" + tr(Txt::link_keeps_dropping);
 const std::string kStarting = "Starting the radio|" + tr(Txt::status_opening_detail);
 const std::string kNoAdapter = "No adapter|" + tr(Txt::status_no_adapter_detail);
 
+std::string words(Bench &b) { return b.state().headline + "|" + b.state().detail; }
 std::string shows(Bench &b) {
   b.pass(50);
-  return b.state().headline + "|" + b.state().detail;
+  return words(b);
 }
 // Behind two hubs: plugged in and about to be opened, it is gone from the bus in the middle of that, and the open fails.
 // `meanwhile` is what the status says then.
@@ -830,59 +831,56 @@ void away_for_up_to_six_seconds_at_a_time_it_has_one_status() {
                                2670, 230, 840, 3410, 140, 530, 5170, 980, 280, 1330, 4840, 450, 2190, 620, 6000, 200};
   Adapter slow = at_usb3();  // the same port and bus, as that log has it
   slow.speed = 3;
-  Bench b;
-  about_to_open(b);
-  keeps_dropping(b, Link::kDropAdviceCount);
-  int others = 0;
-  const auto pass = [&](int64_t ms) {
-    for (const int64_t end = b.system.now + ms; b.system.now < end;) {
-      b.pass(std::min<int64_t>(end - b.system.now, 10));
-      others += b.state().headline + "|" + b.state().detail != kDropping;
-    }
-  };
-  int n = 0;
-  for (const int64_t away : kAway) {
-    pass(away);
-    const Adapter back = n % 3 == 2 ? slow : at_usb3();
-    const size_t jobs = b.usb.waiting();
-    b.plug(back);
-    SAME(b.usb.waiting(), jobs + 1);  // (its open)
-    pass(10);
-    // refused or failed just before the bus tells, or in the middle of the open
-    b.engine.open_results = {n % 5 == 0 ? "claim failed (adapter busy?)" : "adapter not found"};
-    const auto call = into_call(b);
-    if (n % 2 == 0) out_of_call(b, call), b.usb.held = true;
-    pass(20);
-    b.unplug(back);
-    if (n % 2 == 1) out_of_call(b, call), b.usb.held = true;
-    n++;
-  }
-  SAME(others, 0);
-  SAME(b.engine.said("(" + std::to_string(Link::kDropAdviceCount + n) + " in a row)"), 1);
-  SAME(b.system.asked_who, std::vector<std::string>{});
-  // it gets through, runs well, and that is over
-  b.usb.held = false;
-  b.plug(at_usb3());
-  SAME(b.link(), LinkState::Running);
-  b.pass(Link::kHealthyMs + 1000);
-  b.unplug(at_usb3());
-  b.pass(300);
-  SAME(shows(b), kNoAdapter);
+  for (const char *error : {"claim failed (adapter busy?)", "adapter not found"})
+    for (const Adapter &back : {at_usb3(), slow})
+      for (const bool told_first : {false, true}) {  // the bus tells of the drop before the open is over, or after
+        Bench b;
+        about_to_open(b);
+        keeps_dropping(b, Link::kDropAdviceCount);
+        std::vector<std::string> seen;  // each status that there was, once
+        const auto pass = [&](int64_t ms) {
+          for (const int64_t end = b.system.now + ms; b.system.now < end;) {
+            b.pass(std::min<int64_t>(end - b.system.now, 10));
+            const std::string now = words(b);
+            if (std::find(seen.begin(), seen.end(), now) == seen.end()) seen.push_back(now);
+          }
+        };
+        for (const int64_t away : kAway) {
+          pass(away);
+          const size_t jobs = b.usb.waiting();
+          b.plug(back);
+          SAME(b.usb.waiting(), jobs + 1);  // (its open)
+          pass(10);
+          b.engine.open_results = {error};
+          const auto call = into_call(b);
+          if (told_first) b.unplug(back);
+          out_of_call(b, call);
+          b.usb.held = true;
+          pass(20);
+          if (!told_first) b.unplug(back);
+        }
+        SAME(seen, std::vector<std::string>{kDropping});
+        const size_t drops = Link::kDropAdviceCount + std::size(kAway);
+        SAME(b.engine.said("(" + std::to_string(drops) + " in a row)"), 1);
+        SAME(b.system.asked_who, std::vector<std::string>{});
+      }
 }
 
-// Refused while it keeps dropping off, it is about to go once more, unless it stays and is refused again.
-void refused_twice_while_it_kept_dropping_off_it_is_in_use() {
-  Bench b;
-  about_to_open(b);
-  keeps_dropping(b, 4);
-  b.system.holder = "Google Chrome";
-  b.engine.open_result = "claim failed (adapter busy?)";
-  b.usb.held = false;
-  b.plug(at_usb3());
-  SAME(shows(b), kDropping);
-  BETWEEN(50 + b.until("the second try", 4000, [&] { return b.engine.count("open") == 6; }), Link::kFirstRetryMs,
-          Link::kFirstRetryMs + kPoll);
-  SAME(shows(b), "Adapter in use|" + tr(Txt::link_in_use_by, {"Google Chrome"}));
+// Refused right after a drop, it may be about to go once more, unless it stays and is refused again.
+void refused_twice_after_it_dropped_off_it_is_in_use() {
+  for (const int drops : {1, 2, 4}) {
+    Bench b;
+    about_to_open(b);
+    keeps_dropping(b, drops);
+    b.system.holder = "Google Chrome";
+    b.engine.open_result = "claim failed (adapter busy?)";
+    b.usb.held = false;
+    b.plug(at_usb3());
+    SAME(shows(b), drops < Link::kDropAdviceCount ? "Trying again|The radio didn't start." : kDropping);
+    BETWEEN(50 + b.until("the second try", 4000, [&] { return b.engine.count("open") == drops + 2; }), Link::kFirstRetryMs,
+            Link::kFirstRetryMs + kPoll);
+    SAME(shows(b), "Adapter in use|" + tr(Txt::link_in_use_by, {"Google Chrome"}));
+  }
 }
 
 // The bus tells of its return late, or not at all: it is looked for before it is called unplugged.
@@ -891,7 +889,7 @@ void back_from_a_drop_with_nobody_told_it_is_opened_all_the_same() {
   about_to_open(b);
   keeps_dropping(b, 4);
   b.plug(at_usb3(), false);
-  BETWEEN(b.until("its open", 3000, [&] { return b.usb.waiting() == 1; }), 0, Link::kDropBackMs + kPoll);
+  BETWEEN(b.until("its open", 3000, [&] { return b.usb.waiting() == 1; }), 0, Link::kLookMs + kPoll);
   SAME(shows(b), kDropping);
 }
 
@@ -937,30 +935,33 @@ void plugged_in_elsewhere_or_another_chosen_its_drops_are_forgotten() {
   }
 }
 
-// The open may be back with its error before the bus tells why.
+// The open may be back with its error before the bus tells why: and refused, it is not in use for that.
 void an_open_that_fails_just_before_the_bus_tells_of_the_drop() {
-  Bench b;
-  about_to_open(b);
-  for (int i = 1; i <= 6; i++) {
-    b.engine.open_results = {"CreateRadio failed"};
-    out_of_call(b, into_call(b));
-    b.usb.held = true;
-    SAME(shows(b), i <= 3 ? "Trying again|The radio didn't start." : kDropping);
-    b.unplug(at_usb3());
-    SAME(shows(b), i < 3 ? kNoAdapter : kDropping);
-    b.plug(at_usb3());
-    SAME(shows(b), i < 3 ? kStarting : kDropping);
+  for (const char *error : {"CreateRadio failed", "claim failed (adapter busy?)"}) {
+    Bench b;
+    about_to_open(b);
+    for (int i = 1; i <= 6; i++) {
+      b.engine.open_results = {i == 1 ? "CreateRadio failed" : error};
+      out_of_call(b, into_call(b));
+      b.usb.held = true;
+      SAME(shows(b), i <= 3 ? "Trying again|The radio didn't start." : kDropping);
+      b.unplug(at_usb3());
+      SAME(shows(b), i < 3 ? kNoAdapter : kDropping);
+      b.plug(at_usb3());
+      SAME(shows(b), i < 3 ? kStarting : kDropping);
+    }
+    SAME(b.system.asked_who, std::vector<std::string>{});
+    // it stays on the bus, and still does not start: that is another trouble, and has its own words and waits
+    b.engine.open_result = "bring-up failed";
+    b.usb.held = false;
+    b.settle();
+    SAME(shows(b), kDropping);
+    BETWEEN(50 + b.until("the retry", 6000, [&] { return b.engine.count("open") == 8; }), 2500, 2500 + kPoll);
+    SAME(shows(b), "Trying again|The radio didn't start.");
+    SAME(b.core->link().cause, "bring-up failed");
+    b.pass(15'000);
+    SAME(b.message(), "The radio didn't start. " + kReplug);
   }
-  // it stays on the bus, and still does not start: that is another trouble, and has its own words and waits
-  b.engine.open_result = "bring-up failed";
-  b.usb.held = false;
-  b.settle();
-  SAME(shows(b), kDropping);
-  BETWEEN(50 + b.until("the retry", 6000, [&] { return b.engine.count("open") == 8; }), 2500, 2500 + kPoll);
-  SAME(shows(b), "Trying again|The radio didn't start.");
-  SAME(b.core->link().cause, "bring-up failed");
-  b.pass(15'000);
-  SAME(b.message(), "The radio didn't start. " + kReplug);
 }
 
 // It gets through, and the radio then fails for a reason of its own: that is said.
@@ -2471,7 +2472,7 @@ int main() {
   an_adapter_that_keeps_dropping_off_is_told_of_steadily_and_opened_at_once_until_it_gets_through();
   unplugged_after_it_kept_dropping_off_it_is_no_adapter_within_seconds();
   away_for_up_to_six_seconds_at_a_time_it_has_one_status();
-  refused_twice_while_it_kept_dropping_off_it_is_in_use();
+  refused_twice_after_it_dropped_off_it_is_in_use();
   back_from_a_drop_with_nobody_told_it_is_opened_all_the_same();
   plugged_in_elsewhere_or_another_chosen_its_drops_are_forgotten();
   an_open_that_fails_just_before_the_bus_tells_of_the_drop();

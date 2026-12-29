@@ -115,6 +115,7 @@ private:
   int64_t now() const { return _system.now_ms(); }
   bool opening() const { return _hand && !running(); }  // (whatever the status says meanwhile: set())
   bool just_opened() const { return opening() || now() - _opened_at <= kHealthyMs; }
+  bool keeps_dropping() const { return _drops >= kDropAdviceCount; }  // so often in a row that the status says so
   void log(const std::string &line) { _engine.log(line); }
   void set(LinkStatus s);
   void set(LinkState s, std::string message = "", std::string cause = "") {

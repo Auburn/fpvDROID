@@ -84,7 +84,7 @@ void Link::set(LinkStatus s) {
   if (s.state != LinkState::Setup) _setup_failed.clear();
   if (s.state == LinkState::Setup || s.state == LinkState::Failed) _drops = 0;  // (there is something else to say)
   // One status holds for an adapter that keeps dropping off, while it goes, comes, switches and is opened over and over.
-  if (_drops >= kDropAdviceCount && s.state != LinkState::Running) {
+  if (keeps_dropping() && s.state != LinkState::Running) {
     const LinkState meanwhile = s.state;
     s = LinkStatus{};
     s.state = LinkState::Waiting;
@@ -354,10 +354,7 @@ void Link::open(LinkState how, const std::string &note) {
     _switch_requests = 0;  // unplugged: the next one found is asked for USB 3 afresh
     _given_back = false;
     if (std::exchange(_switch_deadline, 0) == 0) {
-      if (_drops > 0 && _back_by == 0) {
-        _back_by = now() + (_drops >= kDropAdviceCount ? kKeepsDroppingBackMs : kDropBackMs);
-        _look_at = now() + kDropBackMs;  // (the bus may not tell of its return)
-      }
+      if (_drops > 0 && _back_by == 0) _back_by = now() + (keeps_dropping() ? kKeepsDroppingBackMs : kDropBackMs);
       return set(LinkState::NoAdapter, _adapters.empty() || other ? "" : tr(Txt::status_other_adapter_detail));
     }
     there = find();  // (another there may take its place now)
@@ -424,10 +421,10 @@ void Link::open(LinkState how, const std::string &note) {
                   return await_switch();
                 }
                 _opened_at = now();
-                // (Windows may refuse one that is about to drop off. So while it keeps doing that, the first refusal is no
-                // sign of another program)
-                const bool dropping = _drops >= kDropAdviceCount && _failures == 0;
-                if (taken(l->error) && !dropping) return in_use(a, l->error);
+                // (Windows may refuse one that is about to drop off. So right after a drop the first refusal is no sign of
+                // another program: it may be one more drop, as any first failure may, fail_later())
+                const bool may_drop = _drops > 0 && _failures == 0;
+                if (taken(l->error) && !may_drop) return in_use(a, l->error);
                 if (!l->error.empty()) return fail_later(tr(Txt::link_no_start), l->error);
                 // _failures is not forgotten yet: a radio that opens and then never streams is still failing
                 _ran = true;
@@ -576,7 +573,8 @@ void Link::detached() {
   connect();
 }
 
-// It has gone from the bus: unplugged, or dropped off, as its being back soon will tell (kDropBackMs).
+// It has gone from the bus: unplugged, or dropped off, as its being back soon will tell (kDropBackMs,
+// kKeepsDroppingBackMs).
 void Link::count_drop() {
   const bool counts = just_opened();
   _drops = counts ? _drops + 1 : 0;
