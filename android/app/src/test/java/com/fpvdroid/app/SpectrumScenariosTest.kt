@@ -123,7 +123,7 @@ class SpectrumScenariosTest : AppHarness() {
         advance(600)
         assertEquals(sweep(main), fake.last("sweep"))
         assertEquals("sweep", fake.mode)
-        assertEquals(5769, savedSettings().channelMhz)   // the channel the scan chose is kept for afterwards
+        assertEquals("discovery does not choose a channel", 0, savedSettings().channelMhz)
     }
 
     @Test
@@ -456,7 +456,7 @@ class SpectrumScenariosTest : AppHarness() {
         holds("R1 R2 R3 R4 R5")
         fake.fallback = true
         holds("R1 R3")
-        click(pill(R.string.scan))
+        assertEquals("manual discovery remains active until a channel is selected", "scan", fake.mode)
         holds("R1 R3")
     }
 
