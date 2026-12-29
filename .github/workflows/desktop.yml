@@ -53,14 +53,11 @@ jobs:
   # Both kinds of Mac that the app is for. (There are few of either: a job that finds none within a quarter of an hour is
   # ended by GitHub, and can be run again.)
   macos:
-    # Mac runners are scarce; validate them on main pushes, not as a PR merge gate.
-    if: ${{ github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, macos-15-intel]  # arm64, x86-64
     runs-on: ${{ matrix.os }}
-    continue-on-error: true  # GitHub's scarce Mac runners are advisory; Windows and decoder jobs remain required.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
