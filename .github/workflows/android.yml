@@ -72,13 +72,13 @@ jobs:
           cp "$DEBUG_APK_DIR/app-debug.apk" fpvdroid-main.apk
           short=$(git rev-parse --short HEAD)
           {
-            echo "Debug APK built from `main` at ${short}:"
+            echo "Debug APK built from main at ${short}:"
             echo
             git log -1 --format='%s'
             echo
             echo "Rolling Debug build, replaced on every push to main. It is not signed with the project's release key."
             echo "The hosted runner's debug key is not persistent between builds: uninstall an existing fpvDROID"
-            echo "installation before installing this APK. Install: `adb install fpvdroid-main.apk`."
+            echo "installation before installing this APK. Install with: adb install fpvdroid-main.apk."
           } > notes.md
           gh release delete main-latest --yes --cleanup-tag || true
           gh release create main-latest fpvdroid-main.apk --prerelease --target "$GITHUB_SHA" \
@@ -130,7 +130,7 @@ jobs:
               echo "The first release."
             fi
             echo
-            echo "Install: download `fpvdroid.apk` and open it on the phone."
+            echo "Install: download fpvdroid.apk and open it on the phone."
           } > notes.md
           cp "$RELEASE_APK_DIR/app-release.apk" fpvdroid.apk
           gh release create "$tag" fpvdroid.apk --draft --target "$GITHUB_SHA" --title "fpvDROID $ver" \
