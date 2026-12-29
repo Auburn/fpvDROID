@@ -359,7 +359,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_fpvdroid_app_Native_snapshot(JNIEnv *env, 
   const std::vector<uint8_t> px = g_radio->snapshot(static_cast<uint64_t>(id));
   if (px.empty()) return nullptr;
   std::vector<uint8_t> framed(kScanPictureHeaderBytes + px.size());
-  const uint32_t dimensions[2] = {kScanPictureWidth, kScanPictureHeight};
+  const std::uint32_t dimensions[2] = {kScanPictureWidth, kScanPictureHeight};
   std::memcpy(framed.data(), dimensions, kScanPictureHeaderBytes);
   std::memcpy(framed.data() + kScanPictureHeaderBytes, px.data(), px.size());
   jbyteArray out = env->NewByteArray(static_cast<jsize>(framed.size()));
