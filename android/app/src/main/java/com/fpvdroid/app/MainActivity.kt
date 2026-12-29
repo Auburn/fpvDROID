@@ -460,6 +460,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun resume(firstRun: Boolean = false) {
         if (link.state != UsbLink.State.RUNNING || testing) return
         when {
+            sweepWanted() -> startSweep()
             scanOnReturn -> {
                 if (scanOnReturnIsPreview) startPreviewScan(preserveFound = true)
                 else if (manualScanRequested) startScan(automaticPreview = false, preserveFound = true)
@@ -469,7 +470,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             }
             manualScanRequested -> startScan(automaticPreview = false, preserveFound = true)
             previewScanWanted() -> startPreviewScan()
-            sweepWanted() -> startSweep()
             settings.channelMhz > 0 -> tune(fresh = true)
             firstRun && settings.videoPreview == VideoPreview.ON -> startPreviewScan()
             mode != Mode.IDLE -> { engine.idle(); mode = Mode.IDLE }
@@ -544,6 +544,18 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         // the folder is made with the first file saved there: before that, Download
         if (!DevFolder.SHARED.open(this, made = any))
             toast(getString(R.string.dev_no_folder_app, DevFolder.PATH))
+    }
+
+    override fun onStopScan() {
+        if (!manualScanRequested || mode != Mode.SCAN) return
+        manualScanRequested = false
+        previewScanInProgress = false
+        scanOnReturn = false
+        scanOnReturnIsPreview = false
+        engine.idle()
+        mode = Mode.IDLE
+        noVideoFound = found.isEmpty()
+        refresh()
     }
 
     override fun onScan() {
@@ -786,6 +798,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             previewScanInProgress = false
             noVideoFound = found.isEmpty()
             when {
+                sweepWanted() -> startSweep()
                 manualScanRequested -> startScan(automaticPreview = false, preserveFound = true)
                 wasPreviewScan && sweepWanted() -> startSweep()
                 wasPreviewScan && previewScanWanted() -> startPreviewScan(preserveFound = true)
@@ -828,7 +841,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val mhz = on?.mhz ?: settings.channelMhz.takeIf { it > 0 } ?: (watchHz / 1e6).roundToInt()
         val info = if (mode == Mode.WATCH) figures.update(st, name, mhz, phone.reading(now), now) else null
         if (info == null) figures.clear()
-        val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
+        val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanCanStop = manualScanRequested,
+            scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanSnapshots = scanSnapshots.toMap(),
             scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
