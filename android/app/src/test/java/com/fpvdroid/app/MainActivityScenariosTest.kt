@@ -791,6 +791,22 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
+    fun manualScanCanBeStoppedWithoutSelectingAChannel() {
+        running()
+        layOut()
+        click(pill(R.string.scan))
+        advance(300)
+        assertEquals("Stop", views(menu).filterIsInstance<PillButton>().first { it.text.toString() == "Stop" }.text.toString())
+        fake.clearCalls()
+        click(pill(R.string.scan_stop))
+        assertEquals(listOf(call("idle")), fake.calls("idle"))
+        advance(300)
+        assertEquals("stopping does not start another scan", 0, fake.count("scan"))
+        assertEquals(0, savedSettings().channelMhz)
+        assertFalse("the scan has stopped", headline == "Scanning")
+    }
+
+    @Test
     fun channelPickedBeforeTheRadioIsUpIsWatchedOnceItIs() {
         val d = adapter()
         launch()
