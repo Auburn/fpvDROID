@@ -530,6 +530,7 @@ void Radio::new_analog_watch(const Bank &b) {
   _repair.new_stream();
   _live_snr.restart();
   std::lock_guard<std::mutex> l(_m);
+  _analog_hz = b.centre_hz + b.shift_hz;
   _analog = std::move(made);
 }
 
