@@ -24,27 +24,6 @@ static int g_checks = 0, g_failed = 0;
     }                                                                             \
   } while (0)
 
-// Inserted validation retunes keep the original plan's progress count fixed. The counter advances only
-// when the next original plan step is resolved, not while its inserted steps are being taken.
-static void scan_progress_excludes_inserted_steps() {
-  ScanPlan p;
-  const auto original = p.start();
-  CHECK(original.size() == 30 && p.base_done() == 0);
-  // First original step asks for one extra retune after the next step resolves its cut signal.
-  CHECK(p.step(5650e6, {}, {cut_part(-16.5, -10, false)}).empty());
-  CHECK(p.base_done() == 1);
-  const auto extra = p.step(5670e6, {}, {cut_part(10, 16.5, true)});
-  CHECK(extra.size() == 1 && p.base_done() == 2);
-  // The inserted retune is the next call: it must not advance the original-plan counter.
-  CHECK(p.step(5660e6, {}, {}).empty());
-  CHECK(p.base_done() == 2);
-  // Returning to the original plan advances it once, while the denominator remains original.size().
-  CHECK(p.step(5690e6, {}, {}).empty());
-  CHECK(p.base_done() == 3 && original.size() == 30);
-  p.start();
-  CHECK(p.base_done() == 0);
-}
-
 // --------------------------------------------------------------------------------------------- Pilots
 // A sighting at t ms.
 static Pilot seen(double mhz, float snr, int64_t t = 1000) {
@@ -369,6 +348,28 @@ static CutSignal cut_part(double f0_mhz, double f1_mhz, bool cut_hi, float snr_d
   c.snr_db = snr_db;
   return c;
 }
+
+// Inserted validation retunes keep the original plan's progress count fixed. The counter advances only
+// when the next original plan step is resolved, not while its inserted steps are being taken.
+static void scan_progress_excludes_inserted_steps() {
+  ScanPlan p;
+  const auto original = p.start();
+  CHECK(original.size() == 30 && p.base_done() == 0);
+  // First original step asks for one extra retune after the next step resolves its cut signal.
+  CHECK(p.step(5650e6, {}, {cut_part(-16.5, -10, false)}).empty());
+  CHECK(p.base_done() == 1);
+  const auto extra = p.step(5670e6, {}, {cut_part(10, 16.5, true)});
+  CHECK(extra.size() == 1 && p.base_done() == 2);
+  // The inserted retune is the next call: it must not advance the original-plan counter.
+  CHECK(p.step(5660e6, {}, {}).empty());
+  CHECK(p.base_done() == 2);
+  // Returning to the original plan advances it once, while the denominator remains original.size().
+  CHECK(p.step(5690e6, {}, {}).empty());
+  CHECK(p.base_done() == 3 && original.size() == 30);
+  p.start();
+  CHECK(p.base_done() == 0);
+}
+
 
 // The plan: the upper bands from 5652 MHz, then the low band from 5370, kStep apart, every HDZero channel in it. A new
 // scan starts it over, with nothing of the last scan left: no step owed, none given, nothing waiting.
