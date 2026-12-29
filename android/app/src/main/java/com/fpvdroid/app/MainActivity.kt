@@ -79,6 +79,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var mode: Mode? = null
     // what the radio last said
     private var found: List<Found> = emptyList()
+    // A discovery sweep is one completed scan pass. Keep a channel's still for at most three passes without a sighting.
+    private var completedScanSweeps = 0
+    private var activeScanSweep = 0
+    private val scanSeenSweep = HashMap<Pair<Boolean, Double>, Int>()
     private var noVideoFound = false       // the last scan came back empty
     private var previewScanInProgress = false
     private var manualScanRequested = false
@@ -607,6 +611,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
         if (!preserveFound) found = emptyList()
+        if (activeScanSweep == 0) activeScanSweep = completedScanSweeps + 1
         engine.scan(channelHz(), settings.hdzero)
         mode = Mode.SCAN
         refresh()
@@ -687,6 +692,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             snapshotChannelById.clear()
             scanSnapshots.clear()
             snapshotIdByChannel.clear()
+            scanSeenSweep.clear()
+            completedScanSweeps = 0
+            activeScanSweep = 0
             pendingSnapshotIds.clear()
             soaking = false
             usbCheck.linkChanged()
@@ -794,12 +802,21 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             .map { pilot -> Found(pilot.mhz, pilot.name, pilot.snrDb, pilot.std, pilot.hdz, pilot.picId).apply {
                 snapshot = scanPictures[pilot.picId] ?: scanSnapshots[snapshotKey(pilot.mhz, pilot.hdz)]
             } }
+        if (before == Mode.SCAN || st.mode == Mode.SCAN) {
+            val sweep = activeScanSweep.takeIf { it > 0 } ?: (completedScanSweeps + 1)
+            currentFound.forEach { scanSeenSweep[snapshotKey(it.mhz, it.hdz)] = sweep }
+        }
         found = if (manualScanRequested || previewScanInProgress) mergeFound(found, currentFound) else currentFound
         if (menu.showsChannel)
             found.asSequence().map { it.picId }.filter { it != 0L }.distinct().forEach(::requestSnapshot)
         val liveIds = st.pilots.mapNotNull { it.picId.takeIf { id -> id != 0L } }.toSet()
         for (id in scanPictures.keys.filter { it !in liveIds }) scanPictures.remove(id)
         if (before == Mode.SCAN && st.mode != Mode.SCAN) {
+            if (activeScanSweep > 0) {
+                completedScanSweeps = activeScanSweep
+                expireStaleScanResults()
+                activeScanSweep = 0
+            }
             val wasPreviewScan = previewScanInProgress
             previewScanInProgress = false
             noVideoFound = found.isEmpty()
@@ -905,7 +922,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             ui.post {
                 pendingSnapshotIds.remove(id)
                 val channelKey = snapshotChannelById.remove(id)
-                if (bitmap != null && channelKey != null) {
+                if (bitmap != null && channelKey != null && scanSeenSweep[channelKey]?.let { completedScanSweeps - it < 3 } == true) {
                     scanPictures[id] = bitmap
                     scanSnapshots[channelKey] = bitmap
                     snapshotIdByChannel[channelKey] = id
@@ -919,6 +936,23 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 }
             }
         }
+    }
+
+    /** Drop tile stills and scan results after three complete discovery passes without seeing that channel. */
+    private fun expireStaleScanResults() {
+        val expired = scanSeenSweep.filter { completedScanSweeps - it.value >= 3 }.keys.toSet()
+        if (expired.isEmpty()) return
+        expired.forEach { key ->
+            scanSeenSweep.remove(key)
+            snapshotIdByChannel.remove(key)?.let(scanPictures::remove)
+            snapshotChannelById.filterValues { it == key }.keys.toList().forEach { id ->
+                snapshotChannelById.remove(id)
+                pendingSnapshotIds.remove(id)
+                scanPictures.remove(id)
+            }
+        }
+        scanSnapshots.keys.removeAll(expired)
+        found = found.filter { snapshotKey(it.mhz, it.hdz) !in expired }
     }
 
     /** Native snapshot buffers carry their dimensions before the tightly packed RGBA pixels. */
