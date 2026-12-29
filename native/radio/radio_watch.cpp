@@ -52,7 +52,9 @@ void Radio::handle_watch(Bank &b, bool counted) {
   // the decoder for this stream, and whether 40 MS/s is holding up (a restart now, blocks lost lately)
   bool give_up = false;
   StreamCut cut;
-  if (!_analog || b.fs != _analog->setup().fs || b.shift_hz != _analog->setup().shift_hz) new_analog_watch(b);
+  if (!_analog || b.fs != _analog->setup().fs || b.shift_hz != _analog->setup().shift_hz ||
+      std::fabs((b.centre_hz + b.shift_hz) - _analog_hz) > 1e3)
+    new_analog_watch(b);
   else if (step.restarted) give_up = stream_restarted(step, b.fs, t);
   else cut.lost = lost_samples(step.missing, b);
   if (give_up || blocks_lost(b, t)) {

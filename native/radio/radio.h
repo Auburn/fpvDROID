@@ -466,6 +466,7 @@ private:
   // The decoder of the analog watch that is on (analog_watch.h): made by the DSP thread with the watch's first bank,
   // replaced under _m (the status reads it there).
   std::unique_ptr<AnalogWatch> _analog;
+  double _analog_hz = 0;  // absolute RF frequency of the decoder's current stream
   // HDZero: what the app has set for every watch of it, and the decoder of the one that is on (hdz_watch.h),
   // made and replaced like _analog.
   HdzWatch::Settings _hdz_settings;

@@ -522,6 +522,7 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 // and the paths' time offset is measured again (it is a number of samples, so it depends on the rate).
 void Radio::new_analog_watch(const Bank &b) {
   end_watch();
+  _gate.reset();  // do not carry a torn-frame gate or hidden-frame count across RF channels
   AnalogWatch::Setup setup{b.fs, b.shift_hz, {}, _fast_cores};
   setup.opts.clock_hz = b.stream().clock_hz;
   _helps.fill(setup.opts);
@@ -530,6 +531,7 @@ void Radio::new_analog_watch(const Bank &b) {
   _repair.new_stream();
   _live_snr.restart();
   std::lock_guard<std::mutex> l(_m);
+  _analog_hz = b.centre_hz + b.shift_hz;
   _analog = std::move(made);
 }
 
@@ -735,8 +737,11 @@ bool Radio::scan_progress(const std::vector<Pilot> &found) {
   // this scan does not put a watch of its own choosing over it. The next bank takes that call up.
   const bool current = _mode_epoch == _epoch_seen;
   if (current) {
-    _step = _steps_before + _steps.at();
-    _plan_n = _steps_before + _steps.size();  // with the extra steps given so far
+    // Progress is measured against the fixed original scan plan. Extra retunes validate signals found at the
+    // current step; they keep the counter there instead of increasing the total. The final candidate checks also
+    // remain on the last step until the scan is actually complete.
+    const size_t total = _plan_n.load();
+    _step = total > 0 ? std::min(_scan.base_done(), total - 1) : 0;
   }
   // this step's pilots into the list, less any that is only a strong VTX's copy (pilots.h)
   for (const auto &c : _pilots.add(found, _resume_hz / 1e6))
@@ -809,6 +814,7 @@ std::vector<uint8_t> Radio::snapshot(uint64_t id) {
 void Radio::finish_scan() {
   std::lock_guard<std::mutex> l(_m);
   if (_mode_epoch != _epoch_seen) return;
+  _step = _plan_n.load();  // only report the final step complete after candidate validation is finished
   const WatchPick w = _pilots.watch_after_scan(_resume_hz / 1e6, _resume_kind);
   KP_LOGI("scan: done, %zu pilot(s), %zu extra step(s), %zu place(s) tried by themselves%s", _pilots.list().size(),
           _scan.given(), _tries.size(), w.mhz > 0 ? (w.kind == Kind::Hdz ? ", watching HDZero" : ", watching") : "");
