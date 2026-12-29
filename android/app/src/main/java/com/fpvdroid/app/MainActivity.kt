@@ -84,6 +84,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val scanPictures = LinkedHashMap<Long, Bitmap>()
     private val snapshotChannelById = HashMap<Long, Pair<Boolean, Double>>()
     private val scanSnapshots = LinkedHashMap<Pair<Boolean, Double>, Bitmap>()
+    private val snapshotIdByChannel = HashMap<Pair<Boolean, Double>, Long>()
     private val pendingSnapshotIds = HashSet<Long>()
     private val snapshotExecutor = Executors.newSingleThreadExecutor()
     private val keepingUp = KeepingUp(engine::log)
@@ -311,6 +312,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         scanPictures.clear()
         snapshotChannelById.clear()
         scanSnapshots.clear()
+        snapshotIdByChannel.clear()
         dvr.close()
         dev.close()
         usbCheck.close()
@@ -661,6 +663,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val reopening = link.state == UsbLink.State.REOPENING
         if (!running) {
             mode = null
+            found = emptyList()
+            scanPictures.clear()
+            snapshotChannelById.clear()
+            scanSnapshots.clear()
+            snapshotIdByChannel.clear()
+            pendingSnapshotIds.clear()
             soaking = false
             usbCheck.linkChanged()
             // the picture has just gone, with nothing on screen to say why: the menu does (and steps aside
@@ -694,8 +702,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             !foreground -> {   // it came up with nobody watching: wait, and on return tune, or scan if this is the first run
                 engine.idle()
                 mode = Mode.IDLE
-                scanOnReturn = settings.channelMhz <= 0
-            scanOnReturnIsPreview = settings.videoPreview == VideoPreview.ON && settings.channelMhz <= 0
+                    scanOnReturn = settings.channelMhz <= 0
+                scanOnReturnIsPreview = settings.videoPreview == VideoPreview.ON && settings.channelMhz <= 0
             }
             // a scan cut short before the adapter was let go, the Spectrum tab waiting for the radio, the channel;
             // on the first run, a scan to find something to show
@@ -866,9 +874,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     private fun requestSnapshot(id: Long) {
-        if (id == 0L || scanPictures.containsKey(id) || !pendingSnapshotIds.add(id)) return
-        val key = found.firstOrNull { it.picId == id }?.let { snapshotKey(it.mhz, it.hdz) }
-            ?: run { pendingSnapshotIds.remove(id); return }
+        if (id == 0L || scanPictures.containsKey(id)) return
+        val candidate = found.firstOrNull { it.picId == id } ?: return
+        val key = snapshotKey(candidate.mhz, candidate.hdz)
+        if (snapshotIdByChannel[key] == id || !pendingSnapshotIds.add(id)) return
         snapshotChannelById[id] = key
         snapshotExecutor.execute {
             val bitmap = runCatching { engine.snapshot(id)?.let(::rgbaSnapshot) }.getOrElse {
@@ -880,8 +889,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 if (bitmap != null && channelKey != null) {
                     scanPictures[id] = bitmap
                     scanSnapshots[channelKey] = bitmap
-                    while (scanSnapshots.size > 64) scanSnapshots.remove(scanSnapshots.keys.first())
-                    found.firstOrNull { it.picId == id }?.snapshot = bitmap
+                    snapshotIdByChannel[channelKey] = id
+                    while (scanSnapshots.size > 64) {
+                        val eldest = scanSnapshots.keys.first()
+                        scanSnapshots.remove(eldest)
+                        snapshotIdByChannel.remove(eldest)
+                    }
+                    found.filter { snapshotKey(it.mhz, it.hdz) == channelKey }.forEach { it.snapshot = bitmap }
                     if (::menu.isInitialized && menu.isOpen && menu.tab == Tab.CHANNEL) refresh()
                 }
             }
