@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 #include "pilots.h"
@@ -51,6 +52,34 @@ static void pilots_seen_again() {
   l.add({seen(5769.5, 14.5, 300)}, 0);  // 3.5 dB under: still there, measured as before
   const auto &p = l.list()[1];
   CHECK(l.list().size() == 2 && p.mhz == 5770.5 && p.snr_db == 18 && p.seen_ms == 300);
+}
+
+// A later measurement can be better without a frame; a weaker step can be the first to finish one.
+// Keep the best measurement and the best available picture (including its lookup ID) independently.
+static void pilots_keep_best_picture_and_measurement() {
+  Pilots l;
+  Pilot first = seen(5769, 30, 100);
+  first.pic_id = 10;
+  first.pic = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{1, 2, 3});
+  l.add({first}, 0);
+
+  l.add({seen(5769.5, 32, 200)}, 0);  // stronger measurement, no new frame
+  CHECK(l.list().size() == 1 && l.list()[0].snr_db == 32 && l.list()[0].pic_id == 10 && l.list()[0].pic == first.pic);
+
+  Pilot weaker = seen(5769.2, 20, 300);
+  weaker.pic_id = 11;
+  weaker.pic = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{4, 5, 6});
+  l.add({weaker}, 0);  // weaker, later picture: keep the best picture already held
+  CHECK(l.list().size() == 1 && l.list()[0].snr_db == 32 && l.list()[0].pic_id == 10 && l.list()[0].pic == first.pic);
+
+  Pilot no_picture = seen(5806, 31, 400);
+  l.add({no_picture}, 0);
+  Pilot first_picture = seen(5806.2, 18, 500);
+  first_picture.pic_id = 12;
+  first_picture.pic = std::make_shared<const std::vector<uint8_t>>(std::vector<uint8_t>{7, 8, 9});
+  l.add({first_picture}, 0);  // weaker, but the first complete frame for this pilot
+  const auto it = std::find_if(l.list().begin(), l.list().end(), [](const Pilot &p) { return p.mhz > 5800; });
+  CHECK(it != l.list().end() && it->snr_db == 31 && it->pic_id == 12 && it->pic == first_picture.pic);
 }
 
 // A scan starts with nothing listed, so the last scan's pilots hide none of this one's.
@@ -497,6 +526,7 @@ static void candidates_of_a_scan_in_bursts() {
 
 int main() {
   pilots_seen_again();
+  pilots_keep_best_picture_and_measurement();
   pilots_a_scan_starts_empty();
   pilots_a_copy_is_not_another_pilot();
   pilots_close_together();

@@ -59,6 +59,7 @@ class MenuScreenshotTest {
         override fun onView() {}
         override fun onPicture() {}
         override fun onSignal() {}
+        override fun onVideoPreviewChanged() {}
         override fun onPeek(on: Boolean) { peeking = on }
         override fun onStatusAction() {}
         override fun onClose() {}

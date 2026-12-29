@@ -63,6 +63,8 @@ enum class InfoDetail(val label: Int) {
     NONE(R.string.info_detail_none), MINIMAL(R.string.info_detail_minimal), FULL(R.string.info_detail_full)
 }
 
+enum class VideoPreview { OFF, ON }
+
 /**
  * The sample rate a watch runs at, in the Signal tab's order, [label] its choice there: the radio's [rateSel] and
  * whether a watch at 40 MS/s [fallsBack] to 20 when it keeps dropping out (native Radio::set_watch_rate). Auto is 40
@@ -106,6 +108,14 @@ class Settings(private val prefs: SharedPreferences) {
     var dvrKeepGb by pref("dvr_keep_gb", 0)                  // the clips kept to this many GB, the oldest deleted (0: all)
     val dvrKeepBytes get() = keepBytes(dvrKeepGb)
     var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
+    // New installs default to discovery; preserve Off and migrate the older ONCE/CONTINUOUS modes to On.
+    var videoPreview by Pref(
+        when (prefs.getString("video_preview", null)) {
+            "OFF" -> VideoPreview.OFF
+            "ON", "ONCE", "CONTINUOUS", null -> VideoPreview.ON
+            else -> VideoPreview.ON
+        }
+    ) { putString("video_preview", it.name) }
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9
     var hdzWide by pref("hdz_wide", false)                   // an HDZero picture's, as its VTX last said it

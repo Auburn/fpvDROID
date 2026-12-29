@@ -412,6 +412,9 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.clipDone = null
         fake.hdzStd = FakeEngine.Std("HDZero 540p90 crop", 90.0)
         fake.finishScan(emptyList())
+        // Manual Scan keeps running until a channel is explicitly selected.
+        showTab("Channel")
+        click(tile("F2"))
         showTab("DVR")
         click(control(R.string.dvr_auto_record))
         advance(1500)

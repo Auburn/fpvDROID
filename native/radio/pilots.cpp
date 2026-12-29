@@ -15,8 +15,19 @@ void Pilots::merge(const std::vector<Pilot> &found) {
     const auto it = std::find_if(_list.begin(), _list.end(),
                                  [&](const Pilot &p) { return p.kind == f.kind && std::fabs(p.mhz - f.mhz) < kSameMhz; });
     if (it == _list.end()) _list.push_back(f);
-    else if (f.snr_db >= it->snr_db - kWeakerDb) *it = f;
-    else it->seen_ms = f.seen_ms;  // still there, measured better before
+    else if (f.snr_db >= it->snr_db - kWeakerDb) {
+      // The best measurement and the best picture are independent: a later step can see the same VTX
+      // without completing a frame. Keep the old picture in that case, but accept a new one when present.
+      const auto picture = f.pic ? f.pic : it->pic;
+      const uint64_t picture_id = f.pic ? f.pic_id : it->pic_id;
+      *it = f;
+      it->pic = picture;
+      it->pic_id = picture_id;
+    } else {
+      it->seen_ms = f.seen_ms;  // still there, measured better before
+      // A weaker step may be the first one whose capture completes a frame.
+      if (!it->pic && f.pic) it->pic = f.pic, it->pic_id = f.pic_id;
+    }
   }
   std::stable_sort(_list.begin(), _list.end(), [](const Pilot &a, const Pilot &b) { return a.snr_db > b.snr_db; });
 }

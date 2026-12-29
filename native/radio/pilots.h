@@ -1,6 +1,7 @@
 // fpvDROID radio: the pilots a scan finds, less a strong transmitter's copy, and the one it watches after.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,8 @@ struct Pilot {
   float evm_db = 0;      // HDZero: the decoder's constellation error at the scan's lock test (more negative: cleaner)
   hdz::Band band = hdz::Band::Wide;  // HDZero: its band (the narrow is 540p60's: dsp/hdz/band.h)
   int64_t seen_ms = 0;   // steady-clock ms of its last sighting (the status's age_s)
+  uint64_t pic_id = 0;    // the scan snapshot's ID (0: no frame)
+  std::shared_ptr<const std::vector<uint8_t>> pic;  // 240 x 180 RGBA, held while this pilot is listed
 };
 
 // A pilot to watch: where, and as what.

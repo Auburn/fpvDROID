@@ -4,13 +4,17 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import android.widget.TextView
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
@@ -67,6 +71,16 @@ class ChannelTile(ctx: Context) : View(ctx) {
     private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.MEDIUM; textSize = sp(19f) }
     private val freq = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.REGULAR; textSize = sp(11.5f) }
     private val box = RectF()
+    private val nameBox = RectF()
+    private val freqBox = RectF()
+    private val barsBox = RectF()
+    private val clipPath = Path()
+    private val imageSrc = Rect()
+    private val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var _snapshot: Bitmap? = null
+    var snapshot: Bitmap?
+        get() = _snapshot
+        set(v) { if (_snapshot !== v) { _snapshot = v; updateLabelTextSizes(); invalidate() } }
     private var sel = 0f
     private var anim: ValueAnimator? = null
 
@@ -93,6 +107,21 @@ class ChannelTile(ctx: Context) : View(ctx) {
 
     init { isClickable = true; isFocusable = true }
 
+    private fun updateLabelTextSizes() {
+        if (_snapshot == null) {
+            name.textSize = sp(19f)
+            freq.textSize = sp(11.5f)
+        } else {
+            name.textSize = min(sp(16f), height * 0.32f)
+            freq.textSize = min(sp(11.5f), height * 0.25f)
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateLabelTextSizes()
+    }
+
     /** For a screen reader: "R4, 5769 megahertz", and what the mark says. */
     private fun describe() {
         val name = channel?.let { context.getString(R.string.a11y_channel, it.name, it.mhz) }
@@ -112,23 +141,70 @@ class ChannelTile(ctx: Context) : View(ctx) {
         val r = dp(14f)
         val inset = dp(0.75f)
         box.set(inset, inset, width - inset, height - inset)
+
+        // Transparent channel surface: the live FPV image remains visible behind the picker.
         paint.style = Paint.Style.FILL
-        paint.color = Skin.mix(if (isPressed) Skin.FILL_STRONG else Skin.FILL, Color.argb(235, 255, 255, 255), sel)
+        paint.color = if (isPressed) Color.argb(28, 255, 255, 255) else Color.TRANSPARENT
         c.drawRoundRect(box, r, r, paint)
+
+        val bitmap = _snapshot
+        if (bitmap != null) {
+            c.save()
+            clipPath.reset()
+            clipPath.addRoundRect(box, r, r, Path.Direction.CW)
+            c.clipPath(clipPath)
+            image.alpha = if (sel > 0.5f) 155 else 235
+            val destinationAspect = box.width() / box.height().coerceAtLeast(1f)
+            val sourceAspect = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
+            if (sourceAspect > destinationAspect) {
+                val cropWidth = (bitmap.height * destinationAspect).toInt().coerceIn(1, bitmap.width)
+                val leftCrop = (bitmap.width - cropWidth) / 2
+                imageSrc.set(leftCrop, 0, leftCrop + cropWidth, bitmap.height)
+            } else {
+                val cropHeight = (bitmap.width / destinationAspect).toInt().coerceIn(1, bitmap.height)
+                val topCrop = (bitmap.height - cropHeight) / 2
+                imageSrc.set(0, topCrop, bitmap.width, topCrop + cropHeight)
+            }
+            c.drawBitmap(bitmap, imageSrc, box, image)
+            paint.color = Color.argb(48, 0, 0, 0)
+            c.drawRoundRect(box, r, r, paint)
+            c.restore()
+        }
+
+        val left = if (bitmap != null) dp(8f) else dp(14f)
+        val nameBaseline = if (bitmap != null) height * 0.38f else height / 2f + dp(1f)
+        val freqBaseline = if (bitmap != null) height * 0.82f else height / 2f + dp(17f)
+        name.color = Color.WHITE
+        freq.color = Color.WHITE
+        val nameMetrics = name.fontMetrics
+        val freqMetrics = freq.fontMetrics
+        val nameRight = left + name.measureText(ch.name) + dp(26f)
+        nameBox.set(left - dp(3f), max(0f, nameBaseline + nameMetrics.ascent - dp(3f)),
+            min(width - dp(3f), nameRight), min(height.toFloat(), nameBaseline + nameMetrics.descent + dp(3f)))
+        val freqText = "${ch.mhz}"
+        freqBox.set(left - dp(3f), max(0f, freqBaseline + freqMetrics.ascent - dp(3f)),
+            min(width - dp(3f), left + freq.measureText(freqText) + dp(5f)),
+            min(height.toFloat(), freqBaseline + freqMetrics.descent + dp(3f)))
+        paint.color = Color.argb(155, 8, 11, 15)
+        c.drawRoundRect(nameBox, dp(5f), dp(5f), paint)
+        c.drawRoundRect(freqBox, dp(5f), dp(5f), paint)
+        c.drawText(ch.name, left, nameBaseline, name)
+        drawMark(c, paint, rating, left + name.measureText(ch.name) + dp(13f),
+            nameBaseline - name.textSize * 0.36f, dp(11f))
+        c.drawText(freqText, left, freqBaseline, freq)
+
+        val barsRight = width - dp(13f)
+        val barsBottom = if (bitmap != null) height - dp(13f) else height / 2f + dp(8f)
+        barsBox.set(barsRight - dp(28f), barsBottom - dp(19f), barsRight + dp(6f), barsBottom + dp(5f))
+        paint.color = Color.argb(155, 8, 11, 15)
+        c.drawRoundRect(barsBox, dp(7f), dp(7f), paint)
+        drawBars(c, paint, barsRight, barsBottom, dp(3.2f), bars,
+            Skin.ACCENT, Skin.FILL_STRONG)
+
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
         paint.color = Skin.mix(Skin.STROKE, Color.TRANSPARENT, sel)
         c.drawRoundRect(box, r, r, paint)
-        paint.style = Paint.Style.FILL
-        val left = dp(14f)
-        name.color = Skin.mix(Skin.TEXT, Skin.ON_LIGHT, sel)
-        freq.color = Skin.mix(Skin.TEXT_2, Color.argb(170, 16, 18, 22), sel)
-        val mid = height / 2f
-        c.drawText(ch.name, left, mid + dp(1f), name)
-        drawMark(c, paint, rating, left + name.measureText(ch.name) + dp(13f), mid + dp(1f) - name.textSize * 0.36f, dp(11f), sel)
-        c.drawText("${ch.mhz}", left, mid + dp(17f), freq)
-        drawBars(c, paint, width - dp(13f), mid + dp(8f), dp(3.2f), bars,
-            Skin.mix(Skin.ACCENT, Skin.ACCENT_ON_LIGHT, sel), Skin.mix(Skin.FILL_STRONG, Color.argb(50, 0, 0, 0), sel))
     }
 
     override fun drawableStateChanged() {

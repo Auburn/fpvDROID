@@ -1,6 +1,7 @@
 package com.fpvdroid.app
 
 import android.os.SystemClock
+import android.graphics.Bitmap
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -42,7 +43,9 @@ internal class ChannelPage(
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val scanButton = PillButton(ctx, str(R.string.scan)).apply { setOnClickListener { on.onScan() } }
+    private val scanButton = PillButton(ctx, str(R.string.scan)).apply {
+        setOnClickListener { if (state.scanning && state.scanCanStop) on.onStopScan() else on.onScan() }
+    }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
@@ -129,6 +132,7 @@ internal class ChannelPage(
             tile.channel = ch
             tile.chosen = ch?.mhz == s.channelMhz
             tile.bars = ch?.let { barsOn(it) } ?: 0
+            tile.snapshot = ch?.let { snapshotOn(it) }
         }
         // a row with no channel goes, and the rows left share the height (fit)
         for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
@@ -143,7 +147,7 @@ internal class ChannelPage(
             val ch = tile.channel ?: continue
             val way = InTheWay.on(ch.mhz, s.hdzero, state.tunesBeside, heard.orEmpty())
             tile.rating = InTheWay.rating(way)
-            if (tile.chosen && way != null) words = wordsOf(way, ch)
+            if ((tile.chosen || state.scanAnchorMhz == ch.mhz) && way != null) words = wordsOf(way, ch)
         }
         bestLabel.say(str(if (heard == null) R.string.channel_best_adapter else R.string.channel_best))
         takenLabel.visibility = if (tiles.any { it.channel != null && it.rating == Rating.TAKEN }) View.VISIBLE else View.GONE
@@ -156,16 +160,29 @@ internal class ChannelPage(
         InTheWay.BlindSpot -> str(if (s.hdzero) R.string.channel_blind_spot_hdzero else R.string.channel_blind_spot, ch.name)
     }
 
-    private fun barsOn(ch: Channel): Int {
-        val f = state.found.filter { abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }.maxByOrNull { it.snrDb } ?: return 0
-        return barsFor(f.snrDb).coerceAtLeast(1)
-    }
+    /** A tile only shows the scan result for its selected video system; shared RF frequencies are not interchangeable. */
+    private fun foundOn(ch: Channel): Found? =
+        state.found.asSequence()
+            .filter { it.hdz == s.hdzero && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
+            .maxByOrNull { it.snrDb }
+
+    // A stronger detection without a decoded frame must not hide a usable snapshot from another pilot
+    // on the same channel and system.
+    private fun snapshotOn(ch: Channel): Bitmap? =
+        state.found.asSequence()
+            .filter { it.hdz == s.hdzero && it.snapshot != null && abs(it.mhz - ch.mhz) < Channels.SAME_CHANNEL_MHZ }
+            .maxByOrNull { it.snrDb }?.snapshot
+            ?: state.scanSnapshots[s.hdzero to ch.mhz.toDouble()]
+
+    private fun barsOn(ch: Channel): Int = foundOn(ch)?.let { barsFor(it.snrDb).coerceAtLeast(1) } ?: 0
 
     fun render(st: MenuState) {
         state = st
         st.spectrum?.let { lastSweep.note(it, SystemClock.elapsedRealtime()) }   // (there only while the Spectrum tab shows)
-        scanButton.isEnabled = st.radioReady && !st.scanning
-        scanButton.say(str(if (st.scanning) R.string.scan_running else R.string.scan))
+        scanButton.isEnabled = st.radioReady && (!st.scanning || st.scanCanStop)
+        scanButton.say(str(if (st.scanning) {
+            if (st.scanCanStop) R.string.scan_stop else R.string.scan_running
+        } else R.string.scan))
         scanText.sayOrGo(when {
             st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
@@ -176,7 +193,11 @@ internal class ChannelPage(
         if (st.found != foundShown) {
             foundShown = st.found
             showFound(st.found)
-            for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
+        }
+        // Snapshots arrive asynchronously and are intentionally excluded from Found equality.
+        for (tile in tiles) {
+            tile.bars = tile.channel?.let { barsOn(it) } ?: 0
+            tile.snapshot = tile.channel?.let { snapshotOn(it) }
         }
         showMarks()
     }

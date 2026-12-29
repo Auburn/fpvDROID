@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -232,6 +233,8 @@ public:
   };
   Status status();
   std::string status_json() { return status().json(); }
+  // The scan's 240 x 180 RGBA picture by stable ID, retained across scan passes in a bounded cache.
+  std::vector<uint8_t> snapshot(uint64_t id);
   // The band picture over lo..hi, for the spectrum page (polled while it is shown); as text:
   //   {"first_mhz", "bin_mhz", "db": [dB over the noise floor, null where nothing has been seen],
   //    "carriers": [{"mhz", "width", "snr", "kind"}], "at_mhz": the step being taken now (0: not sweeping or scanning),
@@ -315,13 +318,15 @@ private:
   void scan_step_done();
   void finish_scan();
   bool scan_progress(const std::vector<Pilot> &found);
-  static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
+  Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc, std::vector<uint8_t> snapshot = {});
   // The scan's last part, once its plan is done: places tuned to one by one, each a step, and each looked at by itself.
   // HDZero's channels (hdz_scan.h), or on a USB 2 link, which has no HDZero, the signals the plan saw (ScanCandidates).
   struct ScanTry {
     double hz;
     // the pilot there, if there is one: x the step's capture, the hardware centre on centre_hz
     std::function<std::optional<Pilot>(const std::vector<cf> &x, double centre_hz)> look;
+    // HDZero: after a short lock check, extend only a locked channel that has not delivered a frame.
+    bool extend_for_picture = false;
   };
   std::vector<ScanTry> hdz_scan_tries();
   std::vector<ScanTry> folded_scan_tries();
@@ -374,6 +379,9 @@ private:
   double _usb2_mb_s = 0;     // what a USB 2 link carries, as open() measured it (0: USB 3, or not measured)
   Recording _rec;  // record(): the DSP thread hands it the banks, the request is for any thread
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
+  // Snapshot lookup outlives a scan pass: Android fetches pictures asynchronously, after the next pass may begin.
+  std::map<uint64_t, std::shared_ptr<const std::vector<uint8_t>>> _scan_pictures;  // bounded to the last 64 IDs
+  uint64_t _next_pic_id = 1;  // DSP thread's alone; IDs are never reused during this radio's life
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
   bool _superspeed = false, _open = false;

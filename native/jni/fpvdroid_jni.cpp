@@ -22,6 +22,7 @@
 #include "dvr.h"
 #include "log.h"
 #include "radio.h"
+#include "../radio/scan_picture.h"
 #include "screen.h"
 #include "test_card.h"
 #include "usbmode.h"
@@ -349,6 +350,21 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setOsd(JNIEnv *, jclass, jbo
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass, jboolean on) {
   if (g_radio) g_radio->set_hdz_hide(on);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_fpvdroid_app_Native_snapshot(JNIEnv *env, jclass, jlong id) {
+  // The snapshot worker may overlap adapter removal; keep g_radio alive until the copy has completed.
+  std::lock_guard<std::mutex> l(g_api);
+  if (!g_radio) return nullptr;
+  const std::vector<uint8_t> px = g_radio->snapshot(static_cast<uint64_t>(id));
+  if (px.empty()) return nullptr;
+  std::vector<uint8_t> framed(kScanPictureHeaderBytes + px.size());
+  const std::uint32_t dimensions[2] = {kScanPictureWidth, kScanPictureHeight};
+  std::memcpy(framed.data(), dimensions, kScanPictureHeaderBytes);
+  std::memcpy(framed.data() + kScanPictureHeaderBytes, px.data(), px.size());
+  jbyteArray out = env->NewByteArray(static_cast<jsize>(framed.size()));
+  if (out) env->SetByteArrayRegion(out, 0, static_cast<jsize>(framed.size()), reinterpret_cast<const jbyte *>(framed.data()));
+  return out;
 }
 
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {

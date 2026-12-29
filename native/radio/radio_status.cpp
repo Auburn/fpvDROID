@@ -128,7 +128,7 @@ std::string Radio::Status::json() const {
     o << (i ? "," : "") << "{\"mhz\":" << num(p.mhz) << ",\"kind\":\"" << kind_name(p.kind)
       << "\",\"name\":" << jstr(p.name) << ",\"std\":" << jstr(p.std_name) << ",\"snr\":" << num(p.snr_db);
     if (p.kind == Kind::Hdz) o << ",\"evm\":" << num(p.evm_db);
-    o << ",\"age_s\":" << (at_ms - p.seen_ms) / 1000 << "}";
+    o << ",\"pic\":" << p.pic_id << ",\"age_s\":" << (at_ms - p.seen_ms) / 1000 << "}";
   }
   o << "]}";
   return o.str();
