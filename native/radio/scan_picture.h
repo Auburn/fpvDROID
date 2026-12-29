@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace kp {
-constexpr uint32_t kScanPictureWidth = 240;
-constexpr uint32_t kScanPictureHeight = 180;
-constexpr size_t kScanPictureHeaderBytes = 2 * sizeof(uint32_t);
+constexpr std::uint32_t kScanPictureWidth = 240;
+constexpr std::uint32_t kScanPictureHeight = 180;
+constexpr std::size_t kScanPictureHeaderBytes = 2 * sizeof(std::uint32_t);
 }  // namespace kp
