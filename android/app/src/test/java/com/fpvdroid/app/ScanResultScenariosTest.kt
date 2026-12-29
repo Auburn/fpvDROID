@@ -17,48 +17,68 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class ScanResultScenariosTest : MenuScenarioSteps() {
+    @Test
+    fun scanSnapshotIsFetchedLazilyOnChannelTabAndBoundToItsTile() {
+        fake.snapshotBytes = ByteArray(240 * 180 * 4).also { pixels ->
+            for (i in 3 until pixels.size step 4) pixels[i] = 0xff.toByte()
+        }
+        plug(adapter(), broadcast = false)
+        launch()
+        showTab(R.string.tab_spectrum)
+        advance(300)
+        assertEquals("do not fetch tile images while another tab is visible", 0, fake.count("snapshot"))
+
+        // Return to Channel before the scan result arrives; the snapshot request is lazy and tab-scoped.
+        showTab(R.string.tab_channel)
+        fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 42L)))
+        advance(300)
+        waitUntil("the scan snapshot is loaded") { tile("R4").snapshot != null }
+        assertEquals(listOf(call("snapshot", 42L)), fake.calls("snapshot"))
+        assertTrue("the matching channel tile owns the loaded snapshot", tile("R4").snapshot != null)
+    }
+
     // ------------------------------------------------------------------------------------------ stale scan results
     @Test
-    fun secondScanThatSeesNothingNewShowsNoChipsSaysSoAndTunesTheNominalFrequency() {
+    fun discoveryKeepsResultsUntilSelectionAndManualScanCanReplaceThem() {
         plug(adapter(), broadcast = false)
         launch()
         assertEquals(listOf(call("scan", 0.0)), fake.calls("scan"))
         advance(300)
         fake.finishScan(listOf(Pilot(5769.2, "R4", 31.0), Pilot(5760.4, "F2", 12.0)))
         advance(300)
-        assertEquals(5769, savedSettings().channelMhz)
+        assertEquals("automatic discovery does not choose a channel", 0, savedSettings().channelMhz)
         assertEquals(setOf("R4", "F2"), chips().toSet())
         assertTrue("bars on R4", tile("R4").bars > 0)
-        // while that scan's result stands, the channel is tuned where its transmitter was measured
-        layOut()
+        // A result chip explicitly selects the measured transmitter frequency.
+        val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "R4" }
         fake.clearCalls()
-        click(tile("R4"))
+        click(chip)
+        assertEquals(5769, savedSettings().channelMhz)
         assertEquals(listOf(call("watch", 5769.2e6, true)), fake.calls("watch"))
 
-        advance(10_000)   // the pilots age: the radio last saw them 10 s ago
+        // Manual Scan clears that selection; an empty pass leaves the picker scanning with no stale chips.
         fake.clearCalls()
         click(pill(R.string.scan))
-        assertEquals(1, fake.count("scan"))
-        advance(1000)
-        fake.finishScan(emptyList())   // nothing new
+        assertEquals(0, savedSettings().channelMhz)
+        assertEquals(listOf(call("scan", 0.0)), fake.calls("scan"))
+        fake.finishScan(emptyList())
         advance(300)
-        assertEquals("no chips after a scan that saw nothing", emptyList<String>(), chips())
-        // the radio is back on the saved channel, looking: the status still says what the scan came to
-        assertTrue("status should say the scan found no video: '$headline' / '$detail'", detail.contains("found no video"))
+        assertTrue("manual scan continues", fake.mode == "scan")
+        assertEquals(emptyList<String>(), chips())
         assertEquals("no bars on R4", 0, tile("R4").bars)
 
         fake.clearCalls()
         layOut()
         click(tile("R4"))
-        assertEquals("the nominal frequency, not the old transmitter's", listOf(call("watch", 5769e6, true)), fake.calls("watch"))
+        assertEquals("the nominal frequency after an empty scan", listOf(call("watch", 5769e6, true)), fake.calls("watch"))
     }
 
     // ------------------------------------------------------------------------------------------ a scan cut short
     @Test
-    fun scanCutShortByALongAbsenceRunsWhenTheRadioIsBackAndNotAgainAfterAShortTrip() {
+    fun manualScanResumesAfterBackgroundAndStopsOnlyAfterAChannelIsSelected() {
         running()
         click(pill(R.string.scan))
-        assertEquals(listOf(call("scan", f2)), fake.calls("scan"))
+        assertEquals(listOf(call("scan", 0.0)), fake.calls("scan"))
         advance(300)
         controller.pause().stop()
         settle()
@@ -69,11 +89,14 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         controller.restart().resume()
         waitUntil("the radio up again") { link.state == State.RUNNING }
         settle()
-        assertEquals("the owed scan runs", listOf(call("scan", f2)), fake.calls("scan"))
+        assertEquals("the owed scan runs", listOf(call("scan", 0.0)), fake.calls("scan"))
         advance(300)
         fake.finishScan(emptyList())
         advance(300)
+        assertTrue("manual discovery keeps scanning", fake.mode == "scan")
 
+        // Selecting a channel ends the manual scan and clears the owed work.
+        click(tile("F2"))
         fake.clearCalls()
         controller.pause().stop()
         settle()
@@ -81,23 +104,26 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         controller.restart().resume()
         settle()
         advance(500)
-        assertEquals("no scan is owed any more", 0, fake.count("scan"))
+        assertEquals("no scan is owed after selection", 0, fake.count("scan"))
         assertEquals(listOf(call("watch", f2, true)), fake.calls("watch"))
     }
 
     // ------------------------------------------------------------------------------------------ off-grid transmitter
     @Test
-    fun offGridTransmitterIsSavedShownAndTunedByItsOwnFrequency() {
+    fun offGridTransmitterCanBeSelectedByItsOwnFrequency() {
         plug(adapter(), broadcast = false)
         launch()
         advance(300)
         fake.finishScan(listOf(Pilot(5653.0, "R1", 30.0)))   // 5 MHz below R1 (5658): on no channel
         advance(300)
-        assertEquals(5653, savedSettings().channelMhz)
+        assertEquals("automatic discovery does not auto-select", 0, savedSettings().channelMhz)
         assertFalse("R1 is not chosen", tile("R1").chosen)
         assertTrue("no tile is chosen", views(menu).filterIsInstance<ChannelTile>().none { it.chosen })
         assertEquals(listOf("5653"), chips())
 
+        val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "5653" }
+        click(chip)
+        assertEquals(5653, savedSettings().channelMhz)
         controller.pause().stop().destroy()
         settle()
         fake.clearCalls()
