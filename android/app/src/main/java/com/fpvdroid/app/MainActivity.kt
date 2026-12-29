@@ -551,6 +551,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         scanOnReturn = false
         settings.channelMhz = 0
         found = emptyList()
+        menu.syncChannel()
         showChannel()
         manualScanRequested = true
         startScan(automaticPreview = false)
