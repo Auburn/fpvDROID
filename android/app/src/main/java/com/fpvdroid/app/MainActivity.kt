@@ -703,7 +703,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             !foreground -> {   // it came up with nobody watching: wait, and on return tune, or scan if this is the first run
                 engine.idle()
                 mode = Mode.IDLE
-                    scanOnReturn = settings.channelMhz <= 0
+                scanOnReturn = settings.channelMhz <= 0
             }
             // a scan cut short before the adapter was let go, the Spectrum tab waiting for the radio, the channel;
             // on the first run, a scan to find something to show
@@ -777,7 +777,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 snapshot = scanPictures[pilot.picId] ?: scanSnapshots[snapshotKey(pilot.mhz, pilot.hdz)]
             } }
         found = if (manualScanRequested || previewScanInProgress) mergeFound(found, currentFound) else currentFound
-        if (menu.isOpen && menu.tab == Tab.CHANNEL)
+        if (menu.showsChannel)
             found.asSequence().map { it.picId }.filter { it != 0L }.distinct().forEach(::requestSnapshot)
         val liveIds = st.pilots.mapNotNull { it.picId.takeIf { id -> id != 0L } }.toSet()
         for (id in scanPictures.keys.filter { it !in liveIds }) scanPictures.remove(id)
@@ -896,7 +896,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                         snapshotIdByChannel.remove(eldest)
                     }
                     found.filter { snapshotKey(it.mhz, it.hdz) == channelKey }.forEach { it.snapshot = bitmap }
-                    if (::menu.isInitialized && menu.isOpen && menu.tab == Tab.CHANNEL) refresh()
+                    if (::menu.isInitialized && menu.showsChannel) refresh()
                 }
             }
         }
