@@ -365,7 +365,13 @@ VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const
   fe.feed(x, n);
   const DecoderStats s = fe.stats();
   VideoCheck r;
-  r.video = s.acquisitions > 0 && s.lines > 200 && s.lock_recent > 0.6f;
+  // A line-lock alone is not enough to call a scan candidate a video transmitter: a strong
+  // out-of-channel spur can acquire a plausible horizontal grid for a short stretch. Scan
+  // callers request a snapshot, so require the decoder to have completed at least one whole
+  // frame before accepting that candidate. This also guarantees that an accepted scan result
+  // has an image belonging to the exact IQ capture/frequency being tested.
+  const bool complete_picture = s.frames > 0 && (!snapshot || !full.empty());
+  r.video = s.acquisitions > 0 && s.lines > 200 && s.lock_recent > 0.6f && complete_picture;
   r.std_name = s.std_name;
   r.lock = s.lock_recent;
   r.depth_mhz = s.blank - s.tip;
