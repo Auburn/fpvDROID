@@ -34,6 +34,7 @@
 #include "osd_draw.h"
 #include "resample.h"
 #include "select.h"
+#include "scan_picture.h"
 #include "tables.h"
 
 // The transmitter's carriers are where the decoder looks for them: no picture cell on a pilot (continual, or the
@@ -1579,7 +1580,7 @@ static void the_scans_try() {
   std::vector<uint8_t> snapshot;
   const std::optional<Pilot> p = try_hdz({{"R5", 5806e6}, 28.f}, capture(1e6, 30), 5805e6, 1234, &snapshot);
   CHECK(p && p->kind == Kind::Hdz && p->mhz == 5806 && p->name == "R5" && p->std_name == "HDZero");
-  CHECK(p && p->pic && p->pic->size() == 240u * 180u * 4u && snapshot.empty());
+  CHECK(p && p->pic && p->pic->size() == static_cast<size_t>(kScanPictureWidth) * kScanPictureHeight * 4u && snapshot.empty());
   CHECK(p && p->snr_db == 28 && p->evm_db < -20 && p->seen_ms == 1234);
   if (g_verbose && p) std::printf("scan try: R5 evm %.1f dB\n", p->evm_db);
   // the same VTX in the step tuned for F4 (5800 MHz): 6 MHz off the channel tried
