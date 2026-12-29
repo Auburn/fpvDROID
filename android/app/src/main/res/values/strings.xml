@@ -64,6 +64,7 @@
     <string name="picker_band">Band</string>
     <string name="picker_hdzero_band">HDZero band</string>
     <string name="scan">Scan</string>
+    <string name="scan_stop">Stop</string>
     <string name="scan_running">Scanning</string>
     <!-- beside Scan while it runs: "12 of 48" -->
     <string name="scan_progress">%1$d of %2$d</string>
