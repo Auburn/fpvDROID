@@ -498,6 +498,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         sweepOn = false   // a channel picked on the Spectrum tab: the picture it was looking for
         showChannel()
         tune(fresh = true)
+        refresh()   // reflect the selected channel immediately; do not leave the manual-scan status on screen
     }
 
     override fun onSweep(on: Boolean) {
