@@ -56,6 +56,8 @@ data class MenuState(
     val scanCanStop: Boolean = false,
     val scanStep: Int = 0,
     val scanSteps: Int = 0,
+    /** The last tuned channel, retained as visual context while manual discovery clears the saved selection. */
+    val scanAnchorMhz: Int = 0,
     val found: List<Found> = emptyList(),
     /** Last successfully decoded scan image for each (HDZero, nominal channel MHz), retained across scan passes. */
     val scanSnapshots: Map<Pair<Boolean, Double>, Bitmap> = emptyMap(),

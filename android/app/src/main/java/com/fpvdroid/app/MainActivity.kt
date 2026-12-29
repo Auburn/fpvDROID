@@ -114,6 +114,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
     private var scanOnReturn = false       // a scan is owed: the first one, or one the background cut short
     private var scanStartedAt = 0L         // when the last scan began (elapsedRealtime); 0: none this session
+    private var scanAnchorMhz = 0          // the channel the radio was on when manual discovery began
     private var statusBroken = false
     /**
      * The Spectrum tab wants the radio sweeping: from when it is opened (or Sweep is pressed) until a channel is
@@ -491,6 +492,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- MenuView.Listener
     override fun onTune() {
+        scanAnchorMhz = 0
         manualScanRequested = false
         previewScanInProgress = false
         sweepOn = false   // a channel picked on the Spectrum tab: the picture it was looking for
@@ -562,6 +564,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        scanAnchorMhz = settings.channelMhz
         scanOnReturn = false
         settings.channelMhz = 0
         found = emptyList()
@@ -759,7 +762,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (st.tone == Tone.WARN || st.tone == Tone.ERROR)
             st.copy(stats = listOf(st.detail, link.cause).filter { it.isNotEmpty() }.joinToString("\n"))
         else st
-    }.copy(tunesBeside = settings.tunesBeside)
+    }.copy(tunesBeside = settings.tunesBeside, scanAnchorMhz = scanAnchorMhz)
 
     private fun radioState(): MenuState {
         // a status that is not JSON at all (cut short, or something else) must not take the app down with it
@@ -844,7 +847,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (info == null) figures.clear()
         val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanCanStop = manualScanRequested,
             scanStep = st.scanStep,
-            scanSteps = st.scanSteps, found = found, scanSnapshots = scanSnapshots.toMap(),
+            scanSteps = st.scanSteps, found = found, scanSnapshots = scanSnapshots.toMap(), scanAnchorMhz = scanAnchorMhz,
             scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
             videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info, tunesBeside = st.tunesBeside)

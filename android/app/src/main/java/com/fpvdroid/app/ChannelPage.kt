@@ -147,7 +147,7 @@ internal class ChannelPage(
             val ch = tile.channel ?: continue
             val way = InTheWay.on(ch.mhz, s.hdzero, state.tunesBeside, heard.orEmpty())
             tile.rating = InTheWay.rating(way)
-            if (tile.chosen && way != null) words = wordsOf(way, ch)
+            if ((tile.chosen || state.scanAnchorMhz == ch.mhz) && way != null) words = wordsOf(way, ch)
         }
         bestLabel.say(str(if (heard == null) R.string.channel_best_adapter else R.string.channel_best))
         takenLabel.visibility = if (tiles.any { it.channel != null && it.rating == Rating.TAKEN }) View.VISIBLE else View.GONE
