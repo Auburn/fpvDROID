@@ -90,6 +90,7 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 57L)))
         advance(300)
         waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
+        showTab(R.string.tab_channel)
 
         click(pill(R.string.scan))
         assertTrue("manual scan started", fake.mode == "scan")
@@ -110,6 +111,7 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         fake.finishScan(listOf(Pilot(5769.0, "R4", 31.0, picId = 61L)))
         advance(300)
         waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
+        showTab(R.string.tab_channel)
 
         click(pill(R.string.scan))
         assertTrue("manual scan started", fake.mode == "scan")
