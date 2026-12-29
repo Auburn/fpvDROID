@@ -190,6 +190,8 @@
     <string name="hdzero_hide_detail">Corrupted video blocks are repaired to fit the picture around them, or show the previous frame. Off saves processing</string>
 
     <!-- ======================================================================== Signal tab -->
+    <string name="video_preview">Video Preview</string>
+    <string name="video_preview_detail">When on, scan all channels until you select one. The live feed then appears in the preview; decoded snapshots stay in their channel squares</string>
     <string name="sample_rate">SDR sample rate MS/s</string>
     <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
