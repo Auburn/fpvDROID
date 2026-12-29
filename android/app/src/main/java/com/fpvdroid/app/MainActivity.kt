@@ -704,7 +704,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 engine.idle()
                 mode = Mode.IDLE
                     scanOnReturn = settings.channelMhz <= 0
-                scanOnReturnIsPreview = settings.videoPreview == VideoPreview.ON && settings.channelMhz <= 0
             }
             // a scan cut short before the adapter was let go, the Spectrum tab waiting for the radio, the channel;
             // on the first run, a scan to find something to show
