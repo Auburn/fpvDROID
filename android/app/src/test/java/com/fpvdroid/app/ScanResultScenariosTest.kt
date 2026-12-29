@@ -92,7 +92,7 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
         showTab(R.string.tab_channel)
 
-        click(pill(R.string.scan))
+        activity.onScan()
         assertTrue("manual scan started", fake.mode == "scan")
         activity.onUsbCheck()
         assertTrue("USB stream test takes over the radio", fake.mode == "test")
@@ -113,7 +113,7 @@ class ScanResultScenariosTest : MenuScenarioSteps() {
         waitUntil("the scan still is loaded") { tile("R4").snapshot != null }
         showTab(R.string.tab_channel)
 
-        click(pill(R.string.scan))
+        activity.onScan()
         assertTrue("manual scan started", fake.mode == "scan")
         controller.pause().stop()
         settle()
