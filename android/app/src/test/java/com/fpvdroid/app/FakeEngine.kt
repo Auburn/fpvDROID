@@ -5,6 +5,8 @@ import android.os.ParcelFileDescriptor
 import android.view.Surface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -500,7 +502,9 @@ class FakeEngine : Engine, Recorder {
     override fun latency(): String = latencyJson
     @Synchronized override fun snapshot(id: Long): ByteArray? {
         rec("snapshot", id)
-        return snapshotBytes?.copyOf()
+        val pixels = snapshotBytes ?: return null
+        return ByteBuffer.allocate(8 + pixels.size).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(240).putInt(180).put(pixels).array()
     }
     @Synchronized override fun testCard(on: Boolean) = rec("testCard", on)
     @Synchronized override fun log(msg: String) = rec("log", msg)
