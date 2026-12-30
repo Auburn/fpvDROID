@@ -48,9 +48,13 @@ if(FPVDROID_RADIO)
     set(WSDR_FW_PREBUILT ${KP_FIRMWARE_KEPT})
     kp_firmware_is_current()
   endif()
+  # wifi-sdr also drives MediaTek's cards, on by itself on Linux and Android: other adapters than the app's, and a second
+  # driver in the program for nothing
+  set(WSDR_MT7921U OFF CACHE BOOL "" FORCE)
   add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
   if(WIN32)
     target_compile_definitions(devourer PUBLIC NOMINMAX)  # libusb.h includes windows.h
+    target_compile_definitions(wsdrcore PRIVATE _USE_MATH_DEFINES)  # M_PI
   endif()
   if(WIN32 OR APPLE)  # wifi-sdr's own recordings, in Linux's calls: the radio has its own (radio/recording.cpp)
     set_source_files_properties(${FPVDROID_ROOT}/third_party/wifi-sdr/src/recording.cpp TARGET_DIRECTORY wsdrcore

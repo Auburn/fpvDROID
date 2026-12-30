@@ -10,8 +10,8 @@ FetchContent_Declare(sdl3  # zlib
 FetchContent_Declare(imgui  # MIT
   URL https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1.tar.gz
   URL_HASH SHA256=ab054563b427b32d3096a1bd975813d355aaabecfeb537f13cfda9d1dedfe2af)
-# LGPL-2.1-or-later. Not third_party/libusb (1.0.29), which is what the phones run: 1.0.30 brings RAW_IO to WinUSB,
-# without which 40 MS/s does not hold there, and hotplug on Windows.
+# LGPL-2.1-or-later. The version third_party/libusb has for the phones, which a checkout for the desktop app does without.
+# Nothing older: 1.0.30 brought RAW_IO to WinUSB, without which 40 MS/s does not hold there, and hotplug on Windows.
 FetchContent_Declare(libusb
   URL https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
   URL_HASH SHA256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf)
@@ -58,7 +58,6 @@ endif()
 set(KP_LIBUSB ${libusb_SOURCE_DIR})
 include(${FPVDROID_ROOT}/native/cmake/libusb.cmake)
 if(WIN32)
-  target_compile_definitions(usb-1.0-static PRIVATE LIBUSB_WINDOWS_HOTPLUG)
   # the thread every finished transfer comes through, ahead of the others (why: there). platform_tests looks that it is
   set_source_files_properties(${KP_LIBUSB}/libusb/os/windows_common.c PROPERTIES
                               COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/../platform/usb_thread.h")

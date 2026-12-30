@@ -46,6 +46,7 @@ if(NOT WSDR_FW_PREBUILT)  # the adapter's own programs as kept, assembled: mipse
   set(WSDR_FW_PREBUILT ${KP_FIRMWARE_KEPT})
   kp_firmware_is_current()
 endif()
+set(WSDR_MT7921U OFF CACHE BOOL "" FORCE)  # (as native/CMakeLists.txt has it)
 add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
 if(WIN32 OR APPLE)  # wifi-sdr's own recordings, in Linux's calls: the radio has its own (native/radio/recording.cpp)
   set_source_files_properties(${FPVDROID_ROOT}/third_party/wifi-sdr/src/recording.cpp TARGET_DIRECTORY wsdrcore
