@@ -159,9 +159,14 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   just coming on: a flat bar across the picture). The picture
   before is the other field's, a 60th of a second old. A line with samples lost shows it too, with this off as well.
   Off saves its share of the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay;
-  `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
+  `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture (its lines that are shown) on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
-  range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
+  range only widens, and stays in use on a weak signal. The OSD is kept out of it, for its white is over the camera's:
+  the Betaflight logo at the start (1.2 of the standard's white, over a dusk that ended at 0.45) used to leave the whole
+  flight dark. A brightness counts for white only where it holds for 1.8 us along the line, which text does not, and
+  what stands past a gap in the picture's brightnesses (a bolder logo, a window in a dark room) moves white up while it is
+  there, and for good only after 6 s, which add up over glimpses of it and fade while it is gone (30 s for all 6); gone
+  before that, white is eased back over some 2 s. Off, the standard's levels at once; on again, the range as
   learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
   default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
   signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is

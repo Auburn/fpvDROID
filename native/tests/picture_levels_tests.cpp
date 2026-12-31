@@ -1,13 +1,17 @@
 // kp_picture_levels_tests: the picture's black and white points (ctest: "picture_levels.*"). By themselves
 // (picture_levels.h), on a line made here: the picture's own black and white, a range that only widens, a weak signal
-// that keeps it but teaches nothing, the switch off and on again, and the colour left out of the measurement. And
+// that keeps it but teaches nothing, the switch off and on again, the colour left out of the measurement, and the OSD's
+// text and logo told from a bright window. And
 // through the decoder, both drawers: the standard's white, and a camera's that is over it. Its checks and signals are
 // decoder_tests.h's.
 //
 //   kp_picture_levels_tests              every case; exits 1 if any fails
 //   kp_picture_levels_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <vector>
 
 #include "cases.h"
 #include "decoder_tests.h"
@@ -15,8 +19,8 @@
 #include "rings.h"
 
 // The same line over and over in a ring, its picture two levels side by side (a and b, in black-to-white units: 0 at
-// blanking, 1 at the standard's white), with a subcarrier of size sub on top as the comb filter's ring has it, and the
-// polarity sign.
+// blanking, 1 at the standard's white) and every level between them in the middle, as a camera's has, with a
+// subcarrier of size sub on top as the comb filter's ring has it, and the polarity sign.
 struct LevelsBench {
   SampleRings R;
   PictureLevels pl;
@@ -33,9 +37,26 @@ struct LevelsBench {
     const double T = kNtscTv.line_us * kUs, w0 = kNtsc.window.start_us * kUs, w = kNtsc.window.width_us * kUs;
     for (size_t i = 0; i < R.luma.size(); i++) {
       const double x = std::fmod(static_cast<double>(i) - ls + 16 * T, T);
-      const float y = x < w0 || x >= w0 + w ? 0.f : x < w0 + w / 2 ? a : b;
+      const float across = static_cast<float>(std::clamp((x - w0) / w * 3 - 1, 0., 1.));  // (the middle third)
+      const float y = x < w0 || x >= w0 + w ? 0.f : a + (b - a) * across;
       const double sc = std::sin(2 * M_PI * kNtsc.fsc * static_cast<double>(i) / kFs);
       R.luma[i] = scale.at(y + sub * static_cast<float>(sc));
+    }
+  }
+  // n updates' worth of a picture: at(x, row) is its brightness, x across the picture window (0..1), row down it (0..1).
+  void show(int n, const std::function<double(double, double)> &at) {
+    constexpr int kRows = 2 * PictureLevels::kUpdateLines;
+    const double w0 = kNtsc.window.start_us * kUs, w = kNtsc.window.width_us * kUs;
+    const size_t cnt = static_cast<size_t>(w);
+    scale.sign = 1;
+    std::vector<float> picture(cnt * kRows);
+    for (size_t i = 0; i < picture.size(); i++)
+      picture[i] = scale.at(static_cast<float>(at(static_cast<double>(i % cnt) / w,
+                                                  (static_cast<double>(i / cnt) + 0.5) / kRows)));
+    for (int k = 0; k < kRows * n; k++) {
+      ring_put(R.luma.data(), R.mask, static_cast<uint64_t>(ls + w0), &picture[cnt * static_cast<size_t>(k % kRows)],
+               cnt);
+      line();
     }
   }
   // One line, clean (the signal fit to learn from) or not, and locked or not.
@@ -176,6 +197,99 @@ static void the_colour_does_not_move_the_points() {
                  b.pl.drawn().white);
 }
 
+// A flight's first picture as the flight controller sends it: the camera's, 0.08 to 0.8 of white, and over it the OSD
+// in its own white: text (strokes of 0.3 us) all over, and a logo a third of the picture wide and an eighth high, its
+// letters' strokes `stroke` us wide with as much between them, and a bar through them all.
+static double under_an_osd(double x, double row, double stroke) {
+  constexpr double kWhite = 1.22, kInk = 0.05;
+  const double us = x * kNtsc.window.width_us, camera = 0.08 + 0.72 * (0.7 * row + 0.3 * x);
+  if (x > 0.35 && x < 0.68 && row > 0.2 && row < 0.325) {
+    if (row > 0.255 && row < 0.265) return kWhite;
+    const double in = std::fmod(us, 2 * stroke), edge = 0.15;  // (the video's bandwidth: an edge takes so long)
+    return in < edge ? camera + (kWhite - camera) * in / edge : in < stroke ? kWhite
+         : in < stroke + edge ? kWhite + (camera - kWhite) * (in - stroke) / edge : camera;
+  }
+  if (std::fmod(row, 0.1) < 0.04 && std::fmod(us, 1.6) < 0.6) return std::fmod(us, 1.6) < 0.3 ? kWhite : kInk;
+  return camera;
+}
+
+// The OSD's text and the Betaflight logo are not the camera's white, however bright: the range is the camera's from the
+// first, in what is drawn as well.
+static void the_osd_is_not_the_cameras_white() {
+  LevelsBench b;
+  b.show(LevelsBench::updates_in(1), [](double x, double row) { return under_an_osd(x, row, 1.1); });
+  const bool ok = near(b.pl.camera(), {0.09f, 0.77f}, 0.04f) && near(b.pl.drawn(), b.pl.camera(), 0.001f);
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  under the logo: black %.3f white %.3f, drawn %.3f, %.3f\n", b.pl.camera().black,
+                 b.pl.camera().white, b.pl.drawn().black, b.pl.drawn().white);
+}
+
+// A logo that does hold across the line (a bolder one, and one that is a solid white block, a quarter of the picture)
+// is drawn with while it is up, 5 s, and white is the camera's again when it is gone, not with a jump: about half way
+// back after 0.6 s, and there after 3. So it is the next time: after a change of battery, the signal gone in between,
+// and with the flight controller started again half a minute later, the signal there all along.
+static void a_logo_goes_and_white_comes_back() {
+  const auto camera = [](double x, double row) { return 0.08 + 0.72 * (0.7 * row + 0.3 * x); };
+  const auto bold = [](double x, double row) { return under_an_osd(x, row, 2.3); };
+  const auto block = [&](double x, double row) {
+    return x > 0.1 && x < 0.9 && row > 0.1 && row < 0.4 ? 1.22 : camera(x, row);
+  };
+  for (const std::function<double(double, double)> &logo : {std::function<double(double, double)>(bold), {block}}) {
+    LevelsBench b;
+    for (int start = 0; start < 3; start++) {
+      if (start == 1) b.run(1, false);
+      if (start == 2) b.show(LevelsBench::updates_in(30), camera);
+      b.show(LevelsBench::updates_in(5), logo);
+      const float up = b.pl.drawn().white, learned = b.pl.camera().white;
+      b.show(LevelsBench::updates_in(PictureLevels::kBackS * 0.3), camera);
+      const float left = (b.pl.drawn().white - learned) / (up - learned);
+      b.show(LevelsBench::updates_in(PictureLevels::kBackS * 1.2), camera);
+      const bool ok = up >= 1.05f && learned <= 0.82f && left > 0.4f && left < 0.6f &&
+                      near(b.pl.drawn(), {0.09f, 0.77f}, 0.05f);
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  start %d: white with the logo up %.3f (the camera's %.3f), %.0f %% of it left after "
+                     "0.6 s, then %.3f\n", start, up, learned, 100 * left, b.pl.drawn().white);
+    }
+  }
+}
+
+// A window in a dark room stands past a gap as well, but stays: with something to see in it, it is drawn as it is from
+// the first, though it is a fiftieth of the picture, and is the camera's white after kPassingS, kept once it is out of
+// view. So it is by glimpses, a second in every three. A sky that comes up behind the OSD, with no gap under it, is the
+// camera's at once.
+static void a_bright_window_is_the_cameras_white() {
+  LevelsBench b;
+  const auto room = [](double x, double row) { return 0.06 + 0.3 * (0.5 * row + 0.5 * x); };
+  const auto window = [&](double x, double row) {
+    return x > 0.3 && x < 0.5 && row > 0.2 && row < 0.32 ? 0.8 + 0.3 * (row - 0.2) / 0.12 : room(x, row);
+  };
+  b.show(LevelsBench::updates_in(1), window);
+  const float at_once = b.pl.drawn().white, not_yet = b.pl.camera().white;
+  b.show(LevelsBench::updates_in(PictureLevels::kPassingS), window);
+  b.show(LevelsBench::updates_in(2), room);
+  const float stayed = b.pl.drawn().white;
+  LevelsBench g;
+  g.show(LevelsBench::updates_in(1), room);
+  int glimpses = 0;
+  for (; glimpses < 30 && g.pl.camera().white < 0.9f; glimpses++) {
+    g.show(LevelsBench::updates_in(1), window);
+    g.show(LevelsBench::updates_in(2), room);
+  }
+  LevelsBench s;
+  s.show(10, [](double x, double row) { return under_an_osd(x, row, 1.1); });
+  s.show(10, [](double x, double row) { return row < 0.4 ? 0.7 + 0.4 * x : under_an_osd(x, row, 1.1); });
+  const BlackWhite sky = s.pl.camera();
+  const bool ok = at_once >= 0.9f && not_yet <= 0.7f && stayed >= 0.9f && glimpses >= 6 && glimpses <= 14 &&
+                  sky.white >= 1.03f && sky.white <= 1.12f;
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  a window of 0.8 to 1.1: drawn %.3f at once (the camera's %.3f), %.3f after it stayed, "
+                 "the camera's after %d glimpses; a sky of 0.7 to 1.1: %.3f\n", at_once, not_yet, stayed, glimpses,
+                 sky.white);
+}
+
 // Through the decoder: black is at blanking and white where the standard has it (100 IRE over a sync of 40; PAL
 // 700 mV over one of 300), both ways of drawing. A picture of that range comes out as sent, white as 255 and what is
 // just under it not, and Auto levels leaves it as it is.
@@ -237,6 +351,30 @@ static void highlights_over_the_standard_white_are_kept() {
   }
 }
 
+// The lines that are black in the frame, whatever is on them, are not measured: a camera that has blanking there is
+// not taken to be that dark. Both ways of drawing.
+static void lines_that_are_not_seen_are_not_measured() {
+  constexpr float kWhite = kNtscTv.white * (kBlank - kTip);
+  constexpr int kSteps = 16;
+  const Signal s = video(1.0, on_the_grid, [&](Signal &sg, int64_t line, double start) {
+    // (which of its field's picture lines this is, counted from the field's first broad pulse as the decoder does)
+    const int64_t field = 2 * line / kNtscTv.per_field, first = (field * kNtscTv.per_field + kNtscTv.eq) / 2;
+    const int64_t k = line - first - kNtsc.window.first_line;
+    const bool seen = k >= kNtsc.window.lit_from && k < kNtsc.window.lit_to;
+    const double q = (kNtscTv.pic1 - kNtscTv.pic0) / kSteps;
+    for (int i = 0; i < kSteps; i++)
+      sg.put(start + (kNtscTv.pic0 + i * q) * kUs, start + (kNtscTv.pic0 + (i + 1) * q) * kUs,
+             seen ? (0.2f + 0.7f * static_cast<float>(i) / (kSteps - 1)) * kWhite : kBlank);
+  });
+  for (const bool comb : {false, true}) {
+    const BlackWhite got = watched(s, PictureOpts{.comb = comb, .auto_levels = true}).st.camera_range;
+    const bool ok = near(got, {0.2f, 0.9f}, 0.03f);
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  comb %d: black %.3f white %.3f (sent: 0.2, 0.9)\n", comb, got.black, got.white);
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(the_picture_gets_its_own_black_and_white),
@@ -244,8 +382,12 @@ static const TestCase kCases[] = {
     KP_CASE(a_weak_signal_keeps_the_range_but_teaches_nothing),
     KP_CASE(switched_off_and_on_again),
     KP_CASE(the_colour_does_not_move_the_points),
+    KP_CASE(the_osd_is_not_the_cameras_white),
+    KP_CASE(a_logo_goes_and_white_comes_back),
+    KP_CASE(a_bright_window_is_the_cameras_white),
     KP_CASE(white_is_where_the_standard_has_it),
     KP_CASE(highlights_over_the_standard_white_are_kept),
+    KP_CASE(lines_that_are_not_seen_are_not_measured),
 };
 
 int main(int argc, char **argv) {
