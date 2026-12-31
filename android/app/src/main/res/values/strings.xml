@@ -162,8 +162,6 @@
     <string name="adjust_contrast_detail">More or less difference between dark and light</string>
     <string name="adjust_saturation">Saturation</string>
     <string name="adjust_saturation_detail">Stronger or weaker colour, down to black and white</string>
-    <string name="adjust_hue">Hue</string>
-    <string name="adjust_hue_detail">Every colour shifted around the colour wheel</string>
     <string name="adjust_gamma">Gamma</string>
     <string name="adjust_gamma_detail">Lifts or deepens the shadows and midtones; black and white stay</string>
     <string name="adjust_sharpness">Sharpness</string>

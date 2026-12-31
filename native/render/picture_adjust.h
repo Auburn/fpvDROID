@@ -1,4 +1,4 @@
-// fpvDROID: the picture's own adjustments, as a camera's menu has them: brightness, contrast, saturation, hue, gamma and
+// fpvDROID: the picture's own adjustments, as a camera's menu has them: brightness, contrast, saturation, gamma and
 // sharpness. Set by hand (the menu's Picture tab), the same for analog and HDZero, and applied where the picture is
 // drawn: on the screen and in the DVR's clips, after the decoder, so that Auto levels (picture_levels.h) comes first and
 // these on top of it. What lies over the picture and is not in it (HDZero's OSD, Frame::layer) is left as it is.
@@ -9,8 +9,7 @@
 //
 // Per pixel, in this order, on 0..1 colour:
 //   1. sharpness: c + amount * (c - the mean of the four pixels beside it)  (an unsharp mask a pixel wide)
-//   2. hue and saturation: the colour's chroma (BT.601 Cb, Cr) turned by the hue's angle and scaled by the saturation;
-//      its luma (Y) stays
+//   2. saturation: the colour's chroma (BT.601 Cb, Cr) scaled; its luma (Y) stays
 //   3. contrast about mid grey, then brightness added
 //   4. clamped to 0..1, then gamma: raised to the power
 // 2 and 3 are one 3 x 3 matrix and an offset (AdjustTerms). Neutral settings change nothing, bit for bit: the shaders
@@ -29,7 +28,6 @@ struct PictureAdjust {
   float brightness = 0;  // -1..1: kBrightnessSpan of black to white taken off (-) or added (+)
   float contrast = 0;    // -1..1: the spread about mid grey halved (-1) ... doubled (+1)
   float saturation = 0;  // -1..1: grey (-1) ... twice the colour (+1)
-  float hue = 0;         // -1..1: the colour turned kHueDegrees one way or the other
   float gamma = 0;       // -1..1: the midtones darker (-) or lighter (+); black and white stay
   float sharpness = 0;   // 0..1: none ... kSharpenMax of an unsharp mask
   bool operator==(const PictureAdjust &) const = default;
@@ -37,13 +35,12 @@ struct PictureAdjust {
   // Each in its range (a value from a settings file or a JNI call may not be).
   PictureAdjust clamped() const {
     const auto c = [](float v, float lo) { return std::isfinite(v) ? std::clamp(v, lo, 1.f) : 0.f; };
-    return {c(brightness, -1), c(contrast, -1), c(saturation, -1), c(hue, -1), c(gamma, -1), c(sharpness, 0)};
+    return {c(brightness, -1), c(contrast, -1), c(saturation, -1), c(gamma, -1), c(sharpness, 0)};
   }
 };
 
 constexpr float kBrightnessSpan = 0.25f;  // brightness at ±1: a quarter of black to white
 constexpr float kContrastStops = 1;       // contrast at ±1: the spread times 2^∓1 ... 2^±1
-constexpr float kHueDegrees = 90;         // hue at ±1
 constexpr float kGammaStops = 1;          // gamma at ±1: the power 2^∓1 (+1: 0.5, lighter midtones)
 constexpr float kSharpenMax = 1.5f;       // sharpness at 1
 
@@ -68,10 +65,9 @@ inline AdjustTerms adjust_terms(const PictureAdjust &raw) {
                                {-kr / cb_s, -kg / cb_s, (1 - kb) / cb_s},
                                {(1 - kr) / cr_s, -kg / cr_s, -kb / cr_s}};
   const double from_ycc[3][3] = {{1, 0, cr_s}, {1, -kb * cb_s / kg, -kr * cr_s / kg}, {1, cb_s, 0}};
-  // the chroma turned and scaled, the luma as it is; the contrast on all of it
-  const double turn = a.hue * kHueDegrees * 3.14159265358979323846 / 180, sat = 1 + a.saturation;
-  const double k = std::exp2(a.contrast * kContrastStops), cs = std::cos(turn) * sat, sn = std::sin(turn) * sat;
-  const double mid[3][3] = {{1, 0, 0}, {0, cs, -sn}, {0, sn, cs}};
+  // the chroma scaled, the luma as it is; the contrast on all of it
+  const double sat = 1 + a.saturation, k = std::exp2(a.contrast * kContrastStops);
+  const double mid[3][3] = {{1, 0, 0}, {0, sat, 0}, {0, 0, sat}};
   double tmp[3][3], all[3][3];
   for (int r = 0; r < 3; r++)
     for (int c = 0; c < 3; c++) {

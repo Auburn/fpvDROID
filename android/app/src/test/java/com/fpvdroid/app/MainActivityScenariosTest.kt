@@ -416,13 +416,11 @@ class MainActivityScenariosTest : AppHarness() {
 
         slide(control(R.string.adjust_contrast) as Slider, -0.4f)
         slide(control(R.string.adjust_saturation) as Slider, 0.8f)
-        slide(control(R.string.adjust_hue) as Slider, -0.2f)
         slide(control(R.string.adjust_gamma) as Slider, 0.3f)
         slide(control(R.string.adjust_sharpness) as Slider, 0.6f)
         with(adjusted()) {
             assertEquals(-0.4f, contrast, 0.03f)
             assertEquals(0.8f, saturation, 0.03f)
-            assertEquals(-0.2f, hue, 0.03f)
             assertEquals(0.3f, gamma, 0.03f)
             assertEquals(0.6f, sharpness, 0.03f)
         }
@@ -439,29 +437,29 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(str(R.string.adjust_gamma_detail), words(R.string.adjust_gamma))
     }
 
-    /** Apply to DVR: on by default; off, the engine is told to keep the clips as the picture came, and it is kept. */
+    /** Apply to DVR: off by default (the clips as the picture came); on, the engine is told to record them, and it is kept. */
     @Test
-    fun pictureAdjustmentsCanBeLeftOutOfTheDvr() {
+    fun pictureAdjustmentsCanGoIntoTheDvr() {
         running()
-        assertTrue(savedSettings().adjDvr)
+        assertFalse(savedSettings().adjDvr)
         showTab(R.string.tab_picture)
         click(control(R.string.adjustments))
         layOut()
         slide(control(R.string.adjust_contrast) as Slider, 0.5f)
-        assertTrue((fake.last("setAdjust")!!.args.single() as PictureAdjust).dvr)
+        assertFalse((fake.last("setAdjust")!!.args.single() as PictureAdjust).dvr)
 
         fake.clearCalls()
         click(control(R.string.adjust_dvr))
         val sent = fake.last("setAdjust")!!.args.single() as PictureAdjust
-        assertFalse(sent.dvr)
+        assertTrue(sent.dvr)
         assertEquals(0.5f, sent.contrast, 0.03f)   // the screen keeps them
-        assertFalse(savedSettings().adjDvr)
+        assertTrue(savedSettings().adjDvr)
         assertEquals(0, fake.count("setPicture"))
 
         // Reset puts the sliders back, not this
         click(control(R.string.adjust_reset))
-        assertEquals(PictureAdjust(dvr = false), fake.last("setAdjust")!!.args.single())
-        assertFalse(savedSettings().adjDvr)
+        assertEquals(PictureAdjust(dvr = true), fake.last("setAdjust")!!.args.single())
+        assertTrue(savedSettings().adjDvr)
     }
 
     @Test

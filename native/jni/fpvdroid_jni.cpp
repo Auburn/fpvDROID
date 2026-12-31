@@ -281,9 +281,9 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPicture(JNIEnv *, jclass,
 // The picture's adjustments (render/picture_adjust.h), on the screen and, with `dvr`, in the DVR's clips (without,
 // the clips have the picture as it came). Each -1..1, sharpness 0..1.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setAdjust(JNIEnv *, jclass, jfloat brightness, jfloat contrast,
-                                                            jfloat saturation, jfloat hue, jfloat gamma,
+                                                            jfloat saturation, jfloat gamma,
                                                             jfloat sharpness, jboolean dvr) {
-  const PictureAdjust a = PictureAdjust{brightness, contrast, saturation, hue, gamma, sharpness}.clamped();
+  const PictureAdjust a = PictureAdjust{brightness, contrast, saturation, gamma, sharpness}.clamped();
   if (g_screen) g_screen->set_adjust(a);
   set_dvr_adjust(dvr ? a : PictureAdjust{});
 }

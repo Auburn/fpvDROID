@@ -12,8 +12,8 @@
 //   scan [MHZ]           scan, then watch MHZ if found (or anyway), else the pilot being watched / the strongest
 //   watch MHZ
 //   test RATE_SEL SECS   stream test (?debug)
-//   adjust B C S H G SH  the picture's adjustments (native/render/picture_adjust.h): brightness, contrast, saturation,
-//                        hue, gamma (each -1..1) and sharpness (0..1), drawn into each frame before it goes to the page
+//   adjust B C S G SH    the picture's adjustments (native/render/picture_adjust.h): brightness, contrast, saturation,
+//                        gamma (each -1..1) and sharpness (0..1), drawn into each frame before it goes to the page
 #include <emscripten.h>
 #include <emscripten/threading.h>
 #include <libusb.h>
@@ -156,7 +156,7 @@ void run(const std::string &line) {
       reply(op, true, "watching");
     } else if (op == "adjust") {
       kp::PictureAdjust a;
-      in >> a.brightness >> a.contrast >> a.saturation >> a.hue >> a.gamma >> a.sharpness;
+      in >> a.brightness >> a.contrast >> a.saturation >> a.gamma >> a.sharpness;
       const kp::AdjustTerms t = kp::adjust_terms(a);
       {
         std::lock_guard<std::mutex> l(g_adjust_m);

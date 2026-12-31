@@ -64,7 +64,6 @@ internal class PicturePage(
             adjuster(R.string.adjust_brightness, R.string.adjust_brightness_detail, -1f, { s.adjBrightness }) { s.adjBrightness = it },
             adjuster(R.string.adjust_contrast, R.string.adjust_contrast_detail, -1f, { s.adjContrast }) { s.adjContrast = it },
             adjuster(R.string.adjust_saturation, R.string.adjust_saturation_detail, -1f, { s.adjSaturation }) { s.adjSaturation = it },
-            adjuster(R.string.adjust_hue, R.string.adjust_hue_detail, -1f, { s.adjHue }) { s.adjHue = it },
             adjuster(R.string.adjust_gamma, R.string.adjust_gamma_detail, -1f, { s.adjGamma }) { s.adjGamma = it },
             adjuster(R.string.adjust_sharpness, R.string.adjust_sharpness_detail, 0f, { s.adjSharpness }) { s.adjSharpness = it },
             resetRow,

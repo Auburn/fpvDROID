@@ -191,8 +191,8 @@ std::vector<Case> cases() {
   // saturation 1.4 on the colour: a level becomes about two) and by sharpening (1 + amount, and as much again from the
   // four beside), so these may be further off.
   {
-    Case &k = add("adjusted: brightness, contrast, saturation, hue", {320, 200}, {0, 0, 320, 200}, {320, 200});
-    k.c.adjust = {.brightness = 0.2f, .contrast = 0.3f, .saturation = 0.4f, .hue = -0.25f};
+    Case &k = add("adjusted: brightness, contrast, saturation", {320, 200}, {0, 0, 320, 200}, {320, 200});
+    k.c.adjust = {.brightness = 0.2f, .contrast = 0.3f, .saturation = 0.4f};
   }
   {  // gamma that darkens, a power of 1.5 at most as steep (one that lightens is as steep as it likes near black, where
      // any error at all comes out many levels: picture_adjust_tests has that one, on numbers)

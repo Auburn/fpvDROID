@@ -1,5 +1,5 @@
 // The picture's adjustments (render/picture_adjust.h), on numbers: each setting does what it says and nothing else
-// (grey stays grey through hue and saturation, black and white through gamma, the luma through hue), neutral settings
+// (grey stays grey through saturation, black and white through gamma), neutral settings
 // change nothing, and the CPU's whole-picture pass (the web version's) draws what adjust_pixel() does. The shaders are
 // held against adjust_pixel() in video_renderer_tests.cpp and dvr_resample_tests.cpp.
 #include <cmath>
@@ -40,10 +40,10 @@ void neutral_changes_nothing() {
 
 void out_of_range_is_held_in() {
   const float nan = std::numeric_limits<float>::quiet_NaN();
-  const PictureAdjust a = PictureAdjust{.brightness = 7, .contrast = -9, .saturation = nan, .hue = 2, .gamma = -3,
+  const PictureAdjust a = PictureAdjust{.brightness = 7, .contrast = -9, .saturation = nan, .gamma = -3,
                                         .sharpness = -1}
                               .clamped();
-  CHECK(a == (PictureAdjust{.brightness = 1, .contrast = -1, .saturation = 0, .hue = 1, .gamma = -1, .sharpness = 0}));
+  CHECK(a == (PictureAdjust{.brightness = 1, .contrast = -1, .saturation = 0, .gamma = -1, .sharpness = 0}));
 }
 
 void brightness_adds_its_span() {
@@ -59,22 +59,17 @@ void contrast_spreads_about_mid_grey() {
   CHECK(near(px({.contrast = -1}, {0.7f, 0.3f, 0.5f}), {0.6f, 0.4f, 0.5f}));   // half as far
 }
 
-void saturation_and_hue_keep_grey_and_luma() {
+void saturation_keeps_grey_and_luma() {
   const Rgb grey{0.3f, 0.3f, 0.3f}, c{0.8f, 0.3f, 0.2f};
   for (const float v : {-1.f, -0.4f, 0.5f, 1.f}) {
     CHECK(near(px({.saturation = v}, grey), grey));
-    CHECK(near(px({.hue = v}, grey), grey));
-    const Rgb soft{0.55f, 0.45f, 0.4f};  // (a strong colour turned far may leave 0..1, and be clipped)
-    CHECK(std::abs(luma(px({.hue = v}, soft)) - luma(soft)) < 1e-4f);
   }
   const Rgb none = px({.saturation = -1}, c);
   CHECK(near(none, {luma(c), luma(c), luma(c)}));
   const Rgb more = px({.saturation = 0.5f}, {0.5f, 0.4f, 0.45f});
   CHECK(std::abs(chroma(more) - 1.5f * chroma({0.5f, 0.4f, 0.45f})) < 1e-4f);
-  // hue at +1 and -1 turn the colour by the same amount, apart; neither leaves it where it was
-  const Rgb soft{0.55f, 0.45f, 0.4f}, up = px({.hue = 1}, soft), down = px({.hue = -1}, soft);
-  CHECK(!near(up, soft, 0.01f) && !near(down, soft, 0.01f) && !near(up, down, 0.01f));
-  CHECK(std::abs(chroma(up) - chroma(soft)) < 1e-4f && std::abs(chroma(down) - chroma(soft)) < 1e-4f);
+  const Rgb soft{0.55f, 0.45f, 0.4f};
+  CHECK(std::abs(luma(px({.saturation = 0.5f}, soft)) - luma(soft)) < 1e-4f);
 }
 
 void gamma_moves_midtones_only() {
@@ -103,9 +98,9 @@ void the_whole_picture_is_each_pixel() {
   for (auto &b : pic) seed = seed * 1664525u + 1013904223u, b = uint8_t(seed >> 24);
   const PictureAdjust sets[] = {
       {.brightness = 0.3f},
-      {.contrast = 0.6f, .saturation = -0.3f, .hue = 0.2f},
+      {.contrast = 0.6f, .saturation = -0.3f},
       {.gamma = 0.7f},
-      {.brightness = -0.2f, .contrast = 0.2f, .saturation = 0.8f, .hue = -0.6f, .gamma = -0.4f, .sharpness = 0.7f},
+      {.brightness = -0.2f, .contrast = 0.2f, .saturation = 0.8f, .gamma = -0.4f, .sharpness = 0.7f},
   };
   for (const PictureAdjust &a : sets) {
     const kp::AdjustTerms t = kp::adjust_terms(a);
@@ -135,7 +130,7 @@ int main() {
   out_of_range_is_held_in();
   brightness_adds_its_span();
   contrast_spreads_about_mid_grey();
-  saturation_and_hue_keep_grey_and_luma();
+  saturation_keeps_grey_and_luma();
   gamma_moves_midtones_only();
   sharpness_lifts_detail_not_flat();
   the_whole_picture_is_each_pixel();

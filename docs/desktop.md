@@ -168,8 +168,8 @@ program does it. The DVR tab says which encoder is in use.
 If fpvDROID crashes while it records, the clip up to then is kept, and after a power cut as much of it as was on the disk
 already. It is among the others once fpvDROID has been started again. On a Mac it is lost.
 
-The picture's adjustments (**Picture → Adjustments**: brightness, contrast, saturation, hue, gamma, sharpness) are in the
-clips as they are on the screen, as on a phone. Turn off **Apply to DVR** there to record the picture as it came.
+The picture's adjustments (**Picture → Adjustments**: brightness, contrast, saturation, gamma, sharpness) are on the
+screen only, as on a phone: clips have the picture as it came. Turn on **Apply to DVR** there to record them too.
 
 ## When something goes wrong
 

@@ -135,7 +135,7 @@ int main() {
     if (worst > 1) return fail("the shader's picture differs from Lanczos-3");
 
     // Adjusted: the resized pixel through adjust_pixel(), sharpened by the detail at the input column nearest it.
-    const kp::PictureAdjust adjust{.brightness = 0.1f, .contrast = 0.4f, .saturation = 0.5f, .hue = -0.3f,
+    const kp::PictureAdjust adjust{.brightness = 0.1f, .contrast = 0.4f, .saturation = 0.5f,
                                    .gamma = 0.3f, .sharpness = 0.6f};
     const kp::AdjustTerms terms = kp::adjust_terms(adjust);
     glBindTexture(GL_TEXTURE_2D, source);

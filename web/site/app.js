@@ -308,7 +308,7 @@ $('connect').onclick = () => connect(true);
 // ---- the picture's adjustments (native/render/picture_adjust.h): drawn into each frame by the worker ----
 const ADJUST = [ // key, label, lowest (the highest is 1; 0 is the picture as it came)
   ['brightness', 'Brightness', -1], ['contrast', 'Contrast', -1], ['saturation', 'Saturation', -1],
-  ['hue', 'Hue', -1], ['gamma', 'Gamma', -1], ['sharpness', 'Sharpness', 0],
+  ['gamma', 'Gamma', -1], ['sharpness', 'Sharpness', 0],
 ];
 const adjust = store.get('adjust', {});
 const signed = (v) => (v > 0 ? '+' : '') + Math.round(v * 100);

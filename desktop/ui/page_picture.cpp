@@ -44,7 +44,6 @@ void PicturePage::draw(Context &c, const Box &at) {
     adjuster(Txt::adjust_brightness, Txt::adjust_brightness_detail, -1, &PictureAdjust::brightness);
     adjuster(Txt::adjust_contrast, Txt::adjust_contrast_detail, -1, &PictureAdjust::contrast);
     adjuster(Txt::adjust_saturation, Txt::adjust_saturation_detail, -1, &PictureAdjust::saturation);
-    adjuster(Txt::adjust_hue, Txt::adjust_hue_detail, -1, &PictureAdjust::hue);
     adjuster(Txt::adjust_gamma, Txt::adjust_gamma_detail, -1, &PictureAdjust::gamma);
     adjuster(Txt::adjust_sharpness, Txt::adjust_sharpness_detail, 0, &PictureAdjust::sharpness);
     p.line();

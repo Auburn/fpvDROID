@@ -130,8 +130,8 @@ picture when the signal is too weak for its sync pulses to be found, and cleans 
 
 All of it is on by default. Each one has a switch on the Picture tab.
 
-The Picture tab also has a camera's own picture settings: brightness, contrast, saturation, hue, gamma and
-sharpness, for analog and HDZero alike, recorded into DVR clips too unless you turn that off.
+The Picture tab also has a camera's own picture settings: brightness, contrast, saturation, gamma and
+sharpness, for analog and HDZero alike, and a switch to record them into DVR clips too (off by default).
 
 ### HDZero
 

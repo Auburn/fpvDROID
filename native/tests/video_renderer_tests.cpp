@@ -128,9 +128,9 @@ void adjustments_are_drawn_as_set(kp::VideoRenderer &r) {
   const Bytes picture = noise(W, H, 3);
   const kp::PictureAdjust sets[] = {
       {.brightness = 0.4f, .contrast = -0.3f},
-      {.saturation = 0.7f, .hue = -0.5f},
+      {.saturation = 0.7f},
       {.gamma = 0.6f},
-      {.brightness = -0.1f, .contrast = 0.3f, .saturation = -0.4f, .hue = 0.3f, .gamma = -0.5f, .sharpness = 0.8f},
+      {.brightness = -0.1f, .contrast = 0.3f, .saturation = -0.4f, .gamma = -0.5f, .sharpness = 0.8f},
   };
   const kp::ViewOpts one{.aspect = float(W) / H};
   const auto at = [&](int x, int y, int k) {

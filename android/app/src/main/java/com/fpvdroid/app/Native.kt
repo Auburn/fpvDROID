@@ -154,12 +154,12 @@ data class PictureOpts(
 /**
  * The picture's adjustments, as a camera's menu has them (PictureAdjust in native/render/picture_adjust.h): each
  * -1..1, [sharpness] 0..1, and 0 the picture as it came. Drawn on the screen and into the DVR's clips, after the
- * decoder (so on top of Auto levels), for analog and HDZero alike; not on HDZero's OSD. With [dvr] false, the
- * clips have the picture as it came, the screen alone adjusted.
+ * decoder (so on top of Auto levels), for analog and HDZero alike; not on HDZero's OSD. With [dvr] false (the
+ * default), the clips have the picture as it came, the screen alone adjusted.
  */
 data class PictureAdjust(
-    val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f, val hue: Float = 0f,
-    val gamma: Float = 0f, val sharpness: Float = 0f, val dvr: Boolean = true,
+    val brightness: Float = 0f, val contrast: Float = 0f, val saturation: Float = 0f,
+    val gamma: Float = 0f, val sharpness: Float = 0f, val dvr: Boolean = false,
 )
 
 /**
@@ -208,11 +208,11 @@ object Native : Engine {
         noiseFilter: Boolean, weakSignal: Boolean,
     )
     override fun setAdjust(adjust: PictureAdjust) = with(adjust) {
-        setAdjust(brightness, contrast, saturation, hue, gamma, sharpness, dvr)
+        setAdjust(brightness, contrast, saturation, gamma, sharpness, dvr)
     }
     /** [setAdjust] as JNI takes it. */
     private external fun setAdjust(
-        brightness: Float, contrast: Float, saturation: Float, hue: Float, gamma: Float, sharpness: Float, dvr: Boolean,
+        brightness: Float, contrast: Float, saturation: Float, gamma: Float, sharpness: Float, dvr: Boolean,
     )
     external override fun latency(): String
     external override fun pictureGeneration(): Long
