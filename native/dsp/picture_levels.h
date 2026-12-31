@@ -12,23 +12,29 @@
 // 13 to 17 % of the pixels had a channel at 255 and 11 to 14 % one at 0, against 4 to 6 % and 3 to 4 % with the
 // colour as it is (and 1 % and 2 to 4 % with neither stretched).
 //
-// How it is measured: every other picture line (of those that are seen: PictureWindow::lit), kPoints points across the
-// middle of the line (the window's edges may hold a porch), each the mean of one subcarrier period of the ring's
-// samples (that takes the colour out where the ring holds the discriminator's output as it is, with the comb filter,
-// and some of the noise in any case), into a histogram (level_histogram.h). Every kUpdateLines measured lines (about a
-// field), its 1st percentile is the darkest of the picture, and the brightest is as below, as far as two updates in a
-// row agree on them (a field's flash or click does not count). Only lines whose hsync was found, and only from a clean
-// signal (the decoder's word: the hold not carrying the lines, and the sync's snr kLearnSnr or more): the range only
-// widens, and noise would widen it for good (on a flight whose sync snr hovered about 30, its white crept from 0.79 to
-// 0.86 in ten seconds). A line that is not clean lets go of what was counted.
+// How it is measured: every other picture line, of those that are seen (PictureWindow::lit: many cameras have blanking
+// on the others, and with the OSD's outlines those few were enough to be the picture's darkest, 0.08 of white on
+// recordings whose own is 0.14), kPoints points across the middle of the line (the window's edges may hold a porch),
+// each the mean of one subcarrier period of the ring's samples (that takes the colour out where the ring holds the
+// discriminator's output as it is, with the comb filter, and some of the noise in any case), into a histogram
+// (level_histogram.h). Every kUpdateLines measured lines (about a field), its 1st percentile is the darkest of the
+// picture, and the brightest is as below, as far as two updates in a row agree on them (a field's flash or click does
+// not count). Only lines whose hsync was found, and only from a clean signal (the decoder's word: the hold not carrying
+// the lines, and the sync's snr kLearnSnr or more): the range only widens, and noise would widen it for good (on a
+// flight whose sync snr hovered about 30, its white crept from 0.79 to 0.86 in ten seconds). A line that is not clean
+// lets go of what was counted.
 //
 // The brightest is the camera's, not the OSD's: the flight controller lays its text and its logo over the picture in a
 // white of its own, over what the camera reaches (1.2 on a flight whose dusk ended at 0.45). Its text alone is close
 // to 1 % of the picture, and the Betaflight logo, up for the first seconds, is more: as the range only widens, it kept
 // that whole flight dark. Two things tell an overlay from the camera's picture:
 // - Its strokes are thin, and a sky or a window is not. So a brightness counts for white only where it holds over kHeld
-//   points in a row (1.8 us, a 29th of the picture's width): the lowest of each kHeld neighbours goes into a histogram
-//   of its own, and the brightest is that one's 99th percentile. That leaves out the text, and most of the logo.
+//   points in a row (1.8 us, a 29th of the picture's width): the lowest of each kHeld neighbours that are no more than
+//   kHeldBins apart goes into a histogram of its own, and the brightest is that one's 99th percentile. That leaves out
+//   the text, and most of the logo. (The lowest of any kHeld neighbours is half way up at an edge, and the edges of a
+//   bold logo filled the gap under it, the next rule's: made up in 48 places and sizes, 10 were learned at 0.83 to 0.92
+//   where the camera's white was 0.78. But a tenth of white is too close for a camera's picture: a blown-out sky was
+//   0.89 by that, and is 1.11.)
 // - A camera's picture has something of every brightness up to its brightest, and an overlay has nothing under it: what
 //   is left of a logo stands past a gap (kGapBins with next to nothing in them). So does a bright window in a dark
 //   room. Such a white is drawn with, but is the camera's only if it stays (passing_white.h). (With every new white
@@ -76,15 +82,15 @@ public:
   void set_on(bool on);
   // The standard: where in a line to measure, over how many samples a point is, and how many lines a second there are.
   void set_std(const VideoStd &s);
-  // A picture line that began at ls, its brightness on this scale; told of every one that is seen (PictureWindow::lit)
-  // and no other: they are the clock here. locked: its hsync was found; clean: the signal is clean enough to learn from
-  // (the hold not carrying the lines, and the sync's snr kLearnSnr or more). Learns from it only when both; a line that
-  // is not clean lets go of what was counted.
-  void line(const SampleRings &R, double ls, const BrightnessScale &scale, bool locked, bool clean);
+  // The picture line of row k has ended (told of each: the lines are the clock here): it began at ls, its brightness is
+  // on this scale. locked: its hsync was found; clean: the signal is clean enough to learn from (the hold not carrying
+  // the lines, and the sync's snr kLearnSnr or more). Learns from it only when both; a line that is not clean lets go of
+  // what was counted.
+  void line(int64_t k, const SampleRings &R, double ls, const BrightnessScale &scale, bool locked, bool clean);
 
   // What the picture is drawn with: the learned range, eased in as it is first learned, and white as far up as what
   // stands past a gap, while it is there.
-  BlackWhite drawn() const { return {_use * _camera.black, 1 + _use * (_passing.drawn() - 1)}; }
+  BlackWhite drawn() const { return {_use * _camera.black, 1 + _use * (_passing.drawn(_camera.white) - 1)}; }
   // The camera's range as learned so far (BlackWhite{} until there is one).
   BlackWhite camera() const { return _camera; }
 
@@ -92,34 +98,37 @@ private:
   static constexpr int kPoints = 64;                            // measured across a line ...
   static constexpr double kFrom = 0.04, kTo = 0.96;             // ... over this part of the picture window
   static constexpr float kDarkest = 0.01f, kBrightest = 0.99f;  // the percentiles taken as the picture's range
-  static constexpr int kHeld = 3;                     // points in a row a brightness holds over, to count for white
-  static constexpr int kGapBins = 10;                 // a gap: so many bins (a tenth of black to white) ...
-  static constexpr float kGapShare = 0.001f;          // ... with no more than this of the picture in them
-  static constexpr float kWiden = PassingWhite::kUp;  // of the way the range widens at an update
+  static constexpr int kHeld = 3;             // points in a row a brightness holds over, to count for white ...
+  static constexpr int kHeldBins = 35;        // ... in so many bins (a third of black to white)
+  static constexpr int kGapBins = 10;         // a gap: so many bins (a tenth of black to white) ...
+  static constexpr float kGapShare = 0.001f;  // ... with no more than this of the picture in them
+  static constexpr float kWiden = 0.5f;       // of the way the range widens at an update
 
   // What an update shows: the darkest, the brightest up to a gap, and the brightest of all (the same without a gap).
   struct Seen {
     float black, white, past;
   };
   Seen seen() const;
+  float whitest() const { return _learned ? _camera.white : 0; }  // the camera's so far (0: none is known)
   void update();
   void restart_count();
 
   double _fs;
   bool _on = false;
+  PictureWindow _window = kNtsc.window;
   double _from = 0, _step = 0;  // the first point's offset from the line's start, and from one point to the next
   int _box = 1;                 // samples to a point: a subcarrier period's whole samples ...
   float _part = 0;              // ... and the share of the one after
   float _in = 0;                // how far _use moves a line
-  double _line_s = 0;           // from one line told of to the next (on the average: none are in the vertical sync)
+  double _line_s = 0;           // from one line that is seen to the next (on the average: none are in the vertical sync)
   LevelHistogram _points;       // every point ...
-  LevelHistogram _held;         // ... and the lowest of each kHeld in a row
+  LevelHistogram _held;         // ... and what each kHeld in a row hold (kLo: nothing)
   int _lines = 0;               // measured lines in them
   bool _odd = false;            // every other line
   std::optional<Seen> _last;    // the last update's
   bool _learned = false;
   BlackWhite _camera;           // the camera's range
-  PassingWhite _passing;        // the white in use: the camera's, or more while there is something past a gap
+  PassingWhite _passing;        // what stands past a gap
   float _use = 0;               // how much of the range is used, 0..1
 };
 

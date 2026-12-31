@@ -61,8 +61,10 @@ struct LevelsBench {
         line();
       }
   }
-  // One line, clean (the signal fit to learn from) or not, and locked or not.
-  void line(bool clean = true, bool locked = true) { pl.line(R, ls, scale, locked, clean); }
+  // One line, clean (the signal fit to learn from) or not, and locked or not; one that is seen.
+  void line(bool clean = true, bool locked = true) { pl.line(kNtsc.window.lit_from, R, ls, scale, locked, clean); }
+  // s seconds of a signal that is not clean
+  void unclean(double s) { run(updates_in(s), false); }
   // n updates' worth of lines (an update is every other line of kUpdateLines * 2)
   void run(int n, bool clean = true, bool locked = true) {
     for (int k = 0; k < 2 * PictureLevels::kUpdateLines * n; k++) line(clean, locked);
@@ -160,6 +162,20 @@ static void a_weak_signal_keeps_the_range_but_teaches_nothing() {
                  unmixed, b.pl.drawn().black, b.pl.drawn().white);
 }
 
+// ... and a signal that is weak at first (each is: its snr is not known yet) has its range in use kInS after it is
+// clean, as one that is clean from the start.
+static void a_weak_start_does_not_hold_the_range_up() {
+  LevelsBench b;
+  b.paint(0.1f, 0.7f);
+  b.unclean(1);
+  b.run(2 + LevelsBench::updates_in(PictureLevels::kInS));
+  const bool ok = near(b.pl.drawn(), {0.1f, 0.7f});
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  %.1f s after a weak start: black %.3f white %.3f\n", PictureLevels::kInS,
+                 b.pl.drawn().black, b.pl.drawn().white);
+}
+
 // Auto levels switched off: the standard's levels at once, and nothing learned meanwhile; on again, the range as it
 // was learned, back within kInS.
 static void switched_off_and_on_again() {
@@ -199,20 +215,35 @@ static void the_colour_does_not_move_the_points() {
                  b.pl.drawn().white);
 }
 
-// A flight's first picture as the flight controller sends it: the camera's, 0.08 to 0.8 of white, and over it the OSD
-// in its own white: text (strokes of 0.3 us) all over, and a logo a third of the picture wide and an eighth high, its
-// letters' strokes `stroke` us wide with as much between them, and a bar through them all.
+// A camera's picture, 0.08 to 0.8 of white: at(x, row) of LevelsBench::show, as those below.
+static double camera(double x, double row) { return 0.08 + 0.72 * (0.7 * row + 0.3 * x); }
+
+constexpr double kOverlay = 1.22;  // an OSD's own white
+
+// Strokes `stroke` us wide in an OSD's white, with as much between them, from the left edge on and `off` us further. An
+// edge takes 0.15 us, the video's bandwidth.
+static double strokes(double x, double row, double stroke, double off = 0) {
+  constexpr double kEdge = 0.15;
+  const double in = std::fmod(x * kNtsc.window.width_us - off + 2 * stroke, 2 * stroke), under = camera(x, row);
+  return in < kEdge ? under + (kOverlay - under) * in / kEdge : in < stroke ? kOverlay
+       : in < stroke + kEdge ? kOverlay + (under - kOverlay) * (in - stroke) / kEdge : under;
+}
+
+// A flight's first picture as the flight controller sends it: the camera's, and over it the OSD in its own white: text
+// (strokes of 0.3 us) all over, and a logo a third of the picture wide and an eighth high, its letters' strokes
+// `stroke` us wide, and a bar through them all.
 static double under_an_osd(double x, double row, double stroke) {
-  constexpr double kWhite = 1.22, kInk = 0.05;
-  const double us = x * kNtsc.window.width_us, camera = 0.08 + 0.72 * (0.7 * row + 0.3 * x);
-  if (x > 0.35 && x < 0.68 && row > 0.2 && row < 0.325) {
-    if (row > 0.255 && row < 0.265) return kWhite;
-    const double in = std::fmod(us, 2 * stroke), edge = 0.15;  // (the video's bandwidth: an edge takes so long)
-    return in < edge ? camera + (kWhite - camera) * in / edge : in < stroke ? kWhite
-         : in < stroke + edge ? kWhite + (camera - kWhite) * (in - stroke) / edge : camera;
-  }
-  if (std::fmod(row, 0.1) < 0.04 && std::fmod(us, 1.6) < 0.6) return std::fmod(us, 1.6) < 0.3 ? kWhite : kInk;
-  return camera;
+  constexpr double kInk = 0.05;
+  if (x > 0.35 && x < 0.68 && row > 0.2 && row < 0.325)
+    return row > 0.255 && row < 0.265 ? kOverlay : strokes(x, row, stroke);
+  const double in = std::fmod(x * kNtsc.window.width_us, 1.6);
+  if (std::fmod(row, 0.1) < 0.04 && in < 0.6) return in < 0.3 ? kOverlay : kInk;
+  return camera(x, row);
+}
+
+// A logo that is a solid block, a quarter of the picture.
+static double under_a_block(double x, double row) {
+  return x > 0.1 && x < 0.9 && row > 0.1 && row < 0.4 ? kOverlay : camera(x, row);
 }
 
 // The OSD's text and the Betaflight logo are not the camera's white, however bright: the range is the camera's from the
@@ -227,20 +258,49 @@ static void the_osd_is_not_the_cameras_white() {
                  b.pl.camera().white, b.pl.drawn().black, b.pl.drawn().white);
 }
 
-// A logo that does hold across the line (a bolder one, and one that is a solid white block, a quarter of the picture)
-// is drawn with while it is up, 5 s, and white is the camera's again when it is gone, not with a jump: about half way
-// back after 0.6 s, and there after 3. So it is the next time: after a change of battery, the signal gone for a second,
-// and with the flight controller started again half a minute later, the signal there all along.
+// Nor are the edges of a bold logo's strokes, half way up to its white, wherever on the line they lie and however wide
+// the strokes are.
+static void a_bold_logos_edges_are_not_the_cameras_white() {
+  for (const double stroke : {2.6, 3.5, 4., 6., 12.}) {
+    float highest = 0;
+    double at = 0;
+    for (double off = 0; off < 0.8; off += 0.05) {  // (the points are 0.79 us apart)
+      LevelsBench b;
+      b.show(0.2, [&](double x, double row) {
+        return row > 0.1 && row < 0.4 ? strokes(x, row, stroke, off) : camera(x, row);
+      });
+      if (b.pl.camera().white > highest) highest = b.pl.camera().white, at = off;
+    }
+    const bool ok = highest > 0.7f && highest <= 0.81f;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  strokes of %4.1f us: the camera's white %.3f at the most, with them %.2f us along\n",
+                   stroke, highest, at);
+  }
+}
+
+// A picture that is mostly fine detail, in which little holds across the line (leaves against a sky), has its white from
+// what does, and no gap for the rest.
+static void a_picture_of_fine_detail_has_no_gap() {
+  LevelsBench b;
+  b.show(0.2, [](double x, double row) {
+    return row > 0.7 ? camera(x, row) : std::fmod(x * kNtsc.window.width_us, 1.6) < 0.8 ? 0.1 : 0.6;
+  });
+  const bool ok = near(b.pl.camera(), {0.1f, 0.77f}, 0.03f);
+  CHECK(ok);
+  if (shown(ok)) std::fprintf(stderr, "  black %.3f white %.3f\n", b.pl.camera().black, b.pl.camera().white);
+}
+
+// A logo that does hold across the line (a bolder one, and one that is a solid white block) is drawn with while it is
+// up, 5 s, and white is the camera's again when it is gone, not with a jump: about half way back after 0.6 s, and there
+// after 3. So it is the next time: after a change of battery, the signal gone for a second, and with the flight
+// controller started again half a minute later, the signal there all along.
 static void a_logo_goes_and_white_comes_back() {
-  const auto camera = [](double x, double row) { return 0.08 + 0.72 * (0.7 * row + 0.3 * x); };
-  const auto bold = [](double x, double row) { return under_an_osd(x, row, 3.5); };
-  const auto block = [&](double x, double row) {
-    return x > 0.1 && x < 0.9 && row > 0.1 && row < 0.4 ? 1.22 : camera(x, row);
-  };
-  for (const std::function<double(double, double)> &logo : {std::function<double(double, double)>(bold), {block}}) {
+  for (const bool solid : {false, true}) {
+    const auto logo = [&](double x, double row) { return solid ? under_a_block(x, row) : under_an_osd(x, row, 3.5); };
     LevelsBench b;
     for (int start = 0; start < 3; start++) {
-      if (start == 1) b.run(LevelsBench::updates_in(PassingWhite::kUncleanS), false);
+      if (start == 1) b.unclean(PassingWhite::kUncleanS);
       if (start == 2) b.show(PassingWhite::kGoneS, camera);
       b.show(5, logo);
       const float up = b.pl.drawn().white, learned = b.pl.camera().white;
@@ -251,68 +311,119 @@ static void a_logo_goes_and_white_comes_back() {
                       near(b.pl.drawn(), {0.09f, 0.77f}, 0.05f);
       CHECK(ok);
       if (shown(ok))
-        std::fprintf(stderr, "  start %d: white with the logo up %.3f (the camera's %.3f), %.0f %% of it left after "
-                     "0.6 s, then %.3f\n", start, up, learned, 100 * left, b.pl.drawn().white);
+        std::fprintf(stderr, "  solid %d, start %d: white with the logo up %.3f (the camera's %.3f), %.0f %% of it left "
+                     "after 0.6 s, then %.3f\n", solid, start, up, learned, 100 * left, b.pl.drawn().white);
     }
   }
 }
 
-// What stands past a gap (1.2, over a picture that ends at 0.6) is the camera's once it has been there for kStaysS. No
-// more than that is kept, however long it was there, and it fades over kGoneS; none is for a white that the camera has
-// shown before; and a signal that is not clean costs little for a moment and all of it in kUncleanS. What is drawn goes
-// to such a white at once if it is the first, up to it in a few updates, and back in kBackS.
-static constexpr float kPicture = 0.6f, kPast = 1.2f;
-static void a_white_is_the_cameras_once_it_has_stayed() {
-  using P = PassingWhite;
-  // s seconds of it (past: the brightest there is): is that the camera's at the end?
-  const auto after = [](P &p, double s, float past = kPast, float camera = kPicture) {
-    float white = 0;
-    for (double t = 0; t < s; t += 0.25) white = p.learned(kPicture, past, camera, 0.25);
-    return white == past && past > kPicture;
-  };
-  P once, kept, known, blinked, gone;
-  const bool stays = !after(once, P::kStaysS - 0.25) && after(once, 0.25);
-  after(kept, 10 * P::kStaysS);
-  after(kept, P::kGoneS / 2, kPicture);
-  const bool capped = !after(kept, P::kStaysS / 2 - 0.5) && after(kept, 1);
-  after(known, 10 * P::kStaysS, 1.0f, 1.1f);
-  const bool new_only = !after(known, P::kStaysS - 0.25, kPast, 1.1f);
-  after(blinked, P::kStaysS - 1);
-  blinked.unclean(0.01);
-  const bool blink = !after(blinked, 0.75) && after(blinked, 0.5);
-  after(gone, P::kStaysS - 1);
-  gone.unclean(P::kUncleanS);
-  const bool forgot = !after(gone, P::kStaysS - 0.25);
-  CHECK(stays && capped && new_only && blink && forgot);
-  if (shown(stays && capped && new_only && blink && forgot))
-    std::fprintf(stderr, "  the camera's once it has stayed %d, no more kept than that %d, none for a white shown "
-                 "before %d, through a moment's unclean signal %d, not through a second's %d\n", stays, capped,
-                 new_only, blink, forgot);
-
-  P d;
-  const bool standard = d.drawn() == 1;
-  d.draw(kPicture, 0.02);
-  const bool first = d.drawn() == kPicture;
-  for (int k = 0; k < 5; k++) d.draw(kPast, 0.02);
-  const float up = d.drawn();
-  for (double t = 0; t < P::kBackS; t += 0.02) d.draw(kPicture, 0.02);
-  const float left = (d.drawn() - kPicture) / (up - kPicture);
-  const bool ok = standard && first && up > 1.15f && up <= kPast && left > 0.08f && left < 0.12f;
+// The signal turns weak with a logo up: white goes back to the camera's all the same.
+static void a_logo_is_not_kept_through_a_weak_signal() {
+  LevelsBench b;
+  b.show(3, under_a_block);
+  const float up = b.pl.drawn().white;
+  b.unclean(2 * PassingWhite::kBackS);
+  const bool ok = up >= 1.05f && near(b.pl.drawn(), {0.09f, 0.77f}, 0.05f);
   CHECK(ok);
   if (shown(ok))
-    std::fprintf(stderr, "  drawn: the standard's at first %d, the first white at once %d, %.3f after five updates of "
-                 "1.2, and %.0f %% of that left after %.0f s\n", standard, first, up, 100 * left, P::kBackS);
+    std::fprintf(stderr, "  with the logo up %.3f, on the weak signal after it %.3f\n", up, b.pl.drawn().white);
 }
 
-// A window in a dark room stands past a gap as well, but stays: with something to see in it, it is drawn as it is from
-// the first, though it is a fiftieth of the picture, and is the camera's white after kStaysS, kept once it is out of
-// view. So it is with the signal unclean for half a field every second, and by glimpses, a second in every three. A sky
-// that comes up behind the OSD, with no gap under it, is the camera's at once.
+// Auto levels switched off with a logo up, and on again: what was there before is not added to what is there now.
+static void a_logo_is_forgotten_as_it_is_switched_off() {
+  LevelsBench b;
+  b.show(5, under_a_block);
+  b.pl.set_on(false);
+  b.pl.set_on(true);
+  b.show(2, under_a_block);
+  const float learned = b.pl.camera().white;
+  CHECK(learned <= 0.82f);
+  if (shown(learned <= 0.82f))
+    std::fprintf(stderr, "  5 s of a logo, off, on, 2 s of one: the camera's %.3f\n", learned);
+}
+
+// ---- PassingWhite by itself: a white of 1.2 past a gap, over a picture that ends at 0.6
+static constexpr float kPicture = 0.6f, kPast = 1.2f;
+
+// s seconds of it, from a camera that has shown `camera` so far: is it the camera's at the end?
+static bool learned_after(PassingWhite &p, double s, float camera = kPicture) {
+  float white = 0;
+  for (double t = 0; t < s; t += 0.25) white = p.seen(kPicture, kPast, camera, 0.25);
+  return white == kPast;
+}
+// s seconds of the picture without it, or with something that is `past` of white
+static void without_it(PassingWhite &p, double s, float past = kPicture, float camera = kPicture) {
+  for (double t = 0; t < s; t += 0.25) p.seen(kPicture, past, camera, 0.25);
+}
+
+// It is the camera's once it has been there for kStaysS.
+static void a_white_is_the_cameras_once_it_has_stayed() {
+  PassingWhite p;
+  CHECK(!learned_after(p, PassingWhite::kStaysS - 0.25));
+  CHECK(learned_after(p, 0.25));
+}
+
+// No more than kStaysS is kept, however long it was there, and that fades over kGoneS.
+static void no_more_than_that_is_kept() {
+  PassingWhite p;
+  CHECK(learned_after(p, 10 * PassingWhite::kStaysS));
+  without_it(p, PassingWhite::kGoneS / 2);
+  CHECK(!learned_after(p, PassingWhite::kStaysS / 2 - 0.5));
+  CHECK(learned_after(p, 1));
+}
+
+// A white that the camera has shown before counts for nothing: a brighter one has to stay for as long as any.
+static void a_white_shown_before_counts_for_nothing() {
+  constexpr float kShown = 1.1f;
+  PassingWhite p;
+  without_it(p, 10 * PassingWhite::kStaysS, 1.0f, kShown);
+  CHECK(!learned_after(p, PassingWhite::kStaysS - 0.25, kShown));
+  CHECK(learned_after(p, 0.25, kShown));
+}
+
+// A signal that is not clean costs little for a moment, and all of it in kUncleanS.
+static void a_break_costs_little_and_a_second_all() {
+  PassingWhite broken, gone;
+  CHECK(!learned_after(broken, PassingWhite::kStaysS - 1));
+  broken.unclean(kPicture, 0.01);
+  CHECK(!learned_after(broken, 0.75));
+  CHECK(learned_after(broken, 0.5));
+  CHECK(!learned_after(gone, PassingWhite::kStaysS - 1));
+  gone.unclean(kPicture, PassingWhite::kUncleanS);
+  CHECK(!learned_after(gone, PassingWhite::kStaysS - 0.25));
+}
+
+// What is drawn is the camera's white, up to one past a gap in a few updates, and nine tenths of the way back in kBackS,
+// with the signal clean or not.
+static void white_goes_up_at_once_and_back_slowly() {
+  constexpr double kUpdate = 0.03;
+  for (const bool clean : {true, false}) {
+    PassingWhite p;
+    CHECK(p.drawn(kPicture) == kPicture);
+    for (int k = 0; k < 6; k++) p.seen(kPicture, kPast, kPicture, kUpdate);
+    const float up = p.drawn(kPicture);
+    for (double t = 0; t < PassingWhite::kBackS; t += kUpdate) {
+      if (clean) p.seen(kPicture, kPicture, kPicture, kUpdate);
+      else p.unclean(kPicture, kUpdate);
+    }
+    const float left = (p.drawn(kPicture) - kPicture) / (up - kPicture);
+    const bool ok = up > 1.15f && up <= kPast && left > 0.08f && left < 0.12f;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  clean %d: %.3f after six updates of 1.2, and %.0f %% of that left after %.0f s\n", clean,
+                   up, 100 * left, PassingWhite::kBackS);
+  }
+}
+
+// ---- a window in a dark room, which stands past a gap as well, but stays: 0.8 to 1.1, a fiftieth of the picture
+static double room(double x, double row) { return 0.06 + 0.3 * (0.5 * row + 0.5 * x); }
+static double window(double x, double row) {
+  return x > 0.3 && x < 0.5 && row > 0.2 && row < 0.32 ? 0.8 + 0.3 * (row - 0.2) / 0.12 : room(x, row);
+}
+
+// With something to see in it, it is drawn as it is from the first, and is the camera's white after kStaysS, kept once
+// it is out of view.
 static void a_bright_window_is_the_cameras_white() {
-  const auto room = [](double x, double row) { return 0.06 + 0.3 * (0.5 * row + 0.5 * x); };
-  const auto window = [&](double x, double row) {
-    return x > 0.3 && x < 0.5 && row > 0.2 && row < 0.32 ? 0.8 + 0.3 * (row - 0.2) / 0.12 : room(x, row);
-  };
   LevelsBench b;
   b.show(1, window);
   const float at_once = b.pl.drawn().white, not_yet = b.pl.camera().white;
@@ -320,31 +431,50 @@ static void a_bright_window_is_the_cameras_white() {
   for (; stayed_s < 10 && b.pl.camera().white < 0.75f; stayed_s += 0.1) b.show(0.1, window);
   b.show(1, window);
   b.show(2, room);
-  const float stayed = b.pl.drawn().white;
-  LevelsBench broken, g;
-  int broken_s = 0, glimpses = 0;
-  broken.show(1, room);
-  for (; broken_s < 30 && broken.pl.camera().white < 0.9f; broken_s++) {
-    broken.show(1, window);
-    for (int k = 0; k < 120; k++) broken.line(false);
-  }
-  g.show(1, room);
-  for (; glimpses < 30 && g.pl.camera().white < 0.9f; glimpses++) {
-    g.show(1, window);
-    g.show(2, room);
-  }
-  LevelsBench s;
-  s.show(0.2, [](double x, double row) { return under_an_osd(x, row, 1.1); });
-  s.show(0.2, [](double x, double row) { return row < 0.4 ? 0.7 + 0.4 * x : under_an_osd(x, row, 1.1); });
-  const BlackWhite sky = s.pl.camera();
+  const float kept = b.pl.drawn().white;
   const bool ok = at_once >= 0.9f && not_yet <= 0.7f && std::fabs(stayed_s - PassingWhite::kStaysS) < 0.25 &&
-                  stayed >= 0.9f && broken_s >= 6 && broken_s <= 8 && glimpses >= 6 && glimpses <= 14 &&
-                  sky.white >= 1.03f && sky.white <= 1.12f;
+                  kept >= 0.9f;
   CHECK(ok);
   if (shown(ok))
-    std::fprintf(stderr, "  a window of 0.8 to 1.1: drawn %.3f at once (the camera's %.3f), the camera's after %.1f s, "
-                 "%.3f once it has gone; after %d s of a signal that breaks every second, after %d glimpses; a sky of "
-                 "0.7 to 1.1: %.3f\n", at_once, not_yet, stayed_s, stayed, broken_s, glimpses, sky.white);
+    std::fprintf(stderr, "  drawn %.3f at once (the camera's %.3f), the camera's after %.1f s, %.3f once it has gone\n",
+                 at_once, not_yet, stayed_s, kept);
+}
+
+// So it is with the signal unclean for half a field every second ...
+static void a_window_is_learned_from_a_signal_with_breaks() {
+  LevelsBench b;
+  b.show(1, room);
+  int s = 0;
+  for (; s < 30 && b.pl.camera().white < 0.9f; s++) {
+    b.show(1, window);
+    for (int k = 0; k < 120; k++) b.line(false);
+  }
+  CHECK(s >= 6 && s <= 8);
+  if (shown(s >= 6 && s <= 8)) std::fprintf(stderr, "  the camera's after %d s\n", s);
+}
+
+// ... and by glimpses, a second in every three.
+static void a_window_is_learned_by_glimpses() {
+  LevelsBench b;
+  b.show(1, room);
+  int glimpses = 0;
+  for (; glimpses < 30 && b.pl.camera().white < 0.9f; glimpses++) {
+    b.show(1, window);
+    b.show(2, room);
+  }
+  CHECK(glimpses >= 6 && glimpses <= 14);
+  if (shown(glimpses >= 6 && glimpses <= 14)) std::fprintf(stderr, "  the camera's after %d glimpses\n", glimpses);
+}
+
+// A sky that comes up behind the OSD, with no gap under it, is the camera's at once.
+static void a_sky_behind_the_osd_is_the_cameras_at_once() {
+  const auto ground = [](double x, double row) { return under_an_osd(x, row, 1.1); };
+  LevelsBench b;
+  b.show(0.2, ground);
+  b.show(0.2, [&](double x, double row) { return row < 0.4 ? 0.7 + 0.4 * x : ground(x, row); });
+  const float white = b.pl.camera().white;
+  CHECK(white >= 1.03f && white <= 1.12f);
+  if (shown(white >= 1.03f && white <= 1.12f)) std::fprintf(stderr, "  a sky of 0.7 to 1.1: %.3f\n", white);
 }
 
 // Through the decoder: black is at blanking and white where the standard has it (100 IRE over a sync of 40; PAL
@@ -437,12 +567,24 @@ static const TestCase kCases[] = {
     KP_CASE(the_picture_gets_its_own_black_and_white),
     KP_CASE(the_camera_range_only_widens),
     KP_CASE(a_weak_signal_keeps_the_range_but_teaches_nothing),
+    KP_CASE(a_weak_start_does_not_hold_the_range_up),
     KP_CASE(switched_off_and_on_again),
     KP_CASE(the_colour_does_not_move_the_points),
     KP_CASE(the_osd_is_not_the_cameras_white),
+    KP_CASE(a_bold_logos_edges_are_not_the_cameras_white),
+    KP_CASE(a_picture_of_fine_detail_has_no_gap),
     KP_CASE(a_logo_goes_and_white_comes_back),
+    KP_CASE(a_logo_is_not_kept_through_a_weak_signal),
+    KP_CASE(a_logo_is_forgotten_as_it_is_switched_off),
     KP_CASE(a_white_is_the_cameras_once_it_has_stayed),
+    KP_CASE(no_more_than_that_is_kept),
+    KP_CASE(a_white_shown_before_counts_for_nothing),
+    KP_CASE(a_break_costs_little_and_a_second_all),
+    KP_CASE(white_goes_up_at_once_and_back_slowly),
     KP_CASE(a_bright_window_is_the_cameras_white),
+    KP_CASE(a_window_is_learned_from_a_signal_with_breaks),
+    KP_CASE(a_window_is_learned_by_glimpses),
+    KP_CASE(a_sky_behind_the_osd_is_the_cameras_at_once),
     KP_CASE(white_is_where_the_standard_has_it),
     KP_CASE(highlights_over_the_standard_white_are_kept),
     KP_CASE(lines_that_are_not_seen_are_not_measured),

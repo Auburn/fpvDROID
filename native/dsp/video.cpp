@@ -689,9 +689,7 @@ private:
     // clean replay with fades and noise added, and in field fades more rows held in some frames and fewer in others,
     // where rows of noise and slipped pieces of the picture were shown that the shrunken sync levels had held.)
     if (torn.on()) torn.line(l.k, R, l.ls, T, levels.sign, {levels.tip, levels.blank});
-    // (Not from the lines that are black in the frame: many cameras have blanking there, and with the OSD's outlines
-    // those few were enough to be the picture's darkest: 0.08 of white on recordings whose own is 0.14.)
-    if (std_->window.lit(l.k)) pic_levels.line(R, l.ls, l.scale, locked, clean());
+    pic_levels.line(l.k, R, l.ls, l.scale, locked, clean());
   }
 
   // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
