@@ -200,9 +200,9 @@ internal class StripTest(private val context: Context, private val engine: Engin
         /** What the strips hold unless Developer options' Strip size sets another ([Settings.stripRows]). */
         const val DEFAULT_ROWS = 32
         /** The sizes Strip size offers, and the test tries. */
-        val SIZES = listOf(16, 32, 64)
+        val SIZES = listOf(8, 16, 32, 64)
         /** The sizes in turn: each early and late, mirrored, so that a phone that warms up as it goes favours none. */
-        val ORDER = listOf(32, 16, 64, 64, 16, 32)
+        val ORDER = listOf(32, 16, 8, 64, 64, 8, 16, 32)
         /** After a size is set: its first strips, and the drawing settling to it, are left out. */
         const val SETTLE_MS = 3_000L
         /** ... then each size is measured for so long. */

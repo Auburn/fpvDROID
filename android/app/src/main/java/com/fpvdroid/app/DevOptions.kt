@@ -11,7 +11,7 @@ internal class CaptureAction(val label: Int, val press: (() -> Unit)?)
 /**
  * The foot of the Signal tab, on [page]: a Developer options button with the build's version beside it. The button
  * shows or hides the rows under it: the USB check (Start), the strip size test ([StripTest]: Start), the strip size
- * the picture goes up in (16, 32 or 64 lines: [Settings.stripRows]), an IQ capture (how long, whether again and again until
+ * the picture goes up in (8, 16, 32 or 64 lines: [Settings.stripRows]), an IQ capture (how long, whether again and again until
  * stopped, then Capture, and whether that button is over the full-screen picture too: [overPicture]), Save logs, and the
  * folder they are all saved to (Open). What they do is the listener's ([MenuView.Listener]: the activity's [UsbCheck] and
  * [DevTools]); what has become of it comes back in [render].

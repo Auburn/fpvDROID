@@ -80,9 +80,9 @@ static void a_step_in_the_line_timing() {
 
 // With strips on, the pictures are the same as without them, lines and times, and every field goes out in strips
 // that add up to it: whatever smooth lines and the comb filter (which draws each line a line late, a PAL line two
-// lines late) do, and whatever size the strips are (strip_rows: the strip test's 16, 32 and 64).
+// lines late) do, and whatever size the strips are (strip_rows: the strip test's 8, 16, 32 and 64).
 static void strips_add_up_to_the_frames() {
-  for (const int rows : {kStripRows, 16, 64})
+  for (const int rows : {kStripRows, 8, 16, 64})
   for (const auto &[tv, seconds] : {std::pair{&kNtscTv, 0.3}, std::pair{&kPalTv, 0.31}}) {
     set_strip_rows(rows);
     const Signal s = moving_stripes(seconds, *tv);

@@ -32,43 +32,43 @@ class StripReportTest {
 
     @Test
     fun `smaller strips that come no later are best`() {
-        val r = run(16 to listOf(2.2, 2.4, 4.1), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
+        val r = run(8 to listOf(2.0, 2.3, 4.6), 16 to listOf(2.2, 2.4, 4.1), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
         assertEquals(16, r.best())
         val words = r.verdict()
-        assertEquals("1 strip in 20 took over: 16 lines 4.1 ms, 32 lines 5.0 ms, 64 lines 7.9 ms. " +
-            "Top line against 32 lines: 16 lines 0.9 ms sooner, 64 lines 1.9 ms later. Best here: 16 lines.", words)
+        assertEquals("1 strip in 20 took over: 8 lines 4.6 ms, 16 lines 4.1 ms, 32 lines 5.0 ms, 64 lines 7.9 ms. " +
+            "Top line against 32 lines: 8 lines 1.1 ms sooner, 16 lines 0.9 ms sooner, 64 lines 1.9 ms later. Best here: 16 lines.", words)
     }
 
     @Test
     fun `more strips that leave the drawing behind lose to the default`() {
-        val r = run(16 to listOf(2.2, 2.6, 9.5), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
+        val r = run(8 to listOf(2.0, 2.6, 11.0), 16 to listOf(2.2, 2.6, 9.5), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
         assertEquals(32, r.best())
         assertTrue(r.verdict().endsWith("No size beat 32 lines by 0.3 ms: keep the default."))
     }
 
     @Test
     fun `a difference within the noise keeps the default`() {
-        val r = run(16 to listOf(2.2, 2.4, 4.85), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
+        val r = run(8 to listOf(2.0, 2.4, 4.9), 16 to listOf(2.2, 2.4, 4.85), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
         assertEquals(32, r.best())
     }
 
     @Test
     fun `sizes are the mean of their phases`() {
         var n = 0
-        val r = run(16 to listOf(2.0, 2.0, 4.0), 32 to listOf(3.0, 3.0, 5.0), 64 to listOf(5.0, 5.0, 8.0)) { rows ->
+        val r = run(8 to listOf(1.8, 1.8, 4.5), 16 to listOf(2.0, 2.0, 4.0), 32 to listOf(3.0, 3.0, 5.0), 64 to listOf(5.0, 5.0, 8.0)) { rows ->
             // the second 16 is slower than the first: the phone warmed up
             if (rows == 16 && n++ == 1) phase(16, 2.0, 2.0, 6.0, worst = 30.0) else null
         }
         val s16 = r.sizes().first { it.rows == 16 }
         assertEquals(5.0, s16.partP95Ms, 1e-9)
         assertEquals(30.0, s16.partWorstMs, 1e-9)
-        assertEquals(listOf(16, 32, 64), r.sizes().map { it.rows })
+        assertEquals(listOf(8, 16, 32, 64), r.sizes().map { it.rows })
         assertEquals(960.0 * 2, s16.presentsPerS, 1e-9)
     }
 
     @Test
     fun `what may have spoiled the figures is said`() {
-        val r = run(16 to listOf(2.2, 2.4, 4.1), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9)) { rows ->
+        val r = run(8 to listOf(2.0, 2.3, 4.6), 16 to listOf(2.2, 2.4, 4.1), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9)) { rows ->
             if (rows == 64) phase(64, 5.0, 5.2, 7.9, front = false, hz = 60.0, drops = 12, noPictureS = 1.5, thermal = 2) else null
         }
         val words = r.verdict()
@@ -91,7 +91,7 @@ class StripReportTest {
 
     @Test
     fun `the file has the verdict, the table and each phase`() {
-        val r = run(16 to listOf(2.2, 2.4, 4.1), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
+        val r = run(8 to listOf(2.0, 2.3, 4.6), 16 to listOf(2.2, 2.4, 4.1), 32 to listOf(3.1, 3.3, 5.0), 64 to listOf(5.0, 5.2, 7.9))
         val text = r.text("Google Pixel 9a, Android 16 (API 36)", "SoC: Tensor G4", "1.3.0 abc1234", "battery 80%", "battery 78%")
         val lines = text.lines()
         assertTrue(lines[0].startsWith("fpvDROID strip test, "))
@@ -99,9 +99,9 @@ class StripReportTest {
         assertTrue(text.contains("Watching: NTSC at 40 MS/s, diversity combine; picture filters: comb"))
         assertTrue(text.contains("Display: 120 to 120 Hz, drawn straight to the screen (front buffer)"))
         fun row(label: String, vararg cells: String) = label.padEnd(32) + cells.joinToString("") { it.padStart(12) }
-        assertTrue(text, lines.contains(row("Strips of", "16 lines", "32 lines", "64 lines")))
-        assertTrue(text, lines.contains(row("... 1 in 20 over", "4.1 ms", "5.0 ms", "7.9 ms")))
-        assertEquals(6, lines.count { it.startsWith("strips of ") })
-        assertEquals(6, lines.count { it.matches(Regex("""(16|32|64) \{"seconds".*""")) })
+        assertTrue(text, lines.contains(row("Strips of", "8 lines", "16 lines", "32 lines", "64 lines")))
+        assertTrue(text, lines.contains(row("... 1 in 20 over", "4.6 ms", "4.1 ms", "5.0 ms", "7.9 ms")))
+        assertEquals(8, lines.count { it.startsWith("strips of ") })
+        assertEquals(8, lines.count { it.matches(Regex("""(8|16|32|64) \{"seconds".*""")) })
     }
 }

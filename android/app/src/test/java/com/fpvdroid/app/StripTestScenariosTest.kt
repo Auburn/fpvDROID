@@ -22,7 +22,7 @@ class StripTestScenariosTest : MenuScenarioSteps() {
 
     /** Strips of 16 lines come soonest on this phone. */
     private fun bench(rows: Int): String {
-        val p95 = when (rows) { 16 -> 4.1; 32 -> 5.0; else -> 7.9 }
+        val p95 = when (rows) { 8 -> 4.6; 16 -> 4.1; 32 -> 5.0; else -> 7.9 }
         return """{"seconds":15.0,"presents":7200,"shown":0,"replaced":0,"unknown":0,"pictures":900,"top_ms":3.0,""" +
             """"top_p95_ms":5.0,"bottom_ms":1.0,"parts":7200,"part_ms":3.0,"part_p95_ms":$p95,"part_p99_ms":9.0,""" +
             """"part_worst_ms":15.0,"render_ms":0.8,"render_p95_ms":1.9,"swap_ms":0.2,"swap_p95_ms":0.4,"refresh_hz":120.0,"front":true}"""
@@ -52,7 +52,7 @@ class StripTestScenariosTest : MenuScenarioSteps() {
         advance(300)
         assertFalse("the picture alone is measured", menuShowing)
         assertEquals(listOf(32), sizes())
-        advanceUntil("the test over", 130_000, step = 250) { menuShowing }
+        advanceUntil("the test over", 160_000, step = 250) { menuShowing }
         assertEquals(StripTest.ORDER + 32, sizes())
         waitUntil("the report saved") { advance(50); words.contains("\nSaved ") }
         val (name, saved) = folder.files.entries.single { it.key.startsWith("fpvdroid-strip-test-") }.toPair()
@@ -60,9 +60,9 @@ class StripTestScenariosTest : MenuScenarioSteps() {
         val text = saved.bytes.decodeToString()
         assertTrue(text, text.startsWith("fpvDROID strip test, "))
         assertEquals(words.substringBefore('\n'), text.lines()[1])
-        assertTrue(words, words.startsWith("1 strip in 20 took over: 16 lines 4.1 ms, 32 lines 5.0 ms, 64 lines 7.9 ms."))
+        assertTrue(words, words.startsWith("1 strip in 20 took over: 8 lines 4.6 ms, 16 lines 4.1 ms, 32 lines 5.0 ms, 64 lines 7.9 ms."))
         assertTrue(words, words.contains("Best here: 16 lines."))
-        assertEquals(6, text.lines().count { it.startsWith("strips of ") })
+        assertEquals(8, text.lines().count { it.startsWith("strips of ") })
         assertTrue(button.isEnabled)
     }
 
@@ -83,11 +83,11 @@ class StripTestScenariosTest : MenuScenarioSteps() {
     fun `Strip size sets the strips from then on, and is kept`() {
         watching()
         val sizes = control(R.string.strip_size) as Segmented
-        pick(sizes, 0, StripTest.SIZES.size)
+        pick(sizes, 1, StripTest.SIZES.size)
         assertEquals(listOf(32), atStart)
         assertEquals(listOf(16), sizes())
         assertEquals(16, savedSettings().stripRows)
-        pick(sizes, 2, StripTest.SIZES.size)
+        pick(sizes, 3, StripTest.SIZES.size)
         assertEquals(listOf(16, 64), sizes())
         assertEquals(64, savedSettings().stripRows)
     }
