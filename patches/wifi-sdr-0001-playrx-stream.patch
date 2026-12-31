@@ -955,7 +955,7 @@ index 8178f82..2d640ea 100644
    bool _ss = false;
    std::string _chip;
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index dafa37c..19a8e2b 100644
+index dafa37c..f047d3a 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -2,10 +2,10 @@
@@ -970,13 +970,14 @@ index dafa37c..19a8e2b 100644
  #include <optional>
  #include <span>
  #include <stdexcept>
-@@ -29,15 +29,40 @@ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
+@@ -29,15 +29,41 @@ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
  // window on this page, so register kIgiTabReg + v reads v while the stream runs.
  constexpr uint32_t kIgiTabOcp = kTrailerOcp + 0x800;
  constexpr uint16_t kIgiTabReg = 0x8800;
 -constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S), and says so with
 -constexpr uint32_t kAtRest = 0x5A;     // ... this
-+constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S). fpvDROID: never asked to
++constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S). fpvDROID: never asked to, but
++                                       // ... cleared at every start: the program looks there after each bank, and a value left over would stop the stream
  constexpr uint32_t kBankCpu[2] = {0xB87A0000u, 0xB87B0000u};
  constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000 aliases
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
@@ -1014,7 +1015,7 @@ index dafa37c..19a8e2b 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -104,26 +129,536 @@ bool c2h_pending(Reg &r) {
+@@ -104,26 +130,536 @@ bool c2h_pending(Reg &r) {
    }
  }
  
@@ -1567,7 +1568,7 @@ index dafa37c..19a8e2b 100644
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
                               const std::atomic<bool> *stop) {
    StreamStats st;
-@@ -137,7 +672,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -137,7 +673,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    LaRingCfg la_cfg = _c.la;
    la_cfg.filter_rx = false; // rx->apply(true) sets the same MAC RX path just before each configure()
    Cpu8822b cpu(r);
@@ -1578,7 +1579,7 @@ index dafa37c..19a8e2b 100644
    const uint32_t period5 = 512u << (_c.la.rate_sel + _c.clk_shift);
    const int32_t guard5 = _c.guard_us * 5;
    // StreamCfg::skip_late_us in fifths (never in gapped mode, where every round starts afresh)
-@@ -149,9 +686,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -149,9 +687,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    uint8_t data_desc[24], trl_desc[24];
    desc(data_desc, kChunk);
    desc(trl_desc, kTrailerPayload);
@@ -1588,7 +1589,7 @@ index dafa37c..19a8e2b 100644
    const auto t0 = clk::now();
    Marks *mk = _c.marks;
    const auto mark = [&](Marks::tp Marks::*m) {
-@@ -346,284 +880,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -346,284 +881,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -1924,7 +1925,7 @@ index dafa37c..19a8e2b 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -631,35 +947,28 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -631,35 +948,28 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    }
    st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
    mark(&Marks::stopping);
