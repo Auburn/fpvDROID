@@ -21,6 +21,7 @@
 #include "app/json.h"
 #include "app/radio_status.h"
 #include "radio/crc32.h"
+#include "radio/recording.h"
 #include "decoder_tests.h"  // native/tests: the signal, and CHECK
 #include "log.h"
 #include "shell/native_engine.h"
@@ -257,6 +258,16 @@ void the_picture_comes_and_goes() {
 
 // The Developer options over the radio itself: a capture is written by its threads straight into the zip, and what is in
 // that is what kp_replay reads.
+// It is no longer than what the radio's queue for its packer holds, so that all of it is there however late the packer
+// gets a core: that thread has no raised priority, as the radio's others have. (MEASURED 2026-12-31, two cores with three
+// busy programs on them: it first ran up to 0.37 s after a capture began, and of one of 0.3 s up to 441 blocks of 1465
+// were left out, as its .json said. On GitHub's Windows this test failed so one time in twenty. What the radio does with
+// a full queue is native/tests/radio_tests.cpp's.)
+constexpr double kCaptureS = 0.2;
+constexpr int64_t kCaptured = 8'000'000;  // the samples of that at 40 MS/s
+// (the last block has a whole one's place in the queue)
+static_assert((kCaptured + kp::BankHoles::kBank) * 8 <= kp::Recording::kRawQueueBytes);
+
 void a_capture_is_in_its_zip() {
   namespace fs = std::filesystem;
   using kp::desk::DevState;
@@ -277,7 +288,7 @@ void a_capture_is_in_its_zip() {
     kp::desk::DevTools dev(r.engine, settings, system, worker, worker, [](const std::string &) {});
     CHECK(r.engine.open(kSim).empty());
     r.engine.watch(5769e6, true, false);
-    dev.start_capture(0.3, false);
+    dev.start_capture(kCaptureS, false);
     CHECK(wait_for([&] {
       dev.poll();
       return dev.state().capture >= DevState::Capture::Saved;
@@ -300,7 +311,15 @@ void a_capture_is_in_its_zip() {
     CHECK(kp::crc32(0, zip.data() + samples, size) == field(14, 4));
     CHECK(field(next, 4) == 0x04034b50);
     const auto meta = Json::parse(zip.substr(next + 30 + field(next + 26, 2), field(next + 18, 4)));
-    CHECK(meta && (*meta)["pk48_bytes"].whole() == int64_t(size) && (*meta)["samples"].whole() == 12000000);
+    CHECK(meta);
+    const auto says = [&](const char *key, int64_t so) {
+      const int64_t is = meta ? (*meta)[key].whole() : -1;
+      if (is != so) std::fprintf(stderr, "  %s: %s, not %s\n", key, std::to_string(is).c_str(), std::to_string(so).c_str());
+      return is == so;
+    };
+    CHECK(says("pk48_bytes", int64_t(size)));
+    CHECK(says("samples", kCaptured));
+    CHECK(says("left_out", 0));
   } else {
     CHECK(!"there is a zip");
   }
