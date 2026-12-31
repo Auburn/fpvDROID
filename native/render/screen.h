@@ -146,6 +146,20 @@ public:
     return kp::latency_json(s);
   }
 
+  // Every strip's delay since the last call, as JSON (latency.h: bench_json), for the strip test (StripTest.kt).
+  std::string latency_bench() {
+    LatencyBench b;
+    float hz;
+    bool front;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      std::swap(b, _bench);
+      hz = _lat_shown.refresh_hz;
+      front = _lat_shown.front;
+    }
+    return bench_json(b, hz, front);
+  }
+
   // No picture any more (the radio closed, another channel was asked for): NO SIGNAL until the next frame. The
   // decoder may still have a frame of the old picture on its way: frames are refused for a moment (no new
   // picture can be locked that quickly). Not while a picture is held (hold()).
@@ -266,9 +280,11 @@ private:
     _lat_t0 = now;
     _threads.look(_usb_core());
     const LatencyStats s = _lat.take(now, refresh_hz(), _front.on());
+    const LatencyBench b = _lat.take_bench();
     {
       std::lock_guard<std::mutex> l(_m);
       _lat_shown = s;
+      _bench.add(b);
     }
     if (s.presents > 0 && ++_lat_logged % kLogEvery == 0) KP_LOGI("%s", latency_log(s, _lat.take_tail()).c_str());
   }
@@ -606,6 +622,7 @@ private:
   LatencyMeter _lat;
   double _lat_t0 = 0;
   uint64_t _lat_logged = 0;
+  LatencyBench _bench;  // latency_bench's, under _m
   float _refresh_hz = 0;  // the display's, as last known (refresh_hz)
   std::thread _th;
 };

@@ -34,6 +34,14 @@
 
 namespace kp {
 
+namespace {
+std::atomic<int> g_strip_rows{kStripRows};
+}  // namespace
+
+int strip_rows() { return g_strip_rows.load(std::memory_order_relaxed); }
+
+void set_strip_rows(int rows) { g_strip_rows.store(std::clamp(rows, 8, 128), std::memory_order_relaxed); }
+
 // ---- the decoder: discriminator output (MHz) in, frames out ---------------------------------------------
 // It finds the sync pulses (a line PLL that freewheels and re-phases, the field starts by the broad pulses' run),
 // which is its own; for the rest it runs the modules: acquisition (acquire.h); when each hsync was and how far the

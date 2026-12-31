@@ -288,6 +288,18 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_latency(JNIEnv *env, jcla
   return env->NewStringUTF(s.c_str());
 }
 
+// ... and every strip's of it since the last call, as JSON (render/latency.h: bench_json), for the strip test.
+JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_latencyBench(JNIEnv *env, jclass) {
+  const std::string s = g_screen ? g_screen->latency_bench() : std::string("{}");
+  return env->NewStringUTF(s.c_str());
+}
+
+// The strip test: the field lines a strip holds (video.h: strip_rows), from the decoder's next line.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setStripRows(JNIEnv *, jclass, jint rows) {
+  KP_LOGI("strips of %d lines", static_cast<int>(rows));
+  set_strip_rows(rows);
+}
+
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setView(JNIEnv *, jclass, jfloat aspect, jint fit, jfloat scale,
                                                           jboolean stereo, jfloat eye_shift, jfloat offset_x,
                                                           jfloat offset_y) {

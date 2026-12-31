@@ -494,6 +494,19 @@ class FakeEngine : Engine, Recorder {
     /** What [latency] says: the screen's picture-delay JSON (native/render/latency.cpp). */
     @Volatile var latencyJson = "{}"
     override fun latency(): String = latencyJson
+    /** The strip test's: the field lines a strip holds now ([setStripRows]), and what [latencyBench] says for each. */
+    @Volatile var stripRows = 32
+        private set
+    @Synchronized override fun setStripRows(rows: Int) {
+        rec("setStripRows", rows)
+        stripRows = rows
+    }
+    /** ... by the strips' size: Engine.latencyBench's JSON (native/render/latency.cpp: bench_json); "{}" for none. */
+    @Volatile var benchJson: (Int) -> String = { "{}" }
+    @Synchronized override fun latencyBench(): String {
+        rec("latencyBench")
+        return benchJson(stripRows)
+    }
     @Synchronized override fun testCard(on: Boolean) = rec("testCard", on)
     @Synchronized override fun log(msg: String) = rec("log", msg)
     @Synchronized override fun holdPicture(ms: Int) = rec("holdPicture", ms)

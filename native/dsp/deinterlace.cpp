@@ -283,7 +283,7 @@ void FieldFrames::drawn(int64_t k, double t, PictureOpts pic) {
   if (_fields && k == _std->window.lit_to - 1) put_part(_std->window.frame_lines(), pic);
   if (!_strips) return;
   const int y1 = static_cast<int>(pic.smooth_lines && _field == 1 ? 2 * k + 1 : 2 * k + 2);
-  if (y1 - _part_y >= 2 * kStripRows) put_part(y1, pic);
+  if (y1 - _part_y >= 2 * strip_rows()) put_part(y1, pic);
 }
 
 // Frame lines [_part_y, y1) of the field in hand into the frame, interpolated (smooth lines) or each of the field's

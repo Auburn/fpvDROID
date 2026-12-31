@@ -80,13 +80,15 @@ static void a_step_in_the_line_timing() {
 
 // With strips on, the pictures are the same as without them, lines and times, and every field goes out in strips
 // that add up to it: whatever smooth lines and the comb filter (which draws each line a line late, a PAL line two
-// lines late) do.
+// lines late) do, and whatever size the strips are (strip_rows: the strip test's 16, 32 and 64).
 static void strips_add_up_to_the_frames() {
+  for (const int rows : {kStripRows, 16, 64})
   for (const auto &[tv, seconds] : {std::pair{&kNtscTv, 0.3}, std::pair{&kPalTv, 0.31}}) {
+    set_strip_rows(rows);
     const Signal s = moving_stripes(seconds, *tv);
-    // a field's lines, kStripRows to a strip (a strip may wait a line for smooth lines): 8 for NTSC's 242, 9 for
+    // a field's lines, rows to a strip (a strip may wait a line for smooth lines): at 32, 8 for NTSC's 242, 9 for
     // PAL's 288
-    const int strips = (tv->std.window.lines + kStripRows - 1) / kStripRows;
+    const int strips = (tv->std.window.lines + rows - 1) / rows;
     for (int combo = 0; combo < 4; combo++) {
       PictureOpts p;
       p.smooth_lines = combo & 1;
@@ -107,10 +109,18 @@ static void strips_add_up_to_the_frames() {
       const bool count_ok = per_frame >= strips - 1 && per_frame <= strips + 1;
       CHECK(count_ok);
       if (shown(same && count_ok))
-        std::fprintf(stderr, "  %s, smooth %d comb %d: %zu / %zu frames, %d strips a frame\n", tv->std.name,
-                     p.smooth_lines, p.comb, plain.size(), in_strips.size(), per_frame);
+        std::fprintf(stderr, "  %s, %d rows, smooth %d comb %d: %zu / %zu frames, %d strips a frame\n", tv->std.name,
+                     rows, p.smooth_lines, p.comb, plain.size(), in_strips.size(), per_frame);
     }
   }
+  set_strip_rows(kStripRows);
+  CHECK(strip_rows() == kStripRows);
+  // kept within 8 to 128
+  set_strip_rows(1);
+  CHECK(strip_rows() == 8);
+  set_strip_rows(1000);
+  CHECK(strip_rows() == 128);
+  set_strip_rows(kStripRows);
 }
 
 // A keeper (the DVR) takes every finished picture's storage, after the sink has had the frame, and gives a spare for
