@@ -660,8 +660,6 @@ private:
   // Row k of the picture is drawn: but for the last ones, which are black in the frame. (So are the first, but what runs
   // on from row to row comes down through them.)
   bool to_draw(int64_t k) const { return k >= 0 && k < std_->window.lit_to; }
-  // Row k of the picture is seen, not black in the frame.
-  bool lit(int64_t k) const { return k >= std_->window.lit_from && to_draw(k); }
 
   // A line has ended (ls: its start; locked: its hsync was found; own: the levels of its sync, where they are not
   // the kept ones). It is measured, then its burst, and it is drawn: through the notch chain, or with the comb filter
@@ -693,7 +691,7 @@ private:
     if (torn.on()) torn.line(l.k, R, l.ls, T, levels.sign, {levels.tip, levels.blank});
     // (Not from the lines that are black in the frame: many cameras have blanking there, and with the OSD's outlines
     // those few were enough to be the picture's darkest: 0.08 of white on recordings whose own is 0.14.)
-    if (lit(l.k)) pic_levels.line(R, l.ls, l.scale, locked, clean());
+    if (std_->window.lit(l.k)) pic_levels.line(R, l.ls, l.scale, locked, clean());
   }
 
   // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
