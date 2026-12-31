@@ -8,7 +8,7 @@ fpvDROID itself, and are regenerated against the submodule commits this reposito
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | Play RX's: `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's own** are listed below |
 | `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the 8822B's radio tables wait 100 us at a `0xfe` entry, as the vendor's driver does, not 50 ms, which took 0.3 s of every open; and on Windows the short waits as the 8822B's firmware is loaded last as long as they say (`precise_delay_us`, devourer's own), not 1 to 2 ms each: now and then the firmware does not come up at the first try, and it took 10 s until the second |
-| `wifi-sdr-0002-winusb-raw-io.patch` | `third_party/wifi-sdr`, over 0001 | **fpvDROID's**, for the [desktop app](../docs/desktop.md) on Windows: the stream's reads go straight to the USB driver (WinUSB's raw I/O, `InOrderReader::raw_io`, set at every start). Without it WinUSB hands on the reads that wait one at a time, and at 40 MS/s the chip loses banks in between. It needs libusb 1.0.30, which the desktop app builds; with an older one, and on every other system, it is nothing. On a real adapter (RTL8812BU, Windows 11, 2026-12-25) WinUSB takes it, and 40 MS/s streams with it; what is lost there without it was not measured |
+| `wifi-sdr-0002-winusb-raw-io.patch` | `third_party/wifi-sdr`, over 0001 | **fpvDROID's**, for the [desktop app](../docs/desktop.md) on Windows: the stream's reads go straight to the USB driver (WinUSB's raw I/O, `InOrderReader::raw_io`, set at every start). Without it WinUSB hands on the reads that wait one at a time, and at 40 MS/s the chip loses banks in between. It needs libusb 1.0.30, which the submodule is; with an older one, and on every other system, it is nothing. On a real adapter (RTL8812BU, Windows 11, 2026-12-25) WinUSB takes it, and 40 MS/s streams with it; what is lost there without it was not measured |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 
@@ -188,6 +188,10 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,
   `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one place (`DebugSwitches` in
   `receiver.cpp`).
+- **The stream thread's priority is the app's to set** (`StreamThread`, `native/radio/thread_placement.h`: nice -10, no
+  higher than the decoder's threads). wifi-sdr's worker raises itself as it starts (`raise_worker_priority`: real-time,
+  else nice -10), and that is taken out: on a Linux PC that allows it the thread stayed real-time after `boost_thread`,
+  ahead of every other thread of the app, and so did each thread it started.
 - **On a computer the USB 3 link never sleeps** (`kComputer` in `session.cpp`; not on Android or in the web build, where
   it was not tried): the 8812BU refuses U1 and U2 before the bring-up too, and goes on refusing them after the session,
   where wifi-sdr allows them again.
@@ -201,10 +205,11 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   of them failed). On the PC's own port 12 of 12 got through without the change.
 - **The BUFFALO WI-U3-866DHP (`0411:03d0`) and the ASUS USB-AC58 (`0b05:19aa`)** in the alias table (`kUsbAliases` in
   `session.h`), which turned them away as "not the requested adapter" (kepyur issue 36, fpvDROID PR 235; why they are
-  taken as the same chip: [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the
-  app's USB filter against the table. wifi-sdr's own udev rules and studio do not have them (fpvDROID uses neither): an
-  upstream change would add them there too. (The TP-Link Archer T5U Plus, `2357:0116`, fpvDROID issue 63, is in wifi-sdr's
-  own table now.)
+  taken as the same chip: [docs/development.md](../docs/development.md)). They are in the list of the web build's
+  bulk-IN reader too (`web/site/wsdr_bulkin.js`), which found "no adapter open over WebUSB" with either and streamed
+  nothing. ctest `adapter_ids` checks every adapter of the app's USB filter against both. wifi-sdr's own udev rules and
+  studio do not have them (fpvDROID uses neither): an upstream change would add them there too. (The TP-Link Archer T5U
+  Plus, `2357:0116`, fpvDROID issue 63, is in wifi-sdr's own table now.)
 - **`WSDR_FW_PREBUILT`** (a CMake setting): a folder with the receive core's onboard programs already assembled, for a
   computer without mipsel binutils (below).
 
@@ -225,10 +230,10 @@ compares the two (CI: `desktop.yml`). After a change to one of those sources, on
 
 ## Applying
 
-The build applies them: `native/CMakeLists.txt` and `web/CMakeLists.txt` include `native/cmake/patches.cmake`,
-which applies each patch unless it is already in, and stops the configure if one neither applies nor is in (the
-submodule pin moved without the patch). To build wifi-sdr some other way, run `scripts/apply-patches.sh` first:
-it runs the same file as a script (`cmake -P native/cmake/patches.cmake`).
+The build applies them: `native/`, `desktop/` and `web/` take wifi-sdr by `native/cmake/wifi-sdr.cmake`, whose
+`patches.cmake` applies each patch unless it is already in, and stops the configure if one neither applies nor
+is in (the submodule pin moved without the patch). To build wifi-sdr some other way, run
+`scripts/apply-patches.sh` first: it runs the same file as a script (`cmake -P native/cmake/patches.cmake`).
 `wifi-sdr-0002` is applied by `desktop/CMakeLists.txt` alone, on Windows, once the other two are in.
 `.gitmodules` has `ignore = dirty` for wifi-sdr, so the patched working trees do not show in `git status`.
 

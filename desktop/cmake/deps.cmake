@@ -10,11 +10,6 @@ FetchContent_Declare(sdl3  # zlib
 FetchContent_Declare(imgui  # MIT
   URL https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1.tar.gz
   URL_HASH SHA256=ab054563b427b32d3096a1bd975813d355aaabecfeb537f13cfda9d1dedfe2af)
-# LGPL-2.1-or-later. The version third_party/libusb has for the phones, which a checkout for the desktop app does without.
-# Nothing older: 1.0.30 brought RAW_IO to WinUSB, without which 40 MS/s does not hold there, and hotplug on Windows.
-FetchContent_Declare(libusb
-  URL https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
-  URL_HASH SHA256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf)
 
 # ---- SDL3: the window, input and dialogs. Its rendering, sound and the rest are left out (Vulkan and OpenGL also for their
 # headers, some of which are Apache-2.0: display/ has its own way to the screen). An installed one is taken where there is
@@ -50,12 +45,7 @@ target_include_directories(fpv_imgui PUBLIC ${imgui_SOURCE_DIR})
 target_compile_definitions(fpv_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS)
 target_compile_options(fpv_imgui PRIVATE -O2 -w)
 
-# ---- libusb, from source, static ----
-FetchContent_GetProperties(libusb)
-if(NOT libusb_POPULATED)
-  FetchContent_MakeAvailable(libusb)
-endif()
-set(KP_LIBUSB ${libusb_SOURCE_DIR})
+# ---- libusb, from source, static: the submodule, as the phones have it ----
 include(${FPVDROID_ROOT}/native/cmake/libusb.cmake)
 if(WIN32)
   # the thread every finished transfer comes through, ahead of the others (why: there). platform_tests looks that it is

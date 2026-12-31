@@ -159,7 +159,7 @@ index 9cd7e61..4ee3537 100644
          sw      $2, 20($6)
          lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 7fbefc2..8fc5a3d 100644
+index 7fbefc2..67b54d4 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -7,6 +7,8 @@
@@ -334,7 +334,17 @@ index 7fbefc2..8fc5a3d 100644
      _cfg++;
    }
    _restart = true;
-@@ -507,12 +604,19 @@ void Receiver::worker() {
+@@ -496,7 +593,8 @@ void raise_worker_priority() { // (also receiver_mt7922.cpp)
+ }
+ 
+ void Receiver::worker() {
+-  raise_worker_priority();
++  // fpvDROID: no raise_worker_priority() here: the priority of this thread is the app's to set, beside its other threads'
++  // (native/radio/thread_placement.h, StreamThread at the first bank)
+   struct Done { // the worker ends (stop, Lost, Error): say so in the status
+     Receiver *r;
+     ~Done() {
+@@ -507,12 +605,19 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
    // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
@@ -355,7 +365,7 @@ index 7fbefc2..8fc5a3d 100644
    const auto open_anew = [&](const char *after) { // in place; false: it failed, and the state says so
      const std::string failed = std::string("re-open after ") + after + " failed: ";
      set_state(RxState::Opening);
-@@ -531,7 +635,7 @@ void Receiver::worker() {
+@@ -531,7 +636,7 @@ void Receiver::worker() {
      return false;
    };
    while (_active) {
@@ -364,7 +374,7 @@ index 7fbefc2..8fc5a3d 100644
      for (;;) {
        clk::time_point last;
        {
-@@ -577,6 +681,7 @@ void Receiver::worker() {
+@@ -577,6 +682,7 @@ void Receiver::worker() {
          }
          step = static_cast<int>(_sweep_step % _sweep.size());
          cur.freq = _sweep[step];
@@ -372,7 +382,7 @@ index 7fbefc2..8fc5a3d 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -591,25 +696,29 @@ void Receiver::worker() {
+@@ -591,25 +697,29 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -408,7 +418,7 @@ index 7fbefc2..8fc5a3d 100644
        if (++consecutive_faults >= 5) { // a retune that never succeeds is fatal, like a stream that never runs
          set_state(RxState::Error, std::string("retune to channel ") + std::to_string(ch) + " keeps failing: " + e.what(),
                    RxGaveUp::RetuneFailing);
-@@ -633,6 +742,10 @@ void Receiver::worker() {
+@@ -633,6 +743,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -419,7 +429,7 @@ index 7fbefc2..8fc5a3d 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -656,10 +769,18 @@ void Receiver::worker() {
+@@ -656,10 +770,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
@@ -438,7 +448,7 @@ index 7fbefc2..8fc5a3d 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -697,6 +818,7 @@ void Receiver::worker() {
+@@ -697,6 +819,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -446,7 +456,7 @@ index 7fbefc2..8fc5a3d 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -718,10 +840,16 @@ void Receiver::worker() {
+@@ -718,10 +841,16 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
@@ -463,7 +473,7 @@ index 7fbefc2..8fc5a3d 100644
          _st.ship_max_us = std::max(_st.ship_max_us, bi.ship_us);
          // A frequency change inside the same step needs no restart (set() leaves _cfg alone), so the
          // shift follows _set; after a hardware change (_cfg moved on) this run keeps its own frequency.
-@@ -733,6 +861,10 @@ void Receiver::worker() {
+@@ -733,6 +862,10 @@ void Receiver::worker() {
          }
        }
        _sink(bank, Stream8822b::kBankBytes, meta);
@@ -474,7 +484,7 @@ index 7fbefc2..8fc5a3d 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -748,10 +880,8 @@ void Receiver::worker() {
+@@ -748,10 +881,8 @@ void Receiver::worker() {
      };
      StreamStats ss;
      try {
@@ -487,7 +497,7 @@ index 7fbefc2..8fc5a3d 100644
        ss = run_stream(*_s, _caps.cu, c, on_bank, &_restart);
      } catch (const std::exception &e) {
        ss.error = e.what();
-@@ -762,6 +892,10 @@ void Receiver::worker() {
+@@ -762,6 +893,10 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -498,7 +508,7 @@ index 7fbefc2..8fc5a3d 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -771,12 +905,17 @@ void Receiver::worker() {
+@@ -771,12 +906,17 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -517,7 +527,7 @@ index 7fbefc2..8fc5a3d 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -786,10 +925,21 @@ void Receiver::worker() {
+@@ -786,10 +926,21 @@ void Receiver::worker() {
      RxState next = RxState::Starting;
      RxGaveUp gave_up = RxGaveUp::None;
      std::string why = "stream fault (restarting): " + ss.error;
@@ -2154,3 +2164,16 @@ index a624c72..14bc544 100644
  // LA dma_type with both RX paths in one word: path A I/Q [11:0]/[23:12], path B [35:24]/[47:36], post-DFIR at every
  // rate. 8822B: B leads A by ~146 ns (FINDINGS "8822B dual-path tap"). 8822C: by nothing (FINDINGS "8822C: both antennas").
  // dma_type 0 is A alone (on the 8822C A twice: [55:32] is A before the DFIR).
+diff --git a/web/site/wsdr_bulkin.js b/web/site/wsdr_bulkin.js
+index 2c901e9..647978b 100644
+--- a/web/site/wsdr_bulkin.js
++++ b/web/site/wsdr_bulkin.js
+@@ -10,7 +10,7 @@
+ 
+ // The adapters the reader looks for among the opened WebUSB devices (vendor, product).
+ export const ADAPTERS = [[0x0bda, 0xb812], [0x0bda, 0xc812], [0x0bda, 0xa81a], [0x2357, 0x0115], [0x2357, 0x0116],
+-  [0x2357, 0x012d], [0x2357, 0x0138]];
++  [0x2357, 0x012d], [0x2357, 0x0138], [0x0411, 0x03d0], [0x0b05, 0x19aa]]; // fpvDROID: the last two, as in kUsbAliases
+ // As the native reader's kMinDepth: a run whose first reads hit the browser's (the kernel's usbfs) memory limit keeps
+ // what it posted, if that is this many or more.
+ const MIN_DEPTH = 64;
