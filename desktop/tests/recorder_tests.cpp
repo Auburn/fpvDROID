@@ -15,7 +15,6 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -142,18 +141,8 @@ struct Decoder {
   PictureInHand hand;
   std::shared_ptr<const PictureLayer> layer;
   double hz = 0;
-  int calls = 0, waits = 0;  // keep() calls, and those that took longer than a swap can (on_its_thread())
+  int calls = 0, waits = 0;  // keep() calls, and those that took longer than a swap can (or lost their core meanwhile)
 };
-// A test that counts those, on a thread with the priority of the app's decode threads. Each picture kept wakes the
-// clip's thread, which on a busy computer takes the core of one that is no more than its equal. (MEASURED 2026-12-31,
-// two cores shared with native_engine_tests: in 15 runs 112 calls took more than 3 ms, up to 31, all of them in the
-// wake, and 3 of the runs failed, as some did on GitHub's Windows. At this priority no call took 0.1 ms.)
-void on_its_thread(const std::function<void()> &test) {
-  std::thread([&] {
-    kp::boost_thread("decode");
-    test();
-  }).join();
-}
 
 // What became of a clip: done()'s word.
 struct Done {
@@ -1746,12 +1735,16 @@ int main(int argc, char **argv) {
   if (argc > 4 && std::string(argv[1]) == "child")
     return a_child_that_is_ended(argv[2], EncoderKind(std::atoi(argv[3])), std::atoi(argv[4]));
 #endif
+  // This thread is the decoder in all that follows, with the priority of the app's own. Each picture kept wakes the
+  // clip's thread, which on a busy computer takes the core of one that is no more than its equal: a keep() that takes
+  // long, and has waited for nothing.
+  kp::boost_thread("decode");
   if (argc > 1 && std::string(argv[1]) == "cost") {
     Folder f("cost");
     cost_of_a_picture();
     for (const EncoderKind kind : kEncoderKinds)
       for (const VideoStd s : {VideoStd::Hdz540p60, VideoStd::Hdz720p60, VideoStd::Hdz1080p30})
-        on_its_thread([&] { at_the_true_rate(only(kind), s, false, 5, f); });
+        at_the_true_rate(only(kind), s, false, 5, f);
     return failures != 0;
   }
   if (argc > 2 && std::string(argv[1]) == "full") {
@@ -1760,8 +1753,8 @@ int main(int argc, char **argv) {
   }
   places_on_the_grid();
   pictures_against_the_definition();
-  on_its_thread(a_clip_has_every_picture_in_its_place);
-  on_its_thread(a_slow_encoder_costs_pictures_and_no_time);
+  a_clip_has_every_picture_in_its_place();
+  a_slow_encoder_costs_pictures_and_no_time();
   how_a_clip_ends();
   encoders_that_fail();
   folders_that_cannot_be_written();
@@ -1806,7 +1799,7 @@ int main(int argc, char **argv) {
   }
   if (any) {
     Folder f("rate");
-    on_its_thread([&] { at_the_true_rate(make_encoder, VideoStd::Hdz720p60, false, 3, f); });
+    at_the_true_rate(make_encoder, VideoStd::Hdz720p60, false, 3, f);
   }
   std::printf("%d failures\n", failures);
   return failures ? 1 : any ? 0 : 77;
