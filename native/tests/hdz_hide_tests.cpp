@@ -532,7 +532,24 @@ static void strips_give_the_whole_frames_pictures() {
   CHECK(cut > 0);
 }
 
+// A burst must leave neighbouring symbols and the four stream bits
+// intact, including when some decisions were already in doubt.
+static void a_burst_marks_only_its_cells() {
+  std::vector<uint8_t> cells(258);
+  for (int i = 0; i < 258; ++i) cells[i] = uint8_t(i);
+  const auto before = cells;
+  auto *first = cells.data() + 1, *last = first + 256;
+  hdz::doubt_burst(first, last, 8.f, 100);
+  CHECK(cells == before);
+  hdz::doubt_burst(first, first, 9.f, 100);
+  CHECK(cells == before);
+  hdz::doubt_burst(first, last, 9.f, 100);
+  CHECK(cells.front() == before.front() && cells.back() == before.back());
+  for (int i = 1; i <= 256; ++i) CHECK(cells[i] == (before[i] | hdz::kAllDoubts));
+}
+
 int main(int argc, char **argv) {
+  a_burst_marks_only_its_cells();
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   one_wrong_bit();
   const Arithmetic machines = hdz::default_arithmetic();

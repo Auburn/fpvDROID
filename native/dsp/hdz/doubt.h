@@ -24,6 +24,15 @@ constexpr int kDoubtShift = 4;
 // Every doubt at once: a cell that never came, or one that came but may not be in its place (a lost symbol's, and
 // those SkipCount::settle could not place).
 constexpr uint8_t kAllDoubts = kCellBits << kDoubtShift;
+// A deep fade can move a whole constellation. A decision far from its
+// boundary can then be wrong too. Keep every hard decision and mark
+// only this symbol's cells for Hide, which still limits reuse by age.
+// The threshold is mean squared error to the nearest points (about -11 dB).
+inline void doubt_burst(uint8_t *first, uint8_t *last, float error_sum, int carriers) {
+  if (error_sum > 0.08f * carriers)
+    for (; first != last; ++first) *first |= kAllDoubts;
+}
+
 constexpr float kDoubtT = 6;
 constexpr int kCarrierEvery = 9;  // (odd: every one of the 4 pilot phases' cells is counted)
 constexpr float kCarrierRate = 1.0f / 64, kCarrierWorse = 1.5f;

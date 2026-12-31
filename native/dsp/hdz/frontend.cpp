@@ -709,6 +709,10 @@ void FrontEnd::seen_cells(uint64_t s, int k, int ph, const Equalized &e, bool pi
   const bool mid = k < m.frame, doubtful = kinds_.doubtful(e.shares, take);
   const uint32_t before = uint32_t(n_cells_);
   if (take || (mid && doubtful)) doubt_ ? take_cells<true>(ph, e.err) : take_cells<false>(ph, e.err);
+  // Only inside an established picture stream. At acquisition there may
+  // be no previous picture to keep. Restrict this to the tested mode.
+  if (doubt_ && take && rhythm_ && at == Place::Inside && ants_ == 2 && &m == &k720p60)
+    doubt_burst(cells_.data() + before, cells_.data() + n_cells_, e.err, LAY.n_all_data);
   if (mid && doubtful)
     count_.doubtful({k, take ? SkipCount::Took::Cells : SkipCount::Took::None, e.shares.axes, kinds_.loudness(s), before,
                      uint32_t(n_cells_) - before},
