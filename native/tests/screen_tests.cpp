@@ -408,37 +408,78 @@ static void the_picture_taken_is_the_one_sent() {
   }
 }
 
-// The camera loop test: a camera that sees the screen 30 ms late, in strips every 2 ms, each presented as it comes.
-// Every trip round the loop is measured: 30 ms, and up to a strip more for the strip that first shows the colour.
-static void the_loop_is_timed_round_the_camera() {
-  LoopTest lt;
-  lt.start();
-  std::vector<std::pair<double, bool>> up;  // when each colour went up
-  up.push_back({0, lt.white()});
-  const double kLoop = 0.030, kStrip = 0.002;
-  for (double t = kStrip; t < 3; t += kStrip) {
-    // what the camera saw kLoop ago: the colour up then (a bright white, a grey black, a little noise)
-    bool w = up.front().second;
-    for (const auto &u : up)
-      if (u.first <= t - kLoop) w = u.second;
-    lt.saw((w ? 200.f : 40.f) + static_cast<float>(static_cast<int>(t * 1e4) % 7), t);
-    if (lt.white() != up.back().second) {
-      lt.presented(t);
-      up.push_back({t, lt.white()});
-    }
-  }
-  std::string js = lt.take_json();
-  CHECK(js.find("\"forced\":1,") != std::string::npos);  // the first change: nothing seen yet
-  const size_t at = js.find("\"ms\":[") + 6;
+// Trips out of a LoopTest's JSON (ms), and how many changes were forced.
+static std::vector<float> loop_trips(LoopTest &lt, int *forced = nullptr) {
+  const std::string js = lt.take_json();
+  if (forced) *forced = std::atoi(js.c_str() + js.find("\"forced\":") + 9);
   std::vector<float> ms;
-  for (const char *p = js.c_str() + at; *p && *p != ']';) {
+  for (const char *p = js.c_str() + js.find("\"ms\":[") + 6; *p && *p != ']';) {
     char *end;
     ms.push_back(std::strtof(p, &end));
     p = *end == ',' ? end + 1 : end;
   }
-  CHECK(ms.size() > 80);
-  for (float m : ms) CHECK(m >= 29.9f && m <= 32.1f);
-  CHECK(lt.take_json().find("\"ms\":[]") != std::string::npos);  // taken
+  return ms;
+}
+
+// The camera loop test run for `seconds`, a present after every strip (every kStrip s): `seen(t, up)` is the mean of
+// the strip that comes at t, where up(t0) is whether the screen was white at t0. The trips of the first `settle`
+// seconds are left out, as the app leaves them out (until both colours have been seen, either may be taken for
+// what is around the phone).
+template <typename Seen>
+static void run_loop(LoopTest &lt, double seconds, Seen seen, double settle = 0) {
+  constexpr double kStrip = 0.0005;
+  std::vector<std::pair<double, bool>> ups{{-1, lt.white()}};  // when each colour went up
+  const auto up = [&](double t0) {
+    bool w = ups.front().second;
+    for (const auto &u : ups)
+      if (u.first <= t0) w = u.second;
+    return w;
+  };
+  for (double t = kStrip; t < seconds; t += kStrip) {
+    if (settle > 0 && t >= settle) {
+      lt.take_json();
+      settle = 0;
+    }
+    lt.saw(seen(t, up), t);
+    lt.presented(t);
+    if (lt.white() != ups.back().second) ups.push_back({t, lt.white()});
+  }
+}
+
+// A camera that sees the whole screen 30 ms late: every trip is 30 ms, and at most a strip more.
+static void the_loop_is_timed_round_the_camera() {
+  LoopTest lt;
+  lt.start();
+  run_loop(lt, 3, [](double t, auto up) {
+    return (up(t - 0.030) ? 200.f : 40.f) + static_cast<float>(static_cast<int>(t * 1e4) % 7);
+  });
+  int forced = -1;
+  const std::vector<float> ms = loop_trips(lt, &forced);
+  CHECK(forced == 1);  // the first change: nothing seen yet
+  CHECK(ms.size() > 50);
+  for (float m : ms) CHECK(m >= 29.9f && m <= 30.6f);
+  CHECK(loop_trips(lt).empty());  // taken
+}
+
+// A camera that scans its picture a field at a time (NTSC), the phone in the middle fifth of it, grey around it, its
+// lines 2 ms late: turned at once, the loop would keep in step with the scan. The random wait spreads the changes over
+// it: the trips run from 2 ms to a field more, about evenly.
+static void the_loop_is_not_in_step_with_the_scan() {
+  LoopTest lt;
+  lt.start();
+  constexpr double kField = 1 / 59.94;
+  run_loop(lt, 30, [](double t, auto up) {
+    const double at = std::fmod(t, kField) / kField;
+    return at < 0.4 || at >= 0.6 ? 120.f : up(t - 0.002) ? 200.f : 40.f;
+  }, 1);
+  const std::vector<float> ms = loop_trips(lt);
+  CHECK(ms.size() > 500);
+  int thirds[3] = {};
+  for (float m : ms) {
+    CHECK(m >= 1.9f && m <= 2 + kField * 1e3 + 0.6);
+    thirds[std::clamp(static_cast<int>((m - 2) / (kField * 1e3) * 3), 0, 2)]++;
+  }
+  for (int n : thirds) CHECK(n > static_cast<int>(ms.size()) / 5);
 }
 
 // Nothing to see (the camera looks away, or at a screen with no contrast): the colour changes anyway, every half
@@ -474,6 +515,7 @@ int main() {
   strips_that_come_late_are_seen();
   the_window_for_the_app_and_the_log();
   the_loop_is_timed_round_the_camera();
+  the_loop_is_not_in_step_with_the_scan();
   a_loop_not_seen_changes_anyway();
   std::fprintf(stderr, "kp_screen_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

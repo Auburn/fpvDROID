@@ -23,9 +23,9 @@ sealed interface LatencyTestState {
 /**
  * The latency test of the Signal tab's Developer options: the delay from the FPV camera to the screen, glass to glass,
  * measured with the camera pointed at the phone. The whole screen goes black or white in place of the picture, and
- * turns the other colour as soon as the picture shows the colour it is (native/render/loop_test.h): each turn is one
- * trip from the screen through the camera, the VTX, the adapter, the decoder and the screen's drawing of it back to the
- * screen. That includes every setting that changes when the picture gets to the screen (Vsync, the strips), and no
+ * each colour is timed from going up until the picture shows it (native/render/loop_test.h): one trip from the screen
+ * through the camera, the VTX, the adapter, the decoder and the screen's drawing of it back to the screen. Then, after a
+ * random wait of up to a field, so that the changes do not keep in step with the camera's scan, it turns the other colour. That includes every setting that changes when the picture gets to the screen (Vsync, the strips), and no
  * timer, high-speed camera or screenshot is needed.
  *
  * It needs a picture and the menu closed. It stops when the menu opens, the app leaves the screen or the adapter is
