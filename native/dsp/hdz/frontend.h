@@ -135,7 +135,9 @@ class FrontEnd {
   void set_strips(int rows) { strip_rows_ = rows; }
   // Each cell's doubts (doubt.h) worked out and given with it (on), or none (the default: blocks.h Hide is what takes
   // them, and they cost the equalizer about a fifth more). The equalizer's side, from the next picture symbol.
-  void set_doubt(bool on) { doubt_ = on; }
+  void set_doubt(bool on) {
+    if (on != doubt_) doubt_ = on, spoiled_.reset();
+  }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -210,6 +212,9 @@ class FrontEnd {
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
   template <bool DOUBT>
   void take_cells(int ph, float err);  // DOUBT: with each cell's doubts (set_doubt)
+  void doubt_all(size_t from) {        // the frame's cells from there on are not to be relied on, whatever they say
+    for (size_t i = from; i < n_cells_; i++) cells_[i] |= kAllDoubts;
+  }
   // Room for the frame's cells: its stream's, and SLACK more until its count of symbols passed over is settled
   size_t room() const { return vtx_mode_.mode().stream() + SLACK; }
   // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
@@ -335,6 +340,7 @@ class FrontEnd {
   // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
   // doubts are first asked for: without them nothing is where it was not)
   CarrierNoise carriers_;
+  SpoiledSymbols spoiled_;  // ... and the symbols doubted whole
   // Two antennas: their weights, worked out with the gains (equalizer's side; here at the end, so that the members above
   // stay where they were), and the noise they share (sync side)
   Mrc mrc_;

@@ -532,6 +532,89 @@ static void strips_give_the_whole_frames_pictures() {
   CHECK(cut > 0);
 }
 
+// A symbol a fade has spoiled is doubted whole (doubt.h SpoiledSymbols) in one frame fewer than the Hide keeps a block
+// for, and again only after it has been received well; each symbol of the frame by itself, and none before it was ever
+// received well.
+constexpr int kSpoiledFrames = hdz::kHideFrames - 1;
+static void a_spoiled_symbols_frames() {
+  const float well = 0.02f, middling = 0.06f, bad = 0.1f;  // (mean squared errors a cell)
+  hdz::SpoiledSymbols symbols;
+  CHECK(!symbols.whole(5, bad));  // (a lock's first frames)
+  for (int again = 0; again < 2; again++) {
+    CHECK(!symbols.whole(5, well));
+    for (int f = 0; f < kSpoiledFrames; f++) CHECK(symbols.whole(5, bad) && !symbols.whole(5, middling));
+    for (int f = 0; f < 3; f++) CHECK(!symbols.whole(5, bad) && !symbols.whole(5, middling));
+    CHECK(!symbols.whole(6, bad));
+  }
+  symbols.whole(5, well), symbols.reset();
+  CHECK(!symbols.whole(5, bad));
+}
+
+// Through the front end and the block decoder: a strong signal that falls by 19 dB, for a frame and a half or for good.
+// The symbols that are bad then are doubted whole in the first frames and in none after. The picture (the test card's
+// bars, which stand still) has hardly a wrong block in those, so none through the short fade, where the cells' own
+// doubts alone leave up to 9 % of them wrong; and on the signal that stays weak about what those leave (10 to 14 %),
+// where symbols doubted whole every time leave half.
+static void a_short_fade_and_a_signal_that_stays_weak() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90crop})
+    for (const bool stays : {false, true}) {
+      const double from = 0.12, to = stays ? 1 : from + 1.5 / m->fps();
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 25;
+      o.status = hdztx::vtx_byte(*m);
+      o.fade_a = [from, to](double t) { return t > from && t < to ? 0.112 : 1.0; };
+      hdztx::Transmitter tx(o);
+      hdz::FrontEnd fe(o.offset_hz, 1, m->band);
+      fe.set_doubt(true);
+      hdz::HideState hidden;
+      const std::vector<uint8_t> sent = plain(*m, tx.cells_of(0));
+      std::vector<uint8_t> rgbx(sent.size());
+      std::vector<double> whole;  // of each frame since the fall: its cells with every doubt
+      std::vector<int> wrong;     // ... and the 8 x 8 blocks of its bars that are off by more than 24 levels
+      double t = 0;
+      const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
+        if (&mode != m) return;
+        const hdz::Hide hide = hidden.from(mode, 0, mode.rows);
+        hdz::decode_frame(mode, cells, n, rgbx.data(), nullptr, &hide);
+        if (t < from) return;
+        const auto all = std::count_if(cells, cells + n, [](uint8_t c) { return c >= hdz::kAllDoubts; });
+        whole.push_back(double(all) / double(n));
+        wrong.push_back(0);
+        for (int y = 0; y < m->rows * 2 / 3 * 8; y += 8)
+          for (int x = 0; x < m->w; x += 8) {
+            int d = 0;
+            for (int i = 0; i < 64; i++)
+              for (int k = 0; k < 3; k++) {
+                const size_t at = (size_t(y + i / 8) * m->w + x + i % 8) * 4 + k;
+                d += std::abs(rgbx[at] - sent[at]);
+              }
+            wrong.back() += d > 24 * 192;
+          }
+      };
+      std::vector<int16_t> a(2 * 8192);
+      for (; t < from + 14 / m->fps(); t += 8192 / hdztx::kFs) {
+        tx.next(a.data(), nullptr, 8192);
+        fe.push(a.data(), 8192, on_frame);
+      }
+      if (g_verbose) {
+        std::printf("%s, %s: cells doubted whole, %%, and wrong blocks by frame:", m->name,
+                    stays ? "weak for good" : "a short fade");
+        for (size_t f = 0; f < whole.size(); f++) std::printf(" %.0f/%d", 100 * whole[f], wrong[f]);
+        std::printf("\n");
+      }
+      const double bars = double(m->rows * 2 / 3) * m->w / 8;
+      CHECK(whole.size() >= 12);
+      for (size_t f = 0; f < whole.size(); f++) {
+        const bool settled = f >= 2 * size_t(kSpoiledFrames);  // (the Hide's four frames over as well)
+        if (stays && f > 0 && f < size_t(kSpoiledFrames)) CHECK(whole[f] > 0.5);  // (the fall is somewhere in frame 0)
+        if (settled) CHECK(whole[f] < (stays ? 0.2 : 0.001));  // (weak, a cell in twelve has every doubt of its own)
+        CHECK(wrong[f] < (!stays || f < size_t(kSpoiledFrames) ? 0.005 : settled ? 0.2 : 0.3) * bars);
+      }
+    }
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   one_wrong_bit();
@@ -547,6 +630,8 @@ int main(int argc, char **argv) {
   the_doubt_knows_a_bad_carrier();
   the_doubt_knows_a_notch();
   the_carrier_noise_is_its_cells();
+  a_spoiled_symbols_frames();
+  a_short_fade_and_a_signal_that_stays_weak();
   a_clean_picture_and_a_weak_one();
   strips_give_the_whole_frames_pictures();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

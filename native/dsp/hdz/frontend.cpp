@@ -709,6 +709,8 @@ void FrontEnd::seen_cells(uint64_t s, int k, int ph, const Equalized &e, bool pi
   const bool mid = k < m.frame, doubtful = kinds_.doubtful(e.shares, take);
   const uint32_t before = uint32_t(n_cells_);
   if (take || (mid && doubtful)) doubt_ ? take_cells<true>(ph, e.err) : take_cells<false>(ph, e.err);
+  // (the next frame's first symbols, which bring this one's last cells, are not counted from its start: !mid)
+  if (doubt_ && mid && take && spoiled_.whole(k, e.err / LAY.n_all_data)) doubt_all(before);
   if (mid && doubtful)
     count_.doubtful({k, take ? SkipCount::Took::Cells : SkipCount::Took::None, e.shares.axes, kinds_.loudness(s), before,
                      uint32_t(n_cells_) - before},
@@ -727,7 +729,7 @@ bool FrontEnd::lost_cells(int k, int ph, const Equalized &e) {
   if (!doubt_ || !count_.known()) return false;
   const uint32_t before = uint32_t(n_cells_);
   take_cells<true>(ph, e.err);
-  for (size_t i = before; i < n_cells_; i++) cells_[i] |= kAllDoubts;
+  doubt_all(before);
   if (k < vtx_mode_.mode().frame)
     count_.doubtful({k, SkipCount::Took::Lost, 0.5f, -1, before, uint32_t(n_cells_) - before}, cells_.data() + before);
   return true;
