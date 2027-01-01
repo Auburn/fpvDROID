@@ -17,10 +17,17 @@
 // the phone, darker than its black, was taken for black as soon as the screen turned black: 5 % of the trips took
 // 0.2 ms (Pixel 9a). A cell outside the phone hardly changes, and counts for nothing.
 //
+// Nor does one that changes the wrong way round. The camera sets its exposure by the whole picture: as the phone turns
+// white the rest of it darkens, and the other way round. Such a cell, still showing the colour before, looks as if it
+// showed the one now up: 1 to 2 % of the trips with strips of 8 lines took under 4 ms (Pixel 9a). So each cell learns
+// what it shows while the camera surely sees white and while it surely sees black (the colour up, once it is seen or
+// has been up kSureS), and once it has, it counts only where the white is kMinRange lighter.
+//
 // Render thread only, but for take_json (under the screen's lock, with its own here).
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <mutex>
 #include <random>
@@ -36,6 +43,9 @@ public:
   static constexpr float kMinRange = 24;    // a cell's white and black this far apart (of 255), or it sees neither ...
   static constexpr int kMinCells = 4;       // ... and of the part's cells, so many that do, or it sees nothing
   static constexpr float kDrift = 0.01f;    // a cell's darkest and lightest creep back toward it so much each time
+  static constexpr float kLearn = 0.05f;    // what a cell shows with each colour: this much of each new look ...
+  static constexpr uint8_t kLearned = 8;    // ... and, after so many looks at each, it is known
+  static constexpr double kSureS = 0.1;     // a colour up so long is what the camera shows
   static constexpr double kGiveUpS = 0.5;   // the colour not seen so long: it changes anyway (not a trip)
   static constexpr double kSpreadS = 0.02;  // seen: the next change after a random wait of up to this (a PAL field)
   static constexpr size_t kMost = 20000;    // trips kept until the next take_json
@@ -45,7 +55,7 @@ public:
     _white = _changing = _seen = false;
     _t_up = _due = 0;
     _up = false;
-    _lo.clear(), _hi.clear();
+    _lo.clear(), _hi.clear(), _mw.clear(), _mb.clear(), _nw.clear(), _nb.clear();
     _range = 0;
     std::lock_guard<std::mutex> l(_m);
     _ms.clear();
@@ -56,30 +66,49 @@ public:
   // first (n * kCols of them). Now: steady clock, s.
   void saw(const float *cells, int y0, int n, double now) {
     if (y0 < 0 || n <= 0) return;
-    const size_t need = static_cast<size_t>(y0 + n) * kCols;
-    if (_lo.size() < need) _lo.resize(need, 1.f), _hi.resize(need, 0.f);
+    const size_t at = static_cast<size_t>(y0) * kCols, need = at + static_cast<size_t>(n) * kCols;
+    if (_lo.size() < need) {
+      _lo.resize(need, 1.f), _hi.resize(need, 0.f), _mw.resize(need, 0.f), _mb.resize(need, 0.f);
+      _nw.resize(need, 0), _nb.resize(need, 0);
+    }
     int counted = 0;
     float level = 0, widest = 0;
     for (int i = 0; i < n * kCols; i++) {
       const float v = cells[i];
-      float &lo = _lo[static_cast<size_t>(y0) * kCols + i], &hi = _hi[static_cast<size_t>(y0) * kCols + i];
+      const size_t k = at + i;
+      float &lo = _lo[k], &hi = _hi[k];
       if (lo > hi) lo = hi = v;
       lo = v < lo ? v : lo + (v - lo) * kDrift;
       hi = v > hi ? v : hi + (v - hi) * kDrift;
       const float range = hi - lo;
       widest = std::max(widest, range);
       if (range < kMinRange) continue;
+      if (_nw[k] >= kLearned && _nb[k] >= kLearned && _mw[k] - _mb[k] < kMinRange) continue;  // not the phone's
       counted++;
       level += (v - lo) / range;
     }
     if (widest > _range.load(std::memory_order_relaxed)) _range.store(widest, std::memory_order_relaxed);
-    if (_changing || _seen || _due > 0) return idle(now);  // this colour's trip is over, or it is not up yet
-    if (counted >= kMinCells && (_white ? level > 0.6f * counted : level < 0.4f * counted)) {
+    if (!_changing && !_seen && _due <= 0 && counted >= kMinCells &&
+        (_white ? level > 0.6f * counted : level < 0.4f * counted)) {
       _seen = true;  // the trip ends with the present that has this part
       _due = now + kSpreadS * static_cast<double>(_rand() % 10000) / 10000.0;
-      return;
     }
-    idle(now);
+    // What the camera showed, where that is sure: the colour up, once it is seen or has been up kSureS. Not the one
+    // before it, until the new one is seen: a cell the wrong way round that already shows the new colour shows what
+    // the phone does with the old one, and the cells just above the phone, taken for it, came to be counted. After
+    // the decision: the part that is seen shows the colour up. And not only once seen: where nothing is, the changes
+    // are forced, and nothing would ever be learnt.
+    if (_seen || _due > 0 || (_up && now - _t_up > kSureS)) {
+      const bool sees_white = _white;
+      for (int i = 0; i < n * kCols; i++) {
+        const size_t k = at + i;
+        float &m = sees_white ? _mw[k] : _mb[k];
+        uint8_t &c = sees_white ? _nw[k] : _nb[k];
+        m = c ? m + (cells[i] - m) * std::max(kLearn, 1.f / static_cast<float>(c + 1)) : cells[i];
+        if (c < 255) c++;
+      }
+    }
+    if (!_seen) idle(now);
   }
   // Now, with nothing new to see: the change that is due, or one forced where the colour has not been seen too long
   // (the camera looked away).
@@ -147,6 +176,8 @@ private:
   bool _up = false;        // ... if one has
   double _due = 0;         // seen: when it changes (0: not seen yet)
   std::minstd_rand _rand{12345};
+  std::vector<float> _mw, _mb;     // what each cell shows while the camera sees white, and black ...
+  std::vector<uint8_t> _nw, _nb;  // ... from so many looks (to 255)
   std::vector<float> _lo, _hi;   // each cell's darkest and lightest lately (lo > hi: none yet) ...
   std::atomic<float> _range{0};  // ... and the widest apart since the last take_json
   std::vector<float> _ms;

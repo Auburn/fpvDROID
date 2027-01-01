@@ -490,6 +490,24 @@ static void the_loop_is_not_in_step_with_the_scan() {
   for (int n : thirds) CHECK(n > static_cast<int>(ms.size()) / 5);
 }
 
+// The camera's exposure follows the phone: as it turns white, what is around it darkens, and the other way round, as
+// late as the phone's lines. Just after a change, what is around the phone shows the colour before, the wrong way
+// round: as if it showed the one now up. Those cells count for nothing once learnt, and no trip is under 2 ms.
+static void what_changes_the_wrong_way_round_is_not_the_phone() {
+  LoopTest lt;
+  lt.start();
+  run_loop(lt, 30, [](int y, int c, double t, auto up) {
+    const bool phone = y >= kLoopRows * 2 / 5 && y < kLoopRows * 3 / 5 && c >= 4 && c < 12;
+    const bool w = up(t - 0.002);
+    return phone ? (w ? 200.f : 60.f) : (w ? 70.f : 130.f);
+  }, 3);
+  const std::vector<float> ms = loop_trips(lt);
+  CHECK(ms.size() > 500);
+  int fast = 0;
+  for (float m : ms) fast += m < 1.9f;
+  CHECK(fast == 0);
+}
+
 // Nothing to see (the camera looks away, or at a screen with no contrast): the colour changes anyway, every half
 // second, and none of those is a trip.
 static void a_loop_not_seen_changes_anyway() {
@@ -525,6 +543,7 @@ int main() {
   the_window_for_the_app_and_the_log();
   the_loop_is_timed_round_the_camera();
   the_loop_is_not_in_step_with_the_scan();
+  what_changes_the_wrong_way_round_is_not_the_phone();
   a_loop_not_seen_changes_anyway();
   std::fprintf(stderr, "kp_screen_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
