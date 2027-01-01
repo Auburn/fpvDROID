@@ -169,7 +169,7 @@ bool FrontEnd::told_by_status() {
 // The frames go by vtx_mode_'s mode from now on (its frames voted it in, or the VTX's status said it): where in its
 // cycle of long frames the next one is, is not known, and where its pictures begin is its own.
 void FrontEnd::mode_changed() {
-  count_.mode();
+  count_.mode(), spoiled_.reset();
   const Mode &m = vtx_mode_.mode();
   cycle_ = any_cycle(m), shown_mode_ = &m;
   picture_.mode(m);

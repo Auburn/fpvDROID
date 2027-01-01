@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "blocks.h"
 #include "frontend.h"
 
 namespace hdz {
@@ -60,6 +61,14 @@ void CarrierNoise::add_doubts(const float *z, const uint8_t *cell, float inv_mea
     const float w = worse_w_[n] * share[i];
     c[NB - 1 - i] |= doubts(z[2 * i], z[2 * i + 1], under.sign * w, under.level * w);
   }
+}
+
+bool SpoiledSymbols::whole(int k, float error) {
+  uint8_t &left = left_[k];
+  if (error < kWell) left = kHideFrames - 1;
+  if (error <= kSpoiled || left == 0) return false;
+  left--;
+  return true;
 }
 
 }  // namespace hdz

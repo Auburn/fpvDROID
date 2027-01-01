@@ -1,7 +1,11 @@
 // How sure the front end is of each picture cell it gives (FrontEnd::set_doubt), for blocks.h Hide.
 #pragma once
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <vector>
+
+#include "mode.h"
 
 namespace hdz {
 
@@ -22,17 +26,9 @@ namespace hdz {
 constexpr uint8_t kCellBits = 0x0f;
 constexpr int kDoubtShift = 4;
 // Every doubt at once: a cell that never came, or one that came but may not be in its place (a lost symbol's, and
-// those SkipCount::settle could not place).
+// those SkipCount::settle could not place), or in a symbol received too badly (SpoiledSymbols). Where all of a block's
+// cells have it, the Hide shows the block before without a look at what came.
 constexpr uint8_t kAllDoubts = kCellBits << kDoubtShift;
-// A deep fade can move a whole constellation. A decision far from its
-// boundary can then be wrong too. Keep every hard decision and mark
-// only this symbol's cells for Hide, which still limits reuse by age.
-// The threshold is mean squared error to the nearest points (about -11 dB).
-inline void doubt_burst(uint8_t *first, uint8_t *last, float error_sum, int carriers) {
-  if (error_sum > 0.08f * carriers)
-    for (; first != last; ++first) *first |= kAllDoubts;
-}
-
 constexpr float kDoubtT = 6;
 constexpr int kCarrierEvery = 9;  // (odd: every one of the 4 pilot phases' cells is counted)
 constexpr float kCarrierRate = 1.0f / 64, kCarrierWorse = 1.5f;
@@ -58,6 +54,28 @@ class CarrierNoise {
   std::vector<uint16_t> worse_;   // the carriers that run worse than kCarrierWorse of it ...
   std::vector<float> worse_w_;    // ... and how much
   unsigned tick_ = 0;             // picture symbols since the first
+};
+
+// The picture symbols a fade has spoiled, every cell of which is to be doubted (kAllDoubts). Bits far from their lines are
+// wrong there too, and the cells' own doubts are too few: they go by the error to the nearest points, and where that is
+// 0.08 a cell the noise is nearly twice as much.
+// A symbol of the frame brings the same blocks in every frame, and the Hide keeps a block for kHideFrames frames only: the
+// next is shown as it came, and is the block before for the frames after it. So a symbol is doubted whole in one frame
+// fewer than that, then has its cells' own doubts again, by which the Hide mends what it can, until it has been received
+// well once more. (Doubted whole every time, a signal that stayed bad left wrong squares standing: 658 a frame for 58.)
+// Nor is one before it was ever received well: there is no good block before to keep.
+// MEASURED: docs/development.md, HDZero, "Hiding blocks received badly". (The idea is protocol113's.)
+class SpoiledSymbols {
+ public:
+  // Another mode's symbols from now on, or nothing kept of the pictures before: none was received well yet.
+  void reset() { std::fill(std::begin(left_), std::end(left_), uint8_t(0)); }
+  // Symbol k of a frame (k < its mode's Mode::frame) came with this mean squared error a cell, in each frame in turn:
+  // whether all its cells are to be doubted.
+  bool whole(int k, float error);
+
+ private:
+  static constexpr float kSpoiled = 0.08f, kWell = 0.04f;  // -11 and -14 dB
+  uint8_t left_[largest(&Mode::frame)] = {};  // by symbol: the frames it may still be doubted whole in
 };
 
 }  // namespace hdz

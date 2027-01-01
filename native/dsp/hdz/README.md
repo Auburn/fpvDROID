@@ -72,12 +72,13 @@
 > block decoder is in four files now: a block's bits (`block_code.h`), its pixels (`block_pixels.h`), what repairs it
 > (`block_repair.h`) and the frame (`blocks.cpp`).
 >
-> Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
-> bits, which of them are in doubt (`doubt.h`: by the symbol's noise and the cell's own carrier's), and `decode_rows` with
-> a `Hide` (`blocks.h`, `block_repair.h`) shows a block that has such bits and breaks off from the blocks around it
-> another way where that fits better: read again with one doubted bit turned, or as it was last shown, from the cells the
-> `Hide` keeps of it, for at most four frames in a row. Without them both, the decoder is as it was. The measurements are
-> in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
+> Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream bits,
+> which of them are in doubt (`doubt.h`: by the symbol's noise and the cell's own carrier's, and for a few frames all
+> of a symbol's that a fade has spoiled), and `decode_rows` with a `Hide` (`blocks.h`, `block_repair.h`) shows a block
+> that has such bits and breaks off from the blocks around it another way where that fits better: read again with one
+> doubted bit turned, or as it was last shown, from the cells the `Hide` keeps of it, for at most four frames in a
+> row. Without them both, the decoder is as it was. The measurements are in fpvDROID's `docs/development.md`, HDZero,
+> "Hiding blocks received badly".
 
 # kepyur-hd native decoder
 

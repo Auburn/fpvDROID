@@ -1858,10 +1858,15 @@ watch's decoder, made with the watch's first block of samples and gone with the 
     one turned that would do most, and as it was last shown (`Hide` keeps each block's cells as shown), and what joins up
     best wins, each against a handicap: a turned bit's is fixed, the block before's falls with the damage expected of the
     doubted bits. A block is kept for at most `kHideFrames` (4) frames in a row.
-  - *Garbage.* A block with every bit in doubt (lost samples, cells past the end of a stream cut short, 540p60's last units,
-    which the VTX sends in every third frame only), and in a row with over 80 % of its blocks doubted and not fitting each
-    one that does not, is the block before whatever it looks like: its neighbours are garbage too and tell nothing. That
-    also bounds the cost.
+  - *Spoiled symbols* (`doubt.h` `SpoiledSymbols`; the idea is protocol113's). In a fade bits far from their lines are
+    wrong too, and the doubts are too few: the symbol's noise is its error to the nearest points, which at 0.08 a cell
+    (-11 dB) is hardly more than half of it. So every cell of a symbol over 0.08 is doubted, and its blocks are the ones
+    before. In three frames at most, one fewer than a block is kept for, and then again only once the symbol has come
+    under 0.04 (-14 dB): until then its cells have their own doubts.
+  - *Garbage.* A block with every bit in doubt (lost samples, a spoiled symbol, cells past the end of a stream cut short,
+    540p60's last units, which the VTX sends in every third frame only), and in a row with over 80 % of its blocks
+    doubted and not fitting each one that does not, is the block before whatever it looks like: its neighbours are
+    garbage too and tell nothing. That also bounds the cost.
   - *Rows.* A row's blocks go by the rows above and below them, ten rows together (`kHideRows`, a strip): so a strip needs
     nothing of the next one and adds no delay, two threads can take ten rows each, and strips and whole frames give the
     same pictures. (What the missing neighbours at a strip's edges cost is under 0.05 dB.)
@@ -1902,6 +1907,33 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   block that stands out and has a bit in doubt can be changed for the worse: 0.1 to 0.9 % of the right ones, as with
   the rule before. What none of this sees is a frame whose stream slips: garbage from there on, from cells each
   received cleanly. (Play RX, GPL-2.0, repairs stray squares from the picture before and the pixels around them.)
+
+  The spoiled symbols, MEASURED (2027-01-01): a 540p90 crop flight's blocks (rec-134602, 1.5 s) sent again as 720p60 by the
+  synthetic transmitter, two antennas with the same signal over noise, both fading, so that what was sent is known. Broken:
+  brightness blocks over 20 levels off the picture sent and each of the five before it; old: off it, but not one of those;
+  strays: squares a frame that differ by over 60 levels from all four neighbours.
+
+  | | broken: without, every time, now | old | strays |
+  |---|---|---|---|
+  | 20 dB, dips of 16 dB for 12 ms | 1.14, 0.56, 0.55 % | 1.2, 2.9, 2.9 % | 16, 15, 15 |
+  | 20 dB, dips of 20 dB for 40 ms | 2.03, 0.50, 0.49 | 4.2, 7.3, 7.2 | 21, 16, 16 |
+  | 20 dB, dips of 35 dB for 150 ms | 3.19, 1.05, 1.54 | 5.7, 9.3, 8.2 | 33, 17, 23 |
+  | 14 dB, dips of 14 dB for 200 ms | 9.93, 7.85, 7.38 | 7.6, 13.2, 12.2 | 43, 116, 56 |
+  | 12 dB, both fading at 40 Hz | 5.41, 4.17, 4.17 | 4.2, 7.8, 7.8 | 19, 16, 16 |
+  | 5 dB all the time | 23.4, 37.5, 23.4 | 14.3, 37.9, 14.3 | 59, 658, 59 |
+
+  Every time: a symbol over 0.08 doubted whole in each frame, as this was first written. The Hide shows a block as it
+  came after four frames, unmended since nothing can be told of it, and that is then the block before for four more.
+  Three frames and not four: when the signal stays bad all the blocks have reached their four at once, and the frame
+  after has 2009 of the test card's 7200 blocks wrong, after three 1239, later 750 to 850 either way; fades of up to 60
+  ms come out the same. Against the picture sent the blocks before are further off than broken ones where the picture
+  moves (27.6 dB for 29.8 in the first row) and look far better: a whole picture a frame or two old. In a still scene
+  (rec-222732, with noise and the same fades) broken blocks go from 0.78 to 0.09 % at 14 dB fading at 15 Hz. One antenna
+  and 540p90 crop (two antennas), 1 s each, gain as much: broken 1.79 to 0.81 and 1.14 to 0.51 % in the first row, 3.04
+  to 1.33 and 2.31 to 0.74 in the second, the same as without at 5 dB. What it costs is in the fourth row, a signal that
+  is bad half of the time: fewer blocks are broken (19.1 to 17.1 and 13.0 to 12.1 %) and more of those left are strays
+  (132 to 231 and 41 to 66 a frame). Not live, and not in a flight that is 720p60 itself. Tests:
+  `a_spoiled_symbols_frames`, `a_short_fade_and_a_signal_that_stays_weak`.
 
   The cost (LG G7, one Cortex-A75, ms a frame for block decode and colour): without hiding 3.0 (720p60) and 1.8 (540p90
   crop); with it 3.4 on a strong 720p60 signal, 5.1 at 12 dB, 3.4 on a 540p90 crop flight at 16 dB, 5.8 in its deepest

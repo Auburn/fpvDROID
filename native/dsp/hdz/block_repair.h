@@ -14,8 +14,9 @@
 //   for long: its handicap falls with the damage the block's doubted bits are expected to do (Doubted), from
 //   kHideBefore with none to 1 at kHideEven levels and under it beyond.
 // The block before is shown whatever it looks like in place of a block with every bit in doubt (its cells never came, as
-// those past the end of the stream, or came in noise alone), and in a row where more than kHideGarbage of all blocks are
-// doubted and do not fit: garbage, whose blocks tell nothing of each other. (That bounds what a bad signal costs, too.)
+// those past the end of the stream, or came in noise alone or in a symbol a fade has spoiled: doubt.h SpoiledSymbols), and
+// in a row where more than kHideGarbage of all blocks are doubted and do not fit: garbage, whose blocks tell nothing of
+// each other. (That bounds what a bad signal costs, too.)
 // Measured on the app's recordings (docs/development.md, HDZero, "Hiding blocks received badly").
 #pragma once
 #include <algorithm>
