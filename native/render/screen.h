@@ -455,15 +455,22 @@ private:
   void loop_look(bool got) {
     const double now = now_s();
     if (!got || _picture.rgbx.empty()) return _loop.idle(now);
-    const size_t stride = static_cast<size_t>(_picture.width) * 4;
+    const int w = _picture.width;
+    const size_t stride = static_cast<size_t>(w) * 4;
     for (const Rows &r : _picture.came.rows.part) {
       if (r.empty()) continue;
-      uint64_t sum = 0, n = 0;
+      _loop_cells.assign(static_cast<size_t>(r.hi - r.lo) * LoopTest::kCols, 0.f);
       for (int y = r.lo; y < r.hi; y++) {
         const uint8_t *row = _picture.rgbx.data() + y * stride;
-        for (int x = 0; x < _picture.width; x += 4, n++) sum += row[x * 4 + 1];  // green: most of the brightness
+        float *cells = _loop_cells.data() + static_cast<size_t>(y - r.lo) * LoopTest::kCols;
+        for (int c = 0; c < LoopTest::kCols; c++) {
+          const int x0 = c * w / LoopTest::kCols, x1 = (c + 1) * w / LoopTest::kCols;
+          uint32_t sum = 0, n = 0;
+          for (int x = x0; x < x1; x += 3, n++) sum += row[x * 4 + 1];  // green: most of the brightness
+          cells[c] = n ? static_cast<float>(sum) / static_cast<float>(n) : 0.f;
+        }
       }
-      if (n) _loop.saw(static_cast<float>(sum) / static_cast<float>(n), now);
+      _loop.saw(_loop_cells.data(), r.lo, r.hi - r.lo, now);
     }
   }
 
@@ -673,6 +680,7 @@ private:
   LoopTest _loop;  // the loop test: the render thread's, but for loop_json
   // render thread only
   bool _looping = false;  // the loop test is drawn (set_loop_test, as the render thread last took it)
+  std::vector<float> _loop_cells;  // ... and the cells of the rows it is given (loop_look)
   EGLDisplay _dpy = EGL_NO_DISPLAY;
   EGLConfig _cfg = nullptr;
   EGLContext _ctx = EGL_NO_CONTEXT;

@@ -421,13 +421,14 @@ static std::vector<float> loop_trips(LoopTest &lt, int *forced = nullptr) {
   return ms;
 }
 
-// The camera loop test run for `seconds`, a present after every strip (every kStrip s): `seen(t, up)` is the mean of
-// the strip that comes at t, where up(t0) is whether the screen was white at t0. The trips of the first `settle`
-// seconds are left out, as the app leaves them out (until both colours have been seen, either may be taken for
-// what is around the phone).
-template <typename Seen>
-static void run_loop(LoopTest &lt, double seconds, Seen seen, double settle = 0) {
-  constexpr double kStrip = 0.0005;
+// The camera loop test run for `seconds` on a camera that scans a picture of kRows rows a field at a time (NTSC),
+// handed to the screen in strips of kStripRows, a present after each: `cell(y, c, t, up)` is what the camera's row y,
+// cell c shows as it is scanned at t, where up(t0) is whether the screen was white at t0. The trips of the first
+// `settle` seconds are left out, as the app leaves them out.
+constexpr int kLoopRows = 240, kLoopStripRows = 8;
+constexpr double kLoopField = 1 / 59.94;
+template <typename Cell>
+static void run_loop(LoopTest &lt, double seconds, Cell cell, double settle = 0) {
   std::vector<std::pair<double, bool>> ups{{-1, lt.white()}};  // when each colour went up
   const auto up = [&](double t0) {
     bool w = ups.front().second;
@@ -435,72 +436,80 @@ static void run_loop(LoopTest &lt, double seconds, Seen seen, double settle = 0)
       if (u.first <= t0) w = u.second;
     return w;
   };
-  for (double t = kStrip; t < seconds; t += kStrip) {
+  std::vector<float> cells(kLoopStripRows * LoopTest::kCols);
+  const double strip_s = kLoopField * kLoopStripRows / kLoopRows;
+  for (long k = 1; k * strip_s < seconds; k++) {
+    const double t = k * strip_s;
     if (settle > 0 && t >= settle) {
       lt.take_json();
       settle = 0;
     }
-    lt.saw(seen(t, up), t);
+    const int y0 = static_cast<int>(k % (kLoopRows / kLoopStripRows)) * kLoopStripRows;
+    for (int i = 0; i < kLoopStripRows; i++)
+      for (int c = 0; c < LoopTest::kCols; c++) cells[i * LoopTest::kCols + c] = cell(y0 + i, c, t, up);
+    lt.saw(cells.data(), y0, kLoopStripRows, t);
     lt.presented(t);
     if (lt.white() != ups.back().second) ups.push_back({t, lt.white()});
   }
 }
 
-// A camera that sees the whole screen 30 ms late: every trip is 30 ms, and at most a strip more.
+// A camera that sees nothing but the screen, 30 ms late: every trip is 30 ms, and at most a strip more.
 static void the_loop_is_timed_round_the_camera() {
   LoopTest lt;
   lt.start();
-  run_loop(lt, 3, [](double t, auto up) {
-    return (up(t - 0.030) ? 200.f : 40.f) + static_cast<float>(static_cast<int>(t * 1e4) % 7);
+  run_loop(lt, 3, [](int y, int c, double t, auto up) {
+    return (up(t - 0.030) ? 200.f : 40.f) + static_cast<float>((y + c) % 7);
   });
   int forced = -1;
   const std::vector<float> ms = loop_trips(lt, &forced);
   CHECK(forced == 1);  // the first change: nothing seen yet
   CHECK(ms.size() > 50);
-  for (float m : ms) CHECK(m >= 29.9f && m <= 30.6f);
+  for (float m : ms) CHECK(m >= 29.9f && m <= 30.0f + kLoopField * 1e3 * kLoopStripRows / kLoopRows + 0.1f);
   CHECK(loop_trips(lt).empty());  // taken
 }
 
-// A camera that scans its picture a field at a time (NTSC), the phone in the middle fifth of it, grey around it, its
-// lines 2 ms late: turned at once, the loop would keep in step with the scan. The random wait spreads the changes over
-// it: the trips run from 2 ms to a field more, about evenly.
+// The phone in the middle of the camera's view, a fifth of its height and half its width, its lines 2 ms late; around
+// it, something darker than the phone's black. Turned at once, the loop would keep in step with the scan; the random
+// wait spreads the changes over it: the trips run from 2 ms to a field more, about evenly. And what is around the
+// phone is never taken for its black.
 static void the_loop_is_not_in_step_with_the_scan() {
   LoopTest lt;
   lt.start();
-  constexpr double kField = 1 / 59.94;
-  run_loop(lt, 30, [](double t, auto up) {
-    const double at = std::fmod(t, kField) / kField;
-    return at < 0.4 || at >= 0.6 ? 120.f : up(t - 0.002) ? 200.f : 40.f;
+  run_loop(lt, 30, [](int y, int c, double t, auto up) {
+    const bool phone = y >= kLoopRows * 2 / 5 && y < kLoopRows * 3 / 5 && c >= 4 && c < 12;
+    return phone ? (up(t - 0.002) ? 200.f : 60.f) : 20.f + static_cast<float>(c % 3);
   }, 1);
   const std::vector<float> ms = loop_trips(lt);
   CHECK(ms.size() > 500);
   int thirds[3] = {};
+  const double field_ms = kLoopField * 1e3;
   for (float m : ms) {
-    CHECK(m >= 1.9f && m <= 2 + kField * 1e3 + 0.6);
-    thirds[std::clamp(static_cast<int>((m - 2) / (kField * 1e3) * 3), 0, 2)]++;
+    CHECK(m >= 1.9f && m <= 2 + field_ms + 1);
+    thirds[std::clamp(static_cast<int>((m - 2) / field_ms * 3), 0, 2)]++;
   }
   for (int n : thirds) CHECK(n > static_cast<int>(ms.size()) / 5);
 }
 
 // Nothing to see (the camera looks away, or at a screen with no contrast): the colour changes anyway, every half
-// second, and none of those is a sample.
+// second, and none of those is a trip.
 static void a_loop_not_seen_changes_anyway() {
   LoopTest lt;
   lt.start();
   bool was = lt.white();
   int changes = 0;
+  const std::vector<float> cells(8 * LoopTest::kCols, 100.f);
   for (double t = 0; t < 2.05; t += 0.002) {
-    lt.saw(100, t);
+    lt.saw(cells.data(), 0, 8, t);
+    lt.presented(t);
     if (lt.white() != was) {
       was = lt.white();
       changes++;
-      lt.presented(t);
     }
   }
   CHECK(changes == 5);  // at once, then at 0.5, 1.0, 1.5 and 2.0 s
-  const std::string js = lt.take_json();
-  CHECK(js.find("\"forced\":5,") != std::string::npos);
-  CHECK(js.find("\"ms\":[]") != std::string::npos);
+  int forced = -1;
+  CHECK(loop_trips(lt, &forced).empty());
+  CHECK(forced == 5);
 }
 
 int main() {

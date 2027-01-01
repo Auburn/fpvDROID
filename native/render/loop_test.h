@@ -12,6 +12,11 @@
 // again, every pair a field. The wait sets each change at a random point of the scan, as anything the camera sees
 // happens, so that the trips average over it.
 //
+// What is seen is judged cell by cell (kCols a row, each row of the picture): each against the darkest and lightest it
+// has been itself. Judged against the darkest and lightest of the whole picture, a part that showed only what is around
+// the phone, darker than its black, was taken for black as soon as the screen turned black: 5 % of the trips took
+// 0.2 ms (Pixel 9a). A cell outside the phone hardly changes, and counts for nothing.
+//
 // Render thread only, but for take_json (under the screen's lock, with its own here).
 #pragma once
 #include <algorithm>
@@ -27,8 +32,10 @@ namespace kp {
 
 class LoopTest {
 public:
-  static constexpr float kMinRange = 24;    // white and black seen this far apart (of 255) at least, or it sees neither
-  static constexpr float kDrift = 0.004f;   // the darkest and lightest seen each creep back toward each part so much
+  static constexpr int kCols = 16;          // cells a row of the picture
+  static constexpr float kMinRange = 24;    // a cell's white and black this far apart (of 255), or it sees neither ...
+  static constexpr int kMinCells = 4;       // ... and of the part's cells, so many that do, or it sees nothing
+  static constexpr float kDrift = 0.01f;    // a cell's darkest and lightest creep back toward it so much each time
   static constexpr double kGiveUpS = 0.5;   // the colour not seen so long: it changes anyway (not a trip)
   static constexpr double kSpreadS = 0.02;  // seen: the next change after a random wait of up to this (a PAL field)
   static constexpr size_t kMost = 20000;    // trips kept until the next take_json
@@ -38,22 +45,36 @@ public:
     _white = _changing = _seen = false;
     _t_up = _due = 0;
     _up = false;
-    _lo = 1, _hi = 0;
+    _lo.clear(), _hi.clear();
     _range = 0;
     std::lock_guard<std::mutex> l(_m);
     _ms.clear();
     _forced_n = 0;
   }
 
-  // A part of the picture new to the screen, its mean brightness (0..255), now (steady clock, s).
-  void saw(float mean, double now) {
-    if (_lo > _hi) _lo = _hi = mean;
-    _lo = mean < _lo ? mean : _lo + (mean - _lo) * kDrift;
-    _hi = mean > _hi ? mean : _hi + (mean - _hi) * kDrift;
-    const float range = _hi - _lo;
-    _range.store(range, std::memory_order_relaxed);
+  // Rows [y0, y0 + n) of the picture new to the screen: each row's kCols cells' mean brightness (0..255), row y0's
+  // first (n * kCols of them). Now: steady clock, s.
+  void saw(const float *cells, int y0, int n, double now) {
+    if (y0 < 0 || n <= 0) return;
+    const size_t need = static_cast<size_t>(y0 + n) * kCols;
+    if (_lo.size() < need) _lo.resize(need, 1.f), _hi.resize(need, 0.f);
+    int counted = 0;
+    float level = 0, widest = 0;
+    for (int i = 0; i < n * kCols; i++) {
+      const float v = cells[i];
+      float &lo = _lo[static_cast<size_t>(y0) * kCols + i], &hi = _hi[static_cast<size_t>(y0) * kCols + i];
+      if (lo > hi) lo = hi = v;
+      lo = v < lo ? v : lo + (v - lo) * kDrift;
+      hi = v > hi ? v : hi + (v - hi) * kDrift;
+      const float range = hi - lo;
+      widest = std::max(widest, range);
+      if (range < kMinRange) continue;
+      counted++;
+      level += (v - lo) / range;
+    }
+    if (widest > _range.load(std::memory_order_relaxed)) _range.store(widest, std::memory_order_relaxed);
     if (_changing || _seen || _due > 0) return idle(now);  // this colour's trip is over, or it is not up yet
-    if (range >= kMinRange && (_white ? mean > _lo + 0.6f * range : mean < _lo + 0.4f * range)) {
+    if (counted >= kMinCells && (_white ? level > 0.6f * counted : level < 0.4f * counted)) {
       _seen = true;  // the trip ends with the present that has this part
       _due = now + kSpreadS * static_cast<double>(_rand() % 10000) / 10000.0;
       return;
@@ -96,7 +117,7 @@ public:
       std::swap(ms, _ms);
       forced = std::exchange(_forced_n, 0);
     }
-    const float range = _range.load(std::memory_order_relaxed);
+    const float range = _range.exchange(0, std::memory_order_relaxed);  // (the widest cell since the last call)
     std::string s = "{\"forced\":" + std::to_string(forced) + ",\"range\":" + std::to_string(std::max(0.f, range)) +
                     ",\"ms\":[";
     char b[24];
@@ -126,8 +147,8 @@ private:
   bool _up = false;        // ... if one has
   double _due = 0;         // seen: when it changes (0: not seen yet)
   std::minstd_rand _rand{12345};
-  float _lo = 1, _hi = 0;  // the darkest and lightest parts seen lately (lo > hi: none yet) ...
-  std::atomic<float> _range{0};  // ... and how far apart, for take_json
+  std::vector<float> _lo, _hi;   // each cell's darkest and lightest lately (lo > hi: none yet) ...
+  std::atomic<float> _range{0};  // ... and the widest apart since the last take_json
   std::vector<float> _ms;
   int _forced_n = 0;
 };
