@@ -288,6 +288,17 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_latency(JNIEnv *env, jcla
   return env->NewStringUTF(s.c_str());
 }
 
+// The camera loop test (render/loop_test.h): the screen black and white in place of the picture, or the picture again.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setLoopTest(JNIEnv *, jclass, jboolean on) {
+  if (g_screen) g_screen->set_loop_test(on);
+}
+
+// ... its trips round the loop since the last call, as JSON.
+JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_loopTest(JNIEnv *env, jclass) {
+  const std::string s = g_screen ? g_screen->loop_json() : std::string("{}");
+  return env->NewStringUTF(s.c_str());
+}
+
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setView(JNIEnv *, jclass, jfloat aspect, jint fit, jfloat scale,
                                                           jboolean stereo, jfloat eye_shift, jfloat offset_x,
                                                           jfloat offset_y) {

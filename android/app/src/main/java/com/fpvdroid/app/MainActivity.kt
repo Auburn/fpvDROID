@@ -108,6 +108,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var sweepOn = false
 
     private lateinit var usbCheck: UsbCheck
+    private lateinit var latencyTest: LatencyTest
+    /** The radio's last status (null: none yet): what the latency test is begun on. */
+    private var lastStatus: RadioStatus? = null
     /** Debug: the [soak] test is under way, which goes on with the app away. */
     private var soaking = false
     /** The radio is on a stream test, or would be if it were there: no channel meanwhile. */
@@ -142,6 +145,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         dev = DevTools(this, engine, settings, ui, logFile) { if (link.usb2) UsbLink.USB2_MSPS else settings.sampleRate.msps }
         phone = PhoneState(this, engine::log)
         usbCheck = UsbCheck(this, engine, settings, phone, { link }, ui, logFile, ::testOver)
+        // over: the menu comes back with what it found (posted: it may end from within openMenu)
+        latencyTest = LatencyTest(this, engine, settings, ui) { ui.post { openMenu(); refresh() } }
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
         applySignal()
@@ -264,6 +269,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui.removeCallbacks(poll)
         usbCheck.left()
+        latencyTest.left()
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
         if (link.state == UsbLink.State.RUNNING && !soaking) {
@@ -294,6 +300,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         dvr.close()
         dev.close()
         usbCheck.close()
+        latencyTest.close()
         updates.close()
         ui.removeCallbacksAndMessages(null)
         link.stop()
@@ -500,6 +507,16 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         refresh()
     }
 
+    override fun onLatencyTest() {
+        if (latencyTest.running) latencyTest.stop()
+        else if (!usbCheck.running && !dev.state.capturing &&
+            latencyTest.start(lastStatus.takeIf { link.state == UsbLink.State.RUNNING })) {
+            closeMenu()   // the whole screen is the test's
+            toast(getString(R.string.latency_test_toast))
+        }
+        refresh()
+    }
+
     private fun startUsbCheck(): Boolean {
         testRequested = false
         soaking = false   // (the check takes the radio)
@@ -628,7 +645,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val base = if (running) radioState() else linkState()
         dvr.update(base.videoStd, watchingOnScreen())
         dev.poll()   // whatever the adapter is doing: a capture is cut short by its closing
-        val st = base.copy(record = dvr.state, dev = dev.state, usbCheck = usbCheck.state)
+        latencyTest.poll(if (running) lastStatus else null)
+        val st = base.copy(record = dvr.state, dev = dev.state, usbCheck = usbCheck.state, latencyTest = latencyTest.state)
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
@@ -658,6 +676,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             return MenuState(Tone.BUSY, getString(R.string.status_working), radioReady = !testing, found = found)
         }
         statusBroken = false
+        lastStatus = st
         usbCheck.note(st)
         link.check(st)
         if (link.state != UsbLink.State.RUNNING) return linkState()
@@ -941,6 +960,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun openMenu() {
         if (menu.isOpen) return
+        latencyTest.menuOpened()   // (one under way has the whole screen)
         menuAuto = false
         ui.removeCallbacks(hideHint)
         hint.animate().cancel()

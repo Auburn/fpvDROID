@@ -70,6 +70,8 @@ data class MenuState(
     val dev: DevState = DevState(),
     /** ... and the USB check there ([UsbCheck]). */
     val usbCheck: UsbCheckState = UsbCheckState.Idle,
+    /** ... and the latency test ([LatencyTest]). */
+    val latencyTest: LatencyTestState = LatencyTestState.Idle,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -135,6 +137,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onSaveLogs() {}
         /** ... begin the USB check, or stop the one under way ([UsbCheck]). */
         fun onUsbCheck() {}
+        /** ... begin the latency test ([LatencyTest]), which closes the menu; or stop it. */
+        fun onLatencyTest() {}
         /** ... show the folder they are saved to. */
         fun onOpenDevFolder() {}
         /** A finger has come down somewhere on the menu. */
@@ -803,7 +807,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
         channelPage.render(st)
         stats.say(st.stats)
-        devOptions.render(st.dev, st.usbCheck)
+        devOptions.render(st.dev, st.usbCheck, st.latencyTest)
         spectrumPage.render(st)
     }
 }

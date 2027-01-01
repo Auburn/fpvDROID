@@ -74,6 +74,13 @@ interface Engine {
      */
     fun latency(): String = "{}"
     /**
+     * The latency test ([LatencyTest]): the whole screen black or white in place of the picture, turning each time the
+     * camera is seen to show it (native/render/loop_test.h); off: the picture again.
+     */
+    fun setLoopTest(on: Boolean) {}
+    /** ... the trips round the loop since the last call, as JSON: {"forced":n,"range":r,"ms":[...]}. "{}": none. */
+    fun loopTest(): String = "{}"
+    /**
      * How many times the picture has come up on screen or gone (to the colour bars): odd while there is one. The
      * DVR reads it as a [PictureFeed].
      */
@@ -195,6 +202,8 @@ object Native : Engine {
         noiseFilter: Boolean, weakSignal: Boolean,
     )
     external override fun latency(): String
+    external override fun setLoopTest(on: Boolean)
+    external override fun loopTest(): String
     external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)
     override fun setView(view: ViewOpts) {

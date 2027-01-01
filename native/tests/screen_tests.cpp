@@ -16,6 +16,7 @@
 #include "latency.h"
 #include "dvr_queue.h"
 #include "handover.h"
+#include "loop_test.h"
 #include "shown_picture.h"
 
 using namespace kp;
@@ -407,6 +408,60 @@ static void the_picture_taken_is_the_one_sent() {
   }
 }
 
+// The camera loop test: a camera that sees the screen 30 ms late, in strips every 2 ms, each presented as it comes.
+// Every trip round the loop is measured: 30 ms, and up to a strip more for the strip that first shows the colour.
+static void the_loop_is_timed_round_the_camera() {
+  LoopTest lt;
+  lt.start();
+  std::vector<std::pair<double, bool>> up;  // when each colour went up
+  up.push_back({0, lt.white()});
+  const double kLoop = 0.030, kStrip = 0.002;
+  for (double t = kStrip; t < 3; t += kStrip) {
+    // what the camera saw kLoop ago: the colour up then (a bright white, a grey black, a little noise)
+    bool w = up.front().second;
+    for (const auto &u : up)
+      if (u.first <= t - kLoop) w = u.second;
+    lt.saw((w ? 200.f : 40.f) + static_cast<float>(static_cast<int>(t * 1e4) % 7), t);
+    if (lt.white() != up.back().second) {
+      lt.presented(t);
+      up.push_back({t, lt.white()});
+    }
+  }
+  std::string js = lt.take_json();
+  CHECK(js.find("\"forced\":1,") != std::string::npos);  // the first change: nothing seen yet
+  const size_t at = js.find("\"ms\":[") + 6;
+  std::vector<float> ms;
+  for (const char *p = js.c_str() + at; *p && *p != ']';) {
+    char *end;
+    ms.push_back(std::strtof(p, &end));
+    p = *end == ',' ? end + 1 : end;
+  }
+  CHECK(ms.size() > 80);
+  for (float m : ms) CHECK(m >= 29.9f && m <= 32.1f);
+  CHECK(lt.take_json().find("\"ms\":[]") != std::string::npos);  // taken
+}
+
+// Nothing to see (the camera looks away, or at a screen with no contrast): the colour changes anyway, every half
+// second, and none of those is a sample.
+static void a_loop_not_seen_changes_anyway() {
+  LoopTest lt;
+  lt.start();
+  bool was = lt.white();
+  int changes = 0;
+  for (double t = 0; t < 2.05; t += 0.002) {
+    lt.saw(100, t);
+    if (lt.white() != was) {
+      was = lt.white();
+      changes++;
+      lt.presented(t);
+    }
+  }
+  CHECK(changes == 5);  // at once, then at 0.5, 1.0, 1.5 and 2.0 s
+  const std::string js = lt.take_json();
+  CHECK(js.find("\"forced\":5,") != std::string::npos);
+  CHECK(js.find("\"ms\":[]") != std::string::npos);
+}
+
 int main() {
   a_look_across_two_pictures_takes_two_strips();
   the_picture_taken_is_the_one_sent();
@@ -418,6 +473,8 @@ int main() {
   replaced_presents_go_up_with_the_next();
   strips_that_come_late_are_seen();
   the_window_for_the_app_and_the_log();
+  the_loop_is_timed_round_the_camera();
+  a_loop_not_seen_changes_anyway();
   std::fprintf(stderr, "kp_screen_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
