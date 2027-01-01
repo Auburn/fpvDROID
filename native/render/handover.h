@@ -58,6 +58,7 @@ struct NewRows {
   ChangedRows rows;     // none: nothing came
   NewLines lines;       // ... and when what is in them was taken, each frame a part (latency.h)
   double posted_t = 0;  // when the first of it was handed over
+  double newest_t = 0;  // when the newest of its lines was taken (LineTimes, steady clock, s; 0: not known)
   bool whole = false;   // a picture that came as one frame among it, not strips alone
 };
 
@@ -90,6 +91,7 @@ public:
     f.copy_rows(_rgbx.data(), r.lo, r.hi);
     const bool top = f.y0 == 0, bottom = f.finished();
     if (top && bottom) _came.whole = true;
+    if (f.times.t_last > _came.newest_t) _came.newest_t = f.times.t_last;
     if (const auto [first, last] = f.times; last > 0)
       _came.lines.add({top ? first : 0, bottom ? last : 0, {{first, static_cast<float>((now - last) * 1e3)}}});
     _layer = f.layer;

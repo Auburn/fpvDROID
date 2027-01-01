@@ -470,7 +470,7 @@ private:
           cells[c] = n ? static_cast<float>(sum) / static_cast<float>(n) : 0.f;
         }
       }
-      _loop.saw(_loop_cells.data(), r.lo, r.hi - r.lo, now);
+      _loop.saw(_loop_cells.data(), r.lo, r.hi - r.lo, now, _picture.came.newest_t);
     }
   }
 
@@ -478,6 +478,7 @@ private:
   // only the parts of the screen that show the picture's new rows, where nothing else has changed (not `all`). The
   // loop test draws the whole screen in its colour instead.
   void present(const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all) {
+    const double t_begun = now_s();  // (the loop test: nothing of this present is on the screen before)
     const NewRows &came = _picture.came;
     const bool front = _front.on(), got = came.rows.any();
     if (_looping) {
@@ -507,7 +508,7 @@ private:
       p.expected = _timing.expected_shown(t_swap);
     }
     if (got) _lat.presented(p, came.lines);
-    if (_looping) _loop.presented(t_swap);
+    if (_looping) _loop.presented(t_swap, t_begun);
     // (after the swap: the screen goes first)
     if (_picture.copies.count) dvr_presented(_gl, _picture.copies);
     if (_timing.frame_times()) _lat.poll(t_swap, [this](uint64_t id) { return _timing.shown_at(id); });

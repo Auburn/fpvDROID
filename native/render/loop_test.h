@@ -23,6 +23,16 @@
 // what it shows while the camera surely sees white and while it surely sees black (the colour up, once it is seen or
 // has been up kSureS), and once it has, it counts only where the white is kMinRange lighter.
 //
+// Even so, at full brightness 1 to 7 % of the trips with strips of 8 lines read under 4 ms (Pixel 9a, 2027-01-01), in
+// runs, where a trip otherwise took 5 ms at the least. The lines they were seen in were taken between 2 ms before the
+// colour went up and 3 ms after: a part of a few cells, taken for the phone's, that noise pushed over the line. Two
+// rules for that:
+//  - Lines taken before the colour began to go up (the present that has it begun) cannot show it, whatever the camera:
+//    such a part counts for nothing (saw's newest_t; where the lines' times are not known, it counts).
+//  - A part that shows the colour up is only a candidate. The trip ends with the present that has it once the next part
+//    that shows the phone agrees; one that does not, and the candidate was noise. The trip is still timed from the
+//    candidate's present, so a real one is no longer for it.
+//
 // Render thread only, but for take_json (under the screen's lock, with its own here).
 #pragma once
 #include <algorithm>
@@ -53,7 +63,8 @@ public:
   // From nothing: the screen black, nothing seen yet.
   void start() {
     _white = _changing = _seen = false;
-    _t_up = _due = 0;
+    _cand = Cand::None;
+    _t_up = _t_begun = _cand_t = _due = 0;
     _up = false;
     _lo.clear(), _hi.clear(), _mw.clear(), _mb.clear(), _nw.clear(), _nb.clear();
     _range = 0;
@@ -63,8 +74,9 @@ public:
   }
 
   // Rows [y0, y0 + n) of the picture new to the screen: each row's kCols cells' mean brightness (0..255), row y0's
-  // first (n * kCols of them). Now: steady clock, s.
-  void saw(const float *cells, int y0, int n, double now) {
+  // first (n * kCols of them). Now: steady clock, s. newest_t: when the newest line of the look they came in was
+  // taken (LineTimes, steady clock, s; 0: not known).
+  void saw(const float *cells, int y0, int n, double now, double newest_t = 0) {
     if (y0 < 0 || n <= 0) return;
     const size_t at = static_cast<size_t>(y0) * kCols, need = at + static_cast<size_t>(n) * kCols;
     if (_lo.size() < need) {
@@ -88,10 +100,21 @@ public:
       level += (v - lo) / range;
     }
     if (widest > _range.load(std::memory_order_relaxed)) _range.store(widest, std::memory_order_relaxed);
-    if (!_changing && !_seen && _due <= 0 && counted >= kMinCells &&
-        (_white ? level > 0.6f * counted : level < 0.4f * counted)) {
-      _seen = true;  // the trip ends with the present that has this part
-      _due = now + kSpreadS * static_cast<double>(_rand() % 10000) / 10000.0;
+    // a part that shows the phone, in lines taken once the colour up had begun to go up: does it show that colour?
+    if (!_changing && !_seen && _due <= 0 && counted >= kMinCells && (newest_t <= 0 || newest_t >= _t_begun)) {
+      if (!(_white ? level > 0.6f * counted : level < 0.4f * counted)) {
+        _cand = Cand::None;  // no: a candidate before it was noise
+      } else if (_cand == Cand::None) {
+        _cand = Cand::Seen;  // yes, for the first time: the next such part decides
+      } else {               // yes, again: the trip ends with the candidate's present
+        if (_cand == Cand::Presented) {
+          trip(_cand_t);
+        } else {
+          _seen = true;  // (the candidate's present is still to come: this part goes up with it)
+        }
+        _cand = Cand::None;
+        _due = now + kSpreadS * static_cast<double>(_rand() % 10000) / 10000.0;
+      }
     }
     // What the camera showed, where that is sure: the colour up, once it is seen or has been up kSureS. Not the one
     // before it, until the new one is seen: a cell the wrong way round that already shows the new colour shows what
@@ -123,16 +146,21 @@ public:
 
   // The colour to draw.
   bool white() const { return _white; }
-  // A present with white() went up at t (steady clock, s; as the screen times its presents).
-  void presented(double t) {
+  // A present with white() went up at t (steady clock, s; as the screen times its presents), begun (drawn from) at
+  // begun (0: at t).
+  void presented(double t, double begun = 0) {
     if (_seen) {
       _seen = false;
-      std::lock_guard<std::mutex> l(_m);
-      if (_ms.size() < kMost) _ms.push_back(static_cast<float>((t - _t_up) * 1e3));
+      trip(t);
+    }
+    if (_cand == Cand::Seen) {
+      _cand = Cand::Presented;
+      _cand_t = t;
     }
     if (!_changing) return;
     _changing = false;
     _t_up = t;
+    _t_begun = begun > 0 ? std::min(begun, t) : t;
     _up = true;
   }
 
@@ -158,9 +186,18 @@ public:
   }
 
 private:
+  enum class Cand : uint8_t { None, Seen, Presented };  // a part that showed the colour up: none, not yet up, up at _cand_t
+
+  // A trip that ended with the present that went up at t.
+  void trip(double t) {
+    std::lock_guard<std::mutex> l(_m);
+    if (_ms.size() < kMost) _ms.push_back(static_cast<float>((t - _t_up) * 1e3));
+  }
+
   void change(bool forced) {
     _white = !_white;
     _changing = true;
+    _cand = Cand::None;
     _due = 0;
     if (forced) {
       std::lock_guard<std::mutex> l(_m);
@@ -172,7 +209,10 @@ private:
   bool _white = false;
   bool _changing = false;  // the colour changed, and has not gone up yet
   bool _seen = false;      // the colour up was seen, and the present that has it is still to come
+  Cand _cand = Cand::None;  // a part that showed the colour up, the next one to decide ...
+  double _cand_t = 0;       // ... its present (Cand::Presented)
   double _t_up = 0;        // when the colour now drawn went up ...
+  double _t_begun = 0;     // ... its present begun
   bool _up = false;        // ... if one has
   double _due = 0;         // seen: when it changes (0: not seen yet)
   std::minstd_rand _rand{12345};

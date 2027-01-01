@@ -530,6 +530,46 @@ static void a_loop_not_seen_changes_anyway() {
   CHECK(forced == 5);
 }
 
+// One strip 3 ms after each change shows the new colour (noise, a few cells taken for the phone's), the strips after it
+// the colour before, until the camera shows the change 30 ms late: that strip is a candidate the next one does not
+// bear out, and every trip is 30 ms (and at most a strip), as if it were not there.
+static void a_strip_the_next_does_not_bear_out_ends_no_trip() {
+  LoopTest lt;
+  lt.start();
+  const double strip_s = kLoopField * kLoopStripRows / kLoopRows;
+  run_loop(lt, 5, [&](int y, int c, double t, auto up) {
+    const bool noise = up(t - 0.003) != up(t - 0.003 - strip_s);  // the first strip 3 ms after a change
+    return ((noise ? up(t - 0.003) : up(t - 0.030)) ? 200.f : 40.f) + static_cast<float>((y + c) % 7);
+  });
+  const std::vector<float> ms = loop_trips(lt);
+  CHECK(ms.size() > 80);
+  for (float m : ms) CHECK(m >= 29.9f && m <= 30.0f + strip_s * 1e3 + 0.1f);
+}
+
+// A "camera" that shows the screen's colour at once, in lines the screen has had for 5 ms (their times given): lines
+// taken before a colour began to go up (1 ms before it went up) cannot show it, so no trip is under 4 ms.
+static void lines_taken_before_the_colour_went_up_end_no_trip() {
+  LoopTest lt;
+  lt.start();
+  std::vector<float> cells(kLoopStripRows * LoopTest::kCols);
+  long n = 0;
+  for (double t = 0; t < 3; t += 0.002, n++) {
+    for (int i = 0; i < kLoopStripRows * LoopTest::kCols; i++)
+      cells[i] = (lt.white() ? 200.f : 40.f) + static_cast<float>(i % 7);
+    const int y0 = static_cast<int>(n % (kLoopRows / kLoopStripRows)) * kLoopStripRows;
+    lt.saw(cells.data(), y0, kLoopStripRows, t, t - 0.005);
+    lt.presented(t, t - 0.001);  // begun 1 ms before it went up
+  }
+  const std::vector<float> ms = loop_trips(lt);
+  CHECK(ms.size() > 100);
+  // lines from 1 ms before it went up on: 4 ms, then a look or so (but the first ones, as each row's cells learn their
+  // colours: a row is looked at once in 30 looks here)
+  for (size_t i = 0; i < ms.size(); i++) {
+    CHECK(ms[i] >= 3.9f);
+    if (i >= 20) CHECK(ms[i] <= 6.1f);
+  }
+}
+
 int main() {
   a_look_across_two_pictures_takes_two_strips();
   the_picture_taken_is_the_one_sent();
@@ -545,6 +585,8 @@ int main() {
   the_loop_is_not_in_step_with_the_scan();
   what_changes_the_wrong_way_round_is_not_the_phone();
   a_loop_not_seen_changes_anyway();
+  a_strip_the_next_does_not_bear_out_ends_no_trip();
+  lines_taken_before_the_colour_went_up_end_no_trip();
   std::fprintf(stderr, "kp_screen_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
