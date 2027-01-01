@@ -42,20 +42,8 @@ if(FPVDROID_RADIO)
     set(MIPS_LD "$ENV{FPVDROID_MIPS_PREFIX}ld" CACHE FILEPATH "")
     set(MIPS_OBJCOPY "$ENV{FPVDROID_MIPS_PREFIX}objcopy" CACHE FILEPATH "")
   endif()
-  include(cmake/patches.cmake)  # Play RX's wifi-sdr + devourer patches (patches/), applied once
-  include(cmake/firmware.cmake)
-  if(CMAKE_HOST_WIN32 AND NOT WSDR_FW_PREBUILT)  # ... or takes it as kept here: Windows has no mipsel binutils
-    set(WSDR_FW_PREBUILT ${KP_FIRMWARE_KEPT})
-    kp_firmware_is_current()
-  endif()
-  add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
-  if(WIN32)
-    target_compile_definitions(devourer PUBLIC NOMINMAX)  # libusb.h includes windows.h
-  endif()
-  if(WIN32 OR APPLE)  # wifi-sdr's own recordings, in Linux's calls: the radio has its own (radio/recording.cpp)
-    set_source_files_properties(${FPVDROID_ROOT}/third_party/wifi-sdr/src/recording.cpp TARGET_DIRECTORY wsdrcore
-                                PROPERTIES HEADER_FILE_ONLY ON)
-  endif()
+  set(KP_FW_KEPT ${CMAKE_HOST_WIN32})  # ... or takes it as kept here: Windows has no mipsel binutils
+  include(cmake/wifi-sdr.cmake)
   include(radio/sources.cmake)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
@@ -141,10 +129,12 @@ if(NOT ANDROID)
     # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out; and when the
     # banks were sampled (radio/bank_clock.h)
     kp_test(stream LINK wsdrcore)
-    # every adapter of the app's USB filter (res/xml/device_filter.xml) is one wifi-sdr's open takes (kUsbAliases)
+    # every adapter of the app's USB filter (res/xml/device_filter.xml) is one wifi-sdr's open takes (kUsbAliases), and its
+    # reader for the web version (wsdr_bulkin.js)
     kp_test(adapter_ids LINK wsdrcore)
     target_compile_definitions(kp_adapter_ids_tests PRIVATE
-                               FPVDROID_DEVICE_FILTER="${FPVDROID_ROOT}/android/app/src/main/res/xml/device_filter.xml")
+                               FPVDROID_DEVICE_FILTER="${FPVDROID_ROOT}/android/app/src/main/res/xml/device_filter.xml"
+                               FPVDROID_WEB_READER="${FPVDROID_ROOT}/third_party/wifi-sdr/web/site/wsdr_bulkin.js")
     if(NOT WSDR_FW_PREBUILT)  # the adapter's programs kept for Windows (patches/firmware) are those assembled here
       add_test(NAME firmware COMMAND ${CMAKE_COMMAND} -DBUILT=${CMAKE_CURRENT_BINARY_DIR}/wifi-sdr/fw
                                      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/firmware.cmake)
@@ -159,8 +149,12 @@ if(NOT ANDROID)
       kp_test(${t} LINK fpvdroid_render)
       set_tests_properties(${t} PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless" SKIP_RETURN_CODE 77)
     endforeach()
-    # ... and front-buffer drawing on the ways EGL drivers take its swaps, with an EGL of the test's own
-    kp_test(front_buffer CASES WITH render/front_buffer.cpp render/display_timing.cpp)
+    # ... and front-buffer drawing on the ways EGL drivers take its swaps, and the app's screen where they fail, with an
+    # EGL and a window of the test's own (ANDROID: EGL's header then has windows as they are there)
+    kp_test(front_buffer CASES WITH render/front_buffer.cpp render/display_timing.cpp render/latency.cpp
+            LINK Threads::Threads)
+    target_include_directories(kp_front_buffer_tests PRIVATE render tests)
+    target_compile_definitions(kp_front_buffer_tests PRIVATE ANDROID)
   endif()
 endif()
 

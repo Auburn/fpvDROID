@@ -176,8 +176,9 @@ The line at the top of the menu says what is wrong and what to do about it. Beyo
 
 - **USB 2.0 in red, or HDZero needs USB 3.** Unplug the adapter and plug it into another USB 3 port, with no hub or
   extension.
-- **The adapter keeps dropping off USB.** Plug it straight into a USB 3 port of the computer, with no hub or extension. It is
-  opened again each time it comes back, so the picture may still come.
+- **The adapter keeps dropping off USB.** Plug it straight into a USB 3 port of the computer, with no hub or extension. A
+  USB-C to USB-A adapter can be the cause too: use a USB-A port if the computer has one, else try another such adapter. The
+  Wi-Fi adapter is opened again each time it comes back, so the picture may still come.
 - **Adapter in use.** Another program has it open: Play RX, a page in a browser, or on Linux a virtual machine. Only one can
   have it at a time. Close that program or page, and the radio starts by itself within a few seconds. fpvDROID names the
   program where the system lets it look: not one that runs as administrator or for another user, and none on a Mac. Of two
@@ -224,8 +225,8 @@ named in it only where the screen has named it, in the same sentence.
 
 ## Building
 
-Get the sources as [development.md](development.md#build) says; of the submodules only `third_party/wifi-sdr` and its
-`external/devourer` are needed. Then, in the repository (on Windows in Git Bash):
+Get the sources and the submodules as [development.md](development.md#build) says. Then, in the repository (on Windows in
+Git Bash):
 
 ```sh
 scripts/build-desktop-app.sh            # the app, its tests, and this system's packages, in build/desktop-app
@@ -258,9 +259,9 @@ ctest --test-dir build/desktop-app -j 8 --output-on-failure
 
 On Linux GCC 13 or later builds it as well: leave the two compiler options out.
 
-The first configure downloads SDL3, Dear ImGui and libusb, each checked against its hash (`desktop/cmake/deps.cmake`). An
-SDL3 of 3.4 or later that is installed is used in place of the first. A program for others has to have everything linked in,
-which the script sees to and checks.
+The first configure downloads SDL3 and Dear ImGui, each checked against its hash (`desktop/cmake/deps.cmake`). An SDL3 of
+3.4 or later that is installed is used in place of the first. A program for others has to have everything linked in, which
+the script sees to and checks.
 
 `fpvdroid_sim`, built along with it, is the app with a recording in place of the adapter: `KP_SIM_FILE` names the recording
 (how to make one: `kp_gen`, in [development.md](development.md#desktop-bench)). `FPVDROID_LOG=-` leaves the log in the
@@ -286,7 +287,7 @@ Each folder in it is a library:
 
 The words are Android's `strings.xml`, with `desktop/res/strings.xml` over it for what a computer says otherwise. The main
 thread has the window and the menu and never waits for the radio, for Windows holds it whenever a window is dragged. libusb
-is 1.0.30 here (the phones' is 1.0.29), because on Windows the adapter's full rate needs its raw I/O
+is the submodule, as on the phones, and no older than 1.0.30: on Windows the adapter's full rate needs its raw I/O
 ([patches](../patches/README.md)). On Windows its thread that all from the adapter comes through runs ahead of the others
 (`platform/usb_thread.h`): at normal priority a busy PC held up the video and the start of the radio.
 

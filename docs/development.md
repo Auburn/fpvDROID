@@ -5,7 +5,7 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 settings.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
-streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
+streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/waybeam-sdr) (its `main`, with fpvDROID's
 patch: [patches/README.md](../patches/README.md)) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
@@ -21,6 +21,9 @@ RTL8822B, as they do the T4U v3's.
 The BUFFALO WI-U3-866DHP (`0411:03d0`, since 2026-12-27) is in Linux's `rtw88_8822bu` too. Its owner had a colour picture
 with it in kepyur's web version, best at 20 MS/s; at 40 the stream restarted (gilankpam/kepyur issue 36). Not tried with
 fpvDROID.
+
+The ASUS USB-AC58 (`0b05:19aa`, since 2026-12-29) is an RTL8822B in Realtek's driver and in Linux's too ("rev A1"). Analog
+video works with it on Windows (PR 235); HDZero, Android, Linux and macOS are not tried.
 
 An adapter's USB ID goes into these lists, which tests hold against each other:
 
@@ -158,9 +161,12 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   just coming on: a flat bar across the picture). The picture
   before is the other field's, a 60th of a second old. A line with samples lost shows it too, with this off as well.
   Off saves its share of the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay;
-  `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
-  signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
-  range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
+  `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from
+  the picture on a clean signal, as black and white, in place of black at blanking and white 2.5 sync depths above it
+  (PAL: 2.33); the range only widens, and stays in use on a weak signal. The OSD, whiter than the camera, is kept out of
+  it: its strokes are too thin to count for white, and what stands apart from the picture's other brightnesses (a bold
+  logo, a window in a dark room) moves white up while it is there, and for good only if it stays
+  (`native/dsp/passing_white.h`). Off, the standard's levels at once; on again, the range as
   learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
   default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
   signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
@@ -408,9 +414,9 @@ after 30 s behind another app (a quick look elsewhere comes back to the picture 
 opened and tuned again when the app returns. The screen is held on (FLAG_KEEP_SCREEN_ON) only between onStart
 and onStop: on a phone with no lock screen (the LG G7) the window counts as shown while the display sleeps, and
 the window manager kept its screen wake lock in the app's name all that while, which Android's battery pages
-report as the app's background use. Letting go of an RTL8812BU powers its chip down (devourer
-leaves it powered on USB) and lets its USB 3 link sleep again (a session has the chip refuse U1 and U2), both in
-fpvDROID's patches (patches/README.md, with what each saved on the LG G7).
+report as the app's background use. Letting go of an RTL8812BU powers its chip down and lets its USB 3 link sleep
+again (a session has the chip refuse U1 and U2), both once fpvDROID's patches and now devourer's and wifi-sdr's own
+(patches/README.md, with what each saved on the LG G7).
 
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the

@@ -33,8 +33,9 @@ Colour and HDZero need USB 3 all the way. Where the phone, port, adapter or cabl
 black and white, and says "USB 2.0" in red beside the full-screen picture.
 
 The app accepts any wifi adapter that reports Realtek's own USB ID for the chip (`0bda:b812`), as most generic
-adapters do, or one of TP-Link's Archer T4U, T3U, T3U Plus and T5U Plus, or BUFFALO's WI-U3-866DHP. The T5U Plus is
-untested so far, and the BUFFALO has only been tried with kepyur: reports are welcome.
+adapters do, or one of TP-Link's Archer T4U, T3U, T3U Plus and T5U Plus, BUFFALO's WI-U3-866DHP, or ASUS's USB-AC58.
+The T5U Plus is untested so far, the BUFFALO has only been tried with kepyur, and the ASUS only with analog on Windows:
+reports are welcome.
 
 I'd recommend the TP-Link Archer T4U or T3U plus if possible since its antennas are connected via ufl connectors so the antennas
 can be upgraded fairly easily.
@@ -197,7 +198,8 @@ These are for phones. There is [a list for computers](docs/desktop.md#when-somet
   Pixel 8. If it still happens, unplug the adapter and plug it back in: it then runs on USB 2, with analog in black and
   white. To keep it there, set **Signal → USB mode** to USB 2.
 - **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but
-  another phone or adapter may do better.
+  another phone or adapter may do better. So may a USB 3 hub in between: on one Galaxy S9+ it ended nearly all of it, at a
+  sample rate of 20.
 - **Any other trouble with the USB link.** Run **Signal → Developer options → USB check**. It says what to try, and saves a
   report with the logs in it. Attach that when you ask for help.
 - **The phone can't keep up.** The app names the settings to turn off.
@@ -231,8 +233,8 @@ kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so
 - [kepyur](https://github.com/gilankpam/kepyur) is the app fpvDROID is forked from.
 - [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) is the source of the OSD font (MIT:
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and of the OSD's layout.
-- [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer) make the
-  adapter deliver raw radio samples.
+- [waybeam-sdr](https://github.com/snokvist/waybeam-sdr) (formerly wifi-sdr) and
+  [devourer](https://github.com/OpenIPC/devourer) make the adapter deliver raw radio samples.
 
 ## Building
 
