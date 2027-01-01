@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.content.Context
 import android.os.Handler
 import android.os.SystemClock
 
@@ -46,14 +47,15 @@ internal fun Settings.wideFor(std: VideoStd) = if (std.hdzero) hdzWide else wide
  * ([keepAndCountClips]).
  */
 internal class DvrControl(
+    private val context: Context,
     private val engine: Engine,
     private val recorder: Recorder,
     private val settings: Settings,
     ui: Handler,
     /** A clip has been saved, or has failed while it was made: what to say (already in the log). */
-    private val finished: (String) -> Unit,
-    /** No clip could be started: what to say (null: the failure did not say why). */
-    private val refused: (String?) -> Unit,
+    private val finished: (Saying) -> Unit,
+    /** No clip could be started: what to say. */
+    private val refused: (Saying) -> Unit,
     private val encodersFound: (Map<DvrFormat, List<DvrEncoder>>) -> Unit,
     /** The clips in the folder, and the bytes [free] where they are (null: not known). */
     private val clipsCounted: (clips: DvrClips, free: Long?) -> Unit,
@@ -153,14 +155,14 @@ internal class DvrControl(
             making = Making(recorder.start(s, settings.wideFor(s), settings.dvrOsd, settings.dvrMic,
                 settings.recordingBitrate) { result ->
                 making = null
-                engine.log(result)
+                engine.log(result.english(context))
                 if (!offUi.closed) {
                     finished(result)
                     keepAndCountClips()
                 }
             }, s)
         } catch (e: Exception) {
-            refused(e.message)
+            refused(if (e.message == null) saying(R.string.dvr_cannot_start) else e.inWords())
         }
     }
 

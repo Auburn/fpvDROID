@@ -22,7 +22,7 @@ interface Recorder {
      * allow; a microphone that fails leaves the clip without sound). [done] says on the UI thread what became of it
      * (saved, or what failed). Throws when no clip could be started.
      */
-    fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip
+    fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate, done: (Saying) -> Unit): Clip
 
     companion object {
         @Volatile var standIn: Recorder? = null
@@ -48,6 +48,6 @@ private class PhoneRecorder(private val context: Context) : Recorder {
     override fun delete(clip: SavedClip) = DvrFolder.delete(context, clip)
     override fun free() = DvrFolder.free(context)
     override fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate,
-                       done: (String) -> Unit): Clip =
+                       done: (Saying) -> Unit): Clip =
         DvrClip(context, std, wide, osd, mic, bitrate).also { it.start(done) }
 }

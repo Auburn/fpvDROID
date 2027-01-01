@@ -240,7 +240,7 @@ internal class DevTools(
 
     private fun notSaved(name: String, e: Throwable): CaptureState {
         engine.log("dev: $name.zip not saved ($e)")
-        return CaptureState.Failed(res.getString(R.string.dev_capture_not_saved, e.message ?: e.toString()))
+        return CaptureState.Failed(res.getString(R.string.dev_capture_not_saved, e.inWords().text(context)))
     }
 
     // ------------------------------------------------------------------------------------------ logs
@@ -255,7 +255,7 @@ internal class DevTools(
             LogsState.Saved(name)
         }, { e ->
             engine.log("dev: logs not saved ($e)")
-            LogsState.Failed(e.message ?: e.toString())
+            LogsState.Failed(e.inWords().text(context))
         }) { logs = it }
     }
 

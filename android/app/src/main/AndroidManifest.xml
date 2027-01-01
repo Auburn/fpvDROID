@@ -10,7 +10,6 @@
     <application
         android:label="fpvDROID"
         android:icon="@mipmap/ic_launcher"
-        android:localeConfig="@xml/locales_config"
         android:theme="@style/Theme.FpvDroid">
         <activity
             android:name=".MainActivity"

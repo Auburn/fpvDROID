@@ -169,7 +169,7 @@ class DvrClipTest {
         put(1); put(2)
         ShadowDvrInput.answer = -1
         val worker = Thread { while (file.length() < 2) Thread.sleep(1); clip.feed(codec) }.apply { start() }
-        assertEquals(str(R.string.dvr_encoder_refused), clip.drain(codec, mux, sound))
+        assertEquals(str(R.string.dvr_encoder_refused), clip.drain(codec, mux, sound)?.text(app))
         worker.join()
         assertFinishedWith(1, 2)
     }
@@ -207,7 +207,7 @@ class DvrClipTest {
             free(299)
             ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
         }.apply { start() }
-        assertEquals(str(R.string.dvr_storage_low), clip.drain(codec, mux, sound))
+        assertEquals(str(R.string.dvr_storage_low), clip.drain(codec, mux, sound)?.text(app))
         filling.join()
         assertTrue(wentOn)
         assertFinishedWith(1, 2)
@@ -238,7 +238,7 @@ class DvrClipTest {
         put(1, us = 1_000_000)
         ShadowDvrInput.answer = -1
         val worker = Thread { while (file.length() < 1) Thread.sleep(1); clip.feed(codec) }.apply { start() }
-        assertEquals(str(R.string.dvr_encoder_refused), clip.drain(codec, mux, sound))
+        assertEquals(str(R.string.dvr_encoder_refused), clip.drain(codec, mux, sound)?.text(app))
         worker.join()
         assertEquals(2, file.length())
         assertEquals(1, file.readBytes().first().toInt())

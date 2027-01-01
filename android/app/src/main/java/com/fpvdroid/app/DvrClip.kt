@@ -86,8 +86,8 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     private var handle = DvrInput.begin(std.width, std.height, osd)   // 0: none could be made
 
     /** On the main thread, as is [done]. The handle stays valid until both workers have returned. */
-    fun start(done: (String) -> Unit) {
-        check(handle != 0L) { str(R.string.dvr_no_input) }
+    fun start(done: (Saying) -> Unit) {
+        if (handle == 0L) throw trouble(R.string.dvr_no_input)
         val main = Handler(Looper.getMainLooper())
         thread(name = "DVR output") {
             // First, so that the codec's and the muxer's threads, which this one starts, inherit its cores.
@@ -95,14 +95,14 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
             val result = try {
                 saveClip()
             } catch (e: Exception) {
-                context.getString(R.string.dvr_failed, words(e))
+                saying(R.string.dvr_failed, e.inWords())
             }
             main.post {
                 stop()
                 val drops = DvrInput.dispose(handle)
                 handle = 0
                 done(if (drops == 0) result
-                    else context.resources.getQuantityString(R.plurals.dvr_frames_dropped, drops, result, drops))
+                    else Saying { it.resources.getQuantityString(R.plurals.dvr_frames_dropped, drops, result.text(it), drops) })
             }
         }
     }
@@ -113,12 +113,11 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
 
     override val stopping: Boolean get() = handle != 0L && DvrInput.stopped(handle)
 
-    /** What went wrong, said to the user by a toast (a failure of Android's own says it in Android's words). */
-    private fun str(id: Int): String = context.getString(id)
-    private fun words(e: Exception): String = e.message ?: e.javaClass.simpleName
+    /** What went wrong, said to the user by a toast (a failure of Android's own says it in Android's words: [inWords]). */
+    private fun trouble(id: Int) = Trouble(context, id)
 
     /** An empty clip or one that cannot be finalized leaves no broken gallery entry ([SharedFolder.put]). */
-    private fun saveClip(): String {
+    private fun saveClip(): Saying {
         checkRoom()
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
         val sound = if (mic) MicSound.start() else null   // (first: it takes a moment to be heard)
@@ -128,15 +127,15 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
             }
         } finally { sound?.close() }
         val path = "${DvrFolder.PATH}/$name"
-        val said = if (cut == null) context.getString(R.string.dvr_saved, path)
-            else context.getString(R.string.dvr_cut_short, cut, path)
-        return if (mic && (sound == null || sound.failed)) context.getString(R.string.dvr_mic_failed, said) else said
+        val said = if (cut == null) saying(R.string.dvr_saved, path) else saying(R.string.dvr_cut_short, cut, path)
+        return if (mic && (sound == null || sound.failed)) saying(R.string.dvr_mic_failed, said) else said
     }
 
     /** Throws where there is too little room left to go on: a clip must end, and be finalized, while there is still some.
      * Android 10's muxer does not even say that a write failed. */
-    private fun checkRoom() =
-        check((DvrFolder.free(context) ?: Long.MAX_VALUE) >= LEAST_FREE) { str(R.string.dvr_storage_low) }
+    private fun checkRoom() {
+        if ((DvrFolder.free(context) ?: Long.MAX_VALUE) < LEAST_FREE) throw trouble(R.string.dvr_storage_low)
+    }
 
     private data class Started(val codec: MediaCodec, val surface: Surface, val input: Thread)
 
@@ -159,11 +158,11 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
                 try { surface?.release() } finally { codec?.release() }
                 throw e
             }
-        } ?: error(str(R.string.dvr_no_encoder))
+        } ?: throw trouble(R.string.dvr_no_encoder)
     }
 
     /** The clip into [fd]; [drain]'s answer. It takes pictures once the microphone is heard, or was not in time. */
-    private fun encode(fd: FileDescriptor, mic: MicSound?): String? {
+    private fun encode(fd: FileDescriptor, mic: MicSound?): Saying? {
         val sound = mic?.takeIf { it.ready() }
         val (codec, surface, input) = startEncoder()
         try {
@@ -190,7 +189,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         try {
             val ended = DvrInput.run(handle)
             if (abandoned) return
-            check(ended == 0) { str(R.string.dvr_encoder_refused) }
+            if (ended != 0) throw trouble(R.string.dvr_encoder_refused)
             eosAt = SystemClock.elapsedRealtime()
             codec.signalEndOfInputStream()
         } catch (e: Exception) {
@@ -203,7 +202,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
      * written is kept: an error after the first picture, or the phone's storage running low, only ends the clip there.
      * The answer says why it did (null: it was stopped).
      */
-    internal fun drain(codec: MediaCodec, mux: MediaMuxer, sound: MicSound?): String? {
+    internal fun drain(codec: MediaCodec, mux: MediaMuxer, sound: MicSound?): Saying? {
         val info = MediaCodec.BufferInfo()
         var track = -1
         var lastUs = -1L   // when the last picture written was captured (-1: none yet)
@@ -239,15 +238,15 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
                     if (stopAt == 0L && DvrInput.stopped(handle)) stopAt = SystemClock.elapsedRealtime()
                     val finishing = maxOf(stopAt, eosAt)
                     if (finishing > 0 && SystemClock.elapsedRealtime() - maxOf(finishing, lastOutput) > 5000)
-                        error(str(R.string.dvr_encoder_stuck))
+                        throw trouble(R.string.dvr_encoder_stuck)
                 }
             }
             null
         } catch (e: Exception) {
             if (lastUs < 0) throw e
-            words(e)
+            e.inWords()
         }
-        check(lastUs >= 0) { str(R.string.dvr_no_pictures) }
+        if (lastUs < 0) throw trouble(R.string.dvr_no_pictures)
         sound?.end(lastUs)
         mux.stop()  // finalizes the MP4 before the pending MediaStore entry is published
         return cut

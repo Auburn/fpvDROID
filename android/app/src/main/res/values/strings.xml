@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The app's words, in English. A translation is a copy of this file in values-<language>/ (values-de/, values-fr/
-  ...) with the same names and the text translated; any name it leaves out stays English. Register each new language
-  in res/xml/locales_config.xml so Android 13 and newer list it in the app's system language settings. Keep "locale"
-  and "layoutDirection" out of configChanges in AndroidManifest.xml so a language change recreates the activity. Not
-  here, but in the code: names (bands, channels, the Spectrum tab's plans), the radio's own labels ("Wi-Fi 149") and
-  its own words for a fault, the log.
+  ...) with the same names and the text translated; any name it leaves out stays English. Android 13 and newer then
+  offer the language in the app's system settings: the build lists these folders. Keep "locale" and "layoutDirection"
+  out of configChanges in AndroidManifest.xml, so that a language change recreates the activity.
+
+  A text deleted or renamed here has to be deleted or renamed in every translation too: one that is left there fails
+  the release build (lint's ExtraTranslation).
+
+  Not here, but in the code: names (bands, channels, the Spectrum tab's plans), the radio's own labels ("Wi-Fi 149")
+  and its own words for a fault, the log. The log and the USB check's report are always in English: a text of these
+  that goes there too is made as a Saying (Saying.kt).
 
   Writing text here:
   - An apostrophe needs a backslash: can\'t. So does a double quote: \".

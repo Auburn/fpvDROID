@@ -10,19 +10,22 @@ internal const val SEP = " · "
 internal class StatusWords(private val ctx: Context) {
     private fun str(id: Int): String = ctx.getString(id)
 
-    /** The adapter's state; [UsbLink.State.RUNNING] says nothing here: what the radio is doing does. */
-    fun link(link: UsbLink): MenuState = when (link.state) {
+    /**
+     * The adapter's [state], and what the link [says] of it; [UsbLink.State.RUNNING] says nothing here: what the radio is
+     * doing does.
+     */
+    fun link(state: UsbLink.State, says: Saying): MenuState = when (state) {
         UsbLink.State.NO_ADAPTER -> said(Tone.IDLE, R.string.status_no_adapter, str(R.string.status_no_adapter_detail))
         UsbLink.State.PERMISSION -> said(Tone.BUSY, R.string.status_permission, str(R.string.status_permission_detail))
         UsbLink.State.DENIED ->
             said(Tone.WARN, R.string.status_denied, str(R.string.status_denied_detail), R.string.status_denied_action)
         UsbLink.State.SWITCHING -> said(Tone.BUSY, R.string.status_switching, str(R.string.status_switching_detail))
         UsbLink.State.OPENING ->
-            said(Tone.BUSY, R.string.status_opening, link.message.ifEmpty { str(R.string.status_opening_detail) })
+            said(Tone.BUSY, R.string.status_opening, says.text(ctx).ifEmpty { str(R.string.status_opening_detail) })
         UsbLink.State.REOPENING ->
-            said(Tone.BUSY, R.string.status_reopening, link.message.ifEmpty { str(R.string.status_reopening_detail) })
-        UsbLink.State.WAITING -> said(Tone.WARN, R.string.status_waiting, link.message, R.string.status_waiting_action)
-        UsbLink.State.FAILED -> said(Tone.ERROR, R.string.status_failed, link.message, R.string.status_try_again)
+            said(Tone.BUSY, R.string.status_reopening, says.text(ctx).ifEmpty { str(R.string.status_reopening_detail) })
+        UsbLink.State.WAITING -> said(Tone.WARN, R.string.status_waiting, says.text(ctx), R.string.status_waiting_action)
+        UsbLink.State.FAILED -> said(Tone.ERROR, R.string.status_failed, says.text(ctx), R.string.status_try_again)
         UsbLink.State.RUNNING -> MenuState()
     }
 
