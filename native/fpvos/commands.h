@@ -61,28 +61,49 @@ inline bool command_of(const std::string &name, Command &out) {
   };
   static const Kind kinds[] = {
       {"scene", 0x01, 4, 0, 255},       {"ev", 0x02, 4, -30, 30},        {"sat", 0x03, 4, 0, 255},
-      {"sharp", 0x04, 4, 0, 255},       {"awb", 0x05, 4, 0, 20000},      {"angle", 0x06, 4, 0, 360},
-      {"ratio", 0x07, 4, 0, 255},       {"recloop", 0x0B, 4, 0, 1},      {"dnr", 0x1B, 4, 0, 4},
-      {"idr", 0x20, 1, 1, 1},           {"power", 0x22, 2, 1, 1000},     {"standby", 0x23, 1, 0, 255},
+      {"sharp", 0x04, 4, 0, 255},       {"awb", 0x05, 4, -1, 20000},     {"angle", 0x06, 4, 0, 360},
+      {"ratio", 0x07, 4, 0, 255},       {"recloop", 0x0B, 4, 0, 1},      {"dnr", 0x1B, 4, 0, 5},
+      {"idr", 0x20, 1, 1, 1},           {"power", 0x22, 2, 1, 4001},     {"standby", 0x23, 1, 0, 255},
       {"width", 0x24, 1, 0, 5},         {"strategy", 0x25, 1, 0, 255},   {"delay", 0x26, 1, 0, 255},
       {"contrast", 0x27, 4, 0, 255},    {"maxrate", 0x40, 4, 0, 100000}, {"maxbw", 0x41, 1, 0, 40},
       {"logs", 0x42, 1, 0, 1},          {"maxexp", 0x43, 4, 0, 100000},  {"strips", 0x44, 1, 1, 16},
-      {"flicker", 0x45, 1, 0, 60},      {"list", 0x29, 4, 2000, 7000},   {"move", 0x21, 6, 2000, 7000}};
+      {"flicker", 0x45, 1, 0, 60},      {"list", 0x29, 4, 2000, 7000},   {"move", 0x21, 6, 2000, 7000},
+      {"hop", 0x21, 6, 2000, 7000}};
+  // Multi-channel list: "list5740,5770,5805,5839" (up to 4 frequencies in MHz -> u32 LE kHz each).
+  if (name.rfind("list", 0) == 0 && name.find(',') != std::string::npos) {
+    std::vector<uint8_t> pay;
+    const char *p = name.c_str() + 4;
+    int count = 0;
+    while (*p && count < 4) {
+      char *end = nullptr;
+      const long v = std::strtol(p, &end, 10);
+      if (end == p || v < 2000 || v > 7000) return false;
+      const std::vector<uint8_t> one = bytes(uint32_t(v) * 1000u, 4);
+      pay.insert(pay.end(), one.begin(), one.end());
+      count++;
+      if (*end == ',') p = end + 1;
+      else if (*end == '\0') break;
+      else return false;
+    }
+    if (count == 0) return false;
+    out = {0x29, std::move(pay)};
+    return true;
+  }
   for (const Kind &k : kinds) {
     const std::string n = k.name;
     if (name.rfind(n, 0) != 0 || name.size() == n.size()) continue;
     char *end = nullptr;
     const long v = std::strtol(name.c_str() + n.size(), &end, 10);
     if (*end || v < k.low || v > k.high) continue;
-    if (k.code == 0x29 || k.code == 0x21) {  // (kHz; 0x21 has no hopping and slot 0 before it)
+    if (k.code == 0x29 || k.code == 0x21) {  // (kHz; 0x21 has hop flag and slot 0 before it)
       out = {k.code, bytes(uint32_t(v) * 1000, 4)};
-      if (k.code == 0x21) out.payload.insert(out.payload.begin(), {0, 0});
+      if (k.code == 0x21) out.payload.insert(out.payload.begin(), {uint8_t(n == "hop" ? 1 : 0), 0});
     } else {
       out = {k.code, bytes(uint32_t(v), k.size)};
     }
     return true;
   }
-  if (name.rfind("focus", 0) == 0 && name.size() == 6 && (name[5] == '0' || name[5] == '1'))
+  if (name.rfind("focus", 0) == 0 && name.size() == 6 && (name[5] >= '0' && name[5] <= '2'))
     return out = {0x0E, {0, uint8_t(name[5] - '0')}}, true;
   return false;
 }

@@ -18,7 +18,7 @@ index b321d4f..6be133f 100644
  add_library(devourer
      # --- generation-agnostic core (always compiled) ---
 diff --git a/src/UsbTransport.cpp b/src/UsbTransport.cpp
-index a7447b7..dbe963f 100644
+index a7447b7..0d154fe 100644
 --- a/src/UsbTransport.cpp
 +++ b/src/UsbTransport.cpp
 @@ -423,6 +423,17 @@ void UsbTransport::write_batch_begin() {
@@ -39,6 +39,24 @@ index a7447b7..dbe963f 100644
    if (_aw_all.empty()) {
      /* Built transactionally: a slot whose transfer allocation failed must
       * never reach fill/submit, so on any failure the pool is torn back
+@@ -1250,8 +1261,15 @@ bool UsbTransport::tx_async(uint8_t tx_ep, uint8_t *packet, size_t length,
+   if (_tx_shutdown.load(std::memory_order_acquire))
+     return false;
+   {
+-    struct timeval zero {0, 0};
+-    libusb_handle_events_timeout_completed(_ctx, &zero, nullptr);
++    /* Avoid contending for libusb's events_lock with an active bulk-IN reader
++     * (e.g. Stream8822b::run pumping the same context every ~0.2-0.4 ms). Only
++     * pump events here when in-flight TX transfers build up (e.g. TX-only use
++     * without a concurrent reader). */
++    constexpr int kReapThreshold = 8;
++    if (_tx_inflight.load(std::memory_order_relaxed) >= kReapThreshold) {
++      struct timeval zero {0, 0};
++      libusb_handle_events_timeout_completed(_ctx, &zero, nullptr);
++    }
+     /* Soft cap: keep at most kMaxInflight transfers pending. Beyond it, wait
+      * for completions rather than pile onto the kernel queue. */
+     constexpr int kMaxInflight = 256;
 diff --git a/src/UsbTransport.h b/src/UsbTransport.h
 index c86a080..ef42f58 100644
 --- a/src/UsbTransport.h
@@ -194,7 +212,7 @@ index 07c1bba..d0a5956 100644
  
  HalmacJaguar2Fw::HalmacJaguar2Fw(RtlAdapter device, Logger_t logger,
 diff --git a/src/jaguar2/RtlJaguar2Device.cpp b/src/jaguar2/RtlJaguar2Device.cpp
-index 8a6d3a1..6f9d6a6 100644
+index 8a6d3a1..76e2ff2 100644
 --- a/src/jaguar2/RtlJaguar2Device.cpp
 +++ b/src/jaguar2/RtlJaguar2Device.cpp
 @@ -62,6 +62,7 @@ RtlJaguar2Device::~RtlJaguar2Device() {
@@ -249,6 +267,22 @@ index 8a6d3a1..6f9d6a6 100644
  void RtlJaguar2Device::stop_dig() {
    _dig_stop = true;
    if (_dig_thread.joinable())
+@@ -1606,7 +1631,14 @@ bool RtlJaguar2Device::send_packet(const uint8_t *packet, size_t length) {
+       jaguar2::TXDESC_SIZE_8822B + static_cast<size_t>(pkt_offset) * 8 + frame_len, 0);
+   if (build_tx_block(packet, length, usb_frame.data(), pkt_offset) == 0)
+     return false;
+-  int rc = _device.bulk_send_data_sync_ep(tx_ep_for(usb_frame.data()),
++  const uint8_t ep = tx_ep_for(usb_frame.data());
++  /* Use non-blocking async bulk-OUT while TX queue depth is healthy so the TX
++   * thread does not contend for libusb's events_lock with an active bulk-IN
++   * reader (e.g. Stream8822b::run). Fall back to bounded 20 ms sync send when
++   * in-flight URBs pile up so a wedged TX ring still reports refusal promptly. */
++  if (_device.is_usb() && _device.GetTxStats().inflight < 6)
++    return _device.send_packet_ep(ep, usb_frame.data(), usb_frame.size());
++  int rc = _device.bulk_send_data_sync_ep(ep,
+                                      usb_frame.data(), usb_frame.size(),
+                                      /*timeout_ms=*/20);
+   /* bulk_send_sync_ep returns BYTES SUBMITTED, so `rc >= 0` would also cover
 diff --git a/src/jaguar2/RtlJaguar2Device.h b/src/jaguar2/RtlJaguar2Device.h
 index 0173275..1b7c744 100644
 --- a/src/jaguar2/RtlJaguar2Device.h

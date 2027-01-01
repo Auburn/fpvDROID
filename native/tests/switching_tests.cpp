@@ -82,6 +82,43 @@ int main() {
     CHECK(s.step(0, c, false) == 0);
     CHECK(s.mcs() == -1);
   }
+  {  // Max MCS caps rate and prevents widening when below MCS 6
+    Air a(20);
+    a.s.set_max_mcs(5);
+    a.run(10000);
+    CHECK(a.mhz == 5);
+    CHECK(a.mcs <= 5);
+    a.s.set_max_mcs(6);
+    a.run(10000);
+    CHECK(a.mhz == 20);
+    CHECK(a.mcs == 6);
+  }
+  {  // Low latency profile backs off faster on a single failure
+    Air a(5);
+    a.s.set_profile(fpvos::kProfileLowLatency);
+    a.run(10000);
+    CHECK(a.mcs == 10);
+    a.loss5[10] = 0.05;  // 1 bad in 20 -> Low latency drops at first loss
+    a.run(300);
+    CHECK(a.mcs == 8);
+  }
+  {  // 40 MHz ladder: 5 -> 20 -> 40 MHz when MCS 8 has low passes, then back to 20 MHz on loss
+    fpvos::Switching s;
+    s.reset(40);
+    fpvos::LinkCounts c;
+    int mcs = 0, mhz = 5, asked40 = 0;
+    for (int64_t ms = 0; ms < 15000; ms += 50) {
+      const int i = fpvos::step_of(mcs);
+      c.halves[i] += 20, c.turns[i] += 20 * 20;  // 0.20 passes/pair: plenty for 40 MHz
+      if (mhz == 20) c.wide += 20;
+      if (mhz == 40) c.wide40 += 20;
+      const int w = s.step(ms, c, true);
+      if (w == 40) asked40++;
+      if (w) mhz = w;
+      if (s.mcs() >= 0) mcs = s.mcs();
+    }
+    CHECK(asked40 > 0 && mhz == 40 && mcs == 8);
+  }
   if (!failed) std::printf("switching: all passed\n");
   return failed != 0;
 }

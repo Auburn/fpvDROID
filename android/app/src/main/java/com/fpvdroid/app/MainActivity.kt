@@ -400,7 +400,21 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun applyFpvos() {
         engine.fpvosSet(settings.fpvosMhz, settings.fpvosPower, settings.fpvosStandby)
         engine.fpvosShare(settings.fpvosShare)
+        engine.fpvosLink(settings.fpvosProfile, settings.fpvosMaxMcs, settings.fpvosStrips)
         engine.fpvosNarrow(settings.fpvosNarrow)
+        val wb = if (settings.fpvosWb == Settings.FPVOS_WB_KELVIN) settings.fpvosWbKelvin else settings.fpvosWb
+        engine.fpvosAirSet(FpvosAirSet.ROTATE, settings.fpvosRotate)
+        engine.fpvosAirSet(FpvosAirSet.SCENE, settings.fpvosScene)
+        engine.fpvosAirSet(FpvosAirSet.EV, settings.fpvosEv)
+        engine.fpvosAirSet(FpvosAirSet.WB, wb)
+        engine.fpvosAirSet(FpvosAirSet.SATURATION, settings.fpvosSaturation)
+        engine.fpvosAirSet(FpvosAirSet.CONTRAST, settings.fpvosContrast)
+        engine.fpvosAirSet(FpvosAirSet.SHARPNESS, settings.fpvosSharpness)
+        engine.fpvosAirSet(FpvosAirSet.DNR, settings.fpvosDnr)
+        engine.fpvosAirSet(FpvosAirSet.FOCUS, settings.fpvosFocus)
+        engine.fpvosAirSet(FpvosAirSet.EXPOSURE, settings.fpvosMaxExp)
+        engine.fpvosAirSet(FpvosAirSet.FLICKER, settings.fpvosFlicker)
+        engine.fpvosAirSet(FpvosAirSet.KBPS, settings.fpvosMaxBitrate)
     }
 
     /** The channel [mhz] is on, the chosen band's if two share it; null: on none (a transmitter off every channel). */
@@ -525,6 +539,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         fpvosStatus.movingTo = mhz
         engine.fpvosMove(mhz)
     }
+
+    override fun onFpvosAutoHop() = engine.fpvosAutoHop()
 
     override fun onFpvosMode(mode: String) = engine.fpvosMode(mode.replace('@', 'x'))
 

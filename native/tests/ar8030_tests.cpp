@@ -4,9 +4,13 @@
 #include <memory>
 #include <vector>
 
+#include "../fpvos/air_power.h"
+#include "../fpvos/air_settings.h"
 #include "../fpvos/commands.h"
 #include "../fpvos/move_follow.h"
 #include "../fpvos/own_id.h"
+#include "../fpvos/video_modes.h"
+#include "osd.h"
 #include "stream.h"
 #include "wide5.h"
 
@@ -84,13 +88,98 @@ void commands() {
   CHECK(is("idr1", 0x20, {1}) && is("power201", 0x22, {0xc9, 0}) && is("logs0", 0x42, {0}));
   CHECK(is("maxexp5000", 0x43, {0x88, 0x13, 0, 0}) && is("strips2", 0x44, {2}));
   CHECK(is("list5840", 0x29, {0x80, 0x1c, 0x59, 0}) && is("move5840", 0x21, {0, 0, 0x80, 0x1c, 0x59, 0}));
-  CHECK(is("ev-10", 0x02, {0xf6, 0xff, 0xff, 0xff}) && is("focus1", 0x0E, {0, 1}));
+  CHECK(is("ev-10", 0x02, {0xf6, 0xff, 0xff, 0xff}) && is("focus1", 0x0E, {0, 1}) && is("focus2", 0x0E, {0, 2}));
+  CHECK(is("awb-1", 0x05, {0xff, 0xff, 0xff, 0xff}) && is("dnr5", 0x1B, {5, 0, 0, 0}));
+  CHECK(is("power4001", 0x22, {0xa1, 0x0f}));
+  CHECK(is("hop5839", 0x21, {1, 0, 0x98, 0x18, 0x59, 0}));
+  CHECK(is("list5740,5770", 0x29, {0xc0, 0x95, 0x57, 0, 0x50, 0x0b, 0x58, 0}));
   CHECK(is("res1920x1080x120", 0x08, {0, 0x80, 0x07, 0x38, 0x04, 120}));
   CHECK(is("format-confirmed", 0x0C, {}));
   Command c;
-  for (const char *bad : {"", "format", "reset", "power0", "power1001", "width9", "res1920x1080", "evx", "power100x"})
+  for (const char *bad : {"", "format", "reset", "power0", "power4002", "width9", "res1920x1080", "evx", "power100x", "focus3"})
     CHECK(!command_of(bad, c));
   CHECK(command_of("res1920x1080x60", c) && kp::reply::air_message(1, c.code, c.payload).size() == 18);
+}
+
+// Telemetry parser (ar8030/osd.h), model-aware power (fpvos/air_power.h), video modes (fpvos/video_modes.h),
+// and camera/encoder settings (fpvos/air_settings.h).
+void test_telemetry_and_air_controls() {
+  ar8030::Osd osd;
+  // Type 4: version + low_setting=1, fine_power=true, p864=true
+  {
+    Bytes pkt(28, 0);
+    pkt[0] = 0xFE, pkt[1] = 0xA5, pkt[3] = 1;
+    const uint16_t len_field = uint16_t(16u << 4);
+    pkt[4] = uint8_t(len_field), pkt[5] = uint8_t(len_field >> 8);
+    pkt[2] = uint8_t(pkt[3] + pkt[4] + pkt[5]);
+    pkt[6] = 4;
+    pkt[7] = 'K', pkt[8] = 'A', pkt[10] = 0xC0u;
+    pkt[21] = 1;
+    osd.push(pkt.data(), pkt.size());
+    CHECK(osd.air().versions == 1 && osd.air().low_setting == 1 && osd.air().fine_power && osd.air().p864);
+  }
+  // Type 0x50: multi-packet info with CRC-32C
+  {
+    const std::string body =
+        "model=Ascent Lite+\nrun=1a2b\ncam_ctrl=rotate,ev,wb,wb_lock,sat,3dnr\nmaxexp=1\nantiflicker=1\npwr400=1\n"
+        "strips=2/4\nmodes=1920x1080@60,1920x1080@120\n4x3=960x720@60\n";
+    const uint16_t len_field = uint16_t((body.size() + 1u) << 4);
+    Bytes pkt = {0xFE, 0xA5, 0, 2, uint8_t(len_field), uint8_t(len_field >> 8), 0x50};
+    pkt[2] = uint8_t(pkt[3] + pkt[4] + pkt[5]);
+    pkt.insert(pkt.end(), body.begin(), body.end());
+    pkt.push_back(0);
+    const uint32_t crc = ar8030::crc32c_raw(pkt.data(), pkt.size());
+    for (int i = 0; i < 4; i++) pkt.push_back(uint8_t(crc >> (8 * i)));
+    // Split across two pushes
+    const size_t half = pkt.size() / 2;
+    osd.push(pkt.data(), half);
+    CHECK(osd.air().infos == 0);
+    osd.push(pkt.data() + half, pkt.size() - half);
+    const auto &a = osd.air();
+    CHECK(a.infos == 1 && a.models == 1 && a.model == "Ascent Lite+" && a.run == 0x1a2bu);
+    CHECK((a.has & ar8030::kCamRotate) && (a.has & ar8030::kCamWbLock) && !(a.has & ar8030::kCamScene));
+    CHECK((a.has & ar8030::kAirMaxExp) && (a.has & ar8030::kAirFlicker) && (a.has & ar8030::kAirPwr400));
+    CHECK(a.strips == 2 && a.strips_most == 4);
+    CHECK(fpvos::video_modes_string(a) == "1920x1080@60,1920x1080@120,960x720@60");
+  }
+  // Model-aware power clamping & offering
+  {
+    CHECK(fpvos::air_power_clamp(500, "Ascent Lite", true, true) == 100);
+    CHECK(fpvos::air_power_clamp(501, "BETAFPV P1 Air", true, true) == 201);
+    CHECK(fpvos::air_power_clamp(4001, "GT Pro", true, true) == 4001);
+    CHECK(fpvos::air_power_clamp(400, "Ascent Lite+", true, false) == 316);
+    CHECK(fpvos::air_power_clamp(400, "Ascent Lite+", true, true) == 400);
+    const auto gt = fpvos::air_power_offer("GT Pro", true, true);
+    CHECK(!gt.empty() && gt.back() == 4000);
+  }
+  // AirSettingsState: capability gating, Rotate skipped when armed, re-sent on run change
+  {
+    fpvos::AirSettingsState st;
+    std::array<int32_t, fpvos::kAirSetCount> want;
+    want.fill(fpvos::kAirSetUnset);
+    want[fpvos::kSetRotate] = 1;
+    want[fpvos::kSetScene] = 2;   // unsupported by this air unit
+    want[fpvos::kSetEv] = -7;
+    want[fpvos::kSetWb] = -1;     // Lock current (supported via kCamWbLock)
+    const fpvos::Id air_id{1, 2, 3, 4};
+    ar8030::AirReport r = osd.air();
+    // Before link: sets infos0
+    ar8030::AirReport before = r;
+    before.infos = 0;
+    CHECK(st.step(want, before, air_id, false, false) == -1);
+    // Armed: Rotate is skipped, EV is sent first, then WB
+    CHECK(st.step(want, r, air_id, true, true) == fpvos::kSetEv);
+    CHECK(st.step(want, r, air_id, true, true) == fpvos::kSetWb);
+    CHECK(st.step(want, r, air_id, true, true) == -1);  // Scene unsupported, Rotate blocked while armed
+    // Disarmed: Rotate is now sent
+    CHECK(st.step(want, r, air_id, true, false) == fpvos::kSetRotate);
+    CHECK(st.step(want, r, air_id, true, false) == -1);
+    // Reboot (run changes): EV & WB re-sent, Rotate preserved
+    r.run = 0x9999u;
+    CHECK(st.step(want, r, air_id, true, false) == fpvos::kSetEv);
+    CHECK(st.step(want, r, air_id, true, false) == fpvos::kSetWb);
+    CHECK(st.step(want, r, air_id, true, false) == -1);
+  }
 }
 
 // The replies built from nothing (fpvos/own_id.h, waveform.h). The hashes are of bits that agreed with the goggles' own
@@ -226,6 +315,7 @@ int main() {
   test_packets();
   test_wide5();
   commands();
+  test_telemetry_and_air_controls();
   test_replies();
   following();
   Bytes s(100, 0x55);  // the end of a unit that began before

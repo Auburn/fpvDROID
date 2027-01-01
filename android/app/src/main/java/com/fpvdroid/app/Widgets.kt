@@ -788,23 +788,44 @@ class SectionArrow(ctx: Context, private val onChange: (Boolean) -> Unit) : View
     }
 }
 
-/** A setting: what it is called and what it does on the left, its control on the right. */
+/**
+ * A setting: what it is called and what it does on the left, its control on the right.
+ * With [stacked], the title and detail take the full width above and [control] sits below in a horizontal scroller
+ * so wide multi-option pickers never crush the text or clip labels.
+ */
 @SuppressLint("ViewConstructor")
-class SettingRow(ctx: Context, title: String, detail: String, val control: View) : LinearLayout(ctx) {
+class SettingRow(ctx: Context, title: String, detail: String, val control: View, stacked: Boolean = false) : LinearLayout(ctx) {
     private val titleView = label(ctx, title, 15f, Skin.TEXT, medium = true)
     val detailView = label(ctx, detail, 12.5f, Skin.TEXT_2).apply { setLineSpacing(dp(2f), 1f) }
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dpi(58f)
-        setPadding(0, dpi(9f), 0, dpi(9f))
-        val words = LinearLayout(ctx).apply { orientation = VERTICAL }
-        words.addView(titleView)
-        words.addView(detailView, LayoutParams(-1, -2).apply { topMargin = dpi(4f) })
-        if (detail.isEmpty()) detailView.visibility = GONE
-        addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
-        addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
+        if (stacked) {
+            orientation = VERTICAL
+            gravity = Gravity.START
+            setPadding(0, dpi(10f), 0, dpi(10f))
+            addView(titleView, LayoutParams(-1, -2))
+            addView(detailView, LayoutParams(-1, -2).apply { topMargin = dpi(3f) })
+            if (detail.isEmpty()) detailView.visibility = GONE
+            val scroller = android.widget.HorizontalScrollView(ctx).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = OVER_SCROLL_NEVER
+                isHorizontalFadingEdgeEnabled = true
+                setFadingEdgeLength(dpi(18f))
+                addView(control, android.widget.FrameLayout.LayoutParams(-2, -2))
+            }
+            addView(scroller, LayoutParams(-1, -2).apply { topMargin = dpi(8f) })
+        } else {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dpi(58f)
+            setPadding(0, dpi(9f), 0, dpi(9f))
+            val words = LinearLayout(ctx).apply { orientation = VERTICAL }
+            words.addView(titleView)
+            words.addView(detailView, LayoutParams(-1, -2).apply { topMargin = dpi(4f) })
+            if (detail.isEmpty()) detailView.visibility = GONE
+            addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
+            addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
+        }
         when (control) {
             is Toggle, is SectionArrow -> {
                 // the switch or the arrow alone is a small thing to hit with a gloved thumb: the whole row works it

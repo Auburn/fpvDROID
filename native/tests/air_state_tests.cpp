@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "air_state.h"
+#include "bind_state.h"
 #include "commands.h"
 #include "packet.h"
 
@@ -65,6 +66,23 @@ int main() {
     a.binding = true;
     check(a.heard(read(message(1, true, nullptr, nullptr))) == Event::Login, "binding: a pairing air unit");
     check(a.heard(read(taken)) == Event::Taken && !a.binding, "binding ends with it taking us");
+  }
+  {  // 120 s bind window + 6 s Ok/Failed result hold (bind_state.h)
+    fpvos::BindControl b;
+    check(b.state == fpvos::BindState::Idle && b.left_s(0) == 0, "bind starts idle");
+    b.open(1000);
+    check(b.state == fpvos::BindState::Running && b.left_s(1000) == 120 && b.left_s(61000) == 60, "120 s window");
+    check(!b.step(120999) && b.state == fpvos::BindState::Running, "still running before 120 s");
+    check(b.step(121000) && b.state == fpvos::BindState::Failed, "times out at 120 s");
+    b.step(126999);
+    check(b.state == fpvos::BindState::Failed, "failed held for 6 s");
+    b.step(127000);
+    check(b.state == fpvos::BindState::Idle, "returns to idle after 6 s");
+    b.open(200000);
+    b.done(205000);
+    check(b.state == fpvos::BindState::Ok && b.left_s(205000) == 0, "done transitions to Ok");
+    b.step(211000);
+    check(b.state == fpvos::BindState::Idle, "Ok clears after 6 s");
   }
   {  // the settings command: the reported settings, the time and the power, in a packet an air unit accepts
     uint8_t reported[49];

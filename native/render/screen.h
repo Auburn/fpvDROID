@@ -106,6 +106,12 @@ public:
 
   // What is shown over those pictures (the flight controller's OSD); null: nothing. It goes by itself where none
   // has come for a while.
+  // Keep an unchanged overlay alive without re-rendering or re-uploading its bitmap.
+  void touch_overlay() {
+    std::lock_guard<std::mutex> l(_m);
+    if (_overlay) _overlay_t = now_s();
+  }
+
   void post_overlay(std::shared_ptr<const PictureLayer> layer) {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -252,6 +258,14 @@ public:
     _cv.notify_one();
   }
 
+  // Suppress single-buffered front-buffer drawing while fpvOS (full-frame H.265) is active to prevent horizontal tearing.
+  void set_front_suppressed(bool on) {
+    std::lock_guard<std::mutex> l(_m);
+    if (_front_suppressed == on) return;
+    _front_suppressed = on;
+    front_changed();
+  }
+
 private:
   static double now_s() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 
@@ -263,7 +277,7 @@ private:
   static constexpr double kOverlaySeconds = 2.5;  // an OSD that old is not shown any more (post_overlay)
 
   // Under _m: front-buffer drawing is asked for ...
-  bool front_asked() const { return _front_wanted && _front_allowed; }
+  bool front_asked() const { return _front_wanted && _front_allowed && !_front_suppressed; }
   // ... and where that is not what EGL was last started for (egl_up), it is started again. Not on a phone whose EGL
   // has no way to it: nothing would change.
   void front_changed() {
@@ -550,12 +564,16 @@ private:
         _handover.take(_picture);
         if (_drop_seq != _drop_done) {
           _decoded.drop();
+          _decoded_prev.drop();
           _decoded_next.drop();
           _drop_done = _drop_seq;
           _done.notify_all();
         }
         if (_decoded_next.n) {
-          _decoded.drop();
+          // Keep the previously drawn AImages alive for one extra frame so MediaCodec cannot overwrite a buffer
+          // while the GPU is still sampling its EGLImage in-flight (AImageReader has 7 buffers).
+          _decoded_prev.drop();
+          _decoded_prev = _decoded;
           _decoded = _decoded_next;
           _decoded_next.n = 0;
           fresh = true;
@@ -587,6 +605,7 @@ private:
         gain = 0;
         _picture.rgbx.clear();
         _decoded.drop();
+        _decoded_prev.drop();
       }
       if (fresh) _picture.rgbx.clear();  // (of whatever was received before)
       if (got) {
@@ -618,7 +637,7 @@ private:
           if (!r.empty()) _gl.upload(_picture.rgbx.data(), _picture.width, _picture.height, r.lo, r.hi);
       }
       int decoded = 0;
-      if (_decoded.n && (fresh || _decoded_stale) && _decoder_picture.draw(_gl, _decoded)) decoded = 1;
+      if (_decoded.n && (fresh || _decoded_stale)) decoded = _decoder_picture.draw(_gl, _decoded);
       _decoded_stale = false;
       _gl.set_layer(_decoded.n ? overlay : _picture.layer);
       if (gone) _gl.clear();
@@ -636,6 +655,7 @@ private:
       _gl.destroy();
     }
     _decoded.drop();
+    _decoded_prev.drop();
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
       if (_ctx != EGL_NO_CONTEXT) eglDestroyContext(_dpy, _ctx);
@@ -663,13 +683,13 @@ private:
   double _overlay_t = 0;                         // ... and when
   uint64_t _drop_seq = 0, _drop_done = 0;        // drop_pictures
   // a decoder's picture, on the render thread
-  DecodedPicture _decoded;
+  DecodedPicture _decoded, _decoded_prev;
   DecoderPicture _decoder_picture;
   bool _decoded_stale = false;
   std::atomic<bool> _align{true};    // set_present_align
   std::atomic<int> _margin_us{2500};  // set_present_margin_us
   bool _clear = false, _dirty = false, _stop = false;
-  bool _front_wanted = false, _front_allowed = true;  // set_strips, allow_front_buffer
+  bool _front_wanted = false, _front_allowed = true, _front_suppressed = false;  // set_strips, allow_front_buffer
   // Front-buffer drawing as EGL was last started for it, and whether this EGL has the way to it (true until EGL
   // says no). Written by the render thread alone (egl_up), which reads them without the lock.
   bool _front_built = false, _front_possible = true;

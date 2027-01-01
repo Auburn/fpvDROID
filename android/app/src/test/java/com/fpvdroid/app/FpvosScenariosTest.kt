@@ -129,7 +129,7 @@ class FpvosScenariosTest : MenuScenarioSteps() {
         pickFpvos()
         layOut()
         val opens = called("open").size
-        pick(control("Link width") as Segmented, 1, 3)
+        pick(control("Link width") as Segmented, 1, 4)
         advance(500)
         assertTrue(savedSettings().fpvosWide)
         assertTrue(fake.fpvosWide)
@@ -138,7 +138,7 @@ class FpvosScenariosTest : MenuScenarioSteps() {
         val said = called("fpvosSet").size
         click(tile("CH1"))
         assertEquals(said, called("fpvosSet").size)
-        pick(control("Link width") as Segmented, 0, 3)
+        pick(control("Link width") as Segmented, 0, 4)
         advance(500)
         assertFalse(fake.fpvosWide)
     }
@@ -150,5 +150,62 @@ class FpvosScenariosTest : MenuScenarioSteps() {
         assertEquals("fpvos", called("setFpvos").last().args[0])
         assertTrue(called("watch").isEmpty())
         assertTrue(called("scan").isEmpty())
+    }
+
+    @Test
+    fun linkProfileMaxMcsStripsAndAutoHopAreSent() {
+        pickFpvos()
+        layOut()
+        pick(control("Link profile") as Segmented, 1, 3)   // Low latency
+        pick(control("Max MCS") as Segmented, 2, 6)        // MCS 6
+        pick(control("Strips") as Segmented, 2, 4)         // 3 strips
+        assertEquals(listOf<Any?>(1, 6, 3), called("fpvosLink").last().args)
+        click(pill("Auto hop"))
+        assertEquals(1, called("fpvosAutoHop").size)
+    }
+
+    @Test
+    fun bindResultStatesAndForeignAirUnitAreShown() {
+        pickFpvos()
+        fake.fpvosBindState = "ok"
+        advance(600)
+        assertTrue(detail.contains("paired"))
+        fake.fpvosBindState = "failed"
+        advance(600)
+        assertTrue(detail.contains("No pairing air unit"))
+        fake.fpvosBindState = "idle"
+        fake.fpvosForeign = true
+        advance(600)
+        assertTrue(detail.contains("another receiver"))
+    }
+
+    @Test
+    fun cameraSettingsAreSentAndGatedByCapabilities() {
+        fake.fpvosModel = "Ascent Lite+"
+        fake.fpvosHas = FpvosAirSet.CAM_EV or FpvosAirSet.CAM_WB or FpvosAirSet.AIR_PWR400
+        fake.fpvosFinePower = true
+        pickFpvos()
+        layOut()
+        val ev = control("Exposure (EV)") as Segmented
+        pick(ev, 1, 8)   // -1.0 -> -10
+        assertTrue(called("fpvosAirSet").any { it.args == listOf<Any?>(FpvosAirSet.EV, -10) })
+        // Model-aware power list for Ascent Lite+ with finePower + PWR400 includes 500 mW (8 items: Keep..500)
+        val power = control("Air unit's power") as Segmented
+        pick(power, 7, 8)   // 500 mW
+        assertEquals(listOf<Any?>(5839, 500, -1), called("fpvosSet").last().args)
+    }
+
+    @Test
+    fun fortyMegahertzStaysSelectableAndPersists() {
+        pickFpvos()
+        layOut()
+        pick(control("Link width") as Segmented, 3, 4)   // Up to 40 MHz
+        advance(500)
+        assertEquals(40, savedSettings().fpvosWidth)
+        assertEquals(40, called("setFpvos").last().args[1])
+        pick(control("Link width") as Segmented, 2, 4)   // Up to 20 MHz
+        advance(500)
+        assertEquals(20, savedSettings().fpvosWidth)
+        assertEquals(20, called("setFpvos").last().args[1])
     }
 }

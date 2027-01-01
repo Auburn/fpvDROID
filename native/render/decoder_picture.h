@@ -31,8 +31,8 @@ struct DecodedPicture {
 
 class DecoderPicture {
 public:
-  // The picture into the renderer's texture, at the picture's own size. False: this phone's GL cannot take it.
-  bool draw(VideoRenderer &renderer, const DecodedPicture &p) {
+  // The picture into the renderer's texture, at the picture's own size. Returns assembled height (>0) on success, 0 on failure.
+  int draw(VideoRenderer &renderer, const DecodedPicture &p) {
     static const auto client = reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(
         eglGetProcAddress("eglGetNativeClientBufferANDROID"));
     static const auto create = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
@@ -41,13 +41,13 @@ public:
     static const auto target =
         reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
     constexpr int kMost = DecodedPicture::kMost;
-    if (p.n < 1 || p.n > kMost || !client || !create || !destroy_image || !target || !init()) return false;
+    if (p.n < 1 || p.n > kMost || !client || !create || !destroy_image || !target || !init()) return 0;
 
     AHardwareBuffer *buffer[kMost] = {};
     float crop[kMost][4] = {}, end[4] = {1, 1, 1, 1};
     int width = 0, total = 0;
     for (int k = 0; k < p.n; k++) {
-      if (AImage_getHardwareBuffer(p.image[k], &buffer[k]) != AMEDIA_OK || !buffer[k]) return false;
+      if (AImage_getHardwareBuffer(p.image[k], &buffer[k]) != AMEDIA_OK || !buffer[k]) return 0;
       AHardwareBuffer_Desc d{};
       AHardwareBuffer_describe(buffer[k], &d);
       AImageCropRect r{};
@@ -56,7 +56,7 @@ public:
       // (the rows a strip shares with its neighbour are left to the other one)
       const int top = k ? p.overlap : 0, bottom = k + 1 < p.n ? p.overlap : 0;
       const int rows = r.bottom - r.top - top - bottom;
-      if (rows <= 0 || !d.width || !d.height) return false;
+      if (rows <= 0 || !d.width || !d.height) return 0;
       crop[k][0] = float(r.left) / d.width, crop[k][1] = float(r.top + top) / d.height;
       crop[k][2] = float(r.right - r.left) / d.width, crop[k][3] = float(rows) / d.height;
       width = r.right - r.left, total += rows;
@@ -71,7 +71,7 @@ public:
       image[k] = create(dpy, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID, client(buffer[k]), attrs);
       if (image[k] != EGL_NO_IMAGE_KHR) continue;
       while (k--) destroy_image(dpy, image[k]);
-      return false;
+      return 0;
     }
     const unsigned into = renderer.external_texture(width, total);
     if (into) {
@@ -95,7 +95,7 @@ public:
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
     for (int k = 0; k < p.n; k++) destroy_image(dpy, image[k]);
-    return into != 0;
+    return into ? total : 0;
   }
 
   void destroy(bool context_alive) {

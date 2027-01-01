@@ -119,6 +119,23 @@ class Settings(private val prefs: SharedPreferences) {
     var fpvosNarrow by pref("fpvos_narrow_mhz", 0)           // replies 10 or 5 MHz wide; 0: as they are (a test)
     var fpvosShare by pref("fpvos_share", -1)                // the air unit's share of the link for the picture: 0, 2; -1: as it is
     var fpvosStandby by pref("fpvos_standby", -1)            // its low power while disarmed: 0, 1; -1: as it is
+    var fpvosProfile by pref("fpvos_profile", 0)             // 0: Balanced, 1: Low latency, 2: Quality
+    var fpvosMaxMcs by pref("fpvos_max_mcs", -1)             // -1: No limit, else 0, 3, 5, 6, 8
+    var fpvosStrips by pref("fpvos_strips", 1)               // 1: Off, 2..4
+    // fpvOS camera & encoder settings (FPVOS_KEEP = Int.MIN_VALUE: do not send)
+    var fpvosRotate by pref("fpvos_rotate", FPVOS_KEEP)
+    var fpvosScene by pref("fpvos_scene", FPVOS_KEEP)
+    var fpvosEv by pref("fpvos_ev", FPVOS_KEEP)
+    var fpvosWb by pref("fpvos_wb", FPVOS_KEEP)              // 0: Auto, -1: Lock, FPVOS_WB_KELVIN: use fpvosWbKelvin
+    var fpvosWbKelvin by pref("fpvos_wb_kelvin", 5500)       // 4000..7000 K
+    var fpvosSaturation by pref("fpvos_saturation", FPVOS_KEEP)
+    var fpvosContrast by pref("fpvos_contrast", FPVOS_KEEP)
+    var fpvosSharpness by pref("fpvos_sharpness", FPVOS_KEEP)
+    var fpvosDnr by pref("fpvos_dnr", FPVOS_KEEP)
+    var fpvosFocus by pref("fpvos_focus", FPVOS_KEEP)
+    var fpvosMaxExp by pref("fpvos_max_exp", FPVOS_KEEP)
+    var fpvosFlicker by pref("fpvos_flicker", FPVOS_KEEP)
+    var fpvosMaxBitrate by pref("fpvos_max_bitrate", FPVOS_KEEP)
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9
     var hdzWide by pref("hdz_wide", false)                   // an HDZero picture's, as its VTX last said it
@@ -231,6 +248,9 @@ class Settings(private val prefs: SharedPreferences) {
         const val EYE_OFFSET_X_MAX = 0.1f
         const val EYE_OFFSET_Y_MAX = 0.2f
         const val GAIN_MAX = 45f
+        /** Sentinel matching native fpvos::kAirSetUnset: do not send this camera/encoder setting to the air unit. */
+        const val FPVOS_KEEP = Int.MIN_VALUE
+        const val FPVOS_WB_KELVIN = Int.MAX_VALUE
 
         /**
          * The window brightness (0..1, in light) for [level] along a brightness slider (0..1), by the curve Android's

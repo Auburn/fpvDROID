@@ -155,12 +155,18 @@
         # go again (measured from the host on a wedged chip: fpvDROID's wedge lab). So a request still pending
         # +0x28 us after it was written gets that pulse, counted at +0x30, and the wait starts over. A limit of
         # 0 waits for ever, as before. The engine takes a 16 KiB packet in 38..49 us.
-        .macro  SEND
+        # Write the C2H request in v0 (clobbers v1).
+        .macro  REQUEST
         sw      $2, 0x294($17)
         lw      $3, 0x568($17)
         sw      $3, 0x2c($16)           # when the request was written (us)
-99:     RELEASE
-        lw      $2, 0x294($17)
+        .endm
+
+        # Wait for the engine to take the requested packet (clobbers v0, v1).
+        # Tight spin loop matching stream8822b.S: RELEASE runs once per packet right after REQUEST
+        # (in parallel with the ~40 us C2H DMA) instead of hammering uncached MAC 0x568 inside this loop.
+        .macro  TAKEN
+99:     lw      $2, 0x294($17)
         lui     $3, 1
         and     $2, $3
         beqz    $2, 97f                 # taken: done
@@ -189,10 +195,18 @@
 97:
         .endm
 
+        .macro  SEND
+        REQUEST
+        RELEASE
+        TAKEN
+        .endm
+
         .text
         .globl  _start
 _start:
         LI32    $16, 0x8020a100         # s0 = DMEM state block
+        di      $2                      # mask vendor firmware interrupts while streaming (restored on return)
+        sw      $2, 0x44($16)
         lui     $17, 0xb864             # s1 = MAC registers (uncached)
         LI32    $7, 0x8020a200          # a3 = bank 0 record
         LI32    $2, 0x57535431
@@ -333,7 +347,12 @@ bank:   lw      $2, -0xb0($16)          # fpvDROID: the width was switched: the 
         lw      $2, 4($16)
         sltu    $2, $3
         btnez   93f
-        jr      $31                     # all the banks asked for: back to the idle loop
+        lw      $2, 0x44($16)
+        li      $3, 1
+        and     $2, $3
+        beqz    $2, 92f
+        ei
+92:     jr      $31                     # all the banks asked for: back to the idle loop
         nop
 93:     lw      $3, 0x24($16)
         beqz    $3, 5f
@@ -391,14 +410,14 @@ bank:   lw      $2, -0xb0($16)          # fpvDROID: the width was switched: the 
         sw      $4, 8($6)               # start5
 
         lw      $4, 0($7)               # a0 = bank CPU base
-        LI32    $6, 0xb8701018          # a2 = trailer prefix
-        li      $5, 32
-3:      lw      $2, 0($4)
-        sw      $2, 0($6)
-        addiu   $4, 4
-        addiu   $6, 4
-        addiu   $5, -1
-        bnez    $5, 3b
+        # Save prefix to fast DMEM (unrolled) so packet 0 starts immediately; copy DMEM -> RX SRAM while packet 0 ships.
+        LI32    $6, 0x8020a300
+        .set    off, 0
+        .rept   32
+        lw      $2, off($4)
+        sw      $2, off($6)
+        .set    off, off + 4
+        .endr
 
         move    $4, $7
         addiu   $4, 4                   # a0 = &record.chunk[0]
@@ -408,13 +427,27 @@ bank:   lw      $2, -0xb0($16)          # fpvDROID: the width was switched: the 
         sw      $2, 0($6)               # length | OWN
         li      $2, 0
         sw      $2, 4($6)
-        sw      $2, 12($6)
+        sw      $5, 12($6)              # packets left (4..1): enables keep_short hole recovery in BankAssembler
         sw      $2, 16($6)
         sw      $2, 20($6)
         lui     $2, 0x1000
         sw      $2, 8($6)               # byte 11 = 0x10: C2H
         lw      $2, 4($4)
-        SEND
+        REQUEST
+        cmpi    $5, 4
+        btnez   71f
+        LI32    $6, 0x8020a300          # packet 0 is in flight: copy prefix to RX SRAM trailer meanwhile
+        LI32    $3, 0xb8701018
+        li      $5, 32
+72:     lw      $2, 0($6)
+        sw      $2, 0($3)
+        addiu   $6, 4
+        addiu   $3, 4
+        addiu   $5, -1
+        bnez    $5, 72b
+        li      $5, 4
+71:     RELEASE                         # runs once per packet in parallel with C2H DMA
+        TAKEN
         NOW5                            # fpvDROID: when this packet was taken, for the host's deadline
         sll     $6, $5, 2               # a2 = 4 * packets left, 4..1
         LI32    $3, 0xb87010bc          # trailer stamps + 36

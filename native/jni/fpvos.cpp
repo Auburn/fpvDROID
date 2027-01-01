@@ -45,6 +45,7 @@ void Fpvos::start(int fd, const std::string &dir) {
   }
   _strips = 1, _overlap = 0;
   for (int k = 0; k < ar8030::kStripsMost; k++) _part[k].self = this, _part[k].k = k;
+  _screen.set_front_suppressed(true);  // full-frame H.265 needs tear-free buffered presentation
   open_reader(0);
   _running = true;
   _thread = std::thread([this] { decode_loop(); });
@@ -64,6 +65,7 @@ void Fpvos::stop() {
     if (_part[k].reader) AImageReader_setImageListener(_part[k].reader, nullptr);
   }
   _screen.drop_pictures();  // the screen lets go of the readers' buffers
+  _screen.set_front_suppressed(false);
   std::lock_guard<std::mutex> l(_im);
   for (Part &p : _part) {
     for (AImage *i : p.made) AImage_delete(i);
@@ -116,6 +118,7 @@ void Fpvos::image_ready(void *part, AImageReader *reader) {
       made.erase(made.begin(), made.begin() + std::ptrdiff_t(at[k]) + 1);
     }
     g_images++;
+    f->_shown++, f->_shown_at = now_ms(), f->_n_out++;
     f->_screen.post_picture(set, n, f->_overlap);
     return;
   }
@@ -125,9 +128,11 @@ void Fpvos::image_ready(void *part, AImageReader *reader) {
 void Fpvos::take(const uint8_t *d, size_t n, bool key) {
   {
     std::lock_guard<std::mutex> l(_m);
-    // (behind: what waits is dropped, and the picture goes on from here: it mends itself a part at a time, and a
-    // keyframe, which used to be waited for here, comes only when the link is joined)
-    if (_queue.size() >= kQueue * size_t(std::max(1, int(_strips)))) _queue.clear();
+    // (behind: what waits is dropped, and a keyframe is requested so the decoder mends immediately)
+    if (_queue.size() >= kQueue * size_t(std::max(1, int(_strips)))) {
+      _queue.clear();
+      _solo.want_key();
+    }
     _queue.push_back({std::vector<uint8_t>(d, d + n), key});
   }
   _cv.notify_one();
@@ -171,10 +176,14 @@ bool Fpvos::open_decoder(int k) {
 void Fpvos::close_decoder(int k) {
   Part &p = _part[k];
   p.pending = 0;
-  if (!p.codec) return;
-  AMediaCodec_stop(p.codec);
-  AMediaCodec_delete(p.codec);
-  p.codec = nullptr;
+  if (p.codec) {
+    AMediaCodec_stop(p.codec);
+    AMediaCodec_delete(p.codec);
+    p.codec = nullptr;
+  }
+  std::lock_guard<std::mutex> l(_im);
+  for (AImage *i : p.made) AImage_delete(i);
+  p.made.clear();
 }
 
 // The pictures a decoder has ready go to its buffers. wait_us: for the first of them.
@@ -185,7 +194,6 @@ void Fpvos::drain(int k, int64_t wait_us) {
     const ssize_t o = AMediaCodec_dequeueOutputBuffer(p.codec, &info, wait);
     if (o >= 0) {
       AMediaCodec_releaseOutputBuffer(p.codec, size_t(o), true);
-      if (!k) _shown++, _shown_at = now_ms(), _n_out++;
       if (p.pending) p.pending--;
     } else if (o == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {  // (the video's size, for the clip's header)
       if (AMediaFormat *f = AMediaCodec_getOutputFormat(p.codec)) {
@@ -224,7 +232,7 @@ static bool starts_a_decoder(const std::vector<uint8_t> &d) {
 void Fpvos::decode_loop() {
   pthread_setname_np(pthread_self(), "fpv h265");
   boost_thread("fpvOS video");
-  int64_t asked = 0, pts = 0, kept_at = 0;
+  int64_t asked = 0, kept_at = 0;
   if (_start.empty())  // (the last keyframe of an earlier time)
     if (FILE *k = std::fopen(g_key_path.c_str(), "rb")) {
       _start.resize(1u << 20);
@@ -237,7 +245,10 @@ void Fpvos::decode_loop() {
   unsigned n_in = 0, n_key = 0, n_kb = 0, n_noroom = 0;
   _n_out = 0;
   int64_t told = now_ms();
-  FILE *video = std::fopen(g_video_path.c_str(), "wb");
+  // Gate raw H.265 flash dump and /proc+/sys perf scraping behind debug env flags so normal flight has zero disk/sysfs stalls.
+  const bool dump_video = std::getenv("FPVOS_DUMP_VIDEO") != nullptr;
+  const bool log_perf = std::getenv("FPVOS_PERF") != nullptr;
+  FILE *video = dump_video ? std::fopen(g_video_path.c_str(), "wb") : nullptr;
   size_t saved = 0;
   while (!_quit) {
     Picture p;
@@ -288,8 +299,8 @@ void Fpvos::decode_loop() {
     }
     if (now - told >= 2000) {
       KP_LOGI("fpvos video: %u pictures in (%u keyframes, %u kB), %u decoded, %u images, %u with no room, decoder %s",
-              n_in, n_key, n_kb, _n_out, g_images.exchange(0), n_noroom, _part[0].codec ? "open" : "not open");
-      {
+              n_in, n_key, n_kb, _n_out.exchange(0), g_images.exchange(0), n_noroom, _part[0].codec ? "open" : "not open");
+      if (log_perf) {
         static perf::Threads threads;
         static uint64_t fec_before = 0, fec_calls_before = 0;
         const uint64_t fec = ar8030::Code::spent_us(), calls = ar8030::Code::calls();
@@ -301,20 +312,22 @@ void Fpvos::decode_loop() {
                 perf::heat().c_str());
         fec_before = fec, fec_calls_before = calls;
       }
-      n_in = n_key = _n_out = n_kb = n_noroom = 0, told = now;
+      n_in = n_key = n_kb = n_noroom = 0, told = now;
       if (video) std::fflush(video);
     }
     // (a picture that has stopped, whether nothing more arrives or the decoder has lost its way: a keyframe)
     if (_shown_at && now - _shown_at > 500 && now - asked > 1000) asked = now, _solo.want_key();
     // Another size or mode: a decoder of its own. One that carried on kept the old description, and a 720p picture was
     // then drawn over the top of the last 1080p one, whose bottom stayed.
-    if (std::vector<uint8_t> said = app::sps_of(p.data); !said.empty() && said != part.sps) {
-      if (part.codec && !part.sps.empty()) {
-        KP_LOGI("fpvos: the video's description changed: the decoder starts again");
-        close_decoder(k);
-        p.key = true;  // (it brings its sets: the new decoder starts from it, not from the last keyframe kept)
+    // Only trust an SPS change from an intact keyframe (VPS+SPS+PPS present) so a damaged packet cannot thrash MediaCodec.
+    if (p.key && starts_a_decoder(p.data)) {
+      if (std::vector<uint8_t> said = app::sps_of(p.data); !said.empty() && said != part.sps) {
+        if (part.codec && !part.sps.empty()) {
+          KP_LOGI("fpvos: the video's description changed: the decoder starts again");
+          close_decoder(k);
+        }
+        part.sps = std::move(said);
       }
-      part.sps = std::move(said);
     }
     if (!p.data.empty() && !part.codec) {
       if (!p.key && !tagged && !_start.empty()) {  // this one waits while the decoder is given the keyframe
@@ -337,11 +350,11 @@ void Fpvos::decode_loop() {
     }
     if (!p.data.empty() && part.codec) {
       perf::Scope decoder_wait(perf::kDecoderWait);
-      ssize_t i = AMediaCodec_dequeueInputBuffer(part.codec, 10000);
-      // (no room: pictures out make room. One dropped here smears the picture until the air unit's refresh has been round)
-      for (int tries = 0; i < 0 && part.codec && tries < 4; tries++) {
+      ssize_t i = AMediaCodec_dequeueInputBuffer(part.codec, tagged ? 2000 : 5000);
+      // (no room: pictures out make room without stalling other strips)
+      for (int tries = 0; i < 0 && part.codec && tries < 3; tries++) {
         drain(k, 0);
-        if (part.codec) i = AMediaCodec_dequeueInputBuffer(part.codec, 10000);
+        if (part.codec) i = AMediaCodec_dequeueInputBuffer(part.codec, 5000);
       }
       if (!part.codec) continue;
       size_t room = 0;
@@ -359,9 +372,14 @@ void Fpvos::decode_loop() {
         n_noroom++;
       }
     }
-    // (with strips no decoder is waited for: the next strip is due to its own)
+    bool more_queued = false;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      more_queued = !_queue.empty();
+    }
+    // (with strips or queued frames, never block in drain)
     for (int i = 0; i < ar8030::kStripsMost; i++) {
-      drain(i, i == k && !tagged && !p.data.empty() ? 8000 : 0);
+      drain(i, i == k && !tagged && !more_queued && !p.data.empty() ? 4000 : 0);
       if (_part[i].pending > 8 || (p.data.empty() && _shown_at && now - _shown_at > 500)) _part[i].pending = 0;
     }
   }
@@ -383,9 +401,12 @@ void Fpvos::telemetry(const uint8_t *d, size_t n) {
       const uint8_t v = _osd.screen().cell[r][c];
       grid.cell[r][c] = v == ' ' ? 0 : v;
     }
-  // The same screen again is not drawn and uploaded again, save once a second (the screen hides one left too long)
+  // Unchanged screen: refresh overlay timestamp without re-rendering or re-uploading the bitmap.
   const int64_t now = now_ms();
-  if (now - _drawn_at < 1000 && !std::memcmp(grid.cell, _drawn.cell, sizeof grid.cell)) return;
+  if (_drawn_at && !std::memcmp(grid.cell, _drawn.cell, sizeof grid.cell)) {
+    if (now - _drawn_at >= 1000) _drawn_at = now, _screen.touch_overlay();
+    return;
+  }
   _drawn = grid, _drawn_at = now;
   _screen.post_overlay(_osd_layer.update(_font, grid));
 }
@@ -402,22 +423,44 @@ std::string Fpvos::status_json() {
                        std::chrono::steady_clock::now() - _started < std::chrono::seconds(25);
   const uint64_t banks = opening || s.state == app::Solo::Status::Off ? ++_polls : _solo.banks() + _polls;
   static const char *const kState[] = {"off", "waiting", "opening", "listening", "linked", "error"};
-  int temp = ar8030::AirReport::kNoTemp, power = 0, low = -1;
+  int temp = ar8030::AirReport::kNoTemp, power = 0, low = -1, low_setting = -1;
+  int strips = 0, strips_most = 0;
+  uint32_t has = 0;
+  bool fine_power = false;
   float dbm = 0;
-  std::string modes;
+  std::string modes, model;
   {
     std::lock_guard<std::mutex> l(_om);
-    modes = _osd.air().modes.substr(0, 250);
-    if (_air_at && now - _air_at < 5000) temp = _osd.air().temp_c, power = _osd.air().power, low = _osd.air().low_power, dbm = _osd.air().dbm;
+    const ar8030::AirReport &ar = _osd.air();
+    modes = fpvos::video_modes_string(ar).substr(0, 320);
+    model = ar.model.substr(0, 31);
+    has = ar.has;
+    fine_power = ar.fine_power;
+    low_setting = ar.low_setting;
+    strips = ar.strips;
+    strips_most = ar.strips_most;
+    if (_air_at && now - _air_at < 5000) {
+      temp = ar.temp_c;
+      power = ar.power;
+      low = ar.low_power;
+      dbm = ar8030::calibrated_dbm(ar);
+    }
   }
+  const auto sanitize = [](std::string &str) {
+    for (char &c : str)
+      if (c == '"' || c == '\\' || uint8_t(c) < 32) c = ' ';
+  };
   std::string error;
   {
     std::lock_guard<std::mutex> l(_m);
     error = _error;
   }
   if (s.state == app::Solo::Status::Error) error = s.detail;
-  for (char &c : error)
-    if (c == '"' || c == '\\' || uint8_t(c) < 32) c = ' ';
+  sanitize(error);
+  sanitize(model);
+  sanitize(modes);
+  const std::string bind_state = _solo.bind_state();
+  const int bind_left = _solo.bind_left();
   // A break of the picture, with what the link was doing: what there is to tell its cause by.
   const bool stopped = _shown_at && now - _shown_at >= 1000;
   if (stopped != _stopped) {
@@ -428,15 +471,19 @@ std::string Fpvos::status_json() {
       KP_LOGI("fpvos: picture back after %.1f s", (now - _stopped_at) / 1000.0);
     _stopped = stopped, _stopped_at = now - 1000;
   }
-  char out[960];
-  std::snprintf(out, sizeof out,
-                "{\"open\":true,\"usb3\":true,\"mode\":\"watch\",\"rx_state\":\"running\",\"banks\":%llu,"
-                "\"fpvos\":{\"state\":\"%s\",\"mhz\":%d,\"mbits\":%.2f,\"read\":%.3f,\"rate\":%d,\"lost\":%llu,\"fps\":%.1f,\"live\":%s,"
-                "\"narrow\":%d,\"bind_left\":%d,\"can_bind\":%s,\"temp\":%d,\"power\":%d,\"low_power\":%d,\"dbm\":%.1f,\"modes\":\"%s\",\"error\":\"%.300s\"}}",
-                static_cast<unsigned long long>(banks), kState[s.state], s.mhz, s.mbits, s.read, s.rate, static_cast<unsigned long long>(s.lost), _fps,
-                _shown_at && now - _shown_at < 1000 ? "true" : "false", s.narrow, _solo.bind_left(),
-                _solo.can_bind() ? "true" : "false", temp == ar8030::AirReport::kNoTemp ? -1000 : temp, power, low, dbm,
-                modes.c_str(), error.c_str());
+  char out[1536];
+  std::snprintf(
+      out, sizeof out,
+      "{\"open\":true,\"usb3\":true,\"mode\":\"watch\",\"rx_state\":\"running\",\"banks\":%llu,"
+      "\"fpvos\":{\"state\":\"%s\",\"mhz\":%d,\"mbits\":%.2f,\"read\":%.3f,\"rate\":%d,\"lost\":%llu,\"fps\":%.1f,"
+      "\"live\":%s,\"narrow\":%d,\"bind_left\":%d,\"bind_state\":\"%s\",\"can_bind\":%s,\"foreign\":%s,"
+      "\"temp\":%d,\"power\":%d,\"low_power\":%d,\"low_setting\":%d,\"dbm\":%.1f,\"model\":\"%s\",\"has\":%u,"
+      "\"fine_power\":%s,\"strips\":%d,\"strips_most\":%d,\"modes\":\"%s\",\"error\":\"%.300s\"}}",
+      static_cast<unsigned long long>(banks), kState[s.state], s.mhz, s.mbits, s.read, s.rate,
+      static_cast<unsigned long long>(s.lost), _fps, _shown_at && now - _shown_at < 1000 ? "true" : "false", s.narrow,
+      bind_left, bind_state.c_str(), _solo.can_bind() ? "true" : "false", s.foreign ? "true" : "false",
+      temp == ar8030::AirReport::kNoTemp ? -1000 : temp, power, low, low_setting, dbm, model.c_str(),
+      static_cast<unsigned>(has), fine_power ? "true" : "false", strips, strips_most, modes.c_str(), error.c_str());
   return out;
 }
 

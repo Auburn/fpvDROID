@@ -194,15 +194,16 @@ void Phy20::bring(const cf *x, size_t n, std::vector<cf> &y) const {
   y.resize(size_t(count));
   long long first = -lead, o = 0;
   int q = int(first * _up + kHalf);
+  const int taps_used = (((2 * kHalf) / _up + 1) + 7) & ~7;  // 24 at 20 MS/s instead of 40 (saves 40% MACs)
   for (; first + 2 * lead < static_cast<long long>(n) && o < count; o++) {
     const float *h = &_phases[size_t(q) * kRun];
     float sr[8] = {}, si[8] = {};  // (eight sums side by side: what compilers can do at once)
     if (first >= 0) {
       const float *const r = re.data() + first, *const m = im.data() + first;
-      for (int k = 0; k < kRun; k += 8)
+      for (int k = 0; k < taps_used; k += 8)
         for (int l = 0; l < 8; l++) sr[l] += r[k + l] * h[k + l], si[l] += m[k + l] * h[k + l];
     } else {
-      for (int k = int(-first); k < kRun; k++) sr[0] += re[first + k] * h[k], si[0] += im[first + k] * h[k];
+      for (int k = int(-first); k < taps_used; k++) sr[0] += re[first + k] * h[k], si[0] += im[first + k] * h[k];
     }
     for (int l = 4; l < 8; l++) sr[l - 4] += sr[l], si[l - 4] += si[l];
     y[size_t(o)] = cf((sr[0] + sr[2]) + (sr[1] + sr[3]), (si[0] + si[2]) + (si[1] + si[3]));

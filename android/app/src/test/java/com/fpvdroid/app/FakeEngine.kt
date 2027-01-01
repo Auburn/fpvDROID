@@ -265,6 +265,12 @@ class FakeEngine : Engine, Recorder {
     var fpvosState = "listening"
     var fpvosError = ""
     var fpvosLive = false
+    var fpvosBindState = "idle"
+    var fpvosForeign = false
+    var fpvosModel = ""
+    var fpvosHas = 0
+    var fpvosFinePower = false
+    var fpvosStripsMost = 0
     private var bindLeft = 0
 
     @Synchronized override fun setFpvos(dir: String, width: Int) {
@@ -274,12 +280,21 @@ class FakeEngine : Engine, Recorder {
     }
     @Synchronized override fun fpvosSet(mhz: Int, power: Int, standby: Int) = rec("fpvosSet", mhz, power, standby)
     @Synchronized override fun fpvosMove(mhz: Int) = rec("fpvosMove", mhz)
+    @Synchronized override fun fpvosAutoHop() = rec("fpvosAutoHop")
+    @Synchronized override fun fpvosLink(profile: Int, maxMcs: Int, strips: Int) = rec("fpvosLink", profile, maxMcs, strips)
+    @Synchronized override fun fpvosAirSet(id: Int, value: Int) = rec("fpvosAirSet", id, value)
     @Synchronized override fun fpvosShare(share: Int) = rec("fpvosShare", share)
     @Synchronized override fun fpvosMode(mode: String) = rec("fpvosMode", mode)
     @Synchronized override fun fpvosNarrow(mhz: Int) = rec("fpvosNarrow", mhz)
     @Synchronized override fun fpvosBind() {
         rec("fpvosBind")
-        bindLeft = if (bindLeft > 0) 0 else 60
+        if (bindLeft > 0) {
+            bindLeft = 0
+            fpvosBindState = "idle"
+        } else {
+            bindLeft = 120
+            fpvosBindState = "running"
+        }
     }
 
     @Synchronized override fun close() {
@@ -577,7 +592,9 @@ class FakeEngine : Engine, Recorder {
         })
         if (isOpen && fpvosDir.isNotEmpty()) o.put("fpvos", JSONObject().apply {
             put("state", fpvosState); put("mhz", 5839); put("live", fpvosLive); put("error", fpvosError)
-            put("can_bind", fpvosCanBind); put("bind_left", bindLeft)
+            put("can_bind", fpvosCanBind); put("bind_left", bindLeft); put("bind_state", fpvosBindState)
+            put("foreign", fpvosForeign); put("model", fpvosModel); put("has", fpvosHas)
+            put("fine_power", fpvosFinePower); put("strips_most", fpvosStripsMost)
         })
         o.put("test", testResult ?: JSONObject.NULL)
         o.put("pilots", JSONArray().apply {

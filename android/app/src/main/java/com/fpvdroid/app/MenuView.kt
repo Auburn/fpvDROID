@@ -61,6 +61,14 @@ data class MenuState(
     val canBind: Boolean = false,
     /** fpvOS: the video modes the air unit says it runs ("1920x1080@60,..."); "": it has not said. */
     val airModes: String = "",
+    /** fpvOS: air unit model name, capability bitmask (ar8030::kCam* | kAir*), fine_power flag, and max strips. */
+    val airModel: String = "",
+    val airHas: Int = 0,
+    val airFinePower: Boolean = false,
+    val airStripsMost: Int = 0,
+    /** fpvOS: concise live summary for the Air Unit card on the Channel tab; "": not linked/idle. */
+    val fpvosSummary: String = "",
+    val fpvosSummaryTone: Tone = Tone.BUSY,
     /** A line of numbers for the Signal tab (USB speed, sample rate, CPU, drops). */
     val stats: String = "",
     /** The radio is sweeping for the Spectrum tab (the picture is paused meanwhile). */
@@ -115,6 +123,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onFpvos() {}
         /** fpvOS: the air unit is to be moved to [mhz]. */
         fun onFpvosMove(mhz: Int) {}
+        /** fpvOS: enable Auto Hop on the air unit. */
+        fun onFpvosAutoHop() {}
         /** fpvOS: a video mode was picked for the air unit ("<width>x<height>@<fps>"). */
         fun onFpvosMode(mode: String) {}
         /** fpvOS: another link width was picked ([Settings.fpvosWidth]). */

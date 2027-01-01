@@ -11,12 +11,17 @@
 // 4 MHz (5839), 5 MHz (most others), 3 MHz (5878).
 #pragma once
 #include "perf.h"
+#include "air_power.h"
+#include "air_settings.h"
 #include "air_state.h"
+#include "bind_state.h"
 #include "commands.h"
 #include "move_follow.h"
 #include "narrow.h"
 #include "own_id.h"
 #include "reply_make.h"
+#include "stream_policy.h"
+#include "video_modes.h"
 #include <limits>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -208,36 +213,56 @@ inline void powers(const int16_t *iq, float *out) {
     out[b] = e / kBlock;
   }
 }
-// p: kPerBank values for each of the banks in seqs, in order.
-inline Rhythm rhythm(const std::vector<float> &p, const std::vector<uint32_t> &seqs) {
+// p: kPerBank values for each of the banks in seqs, in order. bank_us: duration of one bank (409.6 at 20 MS/s, 204.8 at 40 MS/s).
+inline Rhythm rhythm(const std::vector<float> &p, const std::vector<uint32_t> &seqs, double bank_us = 409.6) {
   const size_t blocks = p.size();
+  const double block_us = bank_us / double(kPerBank);
   Rhythm out;
   if (blocks < 5000) return out;
   std::vector<float> q(blocks, 0.f);
   for (size_t b = 2; b + 2 < blocks; b++) q[b] = (p[b - 2] + p[b - 1] + p[b] + p[b + 1] + p[b + 2]) / 5;
   std::vector<float> sorted = q;
-  std::sort(sorted.begin(), sorted.end());
-  const float level = std::max(30 * sorted[blocks / 20], sorted[blocks * 99 / 100] / 30);
-  const auto time_of = [&](size_t b) { return seqs[b / kPerBank] * 409.6 + (b % kPerBank) * 1.6; };
+  const size_t p5 = blocks / 20, p99 = blocks * 99 / 100;
+  std::nth_element(sorted.begin(), sorted.begin() + p5, sorted.end());
+  const float low_p = sorted[p5];
+  std::nth_element(sorted.begin() + p5 + 1, sorted.begin() + p99, sorted.end());
+  const float level = std::max(30 * low_p, sorted[p99] / 30);
+  const auto time_of = [&](size_t b) { return seqs[b / kPerBank] * bank_us + (b % kPerBank) * block_us; };
   std::vector<double> t;
   double power = 0;
+  const size_t min_len = size_t((bank_us < 300.0 ? 1200.0 : 2600.0) / block_us), max_len = size_t(3000.0 / block_us);
   for (size_t b = 0, from = 0; b < blocks; b++) {
     const bool on = q[b] > level, was = b && q[b - 1] > level;
     if (on && !was) from = b;
-    if (!on && was && b - from > 1625 && b - from < 1875) {  // 2.6 to 3 ms
-      t.push_back(time_of(from));
-      double sum = 0;
-      for (size_t i = from; i < b; i++) sum += q[i];
-      power += sum / double(b - from);
+    if (!on && was && b - from > min_len && b - from < max_len) {  // 2.6 to 3 ms
+      // Skip bursts whose rising edge lands right after a dropped-bank gap: their true start was inside the gap.
+      const size_t bi = from / kPerBank;
+      const bool after_gap = (from % kPerBank) <= 4 && bi > 0 && seqs[bi] != seqs[bi - 1] + 1;
+      if (!after_gap) {
+        t.push_back(time_of(from));
+        double sum = 0;
+        for (size_t i = from; i < b; i++) sum += q[i];
+        power += sum / double(b - from);
+      }
     }
   }
   const float strength = t.empty() ? 0.f : float(power / double(t.size()));
-  double at = t.empty() ? 0 : t[0], period = 5633.9;
+  double period = 5633.9;
+  double at = 0;
+  if (!t.empty()) {
+    // Robust initial phase: median remainder mod 5633.9 so a single outlier at t[0] cannot skew pass 0.
+    std::vector<double> ph;
+    ph.reserve(t.size());
+    for (double v : t) ph.push_back(std::remainder(v - t[0], period));
+    std::nth_element(ph.begin(), ph.begin() + ph.size() / 2, ph.end());
+    at = t[0] + ph[ph.size() / 2];
+  }
   for (int pass = 0; pass < 3; pass++) {  // straight line through (cycle number, start), without the strays
     double n = 0, sk = 0, st = 0, skk = 0, skt = 0;
+    const double tol = pass == 0 ? 40.0 : 20.0;
     for (double v : t) {
       const double k = std::round((v - at) / period);
-      if (pass && std::fabs(v - at - k * period) > 20) continue;
+      if (std::fabs(v - at - k * period) > tol) continue;
       n++, sk += k, st += v, skk += k * k, skt += k * v;
     }
     if (n < 2 || n * skk == sk * sk) return Rhythm{};
@@ -245,6 +270,8 @@ inline Rhythm rhythm(const std::vector<float> &p, const std::vector<uint32_t> &s
     at = (st - period * sk) / n;
     out.found = int(n);
   }
+  // Sanity-clamp wild period estimates caused by heavy bank drops (AR8030 crystal is well within +-1 us of 5633.9).
+  if (period < 5632.9 || period > 5634.9) period = 5633.9;
   for (double v : t) {
     const double e = std::fabs(v - at - std::round((v - at) / period) * period);
     if (e <= 20) out.worst = std::max(out.worst, e);
@@ -269,6 +296,7 @@ public:
     double mbits = 0;  // of video, over the same
     int mhz = 0;       // the frequency listened to, or linked on
     int narrow = 0;  // the replies' frames are 10 or 5 MHz wide, 0: as they are (set_narrow)
+    bool foreign = false;  // an air unit heard here is bound to another receiver
   };
 
   ~Solo() {
@@ -287,7 +315,11 @@ public:
     _hook_code = solo::load(dir + "dispatch.bin", 4096);
     wait_built();
     _sets.clear(), _own_done.clear(), _own_busy.clear();
-    _bind_until = 0;
+    {
+      std::lock_guard<std::mutex> l(_bind_m);
+      _bind.cancel();
+    }
+    _foreign = false;
     _own_id = 0;
     parse_id(receiver_id(dir), _own_id);
     // The value the replies' training signal carries is the air unit's (reply_make.h training_id): the last one heard is
@@ -296,7 +328,8 @@ public:
       const std::vector<uint8_t> was = solo::load(dir + "air.id", 8);
       _training = was.size() == 4 ? kp::reply::training_id({was[0], was[1], was[2], was[3]}) : anyway ? 0 : -1;
     }
-    _wide = _want_width == 10, _twenty = _want_width == 20;
+    _wide = _want_width == 10, _forty = _want_width == 40, _twenty = _want_width == 20 || _forty;
+    _unwedge_us = 100;  // always start fresh at 100 us; never let a prior session's fallback poison 20 MHz
     const char *missing = _prog.empty() ? "stream2nb.bin" : _hook_code.empty() ? "dispatch.bin" : nullptr;
     if (missing) {
       set(Status::Error, dir + missing + " is missing");
@@ -341,9 +374,22 @@ public:
     std::lock_guard<std::mutex> l(_mode_m);
     _mode = mode, _mode_tries = 0;
   }
-  // How the air unit shares the link: 0 low delay, 2 more of it for the picture (-1: as it is). It keeps it; it cannot say
-  // what it has, so this is said twice each time the link comes up. Any time.
-  void set_share(int share) { _set_share = share; }
+  // How the air unit shares the link: 0 low delay (Race), 2 more of it for the picture (Wing); -1: as it is.
+  void set_share(int share) { set_air_setting(fpvos::kSetStrategy, share < 0 ? fpvos::kAirSetUnset : share); }
+  // Link profile (fpvos::LinkProfile), max MCS (-1: no limit), and strips (1: off, 2..4).
+  void set_link(int profile, int max_mcs, int strips) {
+    _set_profile = profile;
+    _set_max_mcs = max_mcs;
+    set_strips(strips);
+  }
+  // Camera/encoder air unit setting (fpvos::AirSetId). value == fpvos::kAirSetUnset ("Keep"): do not send.
+  void set_air_setting(int id, int32_t value) {
+    if (id < 0 || id >= fpvos::kAirSetCount) return;
+    std::lock_guard<std::mutex> l(_air_set_m);
+    _air_want[size_t(id)] = value;
+  }
+  // Enable Auto Hop on the air unit (0x29 channel list + 0x21 with hop=1).
+  void set_auto_hop() { _auto_hop = true; }
   // How many strips each picture is to come in (1: whole pictures; 2-4: each strip for a decoder of its own). Asked of
   // an air unit that says it can; it goes back to whole ones when the link drops, and is asked again. Any time.
   void set_strips(int n) { _set_strips = n < 1 ? 1 : n > ar8030::kStripsMost ? ar8030::kStripsMost : n; }
@@ -395,23 +441,38 @@ public:
     std::snprintf(out, sizeof out, "%08x", unsigned(id));
     return out;
   }
-  // Pair with the air unit whose bind button is then held: it saves our receiver ID (receiver_id). Called again while at it, gives up. Not at 10 MHz.
+  // Pair with the air unit whose bind button is then held: it saves our receiver ID (receiver_id).
+  // Stays open for 120 s (fpvos::kBindWindowMs); called again while running, cancels. Tunes to CH11 (5839 MHz)
+  // if needed and moves the air unit back after pairing succeeds. Not at 10 MHz.
   void bind() {
-    if (bind_left()) {
-      _bind_until = 0, _bind_return = 0;
+    std::lock_guard<std::mutex> l(_bind_m);
+    const int64_t t = now_ms();
+    _bind.step(t);
+    if (_bind.state == fpvos::BindState::Running) {
+      _bind.cancel();
+      _bind_return = 0;
     } else {
-      _bind_return = _mhz.load();
-      _bind_until = now_ms() + kBindMs;
+      const int cur = _mhz.load();
+      _bind_return = cur;
+      _bind.open(t);
+      if (!_wide && cur != 0 && cur != kFpvosHome) _want_mhz = kFpvosHome;
     }
   }
-  int bind_left() const {  // seconds; 0: not pairing
-    const int64_t left = _bind_until - now_ms();
-    return left > 0 ? int(1 + left / 1000) : 0;
+  int bind_left() {  // seconds; 0: not pairing
+    std::lock_guard<std::mutex> l(_bind_m);
+    const int64_t t = now_ms();
+    _bind.step(t);
+    return _bind.left_s(t);
+  }
+  std::string bind_state() {
+    std::lock_guard<std::mutex> l(_bind_m);
+    _bind.step(now_ms());
+    return _bind.name();
   }
   bool can_bind() const { return true; }
   int sys_fd = -1;  // set before start(): the adapter, as Android opened it
   uint64_t banks() const { return _banks; }  // heard so far: that the adapter is alive
-  void set_width(int mhz) { _want_width = mhz; }  // the link's: 5, 10 or 20; taken up at the next start()
+  void set_width(int mhz) { _want_width = mhz; }  // 5, 10, 20 or 40 MHz
   // Replies 10 MHz wide, for more of their power where the air unit listens (docs/adapter-low-level.md). Only while a
   // picture is coming; back to the usual ones when it stops. Not on a 10 MHz link. Any time.
   void set_narrow(int mhz) { _want_narrow = mhz == 10 || mhz == 5 ? mhz : 0; }
@@ -423,16 +484,22 @@ public:
   }
   bool running() const { return _thread.joinable(); }
   Status status() {
-    std::lock_guard<std::mutex> l(_m);
-    Status s = _status;
+    Status s;
+    WifiVideo::Status vs;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      s = _status;
+      if (_video) vs = _video->status();
+    }
     s.pictures = _pictures;
     s.replies = _replies;
-    s.read = _video ? _video->status().read : 0;
-    s.mbits = _video ? _video->status().mbits : 0;
-    s.rate = _video ? _video->status().rate : -1;
-    s.lost = _video ? _video->status().lost : 0;
+    s.read = vs.read;
+    s.mbits = vs.mbits;
+    s.rate = vs.rate;
+    s.lost = vs.lost;
     s.mhz = _mhz;
     s.narrow = _narrowed;
+    s.foreign = _foreign;
     return s;
   }
 
@@ -454,7 +521,7 @@ private:
     }
     _pictures = 0, _replies = 0, _refreshes = 0, _want_key = false, _stuck = false;
     _restarts = 0, _restart_ms = 0, _drift_us = 0, _period_ns = 0;
-    _said = 0, _asked_power = 0, _asked_standby = -1, _asked_share = -2, _air = {};
+    _said = 0, _air = {}, _air_power = {}, _air_settings = {}, _re_send_mode = false;
     _runs_copies = 0, _runs_still = 0, _runs_damage = 0, _copies_at = 0;
     _video->stuck = [this] { _copies_at = now_ms(); };
     _video->note = [this] {  // (the log: how far the replies are, and the runs of them played for a keyframe)
@@ -467,15 +534,20 @@ private:
              std::to_string(_restart_ms.load()) + " ms off the air), timing " + std::to_string(_drift_us.load()) +
              " us out, cycle " + std::to_string(_period_ns.load()) + " ns";
     };
-    // The gain. An air unit close by at full power flattens the adapter's front end (at about 1500 of the 2048 its
-    // converters go to) and nothing can be read; read cleanly at 200 to 300, so it is held between 130 and 400. An IGI
-    // is about a dB of gain less for each one up. (Samples reach the decoder 16 times as large.)
+    // Fast proportional AGC across the full RTL8822B LNA range (0x20..0x68; previously floored at 0x3B which threw away
+    // ~27 dB of sensitivity and crawled at -3 dB / 0.56 s). Target level 260 with [150, 380] deadband so steady signals
+    // generate zero EP0 IGI writes while movement/fades recover within ~90-180 ms.
     _video->heard = [this](float level) {
       _level_sum += level / 16;
-      if (++_level_n < 100) return;  // (half a second of bursts)
-      _level = int(_level_sum / _level_n);
-      if (_level > 400) _igi = std::min(_igi.load() + (_level > 700 ? 8 : 4), 0x68);
-      else if (_level < 130) _igi = std::max(_igi.load() - 3, 0x3B);
+      _heard_ms = now_ms();
+      if (++_level_n < 16) return;  // (~90 ms of bursts)
+      const int avg = int(_level_sum / _level_n);
+      _level = avg;
+      if (avg > 380 || avg < 150) {
+        const double ratio = std::max(avg, 10) / 260.0;
+        const int step = std::clamp(int(std::lround(20.0 * std::log10(ratio))), -12, 16);
+        if (step != 0) _igi = std::clamp(_igi.load() + step, 0x20, 0x68);
+      }
       _level_sum = 0, _level_n = 0;
     };
     // What the air unit says of the link (air_state.h). The sender acts on it: see _link_events.
@@ -485,10 +557,11 @@ private:
       const kp::reply::Identity who = ground();
       if (!fpvos::read_control(m, n, {who[0], who[1], who[2], who[3]}, says)) return;
       _link.us = {who[0], who[1], who[2], who[3]};
-      const bool binding = now_ms() < _bind_until;
+      const bool binding = is_binding();
       _link.binding = binding;
       const fpvos::AirState::Event e = _link.heard(says);
       _air_pairing = says.pairing;
+      _foreign = _link.foreign;
       // (the replies are made for this air unit: ours, or the only one heard so far)
       if (_training < 0 || (_link.have_air && says.air == _link.air)) {
         const int is = kp::reply::training_id(says.air);
@@ -501,7 +574,11 @@ private:
         }
       }
       if (binding && !_link.binding) {  // the pairing is done: with us now
-        _bind_until = 0, _link_events |= kLinkBound;
+        {
+          std::lock_guard<std::mutex> l(_bind_m);
+          _bind.done(now_ms());
+        }
+        _link_events |= kLinkBound;
         KP_LOGI("fpvos: paired with the air unit");
       }
       if (e == fpvos::AirState::Event::Login) _link_events |= kLinkLogin;
@@ -531,7 +608,7 @@ private:
             _strips_seen = 1;
           }
           sink(d, n, key);
-        }, [this] { _want_key = true; }, _wide ? 10 : _twenty ? 20 : 5)) {
+        }, [this] { _want_key = true; }, _wide ? 10 : _forty ? 40 : _twenty ? 20 : 5)) {
       set(Status::Error, _dir + "wifi.layout is missing");
       return;
     }
@@ -629,7 +706,9 @@ private:
     _mhz = tuned;
 
     StreamCfg c;
-    c.la.rate_sel = 2;
+    c.la.rate_sel = _forty ? 1 : 2;
+    const double bank_us = _forty ? 204.8 : 409.6;
+    c.guard_us = fpvos::stream_guard_us(_forty);
     c.la.dma_type = kDmaBothPaths8822b;
     if (!_igi) _igi = Receiver::igi_for(5, false);
     c.la.igi = _igi;
@@ -639,10 +718,9 @@ private:
     c.depth = 256;  // (the run itself posts more: below)
     c.drain_ms = 10;  // (a packet ships in ~40 us)
     c.keep_short = true;  // (a bank a packet short is taken with a hole: the decoder reads a hole as missing)
-    // The program skips a bank it would start too late to ship whole before the ADC is back at it: the bank's 409.6 us
-    // at 20 MS/s, less the guard and the 165 us a bank takes to go out at USB 3.
+    // The program skips a bank it would start too late to ship whole before the ADC is back at it (matches Receiver kShipUsb3Us=180).
     c.drop_late = true;
-    c.skip_late_us = Stream8822b::kBankSamples / 20e6 * 1e6 - c.guard_us - 165;
+    c.skip_late_us = fpvos::stream_skip_late_us(_forty);
     std::vector<uint8_t> steady = _prog;
     if (!solo::keep_to_the_plan(steady)) KP_LOGW("fpvos: the adapter's program is not the one expected");
     c.guest = steady.data(), c.guest_len = steady.size(), c.guest_at = 0x28000;
@@ -685,12 +763,13 @@ private:
     // stop, never left: a run cut short leaves it going until its banks are done, nothing is received until then, and
     // the adapter can be left stuck. Fed to the decoder every kFed banks; the last kKept are kept for the rhythm, which
     // is looked at every kLook banks on a thread of its own.
-    constexpr uint32_t kRun = 1464844, kLook = 2441, kStopIn = 100;
-    constexpr uint32_t kSettle = 4 * kLook;  // (a run's first seconds always lose some)
+    const uint32_t rate_scale = _forty ? 2u : 1u;
+    const uint32_t kRun = 1464844u * rate_scale, kLook = 2441u * rate_scale, kStopIn = 100u * rate_scale;
+    const uint32_t kSettle = 4u * kLook;  // (a run's first seconds always lose some)
     constexpr int kDirtyMax = 4;
-    constexpr size_t kFed = 25, kKept = 800;
+    const size_t kFed = 25u * rate_scale, kKept = 800u * rate_scale;
     // (listening for the air unit; looking for it, a shorter glance at each channel first: a dozen bursts)
-    constexpr size_t kListen = 800, kGlance = 160;
+    const size_t kListen = 800u * rate_scale, kGlance = 160u * rate_scale;
     constexpr int kGlanced = 6;  // bursts in a glance that are worth listening to properly
     uint32_t arm = 0;
     std::chrono::steady_clock::time_point ended{};  // the stretch before (none: not set)
@@ -730,6 +809,10 @@ private:
     // the one taken up (pick).
     int left = 0, best = 0, pick = 0;
     float best_level = 0;
+    // Persists across retime restarts (a width switch 5->20->40 MHz triggers retime 1; resetting choice on retime
+    // would reset _want_mhz to 5 and immediately send radio5!). Reset only on fresh link/channel change.
+    fpvos::Switching choice;
+    choice.reset(_forty ? 40 : _twenty ? 20 : 5);
 
     while (!_quit) {
       if (air.found < 20) {  // listen until the air unit is there
@@ -754,8 +837,12 @@ private:
         // the air unit's bursts in so many banks (arm: the chip's time when they began)
         const auto hear = [&](size_t banks) {
           cpu.dmem_write(0xA010, none, sizeof none);
-          c.guest_banks = banks;
-        c.la.igi = _igi;
+          // Give the guest program 8 extra banks of runway (1.6 ms at 40 MS/s, 3.2 ms at 20 MS/s) so a dropped
+          // final bank cannot leave Stream8822b::run waiting 200 ms for a bank the guest will never send.
+          c.guest_banks = banks + 8;
+          c.depth = _forty ? 768 : 256;
+          c.la.igi = _igi;
+          c.rxdma_pulse_us = fpvos::listen_rxdma_pulse_us(_unwedge_us);  // S25 Ultra needs RX-DMA unwedge during receive-only listen too
           std::vector<float> heard;
           std::vector<uint32_t> seqs;
           std::vector<int16_t> one;
@@ -769,14 +856,12 @@ private:
           });
           if (!ls.error.empty()) {  // (once in a while the stream falls out of step: listened for again)
             KP_LOGW("fpvos: stream error while listening: %s", ls.error.c_str());
-            if (++stream_errors >= 4) {
-              fall_back_to_slow_wedge();
-              throw std::runtime_error(ls.error);
-            }
+            if (s.port_reset()) throw std::runtime_error("USB port reset while listening");
+            if (++stream_errors >= 4) throw std::runtime_error(ls.error);
             return solo::Rhythm{};
           }
           cpu.dmem_read(0xA110, &arm, 4);
-          return solo::rhythm(heard, seqs);
+          return solo::rhythm(heard, seqs, bank_us);
         };
         air = finding ? hear(kGlance) : solo::Rhythm{};
         if (finding) {  // (the log: how many channels have been looked at, and what the last took, retune and all)
@@ -821,7 +906,7 @@ private:
         if (air.found < 20) air.at = 0, air.period = period, air.found = 20;
         KP_LOGI("fpvos: air unit heard at %d MHz, every %.3f us", tuned, air.period);
         period = learned && std::fabs(air.period - learned) < 0.5 ? learned : air.period, margin = 150000;
-        if (fresh) next = 0, fresh = false, width = 0, meter.reset();
+        if (fresh) next = 0, fresh = false, width = 0, meter.reset(), choice.reset(_forty ? 40 : _twenty ? 20 : 5);
         if (!held) {
           if (!solo::frames_in_lower_half(r)) throw std::runtime_error("cannot link the adapter's transmit memory");
           held = true;
@@ -864,10 +949,10 @@ private:
         if (setpriority(PRIO_PROCESS, gettid(), -19)) KP_LOGW("fpvos: no top priority for the replies");
         try {
         std::vector<uint8_t> said;  // the replies that carry a command, while they are being sent
-        int moving = 0, move_step = 0;  // (move_to(): which of its two commands is next)
+        int moving = 0, move_step = 0, hop_step = 0;  // (move_to() / auto_hop: which of its two commands is next)
         size_t said_at = 0;
-        std::vector<uint8_t> move_next;  // (the move command, waiting while the channel list is taken in)
-        std::chrono::steady_clock::time_point list_said{};
+        std::vector<uint8_t> move_next, hop_next;  // (waiting while the channel list is taken in)
+        std::chrono::steady_clock::time_point list_said{}, hop_list_said{};
         // A study (env FPVOS_SAY=15=a.bin+25=b.bin, the files' paths): each file's replies once, so many seconds after the
         // joining. FPVOS_SAY_GATE=1: a file is sent only while pictures are coming (one within 0.7 s).
         // (the plan may also be the one line of the file say.txt beside the layouts, read when a run starts: the env extra
@@ -909,9 +994,8 @@ private:
         std::chrono::steady_clock::time_point up_at{}, up_wait{}, start_at{};
         auto pictured_at = std::chrono::steady_clock::now();
         // (narrow replies: armed in the adapter's program once the picture has been steady a while)
-        constexpr auto kSteady = std::chrono::seconds(5), kFellBack = std::chrono::seconds(30);
+        constexpr auto kSteady = std::chrono::seconds(5);
         constexpr auto kNarrowStill = std::chrono::milliseconds(1000);
-        constexpr auto kProven = std::chrono::seconds(10);
         auto narrow_from = std::chrono::steady_clock::now() + kSteady;
         std::chrono::steady_clock::time_point narrow_said{};
         std::chrono::steady_clock::time_point word_at{};
@@ -920,10 +1004,7 @@ private:
         int wide_tail = 0;  // replies still to go wide after something said: its last ones are still queued
         std::chrono::steady_clock::time_point key_asked{};
         int key_slot = 0;  // of the keyframe request last said
-        // The rate and the width asked of the air unit (switching.h): the plain replies of the run's end give way to ones
-        // whose headers name the rate; a width goes as a radio command.
-        fpvos::Switching choice;
-        choice.reset(_twenty ? 20 : 5);
+        // The rate and the width asked of the air unit (switching.h): choice persists across retime restarts.
         std::map<std::string, std::vector<uint8_t>> rates;  // the built replies, by "ask6"/"hold6"
         const std::vector<uint8_t> *rate_hold = nullptr, *rate_ask = nullptr;
         std::chrono::steady_clock::time_point chosen_at{};
@@ -942,6 +1023,8 @@ private:
             KP_LOGW("fpvos: the %s command cannot be made", name.c_str());
             return;
           }
+          // Cap to 4x kCommandNumbers (32 replies, ~180 ms) for reliable delivery without starving rate-control headers.
+          said.resize(std::min(said.size(), fpvos::command_reply_cap(kCommandNumbers) * solo::kBody));
           KP_LOGI("fpvos: the %s command goes out (%zu replies)", name.c_str(), said.size() / solo::kBody);
           _said++;
         };
@@ -1022,8 +1105,8 @@ private:
           // (widened: once there is a picture, with replies made for that link's frequencies)
           // (a move is begun only while pictures come: before that the air unit is not linked and does not take it)
           const bool move_now = _move_mhz && !_wide && !run && (move_step || (_pictures > 0 && now - pictured_at < kStill && now - steady_since >= move_wait));
-          if (((_wide ? !narrow && _pictures > 0 : next >= count) && !run && (!_move_mhz || _wide) &&
-                   (!_narrowed || now - pictured_at < kStill) ||
+          if ((((_wide ? !narrow && _pictures > 0 : next >= count) && !run && (!_move_mhz || _wide) &&
+                (!_narrowed || now - pictured_at < kStill)) ||
                move_now) && said_at >= said.size() / solo::kBody) {
             _own_kind = _wide ? "10" : off == 4 ? "" : std::to_string(off);
             _own_mhz = tuned;
@@ -1072,13 +1155,36 @@ private:
               _want_mhz = to, _move_mhz = 0;
               KP_LOGI("fpvos: the move has been said: listening at %d MHz", to);
             } else if (pending_width) {
-              // (ahead of a keyframe: one asked for before the change is lost in it.) The goggles ask for 20 MHz twice
-              // over: the radio (radio20) and the camera app (width5). By turns.
-              const std::string name = pending_width == 5 ? "radio5" : choice.width_asks() & 1 ? "radio20" : "width5";
+              // Open8030 takes link width from port-0 radio command 9 (radio5/radio20/radio40); host 0x24 is ignored.
+              // Port-0 radio width commands have no air_seq number, so keep the built waveform cached instead of
+              // rebuilding it (0.2-0.5 s CPU) on every retry during a width switch.
+              const std::string name = "radio" + std::to_string(pending_width);
               if (std::vector<uint8_t> ask = twice_through(name); !ask.empty()) {
                 said = std::move(ask), said_at = 0, pending_width = 0;
-                forget_command(name);
-                KP_LOGI("fpvos: %s asked (%d MHz wanted)", name.c_str(), choice.wants20() ? 20 : 5);
+                KP_LOGI("fpvos: %s asked (%d MHz wanted)", name.c_str(), choice.wants_width());
+              }
+            } else if (_auto_hop && !_wide && !hop_step) {
+              const std::string names[2] = {"list5740,5770,5805,5839", "hop" + std::to_string(tuned)};
+              std::vector<uint8_t> two[2];
+              int made[2] = {own_command(names[0], &two[0]), own_command(names[1], &two[1])};
+              if (made[0] == 1 && made[1] == 1) {
+                const size_t want[2] = {kListReplies, kMoveReplies};
+                for (int i = 0; i < 2; i++) {
+                  std::vector<uint8_t> &to_say = i ? hop_next : said;
+                  to_say = two[i];
+                  while (!two[i].empty() && to_say.size() < want[i] * solo::kBody) to_say.insert(to_say.end(), two[i].begin(), two[i].end());
+                  to_say.resize(std::min(to_say.size(), want[i] * solo::kBody));
+                  forget_command(names[i]);
+                }
+                said_at = 0, hop_step = 1, hop_list_said = now;
+                KP_LOGI("fpvos: auto hop: sending channel list");
+              } else if (made[0] < 0 || made[1] < 0) {
+                _auto_hop = false;
+              }
+            } else if (hop_step == 1) {
+              if (now - hop_list_said >= kMoveGap) {
+                said = std::move(hop_next), said_at = 0, hop_step = 0, _auto_hop = false;
+                KP_LOGI("fpvos: auto hop: enabled from %d MHz", tuned);
               }
             } else if (const int slot = _wide ? -1 : keyframe_slot(key_slot);
                        slot >= 0 && (_stuck || now - pictured_at >= kKeyEvery) && now - key_asked >= kKeyEvery) {
@@ -1086,10 +1192,10 @@ private:
               said = keyframe_replies(slot), said_at = 0, key_slot = slot, key_asked = now, _stuck = false, _refreshes++;
               KP_LOGI("fpvos: no picture for %lld ms: keyframe asked for (%d)",
                       (long long)std::chrono::duration_cast<std::chrono::milliseconds>(now - pictured_at).count(), slot);
-            } else if (const std::string name = unsaid(now); !name.empty()) {
+            } else if (const std::string name = unsaid(now, next >= count && !_move_mhz && (_taken_once || _pictures > 0)); !name.empty()) {
               say_command(name);
               // (asked again it needs a new number: made again. Only now it has been taken to be said.)
-              if (name.rfind("strips", 0) == 0) forget_command(name);
+              forget_command(name);
             }
           }
           if (say && !_wide && next >= count) {
@@ -1117,9 +1223,12 @@ private:
           }
           if (!_wide && _training >= 0 && now - chosen_at >= std::chrono::milliseconds(50)) {
             chosen_at = now;
+            choice.set_profile(_set_profile.load());
+            choice.set_max_mcs(_set_max_mcs.load());
             const bool linked = next >= count && !_move_mhz && up_step < 0 && (_taken_once || _pictures > 0);
             const int64_t ms = now_ms();
             if (const int width = choice.step(ms, _video->counts(), linked)) pending_width = width;
+            _video->set_want_width(linked ? choice.wants_width() : 5);
             if (!linked) pending_width = 0;
             _own_kind = off == 4 ? "" : std::to_string(off), _own_mhz = tuned;
             if (const int at = tuned * 4096 + _training; at != rates_at) rates.clear(), rates_at = at;  // (another channel: built anew)
@@ -1128,7 +1237,7 @@ private:
               rate_hold = rate_bank("hold" + std::to_string(mcs));
               rate_ask = rate_bank("ask" + std::to_string(mcs));
               if (mcs != shown_mcs)
-                KP_LOGI("fpvos: MCS %d asked for, %d MHz", mcs, choice.wants20() ? 20 : 5), shown_mcs = mcs;
+                KP_LOGI("fpvos: MCS %d asked for, %d MHz", mcs, choice.wants_width()), shown_mcs = mcs;
             }
           }
           const bool idle = !_wide && !run && !_move_mhz && said_at >= said.size() / solo::kBody;
@@ -1138,32 +1247,23 @@ private:
             const int state = own_command(name, &made);
             if (state == 0) return false;
             if (state == 1) {
-              made.resize(std::min(made.size(), 2 * kCommandNumbers * solo::kBody));
+              made.resize(std::min(made.size(), fpvos::command_reply_cap(kCommandNumbers) * solo::kBody));
               said = std::move(made), said_at = 0;
               forget_command(name);  // (said again: a new number)
               _said++;
             }
             return true;
           };
-          // power, start video, settings, keyframe, start video, power, settings (the order bkleiner/tinkerglass-mod-
-          // fpvos found an air unit set up in)
+          // Link-up sequence without 0x10 (settings blob), matching tinkerglass-mod-fpvos: individual camera/encoder
+          // settings are sent on demand via AirSettingsState so unknown fields on the air unit are never overwritten.
           if (up_step >= 0 && idle && next >= kVideoBy / 3 && now - up_at >= std::chrono::milliseconds(250)) {
-            static constexpr const char *kUp[] = {"power", "start0", "settings", "idr1", "start0", "power", "settings"};
+            static constexpr const char *kUp[] = {"power", "start0", "idr1", "start0", "power"};
             std::string name = kUp[up_step];
             bool skip = false;
             if (name == "power") {
               const int mw = link_power();
               if (mw) name += std::to_string(mw);
               else skip = true;
-            } else if (name == "settings") {
-              bool have;
-              {
-                std::lock_guard<std::mutex> l(_air_m);
-                have = _air.air().have_settings;
-              }
-              // (waits for the camera's report, so as not to change what it has; without one, left out)
-              if (!have || !link_power()) skip = now - up_wait > std::chrono::seconds(8), name.clear();
-              if (have && link_power()) forget_command("settings");
             }
             if (skip || (!name.empty() && say_made(name))) {
               if (!skip) KP_LOGI("fpvos: link up: step %d of %zu, %s", up_step + 1, std::size(kUp), name.c_str());
@@ -1220,7 +1320,7 @@ private:
           std::memcpy(frame.data() + at, body, solo::kBody);
           // bind(): the pairing, round and round, in place of the replies. Its end starts the replies from the first
           // again, which is what brings a newly paired air unit up.
-          const Frames pair_set = now_ms() < _bind_until ? bind_set(tuned) : Frames{};
+          const Frames pair_set = is_binding() ? bind_set(tuned) : Frames{};
           // (only while the air unit says it is pairing; where its messages have not been read at all, at once)
           const bool bind_now = !_wide && pair_set && !pair_set->empty() && _air_pairing != 0;
           if (bind_now)
@@ -1237,7 +1337,10 @@ private:
             const bool fresh_picture = _pictures > 0 && now - pictured_at < kNarrowStill;
             // Narrow from the first reply, the join's too, and kept, picture or none: it is for a weak link, and a change
             // costs time on air. Only what is said to the air unit goes wide, and nothing new is said without a picture.
-            int want = asked && !saying && !wide_tail && !bind_now && small_set && small_set->size() / small_body == bodies.size() / solo::kBody ? asked : 0;
+            // Incompatible with 20/40 MHz tuning (_twenty uses a 40 MHz channel centered +10 MHz, not home channel),
+            // and respect narrow_from backoff so a channel mismatch never hammers USB EP0 on every reply.
+            int want = asked && !_twenty && !saying && !wide_tail && !bind_now && (_narrowed || now >= narrow_from) &&
+                       small_set && small_set->size() / small_body == bodies.size() / solo::kBody ? asked : 0;
             if (want && _narrowed && want != _narrowed) want = 0;  // (from one width to the other: off first)
             if (_want_narrow && !_narrowed && !want && now >= narrow_said + std::chrono::seconds(5)) {
               narrow_said = now;
@@ -1318,6 +1421,7 @@ private:
       std::future<solo::Rhythm> look;
       solo::Rhythm seen;  // the last look that found the air unit
       double was_out = 0;  // (10 MHz: the last look's distance from the plan)
+      bool have_was_out = false;
       bool have_arm = false, gone = false, retime = false;
       // A run's stream is clean or damaged from its start to its end (MEASURED on the S25 Ultra: 3..11 banks a 10 s
       // flagged, or 400..540, never between). Lost banks are counted by the second; two seconds in a row with over a
@@ -1334,11 +1438,13 @@ private:
       uint32_t ph_banks = 0;
       std::array<bool, kSlices> ph_quiet{};  // (slices where over half the banks were lost in the last 5 s: our reply's)
       bool ph_known = false;
+      double peak_bank_e = 0;
       int burst_loss_logged = 0;
       int unseen = 0;
       double cycle = period;  // the air unit's, as followed
-      const auto slice_of = [&](uint32_t q) { return int(std::fmod(q * 409.6 / cycle, 1.0) * kSlices) % kSlices; };
+      const auto slice_of = [&](uint32_t q) { return int(std::fmod(q * bank_us / cycle, 1.0) * kSlices) % kSlices; };
       c.la.igi = _igi;
+      c.rxdma_pulse_us = _unwedge_us;
       c.depth = 768;  // 60 ms of reads posted, as the analog watch has at 40 MS/s
       if (const char *e = std::getenv("FPVOS_DEPTH")) c.depth = std::min(1024, std::max(16, std::atoi(e)));  // (a test)
       Stream8822b stream(s, c);
@@ -1346,7 +1452,8 @@ private:
       std::vector<int16_t> one;
       // As the analog receiver does: the thread that reads the adapter only copies each bank, and another works on it.
       // The reading thread must never wait, or the adapter's stream falls out of step.
-      constexpr size_t kBank = 8192 * 8, kBacklog = 400;
+      constexpr size_t kBank = 8192 * 8;
+      const size_t kBacklog = 400u * rate_scale;
       std::mutex qm;
       std::condition_variable qcv;
       std::deque<std::pair<std::vector<uint8_t>, uint32_t>> queued;
@@ -1371,8 +1478,10 @@ private:
         {
           double e = 0;
           for (size_t i = 0; i < one.size(); i += 16) e += std::abs(int(one[i]));
+          const double avg_e = e / (one.size() / 16);
+          if (avg_e > peak_bank_e) peak_bank_e = avg_e;
           const int sl = slice_of(seq);
-          ph_en[sl] += e / (one.size() / 16), ph_n[sl]++;
+          ph_en[sl] += avg_e, ph_n[sl]++;
         }
         if (_wide) {
           const int is = meter.add(one.data());
@@ -1418,10 +1527,10 @@ private:
               held_word = w[i], held_for = 0;
               continue;
             }
-            if (++held_for != 20000) continue;  // (a millisecond of one value: a reply of 1.75 ms)
+            if (++held_for != (_forty ? 40000u : 20000u)) continue;  // (a millisecond of one value: a reply of 1.75 ms)
             const uint64_t at_sample = uint64_t(seq) * 8192 + i;
             if (last_on_air) {
-              apart = double(at_sample - last_on_air) / 20;
+              apart = double(at_sample - last_on_air) / (_forty ? 40.0 : 20.0);
               const double n = std::max(1.0, std::round(apart / cycle));
               if (std::fabs(apart - n * cycle) > 60 * n) off_time++;  // (for the log)
             }
@@ -1433,7 +1542,9 @@ private:
         }
         if (a.size() >= kFed * 8192)
         {
-          _video->samples(a.data(), b.data(), a.size(), _wide ? solo::kWideCentre : (kFpvosHome - off + 5 * solo::channel_add() + (_twenty ? 10 : 0)) * 1e6);
+          _video->samples(a.data(), b.data(), a.size(),
+                          _wide ? solo::kWideCentre : (kFpvosHome - off + 5 * solo::channel_add() + (_twenty ? 10 : 0)) * 1e6,
+                          _forty ? 40e6 : 20e6);
           a.clear(), b.clear();
         }
         kept.emplace_back(), solo::powers(one.data(), kept.back().data()), kept_seqs.push_back(seq);
@@ -1475,13 +1586,17 @@ private:
               // takes under half a second.)
               // A change of width is a jump from the last look; the clocks' slow drift is not one, and is put right
               // another way. (Which width it now is, the signal itself says: WidthMeter.)
-              const double jump = out - was_out;
+              const double jump = have_was_out ? (out - was_out) : 0.0;
               was_out = out;
-              if (std::fabs(jump) > 100 && std::fabs(jump) < 600 && !_anyway) {
+              have_was_out = true;
+              const double max_jump = _forty ? 1600.0 : 600.0;
+              if (std::fabs(jump) > 100 && std::fabs(jump) < max_jump && !_anyway) {
                 retime = true;
               } else if (std::fabs(out) > 200 && !_anyway) {  // (as at 5 MHz: 100 ended a run about every 50 s)
                 // (drift: a new plan, with the cycle that would have fitted)
-                cycle = step + out / std::max(1.0, std::floor((double(chip) - origin) / step)), retime = true;
+                const double fitted = step + out / std::max(1.0, std::floor((double(chip) - origin) / step));
+                cycle = std::clamp(fitted, 5630.0, 5638.0);
+                retime = true;
               }
               _period_ns = int(std::lround(cycle * 1000));
               zero = now - host(chip);
@@ -1500,17 +1615,27 @@ private:
           }
         }
         if (!look.valid() && seq >= look_at && kept.size() >= kKept) {
+          // If no burst has been decoded for >300 ms, check raw bank amplitude to tell clipping apart from a fade:
+          // high raw amplitude (>600) means ADC saturation -> raise IGI; low (<100) means fade -> lower IGI.
+          const int64_t hm = _heard_ms.load();
+          if (hm && now_ms() - hm > 300) {
+            if (peak_bank_e > 600.0 && _igi.load() < 0x68)
+              _igi = std::min(_igi.load() + 8, 0x68);
+            else if (peak_bank_e < 100.0 && _igi.load() > 0x20)
+              _igi = std::max(_igi.load() - 6, 0x20);
+          }
+          peak_bank_e = 0;
           // (10 MHz: the air unit's bursts move 140 us at each change of width, and it gives the link up after
           // about a second without a reply in time: looked at five times a second, over fewer banks)
           look_at = seq + (_wide || _twenty ? kLook / 5 : kLook);
           const size_t over = _wide || _twenty ? kKept / 2 : kKept;
           look = std::async(std::launch::async,
                             [banks = std::vector<std::array<float, solo::kPerBank>>(kept.end() - over, kept.end()),
-                             seqs = std::vector<uint32_t>(kept_seqs.end() - over, kept_seqs.end())] {
+                             seqs = std::vector<uint32_t>(kept_seqs.end() - over, kept_seqs.end()), bank_us] {
                               std::vector<float> p;
                               p.reserve(banks.size() * solo::kPerBank);
                               for (const auto &v : banks) p.insert(p.end(), v.begin(), v.end());
-                              return solo::rhythm(p, seqs);
+                              return solo::rhythm(p, seqs, bank_us);
                             });
         }
 
@@ -1596,7 +1721,7 @@ private:
       const int asked_for = _want_mhz.load();
       KP_LOGI("fpvos: run ended after %.1f s (%s%s%s%s), timing %d us out, cycle %.3f us, replies late by up to %d us, "
               "%d over 2 ms, slowest send %d us",
-              expected * 409.6e-6, gone ? (unseen >= kUnheard ? "air unit not heard" : "its timing jumped") : "",
+              expected * bank_us * 1e-6, gone ? (unseen >= kUnheard ? "air unit not heard" : "its timing jumped") : "",
               refused >= 3 ? "adapter refused replies" : "",
               fpvos_channel(asked_for) && asked_for != tuned ? "channel changed" : "",
               retime ? "timed again" : dirty ? "damaged stream" : !gone && refused < 3 && !_quit && expected >= kRun ? "end of run" : "", _drift_us.load(), cycle,
@@ -1613,9 +1738,9 @@ private:
       r.w8(0x0522, 0);  // let go of what is left, so the sender can end
       sender.join();
       const bool stuck = refused >= 3 && st.error.empty();  // (a stream that stopped lets no reply out either)
-      if (refused >= 3 && !st.error.empty() && !solo::frames_in_lower_half(r))
-        throw std::runtime_error("the adapter is stuck");
-      if (stuck) {
+      if (refused >= 3 && !st.error.empty()) {
+        if (++refused_runs >= 2 || !solo::frames_in_lower_half(r)) throw std::runtime_error("the adapter is stuck");
+      } else if (stuck) {
         KP_LOGW("fpvos: the adapter stopped taking replies");
         if (++refused_runs >= 2 || !solo::frames_in_lower_half(r)) throw std::runtime_error("the adapter is stuck");
       } else {
@@ -1624,6 +1749,11 @@ private:
       r.w8(0x0522, 0xff);
       if (!st.error.empty()) {  // joined again in place; opened again only if it goes on
         KP_LOGW("fpvos: stream error: %s", st.error.c_str());
+        // Only treat 0xFF08 port_reset as fatal when a stream error actually occurred — never on a clean retime!
+        if (s.port_reset()) {
+          KP_LOGW("fpvos: USB port reset during stream error: reopening adapter immediately");
+          throw std::runtime_error("USB port reset");
+        }
         if (++stream_errors >= 4) {
           fall_back_to_slow_wedge();
           throw std::runtime_error(st.error);
@@ -1644,19 +1774,49 @@ private:
     r.w8(0x0522, 0);
   }
 
-  // The next thing the air unit's reports say it has not taken, by the name of its replies' file, or empty. Said up to
-  // three times, three seconds apart: it answers nothing the adapter could wait for, and a report comes each second.
-  std::string unsaid(std::chrono::steady_clock::time_point now) {
-    // (every three seconds until its reports show what was chosen)
-    if (_said && now - _told < std::chrono::seconds(3)) return {};
+  // The next thing the air unit's reports say it has not taken, by the name of its replies' file, or empty.
+  std::string unsaid(std::chrono::steady_clock::time_point now, bool linked) {
     ar8030::AirReport a;
     {
       std::lock_guard<std::mutex> l(_air_m);
       a = _air.air();
     }
+    const int64_t t_ms = now_ms();
+    if (!linked) {
+      int dummy = 0;
+      _air_power.step(_set_power, _set_standby, a, false, t_ms, dummy);
+      std::array<int32_t, fpvos::kAirSetCount> want;
+      {
+        std::lock_guard<std::mutex> l(_air_set_m);
+        want = _air_want;
+      }
+      _air_settings.step(want, a, _link.air, false, false);
+      return {};
+    }
+    if (_said && now - _told < std::chrono::seconds(1)) return {};
     if (!a.count) return {};
-    // First, so that a setting the air unit does not take cannot hold it back. How many it sends is seen in its video,
-    // ahead of its report. (Not taken: asked again after 3, 6, 12 and then every 16 s.)
+
+    // 1. Re-send video mode after Rotate (camera restarts rotated only when mode is sent anew).
+    if (_re_send_mode) {
+      std::string mode;
+      {
+        std::lock_guard<std::mutex> l(_mode_m);
+        mode = _mode;
+      }
+      if (mode.empty() && a.have_settings) {
+        const uint8_t *s = a.settings;
+        const unsigned w = unsigned(s[17] | s[18] << 8), h = unsigned(s[19] | s[20] << 8), fps = s[21];
+        if (w && h && fps) mode = std::to_string(w) + "x" + std::to_string(h) + "x" + std::to_string(fps);
+      }
+      if (mode.empty()) mode = "1920x1080x60";
+      const std::string nm = "res" + mode;
+      if (own_command(nm, nullptr) == 0) return {};
+      _re_send_mode = false, _told = now;
+      KP_LOGI("fpvos: video mode %s re-sent after rotate", mode.c_str());
+      return nm;
+    }
+
+    // 2. Strips (when air unit reports strips_most > 0).
     const int strips = std::min(int(_set_strips), a.strips_most), coming = _strips_seen ? int(_strips_seen) : a.strips;
     if (strips != _strips_asked || coming == strips) _strips_asked = strips, _strips_next = {}, _strips_gap = 3;
     if (strips > 0 && coming != strips && now >= _strips_next) {
@@ -1666,28 +1826,31 @@ private:
       KP_LOGI("fpvos: %d strips asked (%d come now; the air unit says %d of %d)", strips, coming, a.strips, a.strips_most);
       return nm;
     }
-    const int power = _set_power, standby = _set_standby;
-    if (power != _asked_power) _asked_power = power, _power_tries = 0, _power_via = 0, forget_built("power");
-    if (standby != _asked_standby) _asked_standby = standby, _standby_tries = 0, forget_built("standby");
-    if (standby >= 0 && a.low_power >= 0 && a.low_power != standby) {
-      const std::string nm = "standby" + std::to_string(standby);
-      if (own_command(nm, nullptr) == 0) return {};  // (made by the app: not ready yet)
-      _standby_tries++, _told = now;
-      return nm;
-    }
-    if (power && a.power != power) {
-      // A change of power goes by 100 mW first (the air unit takes a new power reliably from there: as observed with the
-      // goggles), after the low power mode is off (above).
-      if (power != 100 && a.power != 100 && _power_via < 3) {
-        if (own_command("power100", nullptr) == 0) return {};
-        _power_via++, _told = now;
-        return "power100";
+
+    // 3. Air unit power & standby (fitted to model/capabilities; standby compared against Type 4 low_setting).
+    int send_power = 0;
+    const int ask_pwr = _air_power.step(_set_power, _set_standby, a, true, t_ms, send_power);
+    if (ask_pwr & fpvos::AirPowerControl::kAskLow) {
+      if (ask_pwr & fpvos::AirPowerControl::kAskPower) _air_power.power_tries--;  // defer power to next tick without burning a retry
+      const std::string nm = "standby" + std::to_string(_set_standby.load());
+      if (own_command(nm, nullptr) == 0) {
+        _air_power.low_tries--;  // not built yet: retry next tick
+        return {};
       }
-      const std::string nm = "power" + std::to_string(power);
-      if (own_command(nm, nullptr) == 0) return {};
-      _power_tries++, _told = now;
+      _told = now;
       return nm;
     }
+    if ((ask_pwr & fpvos::AirPowerControl::kAskPower) && send_power > 0) {
+      const std::string nm = "power" + std::to_string(send_power);
+      if (own_command(nm, nullptr) == 0) {
+        _air_power.power_tries--;
+        return {};
+      }
+      _told = now;
+      return nm;
+    }
+
+    // 4. Explicit video mode change.
     {
       std::lock_guard<std::mutex> l(_mode_m);
       if (!_mode.empty() && _mode_tries < 3) {
@@ -1698,12 +1861,25 @@ private:
         return nm;
       }
     }
-    const int share = _set_share;
-    if (share != _asked_share) _asked_share = share, _share_tries = 0, forget_built("strategy");
-    if (share >= 0 && _share_tries < 2) {
-      const std::string nm = "strategy" + std::to_string(share);
-      if (own_command(nm, nullptr) == 0) return {};
-      _share_tries++, _told = now;
+
+    // 5. Camera & encoder settings (AirSettingsState: capability-gated, once per air unit / boot run).
+    std::array<int32_t, fpvos::kAirSetCount> want;
+    {
+      std::lock_guard<std::mutex> l(_air_set_m);
+      want = _air_want;
+    }
+    const bool armed = a.low_setting == 1 && a.low_power == 0;
+    const int id = _air_settings.step(want, a, _link.air, true, armed);
+    if (id >= 0) {
+      const std::string nm = fpvos::air_set_command(id, want[size_t(id)]);
+      if (nm.empty()) return {};
+      if (own_command(nm, nullptr) == 0) {
+        _air_settings.sent[size_t(id)] = fpvos::kAirSetUnset;  // still building: try again
+        return {};
+      }
+      _told = now;
+      if (id == fpvos::kSetRotate) _re_send_mode = true;
+      KP_LOGI("fpvos: air setting %s queued", nm.c_str());
       return nm;
     }
     return {};
@@ -1844,16 +2020,16 @@ private:
                     }, true);
   }
 
-  // The power said at a link-up: the one chosen here, else what the air unit says it is set to, as one of those
-  // an air unit is sent (25, 100, 150, 200 mW). 0: not known.
-  int link_power_of(int reported) const {
-    const int mw = _set_power > 0 ? _set_power.load() : reported;
-    if (mw == 101 || mw == 151 || mw == 201) return mw;  // (AUTO up to 100, 150, 200: the air unit's own dynamic power)
-    return mw <= 0 ? 0 : mw >= 200 ? 200 : mw >= 150 ? 150 : mw >= 100 ? 100 : 25;
+  // The power said at a link-up: the one chosen here (clamped to the air unit's model/capabilities), else what the air
+  // unit says it is set to. 0: not known.
+  int link_power_of(const ar8030::AirReport &r) const {
+    const int mw = _set_power > 0 ? _set_power.load() : r.power;
+    if (mw <= 0) return 0;
+    return fpvos::air_power_clamp(mw, r.model, r.fine_power, (r.has & ar8030::kAirPwr400) != 0);
   }
   int link_power() {
     std::lock_guard<std::mutex> l(_air_m);
-    return link_power_of(_air.air().power);
+    return link_power_of(_air.air());
   }
   // 1: ready (copied to *out if asked); 0: being made, ask again; -1: cannot be made
   // slot: for a command kept in several copies, each with a number of its own (keyframe_slot), else -1.
@@ -1875,7 +2051,7 @@ private:
       if (!_air.air().have_settings) return -1;
       const auto t = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch());
       what = kp::reply::settings_command(_air.air().settings, uint32_t(t.count() / 1000000), uint32_t(t.count() % 1000000),
-                                         link_power_of(_air.air().power));
+                                         link_power_of(_air.air()));
     } else if (!radio && !rate && !kp::reply::command_of(name, what)) return -1;
     const int command = what.code;
     std::lock_guard<std::mutex> l(_own_m);
@@ -1974,6 +2150,11 @@ private:
   }
   std::string own_key(const std::string &name) const { return _own_kind + "/" + std::to_string(_own_mhz) + "/" + std::to_string(_training) + "/" + name; }
 
+  bool is_binding() {
+    std::lock_guard<std::mutex> l(_bind_m);
+    _bind.step(now_ms());
+    return _bind.state == fpvos::BindState::Running;
+  }
   static int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
@@ -1987,14 +2168,25 @@ private:
   uint32_t _own_id = 0;  // the replies' receiver ID (start() to stop())
   std::atomic<int> _training{-1};  // what the replies' training signal carries: the air unit's (-1: not heard)
   std::atomic<int> _app_mhz{-1}, _move_mhz{0};
-  std::atomic<int> _set_power{0}, _set_standby{-1}, _set_share{-1}, _set_strips{2}, _strips_seen{0}, _said{0};
+  std::atomic<bool> _auto_hop{false};
+  std::atomic<int> _set_power{0}, _set_standby{-1}, _set_strips{1}, _strips_seen{0}, _said{0};
+  std::atomic<int> _set_profile{fpvos::kProfileBalanced}, _set_max_mcs{-1};
+  std::mutex _air_set_m;
+  std::array<int32_t, fpvos::kAirSetCount> _air_want = [] {
+    std::array<int32_t, fpvos::kAirSetCount> a;
+    a.fill(fpvos::kAirSetUnset);
+    return a;
+  }();
+  fpvos::AirPowerControl _air_power;
+  fpvos::AirSettingsState _air_settings;
+  bool _re_send_mode = false;
   std::mutex _mode_m;
   std::string _mode;    // (as set_mode)
   int _mode_tries = 0;  // (how often it has been said)
   std::atomic<int> _igi{0}, _level{0};  // the receive gain (0: not set yet), and the air unit's level at it
+  std::atomic<int64_t> _heard_ms{0};
   float _level_sum = 0;                  // (the decoder's thread)
   int _level_n = 0;
-  int _asked_power = 0, _asked_standby = -1, _asked_share = -2, _power_tries = 0, _power_via = 0, _standby_tries = 0, _share_tries = 0;  // (the sender's)
   std::chrono::steady_clock::time_point _told{}, _strips_next{};
   int _strips_asked = 0, _strips_gap = 3;
   std::mutex _air_m;
@@ -2006,7 +2198,8 @@ private:
   std::atomic<int> _want_narrow{0}, _narrowed{0};  // 10, 5 or 0
   bool _can_narrow = false;                    // the adapter's program can send narrow frames
   bool _wide = false;                                   // (set by start(), before the thread)
-  bool _twenty = false;                                 // a 20 MHz link: 5 MHz replies, ar8030::Phy20 receives
+  bool _twenty = false;                                 // a 20/40 MHz link: 5 MHz replies, ar8030::Phy20 receives
+  bool _forty = false;                                  // up to 40 MHz link: 40 MS/s capture + Phy20(..., 40)
   static constexpr size_t kSetsKept = 8;
   std::map<std::string, Frames> _sets;  // made_set()'s (under _own_m)
   bool _making = false;                 // ... one is being made
@@ -2041,8 +2234,9 @@ private:
   std::atomic<int> _refreshes{0}, _restarts{0}, _restart_ms{0}, _drift_us{0}, _period_ns{0};
   std::atomic<int> _runs_copies{0}, _runs_still{0}, _runs_damage{0};  // keyframe runs, by what called for them
   std::atomic<int64_t> _copies_at{0};  // (now_ms) when the air unit was last heard sending only copies
-  static constexpr int64_t kBindMs = 60000;
-  std::atomic<int64_t> _bind_until{0};  // (now_ms) bind(): pairing until then
+  std::atomic<bool> _foreign{false};
+  std::mutex _bind_m;
+  fpvos::BindControl _bind;
   std::atomic<uint64_t> _replies{0}, _pictures{0};
   std::mutex _m;
   Status _status;

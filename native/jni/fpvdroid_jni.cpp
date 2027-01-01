@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -34,21 +36,65 @@ using namespace kp;
 namespace {
 
 // ---- log file ----
+// Buffered async writer so USB reader / radio / sender threads never block on Android FUSE /sdcard I/O.
 std::mutex g_log_m;
+std::condition_variable g_log_cv;
+std::deque<std::string> g_log_q;
 FILE *g_log = nullptr;
+bool g_log_thread_started = false;
+constexpr size_t kLogQueueMax = 4096;
+
+void start_log_writer_locked() {
+  if (g_log_thread_started) return;
+  g_log_thread_started = true;
+  std::thread([] {
+    std::deque<std::string> batch;
+    for (;;) {
+      {
+        std::unique_lock<std::mutex> lk(g_log_m);
+        g_log_cv.wait(lk, [] { return !g_log_q.empty(); });
+        batch.swap(g_log_q);
+      }
+      FILE *f = nullptr;
+      {
+        std::lock_guard<std::mutex> lk(g_log_m);
+        f = g_log;
+      }
+      if (!f) {
+        batch.clear();
+        continue;
+      }
+      for (const std::string &s : batch) std::fwrite(s.data(), 1, s.size(), f);
+      std::fflush(f);
+      batch.clear();
+    }
+  }).detach();
+}
+
 void file_sink(LogLevel l, const char *line) {
   static const int prio[] = {ANDROID_LOG_DEBUG, ANDROID_LOG_INFO, ANDROID_LOG_WARN, ANDROID_LOG_ERROR};
   __android_log_write(prio[static_cast<int>(l)], "fpvdroid", line);
-  std::lock_guard<std::mutex> lk(g_log_m);
-  if (!g_log) return;
   timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
   tm t;
   localtime_r(&ts.tv_sec, &t);
   static const char tag[] = {'D', 'I', 'W', 'E'};
-  std::fprintf(g_log, "%02d:%02d:%02d.%03ld %c %s\n", t.tm_hour, t.tm_min, t.tm_sec, ts.tv_nsec / 1000000,
-               tag[static_cast<int>(l)], line);
-  std::fflush(g_log);
+  char hdr[32];
+  const int hn = std::snprintf(hdr, sizeof hdr, "%02d:%02d:%02d.%03ld %c ", t.tm_hour, t.tm_min, t.tm_sec,
+                               ts.tv_nsec / 1000000, tag[static_cast<int>(l)]);
+  std::string entry;
+  entry.reserve(size_t(hn > 0 ? hn : 0) + std::strlen(line) + 1);
+  if (hn > 0) entry.append(hdr, size_t(hn));
+  entry.append(line);
+  entry.push_back('\n');
+  {
+    std::lock_guard<std::mutex> lk(g_log_m);
+    if (!g_log) return;
+    start_log_writer_locked();
+    if (g_log_q.size() >= kLogQueueMax) g_log_q.pop_front();
+    g_log_q.push_back(std::move(entry));
+  }
+  g_log_cv.notify_one();
 }
 
 std::unique_ptr<Screen> g_screen;
@@ -408,6 +454,18 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosSet(JNIEnv *, jclass, j
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosMove(JNIEnv *, jclass, jint mhz) {
   if (g_fpvos) g_fpvos->move(mhz);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosAutoHop(JNIEnv *, jclass) {
+  if (g_fpvos) g_fpvos->set_auto_hop();
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosLink(JNIEnv *, jclass, jint profile, jint maxMcs, jint strips) {
+  if (g_fpvos) g_fpvos->set_link(profile, maxMcs, strips);
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosAirSet(JNIEnv *, jclass, jint id, jint value) {
+  if (g_fpvos) g_fpvos->set_air_setting(id, value);
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_fpvosBind(JNIEnv *, jclass) {

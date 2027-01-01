@@ -318,7 +318,9 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
     if (card) quad(_plain, at, _card, _card_w, _card_h, (1 - g) * card_level, r.w >= _card_w);
     if (g <= 0) continue;
     if (card) glEnable(GL_BLEND);
-    quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), true);
+    // Use 5-tap bicubic only when actually upscaling; bilinear is faster and sharper at 1:1 or downscaled (1080p fpvOS, stereo, preview).
+    const bool upscale = r.w > static_cast<float>(_tex_w) * 1.05f || r.h > static_cast<float>(_tex_h) * 1.05f;
+    quad(layered ? _layered : _plain, at, _tex, _tex_w, _tex_h, g * std::clamp(s.bright, 0.f, 1.f), upscale);
     glDisable(GL_BLEND);
   }
   glDisable(GL_SCISSOR_TEST);

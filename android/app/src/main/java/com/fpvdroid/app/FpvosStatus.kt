@@ -24,19 +24,51 @@ internal class FpvosStatus(private val context: Context, private val s: Settings
             s.fpvosMhz = movingTo
             movingTo = 0
         }
-        val base = MenuState(radioReady = true, listenMhz = f.mhz, stats = stats, locked = f.live,
-            bindLeft = f.bindLeft, canBind = f.canBind, airModes = f.modes)
         val hot = (f.temp ?: 0) >= HOT_C
+        val summary = when {
+            f.bindState == "running" || f.bindLeft > 0 -> context.getString(R.string.fpvos_card_binding, f.bindLeft)
+            f.bindState == "ok" -> str(R.string.fpvos_bind_ok_detail)
+            f.bindState == "failed" -> str(R.string.fpvos_bind_failed_detail)
+            f.foreign && !f.live -> str(R.string.fpvos_foreign)
+            f.live || f.state == "linked" -> rates
+            else -> str(R.string.fpvos_card_waiting)
+        }
+        val summaryTone = when {
+            f.bindState == "failed" || (f.foreign && !f.live) || hot -> Tone.WARN
+            f.bindState == "ok" || f.live -> Tone.LIVE
+            else -> Tone.BUSY
+        }
+        val base = MenuState(
+            radioReady = true, listenMhz = f.mhz, stats = stats, locked = f.live,
+            bindLeft = f.bindLeft, canBind = f.canBind, airModes = f.modes,
+            airModel = f.model, airHas = f.has, airFinePower = f.finePower, airStripsMost = f.stripsMost,
+            fpvosSummary = summary, fpvosSummaryTone = summaryTone,
+        )
         return when {
-            f.bindLeft > 0 -> base.copy(tone = Tone.BUSY, headline = str(R.string.fpvos_binding),
-                detail = context.getString(R.string.fpvos_binding_detail, f.bindLeft))
-            f.state == "error" -> base.copy(tone = Tone.WARN, headline = str(R.string.system_fpvos),
+            f.bindState == "running" || f.bindLeft > 0 -> base.copy(
+                tone = Tone.BUSY, headline = str(R.string.fpvos_binding),
+                detail = context.getString(R.string.fpvos_binding_detail, f.bindLeft),
+            )
+            f.bindState == "ok" -> base.copy(
+                tone = Tone.LIVE, headline = str(R.string.fpvos_bind_ok),
+                detail = str(R.string.fpvos_bind_ok_detail),
+            )
+            f.bindState == "failed" -> base.copy(
+                tone = Tone.WARN, headline = str(R.string.fpvos_bind_failed),
+                detail = str(R.string.fpvos_bind_failed_detail),
+            )
+            f.state == "error" -> base.copy(
+                tone = Tone.WARN, headline = str(R.string.system_fpvos),
                 detail = if (f.error.endsWith("is missing")) str(R.string.fpvos_files_missing) else f.error,
-                stats = "${f.error}\n$stats")
+                stats = "${f.error}\n$stats",
+            )
             f.error.isNotEmpty() -> base.copy(tone = Tone.WARN, headline = channel, detail = f.error)
             f.live -> base.copy(tone = if (hot) Tone.WARN else Tone.LIVE, headline = channel, foot = rates, detail = rates)
-            f.state == "linked" -> base.copy(tone = Tone.BUSY, headline = channel,
-                detail = (listOf(str(R.string.fpvos_heard)) + air).joinToString(" · "))
+            f.foreign -> base.copy(tone = Tone.WARN, headline = channel, detail = str(R.string.fpvos_foreign))
+            f.state == "linked" -> base.copy(
+                tone = Tone.BUSY, headline = channel,
+                detail = (listOf(str(R.string.fpvos_heard)) + air).joinToString(" · "),
+            )
             f.state == "listening" -> base.copy(tone = Tone.BUSY, headline = channel, detail = str(R.string.fpvos_looking))
             else -> base.copy(tone = Tone.BUSY, headline = str(R.string.fpvos_starting), detail = str(R.string.fpvos_starting_detail))
         }
@@ -44,6 +76,7 @@ internal class FpvosStatus(private val context: Context, private val s: Settings
 
     /** What is said of the replies and the air unit. */
     private fun airUnit(f: RadioStatus.Fpvos) = buildList {
+        if (f.model.isNotEmpty()) add(f.model)
         add(if (f.narrow > 0) context.getString(R.string.fpvos_replies_narrow_mhz, f.narrow)
             else str(if (adapterNarrow) R.string.fpvos_replies_narrow else R.string.fpvos_replies_wide))
         if (f.lost > 0) add(context.getString(R.string.fpvos_lost, f.lost))
@@ -64,7 +97,7 @@ internal class FpvosStatus(private val context: Context, private val s: Settings
     private fun str(id: Int): String = context.getString(id)
 
     private companion object {
-        /** The air unit slows itself from 95 °C: warned of a little before. */
-        const val HOT_C = 90
+        /** Aligned with tinkerglass-mod-fpvos FPVOS_AIR_WARM_C (88 °C). */
+        const val HOT_C = 88
     }
 }

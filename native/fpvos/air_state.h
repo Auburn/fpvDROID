@@ -87,14 +87,21 @@ struct AirState {
       login = false;
       return Event::Taken;
     }
-    if (!s.free) return Event::None;
+    if (!s.free) {
+      if (!s.pairing && !s.took_us) foreign = true, taken = false;
+      return Event::None;
+    }
     if (!s.pairing) {
       foreign = !s.serves_us;
-      if (foreign) return Event::None;
+      if (foreign) {
+        taken = false;
+        return Event::None;
+      }
     }
     air = s.air, have_air = true;
+    taken = false;
     if (login) return Event::None;
-    login = true, taken = false;
+    login = true;
     return Event::Login;
   }
 };

@@ -77,10 +77,18 @@ class RadioStatus private constructor(s: JSONObject) {
         val live = o.optBoolean("live")             // pictures are coming
         val narrow = o.optInt("narrow")             // the replies' frames: 10 or 5 MHz wide; 0: as they are
         val bindLeft = o.optInt("bind_left")        // seconds of binding left; 0: not binding
+        val bindState: String = o.optString("bind_state", if (bindLeft > 0) "running" else "idle")
         val canBind = o.optBoolean("can_bind")
+        val foreign = o.optBoolean("foreign")       // air unit heard here is bound to another receiver
         val modes: String = o.optString("modes")    // the air unit's video modes, "1920x1080@60,..."; "": not said
+        val model: String = o.optString("model")    // e.g. "BETAFPV P1 Air", "Ascent Lite+", "GT Pro"
+        val has = o.optInt("has")                   // ar8030::kCam* | kAir* capability bitmask
+        val finePower = o.optBoolean("fine_power")  // Type 4: supports 150, 200 (up to), 316 mW
+        val strips = o.optInt("strips")
+        val stripsMost = o.optInt("strips_most")
         val temp: Int? = o.optInt("temp", -1000).takeIf { it > -1000 }
         val lowPower = o.optInt("low_power", -1) == 1
+        val lowSetting = o.optInt("low_setting", -1)
         /** The air unit's transmit power setting, mW as it takes it: one over a level is AUTO up to it. 0: not said. */
         val power = o.optInt("power")
         /** What it is transmitting with, dBm, from its radio's power detector; 0: not said. */

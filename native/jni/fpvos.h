@@ -34,8 +34,11 @@ public:
   // mhz: the air unit's channel (0: look for it). power, standby: as app::Solo::set_air. Any time.
   void set(int mhz, int power, int standby);
   void move(int mhz) { _solo.move_to(mhz); }
+  void set_auto_hop() { _solo.set_auto_hop(); }
   // The air unit's share of the link for the picture: 0, 2; -1: as it is.
   void set_share(int share);
+  void set_link(int profile, int max_mcs, int strips) { _solo.set_link(profile, max_mcs, strips); }
+  void set_air_setting(int id, int32_t value) { _solo.set_air_setting(id, value); }
   void set_mode(const std::string &mode) { _solo.set_mode(mode); }
   void bind() { _solo.bind(); }
   void set_narrow(int mhz) { _solo.set_narrow(mhz); }
@@ -85,7 +88,7 @@ private:
   Part _part[ar8030::kStripsMost];
   std::mutex _im;
   std::atomic<int> _strips{1}, _overlap{0};  // of the pictures now coming (strips 0: not known yet)
-  unsigned _n_out = 0;  // (the decoding thread's: pictures decoded since the last line)
+  std::atomic<unsigned> _n_out{0};  // pictures posted since the last log line
   std::atomic<uint64_t> _shown{0};
   std::atomic<int64_t> _shown_at{0};  // ms
   double _fps = 0;

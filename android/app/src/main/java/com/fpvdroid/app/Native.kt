@@ -131,6 +131,12 @@ interface Engine {
     /** The air unit's channel in MHz (0: look for it), and its power and standby as [Settings] has them. At once. */
     fun fpvosSet(mhz: Int, power: Int, standby: Int) {}
     fun fpvosMove(mhz: Int) {}
+    /** Enable Auto Hop on the air unit (0x29 channel list + 0x21 with hop=1). */
+    fun fpvosAutoHop() {}
+    /** Link profile (0=Balanced, 1=Low latency, 2=Quality), max MCS (-1=No limit), strips (1=Off, 2..4). */
+    fun fpvosLink(profile: Int, maxMcs: Int, strips: Int) {}
+    /** Camera/encoder setting by [FpvosAirSet] ID; [Int.MIN_VALUE] = Keep (do not send). */
+    fun fpvosAirSet(id: Int, value: Int) {}
     /** The air unit's share of the link for the picture: 0 low delay, 2 more picture; -1: as it is. */
     fun fpvosShare(share: Int) {}
     /** The air unit's video mode, "<width>x<height>x<fps>"; "": as it is. Said once. */
@@ -238,6 +244,9 @@ object Native : Engine {
     external override fun setFpvos(dir: String, width: Int)
     external override fun fpvosSet(mhz: Int, power: Int, standby: Int)
     external override fun fpvosMove(mhz: Int)
+    external override fun fpvosAutoHop()
+    external override fun fpvosLink(profile: Int, maxMcs: Int, strips: Int)
+    external override fun fpvosAirSet(id: Int, value: Int)
     external override fun fpvosShare(share: Int)
     external override fun fpvosMode(mode: String)
     external override fun fpvosNarrow(mhz: Int)
