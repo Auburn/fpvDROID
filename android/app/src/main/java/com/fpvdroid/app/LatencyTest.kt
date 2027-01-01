@@ -28,6 +28,10 @@ sealed interface LatencyTestState {
  * random wait of up to a field, so that the changes do not keep in step with the camera's scan, it turns the other colour. That includes every setting that changes when the picture gets to the screen (Vsync, the strips), and no
  * timer, high-speed camera or screenshot is needed.
  *
+ * The screen is at full brightness while it runs ([MainActivity]'s applyBrightness): the screen is what the camera sees,
+ * and its exposure follows how bright that is. On a Pixel 9a with a BetaFPV C03 camera the trips took 5.6 ms longer with
+ * the phone's brightness at 60 % than at 100 % (medians 18.3 and 12.7 ms); the report says what the phone's own setting is.
+ *
  * It needs a picture and the menu closed. It stops when the menu opens, the app leaves the screen or the adapter is
  * away for [GONE_MS]; the picture comes back whenever it ends. All on the UI thread: the activity gives it every status
  * ([poll]).
@@ -50,7 +54,7 @@ internal class LatencyTest(private val context: Context, private val engine: Eng
             state = LatencyTestState.Failed(context.getString(R.string.latency_test_no_picture))
             return false
         }
-        engine.log("latencytest: ${SETTLE_MS / 1000} s + ${MEASURE_MS / 1000} s, ${setupWords(st)}")
+        engine.log("latencytest: ${SETTLE_MS / 1000} s + ${MEASURE_MS / 1000} s, ${setupWords(st)}; full brightness, ${phoneBrightness()}")
         Run(st).also { run = it }.begin()
         return true
     }
@@ -83,6 +87,17 @@ internal class LatencyTest(private val context: Context, private val engine: Eng
 
     private fun now() = SystemClock.elapsedRealtime()
 
+    /** The phone's own brightness setting, which the test's full brightness stands in for while it runs. */
+    private fun phoneBrightness(): String = try {
+        val cr = context.contentResolver
+        val level = android.provider.Settings.System.getInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS)
+        val adaptive = android.provider.Settings.System.getInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE) ==
+            android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        "the phone's own setting $level of 255, adaptive ${if (adaptive) "on" else "off"}"
+    } catch (e: android.provider.Settings.SettingNotFoundException) {
+        "the phone's own setting not known"
+    }
+
     /** What the picture goes to the screen by, for the report and the log. */
     private fun setupWords(st: RadioStatus): String = listOf(
         if (st.hdzero) "HDZero" else "analog ${st.video?.std ?: ""}".trim(),
@@ -92,6 +107,7 @@ internal class LatencyTest(private val context: Context, private val engine: Eng
     private inner class Run(first: RadioStatus) {
         private val startedAt = now()
         private val setup = setupWords(first)
+        private val brightness = phoneBrightness()
         private var measureAt: Long? = null
         private var goneAt: Long? = null
         private val ms = ArrayList<Double>()
@@ -151,6 +167,7 @@ internal class LatencyTest(private val context: Context, private val engine: Eng
                     appendLine("fpvDROID latency test (camera loop): ${BuildConfig.VERSION_NAME} ${BuildConfig.GIT_COMMIT}")
                     appendLine("Phone: ${AppLogs.phone()}")
                     appendLine("Picture: $setup")
+                    appendLine("Screen: full brightness during the test ($brightness)")
                     appendLine("Brightness range seen: ${"%.0f".format(Locale.US, range)} of 255")
                     appendLine()
                     appendLine("Camera to screen, glass to glass (ms): ${f.line()}")

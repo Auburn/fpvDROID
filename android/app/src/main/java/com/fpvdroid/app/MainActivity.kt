@@ -146,7 +146,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         phone = PhoneState(this, engine::log)
         usbCheck = UsbCheck(this, engine, settings, phone, { link }, ui, logFile, ::testOver)
         // over: the menu comes back with what it found (posted: it may end from within openMenu)
-        latencyTest = LatencyTest(this, engine, settings, ui) { ui.post { openMenu(); refresh() } }
+        latencyTest = LatencyTest(this, engine, settings, ui) { ui.post { openMenu(); applyBrightness(); refresh() } }
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
         applySignal()
@@ -355,9 +355,16 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         applyBrightness()
     }
 
-    /** The picture's own brightness while it fills the screen ([Settings.pictureBrightness]); the phone's in the menu. */
+    /**
+     * The picture's own brightness while it fills the screen ([Settings.pictureBrightness]); the phone's in the menu. Full
+     * while the latency test runs: the camera's exposure, and with it the delay, follows the screen's brightness.
+     */
     private fun applyBrightness() {
-        val to = if (menu.pictureFull) settings.pictureBrightness else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val to = when {
+            ::latencyTest.isInitialized && latencyTest.running -> 1f
+            menu.pictureFull -> settings.pictureBrightness
+            else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
         val lp = window.attributes
         if (lp.screenBrightness == to) return
         lp.screenBrightness = to
@@ -512,6 +519,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         else if (!usbCheck.running && !dev.state.capturing &&
             latencyTest.start(lastStatus.takeIf { link.state == UsbLink.State.RUNNING })) {
             closeMenu()   // the whole screen is the test's
+            applyBrightness()   // at full brightness
             toast(getString(R.string.latency_test_toast))
         }
         refresh()
