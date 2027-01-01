@@ -282,9 +282,9 @@
     <!-- the same, where USB mode is set to USB 2 -->
     <string name="usb_check_usb2_set">USB mode is set to USB 2, which carries neither 40 nor 20 MS/s. Set it to Auto, then unplug the adapter and plug it back in.</string>
     <string name="latency_test">Latency test</string>
-    <string name="latency_test_detail">Measures camera-to-screen delay. Point the FPV camera at this screen from close up, so the screen fills its view (focus doesn\'t matter), and press Start. The screen flashes black and white for 23 seconds: don\'t run it if flashing lights affect you. Opening the menu stops it</string>
+    <string name="latency_test_detail">Measures camera-to-screen delay. Point the FPV camera at this screen from as close as it will go, the screen in the middle of its view (focus doesn\'t matter), and press Start. The screen flashes black and white for 28 seconds: don\'t run it if flashing lights affect you. Opening the menu stops it</string>
     <string name="latency_test_progress">%1$d of %2$d s: %3$d trips measured</string>
-    <string name="latency_test_toast">Latency test: point the camera at the screen. It flashes black and white for 23 seconds</string>
+    <string name="latency_test_toast">Latency test: point the camera at the screen. It flashes black and white for 28 seconds</string>
     <string name="latency_test_result">Camera to screen: %1$.1f ms (95%% within %2$.1f, fastest %3$.1f), over %4$d trips.</string>
     <string name="latency_test_no_picture">There is no picture: tune to a VTX first.</string>
     <string name="latency_test_not_seen">The camera hardly saw the screen change (%1$d trips). Hold it closer, so the screen fills its view.</string>

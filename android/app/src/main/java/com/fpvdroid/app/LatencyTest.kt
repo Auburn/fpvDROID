@@ -170,8 +170,12 @@ internal class LatencyTest(private val context: Context, private val engine: Eng
     }
 
     companion object {
-        /** The camera finding the screen, and the drawing settling to the test: left out. */
-        const val SETTLE_MS = 3_000L
+        /**
+         * The camera finding the screen, its exposure settling, and every part of the picture that shows the phone seeing
+         * both colours (native/render/loop_test.h judges each by its own darkest and lightest): left out. 3 s was too
+         * short: on a Pixel 9a the first phase of a run had an eighth of its trips under 4 ms, and one of 165 ms.
+         */
+        const val SETTLE_MS = 8_000L
         /** ... then the loop is measured for so long. */
         const val MEASURE_MS = 20_000L
         /** Fewer trips than this: the camera did not see the screen. */
