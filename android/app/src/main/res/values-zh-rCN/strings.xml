@@ -43,10 +43,10 @@
     <string name="channel_sweep_hint">请在频谱页扫频，同时检查 Wi-Fi 和 DJI</string>
     <string name="channel_on_air">%1$s：%2$s 正在使用</string>
     <string name="channel_on_air_idle">%1$s：检测到 %2$s，当前空闲</string>
-    <string name="channel_clock_line">%1$s：接近网卡在 %2$d MHz 的本振时钟信号</string>
+    <string name="channel_clock_line">%1$s：接近网卡在 %2$d MHz 的自有时钟信号</string>
     <string name="channel_clock_line_hdzero">%1$s：网卡在 %2$d MHz 的自有时钟信号位于该图传信号内</string>
-    <string name="channel_blind_spot">%1$s：接收机盲区位于画面内</string>
-    <string name="channel_blind_spot_hdzero">%1$s：接收机盲区位于 HDZero 信号内</string>
+    <string name="channel_blind_spot">%1$s：接收盲区位于画面内</string>
+    <string name="channel_blind_spot_hdzero">%1$s：接收盲区位于 HDZero 信号内</string>
 
     <string name="info_mhz">%1$s MHz</string>
     <string name="info_antenna_a">A %1$s dB</string>
@@ -107,7 +107,7 @@
     <string name="smooth_lines">平滑线条</string>
     <string name="smooth_lines_detail">减少斜线锯齿，让画面更加稳定</string>
     <string name="hold_torn">隐藏雪花行</string>
-    <string name="hold_torn_detail">受干扰出现雪花的画面行显示上一帧对应画面。关闭可降低处理负载</string>
+    <string name="hold_torn_detail">受干扰出现雪花的画面行显示上一帧对应画面，最多持续所选帧数。关闭可降低处理负载</string>
     <string name="hold_torn_1">1 帧</string>
     <string name="hold_torn_2">2 帧</string>
     <string name="auto_levels">自动电平</string>
@@ -152,7 +152,7 @@
     <string name="stats_using_b">使用 B</string>
     <string name="picture_delay">显示延迟：顶部 %1$.0f ms，底部 %2$.0f ms</string>
     <string name="picture_delay_front">预计延迟：顶部 %1$.0f ms，底部 %2$.0f ms，直接绘制到屏幕</string>
-    <string name="picture_delay_queued">排队延迟：顶部 %1$.0f ms，底部 %2$.0f ms，显示前缓冲</string>
+    <string name="picture_delay_queued">显示延迟：顶部 %1$.0f ms，底部 %2$.0f ms，不含屏幕自身延迟</string>
     <string name="picture_delay_slow">5%% 超过 %1$.0f ms</string>
     <string name="picture_delay_display">%1$.0f Hz 屏幕</string>
 
@@ -188,8 +188,8 @@
     <string name="usb_check_left">已停止：检查完成前 fpvDROID 必须保持在前台</string>
     <string name="dev_capture_length">IQ 采样时长</string>
     <string name="dev_capture_length_detail">约 %1$s（%2$d MS/s，双天线，打包前）</string>
-    <string name="dev_capture_again">连续采样</string>
-    <string name="dev_capture_again_detail">持续采样直到停止。每次保存完成 %1$d 秒后开始下一次</string>
+    <string name="dev_capture_again">重复采样</string>
+    <string name="dev_capture_again_detail">逐次采样，直到停止。每次保存完成 %1$d 秒后开始下一次</string>
     <string name="dev_capture">IQ 采样</string>
     <string name="dev_capture_detail">将当前频道的原始采样和应用日志打包为 ZIP 文件，供 kp_replay 回放</string>
     <string name="info_iq">IQ\n%1$s</string>
