@@ -34,6 +34,7 @@
 #include "handover.h"
 #include "latency.h"
 #include "log.h"
+#include "loop_test.h"
 #include "thread_placement.h"
 #include "video.h"
 #include "video_renderer.h"
@@ -135,6 +136,15 @@ public:
   // nothing brings that timing up to date after a mode change: on a Pixel 8 Pro it said 120 Hz after the panel went
   // to 60).
   void set_display_hz(float hz) { _display_hz = hz > 0 ? hz : 0.f; }
+
+  // The camera loop test (loop_test.h): the whole screen black or white, turning as the camera sees it, in place of
+  // the picture; or the picture again.
+  void set_loop_test(bool on) {
+    _loop_on = on;
+    redraw();
+  }
+  // ... its trips round the loop since the last call, as JSON (LoopTest::take_json).
+  std::string loop_json() { return _loop.take_json(); }
 
   // The picture's delay over the last second or so (latency.h), as JSON for the app.
   std::string latency_json() {
@@ -441,15 +451,49 @@ private:
     _dpy = EGL_NO_DISPLAY;
   }
 
+  // The loop test (set_loop_test), on the render thread: what came of the picture seen, or that nothing came.
+  void loop_look(bool got) {
+    const double now = now_s();
+    if (!got || _picture.rgbx.empty()) return _loop.idle(now);
+    const int w = _picture.width;
+    const size_t stride = static_cast<size_t>(w) * 4;
+    for (const Rows &r : _picture.came.rows.part) {
+      if (r.empty()) continue;
+      _loop_cells.assign(static_cast<size_t>(r.hi - r.lo) * LoopTest::kCols, 0.f);
+      for (int y = r.lo; y < r.hi; y++) {
+        const uint8_t *row = _picture.rgbx.data() + y * stride;
+        float *cells = _loop_cells.data() + static_cast<size_t>(y - r.lo) * LoopTest::kCols;
+        for (int c = 0; c < LoopTest::kCols; c++) {
+          const int x0 = c * w / LoopTest::kCols, x1 = (c + 1) * w / LoopTest::kCols;
+          uint32_t sum = 0, n = 0;
+          for (int x = x0; x < x1; x += 3, n++) sum += row[x * 4 + 1];  // green: most of the brightness
+          cells[c] = n ? static_cast<float>(sum) / static_cast<float>(n) : 0.f;
+        }
+      }
+      _loop.saw(_loop_cells.data(), r.lo, r.hi - r.lo, now, _picture.came.newest_t);
+    }
+  }
+
   // The scene onto the sw x sh surface and handed over, and the picture's delay noted. With front-buffer drawing,
-  // only the parts of the screen that show the picture's new rows, where nothing else has changed (not `all`).
+  // only the parts of the screen that show the picture's new rows, where nothing else has changed (not `all`). The
+  // loop test draws the whole screen in its colour instead.
   void present(const ViewOpts &view, const Scene &scene, EGLint sw, EGLint sh, bool all) {
+    const double t_begun = now_s();  // (the loop test: nothing of this present is on the screen before)
     const NewRows &came = _picture.came;
     const bool front = _front.on(), got = came.rows.any();
-    bool bands = front && got && !all;
-    for (const Rows &r : came.rows.part)
-      if (bands && !r.empty()) bands = _gl.draw_band(0, sw, sh, view, scene, r.lo, r.hi);
-    if (!bands) _gl.draw(0, sw, sh, view, scene);
+    if (_looping) {
+      const float c = _loop.white() ? 1.f : 0.f;
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glDisable(GL_SCISSOR_TEST);
+      glViewport(0, 0, sw, sh);
+      glClearColor(c, c, c, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+    } else {
+      bool bands = front && got && !all;
+      for (const Rows &r : came.rows.part)
+        if (bands && !r.empty()) bands = _gl.draw_band(0, sw, sh, view, scene, r.lo, r.hi);
+      if (!bands) _gl.draw(0, sw, sh, view, scene);
+    }
     LatencyMeter::Present p{.posted = came.posted_t};
     if (!front && got) p.id = _timing.next_frame_id();
     const double t_pre = now_s();
@@ -464,6 +508,7 @@ private:
       p.expected = _timing.expected_shown(t_swap);
     }
     if (got) _lat.presented(p, came.lines);
+    if (_looping) _loop.presented(t_swap, t_begun);
     // (after the swap: the screen goes first)
     if (_picture.copies.count) dvr_presented(_gl, _picture.copies);
     if (_timing.frame_times()) _lat.poll(t_swap, [this](uint64_t id) { return _timing.shown_at(id); });
@@ -496,7 +541,7 @@ private:
         held = Clock::now() < _hold_until;
         animating = inset != _inset_to || gain != gain_to() || bright != bright_to();
         constexpr auto kNever = Clock::time_point::max();
-        const auto until = std::min(animating ? Clock::now() + std::chrono::milliseconds(8)
+        const auto until = std::min(animating || _loop_on ? Clock::now() + std::chrono::milliseconds(8)
                                     : live    ? t_frame + seconds(kStaleSeconds)
                                     : held    ? _hold_until  // then into NO SIGNAL, unless a frame came
                                               : kNever,
@@ -583,6 +628,12 @@ private:
       }
       _gl.set_layer(_picture.layer);
       if (gone) _gl.clear();
+      if (const bool on = _loop_on; on != _looping) {
+        _looping = on;
+        if (on) _loop.start();
+        KP_LOGI("screen: loop test %s", on ? "on" : "off");
+      }
+      if (_looping) loop_look(got);
       EGLint sw = 0, sh = 0;
       eglQuerySurface(_dpy, _surf, EGL_WIDTH, &sw);
       eglQuerySurface(_dpy, _surf, EGL_HEIGHT, &sh);
@@ -612,6 +663,7 @@ private:
   LatencyStats _lat_shown;           // the last window's (latency_json)
   std::atomic<bool> _align{true};    // set_present_align
   std::atomic<int> _margin_us{2500};  // set_present_margin_us
+  std::atomic<bool> _loop_on{false};  // set_loop_test
   bool _clear = false, _dirty = false, _stop = false;
   bool _front_wanted = false, _front_allowed = true;  // set_strips, allow_front_buffer
   // Front-buffer drawing as EGL was last started for it, and whether this EGL has the way to it (true until EGL
@@ -626,7 +678,10 @@ private:
   bool _inset_snap = false;
   Preview _preview;
   std::string _label;
+  LoopTest _loop;  // the loop test: the render thread's, but for loop_json
   // render thread only
+  bool _looping = false;  // the loop test is drawn (set_loop_test, as the render thread last took it)
+  std::vector<float> _loop_cells;  // ... and the cells of the rows it is given (loop_look)
   EGLDisplay _dpy = EGL_NO_DISPLAY;
   EGLConfig _cfg = nullptr;
   EGLContext _ctx = EGL_NO_CONTEXT;

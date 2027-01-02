@@ -10,7 +10,7 @@ internal class CaptureAction(val label: Int, val press: (() -> Unit)?)
 
 /**
  * The foot of the Signal tab, on [page]: a Developer options button with the build's version beside it. The button
- * shows or hides the rows under it: the USB check (Start), an IQ capture (how long, whether again and again until
+ * shows or hides the rows under it: the USB check (Start), the latency test ([LatencyTest]: Start), an IQ capture (how long, whether again and again until
  * stopped, then Capture, and whether that button is over the full-screen picture too: [overPicture]), Save logs, and the
  * folder they are all saved to (Open). What they do is the listener's ([MenuView.Listener]: the activity's [UsbCheck] and
  * [DevTools]); what has become of it comes back in [render].
@@ -25,9 +25,12 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
     private val toggle = PillButton(ctx, res.getString(R.string.dev_options)).apply { setOnClickListener { flip() } }
     private val usbButton = PillButton(ctx, res.getString(R.string.usb_check_start)).apply { setOnClickListener { on.onUsbCheck() } }
     private val usbRow = SettingRow(ctx, res.getString(R.string.usb_check), res.getString(R.string.usb_check_detail), usbButton)
+    private val latencyButton = PillButton(ctx, res.getString(R.string.usb_check_start)).apply { setOnClickListener { on.onLatencyTest() } }
+    private val latencyRow = SettingRow(ctx, res.getString(R.string.latency_test), res.getString(R.string.latency_test_detail), latencyButton)
     // the last state given ([render]), drawn while the rows are open
     private var shown = DevState()
     private var usb: UsbCheckState = UsbCheckState.Idle
+    private var latency: LatencyTestState = LatencyTestState.Idle
     private val lengthRow = SettingRow(ctx, res.getString(R.string.dev_capture_length), lengthWords(),
         Segmented(ctx, LENGTHS_S.map { res.getString(R.string.length_s, it.roundToInt()) }, LENGTHS_S.indexOf(seconds)) { i ->
             seconds = LENGTHS_S[i]
@@ -48,7 +51,7 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         PillButton(ctx, res.getString(R.string.dev_open)).apply { setOnClickListener { on.onOpenDevFolder() } })
     // under the button: a gap, then the rows, each after a line
     private val rows: List<View> = listOf(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(-1, toggle.dpi(8f)) },
-        divider(ctx), usbRow, divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx),
+        divider(ctx), usbRow, divider(ctx), latencyRow, divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx),
         overPictureRow, divider(ctx), logsRow, divider(ctx), folderRow)
 
     init {
@@ -127,10 +130,11 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         return st.series?.let { res.getString(R.string.dev_capture_nth, it.nth, words) } ?: words
     }
 
-    fun render(st: DevState, check: UsbCheckState) {
-        if (st == shown && check == usb) return
+    fun render(st: DevState, check: UsbCheckState, latencyTest: LatencyTestState) {
+        if (st == shown && check == usb && latencyTest == latency) return
         shown = st
         usb = check
+        latency = latencyTest
         if (open) draw()
     }
 
@@ -155,6 +159,16 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         })
         usbButton.say(res.getString(if (u.checking) R.string.dev_capture_stop else R.string.usb_check_start))
         usbButton.isEnabled = u.checking || u != UsbCheckState.Saving && !st.capturing
+        // (it runs with the menu closed: opening it stops the test, so its button is seen only before and after)
+        val lt = latency
+        latencyRow.detailView.say(when (lt) {
+            LatencyTestState.Idle -> res.getString(R.string.latency_test_detail)
+            is LatencyTestState.Running -> res.getString(R.string.latency_test_progress, lt.doneS, lt.totalS, lt.trips)
+            LatencyTestState.Saving -> res.getString(R.string.dev_saving)
+            is LatencyTestState.Saved -> lt.words + "\n" + res.getString(R.string.dev_logs_saved, lt.name, DevFolder.PATH)
+            is LatencyTestState.Failed -> lt.why
+        })
+        latencyButton.isEnabled = lt != LatencyTestState.Saving && !u.checking && !st.capturing
         val l = st.logs
         logsRow.detailView.say(when (l) {
             LogsState.Idle -> res.getString(R.string.dev_logs_detail)
