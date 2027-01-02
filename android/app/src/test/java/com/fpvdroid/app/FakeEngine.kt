@@ -28,6 +28,8 @@ class FakeEngine : Engine, Recorder {
     // (in one fake with the radio's: the radio's calls that send the picture elsewhere end the clip, as the native
     // side does)
     var clipDone: ((String) -> Unit)? = null
+    /** The same, for what is said in the language it is read in. */
+    var clipSays: ((Saying) -> Unit)? = null
     @Volatile var clipStopped = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
@@ -50,14 +52,15 @@ class FakeEngine : Engine, Recorder {
     }
     override fun free() = free
     override fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate,
-                       done: (String) -> Unit): Clip {
+                       done: (Saying) -> Unit): Clip {
         clipStd = std
         clipWide = wide
         clipOsd = osd
         clipMic = mic
         clipBitrate = DvrEncoders.candidates(formats(), std, wide, bitrate).first().bitrate
         clipStopped = false
-        clipDone = done
+        clipSays = done
+        clipDone = { said -> done(Saying { said }) }
         return object : Clip {
             override fun stop() = endClip()
             override val stopping get() = clipStopped

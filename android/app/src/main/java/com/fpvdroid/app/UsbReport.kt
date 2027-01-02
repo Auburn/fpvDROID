@@ -12,7 +12,8 @@ import kotlin.math.floor
 /**
  * The head of the text file a USB check saves (the app's logs follow it, [AppLogs]): what came of it in [words], the
  * phone, what is plugged in, each rate's figures side by side and what happened when. For the user to read, and for
- * whoever gets it with a bug report: its first lines say which phone, and whether its USB link carries 40 MS/s.
+ * whoever gets it with a bug report: its first lines say which phone, and whether its USB link carries 40 MS/s. All of
+ * it is in English, [words] too ([Saying.english]), whatever the phone's language.
  */
 internal class UsbReport(private val words: String, private val rates: List<RateCheck>, private val events: List<UsbCheck.Event>) {
     fun write(context: Context, out: OutputStream) {

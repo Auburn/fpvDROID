@@ -66,8 +66,10 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
     var state = State.NO_ADAPTER
         private set
     /** A short sentence in plain words for the status line: what happened, and what to do if anything. */
-    var message = ""
+    var says = NOTHING
         private set
+    /** ... as it reads there; "" when there is nothing to say. */
+    val message: String get() = says.text(ctx)
     /**
      * What went wrong in the radio's own terms (a libusb error, a chip bring-up step), for the Signal tab and a
      * bug report: never on the status line. "" when there is nothing more to say than [message].
@@ -143,7 +145,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         giveUpAdapter()
         // quietly: nobody is listening any more, and start() begins from nothing
         state = State.NO_ADAPTER
-        message = ""
+        says = NOTHING
         cause = ""
         askedFor = null
         switchDeadline = 0
@@ -179,8 +181,8 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
     /** The adapter as Android lists it now, if one is plugged in: what is there, whatever a broadcast said. */
     private fun plugged(): UsbDevice? = usb.deviceList.values.firstOrNull { ours(it) }
 
-    private fun set(s: State, msg: String = "", why: String = "") {
-        if (s == state && msg == message && why == cause) return
+    private fun set(s: State, msg: Saying = NOTHING, why: String = "") {
+        if (s == state && msg.text(ctx) == message && why == cause) return
         // the picture kept for a reopen waits for the reopened radio's first frame: none is coming once the reopen
         // has ended any other way (the open failed, the adapter was unplugged meanwhile)
         if (holding && s != State.REOPENING) {
@@ -188,7 +190,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
             if (s != State.RUNNING) engine.holdPicture(0)
         }
         state = s
-        message = msg
+        says = msg
         cause = why
         events.onLinkChanged()
     }
@@ -204,7 +206,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
      * Find the adapter, ask for permission if it has none yet, and bring the radio up: as [State.OPENING], or as
      * [State.REOPENING] with the [note] that says why.
      */
-    private fun open(bringUp: State, note: String = "") {
+    private fun open(bringUp: State, note: Saying = NOTHING) {
         ui.removeCallbacks(retry)
         val d = plugged()
         if (d == null) {
@@ -230,7 +232,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         askedFor = null
         val c = usb.openDevice(d)
         if (c == null) {
-            failLater(ctx.getString(R.string.link_in_use))
+            failLater(saying(R.string.link_in_use))
             return
         }
         conn = c
@@ -242,7 +244,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         // bring-up cannot be interrupted from here, but pulling the plug ends it: say so if it drags on
         ui.postDelayed({
             if (gen == generation && opening)
-                set(state, ctx.getString(R.string.link_too_long) + " " + ctx.getString(R.string.link_replug))
+                set(state, andReplug(saying(R.string.link_too_long)))
         }, SLOW_OPEN_MS)
         val trySwitch = asksForUsb3() && switchRequests < MAX_SWITCH_REQUESTS
         worker.execute {
@@ -273,7 +275,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
             ui.post {
                 if (gen != generation) return@post   // unplugged meanwhile: the close queued behind us tidies up
                 when {
-                    err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
+                    err.isNotEmpty() -> failLater(saying(R.string.link_no_start), err)
                     else -> {
                         usb2 = slow
                         if (!slow) settings.usb3Chances = USB3_CHANCES
@@ -346,7 +348,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
     }
 
     /** Lost in the switch, and what plugging it in again will do. */
-    private fun sayLost() = set(State.FAILED, ctx.getString(when {
+    private fun sayLost() = set(State.FAILED, saying(when {
         !asksForUsb3() -> R.string.link_gone_after_switch_usb2_next
         settings.usbMode == UsbMode.USB3 -> R.string.link_gone_after_switch_usb3_set
         else -> R.string.link_gone_after_switch
@@ -385,22 +387,25 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
      * soon the first time, then every [RETRY_MS], and less often once it keeps failing (it never gives up: the cause
      * may be a loose plug).
      */
-    private fun failLater(msg: String, why: String = "") {
-        engine.log("link: $msg${if (why.isNotEmpty()) " ($why)" else ""} (failure ${failures + 1})")
+    private fun failLater(msg: Saying, why: String = "") {
+        engine.log("link: ${msg.english(ctx)}${if (why.isNotEmpty()) " ($why)" else ""} (failure ${failures + 1})")
         giveUpAdapter()
         failures++
         val persistent = failures >= PERSISTENT_FAILURES
-        set(State.WAITING, if (persistent) msg + " " + ctx.getString(R.string.link_replug) else msg, why)
+        set(State.WAITING, if (persistent) andReplug(msg) else msg, why)
         ui.removeCallbacks(retry)
         ui.postDelayed(retry, if (failures <= 1) FIRST_RETRY_MS else if (persistent) SLOW_RETRY_MS else RETRY_MS)
     }
 
     /** The same, but for what would only go wrong again: left until the adapter is plugged in again, or [retryNow]. */
-    private fun failForGood(msg: String, why: String) {
-        engine.log("link: $msg ($why) (not opened again)")
+    private fun failForGood(msg: Saying, why: String) {
+        engine.log("link: ${msg.english(ctx)} ($why) (not opened again)")
         giveUpAdapter()
         set(State.FAILED, msg, why)
     }
+
+    /** [msg], and the advice to plug the adapter in again. */
+    private fun andReplug(msg: Saying) = Saying { "${msg.text(it)} ${it.getString(R.string.link_replug)}" }
 
     /**
      * Stop using the adapter in hand. The connection closes after the native side has let go of its fd, and the
@@ -447,14 +452,14 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         when (status.stopped) {
             Stopped.WEDGED -> return reopenAfterWedge(status)
             Stopped.USB2_TOO_SLOW ->
-                return failForGood(ctx.getString(R.string.link_usb2_too_slow, status.usb2MBs.roundToInt()), status.fault)
+                return failForGood(saying(R.string.link_usb2_too_slow, status.usb2MBs.roundToInt()), status.fault)
             Stopped.OTHER, null -> if (status.rxState == "lost" && reopenAfterLoss(status)) return
         }
         val (msg, why) = when {
-            status.rxState == "lost" -> ctx.getString(R.string.link_not_answering) to status.fault
-            status.stopped != null -> ctx.getString(R.string.link_radio_stopped) to status.fault
-            !status.open -> ctx.getString(R.string.link_radio_stopped) to "closed under the app"   // nothing will come
-            now - banksMovedAt > STALL_MS -> ctx.getString(R.string.link_no_data) to "no samples for ${STALL_MS / 1000} s"
+            status.rxState == "lost" -> saying(R.string.link_not_answering) to status.fault
+            status.stopped != null -> saying(R.string.link_radio_stopped) to status.fault
+            !status.open -> saying(R.string.link_radio_stopped) to "closed under the app"   // nothing will come
+            now - banksMovedAt > STALL_MS -> saying(R.string.link_no_data) to "no samples for ${STALL_MS / 1000} s"
             else -> {
                 if (now - runningSince > HEALTHY_MS) failures = 0   // it has run well for a while: a clean slate
                 return
@@ -478,8 +483,8 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         val minutes = WEDGE_WINDOW_MS / 60000
         engine.log("link: the USB data path wedged ($n in $minutes min): opening the adapter again at once; " +
             status.rxError)
-        reopenAtOnce(if (n >= WEDGE_ADVICE_COUNT) ctx.resources.getQuantityString(R.plurals.link_froze_often, n, n, minutes)
-        else ctx.getString(R.string.link_froze))
+        reopenAtOnce(if (n < WEDGE_ADVICE_COUNT) saying(R.string.link_froze)
+        else Saying { it.resources.getQuantityString(R.plurals.link_froze_often, n, n, minutes) })
     }
 
     /**
@@ -507,7 +512,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         losses.addLast(now)
         engine.log("link: the adapter stopped answering while still plugged in (${losses.size} in " +
             "${WEDGE_WINDOW_MS / 60000} min): opening the adapter again at once; ${status.fault}")
-        reopenAtOnce(ctx.getString(R.string.link_not_answering))
+        reopenAtOnce(saying(R.string.link_not_answering))
         return true
     }
 
@@ -515,7 +520,7 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
      * Open the adapter again with no wait, as [State.REOPENING] with [note]. The last picture stays on screen, dimmed,
      * until the reopened radio's first frame, or until the reopen ends without one ([set]).
      */
-    private fun reopenAtOnce(note: String) {
+    private fun reopenAtOnce(note: Saying) {
         engine.holdPicture(HOLD_PICTURE_MS)
         holding = true
         giveUpAdapter()
@@ -592,5 +597,6 @@ class UsbLink(context: Context, private val engine: Engine, private val settings
         const val WEDGE_ADVICE_COUNT = 3    // wedges within WEDGE_WINDOW_MS before the note says what to try
         const val LOSS_REOPENS = 3          // reopens at once within WEDGE_WINDOW_MS for an adapter that stopped answering
         const val HOLD_PICTURE_MS = 6000    // a reopen takes ~3 s; the picture goes black if it takes longer than this
+        private val NOTHING = Saying { "" }
     }
 }

@@ -52,13 +52,13 @@ internal class SharedFolder(
             put(MediaColumns.RELATIVE_PATH, path)
             put(MediaColumns.IS_PENDING, 1)
         }
-        return NewFile(context, checkNotNull(context.contentResolver.insert(collection, values)) { context.getString(cannotCreate) })
+        return NewFile(context, context.contentResolver.insert(collection, values) ?: throw Trouble(context, cannotCreate))
     }
 
     inner class NewFile(private val context: Context, val uri: Uri) {
         fun publish() {
             val values = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
-            check(context.contentResolver.update(uri, values, null, null) == 1) { context.getString(cannotPublish) }
+            if (context.contentResolver.update(uri, values, null, null) != 1) throw Trouble(context, cannotPublish)
         }
 
         /** The file goes, whatever is in it. */

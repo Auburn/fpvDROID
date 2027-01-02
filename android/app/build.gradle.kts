@@ -56,6 +56,8 @@ android {
         }
     }
     buildFeatures { buildConfig = true }
+    // the languages Android 13 and newer offer in the app's system settings: one for each res/values-<language>/
+    androidResources { generateLocaleConfig = true }
     externalNativeBuild {
         cmake {
             path = file("../../native/CMakeLists.txt")

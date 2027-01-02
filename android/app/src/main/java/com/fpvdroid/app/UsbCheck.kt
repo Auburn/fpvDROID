@@ -101,7 +101,7 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         private var goneAt: Long? = null             // the link gave up
         private var wasUp = false                    // there has been a radio
         private var hot = false                      // Android called the phone hot meanwhile
-        private var trouble: Pair<UsbLink.State, String>? = null   // what was last wrong with the link, and in words
+        private var trouble: Pair<UsbLink.State, Saying>? = null   // what was last wrong with the link, and in words
 
         fun begin() {
             beginRate()
@@ -122,7 +122,7 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         fun radioUp() {
             if (link().usb2) {
                 say("the adapter: on USB 2")
-                trouble = UsbLink.State.RUNNING to context.getString(
+                trouble = UsbLink.State.RUNNING to saying(
                     if (settings.usbMode == UsbMode.USB2) R.string.usb_check_usb2_set else R.string.usb_check_usb2)
                 return finish()
             }
@@ -136,12 +136,17 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         fun linkChanged() {
             val l = link()
             rate.lost(unplugged = l.state == UsbLink.State.NO_ADAPTER)
-            say(listOf("the adapter: " + l.state.name.lowercase(Locale.US).replace('_', ' '), l.message, l.cause)
+            say(listOf("the adapter: " + l.state.name.lowercase(Locale.US).replace('_', ' '), l.says.english(context), l.cause)
                 .filter { it.isNotEmpty() }.joinToString("; "))
-            if (l.state in TROUBLE) trouble = l.state to StatusWords(context).link(l).let {
-                if (l.state == UsbLink.State.DENIED) "${it.headline}. ${it.detail}" else it.detail
-            } else if (trouble?.first == UsbLink.State.PERMISSION) trouble = null   // (answered)
+            if (l.state in TROUBLE) trouble = l.state to wrong(l.state, l.says)
+            else if (trouble?.first == UsbLink.State.PERMISSION) trouble = null   // (answered)
             goneAt = if (l.state in GIVEN_UP) now() else null
+        }
+
+        /** What is wrong in [state], as the status line has it. */
+        private fun wrong(state: UsbLink.State, says: Saying) = Saying { ctx ->
+            val status = StatusWords(ctx).link(state, says)
+            if (state == UsbLink.State.DENIED) "${status.headline}. ${status.detail}" else status.detail
         }
 
         fun note(st: RadioStatus) {
@@ -179,41 +184,45 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
             rates += rate.result(until)
             run = null
             engine.log("usbtest: all done: " + rates.flatMap { it.parts }.joinToString(" | ") { it.json })
-            if (wasUp) save(UsbVerdict(context.resources, rates, hot, settings.diversity == Diversity.COMBINE, linkNow()).words(), rates)
-            else save(withoutRadio(), emptyList())
+            if (wasUp) {
+                val combine = settings.diversity == Diversity.COMBINE
+                val link = linkNow()
+                save(Saying { UsbVerdict(it.resources, rates, hot, combine, link?.text(it)).words() }, rates)
+            } else save(withoutRadio(), emptyList())
             over()
         }
 
         /** What is wrong with the link as the check ends, if anything is. */
-        private fun linkNow(): String? = when (link().state) {
-            UsbLink.State.NO_ADAPTER -> context.getString(R.string.usb_check_gone)
+        private fun linkNow(): Saying? = when (link().state) {
+            UsbLink.State.NO_ADAPTER -> saying(R.string.usb_check_gone)
             trouble?.first -> trouble?.second
             else -> null
         }
 
         /** There was no radio at all: what the link said, or what is plugged in instead of an adapter. */
-        private fun withoutRadio(): String {
+        private fun withoutRadio(): Saying {
             val other = if (link().state == UsbLink.State.NO_ADAPTER) UsbReport.others(context).firstOrNull() else null
-            return if (other != null) context.getString(R.string.usb_check_unknown, other)
-            else trouble?.second ?: context.getString(R.string.usb_check_no_start, (RateRun.NO_DATA_MS / 1000).toInt())
+            return if (other != null) saying(R.string.usb_check_unknown, other)
+            else trouble?.second ?: saying(R.string.usb_check_no_start, (RateRun.NO_DATA_MS / 1000).toInt())
         }
 
-        private fun save(words: String, rates: List<RateCheck>) {
+        private fun save(words: Saying, rates: List<RateCheck>) {
             state = UsbCheckState.Saving
             val name = "fpvdroid-usb-check-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
             val soFar = events.toList()
             val t = now() - startedAt
             offUi.run<UsbCheckState>("USB check save", {
-                val report = UsbReport(words, rates, soFar + Event(t, "phone: ${phone.text()}"))
+                val report = UsbReport(words.english(context), rates, soFar + Event(t, "phone: ${phone.text()}"))
                 DevFolder.get(context).put(name, "text/plain") { out ->
                     report.write(context, out)
                     AppLogs.write(context, settings, logFile, out)
                 }
                 engine.log("usbtest: saved as $name")
-                UsbCheckState.Saved(words, name)
+                UsbCheckState.Saved(words.text(context), name)
             }, { e ->
                 engine.log("usbtest: not saved ($e)")
-                UsbCheckState.Failed(words + " " + context.getString(R.string.dev_capture_not_saved, e.message ?: e.toString()))
+                val notSaved = saying(R.string.dev_capture_not_saved, e.inWords())
+                UsbCheckState.Failed("${words.text(context)} ${notSaved.text(context)}")
             }) { state = it }
         }
     }
