@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.os.SystemClock
 import android.view.View
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
@@ -436,14 +437,22 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
         settle()
         assertEquals(State.WAITING, link.state)
         openDevOptions()
+        val begun = SystemClock.elapsedRealtime()
+        fun at() = SystemClock.elapsedRealtime() - begun
         start()
         assertEquals("40 MS/s: waiting for the adapter", words)
-        advance(RateRun.NO_DATA_MS - 6000)
+        // the tries are 10 s apart by now: the next one to begin is held, past the time the check would end at
+        advance(RateRun.NO_DATA_MS - 11_000)
+        assertEquals(State.WAITING, link.state)
         fake.hold()
-        advanceHeld(12_000)
+        waitUntil("another try") { if (link.state != State.OPENING) advanceHeld(250); link.state == State.OPENING }
+        assertTrue("begun in time: ${at()} ms", at() < RateRun.NO_DATA_MS)
+        advanceHeld(RateRun.NO_DATA_MS + RateRun.OPEN_MS - 1000 - at())
         assertEquals(State.OPENING, link.state)
-        assertFalse("that try is waited for", words.contains("\nSaved "))
-        advanceHeld(RateRun.OPEN_MS)
+        assertEquals("that try is waited for", "40 MS/s: waiting for the adapter", words)   // (nor is a report being saved)
+        advanceHeld(2000)
+        assertEquals(State.OPENING, link.state)
+        assertFalse("but not for ever", words.endsWith(": waiting for the adapter"))
         waitUntil("the report saved") { looper.idleFor(Duration.ofMillis(50)); words.contains("\nSaved ") }
         assertTrue(said, said.startsWith(str(R.string.link_no_start)))
         fake.release()
