@@ -152,6 +152,8 @@ class Settings(private val prefs: SharedPreferences) {
     var gainAuto by pref("gain_auto", true)                  // the gain left to the radio (native/radio/gain_control.h)
     var gainDb by pref("gain_db", 30f)                       // when it is not: 0..GAIN_MAX
     var captureButton by pref("capture_button", false)       // the IQ capture's button over the full-screen picture
+    /** The field lines a strip of the analog picture holds on its way to the screen: one of [StripTest.SIZES]. */
+    var stripRows by pref("strip_rows", StripTest.DEFAULT_ROWS)
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels

@@ -49,10 +49,24 @@ struct LatencyTail {
   float median = 0, p95 = 0, p99 = 0, worst = 0;
 };
 
+// Every window's samples since the last LatencyMeter::take_bench(), for a test of some seconds (the Signal tab's strip
+// test, StripTest.kt), where the windows' medians would hide the strips that come late: each picture's top and bottom
+// line and each part, taken -> handed over (ms); the render thread's and swap's times (ms); and the presents.
+struct LatencyBench {
+  static constexpr size_t kMost = 200000;  // samples of a kind kept (some 400 s of 480 parts a second)
+  std::vector<float> top, bottom, parts, render, swap;
+  double seconds = 0;
+  int presents = 0, shown = 0, dropped = 0, unknown = 0;
+  // ... and those of a later stretch after them
+  void add(const LatencyBench &later);
+};
+
 // The window as JSON for the app (RadioStatus.kt reads it: PictureDelay), and with the parts of the windows since the
 // last such line as a line for the log.
 std::string latency_json(const LatencyStats &s);
 std::string latency_log(const LatencyStats &s, const LatencyTail &tail);
+// A bench as JSON for the strip test (StripTest.kt reads it), with the display as it is now. Reorders its samples.
+std::string bench_json(LatencyBench &b, float refresh_hz, bool front);
 
 // The lines of the picture that are new to the screen, by when the adapter took them (steady clock, s; 0: not known).
 struct NewLines {
@@ -95,6 +109,8 @@ public:
   LatencyStats take(double now, float refresh_hz = 0, bool front = false);
   // ... and every part of the windows taken since the last call.
   LatencyTail take_tail();
+  // ... and every sample of them since the last call (LatencyBench).
+  LatencyBench take_bench();
   // Forget the presents waiting for a display time (a new window surface).
   void forget();
 
@@ -116,6 +132,7 @@ private:
   Samples _handed, _displayed, _expected;
   std::vector<float> _to_screen, _render, _swap;
   std::vector<float> _tail;  // take_tail's
+  LatencyBench _bench;       // take_bench's
   int _presents = 0, _shown = 0, _dropped = 0, _unknown = 0;
   double _t0 = 0;
 };

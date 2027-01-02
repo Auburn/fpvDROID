@@ -74,6 +74,13 @@ interface Engine {
      */
     fun latency(): String = "{}"
     /**
+     * ... and every strip's delay since the last call, as JSON (native/render/latency.h: bench_json), for the strip
+     * test ([StripTest]). "{}": nothing measured.
+     */
+    fun latencyBench(): String = "{}"
+    /** The field lines a strip of the analog picture holds (32 unless Strip size or the strip test sets another), from its next line. */
+    fun setStripRows(rows: Int) {}
+    /**
      * How many times the picture has come up on screen or gone (to the colour bars): odd while there is one. The
      * DVR reads it as a [PictureFeed].
      */
@@ -195,6 +202,8 @@ object Native : Engine {
         noiseFilter: Boolean, weakSignal: Boolean,
     )
     external override fun latency(): String
+    external override fun latencyBench(): String
+    external override fun setStripRows(rows: Int)
     external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)
     override fun setView(view: ViewOpts) {

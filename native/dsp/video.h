@@ -234,6 +234,10 @@ static_assert(std::atomic<PictureOpts>::is_always_lock_free);  // (one byte or t
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
 // 9 PAL.
 constexpr int kStripRows = 32;
+// ... as the decoders take it now: kStripRows, unless the Signal tab's strip test (StripTest.kt) has set another
+// for the while it runs. Takes effect at the decoder's next line; kept within 8 to 128.
+int strip_rows();
+void set_strip_rows(int rows);
 
 class AnalogDecoder;
 class ChannelFilter;

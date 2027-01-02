@@ -10,7 +10,8 @@ internal class CaptureAction(val label: Int, val press: (() -> Unit)?)
 
 /**
  * The foot of the Signal tab, on [page]: a Developer options button with the build's version beside it. The button
- * shows or hides the rows under it: the USB check (Start), an IQ capture (how long, whether again and again until
+ * shows or hides the rows under it: the USB check (Start), the strip size test ([StripTest]: Start), the strip size
+ * the picture goes up in (8, 16, 32 or 64 lines: [Settings.stripRows]), an IQ capture (how long, whether again and again until
  * stopped, then Capture, and whether that button is over the full-screen picture too: [overPicture]), Save logs, and the
  * folder they are all saved to (Open). What they do is the listener's ([MenuView.Listener]: the activity's [UsbCheck] and
  * [DevTools]); what has become of it comes back in [render].
@@ -25,9 +26,17 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
     private val toggle = PillButton(ctx, res.getString(R.string.dev_options)).apply { setOnClickListener { flip() } }
     private val usbButton = PillButton(ctx, res.getString(R.string.usb_check_start)).apply { setOnClickListener { on.onUsbCheck() } }
     private val usbRow = SettingRow(ctx, res.getString(R.string.usb_check), res.getString(R.string.usb_check_detail), usbButton)
+    private val stripButton = PillButton(ctx, res.getString(R.string.usb_check_start)).apply { setOnClickListener { on.onStripTest() } }
+    private val stripRow = SettingRow(ctx, res.getString(R.string.strip_test), res.getString(R.string.strip_test_detail), stripButton)
+    private val stripSizeRow = SettingRow(ctx, res.getString(R.string.strip_size), res.getString(R.string.strip_size_detail),
+        Segmented(ctx, StripTest.SIZES.map { it.toString() }, StripTest.SIZES.indexOf(s.stripRows).coerceAtLeast(0)) { i ->
+            s.stripRows = StripTest.SIZES[i]
+            on.onStripRows()
+        }.sized(toggle.dpi(184f)))
     // the last state given ([render]), drawn while the rows are open
     private var shown = DevState()
     private var usb: UsbCheckState = UsbCheckState.Idle
+    private var strip: StripTestState = StripTestState.Idle
     private val lengthRow = SettingRow(ctx, res.getString(R.string.dev_capture_length), lengthWords(),
         Segmented(ctx, LENGTHS_S.map { res.getString(R.string.length_s, it.roundToInt()) }, LENGTHS_S.indexOf(seconds)) { i ->
             seconds = LENGTHS_S[i]
@@ -48,7 +57,7 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         PillButton(ctx, res.getString(R.string.dev_open)).apply { setOnClickListener { on.onOpenDevFolder() } })
     // under the button: a gap, then the rows, each after a line
     private val rows: List<View> = listOf(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(-1, toggle.dpi(8f)) },
-        divider(ctx), usbRow, divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx),
+        divider(ctx), usbRow, divider(ctx), stripRow, divider(ctx), stripSizeRow, divider(ctx), lengthRow, divider(ctx), againRow, divider(ctx), captureRow, divider(ctx),
         overPictureRow, divider(ctx), logsRow, divider(ctx), folderRow)
 
     init {
@@ -127,10 +136,11 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         return st.series?.let { res.getString(R.string.dev_capture_nth, it.nth, words) } ?: words
     }
 
-    fun render(st: DevState, check: UsbCheckState) {
-        if (st == shown && check == usb) return
+    fun render(st: DevState, check: UsbCheckState, stripTest: StripTestState) {
+        if (st == shown && check == usb && stripTest == strip) return
         shown = st
         usb = check
+        strip = stripTest
         if (open) draw()
     }
 
@@ -155,6 +165,16 @@ internal class DevOptions(page: LinearLayout, private val s: Settings, private v
         })
         usbButton.say(res.getString(if (u.checking) R.string.dev_capture_stop else R.string.usb_check_start))
         usbButton.isEnabled = u.checking || u != UsbCheckState.Saving && !st.capturing
+        // (it runs with the menu closed: opening it stops the test, so its button is seen only before and after)
+        val sp = strip
+        stripRow.detailView.say(when (sp) {
+            StripTestState.Idle -> res.getString(R.string.strip_test_detail)
+            is StripTestState.Running -> res.getString(R.string.strip_test_progress, sp.rows, sp.nth, sp.of, sp.doneS, sp.totalS)
+            StripTestState.Saving -> res.getString(R.string.dev_saving)
+            is StripTestState.Saved -> sp.words + "\n" + res.getString(R.string.dev_logs_saved, sp.name, DevFolder.PATH)
+            is StripTestState.Failed -> sp.why
+        })
+        stripButton.isEnabled = sp != StripTestState.Saving && !u.checking && !st.capturing
         val l = st.logs
         logsRow.detailView.say(when (l) {
             LogsState.Idle -> res.getString(R.string.dev_logs_detail)

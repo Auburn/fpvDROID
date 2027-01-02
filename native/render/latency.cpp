@@ -87,6 +87,8 @@ LatencyStats LatencyMeter::take(double now, float refresh_hz, bool front) {
   s.dropped = _dropped;
   s.unknown = _unknown;
   _tail.insert(_tail.end(), _handed.parts.begin(), _handed.parts.end());
+  _bench.add({_handed.top, _handed.bottom, _handed.parts, _render, _swap, s.seconds, _presents, _shown, _dropped,
+              _unknown});
   s.handed = _handed.take();
   s.displayed = _displayed.take();
   s.expected = _expected.take();
@@ -105,6 +107,29 @@ LatencyTail LatencyMeter::take_tail() {
                 quantile(_tail, 1)};
   _tail.clear();
   return t;
+}
+
+LatencyBench LatencyMeter::take_bench() {
+  LatencyBench b;
+  std::swap(b, _bench);
+  return b;
+}
+
+void LatencyBench::add(const LatencyBench &later) {
+  const auto append = [](std::vector<float> &to, const std::vector<float> &from) {
+    const size_t room = kMost - std::min(kMost, to.size());
+    to.insert(to.end(), from.begin(), from.begin() + static_cast<std::ptrdiff_t>(std::min(from.size(), room)));
+  };
+  append(top, later.top);
+  append(bottom, later.bottom);
+  append(parts, later.parts);
+  append(render, later.render);
+  append(swap, later.swap);
+  seconds += later.seconds;
+  presents += later.presents;
+  shown += later.shown;
+  dropped += later.dropped;
+  unknown += later.unknown;
 }
 
 void LatencyMeter::forget() {
@@ -137,6 +162,21 @@ std::string latency_log(const LatencyStats &s, const LatencyTail &tail) {
                 s.dropped, s.unknown, s.refresh_hz, s.handed.top, s.handed.bottom, s.displayed.top, s.displayed.bottom,
                 s.displayed.slow, s.expected.top, s.expected.bottom, s.to_screen, s.render, s.swap, tail.parts, tail.median, tail.p95, tail.p99, tail.worst);
   return b;
+}
+
+std::string bench_json(LatencyBench &b, float refresh_hz, bool front) {
+  char t[900];
+  std::snprintf(t, sizeof t,
+                "{\"seconds\":%.1f,\"presents\":%d,\"shown\":%d,\"replaced\":%d,\"unknown\":%d,\"pictures\":%zu,"
+                "\"top_ms\":%.2f,\"top_p95_ms\":%.2f,\"bottom_ms\":%.2f,\"parts\":%zu,\"part_ms\":%.2f,"
+                "\"part_p95_ms\":%.2f,\"part_p99_ms\":%.2f,\"part_worst_ms\":%.2f,\"render_ms\":%.2f,"
+                "\"render_p95_ms\":%.2f,\"swap_ms\":%.2f,\"swap_p95_ms\":%.2f,\"refresh_hz\":%.1f,\"front\":%s}",
+                b.seconds, b.presents, b.shown, b.dropped, b.unknown, b.top.size(), quantile(b.top, 0.5),
+                quantile(b.top, 0.95), quantile(b.bottom, 0.5), b.parts.size(), quantile(b.parts, 0.5),
+                quantile(b.parts, 0.95), quantile(b.parts, 0.99), quantile(b.parts, 1), quantile(b.render, 0.5),
+                quantile(b.render, 0.95), quantile(b.swap, 0.5), quantile(b.swap, 0.95), refresh_hz,
+                front ? "true" : "false");
+  return t;
 }
 
 }  // namespace kp

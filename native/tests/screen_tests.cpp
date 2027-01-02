@@ -134,6 +134,42 @@ static void strips_that_come_late_are_seen() {
                                 "worst 60.0)") != std::string::npos);
 }
 
+// The strip test's bench: every sample of the windows since it was last taken, not their medians, so that the strips
+// that come late show in its 95th percentile however the seconds fell; and the presents of all of them.
+static void the_bench_keeps_every_strip_of_its_windows() {
+  LatencyMeter m;
+  for (int second = 0; second < 4; second++) {
+    const double t0 = 10 + second;
+    for (int i = 0; i < 100; i++) {
+      const double t = t0 + i / 100.0;
+      // one second in four with every strip 20 ms late: a median of the windows would say 2 ms throughout
+      const double late = second == 2 ? 0.020 : 0.002;
+      NewLines lines{.parts = {{t - late, 1.0f}}};
+      if (i % 10 == 0) lines.top_t = t - late;
+      m.presented({.t = t, .posted = t - 0.001, .swap_ms = 0.5f}, lines);
+    }
+    m.take(t0 + 1, 120, true);
+  }
+  LatencyBench b = m.take_bench();
+  CHECK(b.parts.size() == 400 && b.top.size() == 40 && b.presents == 400 && near(b.seconds, 4.0));
+  const std::string json = bench_json(b, 120, true);
+  CHECK(json.find("\"presents\":400,") != std::string::npos);
+  CHECK(json.find("\"pictures\":40,\"top_ms\":2.00,\"top_p95_ms\":20.00,") != std::string::npos);
+  CHECK(json.find("\"parts\":400,\"part_ms\":2.00,\"part_p95_ms\":20.00,") != std::string::npos);
+  CHECK(json.find("\"render_ms\":1.00,") != std::string::npos && json.find("\"swap_ms\":0.50,") != std::string::npos);
+  CHECK(json.find("\"refresh_hz\":120.0,\"front\":true}") != std::string::npos);
+  if (g_failed) std::fprintf(stderr, "  %s\n", json.c_str());
+  // taken: the next bench starts empty
+  CHECK(m.take_bench().parts.empty());
+  // a long test keeps no more than kMost of a kind
+  LatencyBench big;
+  LatencyBench more;
+  more.parts.assign(LatencyBench::kMost - 10, 1.f);
+  big.add(more);
+  big.add(more);
+  CHECK(big.parts.size() == LatencyBench::kMost);
+}
+
 // The window as the app reads it (the keys are RadioStatus.kt's PictureDelay), and as the log has it. Front-buffer
 // drawing: two presents a second apart, each drawn 10 ms after its top line was taken and 6 ms after its bottom one,
 // expected on the display 4 ms on; the display gives no times.
@@ -418,6 +454,7 @@ int main() {
   replaced_presents_go_up_with_the_next();
   strips_that_come_late_are_seen();
   the_window_for_the_app_and_the_log();
+  the_bench_keeps_every_strip_of_its_windows();
   std::fprintf(stderr, "kp_screen_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

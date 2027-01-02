@@ -250,6 +250,18 @@
     <string name="dev_options_hide">Hide developer options</string>
     <!-- beside the button: the app's version and the commit it was built from: "fpvDROID 1.1.0 · 0327da54" -->
     <string name="app_version" translatable="false">fpvDROID %1$s · %2$s</string>
+    <string name="strip_test">Strip size test</string>
+    <string name="strip_test_detail">Tries the analog picture in strips of 8, 16, 32 and 64 lines for two and a half minutes, with the menu closed, and saves which reached the screen soonest. Tune to an analog VTX and turn Vsync off first. Opening the menu stops it</string>
+    <string name="strip_size">Strip size</string>
+    <string name="strip_size_detail">Field lines of analog picture sent to the screen at a time with Vsync off. Fewer put each line up sooner, if the phone keeps up: the strip size test says which is soonest here</string>
+    <string name="strip_test_progress">Strips of %1$d lines (%2$d of %3$d): %4$d of %5$d s</string>
+    <string name="strip_test_toast">Strip size test: two and a half minutes. Keep the picture on screen; opening the menu stops it</string>
+    <string name="strip_test_no_picture">There is no analog picture to measure: tune to an analog VTX first.</string>
+    <string name="strip_test_analog">Analog only: HDZero goes up in strips of its own.</string>
+    <string name="strip_test_vsync">Turn Vsync off first: with it the picture goes up whole, not in strips.</string>
+    <string name="strip_test_menu">Stopped: the menu came up over the picture.</string>
+    <string name="strip_test_left">Stopped: the app left the screen.</string>
+    <string name="strip_test_gone">Stopped: the adapter went away.</string>
     <string name="usb_check">USB check</string>
     <string name="usb_check_detail">Tests the USB link for two minutes, at 40 and then 20 MS/s, and saves a report to send with a bug report. Turn the VTX on first</string>
     <!-- the button (while the check runs it says Stop) -->
