@@ -5,8 +5,8 @@
 # main on the releases page.
 #
 # The Mac's job may fail, and the run is a good one all the same; the job still ends red, with what went wrong on the run's
-# page. But GitHub does not always have a Mac free (2026-12-26: none within 15 minutes): it then cancels the job, and that
-# does fail the run. The releases get the other systems' packages all the same (desktop-release.yml).
+# page. But GitHub does not always have a Mac free: after about 15 minutes without one it cancels the job, and that does
+# fail the run. The releases get the other systems' packages all the same (desktop-release.yml).
 name: desktop-app
 
 on:
@@ -35,8 +35,10 @@ jobs:
           # older C library than the one they were built on.
           - name: linux-x64
             os: ubuntu-24.04
-          - name: macos-universal  # (tested as what the runner is, arm64; the job below has an Intel Mac)
-            os: macos-15
+          # Built for both kinds of Mac, and tested as what the runner is: Intel. Of those with Apple's chip GitHub has too
+          # few (2026-12-26 to 2027-01-02: one for 18 of 162 jobs), so nothing here runs that half of the package.
+          - name: macos-universal
+            os: macos-15-intel
             may_fail: true
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -67,9 +69,32 @@ jobs:
             libegl-mesa0 libgl1-mesa-dri ffmpeg \
             xvfb
       # With it recorder_tests makes clips with the Mac's encoder and looks at them; without it that test skips itself.
+      # Homebrew has none ready made for an Intel Mac any more. So from its source, and only what reads such a clip; kept
+      # from one run to the next (after a change to how it is built: another number at the key's end).
+      - name: ffmpeg kept
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-9.1-${{ runner.os }}-${{ runner.arch }}-1
       - name: ffmpeg
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          if [ ! -x ~/ffmpeg/bin/ffmpeg ] || [ ! -x ~/ffmpeg/bin/ffprobe ]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+            echo "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433  ffmpeg.tar.xz" | shasum -a 256 -c -
+            tar -xf ffmpeg.tar.xz
+            cd ffmpeg-9.1
+            ./configure --prefix="$HOME/ffmpeg" --disable-autodetect --disable-x86asm --disable-doc --disable-debug \
+              --disable-ffplay --disable-network --disable-everything --enable-protocol=file,pipe --enable-demuxer=mov \
+              --enable-decoder=h264,hevc --enable-parser=h264,hevc --enable-encoder=rawvideo \
+              --enable-muxer=rawvideo,md5 --enable-filter=scale,format,null
+            make -j "$(sysctl -n hw.ncpu)" install > make.log 2>&1 || { tail -40 make.log; exit 1; }
+          fi
+          echo "$HOME/ffmpeg/bin" >> "$GITHUB_PATH"
       - name: Build
         id: build
         run: bash scripts/build-desktop-app.sh build 2>&1 | tee build.log
@@ -122,22 +147,3 @@ jobs:
               grep -E 'error:|Error|FAILED|\*\*\*|checks failed|build-desktop-app:' | head -80 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-  # The Mac package on an Intel Mac: that it is for one, and starts. (The decoders are tested on one by desktop.yml.)
-  intel-mac:
-    needs: app
-    if: ${{ !cancelled() }}
-    runs-on: macos-15-intel
-    continue-on-error: true  # (as the Mac's job above; and there is no package where that one failed)
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: fpvdroid-macos-universal
-      - name: Start
-        run: |
-          hdiutil attach -nobrowse -readonly -mountpoint "$PWD/image" fpvdroid-macos-universal.dmg
-          lipo -archs image/fpvDROID.app/Contents/MacOS/fpvdroid
-          codesign --verify --strict --verbose=2 image/fpvDROID.app
-          image/fpvDROID.app/Contents/MacOS/fpvdroid --version
-          hdiutil detach image
