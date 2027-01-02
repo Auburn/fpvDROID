@@ -59,7 +59,7 @@ private class PhoneDevFolder(private val context: Context) : DevFolder {
     override fun create(name: String, mime: String): DevFolder.NewFile {
         val shared = DevFolder.SHARED.create(context, name, mime)
         val open = try {
-            checkNotNull(context.contentResolver.openFileDescriptor(shared.uri, "w")) { context.getString(R.string.dev_cannot_create) }
+            context.contentResolver.openFileDescriptor(shared.uri, "w") ?: throw Trouble(context, R.string.dev_cannot_create)
         } catch (e: Exception) {
             shared.discard()
             throw e

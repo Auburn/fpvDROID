@@ -124,18 +124,20 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Settings(this)
-        dvr = DvrControl(engine, Recorder.get(this), settings, ui, finished = { result ->
+        dvr = DvrControl(this, engine, Recorder.get(this), settings, ui, finished = { result ->
             if (foreground) {
-                toast(result)
+                toast(result.text(this))
                 refresh()
             }
-        }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
+        }, refused = { why -> toast(why.text(this)) },
             encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { clips, free -> menu.setDvrClips(clips, free) },
             oldestDeleted = { gone, keepGb ->
-                val said = resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
-                    sizeWords(resources, gone.bytes), getString(R.string.dvr_keep_gb, keepGb))
-                engine.log("DVR: $said")
-                if (foreground) toast(said)
+                val said = Saying {
+                    it.resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
+                        sizeWords(it.resources, gone.bytes), it.getString(R.string.dvr_keep_gb, keepGb))
+                }
+                engine.log("DVR: ${said.english(this)}")
+                if (foreground) toast(said.text(this))
             })
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
@@ -643,7 +645,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         return Spectrum.parse(engine.spectrum(lo * 1e6, hi * 1e6))
     }
 
-    private fun linkState(): MenuState = words.link(link).let { st ->
+    private fun linkState(): MenuState = words.link(link.state, link.says).let { st ->
         // trouble: the Signal tab says it again, with the radio's own words for what went wrong (the status line
         // keeps to plain words, and a small screen may cut even those short)
         if (st.tone == Tone.WARN || st.tone == Tone.ERROR)

@@ -304,10 +304,12 @@ USB data" goes by the same rule (`desktop/app/usb_loss.h`).
 
 `.github/workflows/desktop-app.yml` builds, tests and packs the app on all three systems, on every pull request and push to
 `main`. The packages are at the foot of the run's page, and a picture of the app's window (`window-...`). GitHub does not
-always have a Mac free, and then the Mac jobs are cancelled and the run counts as failed. Look at them before a release:
-without them it has no Mac package until they have been run again.
+always have a Mac free, and then the Mac's job is cancelled and the run counts as failed. Look at it before a release:
+without it there is no Mac package until it has been run again.
 
-The Mac package is universal: one program with the code for Apple silicon and for Intel in it.
+The Mac package is universal: one program with the code for Apple silicon and for Intel in it. It is built and tested on an
+Intel Mac, as GitHub has too few of the others: nothing there runs the Apple silicon half. Start that one on such a Mac before
+a release.
 
 A release is made as [development.md](development.md#releases) says. `android.yml` drafts it, and
 `.github/workflows/desktop-release.yml` adds the desktop packages to the draft, and to the main pre-release, once both builds of

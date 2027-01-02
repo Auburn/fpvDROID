@@ -2074,8 +2074,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu; `SpectrumPage`,
   `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own), `UsbCheck` (the USB
   check; how each rate did: `RateCheck`, that in words: `UsbVerdict`, its file: `UsbReport`),
-  `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
-  status and the Signal tab's figures in that text),
+  `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `Saying` (what of it
+  goes into the log or a report too, in English there), `StatusWords` (the status and the Signal tab's figures in that
+  text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
   `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` + `DvrSound` (the encoders and the MP4), `DvrPage`
   (its tab), `MicSwitch` (the microphone's permission), `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup`
