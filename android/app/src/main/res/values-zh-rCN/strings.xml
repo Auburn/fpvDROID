@@ -37,14 +37,14 @@
     <string name="scan_progress">正在扫描 %1$d / %2$d</string>
     <string name="scan_found_nothing">所有频道均未发现图传信号</string>
     <string name="scan_hint">扫描所有频道，查找图传信号</string>
-    <string name="channel_best_adapter">当前网卡最佳</string>
+    <string name="channel_best_adapter">最适合当前网卡</string>
     <string name="channel_best">最佳</string>
     <string name="channel_taken">Wi-Fi 或数字图传</string>
     <string name="channel_sweep_hint">请在频谱页扫频，同时检查 Wi-Fi 和 DJI</string>
-    <string name="channel_on_air">%1$s：%2$s 正在使用</string>
+    <string name="channel_on_air">%1$s：%2$s 正在占用</string>
     <string name="channel_on_air_idle">%1$s：检测到 %2$s，当前空闲</string>
-    <string name="channel_clock_line">%1$s：接近网卡在 %2$d MHz 的自有时钟信号</string>
-    <string name="channel_clock_line_hdzero">%1$s：网卡在 %2$d MHz 的自有时钟信号位于该图传信号内</string>
+    <string name="channel_clock_line">%1$s：接近网卡在 %2$d MHz 的自身时钟信号</string>
+    <string name="channel_clock_line_hdzero">%1$s：网卡在 %2$d MHz 的自身时钟信号位于该图传信号内</string>
     <string name="channel_blind_spot">%1$s：接收盲区位于画面内</string>
     <string name="channel_blind_spot_hdzero">%1$s：接收盲区位于 HDZero 信号内</string>
 
@@ -181,7 +181,7 @@
     </plurals>
     <string name="usb_check_hot">手机温度过高：请冷却后重新检查。</string>
     <string name="usb_check_gone">网卡断开且未重新连接。请拔下后重新插入。</string>
-    <string name="usb_check_unknown">fpvDROID 不认识当前插入的 USB 设备（%1$s）。如果它是 RTL8812BU 网卡，请发送此报告。</string>
+    <string name="usb_check_unknown">fpvDROID 无法识别当前插入的 USB 设备（%1$s）。如果它是 RTL8812BU 网卡，请发送此报告。</string>
     <string name="usb_check_no_start">网卡在 %1$d 秒内未启动。</string>
     <string name="usb_check_usb2">链路为 USB 2，无法承载 40 或 20 MS/s。请拔下网卡再重新插入。如果仍为 USB 2，说明手机、OTG 转接头、数据线或集线器不支持 USB 3。</string>
     <string name="usb_check_usb2_set">USB 模式已设为 USB 2，无法承载 40 或 20 MS/s。请改为自动，然后拔下网卡并重新插入。</string>
@@ -189,7 +189,7 @@
     <string name="dev_capture_length">IQ 采样时长</string>
     <string name="dev_capture_length_detail">约 %1$s（%2$d MS/s，双天线，打包前）</string>
     <string name="dev_capture_again">重复采样</string>
-    <string name="dev_capture_again_detail">逐次采样，直到停止。每次保存完成 %1$d 秒后开始下一次</string>
+    <string name="dev_capture_again_detail">逐次采样，直到停止。每次保存完成后 %1$d 秒开始下一次</string>
     <string name="dev_capture">IQ 采样</string>
     <string name="dev_capture_detail">将当前频道的原始采样和应用日志打包为 ZIP 文件，供 kp_replay 回放</string>
     <string name="info_iq">IQ\n%1$s</string>
@@ -221,12 +221,12 @@
     <string name="dev_logs_failed">保存失败：%1$s</string>
     <string name="dev_files">已保存的文件</string>
     <string name="dev_open">打开</string>
-    <string name="dev_no_folder_app">此手机上没有可显示文件夹的应用。文件位于 %1$s。</string>
+    <string name="dev_no_folder_app">此手机上没有可打开文件夹的应用。文件位于 %1$s。</string>
 
     <string name="picker_channels">频道</string>
     <string name="sweep">扫频</string>
     <string name="sweep_running">扫频中</string>
-    <string name="spectrum_no_radio">接收器启动后可查看频谱</string>
+    <string name="spectrum_no_radio">接收机启动后可查看频谱</string>
     <string name="spectrum_sweeping">正在扫频…</string>
     <string name="spectrum_hint">点击“扫频”查看频段</string>
     <string name="spectrum_analog_only">仅支持显示模拟图传和 HDZero 图传画面</string>
@@ -288,7 +288,7 @@
     <string name="length_s">%1$d 秒</string>
     <string name="length_min_s">%1$d 分 %2$d 秒</string>
     <string name="length_h_min">%1$d 小时 %2$d 分</string>
-    <string name="dvr_no_folder_app">此手机上没有可显示文件夹的应用。录像位于 %1$s。</string>
+    <string name="dvr_no_folder_app">此手机上没有可打开文件夹的应用。录像位于 %1$s。</string>
     <string name="dvr_bitrate_title">录像码率</string>
     <string name="dvr_bitrate_custom_title">录像码率（Mb/s）</string>
     <string name="dvr_bitrate_field">码率（Mb/s）</string>
@@ -302,7 +302,7 @@
     <string name="dvr_cut_short">录像：%1$s。已保存 %2$s</string>
     <string name="dvr_mic_failed">%1$s。麦克风不可用：录像缺少声音</string>
     <plurals name="dvr_frames_dropped">
-        <item quantity="other">%1$s（丢弃 %2$d 个录像帧）</item>
+        <item quantity="other">%1$s（录像丢帧 %2$d）</item>
     </plurals>
     <string name="dvr_failed">录像：%1$s</string>
     <string name="dvr_cannot_start">无法开始录像</string>
@@ -324,9 +324,9 @@
     <string name="status_denied_action">重新授权</string>
     <string name="status_switching">正在切换至 USB 3</string>
     <string name="status_switching_detail">网卡正在自动重启，请稍候</string>
-    <string name="status_opening">正在启动接收器</string>
+    <string name="status_opening">正在启动接收机</string>
     <string name="status_opening_detail">需要几秒钟。</string>
-    <string name="status_reopening">正在重启接收器</string>
+    <string name="status_reopening">正在重启接收机</string>
     <string name="status_reopening_detail">需要几秒钟。</string>
     <string name="status_waiting">正在重试</string>
     <string name="status_waiting_action">立即重试</string>
@@ -359,19 +359,19 @@
     <string name="hdzero_overload_advice_on_best">设备无法及时处理 HDZero。</string>
     <string name="overload_advice_weak_signal">设备无法及时处理。请关闭“画面 → 模拟”中的弱信号恢复。</string>
     <string name="overload_rate_advice">或将采样率设为 20。</string>
-    <string name="undecoded_mode_advice">图传当前为 %1$s，fpvDROID 暂时无法显示。请设为 720p60、1080p30 或任一 540p 模式。</string>
+    <string name="undecoded_mode_advice">VTX 当前处于 %1$s 模式，fpvDROID 暂时无法显示。请将 VTX 切换至 720p60、1080p30 或任一 540p 模式。</string>
 
     <string name="link_replug">请拔下网卡再重新插入。</string>
     <string name="link_in_use">无法打开 USB 网卡，可能有其他应用正在占用。</string>
     <string name="link_too_long">耗时过长。</string>
-    <string name="link_no_start">接收器未能启动。</string>
+    <string name="link_no_start">接收机未能启动。</string>
     <string name="link_gone_after_switch">切换到 USB 3 后网卡未重新连接。请拔下并重新插入。</string>
     <string name="link_gone_after_switch_usb2_next">切换到 USB 3 后网卡未恢复。请拔下并重新插入，以便在 USB 2 上使用。</string>
     <string name="link_gone_after_switch_usb3_set">切换到 USB 3 后网卡未恢复。请拔下并重新插入。如果再次发生，请在信号页把 USB 模式设为 USB 2。</string>
     <string name="link_not_answering">网卡已停止响应。</string>
-    <string name="link_radio_stopped">接收器已停止。</string>
+    <string name="link_radio_stopped">接收机已停止。</string>
     <string name="link_no_data">网卡停止发送数据。</string>
-    <string name="link_usb2_too_slow">USB 2 链路速度不足以传输视频：约 %1$d MB/s，需要 40 MB/s。请尝试不带集线器的其他 OTG 转接头或数据线，或换用支持 USB 3 的手机。</string>
+    <string name="link_usb2_too_slow">USB 2 链路速度不足以传输图传画面：约 %1$d MB/s，需要 40 MB/s。请尝试不带集线器的其他 OTG 转接头或数据线，或换用支持 USB 3 的手机。</string>
     <string name="link_froze">网卡的 USB 链路卡住了。</string>
     <plurals name="link_froze_often">
         <item quantity="other">USB 链路在 %2$d 分钟内卡住 %1$d 次。换一部手机或网卡可能会好一些。</item>
