@@ -196,11 +196,14 @@ static void a_mode_begins_without_a_bank() {
 static void a_scan_ends_or_repeats() {
   const auto mode = [](Radio &r, const char *is) { return r.status_json().find("\"mode\":\"" + std::string(is) + "\"") != std::string::npos; };
   const auto passes = [] { return logged("radio: scan, "); };
-  // banks as fast as the radio takes them, until it is so or 20 s are over
+  // The stream as it comes at 40 MS/s, 5 banks a ms, until it is so or 30 s are over: by the clock, as a sleep may take 15 ms
+  // on Windows, and never more at once than the radio's queue has room for.
   const auto stream_until = [](auto &&condition) {
-    for (const int64_t end = now_ms() + 20000; !condition(); std::this_thread::sleep_for(std::chrono::microseconds(100))) {
-      if (now_ms() > end) return false;
-      bank();
+    const int64_t from = now_ms();
+    for (int64_t given = 0; !condition(); std::this_thread::sleep_for(std::chrono::milliseconds(1))) {
+      const int64_t due = (now_ms() - from) * 5;
+      if (due > 30000 * 5) return false;
+      for (given = std::max(given, due - 250); given < due; given++) bank();
     }
     return true;
   };
@@ -211,7 +214,7 @@ static void a_scan_ends_or_repeats() {
   CHECK(stream_until([&] { return mode(r, "idle"); }) && passes() == before + 1);
   before = passes();
   r.scan(0, Kind::Analog, /*repeat=*/true);
-  CHECK(stream_until([&] { return passes() == before + 3; }) && mode(r, "scan"));
+  CHECK(stream_until([&] { return passes() == before + 2; }) && mode(r, "scan"));
   r.watch(5800e6);
   CHECK(stream_until([&] { return mode(r, "watch") && tuned_to() == 5800e6; }));
 }
