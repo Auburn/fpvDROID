@@ -99,7 +99,25 @@ These two are about delay, and work for analog and HDZero:
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded, straight to the screen on phones whose graphics allow it | Off |
 
-The rest are in two sections. Tap a heading to open or close it.
+The rest are in three sections. Tap a heading to open or close it.
+
+### Adjustments
+
+A camera's picture settings, for analog and HDZero alike. Each slider starts at 0, the picture as it came, and
+snaps back to 0 near the middle. While you drag one, the menu fades so you can watch the picture change.
+
+| Setting | What it does | Default |
+|---|---|---|
+| Brightness | The whole picture lighter or darker | 0 |
+| Contrast | More or less difference between dark and light | 0 |
+| Saturation | Stronger or weaker colour, down to black and white | 0 |
+| Gamma | Lifts or deepens the shadows and midtones; black and white stay | 0 |
+| Sharpness | Crisper edges and fine detail, and noise with them | 0 |
+| Reset adjustments | All back to 0 (Apply to DVR stays as it is) | |
+| Apply to DVR | On, DVR clips are recorded with the adjustments. Off, they have the picture as it came, and only the screen is adjusted | Off |
+
+They are applied after the decoder, so on top of Auto levels, and add no delay.
+HDZero's OSD is drawn over the picture as it is, unadjusted.
 
 ### Analog
 

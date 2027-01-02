@@ -1,5 +1,6 @@
 // The DVR's square-pixel resize (dvr_resample.h) on an actual ES3 context: every raster the app records, drawn by
-// the shader from a 720-wide picture, against Lanczos-3 worked out here on its own in double precision.
+// the shader from a 720-wide picture, against Lanczos-3 worked out here on its own in double precision; and with the
+// picture's adjustments (picture_adjust.h), against adjust_pixel() on that.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <algorithm>
@@ -74,7 +75,7 @@ int main() {
 
   struct Case { int in_h, out_w, out_h; };
   for (const Case c : {Case{484, 646, 484}, Case{484, 640, 480}, Case{484, 860, 484}, Case{484, 864, 480},
-                       Case{576, 768, 576}, Case{576, 1024, 576}}) {
+                       Case{576, 768, 576}, Case{576, 1024, 576}, Case{576, 720, 576}}) {
     // Noise with hard edges in it: OSD-like runs of full white and black every few lines.
     std::vector<uint8_t> picture(size_t(kIn) * c.in_h * 4);
     uint32_t seed = 12345u + c.out_w;
@@ -132,6 +133,41 @@ int main() {
     std::printf("%dx%d from 720x%d (rows %d-%d): worst difference %d, %ld samples off by one\n", c.out_w, c.out_h,
                 c.in_h, first_row, first_row + c.out_h - 1, worst, off_by_one);
     if (worst > 1) return fail("the shader's picture differs from Lanczos-3");
+
+    // Adjusted: the resized pixel through adjust_pixel(), sharpened by the detail at the input column nearest it.
+    const kp::PictureAdjust adjust{.brightness = 0.1f, .contrast = 0.4f, .saturation = 0.5f,
+                                   .gamma = 0.3f, .sharpness = 0.6f};
+    const kp::AdjustTerms terms = kp::adjust_terms(adjust);
+    glBindTexture(GL_TEXTURE_2D, source);
+    resample.draw(false, terms);
+    glReadPixels(0, 0, c.out_w, c.out_h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    if (glGetError() != GL_NO_ERROR) return fail("GL error");
+    const auto in = [&](int x, int y, int ch) {
+      return picture[(size_t(std::clamp(y, 0, c.in_h - 1)) * kIn + std::clamp(x, 0, kIn - 1)) * 4 + ch] / 255.0;
+    };
+    int adjusted_worst = 0;
+    for (int x = 0; x < c.out_w; ++x) {
+      const auto row_weights = reference_row(c.out_w, x);
+      const int near = std::clamp(int(std::floor((x + 0.5) * kIn / c.out_w)), 0, kIn - 1);
+      for (int y = 0; y < c.out_h; ++y) {
+        const int row = first_row + c.out_h - 1 - y;
+        kp::Rgb px, around;
+        for (int ch = 0; ch < 3; ++ch) {
+          double v = 0;
+          for (int i = 0; i < kIn; ++i)
+            if (row_weights[i] != 0) v += row_weights[i] * in(i, row, ch);
+          const double mean = (in(near - 1, row, ch) + in(near + 1, row, ch) + in(near, row - 1, ch) +
+                               in(near, row + 1, ch)) / 4;
+          px[ch] = float(v), around[ch] = float(v - (in(near, row, ch) - mean));
+        }
+        const kp::Rgb want = kp::adjust_pixel(terms, px, around);
+        for (int ch = 0; ch < 3; ++ch)
+          adjusted_worst = std::max(adjusted_worst, std::abs(int(out[(size_t(y) * c.out_w + x) * 4 + ch]) -
+                                                             int(std::lround(want[ch] * 255))));
+      }
+    }
+    std::printf("  adjusted: worst difference %d\n", adjusted_worst);
+    if (adjusted_worst > 2) return fail("the shader's adjusted picture differs from adjust_pixel()");
     resample.destroy();
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &target);

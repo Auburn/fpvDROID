@@ -133,6 +133,13 @@ class Settings(private val prefs: SharedPreferences) {
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
     var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
     var hdzHide by pref("hdz_hide", true)                    // HDZero: blocks received badly repaired or kept
+    // the picture's adjustments (PictureAdjust): -1..1, sharpness 0..1; 0 the picture as it came
+    var adjBrightness by pref("adj_brightness", 0f)
+    var adjContrast by pref("adj_contrast", 0f)
+    var adjSaturation by pref("adj_saturation", 0f)
+    var adjGamma by pref("adj_gamma", 0f)
+    var adjSharpness by pref("adj_sharpness", 0f)
+    var adjDvr by pref("adj_dvr", false)                     // the DVR's clips with them; off: as the picture came
     // signal
     // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
     var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
@@ -183,6 +190,12 @@ class Settings(private val prefs: SharedPreferences) {
     val picture get() =
         PictureOpts(comb, smoothLines, holdFrames, strips = !vsync, autoLevels = autoLevels, noiseFilter = noiseFilter,
             weakSignal = weakSignal)
+    /** The picture's adjustments ([Engine.setAdjust]). */
+    val adjust get() = PictureAdjust(adjBrightness, adjContrast, adjSaturation, adjGamma, adjSharpness, adjDvr)
+    /** The adjustments all back to 0: the picture as it came. Whether the DVR records them stays as it is. */
+    fun resetAdjust() {
+        adjBrightness = 0f; adjContrast = 0f; adjSaturation = 0f; adjGamma = 0f; adjSharpness = 0f
+    }
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */
     val view: ViewOpts get() {
         if (!goggles) return ViewOpts(aspect, fit, scale)

@@ -85,7 +85,8 @@ add_custom_command(OUTPUT ${DESK_GEN}/text_ids.gen.h ${DESK_GEN}/text_table.gen.
   DEPENDS gen_text ${DESK_STRINGS} ${CMAKE_CURRENT_SOURCE_DIR}/res/strings.xml)
 add_custom_target(desk_text DEPENDS ${DESK_GEN}/text_ids.gen.h ${DESK_GEN}/text_table.gen.inc)
 
-# (of the radio only what has no adapter in it: the rules by which Auto leaves 40 MS/s, how a recording stands)
+# (of the radio only what has no adapter in it: the rules by which Auto leaves 40 MS/s, how a recording stands; of the
+# screen's parts, only picture_adjust.h, for the settings)
 desk_library(desk_app app fpv_radio fpv_screen_parts)
 # the version is the Android app's; the commit is for the log and the Signal tab
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/../android/app/build.gradle.kts version_line REGEX "^ *versionName = \"")

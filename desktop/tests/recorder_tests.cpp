@@ -192,6 +192,7 @@ struct Taken {
   std::mutex m;
   std::vector<int64_t> places;
   std::vector<int> numbers;  // of the pictures, read back from their fields
+  std::vector<int> greys;    // the luma of each one's grey patch (kPatches[4]), in its middle
   std::vector<ClipFormat> formats;
   std::vector<EncoderKind> kinds;  // what each clip was made with
   int opened = 0, finished = 0;
@@ -239,6 +240,7 @@ public:
 #endif
     if (_count++ == _w.fails_at) return false;
     _t.places.push_back(n), _t.numbers.push_back(number_of(nv12, _f.width, _f.height));
+    _t.greys.push_back(nv12[size_t(_f.height / 2) * _f.width + _f.width * 9 / 12]);
     _file << std::string(_w.bytes, 'p');
     return _file.good();
   }
@@ -344,6 +346,40 @@ void a_clip_has_every_picture_in_its_place() {
   CHECK(d.times == 1, "done %d times", d.times);
   // (Windows: below normal a busy computer leaves the clip's thread no time, and the live picture gains nothing)
   CHECK(t.not_normal == 0, "%d pictures were encoded at another priority than normal", t.not_normal);
+}
+
+// The picture's adjustments, set while a clip is made, are in its pictures from then on: the grey patch (128 of 255,
+// 126 in the clip's limited range) at brightness +1, a quarter of black to white more (192 of 255, 181 in the clip's).
+// The pictures' numbers still read.
+void adjustments_are_in_the_clip() {
+  Folder f("adjusted");
+  Taken t;
+  auto r = test_recorder(t, {});
+  Done d;
+  CHECK(r->start(spec_of(VideoStd::Ntsc, f), d.tell()).empty(), "refused");
+  Decoder dec(VideoStd::Ntsc, *r);
+  CHECK(dec.give_until_kept(1, 100), "no picture taken");
+  const auto taken = [&] {
+    std::lock_guard l(t.m);
+    return t.greys.size();
+  };
+  const auto until = [&](size_t n, int from) {
+    for (int i = from; taken() < n && i < from + 2000; i++) {
+      dec.give(i, 100 + (i - 1) / dec.hz);
+      sleep_ms(2);
+    }
+  };
+  until(5, 2);
+  const size_t before = taken();
+  r->set_adjust({.brightness = 1});
+  until(before + 10, 3000);
+  r->stop();
+  CHECK(d.wait() && d.ok, "done: %s", d.words.c_str());
+  std::lock_guard l(t.m);
+  CHECK(t.greys.size() >= before + 10, "%zu pictures", t.greys.size());
+  CHECK(t.greys.front() >= 124 && t.greys.front() <= 128, "the grey patch before: %d", t.greys.front());
+  CHECK(t.greys.back() >= 179 && t.greys.back() <= 183, "the grey patch after: %d", t.greys.back());
+  CHECK(t.numbers.front() == 1, "the first picture's number: %d", t.numbers.front());
 }
 
 void a_slow_encoder_costs_pictures_and_no_time() {
@@ -1754,6 +1790,7 @@ int main(int argc, char **argv) {
   places_on_the_grid();
   pictures_against_the_definition();
   a_clip_has_every_picture_in_its_place();
+  adjustments_are_in_the_clip();
   a_slow_encoder_costs_pictures_and_no_time();
   how_a_clip_ends();
   encoders_that_fail();

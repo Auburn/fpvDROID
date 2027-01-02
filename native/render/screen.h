@@ -170,6 +170,16 @@ public:
     _cv.notify_one();
   }
 
+  // The picture's adjustments (picture_adjust.h): from the next present on.
+  void set_adjust(const PictureAdjust &a) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _adjust = a.clamped();
+      _dirty = true;
+    }
+    _cv.notify_one();
+  }
+
   // The menu's backdrop: black, the picture moved into the preview. Eased in and out (the picture flies there and
   // back) unless `now`.
   void set_backdrop(bool on, bool now) {
@@ -538,6 +548,7 @@ private:
         view = _view;
         scene.preview = _preview;
         scene.label = _label;
+        scene.adjust = _adjust;
         inset_to = _inset_to;
         if (_inset_snap) inset = inset_to;
         _inset_snap = false;
@@ -622,6 +633,7 @@ private:
   Clock::time_point _quiet_until{};
   Clock::time_point _hold_until{};
   ViewOpts _view;
+  PictureAdjust _adjust;
   float _inset_to = 0;
   bool _inset_snap = false;
   Preview _preview;

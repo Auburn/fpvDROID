@@ -10,6 +10,8 @@
 // that change.
 // A clip ends at detach: the app's Stop, or end_dvr_clip when the picture goes elsewhere; or when the picture's size
 // changes (another standard or HDZero mode: DvrQueue::changed). Either way its queue is drawn out first.
+// The picture's adjustments (set_dvr_adjust) are drawn into the clip as the screen draws them (dvr_resample.h), each
+// picture with them as they stand when it is drawn.
 #include "dvr.h"
 #include "dvr_queue.h"
 #include "dvr_resample.h"
@@ -35,6 +37,14 @@ using Clock = std::chrono::steady_clock;
 // the queue: on a busy phone the screen is a picture or two behind the decoder, and the clip's times are the capture's.
 constexpr auto kAwaitScreen = std::chrono::milliseconds(50);
 constexpr unsigned kMayWait = 2;
+
+// set_dvr_adjust's, as the input worker reads them for each picture
+std::mutex adjust_m;
+kp::PictureAdjust adjust_now;
+kp::PictureAdjust adjust() {
+  std::lock_guard l(adjust_m);
+  return adjust_now;
+}
 
 struct Session;
 // The screen's side of the shared textures. Its thread only tries the lock, after a present.
@@ -148,7 +158,7 @@ struct Session {
   bool draw(const kp::DvrQueue::Picture &p, const kp::DvrTextures::Slot *from) {
     const bool layered = record_layer && layer.bind(p.layer, kp::DvrResample::kLayerUnit);
     textures.fill(from, p.rgbx->data());
-    resample.draw(layered);
+    resample.draw(layered, kp::adjust_terms(adjust()));
     pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns);
     const bool ok = glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
     if (textures.from_screen(from)) {
@@ -229,6 +239,11 @@ void kp::keep_dvr_picture(const Frame &f, PictureBuffer &picture, uint64_t shown
   std::unique_lock l(gate, std::try_to_lock);
   if (!l.owns_lock()) return;
   if (auto *s = active.load(std::memory_order_relaxed)) s->queue.keep(f, picture, shown_id);
+}
+
+void kp::set_dvr_adjust(const PictureAdjust &a) {
+  std::lock_guard l(adjust_m);
+  adjust_now = a.clamped();
 }
 
 void kp::end_dvr_clip() {

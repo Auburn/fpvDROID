@@ -5,16 +5,21 @@
 // 0.7 dB below the decoder's own raster with its aspect in the file; a plain GL_LINEAR blit lost 1.9 dB.
 // A width that stays as it is is copied, sample by sample. What lies over the picture (PictureLayer: HDZero's OSD) is
 // laid on after the resize, stretched as far (its hard edges would ring in the Lanczos kernel).
+// The picture's adjustments (picture_adjust_gl.h) as the screen has them, before the layer. Sharpened, the detail is
+// the input's at the column nearest the output pixel (the sample less the mean of the four beside it), added to the
+// resized pixel: five more fetches, where sharpening the resize's every tap would take forty.
 // The weights depend on the output column only: worked out once on the CPU, looked up by the shader.
 #pragma once
 #include <GLES3/gl3.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string>
 #include <vector>
 
 #include "gl_program.h"
 #include "layer_texture.h"
+#include "picture_adjust_gl.h"
 
 namespace kp {
 
@@ -71,9 +76,11 @@ public:
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, out_w, 3, GL_RGBA, GL_FLOAT, table.data());
     glBindTexture(GL_TEXTURE_2D, 0);
+    const std::string fragment = std::string(kFragmentHead) + kAdjustGlsl + kFragment;
     for (const bool layered : {false, true}) {
-      const GLuint p = _programs[layered] = gl_program(kVertex, kDefines[in_w != out_w][layered], kFragment);
+      const GLuint p = _programs[layered] = gl_program(kVertex, kDefines[in_w != out_w][layered], fragment.c_str());
       if (!p) return false;
+      _adjust[layered].find(p);
       glUseProgram(p);
       glUniform1i(glGetUniformLocation(p, "picture"), 0);
       glUniform1i(glGetUniformLocation(p, "taps"), 1);
@@ -85,8 +92,10 @@ public:
     return glGetError() == GL_NO_ERROR;
   }
 
-  void draw(bool layered = false) const {
+  // adjust: the picture's adjustments (none by default)
+  void draw(bool layered = false, const AdjustTerms &adjust = {}) const {
     glUseProgram(_programs[layered]);
+    _adjust[layered].set(adjust);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, _taps);
     glActiveTexture(GL_TEXTURE0);  // the picture's unit, where the caller binds it
@@ -112,17 +121,19 @@ void main() {
   // [resampled][layered]
   static constexpr const char *kDefines[2][2] = {{"", "#define LAYERED\n"},
                                                  {"#define RESAMPLED\n", "#define RESAMPLED\n#define LAYERED\n"}};
-  static constexpr const char *kFragment = R"(
+  static constexpr const char *kFragmentHead = R"(
 precision highp float;
 precision highp int;
+)";
+  static constexpr const char *kFragment = R"(
 uniform highp sampler2D picture;
 uniform highp sampler2D taps;
 uniform int last_column;
 uniform int top_row;
 out vec4 colour;
+uniform float across;           // the picture's samples to one of the clip's pixels
 #ifdef LAYERED
 uniform highp sampler2D layer;  // over the whole picture, each pixel clear (0, 0, 0, 0) or opaque
-uniform float across;           // the picture's samples to one of the clip's pixels
 #endif
 void main() {
   ivec2 o = ivec2(gl_FragCoord.xy);
@@ -138,6 +149,22 @@ void main() {
 #else
   vec3 c = texelFetch(picture, ivec2(o.x, row), 0).rgb;
 #endif
+  vec3 around = c;
+  if (adj_on != 0 && adj_sharpen > 0.0) {
+#ifdef RESAMPLED
+    int x = clamp(int(floor((float(o.x) + 0.5) * across)), 0, last_column);
+#else
+    int x = o.x;
+#endif
+    int last_row = textureSize(picture, 0).y - 1;
+    vec3 at = texelFetch(picture, ivec2(x, row), 0).rgb;
+    vec3 mean = 0.25 * (texelFetch(picture, ivec2(max(x - 1, 0), row), 0).rgb +
+                        texelFetch(picture, ivec2(min(x + 1, last_column), row), 0).rgb +
+                        texelFetch(picture, ivec2(x, max(row - 1, 0)), 0).rgb +
+                        texelFetch(picture, ivec2(x, min(row + 1, last_row)), 0).rgb);
+    around = c - (at - mean);  // adjust() adds adj_sharpen * (c - around): the input's detail
+  }
+  c = adjust(c, around);
 #ifdef LAYERED
   vec4 l = texture(layer, vec2((float(o.x) + 0.5) * across, float(row) + 0.5) / vec2(textureSize(picture, 0)));
   c = c * (1.0 - l.a) + l.rgb;
@@ -146,6 +173,7 @@ void main() {
 })";
 
   std::array<GLuint, 2> _programs{};  // without a layer, with one
+  std::array<AdjustUniforms, 2> _adjust{};
   GLuint _taps = 0;
   int _out_w = 0, _out_h = 0;
 };

@@ -129,6 +129,8 @@ struct Clips final : kp::desk::Recorder {
     ends++;
     if (radio) at_end = radio();
   }
+  void set_adjust(const kp::PictureAdjust &a) override { adjust = a; }
+  kp::PictureAdjust adjust;
 };
 
 struct Rig {
@@ -205,6 +207,18 @@ void the_picture_comes_and_goes() {
   s.vsync = true;
   r.engine.set_picture(s);
   CHECK(wait_for([&] { return r.seen.vsync.load(); }));
+  CHECK(r.clips.adjust.neutral());
+  // the picture's adjustments go with the picture's switches, to the screen (display_tests); with Apply to DVR off
+  // (the default) the clips have the picture as it came, with it on the adjustments too
+  s.adjust.contrast = 0.4f;
+  r.engine.set_picture(s);
+  CHECK(r.clips.adjust.neutral());
+  s.adjust_dvr = true;
+  r.engine.set_picture(s);
+  CHECK(r.clips.adjust == s.adjust);
+  s.adjust_dvr = false;
+  r.engine.set_picture(s);
+  CHECK(r.clips.adjust.neutral());
   // (the field under way may still end in strips)
   CHECK(wait_for([&] {
     const int whole = r.seen.whole;

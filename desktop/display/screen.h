@@ -53,6 +53,8 @@ public:
   // ---- what is around it (any thread) ----
   void set_vsync(bool on);
   void set_view(const ViewOpts &v);
+  // The picture's adjustments (native/render/picture_adjust.h).
+  void set_adjust(const PictureAdjust &a);
   // The part of the window the picture has: beside the menu, or all of it. In pixels.
   void set_stage(const Rect &stage);
   // What the card says where there is no picture: the chosen channel ("R8"), or "" for NO SIGNAL.

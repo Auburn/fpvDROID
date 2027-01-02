@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "layout.h"
+#include "picture_adjust.h"
 #include "picture_layer.h"
 
 namespace kp::desk {
@@ -35,6 +36,7 @@ struct Composition {
   float gain = 0;               // 1: the picture; 0: the card; between, the two cross-faded
   float bright = 1;             // the picture's own brightness (a stale one is dimmed)
   bool ui = false;              // the menu's image over it (it is as large as the window)
+  PictureAdjust adjust = {};    // the picture's adjustments (native/render/picture_adjust.h): not the card's, nor the layer's
   bool operator==(const Composition &) const = default;
 };
 

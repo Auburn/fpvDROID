@@ -129,6 +129,7 @@ struct Case {
   Composition c;  // (its card and clip: unless said, none, and the whole window)
   Size picture, layer, card;
   bool noise = true;
+  int off = kOff;  // how far a pixel may be off (more where the picture's adjustments magnify a fetch's error)
 };
 
 std::vector<Case> cases() {
@@ -186,6 +187,31 @@ std::vector<Case> cases() {
     Case &k = add("with a layer, shrunk, dimmed, half faded", {300, 200}, {10, 10, 160, 90}, {320, 180});
     k.layer = {320, 180}, k.c.card = {0, 0, 300, 200}, k.card = {150, 100}, k.c.gain = 0.5f, k.c.bright = 0.6f;
   }
+  // The picture's adjustments (picture_adjust.h). A fetch's error is magnified by the matrix (contrast 2^0.3 here, and
+  // saturation 1.4 on the colour: a level becomes about two) and by sharpening (1 + amount, and as much again from the
+  // four beside), so these may be further off.
+  {
+    Case &k = add("adjusted: brightness, contrast, saturation", {320, 200}, {0, 0, 320, 200}, {320, 200});
+    k.c.adjust = {.brightness = 0.2f, .contrast = 0.3f, .saturation = 0.4f};
+  }
+  {  // gamma that darkens, a power of 1.5 at most as steep (one that lightens is as steep as it likes near black, where
+     // any error at all comes out many levels: picture_adjust_tests has that one, on numbers)
+    Case &k = add("adjusted, enlarged, gamma", {480, 360}, {0, 0, 480, 360}, {180, 121});
+    k.c.adjust = {.contrast = 0.3f, .saturation = 0.4f, .gamma = -0.6f}, k.off = 2 * kOff;
+  }
+  {
+    Case &k = add("sharpened, enlarged, a smooth picture", {480, 360}, {0, 0, 480, 360}, {180, 121});
+    k.noise = false, k.c.adjust = {.sharpness = 0.8f}, k.off = 3 * kOff;
+  }
+  {
+    Case &k = add("sharpened, shrunk", {300, 200}, {20, 13, 200, 150}, {320, 240});
+    k.c.adjust = {.sharpness = 0.5f}, k.off = 3 * kOff;
+  }
+  {  // what lies over the picture, the card, and the menu as they are
+    Case &k = add("adjusted under a layer and the menu, half faded", {480, 270}, {0, 0, 480, 270}, {320, 180});
+    k.layer = {320, 180}, k.c.card = {0, 0, 480, 270}, k.card = {200, 150}, k.c.gain = 0.5f, k.c.ui = true;
+    k.c.adjust = {.brightness = -0.5f, .saturation = -1};
+  }
   return all;
 }
 
@@ -223,7 +249,7 @@ void table(intptr_t gpu, const char *on) {
     CHECK(got.size() == want.size(), "%s, %s: %zu bytes, not %zu", on, k.what, got.size(), want.size());
     const Worst o = compare(got, want, std::max(w, 1));
     worst = std::max(worst, o.off);
-    CHECK(o.off <= kOff, "%s, %s: %d levels off at %d, %d", on, k.what, o.off, o.x, o.y);
+    CHECK(o.off <= k.off, "%s, %s: %d levels off at %d, %d", on, k.what, o.off, o.x, o.y);
   }
   std::printf("%s: at most %d of 255 levels off the reference\n", on, worst);
 }

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "picture_adjust.h"
 
 namespace kp::desk {
 
@@ -39,6 +40,8 @@ struct Settings {
   int hold_frames = 2;                  // Hide static rows: for so many frames in a row at most (0: off, to 2)
   bool vsync = false;                   // each picture shown whole; off: in strips as it is decoded, torn
   bool osd = true, hdz_hide = true;
+  PictureAdjust adjust;                 // the picture's adjustments: each -1..1, sharpness 0..1, 0 as it came
+  bool adjust_dvr = false;              // the clips with them; off: the picture as it came
   // signal
   RateChoice sample_rate = RateChoice::Auto;
   DiversityChoice diversity = DiversityChoice::Combine;

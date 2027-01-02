@@ -60,6 +60,12 @@ void each(S &s, V &&v) {
   v.flag("vsync", s.vsync);
   v.flag("hdz_osd", s.osd);
   v.flag("hdz_hide", s.hdz_hide);
+  v.number("adj_brightness", s.adjust.brightness, -1.f, 1.f);
+  v.number("adj_contrast", s.adjust.contrast, -1.f, 1.f);
+  v.number("adj_saturation", s.adjust.saturation, -1.f, 1.f);
+  v.number("adj_gamma", s.adjust.gamma, -1.f, 1.f);
+  v.number("adj_sharpness", s.adjust.sharpness, 0.f, 1.f);
+  v.flag("adj_dvr", s.adjust_dvr);
   // signal
   v.name("sample_rate", s.sample_rate, kRate);
   v.name("diversity_mode", s.diversity, kDiversity);

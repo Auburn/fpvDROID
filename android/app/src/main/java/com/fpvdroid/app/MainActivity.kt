@@ -87,6 +87,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var asked: Pair<RefreshAsk, Float>? = null   // what the display was last asked for, and FIELD's rate (Hz)
     private var displayFor: RadioStatus.Video? = null   // the last picture watched, which the display fits (null: none)
     private var viewGiven: ViewOpts? = null              // the view the engine was last given
+    private var adjustGiven = PictureAdjust()   // what the engine was last given (applyAdjust)
     /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplay] would ask for. */
     private var refreshOverride: RefreshAsk? = null
     private var toldRefresh = 0f           // the display's refresh rate as last told to the engine ([tellRefresh])
@@ -146,6 +147,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         usbCheck = UsbCheck(this, engine, settings, phone, { link }, ui, logFile, ::testOver)
         phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
+        applyAdjust()
         applySignal()
         applyView()
         showChannel()
@@ -317,6 +319,17 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.setHdzHide(settings.hdzHide)
         // Max screen Hz asks the display for another refresh rate
         if (::video.isInitialized) matchDisplay()
+    }
+
+    /**
+     * The engine has the picture's adjustments the settings make ([Settings.adjust]): given when they are other than
+     * the last. A new engine's are none (the picture as it came), so an install that never set any sends nothing.
+     */
+    private fun applyAdjust() {
+        val adjust = settings.adjust
+        if (adjust == adjustGiven) return
+        engine.setAdjust(adjust)
+        adjustGiven = adjust
     }
 
     /**
@@ -541,6 +554,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     override fun onPicture() = applyPicture()
+
+    override fun onAdjust() = applyAdjust()
 
     override fun onSignal() {
         if (applySignal()) retune()

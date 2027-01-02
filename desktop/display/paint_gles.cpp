@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "gl_program.h"
 
@@ -20,10 +21,13 @@ void main() {
 )";
 
 // reference.cpp's rules. The filter is native/render/video_renderer.cpp's: Catmull-Rom from 5 fetches, each pair of
-// inner weights sharing a linear one, without the four corners.
-const char *kFragment = R"(
+// inner weights sharing a linear one, without the four corners. The picture's adjustments are the phone's
+// (native/render/picture_adjust_gl.h, which goes between the two parts).
+const char *kFragmentHead = R"(
 precision highp float;
 precision highp int;
+)";
+const char *kFragment = R"(
 uniform sampler2D u_picture_tex, u_layer_tex, u_card_tex, u_ui_tex;
 uniform float u_height;   // of the framebuffer, whose lines count from the bottom
 uniform vec4 u_clip;      // x0 y0 x1 y1, like all below from the window's top left
@@ -64,6 +68,15 @@ void main() {
     if (u_levels.x > 0.0 && within(p, u_picture.xy, u_picture.xy + u_picture.zw)) {
       vec2 uv = (p - u_picture.xy) / u_picture.zw;
       vec3 s = image(u_picture_tex, u_cubic.x, uv);
+      vec3 around = s;
+      if (adj_on != 0 && adj_sharpen > 0.0) {
+        vec2 t = 1.0 / vec2(textureSize(u_picture_tex, 0));
+        around = 0.25 * (textureLod(u_picture_tex, uv - vec2(t.x, 0.0), 0.0).rgb +
+                         textureLod(u_picture_tex, uv + vec2(t.x, 0.0), 0.0).rgb +
+                         textureLod(u_picture_tex, uv - vec2(0.0, t.y), 0.0).rgb +
+                         textureLod(u_picture_tex, uv + vec2(0.0, t.y), 0.0).rgb);
+      }
+      s = adjust(s, around);
       if (u_over.x != 0) {
         vec4 l = textureLod(u_layer_tex, uv, 0.0);
         s = s * (1.0 - l.a) + l.rgb;
@@ -93,8 +106,10 @@ void send(const uint8_t *px, size_t stride, const RectI &r) {
 }  // namespace
 
 bool Painter::init(std::string &why) {
-  _program = gl_program(kVertex, "", kFragment);
+  const std::string fragment = std::string(kFragmentHead) + kAdjustGlsl + kFragment;
+  _program = gl_program(kVertex, "", fragment.c_str());
   if (!_program) return why = "the shader did not build (the log says why)", false;
+  _adjust.find(_program);
   const auto at = [this](const char *name) { return glGetUniformLocation(_program, name); };
   _at = {at("u_height"), at("u_clip"), at("u_picture"), at("u_card"), at("u_levels"), at("u_cubic"), at("u_over")};
   glUseProgram(_program);
@@ -173,6 +188,7 @@ void Painter::draw(unsigned target, int width, int height, const Composition &c,
   glUniform2f(_at.levels, gain * std::clamp(c.bright, 0.f, 1.f), _card.any() ? 1 - gain : 0.f);
   glUniform2i(_at.cubic, cubic(_picture, p), cubic(_card, k));
   glUniform2i(_at.over, layer, c.ui && _ui.any());
+  _adjust.set(adjust_terms(c.adjust));
 
   glBindFramebuffer(GL_FRAMEBUFFER, target);
   glViewport(0, 0, width, height);

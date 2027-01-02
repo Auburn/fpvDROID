@@ -7,6 +7,9 @@
 //   1/64 of the whole at most, are left out), where it is as large as its texels or larger in either direction; one
 //   that is smaller in both is sampled with the plain linear filter. An analog picture is 720 x 484 and shown 4:3: in a
 //   window 500 lines high it is narrower than it was and yet taller, and its lines are what a softer filter would blur.
+// - The picture's adjustments (native/render/picture_adjust.h adjust_pixel) are on the picture as sampled, before the
+//   layer lies on it: sharpened, the four beside it are the plain linear filter's a texel away each way (as on the phone,
+//   video_renderer.cpp). Not on the card.
 // - The layer (linear filter) lies on the picture, and is dimmed and faded with it.
 // - card * (1 - gain) + picture * gain * bright; black where neither is; the menu's image over all of that, pixel on
 //   pixel. No picture at all counts as gain 0.
@@ -78,6 +81,7 @@ void compose_reference(const Composition &c, const Pixels &picture, const Pixels
   const double picture_level = gain * std::clamp(c.bright, 0.f, 1.f), card_level = 1 - gain;
   const long clip_x0 = std::lround(c.clip.x), clip_x1 = std::lround(c.clip.x + c.clip.w);
   const long clip_y0 = std::lround(c.clip.y), clip_y1 = std::lround(c.clip.y + c.clip.h);
+  const AdjustTerms adjust = adjust_terms(c.adjust);
 
   // what image `p`, laid out over r, has at the middle of a pixel; false: it does not reach there
   const auto sample = [](const Pixels &p, const Rect &r, double x, double y, Colour &out, double *u, double *v) {
@@ -96,6 +100,19 @@ void compose_reference(const Composition &c, const Pixels &picture, const Pixels
         double u = 0, v = 0;
         if (card_level > 0 && sample(card, c.card, x + 0.5, y + 0.5, s, &u, &v)) out.add(s, card_level);
         if (gain > 0 && sample(picture, c.picture, x + 0.5, y + 0.5, s, &u, &v)) {
+          if (adjust.on) {
+            Rgb around{};
+            if (adjust.sharpen > 0) {
+              const double du = 1. / picture.width, dv = 1. / picture.height;
+              Colour mean;
+              for (const Colour &n : {linear(picture, u - du, v), linear(picture, u + du, v), linear(picture, u, v - dv),
+                                      linear(picture, u, v + dv)})
+                mean.add(n, 0.25);
+              for (int i = 0; i < 3; i++) around[i] = static_cast<float>(mean.v[i]);
+            }
+            const Rgb a = adjust_pixel(adjust, {float(s.v[0]), float(s.v[1]), float(s.v[2])}, around);
+            for (int i = 0; i < 3; i++) s.v[i] = a[i];
+          }
           if (usable(layer)) {
             const Colour l = linear(layer, u, v);
             for (int i = 0; i < 3; i++) s.v[i] = s.v[i] * (1 - l.v[3]) + l.v[i];

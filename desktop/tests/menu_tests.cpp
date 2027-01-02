@@ -603,6 +603,33 @@ void the_picture_tab() {
   d.click(Txt::system_hdzero);
   turns(Txt::hdzero_osd, &Settings::osd);
   turns(Txt::hdzero_hide, &Settings::hdz_hide);
+  d.click(Txt::system_hdzero);
+
+  // the picture's adjustments: a slider each, its value said under it, and Reset (only once there is something to reset)
+  CHECK(!d.find(Txt::adjust_brightness));
+  d.click(Txt::adjustments);
+  SAME(d.took(), Calls{});
+  d.click(Txt::adjust_reset);  // (nothing to reset)
+  SAME(d.took(), Calls{});
+  const Core::Control c = *d.show(raw(Txt::adjust_contrast));
+  d.host.mouse_button(0, true, c.x + c.w * 0.5f, c.y + c.h / 2);
+  d.frame();
+  for (float x = 0.5f; x < 0.8f; x += 0.05f) d.host.mouse_moved(c.x + c.w * x, c.y + c.h / 2), d.frame();
+  d.host.mouse_button(0, false, c.x + c.w * 0.8f, c.y + c.h / 2);
+  d.settle();
+  const Calls during = d.took();
+  CHECK(!during.empty() &&
+        std::all_of(during.begin(), during.end(), [](const std::string &x) { return x == "picture"; }));
+  CHECK(d.s().adjust.contrast > 0.4f && d.s().adjust.contrast < 0.8f);
+  CHECK(d.s().adjust == (kp::PictureAdjust{.contrast = d.s().adjust.contrast}));  // (that one, and no other)
+  CHECK(d.type(raw(Txt::adjust_sharpness), Key::Right));
+  CHECK(d.s().adjust.sharpness > 0);
+  SAME(d.took(), Calls{"picture"});
+  turns(Txt::adjust_dvr, &Settings::adjust_dvr);  // (off by default, and a picture setting)
+  CHECK(d.click(Txt::adjust_reset));
+  CHECK(d.s().adjust.neutral());
+  CHECK(!d.s().adjust_dvr);  // (Reset leaves it as it is)
+  SAME(d.took(), Calls{"picture"});
 }
 
 void the_signal_tab() {
@@ -1528,7 +1555,8 @@ void laid_out_well() {
         d.state.found = {{5917, "R8", 27, "NTSC", false}, {5880, "", 20, "720p60", true}, {5615, "", 11, "PAL", false}};
         d.menu.on_pick_clips_folder = [] {};
         d.settle(0.2);
-        if (tab == static_cast<int>(Tab::Picture)) d.click(Txt::system_analog), d.click(Txt::system_hdzero);
+        if (tab == static_cast<int>(Tab::Picture))
+          d.click(Txt::adjustments), d.click(Txt::system_analog), d.click(Txt::system_hdzero);
         if (tab == static_cast<int>(Tab::Signal)) d.click("Developer options");
         d.host.mouse_left();
         d.state.update = "1.3.0";

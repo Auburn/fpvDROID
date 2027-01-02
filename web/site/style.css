@@ -98,6 +98,13 @@ button.x:hover { background: rgba(255, 255, 255, 0.1); }
 #pilots .row b { color: #fff; }
 #pilots .tag { font-size: 11px; color: var(--accent); text-align: right; }
 #pilots-note { margin: 8px 0 0; }
+section + section { margin-top: 16px; }
+#adjust-reset { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 4px 12px;
+  cursor: pointer; }
+#adjust-reset:hover { background: rgba(255, 255, 255, 0.08); }
+.adjust-row { display: grid; grid-template-columns: 84px 1fr 34px; gap: 10px; align-items: center; padding: 3px 0; }
+.adjust-row input { accent-color: var(--accent); width: 100%; }
+.adjust-row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
 .guide ol { padding-left: 20px; } .guide li { margin: 4px 0; } .guide h3 { margin: 14px 0 4px; font-size: 13px; }
 
 /* ?debug */

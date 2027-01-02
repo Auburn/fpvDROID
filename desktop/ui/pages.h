@@ -142,7 +142,7 @@ public:
   void draw(Context &c, const ui::Box &at);
 
 private:
-  bool _analog = false, _hdzero = false;  // the sections that are open
+  bool _adjust = false, _analog = false, _hdzero = false;  // the sections that are open
 };
 
 // The foot of the Signal tab.

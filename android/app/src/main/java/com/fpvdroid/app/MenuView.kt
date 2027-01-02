@@ -104,13 +104,16 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onView()
         /** A picture switch changed. */
         fun onPicture()
+        /** One of the picture's adjustments changed ([Settings.adjust]). */
+        fun onAdjust()
         /** A signal setting changed. */
         fun onSignal()
         /** [Settings.usbMode] changed. */
         fun onUsbMode() {}
         /**
-         * A view slider is being dragged ([on]) or was let go: while it is, the menu steps aside (all but that
-         * slider) so the picture can be seen changing, and the picture should be shown full size.
+         * A view slider, or one of the Picture tab's adjustments, is being dragged ([on]) or was let go: while it is,
+         * the menu steps aside (all but that slider) so the picture can be seen changing, and the picture should be
+         * shown full size.
          */
         fun onPeek(on: Boolean)
         /**
@@ -230,7 +233,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.CHANNEL -> page().also { channelPage = ChannelPage(it, s, on, ::syncChannel) }
             Tab.SPECTRUM -> page().also { spectrumPage = SpectrumPage(it, s, on, ::syncChannel) }
             Tab.VIEW -> buildViewPage()
-            Tab.PICTURE -> page().also { picturePage = PicturePage(it, s, on::onPicture) }
+            Tab.PICTURE -> page().also { picturePage = PicturePage(it, s, on::onPicture, on::onAdjust, ::peek) }
             Tab.SIGNAL -> buildSignalPage()
             Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount, on::onDvrMic) { state.record.std } }
         })

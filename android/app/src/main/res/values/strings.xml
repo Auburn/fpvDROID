@@ -174,6 +174,25 @@
     <string name="hz_fraction">%1$.2f Hz</string>
     <string name="vsync">Vsync</string>
     <string name="vsync_detail">On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency</string>
+    <!-- under the heading Adjustments, which shows and hides them: the picture's own, for analog and HDZero -->
+    <string name="adjustments">Adjustments</string>
+    <string name="adjust_brightness">Brightness</string>
+    <string name="adjust_brightness_detail">The whole picture lighter or darker</string>
+    <string name="adjust_contrast">Contrast</string>
+    <string name="adjust_contrast_detail">More or less difference between dark and light</string>
+    <string name="adjust_saturation">Saturation</string>
+    <string name="adjust_saturation_detail">Stronger or weaker colour, down to black and white</string>
+    <string name="adjust_gamma">Gamma</string>
+    <string name="adjust_gamma_detail">Lifts or deepens the shadows and midtones; black and white stay</string>
+    <string name="adjust_sharpness">Sharpness</string>
+    <string name="adjust_sharpness_detail">Crisper edges and fine detail, and noise with them</string>
+    <!-- a slider's value under its words, when it is not 0: "+20", "-35" -->
+    <string name="adjust_value">%1$+d</string>
+    <string name="adjust_reset">Reset adjustments</string>
+    <string name="adjust_dvr">Apply to DVR</string>
+    <string name="adjust_dvr_detail">On: DVR clips are recorded with the adjustments\nOff: DVR clips have the picture as it came</string>
+    <string name="adjust_reset_detail">All back to 0</string>
+    <string name="adjust_reset_button">Reset</string>
     <!-- under the heading Analog (system_analog), which shows and hides them -->
     <string name="comb_filter">Comb filter</string>
     <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail</string>

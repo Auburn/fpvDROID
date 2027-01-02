@@ -71,6 +71,11 @@ public:
   }
   void keep(const Frame &, PictureBuffer &) override {}
   void feed_ends() override { stop(); }
+  void set_adjust(const PictureAdjust &a) override {
+    const std::lock_guard l(_m);
+    adjust = a;
+  }
+  PictureAdjust adjust;  // as last set
   // The clip under way is saved, or has failed.
   void finish(const std::string &words = "Saved test clip", bool ok = true) {
     CHECK(making());

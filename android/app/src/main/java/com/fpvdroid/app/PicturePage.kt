@@ -1,22 +1,77 @@
 package com.fpvdroid.app
 
+import android.view.View
 import android.widget.LinearLayout
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The menu's Picture tab, on [page]: Max screen Hz and Vsync, then what is for one kind of video only, in a section
- * each. It changes [Settings] itself and says so by [changed].
+ * The menu's Picture tab, on [page]: Max screen Hz and Vsync, the picture's adjustments, then what is for one kind of
+ * video only, in a section each. It changes [Settings] itself and says so by [changed], or for an adjustment by
+ * [adjusted]. While an adjustment's slider is dragged, [peek] has the menu step aside from it (MenuView's peek), so
+ * the picture can be seen changing.
  */
-internal class PicturePage(private val page: LinearLayout, private val s: Settings, private val changed: () -> Unit) {
+internal class PicturePage(
+    private val page: LinearLayout, private val s: Settings, private val changed: () -> Unit,
+    private val adjusted: () -> Unit = {}, private val peek: (View?) -> Unit = {},
+) {
     private val ctx = page.context
     private val maxHzRow = switch(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
     private val vsyncRow = switch(R.string.vsync, R.string.vsync_detail, s.vsync) { s.vsync = it }
+
+    /** An adjustment's slider row, its value under its words; with what puts it back to 0 ([resetRow]). */
+    private class Adjuster(val row: SettingRow, val slider: Slider, val words: () -> String)
+    private val adjusters = ArrayList<Adjuster>()
+
+    private fun adjuster(title: Int, detail: Int, min: Float, get: () -> Float, set: (Float) -> Unit): SettingRow {
+        val words = {
+            val v = (get() * 100).roundToInt()
+            ctx.getString(detail) + if (v == 0) "" else "\n" + ctx.getString(R.string.adjust_value, v)
+        }
+        lateinit var row: SettingRow
+        val slider = Slider(ctx, min, 1f, get(), 0f, fromDetent = true) { v, done ->
+            set(v)
+            row.detailView.text = words()
+            peek(if (done) null else row)
+            adjusted()
+        }.apply {
+            label = ctx.getString(title)
+            spoken = { ctx.getString(R.string.adjust_value, (it * 100).roundToInt()) }
+        }
+        slider.layoutParams = LinearLayout.LayoutParams(page.dpi(SLIDER_DP), page.dpi(SLIDER_HEIGHT_DP))
+        row = SettingRow(ctx, ctx.getString(title), words(), slider)
+        adjusters += Adjuster(row, slider, words)
+        return row
+    }
+
+    private val resetRow = SettingRow(ctx, ctx.getString(R.string.adjust_reset), ctx.getString(R.string.adjust_reset_detail),
+        PillButton(ctx, ctx.getString(R.string.adjust_reset_button)).apply {
+            setOnClickListener {
+                s.resetAdjust()
+                for (a in adjusters) {
+                    a.slider.set(0f)
+                    a.row.detailView.text = a.words()
+                }
+                adjusted()
+            }
+        })
 
     init {
         page.addView(maxHzRow)
         page.addView(divider(ctx))
         page.addView(vsyncRow)
+        addSection(R.string.adjustments,
+            adjuster(R.string.adjust_brightness, R.string.adjust_brightness_detail, -1f, { s.adjBrightness }) { s.adjBrightness = it },
+            adjuster(R.string.adjust_contrast, R.string.adjust_contrast_detail, -1f, { s.adjContrast }) { s.adjContrast = it },
+            adjuster(R.string.adjust_saturation, R.string.adjust_saturation_detail, -1f, { s.adjSaturation }) { s.adjSaturation = it },
+            adjuster(R.string.adjust_gamma, R.string.adjust_gamma_detail, -1f, { s.adjGamma }) { s.adjGamma = it },
+            adjuster(R.string.adjust_sharpness, R.string.adjust_sharpness_detail, 0f, { s.adjSharpness }) { s.adjSharpness = it },
+            resetRow,
+            SettingRow(ctx, ctx.getString(R.string.adjust_dvr), ctx.getString(R.string.adjust_dvr_detail),
+                Toggle(ctx, s.adjDvr) { v ->
+                    s.adjDvr = v
+                    adjusted()
+                }))
         addSection(R.string.system_analog,
             switch(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it },
             switch(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it },
@@ -77,5 +132,8 @@ internal class PicturePage(private val page: LinearLayout, private val s: Settin
     private companion object {
         /** How far in (dp) the settings of a section are from its heading. */
         const val INSET_DP = 16f
+        /** An adjustment's slider, as wide as the View tab's. */
+        const val SLIDER_DP = 216f
+        const val SLIDER_HEIGHT_DP = 38f
     }
 }
