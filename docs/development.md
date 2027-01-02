@@ -54,17 +54,18 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 **NO SIGNAL** before one has been chosen.
 
 - **Channel** — the band (Raceband, Fatshark, Boscam A / B / E, Lowband) and its eight channels. **Scan** is
-  optional: it sweeps every band, marks the channels with video on them and tunes the strongest it found (or the
-  one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder shows it, by
-  the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
+  optional: it goes over every band and marks the channels with video on them, with a small picture of it. The phone's goes
+  round again until a channel is picked, or Stop brings back the one before; the desktop's ends on the strongest it found
+  (or the one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder
+  shows it, by the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
   close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes. Such a
   transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan, each one more in
   the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
-  F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
-  (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
-  ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
-  of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
-  of tiles, lower on a short screen), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
+  F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder: listed
+  (an "HDZ" chip) if it locks, after 120 ms more where that held no whole picture. **System** (Analog or HDZero) says what the
+  chosen channel is watched as; an HDZ chip switches it, as does a scan that ends on an HDZero VTX. With HDZero the band
+  picker offers HDZero's two bands in place of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
+  of tiles, lower on a short screen; on the desktop two tiles to a row, for larger pictures), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
   Raceband on any other), and back on Analog the tab shows the analog band of the channel picked. A channel off
   HDZero's (A1, say) stays watched as HDZero when System switches, with no tile lit. The channel is remembered for
   the next start.
@@ -379,6 +380,12 @@ within 15 MHz of one at least 2 dB stronger is taken for that one's copy: it is 
 it. Two real transmitters that close would spoil each other's picture anyway. The chosen channel is the exception:
 whether a signal there is a copy cannot be told for sure, so it stays marked beside the stronger one, and the scan
 does not move you from it to another transmitter.
+
+The scan that repeats is the radio's (`Radio::scan`'s `repeat`), and so is its list: `Pilots` keeps it from pass to pass, each
+pilot with its last still (`dsp/still.h`), until three passes in a row have missed it. The app draws the list as it is at each
+status and adds nothing of its own: a copy that the scan comes to before its transmitter is listed for that moment, and an app
+that held on to what it had seen showed one transmitter's picture on two channels for good. A still is read once, by its number
+in the status (`ScanStills.kt`); the desktop has it with the status itself.
 
 The status at the top left says what the adapter is doing. Nothing there needs attention unless it says so:
 a radio that does not start, or stops delivering samples, is closed and started again by itself, on the
@@ -2042,9 +2049,9 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, on two combined antennas' sum or
   each one's samples, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
-  plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
-  less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
-  capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
+  plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found, with a still of
+  each, less a strong transmitter's copy, from pass to pass, and what it watches after (`pilots.cpp`); the sweep's passes,
+  what each step's capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
   has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`) and its gain (`hdz_gain.h`); the scan's
   HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
   drives them (`radio_hdz.cpp`). The queues between the radio's threads are `thread_queue.h`; what the radio says of

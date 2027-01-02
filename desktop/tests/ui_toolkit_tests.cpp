@@ -11,6 +11,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -51,8 +52,18 @@ constexpr SDL_Keymod kHeldSdl = SDL_KMOD_LCTRL;
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ------------------------------------------------------------------------------------------------ a menu of everything
+// A picture with something in every pixel of it
+std::shared_ptr<const kp::Still> speckled() {
+  std::mt19937 rng(5);
+  kp::Still s(4 * kp::kStillWidth * 180, 255);
+  for (size_t i = 0; i < s.size(); i++)
+    if (i % 4 != 3) s[i] = static_cast<uint8_t>(rng() & 255);
+  return std::make_shared<const kp::Still>(std::move(s));
+}
+
 struct Gallery {
-  int system = 0, band = 0, channel = 7, fit = 0, rate = 0, chosen_tab = 0, scale_words = 0;
+  const std::shared_ptr<const kp::Still> still = speckled();
+  int system = 0, band = 0, channel = 2, fit = 0, rate = 0, chosen_tab = 0, scale_words = 0;
   bool comb = true, smooth = false, vsync = false, analog_open = true, hdzero_open = false, offset = false;
   float size = 0.85f, gain = 30, spacing = -0.4f;
   int scans = 0, records = 0;
@@ -93,13 +104,14 @@ struct Gallery {
     segmented("band", head.left_part(dp(228)), bands, &band);
     text(head.from(dp(240)), "Raceband", kDetail, skin::kText2);
     p.gap(12);
-    const int mhz[] = {5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917}, lit[] = {1, 0, 0, 2, 0, 0, 0, 3};
+    const int mhz[] = {5658, 5695, 5732, 5769}, lit[] = {1, 0, 0, 2};
     for (int r = 0; r < 2; r++) {
-      const Box line = p.take(60);
-      for (int c = 0; c < 4; c++) {
-        const int i = r * 4 + c;
+      const Box line = p.take(64);
+      for (int c = 0; c < 2; c++) {
+        const int i = r * 2 + c;
         const std::string name = "R" + std::to_string(i + 1);
-        if (channel_tile(name, line.column(4, c, dp(8)), name, std::to_string(mhz[i]), lit[i], channel == i))
+        if (channel_tile(name, line.column(2, c, dp(8)), name, std::to_string(mhz[i]), lit[i], channel == i, Mark::None,
+                         i == 3 ? still : nullptr))
           channel = i;
       }
       p.gap(r ? 14 : 8);

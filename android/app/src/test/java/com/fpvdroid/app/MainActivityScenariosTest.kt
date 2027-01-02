@@ -113,7 +113,7 @@ class MainActivityScenariosTest : AppHarness() {
 
     // ------------------------------------------------------------------------------------------ 2. first run
     @Test
-    fun firstRunScansAndAdoptsTheChannelTheScanEndsOn() {
+    fun firstRunScansUntilAChannelIsPicked() {
         plug(adapter(), broadcast = false)
         launch()
         assertEquals(State.RUNNING, link.state)
@@ -124,27 +124,35 @@ class MainActivityScenariosTest : AppHarness() {
         advance(300)
         assertEquals("Scanning", headline)
 
-        fake.finishScan(listOf(FakeEngine.Pilot(5769.2, "R4", 31.0)))
+        fake.scanFinds(FakeEngine.Pilot(5769.2, "R4", 31.0))
+        advance(10000)
+        assertEquals("the scan goes on, by itself", "scan", fake.mode)
+        assertEquals(1, fake.count("scan"))
+        assertEquals(0, savedSettings().channelMhz)
+        click(tile("R4"))
         advance(300)
+        assertEquals(listOf(call("watch", 5769.2e6, true)), fake.calls("watch"))
         val s = savedSettings()
         assertEquals(5769, s.channelMhz)
         assertEquals('R', s.band)
         assertTrue(headline, headline.contains("R4") && headline.contains("5769"))
         assertTrue(tile("R4").chosen)
-        assertEquals("the card names the channel the scan chose", call("setCardLabel", "R4"), fake.last("setCardLabel"))
+        assertEquals("the card names the channel", call("setCardLabel", "R4"), fake.last("setCardLabel"))
     }
 
     @Test
-    fun firstRunScanThatFindsNothingSaysSo() {
+    fun aScanStoppedWithNothingFoundSaysSo() {
         plug(adapter(), broadcast = false)
         launch()
-        fake.finishScan(emptyList())
         advance(300)
+        click(pill(R.string.scan_stop))
+        assertEquals("idle", fake.mode)
         assertEquals("Ready", headline)
         assertTrue(detail, detail.contains("found no video"))
         assertEquals(0, savedSettings().channelMhz)
         advance(10000)   // an idle radio still streams: nothing to recover from
         assertEquals(1, fake.count("open"))
+        assertEquals("idle", fake.mode)
     }
 
     // ------------------------------------------------------------------------------------------ 3. saved channel
@@ -774,7 +782,7 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
-    fun channelTileWatchesItAndScanScansFromTheCurrentChannel() {
+    fun channelTileWatchesItAndStopGoesBackToItFromAScan() {
         running()
         layOut()
         fake.clearCalls()
@@ -790,8 +798,11 @@ class MainActivityScenariosTest : AppHarness() {
         assertChanges(call("scan", 5800e6))
         advance(300)
         assertEquals("Scanning", headline)
-        assertFalse("Scan is not pressable again while scanning", views(menu).filterIsInstance<PillButton>()
-            .first { it.text.toString() == "Scanning" }.isEnabled)
+        assertEquals("the channel is kept", 5800, savedSettings().channelMhz)
+        fake.clearCalls()
+        click(pill(R.string.scan_stop))
+        assertChanges(call("watch", 5800e6, true))
+        assertTrue(pill(R.string.scan).isEnabled)
     }
 
     @Test
@@ -843,10 +854,10 @@ class MainActivityScenariosTest : AppHarness() {
         fake.clearCalls()
         click(pill(R.string.scan))
         assertChanges(call("scan", 5800e6, "hdzero"))
-        fake.finishScan(emptyList())
-        advance(300)
         fake.clearCalls()
-        pick(systemPicker(), 0, 2)
+        pick(systemPicker(), 0, 2)   // a look at the other system's tiles is no end of the scan
+        assertChanges()
+        click(tile("F4"))
         assertChanges(call("setCardLabel", "F4"), call("watch", 5800e6, true))
         assertFalse(savedSettings().hdzero)
     }
@@ -908,38 +919,38 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
-    fun aScanThatEndsOnHdzeroAdoptsItAndAnHdzeroChipWatchesIt() {
+    fun anHdzeroChipOfAScanWatchesItAsHdzero() {
         running()
         layOut()
         click(pill(R.string.scan))
-        fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true),
-            FakeEngine.Pilot(5732.0, "R3", 31.0)))
-        advance(300)   // the scan asked for F2, which it did not see: the strongest, R3 (analog)
-        assertFalse(savedSettings().hdzero)
-        assertEquals(5732, savedSettings().channelMhz)
+        fake.scanFinds(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true), FakeEngine.Pilot(5732.0, "R3", 31.0))
+        advance(300)
         fake.clearCalls()
         val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "HDZ R5" }
         click(chip)
         assertChanges(call("setCardLabel", "HDZero R5"), call("watch", 5806e6, true, "hdzero"))
         assertTrue(savedSettings().hdzero)
         assertEquals(5806, savedSettings().channelMhz)
-        // a scan from there that sees it again stays on it, as HDZero; the headline says so
+        // a scan from there goes back to it, as HDZero; the headline says so
         fake.clearCalls()
         click(pill(R.string.scan))
         assertChanges(call("scan", 5806e6, "hdzero"))
-        fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true)))
+        click(pill(R.string.scan_stop))
+        assertEquals(call("watch", 5806e6, true, "hdzero"), fake.last("watch"))
         advance(300)
         assertTrue(savedSettings().hdzero)
         assertTrue(headline, headline.contains("HDZero") && headline.contains("R5"))
     }
 
-    /** HDZero found on its Lowband (an unlocked VTX on L3): the scan ends on it, and the Channel tab shows the Lowband. */
+    /** HDZero found on its Lowband (an unlocked VTX on L3): picked by its chip, the Channel tab shows the Lowband. */
     @Test
-    fun aScanThatEndsOnHdzeroOnTheLowbandAdoptsItThere() {
+    fun hdzeroFoundOnTheLowbandIsPickedByItsChip() {
         running()
         layOut()
         click(pill(R.string.scan))
-        fake.finishScan(listOf(FakeEngine.Pilot(5436.0, "L3", 22.0, "HDZero", hdz = true)))
+        fake.scanFinds(FakeEngine.Pilot(5436.0, "L3", 22.0, "HDZero", hdz = true))
+        advance(300)
+        click(views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "HDZ L3" })
         advance(300)
         assertTrue(savedSettings().hdzero)
         assertEquals(5436, savedSettings().channelMhz)

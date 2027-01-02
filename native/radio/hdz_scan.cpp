@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <string_view>
 
 #include "band.h"
 #include "hdz.h"
 #include "log.h"
+#include "mode.h"
 
 namespace kp {
 
@@ -46,9 +49,14 @@ std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<flo
   // band if they show neither
   const size_t probe = std::min(x.size(), hdz::BandProbe::kPairs);
   const hdz::Band band = hdz::band_shown(probe, [&](size_t i) { return x[i]; }).value_or(hdz::Band::Wide);
-  hdz::FrontEnd fe(shift_hz, 1, band, hdz::kDcCornerHz);  // (the adapter's DC filter undone, as the watch has it)
-  fe.push(iq.data(), x.size(), [](const uint8_t *, size_t, const hdz::Mode &, int, int) {});
-  const hdz::Status st = fe.status();
+  // (bad blocks hidden and the adapter's DC filter undone, as the watch has it)
+  hdz::Decoder decoder({.offset_hz = shift_hz, .band = band, .hide = true, .dc_corner_hz = hdz::kDcCornerHz});
+  Still still;
+  decoder.push(iq.data(), x.size(), [&](const uint8_t *rgbx, const hdz::Mode &m) {
+    const char *shape = hdz::picture_aspect(m, decoder.osd());
+    still = still_of(rgbx, m.w, m.h, shape && std::string_view(shape) == "16:9" ? 16 / 9. : 4 / 3.);
+  });
+  const hdz::Status st = decoder.status();
   KP_LOGI("scan: HDZero %s %.0f MHz (carrier %+.2f MHz of the centre%s) -> %s evm %.1f dB", t.ch.name, t.ch.hz / 1e6,
           shift_hz / 1e6, band == hdz::Band::Narrow ? ", narrow band" : "", st.locked ? "HDZERO" : "no lock", st.evm_db);
   if (!st.locked) return std::nullopt;
@@ -61,6 +69,7 @@ std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<flo
   pl.evm_db = static_cast<float>(st.evm_db);
   pl.seen_ms = now_ms;
   pl.band = band;
+  if (!still.empty()) pl.still = std::make_shared<const Still>(std::move(still));
   return pl;
 }
 

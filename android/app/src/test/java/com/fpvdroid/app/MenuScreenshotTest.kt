@@ -153,6 +153,29 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = PHONE)
     fun channelLive() = shoot("channel_live", Tab.CHANNEL, live, 2400, 1080, tuned)
 
+    /** A scan that has pictures of what it found, on tiles at their full height and at their lowest. */
+    @Test @Config(qualifiers = PHONE)
+    fun channelStills() = shoot("channel_stills", Tab.CHANNEL, scanningStills(hdz = false), 2400, 1080, tuned)
+
+    @Test @Config(qualifiers = SMALL)
+    fun smallChannelStills() = shoot("small_channel_stills", Tab.CHANNEL, scanningStills(hdz = true), 1600, 720, hdzeroF4)
+
+    private fun scanningStills(hdz: Boolean) = live.copy(tone = Tone.BUSY, headline = "Scanning",
+        detail = "Looking for video on every channel, until you pick one.", locked = false, scanning = true, scanStep = 12, scanSteps = 31,
+        found = listOf(Found(5769.2, "R4", 31f, "NTSC", hdz, still(180)), Found(5806.0, "R5", 38f, "PAL", hdz, still(135)),
+            Found(5843.0, "R6", 22f, "NTSC", hdz), Found(5800.0, "F4", 26f, "NTSC", hdz, still(180)), Found(5732.0, "R3", 12f, "NTSC", hdz, still(180, snow = true))))
+
+    /** A horizon with a bright sky, a field and a pole on it: light and dark where the words and the bars are. */
+    private fun still(rows: Int, snow: Boolean = false) = Bitmap.createBitmap(ScanStills.WIDTH, rows, Bitmap.Config.ARGB_8888).apply {
+        val noise = java.util.Random(7)
+        for (y in 0 until rows) for (x in 0 until ScanStills.WIDTH) setPixel(x, y, when {
+            snow && noise.nextInt(3) > 0 -> noise.nextInt(256).let { Color.rgb(it, it, it) }
+            x in 150..156 && y > rows / 4 -> Color.rgb(60, 50, 45)
+            y < rows / 2 + x / 12 -> Color.rgb(170 + y / 3, 205, 240)
+            else -> Color.rgb(85 + (x * 7 + y * 13) % 30, 120 + (x + y) % 20, 60)
+        })
+    }
+
     /** After a sweep that found a Wi-Fi network in use on R3 (chosen) and DJI on R6: their tiles have a dot. */
     @Test @Config(qualifiers = PHONE)
     fun channelSwept() = shoot("channel_swept", Tab.CHANNEL, live.copy(spectrum = sweptOver), 2400, 1080, { tuned(); channelMhz = 5732 })

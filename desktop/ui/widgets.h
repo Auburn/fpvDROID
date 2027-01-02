@@ -12,11 +12,13 @@
 // Tab and the arrows go from control to control, Space and Enter work the one with the ring round it; a picker and a slider
 // take Left and Right for themselves. ImGui itself may be used beside these (ImGui::GetWindowDrawList() to draw a graph).
 #pragma once
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "display/layout.h"
+#include "dsp/still.h"
 #include "skin.h"
 
 struct ImDrawList;
@@ -87,6 +89,8 @@ int bars_for(float snr_db);  // 0..4
 // of the way to a white ground under it.
 enum class Mark { None, Star, Dot };
 void mark(float cx, float cy, float across, Mark m, float on_light = 0);
+// Fills the box: what of it reaches out at two sides, where the shapes differ, is cut off.
+void picture(const Box &at, float radius, const std::shared_ptr<const Still> &still);
 
 // ------------------------------------------------------------------------------------------------ where things are put
 // A part of the window that is the menu's: a click or the wheel there is the menu's, everywhere else the picture's. All
@@ -212,9 +216,10 @@ bool segmented(std::string_view id, const Box &at, const std::vector<std::string
 float segmented_width(const std::vector<std::string> &labels);  // the least it wants, all segments equal
 bool toggle(std::string_view id, const Box &at, bool *on, bool enabled = true);
 Slid slider(std::string_view id, const Box &at, const Slide &range, float *value, bool enabled = true);
-// A channel: its name, marked or not, its frequency, and signal bars where a scan found video on it (0: none).
+// A channel: along its foot its name, marked or not, its frequency, and signal bars where a scan found video on it (0: none),
+// with a still of that (null: none) behind them all. The one chosen is white; over a still it has a white edge instead.
 bool channel_tile(std::string_view id, const Box &at, std::string_view name, std::string_view mhz, int signal,
-                  bool chosen, Mark m = Mark::None);
+                  bool chosen, Mark m = Mark::None, const std::shared_ptr<const Still> &still = {});
 // A signal that was found: its name and bars; or, in place of them, a note in plain words, and an edge of its own colour.
 bool chip(std::string_view id, const Box &at, std::string_view title, int signal, std::string_view note = {},
           Colour edge = skin::kStroke);

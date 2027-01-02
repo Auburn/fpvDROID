@@ -1,7 +1,6 @@
 // fpvDROID radio: the scan's last part, HDZero. Once the analog plan is done (scan.h) the scan tries HDZero's channels
 // (kHdzChannels, spectrum.h) for HDZero: a try is a retune to the channel and kHdzCapture of samples through the
-// decoder's front end (try_hdz), and the channel is listed if that locks, as kepyur's scan does on R1-R8 (here on
-// the Lowband too).
+// decoder (try_hdz), and the channel is listed if that locks, as kepyur's scan does on R1-R8 (here on the Lowband too).
 //
 // Plain values in and out, so that it is tested without an adapter. The steps themselves are the radio's
 // (Radio::start_tries).
@@ -32,8 +31,13 @@ struct HdzTry {
 // The channels worth trying after a scan whose spectrum is in `band`, in kHdzChannels' order.
 std::vector<HdzTry> hdz_tries(const BandMap &band);
 // The try itself. x: the step's capture at 40 MS/s, kHdzCapture of it, the hardware centre on centre_hz (the decoder's
-// lock-on reads ~10 ms, then tracks). Through a fresh front end: the channel's pilot when that locks, seen at now_ms.
+// lock-on reads ~10 ms, then tracks). Through a fresh decoder: the channel's pilot when that locks, seen at now_ms, with
+// the last whole picture of the capture, if there is one.
 constexpr double kHdzCapture = 0.03;  // s
+// A whole picture in every mode, wherever in one it starts. On the synthetic transmitter: 1080p30, whose pictures are the
+// longest, had one in 12 starts of 16 with 0.08 s and in all with 0.1. (Where its VTX's status packet, which says the
+// mode, does not come through, it takes 0.18 s, and the scan shows no still of it.)
+constexpr double kHdzStillCapture = 0.12;  // s
 std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<float>> &x, double centre_hz,
                              int64_t now_ms);
 

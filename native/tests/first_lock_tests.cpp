@@ -1,6 +1,6 @@
 // kp_first_lock_tests: how soon a weak signal's lock has a picture, and that it is in its place (ctest: "first_lock.*"):
 // the vertical sync by the fields before (vert_sync.h), by itself and in the decoder; and how soon a camera of the
-// other standard has one. What it shares with the decoder's other test programs is in decoder_tests.h.
+// other standard has one, and a scan's capture a picture of it. What it shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_first_lock_tests              every case; exits 1 if any fails
 //   kp_first_lock_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "cases.h"
@@ -16,6 +17,7 @@
 #include "deinterlace.h"
 #include "log.h"
 #include "rings.h"
+#include "spectrum.h"
 #include "vert_sync.h"
 
 // How a transmitter's broad pulses begin, 0 the tip's level and 1 blanking's: at the tip, or sliding down to it over
@@ -228,6 +230,27 @@ static void a_camera_of_the_other_standard() {
   CHECK(!forced.empty() && from_when(forced, kNtsc) < 0.1);
 }
 
+// What a scan's step captures of a VTX (Radio's kCapture, 110 ms) has a whole picture in it wherever in one it starts, for
+// the still the scan shows (check_video): the whole width at 4:3, the bars in their places.
+static void a_scans_capture_holds_a_picture() {
+  constexpr size_t kCapture = static_cast<size_t>(0.11 * kFs);
+  for (const Tv *tv : kBothTv) {
+    const std::vector<cf> x = on_a_carrier(bar_video(*tv, 0.16), 20, 1.9);
+    for (int start = 0; start < 10; start++) {
+      const VideoCheck v = check_video(x.data() + static_cast<size_t>(start * 0.004 * kFs), kCapture, kFs, 1.9e6);
+      CHECK(v.video && v.std_name == std::string(tv->std.name));
+      CHECK(v.still.size() == static_cast<size_t>(kStillWidth) * 180 * 4);
+      if (v.still.empty()) continue;
+      // the fourth bar, the darkest, and the fifth, white, half way down: their middles, in the decoder's window of a line
+      const auto green = [&](int bar) {
+        const double at = (kBar0 + kBarUs * (bar + 0.5) - tv->std.window.start_us) / tv->std.window.width_us;
+        return v.still[(90 * kStillWidth + static_cast<size_t>(at * kStillWidth)) * 4 + 1];
+      };
+      CHECK(green(4) > green(3) + 80);
+    }
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(the_vertical_sync_by_the_fields_before),
@@ -235,6 +258,7 @@ static const TestCase kCases[] = {
     KP_CASE(first_pictures_with_the_levels_wrong),
     KP_CASE(a_field_moved_is_no_picture),
     KP_CASE(a_camera_of_the_other_standard),
+    KP_CASE(a_scans_capture_holds_a_picture),
 };
 
 int main(int argc, char **argv) {

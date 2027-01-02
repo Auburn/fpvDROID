@@ -2,8 +2,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace kp {
+
+void Pilots::next_pass() {
+  for (Pilot &p : _list) p.unseen++;
+  std::erase_if(_list, [](const Pilot &p) { return p.unseen > kMissedPasses; });
+}
+
+std::shared_ptr<const Still> Pilots::still(uint64_t id) const {
+  const auto it = std::find_if(_list.begin(), _list.end(), [&](const Pilot &p) { return p.still && p.still_id == id; });
+  return it == _list.end() ? nullptr : it->still;
+}
 
 std::vector<PilotCopy> Pilots::add(const std::vector<Pilot> &found, double keep_mhz) {
   merge(found);
@@ -11,12 +22,22 @@ std::vector<PilotCopy> Pilots::add(const std::vector<Pilot> &found, double keep_
 }
 
 void Pilots::merge(const std::vector<Pilot> &found) {
-  for (const auto &f : found) {
+  for (Pilot f : found) {
+    if (f.still) f.still_id = ++_stills;
     const auto it = std::find_if(_list.begin(), _list.end(),
                                  [&](const Pilot &p) { return p.kind == f.kind && std::fabs(p.mhz - f.mhz) < kSameMhz; });
-    if (it == _list.end()) _list.push_back(f);
-    else if (f.snr_db >= it->snr_db - kWeakerDb) *it = f;
-    else it->seen_ms = f.seen_ms;  // still there, measured better before
+    if (it == _list.end()) {
+      _list.push_back(std::move(f));
+      continue;
+    }
+    // either view may be the one with a picture: the newest there is
+    if (!f.still) f.still = it->still, f.still_id = it->still_id;
+    if (it->unseen == 0 && f.snr_db < it->snr_db - kWeakerDb) {  // still there, measured better before
+      it->seen_ms = f.seen_ms;
+      it->still = std::move(f.still), it->still_id = f.still_id;
+    } else {
+      *it = std::move(f);
+    }
   }
   std::stable_sort(_list.begin(), _list.end(), [](const Pilot &a, const Pilot &b) { return a.snr_db > b.snr_db; });
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 #include "pilots.h"
@@ -61,6 +62,72 @@ static void pilots_a_scan_starts_empty() {
   CHECK(l.list().empty());
   l.add({seen(5744, 30)}, 0);
   CHECK(mhz_of(l) == Mhz({5744}));
+}
+
+// A scan that repeats keeps its list: a pilot leaves it after kMissedPasses passes in a row that did not see it, and the
+// first sighting of a pass takes the last pass's place, however much weaker.
+static void pilots_from_pass_to_pass() {
+  Pilots l;
+  l.add({seen(5732, 40), seen(5806, 30)}, 0);
+  l.next_pass();
+  l.add({seen(5734, 20), seen(5806, 30)}, 0);  // (20 dB down: it has moved)
+  CHECK(mhz_of(l) == Mhz({5806, 5734}) && l.list()[1].snr_db == 20);
+  l.add({seen(5733, 15)}, 0);  // a worse view in the same pass is none
+  CHECK(l.list()[1].mhz == 5734 && l.list()[1].snr_db == 20);
+  for (int missed = 1; missed <= Pilots::kMissedPasses; missed++) {
+    l.next_pass();
+    CHECK(mhz_of(l) == Mhz({5806, 5734}));
+    l.add({seen(5806, 30)}, 0);
+  }
+  l.next_pass();
+  CHECK(mhz_of(l) == Mhz({5806}));
+  for (int missed = 1; missed < Pilots::kMissedPasses; missed++) l.next_pass();
+  l.add({seen(5806, 30)}, 0);  // seen in time: its passes are counted from here
+  for (int missed = 0; missed < Pilots::kMissedPasses; missed++) l.next_pass();
+  CHECK(mhz_of(l) == Mhz({5806}));
+}
+
+// A copy the scan comes to before its VTX is listed for that moment in the first pass alone: in the next ones the VTX is
+// there from the pass before.
+static void pilots_a_copy_shows_once() {
+  Pilots l;
+  l.add({seen(5757, 18)}, 0);
+  CHECK(mhz_of(l) == Mhz({5757}));
+  l.add({seen(5769, 31)}, 0);
+  CHECK(mhz_of(l) == Mhz({5769}));
+  for (int pass = 0; pass < 4; pass++) {
+    l.next_pass();
+    CHECK(l.add({seen(5757, 18)}, 0).size() == 1 && mhz_of(l) == Mhz({5769}));
+    l.add({seen(5769, 31)}, 0);
+  }
+}
+
+// A pilot shows the last picture there was of it, whichever sighting that came with; each has a number of its own, by
+// which it is there for as long as it is listed.
+static void pilots_stills() {
+  const auto with = [](Pilot p, uint8_t grey) {
+    p.still = std::make_shared<const Still>(Still{grey});
+    return p;
+  };
+  const auto shows = [](const Pilots &l, uint8_t grey) {
+    const Pilot &p = l.list()[0];
+    return p.still && *p.still == Still{grey} && p.still_id && l.still(p.still_id) == p.still;
+  };
+  Pilots l;
+  l.add({seen(5769, 30)}, 0);
+  CHECK(!l.list()[0].still && l.list()[0].still_id == 0 && !l.still(0));
+  l.add({with(seen(5769, 20), 1)}, 0);  // the worse view has the first picture
+  CHECK(shows(l, 1) && l.list()[0].snr_db == 30);
+  const uint64_t first = l.list()[0].still_id;
+  l.add({seen(5769, 32)}, 0);  // the better one has none
+  CHECK(shows(l, 1) && l.list()[0].still_id == first && l.list()[0].snr_db == 32);
+  l.next_pass();
+  l.add({with(seen(5769, 31), 2)}, 0);
+  CHECK(shows(l, 2) && l.list()[0].still_id != first && !l.still(first));
+  const uint64_t last = l.list()[0].still_id;
+  l.begin_scan();
+  l.add({with(seen(5769, 31), 3)}, 0);
+  CHECK(shows(l, 3) && l.list()[0].still_id != last && !l.still(last));
 }
 
 // FPVDesktopWiFiReceiver's measurement (README): R3 at 5731.4 MHz, 35 dB, its copy at 5743.4 MHz, 32 dB. One pilot is
@@ -498,6 +565,9 @@ static void candidates_of_a_scan_in_bursts() {
 int main() {
   pilots_seen_again();
   pilots_a_scan_starts_empty();
+  pilots_from_pass_to_pass();
+  pilots_a_copy_shows_once();
+  pilots_stills();
   pilots_a_copy_is_not_another_pilot();
   pilots_close_together();
   pilots_a_copy_hides_nothing();

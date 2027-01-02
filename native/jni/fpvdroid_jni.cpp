@@ -203,7 +203,7 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_superspeed(JNIEnv *, jcl
 // hdzero: what a frequency is watched as (HDZero, else analog)
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdouble prefer_hz, jboolean hdzero) {
   end_dvr_clip();
-  if (g_radio) g_radio->scan(prefer_hz, hdzero ? Kind::Hdz : Kind::Analog);
+  if (g_radio) g_radio->scan(prefer_hz, hdzero ? Kind::Hdz : Kind::Analog, /*repeat=*/true);
   if (g_screen) g_screen->clear();
 }
 
@@ -354,6 +354,15 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setHdzHide(JNIEnv *, jclass,
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_status(JNIEnv *env, jclass) {
   const std::string s = g_radio ? g_radio->status_json() : std::string("{\"open\":false}");
   return env->NewStringUTF(s.c_str());
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_fpvdroid_app_Native_still(JNIEnv *env, jclass, jlong id) {
+  const auto still = g_radio ? g_radio->still(static_cast<uint64_t>(id)) : nullptr;
+  if (!still) return nullptr;
+  const auto n = static_cast<jsize>(still->size());
+  jbyteArray out = env->NewByteArray(n);
+  if (out) env->SetByteArrayRegion(out, 0, n, reinterpret_cast<const jbyte *>(still->data()));
+  return out;
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setSurface(JNIEnv *env, jclass, jobject surface) {

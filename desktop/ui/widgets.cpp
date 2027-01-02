@@ -223,6 +223,15 @@ void mark(float cx, float cy, float across, Mark m, float on_light) {
   }
   list()->PathFillConcave(skin::mix(skin::kAccent, skin::kAccentOnLight, on_light));
 }
+void picture(const Box &at, float radius, const std::shared_ptr<const Still> &still) {
+  if (at.w <= 0 || at.h <= 0) return;
+  ImTextureData &t = core().texture(still);
+  // how much of it is seen across and down: all of one of them
+  const float shape = at.w / at.h * static_cast<float>(t.Height) / static_cast<float>(t.Width);
+  const float u = std::min(shape, 1.f) / 2, v = std::min(1 / shape, 1.f) / 2;
+  list()->AddImageRounded(t.GetTexRef(), lo(at), hi(at), v2(0.5f - u, 0.5f - v), v2(0.5f + u, 0.5f + v),
+                          skin::white(255), corner(at, radius));
+}
 int bars_for(float snr_db) { return snr_db >= 35 ? 4 : snr_db >= 25 ? 3 : snr_db >= 15 ? 2 : snr_db > 0 ? 1 : 0; }
 
 // ------------------------------------------------------------------------------------------------ a control's beginning
@@ -691,32 +700,50 @@ Slid edge(std::string_view id, const Box &at, float *width, float least, float m
   return out;
 }
 
+namespace {
+// Black, from none at the top of it to `alpha` at its foot, which has round corners: words over a picture read there.
+void shade(const Box &at, float radius, int alpha) {
+  ImDrawList *l = list();
+  const int from = l->VtxBuffer.Size;
+  l->AddRectFilled(lo(at), hi(at), skin::rgba(0, 0, 0, alpha), corner(at, radius), ImDrawFlags_RoundBottom);
+  for (int i = from; i < l->VtxBuffer.Size; i++) {
+    ImDrawVert &v = l->VtxBuffer[i];
+    v.col = skin::faded(v.col, std::clamp((v.pos.y - at.y) / at.h, 0.f, 1.f));
+  }
+}
+}  // namespace
+
 bool channel_tile(std::string_view id, const Box &at, std::string_view name, std::string_view mhz, int signal,
-                  bool chosen, Mark m) {
+                  bool chosen, Mark m, const std::shared_ptr<const Still> &still) {
   const Touch t = touch(id, at);
   const float sel = core().move(t.id, chosen ? 1 : 0, 160);
-  fill(at, skin::kTileRadius,
-       skin::mix(t.pressed   ? skin::kFillPressed
-                 : t.hovered ? skin::kFillHover
-                             : skin::kFill,
-                 skin::kLight, sel));
-  outline(at, skin::kTileRadius, skin::mix(skin::kStroke, skin::white(0), sel));
-  // the name over the frequency, with the bars at the right, or in a small tile with less around them
-  const float side = dp(at.w < dp(78) ? 9 : 14);
-  const bool small = at.h < dp(48);
-  const Type big{small ? 16.f : 19.f, true}, low{skin::kSmallSize};
-  const float mid = std::round(at.cy());
-  text_at(at.x + side, mid + dp(1), name, big, skin::mix(skin::kText, skin::kOnLight, sel));
-  // (the mark beside the name; in the smallest the bars are there, and it is over them)
-  if (at.w < dp(64)) mark(at.right() - side - dp(5), at.y + dp(10), 9, m, sel);
-  else
-    mark(at.x + side + text_width(name, big) + dp(at.w < dp(78) ? 9 : 12), mid + dp(1) - dp_exact(big.size) * 0.36f,
-         at.w < dp(78) ? 9 : 11, m, sel);
-  text_at(at.x + side, mid + dp(small ? 14 : 17), mhz, low, skin::mix(skin::kText2, skin::rgba(16, 18, 22, 170), sel));
-  // (in the smallest the bars are level with the name: the frequency takes all of its line)
-  bars(at.right() - side + dp(1), mid + dp(at.w < dp(64) ? 1 : 8), at.w < dp(78) ? 2.4f : 3.2f, signal,
-       skin::mix(skin::kAccent, skin::kAccentOnLight, sel),
-       skin::mix(skin::kFillStrong, skin::rgba(0, 0, 0, 50), sel));
+  const float white = still ? 0 : sel;  // how much of the ground is
+  if (still) {
+    picture(at, skin::kTileRadius, still);
+    const float high = std::min(dp(56), at.h);
+    shade({at.x, at.bottom() - high, at.w, high}, skin::kTileRadius, 190);
+  }
+  if (!still || t.pressed || t.hovered)
+    fill(at, skin::kTileRadius,
+         skin::mix(t.pressed   ? skin::kFillPressed
+                   : t.hovered ? skin::kFillHover
+                               : skin::kFill,
+                   skin::kLight, white));
+  if (still) outline(at, skin::kTileRadius, skin::mix(skin::kStroke, skin::kLight, sel), 1 + 2 * sel);
+  else outline(at, skin::kTileRadius, skin::mix(skin::kStroke, skin::white(0), sel));
+  constexpr Type kName{19, true};
+  const Box foot = at.in(dp(13), 0);
+  const auto line = [&](float up, std::string_view words, Type type, Colour c) {  // the middle of it so far from the foot
+    const Box in{foot.x, at.bottom() - dp(up), foot.w, 0};
+    if (still) text_over_picture(in, words, type, c);
+    else text(in, words, type, c);
+    return in.y;
+  };
+  const float name_y = line(35, name, kName, skin::mix(skin::kText, skin::kOnLight, white));
+  mark(foot.x + text_width(name, kName) + dp(12), name_y, 11, m, white);
+  line(16, mhz, kSmall, skin::mix(still ? skin::kText : skin::kText2, skin::rgba(16, 18, 22, 170), white));
+  bars(foot.right(), at.bottom() - dp(12), 3.2f, signal, skin::mix(skin::kAccent, skin::kAccentOnLight, white),
+       skin::mix(skin::kFillStrong, skin::rgba(0, 0, 0, 50), white));
   if (t.focused) focus_ring(at, skin::kTileRadius);
   return t.clicked;
 }

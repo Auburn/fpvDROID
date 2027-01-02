@@ -80,7 +80,8 @@ public:
 
   // Then watch prefer_hz (as prefer_kind) if this scan finds it (or, with nothing found, anyway), else the strongest
   // this scan finds; pilots from earlier scans do not count. prefer_hz 0: the pilot being watched.
-  void scan(double prefer_hz = 0, Kind prefer_kind = Kind::Analog);
+  // repeat: no watch ends it, it goes round again, the list kept up to date (Pilots::next_pass), until the next mode call.
+  void scan(double prefer_hz = 0, Kind prefer_kind = Kind::Analog, bool repeat = false);
   // Tune to hz and decode it as `kind`: analog (the settings below that say "watch" are analog's) or HDZero (always
   // at 40 MS/s, the hardware centre on the grid point nearest the channel). Needs no scan, and nothing has to be
   // there. On a USB 2 link analog comes in black and white (dsp/unfold.h), and HDZero, which that does not carry, leaves
@@ -232,6 +233,8 @@ public:
   };
   Status status();
   std::string status_json() { return status().json(); }
+  // The still of a listed pilot, by the number its "still" has in the status (0 there: it has none). Null: not listed now.
+  std::shared_ptr<const Still> still(uint64_t id);
   // The band picture over lo..hi, for the spectrum page (polled while it is shown); as text:
   //   {"first_mhz", "bin_mhz", "db": [dB over the noise floor, null where nothing has been seen],
   //    "carriers": [{"mhz", "width", "snr", "kind"}], "at_mhz": the step being taken now (0: not sweeping or scanning),
@@ -313,6 +316,7 @@ private:
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
   void scan_step_done();
+  void scan_pass();
   void finish_scan();
   bool scan_progress(const std::vector<Pilot> &found);
   static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
@@ -322,6 +326,8 @@ private:
     double hz;
     // the pilot there, if there is one: x the step's capture, the hardware centre on centre_hz
     std::function<std::optional<Pilot>(const std::vector<cf> &x, double centre_hz)> look;
+    // s: where the pilot found has no still, look again at a capture this long (0: that will do)
+    double for_still = 0;
   };
   std::vector<ScanTry> hdz_scan_tries();
   std::vector<ScanTry> folded_scan_tries();
@@ -442,6 +448,7 @@ private:
   std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
   StepAnalysers _analysers;  // what each sweep step's capture is measured for (sweep.h)
   double _resume_hz = 0;
+  bool _scan_repeats = false;  // under _m: scan()'s
   ScanCandidates _candidates;  // on a USB 2 link: what the plan's steps saw, for the scan's last part
   // The scan's last part: what it tries, one a step (empty until the plan is done, and when nothing is worth a try), and
   // the steps the plan took (the progress counts on from there; 0 until then).

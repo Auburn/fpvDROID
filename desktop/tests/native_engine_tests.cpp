@@ -321,6 +321,30 @@ void a_capture_is_in_its_zip() {
 }
 
 // Each of those that a watch takes only when it starts says so once, also where several change at a time
+// What the Channel tab's tiles show: there before the scan ends, and the same one while the channel it ended on is watched.
+void a_scan_has_a_picture_of_what_it_found() {
+  set_env("KP_SIM_FILE", g_recording);
+  Rig r;
+  CHECK(r.engine.open(kSim).empty());
+  r.engine.scan(0, false);
+  const auto still = [&] {
+    for (const auto &p : r.engine.status().pilots)
+      if (std::fabs(p.found.mhz - 5769) < 4) return p.found.still;
+    return std::shared_ptr<const kp::Still>();
+  };
+  CHECK(wait_for([&] { return still() != nullptr; }));
+  CHECK(r.mode() == "scan");
+  // (it is tuned where the scan measured it, which bright stripes put a little higher)
+  CHECK(wait_for([&] { return r.mode().starts_with("watch") && r.picture(); }));
+  const auto last = still();
+  CHECK(last && last->size() == size_t{4} * kp::kStillWidth * 180);
+  if (!last) return;
+  const auto [dark, light] = std::minmax_element(last->begin(), last->end());  // (its stripes)
+  CHECK(*light - *dark > 60);
+  CHECK(r.engine.status().pilots.size() == 1);
+  CHECK(still() == last);
+}
+
 void the_settings_that_need_a_tune() {
   Rig r;
   Settings s;
@@ -385,6 +409,7 @@ int main() {
   the_settings_that_need_a_tune();
   the_view();
   the_picture_comes_and_goes();
+  a_scan_has_a_picture_of_what_it_found();
   a_capture_is_in_its_zip();
   CHECK(no_font == 0);
   std::error_code ec;

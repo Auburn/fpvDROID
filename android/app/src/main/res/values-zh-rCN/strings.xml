@@ -33,7 +33,7 @@
     <string name="picker_band">频段</string>
     <string name="picker_hdzero_band">HDZero 频段</string>
     <string name="scan">扫描</string>
-    <string name="scan_running">扫描中</string>
+    <string name="scan_stop">停止</string>
     <string name="scan_progress">正在扫描 %1$d / %2$d</string>
     <string name="scan_found_nothing">所有频道均未发现图传信号</string>
     <string name="scan_hint">扫描所有频道，查找图传信号</string>
@@ -232,7 +232,6 @@
     <string name="spectrum_analog_only">仅支持显示模拟图传和 HDZero 图传画面</string>
     <string name="spectrum_in_use">使用中</string>
     <string name="spectrum_idle_wifi">检测到 Wi-Fi，当前空闲</string>
-    <string name="spectrum_waiting_scan">等待扫描完成</string>
     <string name="spectrum_span">正在扫频 %1$d–%2$d MHz</string>
     <string name="spectrum_no_signals">未发现信号</string>
     <string name="wifi_in_use">正在使用</string>
@@ -338,7 +337,7 @@
     <string name="hdzero_usb2_set">HDZero 需要 USB 3。请在信号页将 USB 模式设为自动，然后拔下网卡并重新插入。</string>
     <string name="status_working">正在运行</string>
     <string name="status_scanning">正在扫描</string>
-    <string name="status_scanning_detail">正在扫描每个频道的图传信号。</string>
+    <string name="status_scanning_detail">正在扫描每个频道的图传信号，直到选择频道。</string>
     <string name="status_sweeping">频谱</string>
     <string name="status_sweeping_detail">扫频时画面暂停。</string>
     <string name="status_usb_test">USB 检查</string>
@@ -348,7 +347,6 @@
     <string name="status_black_and_white_usb2">黑白（USB 2）</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
-    <string name="status_still_looking">扫描未发现图传信号，正在继续监听当前频道…</string>
     <string name="status_looking">正在搜索画面…</string>
     <string name="status_ready">就绪</string>
     <string name="status_ready_detail">请选择频道或开始扫描</string>

@@ -16,7 +16,7 @@ namespace kp {
 // over. Not for ever: on a link that loses a bank every few ms no capture would ever be whole and the plan would stay
 // on this step, so after kRestarts tries it is taken with its gaps (the sync check loses a few lines at each).
 //
-// The DSP thread's alone. The capture is kept as int16 pairs: a scan step's 90 ms at 40 MS/s is 3.6 M samples.
+// The DSP thread's alone. The capture is kept as int16 pairs: a scan step's 110 ms at 40 MS/s is 4.4 M samples.
 class Steps {
 public:
   static constexpr int kSettleBanks = 40;  // ~8 ms after a retune, at 40 MS/s in a row

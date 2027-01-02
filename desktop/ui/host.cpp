@@ -88,6 +88,25 @@ float Core::move(ImGuiID id, float to, float ms) {
   return at;
 }
 
+ImTextureData &Core::texture(const std::shared_ptr<const Still> &still) {
+  for (Picture &p : pictures)
+    if (p.of == still) return p.seen = number, *p.texture;
+  auto t = std::make_unique<ImTextureData>();
+  t->Create(ImTextureFormat_RGBA32, kStillWidth, static_cast<int>(still->size() / (4 * kStillWidth)));
+  t->UniqueID = (1 << 20) + pictures_made++;  // (the raster tells textures apart by it: clear of the glyphs', from 0 up)
+  std::copy(still->begin(), still->end(), t->Pixels);
+  ImGui::RegisterUserTexture(t.get());
+  return *pictures.emplace_back(Picture{still, std::move(t), number}).texture;
+}
+
+void Core::drop_pictures() {
+  std::erase_if(pictures, [&](const Picture &p) {
+    if (p.seen == number) return false;
+    ImGui::UnregisterUserTexture(p.texture.get());
+    return true;
+  });
+}
+
 UiHost::UiHost() : _c(std::make_unique<Core>()) {
   Core &c = *_c;
   c.im = ImGui::CreateContext();
@@ -173,6 +192,7 @@ const UiHost::Frame &UiHost::frame(int width, int height, float scale, double no
   c.out.width = width;
   c.out.height = height;
   c.out.stride = c.raster.stride();
+  c.drop_pictures();
 
   c.places.clear();
   for (const ImGuiWindow *w : c.im->Windows) {

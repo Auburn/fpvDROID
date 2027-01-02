@@ -112,7 +112,8 @@ The adapter needs no driver and no set-up.
 ## Watching
 
 Give the adapter a few seconds to go over to USB 3 and start. The line at the top of the menu says what it is doing. Then
-pick a band and a channel on the Channel tab, or press Scan.
+pick a band and a channel on the Channel tab, or press Scan: each channel it finds video on then shows a picture of it. Drag
+the menu's edge to make the menu wider and those pictures larger.
 
 The menu is beside the picture, and hiding it gives the picture the whole window. The live picture goes on while you use
 the menu, move the window or work in another one. Only a scan or a sweep pauses it: on a computer the Spectrum tab sweeps

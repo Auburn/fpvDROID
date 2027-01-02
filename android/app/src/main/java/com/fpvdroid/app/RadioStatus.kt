@@ -121,6 +121,8 @@ class RadioStatus private constructor(s: JSONObject) {
         val snrDb = o.num("snr").toFloat()
         val std: String = o.optString("std")
         val ageS = o.optLong("age_s")
+        /** Its picture's number, for [Engine.still] (0: none yet). */
+        val still = o.optLong("still")
     }
 
     /** null: the status does not say (a status cut down to a few keys). */

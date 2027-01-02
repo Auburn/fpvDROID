@@ -53,12 +53,12 @@ class PhoneStateScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun aScanOrAnIdleRadioGetsNoLines() {
-        launch()   // no channel saved: the radio scans when it comes up, and idles when the scan finds nothing
+        launch()   // no channel saved: the radio scans when it comes up, and idles when that is stopped
         plug(adapter())
         assertEquals(State.RUNNING, link.state)
         advance(6000)
         assertEquals("scanning", 1, phoneLines())
-        fake.finishScan(emptyList())
+        activity.onStopScan()
         advance(6000)
         assertEquals("idle", 1, phoneLines())
     }

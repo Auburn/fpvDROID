@@ -3,9 +3,12 @@
 // DvrControl.kt, DevTools.kt, UsbCheck.kt), in C++. Plain values: a snapshot is handed from thread to thread whole.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "dsp/still.h"  // (native)
 
 namespace kp::desk {
 
@@ -32,6 +35,7 @@ struct Found {
   float snr_db = 0;
   std::string std;
   bool hdz = false;
+  std::shared_ptr<const Still> still{};  // what it sends (null: no picture of it was whole)
   bool operator==(const Found &) const = default;
 };
 

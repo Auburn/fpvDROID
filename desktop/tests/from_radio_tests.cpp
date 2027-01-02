@@ -116,12 +116,13 @@ void a_scan_and_what_it_found() {
   s.scan_step = 3, s.scan_steps = 48, s.at_ms = 20000;
   kp::Pilot p;
   p.mhz = 5769.2, p.kind = Kind::Hdz, p.name = "R4", p.std_name = "HDZero", p.snr_db = 18.5f, p.seen_ms = 12500;
+  p.still = std::make_shared<const kp::Still>(4 * kp::kStillWidth * 180);
   s.pilots.push_back(p);
-  p.mhz = NAN, p.kind = Kind::Analog, p.name = "", p.snr_db = NAN;
+  p.mhz = NAN, p.kind = Kind::Analog, p.name = "", p.snr_db = NAN, p.still = nullptr;
   s.pilots.push_back(p);
   const RadioStatus st = status_of(s);
   SAME(st.scan_step * 100 + st.scan_steps, 348);
-  CHECK(st.pilots.size() == 2 && st.pilots[0].found == (Found{5769.2, "R4", 18.5f, "HDZero", true}) &&
+  CHECK(st.pilots.size() == 2 && st.pilots[0].found == (Found{5769.2, "R4", 18.5f, "HDZero", true, s.pilots[0].still}) &&
         st.pilots[0].age_s == 7 && !st.pilots[1].found.hdz && st.pilots[1].found.mhz == 0);
 }
 

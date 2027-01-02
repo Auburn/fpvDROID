@@ -3,6 +3,7 @@ package com.fpvdroid.app
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -30,8 +31,8 @@ enum class Tab(val title: Int) {
     PICTURE(R.string.tab_picture), SIGNAL(R.string.tab_signal), DVR(R.string.tab_dvr)
 }
 
-/** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
-data class Found(val mhz: Double, val name: String, val snrDb: Float, val std: String, val hdz: Boolean = false)
+/** A signal a scan found: analog, or HDZero ([hdz], on its channel). [still]: a picture of what it sends; null: none yet. */
+data class Found(val mhz: Double, val name: String, val snrDb: Float, val std: String, val hdz: Boolean = false, val still: Bitmap? = null)
 
 /** What the menu shows about the adapter and the radio; everything else on it is a [Settings] value. */
 data class MenuState(
@@ -50,7 +51,7 @@ data class MenuState(
     val scanStep: Int = 0,
     val scanSteps: Int = 0,
     val found: List<Found> = emptyList(),
-    /** The last scan has ended and saw nothing. */
+    /** The last scan was stopped with nothing seen. */
     val scanFoundNothing: Boolean = false,
     /** A line of numbers for the Signal tab (USB speed, sample rate, CPU, drops). */
     val stats: String = "",
@@ -98,7 +99,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     interface Listener {
         /** A channel was picked ([Settings.channelMhz] and [Settings.band] are already set). */
         fun onTune()
+        /** Look for video on every channel, over and over: until a channel is picked, or [onStopScan]. */
         fun onScan()
+        /** Back to the channel chosen before the scan, if there is one. What was found stays listed. */
+        fun onStopScan() {}
         fun onRecord()
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()

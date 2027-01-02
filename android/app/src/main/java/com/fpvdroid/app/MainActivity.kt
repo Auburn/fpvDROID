@@ -74,7 +74,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var mode: Mode? = null
     // what the radio last said
     private var found: List<Found> = emptyList()
-    private var noVideoFound = false       // the last scan came back empty
+    private val stills = ScanStills(engine)
+    private var noVideoFound = false       // the last scan was stopped with nothing found
     private val keepingUp = KeepingUp(engine::log)
     private val figures = WatchFigures()   // the info section's, from poll to poll
     private lateinit var phone: PhoneState
@@ -98,7 +99,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             if (displayId == shownOn()?.displayId) tellRefresh()
         }
     }
-    private var scanOnReturn = false       // a scan is owed: the first one, or one the background cut short
+    private var scanOwed = false           // the first scan, or one cut short by the background or the Spectrum tab
     private var scanStartedAt = 0L         // when the last scan began (elapsedRealtime); 0: none this session
     private var statusBroken = false
     /**
@@ -243,7 +244,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         // back from the background, where decoding was stopped
         if (link.state == UsbLink.State.RUNNING) {
-            if (scanOnReturn || mode == Mode.IDLE) resume()
+            if (scanOwed || mode == Mode.IDLE) resume()
         } else {
             showMenuForTrouble()   // the adapter went, or the radio died, while nobody was looking
         }
@@ -269,7 +270,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
         if (link.state == UsbLink.State.RUNNING && !soaking) {
-            if (mode == Mode.SCAN) scanOnReturn = true   // cut short: start it over when the app is back
+            if (mode == Mode.SCAN) scanOwed = true   // cut short: start it over when the app is back
             engine.idle()
             mode = Mode.IDLE
         }
@@ -405,7 +406,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (hz <= 0) return
         dvr.tuned(newFeed = fresh)
         noVideoFound = false
-        scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
+        scanOwed = false   // a channel has been chosen since
         engine.watch(hz, fresh, settings.hdzero)
         mode = Mode.WATCH
     }
@@ -423,38 +424,33 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     private fun sweepWanted() = sweepOn && foreground
 
-    /** The Spectrum tab's sweep, over the span of the channels it shows. */
+    /** The Spectrum tab's sweep, over the span of the channels it shows. A scan under way goes on after it. */
     private fun startSweep() {
         if (link.state != UsbLink.State.RUNNING || testing) return
+        if (mode == Mode.SCAN) scanOwed = true
         val (lo, hi) = Plans.of(settings).span
         engine.sweep(lo * 1e6, hi * 1e6)
         mode = Mode.SWEEP
     }
 
     /**
-     * The radio does what this screen wants of it now: a scan that is owed, else the Spectrum tab's sweep, else the
+     * The radio does what this screen wants of it now: the Spectrum tab's sweep, else a scan that is owed, else the
      * chosen channel; with none chosen, a scan to find one when [firstRun] (the radio has just come up), else nothing.
      */
     private fun resume(firstRun: Boolean = false) {
         if (link.state != UsbLink.State.RUNNING || testing) return
         when {
-            scanOnReturn -> onScan()
             sweepWanted() -> startSweep()
+            scanOwed -> onScan()
             settings.channelMhz > 0 -> tune(fresh = true)
             firstRun -> onScan()
             mode != Mode.IDLE -> { engine.idle(); mode = Mode.IDLE }
         }
     }
 
-    /**
-     * The radio sweeps while the Spectrum tab wants it to (a scan under way keeps the radio until it ends, and then
-     * hands over: [radioState]); a sweep it no longer wants gives way to the channel.
-     */
+    /** The radio sweeps while the Spectrum tab wants it to; a sweep it no longer wants gives way to the scan or the channel. */
     private fun syncSweep() {
-        when {
-            !sweepWanted() -> if (mode == Mode.SWEEP) resume()
-            mode != Mode.SCAN && mode != Mode.SWEEP -> startSweep()
-        }
+        if (sweepWanted() != (mode == Mode.SWEEP)) resume()
     }
 
     // ---------------------------------------------------------------------------------------- MenuView.Listener
@@ -516,12 +512,19 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testing) return
-        scanOnReturn = false
+        scanOwed = false
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
         found = emptyList()   // what earlier scans saw is history: this one starts from nothing
         engine.scan(channelHz(), settings.hdzero)
         mode = Mode.SCAN
+        refresh()
+    }
+
+    override fun onStopScan() {
+        if (mode != Mode.SCAN) return
+        noVideoFound = found.isEmpty()
+        resume()
         refresh()
     }
 
@@ -606,7 +609,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             !foreground -> {   // it came up with nobody watching: wait, and on return tune, or scan if this is the first run
                 engine.idle()
                 mode = Mode.IDLE
-                scanOnReturn = settings.channelMhz <= 0
+                scanOwed = settings.channelMhz <= 0
             }
             // a scan cut short before the adapter was let go, the Spectrum tab waiting for the radio, the channel;
             // on the first run, a scan to find something to show
@@ -663,27 +666,21 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         usbCheck.note(st)
         link.check(st)
         if (link.state != UsbLink.State.RUNNING) return linkState()
-        val before = mode
         mode = st.mode   // what the radio says it is doing; `mode` may move on below (the end of a stream test tunes)
         val v = st.video
         val locked = v?.locked ?: false
         val watchHz = st.watchHz
 
         // What the menu shows as found is what the last scan saw (a transmitter that has since landed is not
-        // "found", and its old frequency is no guide to tuning). The radio lists only its last scan's pilots too, but
-        // it empties the list when its own thread takes a scan up, and before this activity's first scan the list
-        // may be one from before.
+        // "found", and its old frequency is no guide to tuning), as the radio lists it now: it takes back what it finds to
+        // be another one's copy, and what its last passes no longer see (native/radio/pilots.h). Its list is its last
+        // scan's alone too, but it empties it when its own thread takes a scan up, and before this activity's first scan
+        // the list may be one from before.
         val sinceScan = android.os.SystemClock.elapsedRealtime() - scanStartedAt
-        found = if (scanStartedAt == 0L) emptyList() else st.pilots
+        val pilots = if (scanStartedAt == 0L) emptyList() else st.pilots
             .filter { it.mhz > 0 && it.ageS * 1000 <= sinceScan + 1500 }   // seen in this scan
-            .map { Found(it.mhz, it.name, it.snrDb, it.std, it.hdz) }
-        // a scan has just ended: it left the radio on the channel it judged best, and the picker follows; a sweep
-        // the Spectrum tab was waiting for starts now
-        if (before == Mode.SCAN && st.mode != Mode.SCAN) {
-            noVideoFound = found.isEmpty()
-            if (st.mode == Mode.WATCH) adoptChannel(watchHz / 1e6, st.hdzero)
-            if (sweepWanted()) startSweep()
-        }
+        val pictures = stills.of(pilots.map { it.still })
+        found = pilots.map { Found(it.mhz, it.name, it.snrDb, it.std, it.hdz, pictures[it.still]) }
         usbCheck.poll()
         if (soaking && st.mode == Mode.IDLE) {   // (its result is in the log)
             soaking = false
@@ -693,7 +690,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.WATCH && locked) {
             displayFor = v
             matchDisplay()
-            noVideoFound = false   // there is a picture after all: what the scan missed no longer matters
             // an HDZero VTX says what shape its picture is: kept for its next watch too, and the view follows (refresh)
             v?.wide?.let { if (it != settings.hdzWide) settings.hdzWide = it }
         }
@@ -739,7 +735,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     base.copy(tone = Tone.WARN, headline = where, detail = advice, stats = "$signalTab\n$stats")
                 }
                 v != null && locked -> base.copy(tone = Tone.LIVE, headline = where, detail = words.picture(v, st.snrDb, !st.usb3))
-                noVideoFound -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_still_looking))
                 else -> base.copy(tone = Tone.BUSY, headline = where, detail = getString(R.string.status_looking))
             }
             Mode.IDLE, null ->
@@ -765,18 +760,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** The fullest thread is the one Weak signal recovery works on: no other switch makes that one's work less. */
     private fun weakSignalFillsIt(st: RadioStatus) = !st.hdzero && keepingUp.demodFilled && settings.weakSignal
-
-    /** The radio is on [mhz] by its own choice (after a scan), as HDZero or not: the picker and the saved channel follow. */
-    private fun adoptChannel(mhz: Double, hdz: Boolean) {
-        if (!mhz.isFinite() || mhz <= 0) return
-        // a transmitter further than that from a channel is not on it: it is kept by its own frequency
-        val ch = channelAt(mhz)
-        val to = ch?.mhz ?: mhz.roundToInt()
-        if (to == settings.channelMhz && (ch == null || ch.band == settings.band) && hdz == settings.hdzero) return
-        settings.choose(ch, mhz, hdz)
-        menu.syncChannel()
-        showChannel()
-    }
 
     /**
      * Ask for a display mode that suits the picture ([displayFor]). Max screen Hz: the fastest the display has, at its

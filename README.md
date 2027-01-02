@@ -81,8 +81,9 @@ Reports are welcome, good ones too. [fpvDROID on a computer](docs/desktop.md) ha
    allow it.
 2. Give it a few seconds to switch the adapter to USB 3 and start the radio. The line at the top of the menu says
    what is going on.
-3. On the Channel tab, pick a band and a channel, or press Scan to look for video on every channel. For an HDZero
-   VTX, switch from Analog to HDZero first (a scan finds HDZero by itself).
+3. On the Channel tab, pick a band and a channel, or press Scan to look for video on every channel. On a phone the scan
+   goes on, with a picture on each channel it finds video on, until you tap one. For an HDZero VTX, switch from Analog to
+   HDZero first (a scan finds HDZero by itself).
 4. On a phone, tap the small picture at the bottom left to fill the screen with it.
 
 To get the menu back, press Back, or tap the picture and then the MENU button. The app remembers your channel for

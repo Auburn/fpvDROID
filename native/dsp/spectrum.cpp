@@ -346,10 +346,12 @@ std::vector<Carrier> find_carriers(const std::vector<float> &db, double first_hz
 }
 
 VideoCheck check_video(const cf *x, size_t n, double fs, double offset_hz, const DecoderOpts &o) {
-  FrontEnd fe(fs, offset_hz, nullptr, o);
+  VideoCheck r;
+  FrontEnd fe(fs, offset_hz, [&r](const Frame &f) {
+    if (f.finished()) r.still = still_of(f.data, f.width, f.height, 4 / 3.);
+  }, o);
   fe.feed(x, n);
   const DecoderStats s = fe.stats();
-  VideoCheck r;
   r.video = s.acquisitions > 0 && s.lines > 200 && s.lock_recent > 0.6f;
   r.std_name = s.std_name;
   r.lock = s.lock_recent;

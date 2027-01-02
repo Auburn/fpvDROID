@@ -65,12 +65,21 @@
         <item quantity="other">The USB link froze %1$d times in %2$d minutes. Another USB port or adapter may do better.</item>
     </plurals>
 
+    <!-- (a scan here goes over the channels once, and ends on one) -->
+    <string name="status_scanning_detail">Looking for video on every channel.</string>
+
     <!-- ######################################################################## the desktop's own -->
     <!-- the window's title, and the status line's words while there is nothing to say -->
     <string name="app_name" translatable="false">fpvDROID</string>
     <string name="menu_show">Show menu</string>
     <string name="menu_hide">Hide menu</string>
     <string name="open_folder">Open folder</string>
+
+    <!-- ======================================================================== a scan, which ends by itself -->
+    <!-- in place of Scan while it runs -->
+    <string name="scan_running">Scanning</string>
+    <string name="spectrum_waiting_scan">Waiting for the scan</string>
+    <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>
 
     <!-- ======================================================================== the window and the monitor -->
     <string name="full_screen">Full screen</string>

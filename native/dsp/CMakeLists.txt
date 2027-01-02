@@ -36,7 +36,7 @@ add_library(fpvdroid_dsp STATIC EXCLUDE_FROM_ALL video.cpp acquire.cpp burst_loc
             deinterlace.cpp drawn_levels.cpp even_fir.cpp field_rhythm.cpp filter_colour.cpp fold.cpp frame_comb.cpp
             front_end.cpp line_clock.cpp line_draw.cpp line_hold.cpp line_separator.cpp noise_filter.cpp
             picture_filters.cpp picture_levels.cpp spectrum.cpp step_grid.cpp digital.cpp wifi.cpp sync_levels.cpp
-            torn_lines.cpp unfold.cpp vert_sync.cpp demodulator.cpp colour_reference.cpp antenna_look.cpp
+            torn_lines.cpp still.cpp unfold.cpp vert_sync.cpp demodulator.cpp colour_reference.cpp antenna_look.cpp
             antenna_weights.cpp combine.cpp log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC .)
 target_link_libraries(fpvdroid_dsp PUBLIC fpvdroid_fourier)
